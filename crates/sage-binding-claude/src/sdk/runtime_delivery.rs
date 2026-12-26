@@ -1,90 +1,98 @@
 use serde_json::Value;
 
 use super::super::{
-    AdmittedClaudeSdkBinding,
+    bridge::BridgeCommand,
     runtime_translate::{
-        TurnIds,
+        Turn,
         permissions::{DenialState, PermissionReply},
     },
 };
 use super::{
-    ActiveSdkSession, ClaudeSdkRuntime, DeliveryUnknown, InflightOutcome, MAX_OPEN_DELIVERIES,
-    SdkBridge, Sent, oversize::NoResources, sdk_frame,
+    ClaudeSdkRuntime, InflightEgress, InflightOutcome, MAX_OPEN_DELIVERIES, SdkBridge,
+    oversize::NoResources, sdk_frame,
 };
 use sage_acp_core::{
-    AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError, OutboundFrame,
+    AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
+    EgressResolution, EgressToken, OrAdapterError, ResourceMapper,
 };
-use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId},
-    lifecycle::ToolState,
-};
-
-pub(super) fn turn_ids_of<'a>(
-    binding: &AdmittedClaudeSdkBinding,
-    epoch: RuntimeEpoch,
-    session_id: &'a SageAgentSessionId,
-    active: Option<&'a ActiveSdkSession>,
-) -> Result<TurnIds<'a>, AdapterRuntimeError> {
-    let active = active.or_frame()?;
-    Ok(TurnIds {
-        binding_digest: binding.binding_digest(),
-        runtime_epoch: epoch,
-        session_id,
-        external_session_id: &active.external_id,
-        turn: active
-            .turn
-            .as_ref()
-            .map(|turn| (&turn.external_turn_id, &turn.client_message_id)),
-    })
-}
+use sage_acp_protocol::lifecycle::ToolState;
 
 impl ClaudeSdkRuntime {
-    pub(super) fn framed(
-        &mut self,
-        sdk: &Value,
-    ) -> Result<(Sent, OutboundFrame), AdapterRuntimeError> {
-        let sent = SdkBridge::sent(sdk).or_frame()?;
-        match sdk_frame(sdk) {
-            Ok(frame) => Ok((sent, frame)),
-            Err(error) => {
-                self.bridge()?.undo(&sent);
-                Err(error)
-            }
+    pub(super) fn turn<'a>(
+        &self,
+        resources: &'a dyn ResourceMapper,
+    ) -> Result<Turn<'a>, AdapterRuntimeError> {
+        let active = self.active.as_ref().or_frame()?;
+        let mut id = self.session_identity(active.external_id.clone());
+        if let Some(turn) = &active.turn {
+            id.turn_id = Some(turn.external_turn_id.clone());
+            id.turn_client_message_id = Some(turn.client_message_id.clone());
         }
+        Ok(Turn {
+            id,
+            resources,
+            out: Vec::new(),
+        })
     }
 
-    pub(super) fn push_inflight(
+    pub(super) fn request(
         &mut self,
-        token: EgressToken,
-        sent: Sent,
+        sdk: &Value,
         outcome: InflightOutcome,
-    ) {
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let id = self
+            .next_egress_id
+            .checked_add(1)
+            .filter(|id| *id <= i64::MAX as u64)
+            .or_operation()?;
+        let egress = self.egress(sdk, EgressToken::request(id), outcome)?;
+        self.next_egress_id = id;
+        Ok(egress)
+    }
+
+    pub(super) fn egress(
+        &mut self,
+        sdk: &Value,
+        token: EgressToken,
+        outcome: InflightOutcome,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let sent = SdkBridge::sent(sdk).or_frame()?;
+        let bridge = self.bridge.as_mut().or_operation()?;
+        let frame = sdk_frame(sdk).inspect_err(|_| bridge.undo(&sent))?;
         if self.sent.len() < MAX_OPEN_DELIVERIES {
-            self.sent.push(super::InflightEgress {
-                token,
+            self.sent.push(InflightEgress {
+                token: token.clone(),
                 sent,
                 outcome,
             });
-        } else if let Some(bridge) = self.bridge.as_mut() {
+        } else {
             bridge.delivered(&sent);
         }
+        Ok(AdapterEgress::new(frame, token))
+    }
+
+    pub(super) fn cancel_egress(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let cancel = self.bridge()?.outbound(BridgeCommand::Cancel);
+        let token = EgressToken::cancel_notification();
+        self.egress(&cancel.or_operation()?, token, InflightOutcome::Other)
     }
 
     pub(super) fn settle_sent(&mut self, token: &EgressToken, resolution: EgressResolution) {
         let Some(index) = self.sent.iter().position(|open| open.token == *token) else {
             return;
         };
-        let reject = resolution.is_unsent();
-        if reject || resolution == EgressResolution::Written {
-            let entry = self.sent.swap_remove(index);
-            if reject {
-                self.undo_inflight(entry.outcome);
-                if let Some(bridge) = self.bridge.as_mut() {
-                    bridge.undo(&entry.sent);
-                }
-            } else if let Some(bridge) = self.bridge.as_mut() {
-                bridge.delivered(&entry.sent);
-            }
+        let unsent = resolution.is_unsent();
+        if !unsent && resolution != EgressResolution::Written {
+            return;
+        }
+        let InflightEgress { sent, outcome, .. } = self.sent.swap_remove(index);
+        if unsent {
+            self.undo_inflight(outcome);
+        }
+        match self.bridge.as_mut() {
+            Some(bridge) if unsent => bridge.undo(&sent),
+            Some(bridge) => bridge.delivered(&sent),
+            None => {}
         }
     }
 
@@ -97,17 +105,15 @@ impl ClaudeSdkRuntime {
                 if let Some(active) = self.active.as_mut() {
                     active.turn = None;
                 }
-                self.translator.reject_prompt();
+                self.translator.start_over(None);
                 self.deferred.clear();
                 self.selected_mode = prev_mode;
             }
             InflightOutcome::Config { prev_mode } => {
                 self.pending_config = false;
-                if let Some(prev) = prev_mode {
-                    self.selected_mode = Some(prev);
-                }
+                self.selected_mode = prev_mode.or(self.selected_mode);
             }
-            InflightOutcome::Initialize | InflightOutcome::Cancel | InflightOutcome::Other => {}
+            InflightOutcome::Initialize | InflightOutcome::Other => {}
         }
     }
 
@@ -115,76 +121,34 @@ impl ClaudeSdkRuntime {
         &mut self,
         token: &EgressToken,
     ) -> Result<(), AdapterRuntimeError> {
-        if let Some(request_id) = token.cancelled_permission_request() {
-            let tool_id = self
-                .denials
-                .get(request_id)
-                .filter(|record| record.state == DenialState::Pending)
-                .map(|record| record.tool_id.clone())
-                .or_teardown()?;
-            self.settle_refused_tool(&tool_id, ToolState::Cancelled, "Permission cancelled")?;
-            if let Some(record) = self.denials.get_mut(request_id) {
-                record.reply = PermissionReply::Cancelled;
-                record.state = DenialState::Committed;
-            }
-            return Ok(());
+        let cancelled = token.cancelled_permission_request();
+        let (request_id, replay) = cancelled
+            .map(|id| (id, false))
+            .or(token.deny_request())
+            .or_egress_intent()?;
+        let record = self.translator.denials.get(request_id).or_teardown()?;
+        if record.state != DenialState::Pending || replay {
+            let refused = cancelled.is_none() && (!replay || record.state == DenialState::Written);
+            return refused.then_some(()).or_teardown();
         }
-        let Some((request_id, replay)) = token.deny_request() else {
-            return Err(AdapterRuntimeError::EgressIntent);
+        let tool_id = record.tool_id.clone();
+        let (state, message) = match cancelled {
+            Some(_) => (ToolState::Cancelled, "Permission cancelled"),
+            None => (ToolState::Declined, "Permission declined"),
         };
-        if replay {
-            return self
-                .denials
-                .get(request_id)
-                .is_some_and(|record| record.state == DenialState::Written)
-                .then_some(())
-                .or_teardown();
-        }
-        let (state, tool_id) = self
-            .denials
-            .get(request_id)
-            .map(|record| (record.state, record.tool_id.clone()))
+        let mut turn = self.turn(&NoResources).or_teardown()?;
+        self.translator
+            .settle_tool_permission(&tool_id, state, message, &mut turn)
             .or_teardown()?;
-        if state == DenialState::Pending {
-            self.settle_refused_tool(&tool_id, ToolState::Declined, "Permission declined")?;
-            if let Some(record) = self.denials.get_mut(request_id) {
-                record.state = DenialState::Committed;
+        turn.out
+            .retain(|event| matches!(event, AdapterEvent::Item { .. }));
+        self.deferred.append(&mut turn.out);
+        if let Some(record) = self.translator.denials.get_mut(request_id) {
+            record.state = DenialState::Committed;
+            if cancelled.is_some() {
+                record.reply = PermissionReply::Cancelled;
             }
         }
-        self.denials
-            .get(request_id)
-            .is_some_and(|record| {
-                matches!(
-                    record.state,
-                    DenialState::Committed | DenialState::Queued | DenialState::Written
-                )
-            })
-            .then_some(())
-            .or_teardown()
-    }
-
-    fn settle_refused_tool(
-        &mut self,
-        tool_id: &str,
-        state: ToolState,
-        message: &str,
-    ) -> Result<(), AdapterRuntimeError> {
-        let events = turn_ids_of(
-            &self.binding,
-            self.epoch,
-            &self.session_id,
-            self.active.as_ref(),
-        )
-        .and_then(|identity| {
-            self.translator
-                .settle_tool_permission(tool_id, state, message, &identity, &NoResources)
-        })
-        .or_teardown()?;
-        self.deferred.extend(
-            events
-                .into_iter()
-                .filter(|event| matches!(event, sage_acp_core::AdapterEvent::Item { .. })),
-        );
         Ok(())
     }
 
@@ -199,121 +163,84 @@ impl ClaudeSdkRuntime {
         {
             return Ok(());
         }
-        if let Some(request_id) = token.request_id() {
-            if self.delivery_unknown.is_some()
-                || !self.sent.iter().any(|entry| entry.token == token)
+        if token.request_id().is_some() || token.is_notification() {
+            if token.request_id().is_some()
+                && (self.delivery_unknown || !self.sent.iter().any(|open| open.token == token))
             {
                 return Err(AdapterRuntimeError::EgressIntent);
             }
             self.settle_sent(&token, resolution);
-            if resolution == EgressResolution::DeliveryUnknown {
-                self.delivery_unknown = Some(DeliveryUnknown::Request(request_id));
-            }
+            self.delivery_unknown |= resolution == EgressResolution::DeliveryUnknown;
             return Ok(());
         }
-        if token.is_notification() {
-            if token.is_cancel()
-                && resolution == EgressResolution::Written
-                && let Some(turn) = self.active.as_mut().and_then(|active| active.turn.as_mut())
-            {
-                turn.cancel_written = true;
-            }
-            self.settle_sent(&token, resolution);
-            if resolution == EgressResolution::DeliveryUnknown {
-                self.delivery_unknown = Some(DeliveryUnknown::Notification);
-            }
-            return Ok(());
-        }
-        if let Some(request_id) = token.allow_request() {
-            let record = self
-                .denials
-                .get_mut(request_id)
-                .filter(|record| {
-                    matches!(
-                        record.reply,
-                        PermissionReply::AllowOnce | PermissionReply::AllowAlways
-                    )
-                })
-                .or_egress_intent()?;
-            record.state = match (resolution, record.state) {
-                (EgressResolution::Queued, DenialState::Pending | DenialState::Queued) => {
-                    DenialState::Queued
-                }
-                (EgressResolution::Written, DenialState::Queued | DenialState::Written) => {
-                    DenialState::Written
-                }
-                _ => return Err(AdapterRuntimeError::EgressIntent),
-            };
-            self.settle_sent(&token, resolution);
-            return Ok(());
-        }
-        if let Some(request_id) = token.cancelled_permission_request() {
-            if resolution.is_undelivered() {
-                return Err(AdapterRuntimeError::MandatoryDenyTeardown);
-            }
-            let record = self
-                .denials
-                .get_mut(request_id)
-                .filter(|record| record.reply == PermissionReply::Cancelled)
-                .or_egress_intent()?;
-            record.state = match (resolution, record.state) {
-                (EgressResolution::Queued, DenialState::Committed | DenialState::Queued) => {
-                    DenialState::Queued
-                }
-                (EgressResolution::Written, DenialState::Queued | DenialState::Written) => {
-                    DenialState::Written
-                }
-                _ => return Err(AdapterRuntimeError::EgressIntent),
-            };
-            self.settle_sent(&token, resolution);
-            return Ok(());
-        }
-        let Some((request_id, replay)) = token.deny_request() else {
-            return Err(AdapterRuntimeError::EgressIntent);
-        };
-        if resolution.is_undelivered() {
+        self.resolve_answer(&token, resolution)?;
+        self.settle_sent(&token, resolution);
+        Ok(())
+    }
+
+    fn resolve_answer(
+        &mut self,
+        token: &EgressToken,
+        resolution: EgressResolution,
+    ) -> Result<(), AdapterRuntimeError> {
+        use DenialState::{Committed, Pending, Queued, Written};
+        let allowed = token.allow_request();
+        let cancelled = token.cancelled_permission_request();
+        let denied = token.deny_request();
+        let (request_id, replay) = allowed
+            .or(cancelled)
+            .map(|id| (id, false))
+            .or(denied)
+            .or_egress_intent()?;
+        if allowed.is_none() && resolution.is_undelivered() {
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
-        if replay {
-            return self
-                .denials
-                .get(request_id)
-                .is_some_and(|record| record.state == DenialState::Written)
-                .then_some(())
-                .or_teardown();
-        }
-        let record = self.denials.get_mut(request_id).or_teardown()?;
-        record.state = match (resolution, record.state) {
-            (EgressResolution::Queued, DenialState::Committed | DenialState::Queued) => {
-                DenialState::Queued
-            }
-            (EgressResolution::Queued, DenialState::Written) => DenialState::Written,
-            (EgressResolution::Written, DenialState::Queued | DenialState::Written) => {
-                DenialState::Written
-            }
-            _ => return Err(AdapterRuntimeError::MandatoryDenyTeardown),
+        let refused = if denied.is_some() {
+            AdapterRuntimeError::MandatoryDenyTeardown
+        } else {
+            AdapterRuntimeError::EgressIntent
         };
-        self.settle_sent(&token, resolution);
+        let record = self.translator.denials.get_mut(request_id);
+        let record = record.or_adapter_error(refused)?;
+        let answers = match record.reply {
+            _ if denied.is_some() => true,
+            PermissionReply::AllowOnce | PermissionReply::AllowAlways => allowed.is_some(),
+            PermissionReply::Cancelled => cancelled.is_some(),
+            PermissionReply::Deny => false,
+        };
+        let first = if allowed.is_some() {
+            Pending
+        } else {
+            Committed
+        };
+        record.state = match (resolution, record.state) {
+            _ if !answers => return Err(refused),
+            (_, Written) if replay => Written,
+            _ if replay => return Err(refused),
+            (EgressResolution::Queued, state) if state == first || state == Queued => Queued,
+            (EgressResolution::Queued, Written) if denied.is_some() => Written,
+            (EgressResolution::Written, Queued | Written) => Written,
+            _ => return Err(refused),
+        };
         Ok(())
     }
 
     pub(super) fn ingest_delivered(
         &mut self,
-        resources: &dyn sage_acp_core::ResourceMapper,
-    ) -> Result<Option<sage_acp_core::AdapterBatch>, AdapterRuntimeError> {
+        resources: &dyn ResourceMapper,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         let rows = self.bridge()?.take_delivered();
         let ended = self.bridge()?.settled_turn_end();
         if rows.is_none() && ended.is_none() {
             return Ok(None);
         }
-        let mut batch = sage_acp_core::AdapterBatchBuilder::new();
+        let mut batch = AdapterBatchBuilder::new();
         let mut observed = false;
         for inbound in [rows, ended].into_iter().flatten() {
             observed |= self.translate(&mut batch, inbound, resources)?;
         }
         if !observed {
-            self.held
-                .push_event(&mut batch, sage_acp_core::AdapterEvent::Absorbed)?;
+            self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
         }
         Ok(Some(batch.finish()))
     }

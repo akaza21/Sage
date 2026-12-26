@@ -8,6 +8,7 @@ use sage_acp_core::{
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{CapabilitySnapshotV1, GoalCapabilities},
+    session_control::SessionControl,
 };
 
 impl ClaudeSdkRuntime {
@@ -19,15 +20,11 @@ impl ClaudeSdkRuntime {
             return;
         }
         self.logged_init_tools = true;
-        let builtin_tool_count = sdk
-            .list("tools")
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .filter(|name| !name.starts_with("mcp__"))
-                    .count()
-            })
-            .unwrap_or(0);
+        let tools = sdk.list("tools").into_iter().flatten();
+        let builtin_tool_count = tools
+            .filter_map(Value::as_str)
+            .filter(|name| !name.starts_with("mcp__"))
+            .count();
         tracing::info!(builtin_tool_count, "Claude SDK system/init tool roster");
     }
 
@@ -73,28 +70,27 @@ impl ClaudeSdkRuntime {
         &mut self,
         sdk: &Value,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let (sent, frame) = self.framed(sdk)?;
-        let token = EgressToken::protocol_notification();
-        self.push_inflight(token.clone(), sent, InflightOutcome::Other);
-        Ok(AdapterEgress::new(frame, token))
+        self.egress(
+            sdk,
+            EgressToken::protocol_notification(),
+            InflightOutcome::Other,
+        )
     }
 
     pub(super) fn control_request(
         &mut self,
-        control: &sage_acp_protocol::session_control::SessionControl,
+        control: &SessionControl,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if let sage_acp_protocol::session_control::SessionControl::ForkAt { target } = control {
-            let config = self.binding.config_directory();
-            let sdk = self
-                .bridge()?
+        let config = self.binding.config_directory();
+        let bridge = self.bridge()?;
+        let sdk = match control {
+            SessionControl::ForkAt { target } => bridge
                 .fork(config, Some(target.turn_id.clone()))
-                .or_operation()?;
-            return self.control_egress(&sdk);
-        }
-        let sdk = self
-            .bridge()?
-            .session_control(control)
-            .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
+                .or_operation()?,
+            _ => bridge
+                .session_control(control)
+                .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?,
+        };
         self.control_egress(&sdk)
     }
 
@@ -112,23 +108,6 @@ impl ClaudeSdkRuntime {
             Some(UsageReply::Unsupported) => self.usage.mark_unsupported(),
             None => {}
         }
-    }
-
-    pub(super) fn usage_request(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let sdk = self.bridge()?.usage_read().or_operation()?;
-        self.control_egress(&sdk)
-    }
-
-    pub(super) fn abandon_passive_requests(&mut self) {
-        if let Some(bridge) = self.bridge.as_mut() {
-            bridge.abandon_passive_requests();
-        }
-    }
-
-    pub(super) fn fork_egress(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let config = self.binding.config_directory();
-        let sdk = self.bridge()?.fork(config, None).or_operation()?;
-        self.control_egress(&sdk)
     }
 }
 

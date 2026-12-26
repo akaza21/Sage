@@ -1,14 +1,8 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
-use super::{
-    super::{
-        admission::AdmittedClaudeSdkBinding, runtime_translate::SdkTranslator,
-        title_request::ClaudeTitleState,
-    },
-    ClaudeSdkRuntime, Steering,
-};
+use super::{super::admission::AdmittedClaudeSdkBinding, ClaudeSdkRuntime};
 use sage_acp_core::{AdapterRuntimeError, NativeRuntime, OrAdapterError, RuntimeFactory};
 
 pub struct ClaudeSdkRuntimeFactory {
@@ -24,42 +18,17 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
         session_id: SageAgentSessionId,
     ) -> Result<NativeRuntime, AdapterRuntimeError> {
         self.binding.revalidate().or_launch_unavailable()?;
-        let usage = Arc::new(sage_acp_protocol::usage::UsageCell::default());
-        if let Some(snapshot) = super::super::known_usage(&self.binding) {
-            usage.replace(snapshot);
-        }
-        Ok(NativeRuntime::new(ClaudeSdkRuntime {
-            bridge: None,
-            translator: SdkTranslator::default(),
-            capabilities: None,
-            active: None,
-            denials: BTreeMap::new(),
-            next_denial_sequence: 0,
-            next_egress_id: 0,
-            next_turn_seq: 0,
-            pending_session_open: None,
-            pending_config: false,
-            selected_mode: None,
-            sanctioned_mode: None,
-            refusal_detail: None,
-            deferred: Vec::new(),
-            delivery_unknown: None,
-            native: None,
-            usage,
-            sent: Vec::new(),
-            steering: Steering::default(),
-            started: None,
-            launch: None,
-            binding: self.binding,
-            root: Some(self.root),
-            mcp: self.mcp,
-            artifact_stream: sage_acp_core::ArtifactStreamTracker::default(),
-            cwd: None,
-            titles: ClaudeTitleState::default(),
-            epoch: runtime_epoch,
+        let known = super::super::known_usage(&self.binding);
+        let runtime = ClaudeSdkRuntime::new(
+            self.binding,
+            Some(self.root),
+            self.mcp,
+            runtime_epoch,
             session_id,
-            held: sage_acp_core::HeldOutput::default(),
-            logged_init_tools: false,
-        }))
+        );
+        if let Some(snapshot) = known {
+            runtime.usage.replace(snapshot);
+        }
+        Ok(NativeRuntime::new(runtime))
     }
 }

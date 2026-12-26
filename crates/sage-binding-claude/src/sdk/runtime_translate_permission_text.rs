@@ -1,16 +1,14 @@
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{AlwaysAllowScope, AlwaysAllowScopes, ToolCategory},
-    permissions::PermissionDecision,
 };
 use sage_core::limits::LIMITS;
-use std::collections::BTreeMap;
 
 use super::super::{
     bridge::{AlwaysChoice, PermissionAsk, notices_clip},
     tools::ToolSpec,
 };
-use super::diffs::pending_file_change;
+use super::{SdkTranslator, diffs::pending_file_change};
 use sage_acp_core::{
     AdapterRuntimeError, CommandSummaryError, OrAdapterError, ResourceMapper,
     sanitize_permission_command_with_cwd,
@@ -98,9 +96,7 @@ pub(super) fn build_reason(
     if parts.is_empty() {
         return None;
     }
-    let joined = parts.join(" — ");
-    let clipped = notices_clip(&joined, 2048);
-    SafeText::new("permissionReason", clipped).ok()
+    SafeText::new("permissionReason", notices_clip(&parts.join(" — "), 2048)).ok()
 }
 
 fn is_redundant_description(
@@ -140,18 +136,14 @@ fn clean_reason_text(raw: &str, max: usize) -> Option<String> {
 }
 
 fn with_plan_text(label: &str, plan: Option<&str>) -> String {
-    let raw = plan.map(str::trim).unwrap_or("");
-    let cleaned = if raw.is_empty() {
-        String::new()
-    } else {
-        redact_reply("planMarkdown", raw, PERMISSION_PAYLOAD_BYTES).unwrap_or_default()
-    };
+    let raw = plan.unwrap_or_default().trim();
+    let cleaned = redact_reply("planMarkdown", raw, PERMISSION_PAYLOAD_BYTES).unwrap_or_default();
     text_under_label(label, cleaned.trim(), |shown| {
         shown.len() <= PERMISSION_PAYLOAD_BYTES
     })
 }
 
-pub(super) fn always_allow_scopes_of(always: &[&AlwaysChoice]) -> AlwaysAllowScopes {
+pub(super) fn always_allow_scopes_of(always: &[AlwaysChoice]) -> AlwaysAllowScopes {
     let scopes: Option<Vec<_>> = always
         .iter()
         .map(|opt| {
@@ -190,56 +182,45 @@ pub(in crate::sdk) struct DenialRecord {
     pub(in crate::sdk) reply: PermissionReply,
     pub(in crate::sdk) state: DenialState,
     pub(in crate::sdk) sequence: u64,
-    pub(in crate::sdk) allow_once_option_id: Option<String>,
-    pub(in crate::sdk) allow_always_option_ids: Vec<String>,
+    pub(in crate::sdk) once: &'static str,
+    pub(in crate::sdk) always: Vec<String>,
 }
 
-pub(super) fn reserve_denial(
-    denials: &mut BTreeMap<String, DenialRecord>,
-    next_sequence: &mut u64,
-    wire_id: &str,
-    tool_id: String,
-    allow_once_option_id: Option<String>,
-    allow_always_option_ids: Vec<String>,
-) {
-    let limit = LIMITS.queues.server_requests_per_session as usize;
-    if denials.len() >= limit {
-        let oldest = denials
+impl DenialRecord {
+    pub(in crate::sdk) fn always_id(&self, scope: Option<&str>) -> Option<&String> {
+        self.always
             .iter()
-            .filter(|(_, record)| record.state != DenialState::Pending)
-            .min_by_key(|(_, record)| record.sequence)
-            .map(|(id, _)| id.clone());
-        if let Some(oldest) = oldest {
-            denials.remove(&oldest);
-        }
+            .find(|id| scope.is_none_or(|scope| scope == id.as_str()))
     }
-    *next_sequence += 1;
-    denials.insert(
-        wire_id.to_owned(),
-        DenialRecord {
+}
+
+impl SdkTranslator {
+    pub(super) fn reserve_denial(
+        &mut self,
+        wire_id: String,
+        tool_id: String,
+        once: &'static str,
+        always: Vec<String>,
+    ) {
+        if self.denials.len() >= LIMITS.queues.server_requests_per_session as usize {
+            let settled = self
+                .denials
+                .iter()
+                .filter(|(_, record)| record.state != DenialState::Pending);
+            let oldest = settled.min_by_key(|(_, record)| record.sequence);
+            if let Some(oldest) = oldest.map(|(id, _)| id.clone()) {
+                self.denials.remove(&oldest);
+            }
+        }
+        self.denials_reserved += 1;
+        let record = DenialRecord {
             tool_id,
             reply: PermissionReply::Deny,
             state: DenialState::Pending,
-            sequence: *next_sequence,
-            allow_once_option_id,
-            allow_always_option_ids,
-        },
-    );
-}
-
-pub(in crate::sdk) fn select_allow_always_id(
-    record: &DenialRecord,
-    decision: &PermissionDecision,
-) -> Option<String> {
-    let PermissionDecision::AllowAlways(scope) = decision else {
-        return None;
-    };
-    match scope {
-        None => record.allow_always_option_ids.first().cloned(),
-        Some(scope) => record
-            .allow_always_option_ids
-            .iter()
-            .find(|id| id.as_str() == scope.as_str())
-            .cloned(),
+            sequence: self.denials_reserved,
+            once,
+            always,
+        };
+        self.denials.insert(wire_id, record);
     }
 }

@@ -3,271 +3,154 @@ use std::collections::BTreeMap;
 use sage_acp_protocol::{
     codex_protocol::ChildTextRole,
     contract::{BoundedVec, SafeText},
-    intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory, ToolExecution},
+    intent::{ExternalId, NormalizedPayload, ToolExecution},
     lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
 
 use super::super::{
     bridge::{ChildEvent, ChildOutcome},
     tools::ToolSpec,
-    tools_result::{spec_execution, spec_input_summary},
 };
-use super::diffs::DiffStore;
-use super::{SdkTranslator, TurnIds, map_locations};
-use sage_acp_core::ReplyStream;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper};
+use super::{SdkTranslator, TrackedTool, Turn, progress::tool_output, turn_scoped_key};
 use sage_acp_core::{
-    normalized_label_text, normalized_text, sanitized_command_output, sanitized_content_output,
+    AdapterEvent, AdapterRuntimeError, OrAdapterError, ReplyStream, normalized_text,
 };
+use sage_core::text::clip_utf8;
+
+const CHILD_TEXT_BYTES: usize = 262_144;
 
 #[derive(Debug)]
-struct ChildTool {
-    category: ToolCategory,
-    label: SafeText<512>,
-    input_summary: Option<SafeText<65536>>,
-    locations: BoundedVec<SafeResourceLocation, { sage_core::limits::COMMAND_RESOURCE_LIMIT }>,
-}
-
-#[derive(Debug)]
-struct ChildRow {
+pub(super) struct ChildRow {
     label: String,
     prompt: String,
     model: Option<String>,
     turn: Option<ExternalId>,
-    tools: BTreeMap<String, ChildTool>,
+    tools: BTreeMap<String, TrackedTool>,
 }
 
-#[derive(Debug, Default)]
-pub(super) struct ChildTranslator {
-    children: BTreeMap<String, ChildRow>,
-}
-
-fn clip_child_text(input: &str) -> &str {
-    const MAX: usize = 262_144;
-    if input.len() <= MAX {
-        return input;
-    }
-    let mut end = MAX;
-    while end > 0 && !input.is_char_boundary(end) {
-        end -= 1;
-    }
-    &input[..end]
+fn child_text(text: &str) -> Result<SafeText<CHILD_TEXT_BYTES>, AdapterRuntimeError> {
+    let shown = ReplyStream::new(text).finished();
+    normalized_text("text", clip_utf8(&shown, CHILD_TEXT_BYTES)).or_frame()
 }
 
 impl SdkTranslator {
     pub(in crate::sdk) fn translate_child_event(
         &mut self,
-        key: String,
+        key: &str,
         event: ChildEvent,
-        identity: &TurnIds<'_>,
-        resources: &dyn ResourceMapper,
-        out: &mut Vec<AdapterEvent>,
+        turn: &mut Turn<'_>,
     ) -> Result<(), AdapterRuntimeError> {
-        match event {
-            ChildEvent::Spawned {
+        if let ChildEvent::Spawned {
+            label,
+            prompt,
+            model,
+        } = event
+        {
+            self.close_thought(turn)?;
+            let row = ChildRow {
                 label,
                 prompt,
                 model,
-            } => {
-                self.close_thought(identity, out)?;
-                let row = ChildRow {
-                    label,
-                    prompt,
-                    model,
-                    turn: identity.turn.map(|(t, _)| t.clone()),
-                    tools: BTreeMap::new(),
-                };
-                out.push(child_thread_event(identity, &key, &row, "running")?);
-                if !row.prompt.is_empty() {
-                    let text = SafeText::new("text", row.prompt.as_str()).or_frame()?;
-                    out.push(child_live(
-                        &key,
-                        "prompt",
-                        Some(ChildTextRole::User),
-                        ItemLifecycle::Completed,
-                        None,
-                        NormalizedPayload::Text { text, phase: None },
-                    )?);
-                }
-                self.children.children.insert(key, row);
+                turn: turn.id.turn_id.clone(),
+                tools: BTreeMap::new(),
+            };
+            turn.out
+                .push(child_thread_event(turn, key, &row, "running")?);
+            if !row.prompt.is_empty() {
+                let text = SafeText::new("text", row.prompt.as_str()).or_frame()?;
+                let prompt = NormalizedPayload::Text { text, phase: None };
+                let (role, done) = (Some(ChildTextRole::User), ItemLifecycle::Completed);
+                turn.out
+                    .push(child_live(key, "prompt", role, done, None, prompt)?);
             }
+            self.children.insert(key.to_owned(), row);
+            return Ok(());
+        }
+        let Some(row) = self.children.get_mut(key) else {
+            return Ok(());
+        };
+        let live = match event {
+            ChildEvent::Spawned { .. } => return Ok(()),
             ChildEvent::Text { item_id, text } => {
-                if !self.children.children.contains_key(&key) {
-                    return Ok(());
-                }
-                let mut stream = ReplyStream::new(&text);
-                let shown = stream.finished();
-                let safe =
-                    normalized_text::<262_144>("text", clip_child_text(&shown)).or_frame()?;
-                out.push(child_live(
-                    &key,
-                    &item_id,
-                    Some(ChildTextRole::Assistant),
-                    ItemLifecycle::Streaming,
-                    None,
-                    NormalizedPayload::Text {
-                        text: safe,
-                        phase: None,
-                    },
-                )?);
+                let text = child_text(&text)?;
+                let said = NormalizedPayload::Text { text, phase: None };
+                let role = Some(ChildTextRole::Assistant);
+                child_live(key, &item_id, role, ItemLifecycle::Streaming, None, said)
             }
             ChildEvent::Thought { item_id, text } => {
-                if !self.children.children.contains_key(&key) {
-                    return Ok(());
-                }
-                let mut stream = ReplyStream::new(&text);
-                let shown = stream.finished();
-                let safe =
-                    normalized_text::<262_144>("thought", clip_child_text(&shown)).or_frame()?;
-                out.push(child_live(
-                    &key,
-                    &item_id,
-                    None,
-                    ItemLifecycle::Completed,
-                    None,
-                    NormalizedPayload::ThoughtSummary {
-                        summary: safe,
-                        duration_ms: None,
-                        estimated_tokens: None,
-                    },
-                )?);
-            }
-            ChildEvent::ToolProgress { id, progress } => {
-                let Some(row) = self.children.children.get(&key) else {
-                    return Ok(());
+                let thought = NormalizedPayload::ThoughtSummary {
+                    summary: child_text(&text)?,
+                    duration_ms: None,
+                    estimated_tokens: None,
                 };
-                let Some(tool) = row.tools.get(&id) else {
-                    return Ok(());
-                };
-                let progress = SafeText::new("toolProgress", progress.as_str())
-                    .ok()
-                    .map(Box::new);
-                out.push(child_live(
-                    &key,
-                    &id,
-                    None,
-                    ItemLifecycle::Streaming,
-                    Some(ToolState::InProgress),
-                    NormalizedPayload::ToolCall {
-                        category: tool.category,
-                        label: tool.label.clone(),
-                        input_summary: tool.input_summary.clone(),
-                        output_summary: None,
-                        locations: tool.locations.clone(),
-                        command_activity: Default::default(),
-                        execution: ToolExecution {
-                            progress,
-                            ..ToolExecution::default()
-                        },
-                    },
-                )?);
+                child_live(key, &item_id, None, ItemLifecycle::Completed, None, thought)
             }
             ChildEvent::ToolStart { id, name, input } => {
-                let Some(row) = self.children.children.get_mut(&key) else {
+                let spec = ToolSpec::from_call(&name, &input);
+                let tool = TrackedTool::new(turn_scoped_key(&id, None)?, &spec, turn.resources)?;
+                let started = child_tool(key, &id, ItemLifecycle::Streaming, &tool);
+                row.tools.insert(id, tool);
+                started
+            }
+            ChildEvent::ToolProgress { id, progress } => {
+                let Some(tool) = row.tools.get_mut(&id) else {
                     return Ok(());
                 };
-                let spec = ToolSpec::from_call(&name, &input);
-                let locations = map_locations(&spec.paths, resources)?;
-                let diff_label = (!spec.diffs.is_empty())
-                    .then(|| DiffStore::tool_label(&spec.diffs, resources))
-                    .flatten();
-                let label = match diff_label {
-                    Some(label) => label,
-                    None => safe_tool_label(&spec.label, &name)?,
+                tool.execution = ToolExecution {
+                    progress: SafeText::new("toolProgress", progress).ok().map(Box::new),
+                    ..ToolExecution::default()
                 };
-                let roots = resources.lexical_roots();
-                let input_summary = spec_input_summary(&spec, &roots);
-                let execution = spec_execution(&spec);
-                let payload = NormalizedPayload::ToolCall {
-                    category: spec.category,
-                    label: label.clone(),
-                    input_summary: input_summary.clone(),
-                    output_summary: None,
-                    locations: locations.clone(),
-                    command_activity: Default::default(),
-                    execution,
-                };
-                row.tools.insert(
-                    id.clone(),
-                    ChildTool {
-                        category: spec.category,
-                        label,
-                        input_summary,
-                        locations,
-                    },
-                );
-                out.push(child_live(
-                    &key,
-                    &id,
-                    None,
-                    ItemLifecycle::Streaming,
-                    Some(ToolState::InProgress),
-                    payload,
-                )?);
+                child_tool(key, &id, ItemLifecycle::Streaming, tool)
             }
             ChildEvent::ToolFinish { id, failed, text } => {
-                let Some(row) = self.children.children.get_mut(&key) else {
+                let Some(mut tool) = row.tools.remove(&id) else {
                     return Ok(());
                 };
-                let Some(tool) = row.tools.remove(&id) else {
-                    return Ok(());
+                tool.state = if failed {
+                    ToolState::Failed
+                } else {
+                    ToolState::Completed
                 };
-                let output_summary = text.and_then(|t| {
-                    let s = if tool.category == ToolCategory::Execute {
-                        sanitized_command_output(&t).ok()?
-                    } else {
-                        sanitized_content_output(&t).ok()?
-                    };
-                    SafeText::new("toolOutput", s).ok()
-                });
-                out.push(child_live(
-                    &key,
-                    &id,
-                    None,
-                    ItemLifecycle::Completed,
-                    Some(if failed {
-                        ToolState::Failed
-                    } else {
-                        ToolState::Completed
-                    }),
-                    NormalizedPayload::ToolCall {
-                        category: tool.category,
-                        label: tool.label,
-                        input_summary: tool.input_summary,
-                        output_summary,
-                        locations: tool.locations,
-                        command_activity: Default::default(),
-                        execution: ToolExecution::default(),
-                    },
-                )?);
+                tool.output_summary = text
+                    .and_then(|text| tool_output(tool.category, &text))
+                    .and_then(|text| SafeText::new("toolOutput", text).ok());
+                tool.execution = ToolExecution::default();
+                child_tool(key, &id, ItemLifecycle::Completed, &tool)
             }
             ChildEvent::Ended(outcome) => {
-                let Some(row) = self.children.children.remove(&key) else {
-                    return Ok(());
-                };
                 let (state, status) = match outcome {
                     ChildOutcome::Completed => ("completed", TurnState::Completed),
                     ChildOutcome::Failed => ("errored", TurnState::Failed),
                     ChildOutcome::Stopped => ("interrupted", TurnState::Interrupted),
                 };
-                let current_turn = identity.turn.map(|(t, _)| t);
-                if row.turn.is_some() && current_turn == row.turn.as_ref() {
-                    out.push(child_thread_event(identity, &key, &row, state)?);
+                if row.turn.is_some() && turn.id.turn_id == row.turn {
+                    turn.out.push(child_thread_event(turn, key, row, state)?);
                 }
+                self.children.remove(key);
                 let thread = ExternalId::new("childThreadId", key).or_frame()?;
-                out.push(AdapterEvent::ChildTurnStatus {
+                Ok(AdapterEvent::ChildTurnStatus {
                     child_thread_id: thread.clone(),
                     child_turn_id: thread,
                     status,
-                });
+                })
             }
-        }
+        };
+        turn.out.push(live?);
         Ok(())
     }
 }
 
+fn child_tool(
+    key: &str,
+    id: &str,
+    lifecycle: ItemLifecycle,
+    tool: &TrackedTool,
+) -> Result<AdapterEvent, AdapterRuntimeError> {
+    child_live(key, id, None, lifecycle, Some(tool.state), tool.payload())
+}
+
 fn child_thread_event(
-    identity: &TurnIds<'_>,
+    turn: &Turn<'_>,
     key: &str,
     row: &ChildRow,
     state: &str,
@@ -280,7 +163,7 @@ fn child_thread_event(
     };
     let external = ExternalId::new("externalItemId", format!("agent:{key}")).or_frame()?;
     Ok(AdapterEvent::ChildThreadItem {
-        id: identity.item_id(&external)?,
+        id: turn.item_id(&external)?,
         lifecycle: if state == "running" {
             ItemLifecycle::Started
         } else {
@@ -315,22 +198,6 @@ fn child_thread_event(
         },
         child_thread_id: ExternalId::new("childThreadId", key).or_frame()?,
     })
-}
-
-fn safe_tool_label(spec_label: &str, raw_name: &str) -> Result<SafeText<512>, AdapterRuntimeError> {
-    for candidate in [spec_label, raw_name] {
-        let trimmed = candidate.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(label) = normalized_label_text::<512>("toolLabel", trimmed)
-            .ok()
-            .filter(|label| !label.as_str().trim().is_empty())
-        {
-            return Ok(label);
-        }
-    }
-    SafeText::new("toolLabel", "Tool").or_frame()
 }
 
 fn child_live(

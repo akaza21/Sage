@@ -1,25 +1,27 @@
-use std::collections::BTreeMap;
-
 use sage_acp_protocol::{
-    contract::{RequiredText, SafeText},
+    contract::SafeText,
     file_diff::{PairAdmission, admit_pair, line_change_counts},
     intent::{
         ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
-        SafeResourceRef, UnavailableResourceReason,
+        UnavailableResourceReason,
     },
     lifecycle::ItemLifecycle,
 };
 use sage_core::limits::{DIFF_SIDE_BYTES_MAX, LIMITS};
 
 use super::super::tools::{ToolDiff, ToolSpec};
-use sage_acp_core::{
-    AdapterEvent, AdapterIdentity, AdapterRuntimeError, OrAdapterError, ResourceMapper,
+use super::{
+    Turn,
+    progress::{located, shown_resource},
 };
-use sage_acp_core::{normalized_label_text, push_pending_change, sanitize_permission_cwd};
+use sage_acp_core::{
+    AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper, normalized_label_text,
+    push_pending_change, sanitize_permission_cwd,
+};
 
 const DIFFS_PER_TURN: usize = LIMITS.wire.items_per_turn as usize;
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct RecordedDiff {
     tool_id: String,
     external_key: ExternalId,
@@ -27,19 +29,95 @@ struct RecordedDiff {
     old_text: String,
     new_text: String,
     whole_file: bool,
-    operation: FileChangeOperation,
-    additions: Option<u64>,
-    deletions: Option<u64>,
+    change: DiffSummary,
     resource: SafeResourceLocation,
-    mapped: Option<SafeResourceRef>,
     settled: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub(super) struct DiffSummary {
     pub(super) operation: FileChangeOperation,
     pub(super) additions: Option<u64>,
     pub(super) deletions: Option<u64>,
+}
+
+impl DiffSummary {
+    fn between(operation: FileChangeOperation, old: &str, new: &str) -> Self {
+        let (additions, deletions) = line_change_counts(old, new).unzip();
+        Self {
+            operation,
+            additions,
+            deletions,
+        }
+    }
+
+    fn with(self, next: Self) -> Self {
+        let sum = |a: Option<u64>, b| a.zip(b).map(|(a, b)| a.saturating_add(b)).or(a).or(b);
+        Self {
+            operation: self.operation,
+            additions: sum(self.additions, next.additions),
+            deletions: sum(self.deletions, next.deletions),
+        }
+    }
+}
+
+impl RecordedDiff {
+    fn facts(&self) -> Result<FileChangeFacts, AdapterRuntimeError> {
+        let summary = self.change.operation.describe(&self.resource);
+        Ok(FileChangeFacts {
+            resource: self.resource.clone(),
+            summary: SafeText::new("fileSummary", summary).or_frame()?,
+            additions: self.change.additions,
+            deletions: self.change.deletions,
+            operation: self.change.operation,
+        })
+    }
+
+    fn settle_whole_file(&mut self, created: bool, original: Option<&str>) {
+        match original {
+            Some(original) if original.len() > DIFF_SIDE_BYTES_MAX => return,
+            Some(original) if self.whole_file => {
+                original.clone_into(&mut self.old_text);
+                self.change.operation = FileChangeOperation::Updated;
+            }
+            Some(original) => self.widen_to(original),
+            None if created => {
+                self.old_text.clear();
+                self.change.operation = FileChangeOperation::Created;
+            }
+            None => return,
+        }
+        self.change = DiffSummary::between(self.change.operation, &self.old_text, &self.new_text);
+    }
+
+    fn widen_to(&mut self, original: &str) {
+        if self.old_text.is_empty()
+            || original.len() <= self.old_text.len()
+            || !original.contains(&self.old_text)
+        {
+            return;
+        }
+        let line = format!("{}\n", self.old_text);
+        let removes_line =
+            self.new_text.is_empty() && !self.old_text.ends_with('\n') && original.contains(&line);
+        let removed = if removes_line { &line } else { &self.old_text };
+        let updated = original.replace(removed, &self.new_text);
+        if updated.len() <= DIFF_SIDE_BYTES_MAX {
+            original.clone_into(&mut self.old_text);
+            self.new_text = updated;
+        }
+    }
+}
+
+pub(super) fn file_label(diff: &ToolDiff, resources: &dyn ResourceMapper) -> Option<SafeText<512>> {
+    let known = diff.old_text.is_some() || resources.map_existing(&diff.path).is_ok();
+    let operation = if known {
+        FileChangeOperation::Updated
+    } else {
+        FileChangeOperation::Created
+    };
+    let label = operation.describe(&shown_resource(&diff.path, resources));
+    normalized_label_text("toolLabel", &label).ok()
 }
 
 #[derive(Debug, Default)]
@@ -48,36 +126,9 @@ pub(super) struct DiffStore {
     admitted_pairs: usize,
 }
 
-pub(super) struct SettleDiffParams<'a> {
-    pub(super) tool_id: &'a str,
-    pub(super) succeeded: bool,
-    pub(super) is_create: bool,
-    pub(super) original_file: Option<&'a str>,
-}
-
 impl DiffStore {
-    pub(super) fn clear(&mut self) {
-        self.diffs.clear();
-        self.admitted_pairs = 0;
-    }
-
     pub(super) fn has_for_tool(&self, tool_id: &str) -> bool {
         self.diffs.iter().any(|entry| entry.tool_id == tool_id)
-    }
-
-    pub(super) fn tool_label(
-        diffs: &[ToolDiff],
-        resources: &dyn ResourceMapper,
-    ) -> Option<SafeText<512>> {
-        let first = diffs.first()?;
-        let op = if first.old_text.is_some() || resources.map_existing(&first.path).is_ok() {
-            FileChangeOperation::Updated
-        } else {
-            FileChangeOperation::Created
-        };
-        let mapped = map_diff_resource(&first.path, resources);
-        let raw = file_action_label(op, &mapped);
-        normalized_label_text::<512>("toolLabel", &raw).ok()
     }
 
     pub(super) fn open_tool_diffs(
@@ -85,174 +136,79 @@ impl DiffStore {
         tool_id: &str,
         row: &ExternalId,
         diffs: &[ToolDiff],
-        resources: &dyn ResourceMapper,
-        make_id: &impl Fn(&ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError>,
-        out: &mut Vec<AdapterEvent>,
+        turn: &mut Turn<'_>,
     ) -> Result<Option<DiffSummary>, AdapterRuntimeError> {
-        let mut primary_op = None;
-        let mut total_add: Option<u64> = None;
-        let mut total_del: Option<u64> = None;
-        for (index, diff) in diffs.iter().enumerate() {
-            if self.diffs.len() >= DIFFS_PER_TURN {
-                break;
-            }
-            let key: ExternalId =
-                RequiredText::new("externalItemId", format!("{}:diff:{index}", row.as_str()))
-                    .or_frame()?;
-            let mapped = resources.map_existing(&diff.path);
-            let existing_before = diff.old_text.is_none().then(|| {
-                mapped
-                    .as_ref()
-                    .ok()
-                    .and_then(|r| resources.read_diff_context(r))
+        let mut total = None;
+        let room = DIFFS_PER_TURN.saturating_sub(self.diffs.len());
+        for (index, diff) in diffs.iter().enumerate().take(room) {
+            let key = format!("{}:diff:{index}", row.as_str());
+            let mapped = turn.resources.map_existing(&diff.path);
+            let known = diff.old_text.is_some() || mapped.is_ok();
+            let old_text = diff.old_text.clone().or_else(|| {
+                let file = mapped.as_ref().ok()?;
+                turn.resources.read_diff_context(file)
             });
-            let (old_text, op) = match (&diff.old_text, existing_before.flatten()) {
-                (Some(old), _) => (old.clone(), FileChangeOperation::Updated),
-                (None, Some(existing)) => (existing, FileChangeOperation::Updated),
-                (None, None) if mapped.is_ok() => (String::new(), FileChangeOperation::Updated),
-                (None, None) => (String::new(), FileChangeOperation::Created),
+            let old_text = old_text.unwrap_or_default();
+            let operation = if known {
+                FileChangeOperation::Updated
+            } else {
+                FileChangeOperation::Created
             };
-            let counts = line_change_counts(&old_text, &diff.new_text);
-            primary_op.get_or_insert(op);
-            if let Some((a, d)) = counts {
-                total_add = Some(total_add.unwrap_or(0).saturating_add(a));
-                total_del = Some(total_del.unwrap_or(0).saturating_add(d));
-            }
-            let resource = match &mapped {
-                Ok(r) => SafeResourceLocation::Resource {
-                    resource: r.clone(),
-                },
-                Err(reason) => SafeResourceLocation::unavailable(*reason),
-            };
-            let summary = SafeText::new("fileSummary", op.describe(&resource)).or_frame()?;
-            let payload = NormalizedPayload::file_summary_only(
-                FileChangeFacts {
-                    resource: resource.clone(),
-                    summary,
-                    additions: counts.map(|(a, _)| a),
-                    deletions: counts.map(|(_, d)| d),
-                    operation: op,
-                },
-                false,
-            );
-            out.push(AdapterEvent::Item {
-                id: make_id(&key)?,
-                lifecycle: ItemLifecycle::Streaming,
-                tool_state: None,
-                payload,
-            });
-            self.diffs.push(RecordedDiff {
+            let opened = RecordedDiff {
                 tool_id: tool_id.to_owned(),
-                external_key: key,
+                external_key: ExternalId::new("externalItemId", key).or_frame()?,
                 path: diff.path.clone(),
+                change: DiffSummary::between(operation, &old_text, &diff.new_text),
                 old_text,
                 new_text: diff.new_text.clone(),
                 whole_file: diff.old_text.is_none(),
-                operation: op,
-                additions: counts.map(|(a, _)| a),
-                deletions: counts.map(|(_, d)| d),
-                resource,
-                mapped: mapped.ok(),
+                resource: located(mapped),
                 settled: false,
-            });
+            };
+            let payload = NormalizedPayload::file_summary_only(opened.facts()?, false);
+            turn.item(
+                &opened.external_key,
+                ItemLifecycle::Streaming,
+                None,
+                payload,
+            )?;
+            total = Some(total.map_or(opened.change, |sum: DiffSummary| sum.with(opened.change)));
+            self.diffs.push(opened);
         }
-        Ok(primary_op.map(|operation| DiffSummary {
-            operation,
-            additions: total_add,
-            deletions: total_del,
-        }))
+        Ok(total)
     }
 
     pub(super) fn settle_tool_diffs(
         &mut self,
-        params: SettleDiffParams<'_>,
-        resources: &dyn ResourceMapper,
-        make_id: &impl Fn(&ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError>,
-        out: &mut Vec<AdapterEvent>,
+        tool_id: &str,
+        succeeded: bool,
+        created: bool,
+        original_file: Option<&str>,
+        turn: &mut Turn<'_>,
     ) -> Result<Option<DiffSummary>, AdapterRuntimeError> {
-        let SettleDiffParams {
-            tool_id,
-            succeeded,
-            is_create,
-            original_file,
-        } = params;
-        let matching_count = self
-            .diffs
-            .iter()
-            .filter(|diff| diff.tool_id == tool_id && !diff.settled)
-            .count();
-        let mut primary_op = None;
-        let mut total_add: Option<u64> = None;
-        let mut total_del: Option<u64> = None;
-        for diff in &mut self.diffs {
-            if diff.tool_id != tool_id || diff.settled {
-                continue;
-            }
+        let open = |diff: &RecordedDiff| diff.tool_id == tool_id && !diff.settled;
+        let only_one = self.diffs.iter().filter(|diff| open(diff)).count() == 1;
+        let mut total = None;
+        for diff in self.diffs.iter_mut().filter(|diff| open(diff)) {
             diff.settled = true;
-            if succeeded && is_create && matching_count == 1 && original_file.is_none() {
-                diff.old_text.clear();
-                diff.operation = FileChangeOperation::Created;
-                let counts = line_change_counts(&diff.old_text, &diff.new_text);
-                diff.additions = counts.map(|(a, _)| a);
-                diff.deletions = counts.map(|(_, d)| d);
-            } else if succeeded
-                && matching_count == 1
-                && let Some(orig) = original_file
-                && orig.len() <= DIFF_SIDE_BYTES_MAX
-            {
-                if diff.whole_file {
-                    diff.old_text = orig.to_owned();
-                    diff.operation = FileChangeOperation::Updated;
-                } else if !diff.old_text.is_empty()
-                    && orig.len() > diff.old_text.len()
-                    && orig.contains(&diff.old_text)
-                {
-                    let line = format!("{}\n", diff.old_text);
-                    let removes_line = diff.new_text.is_empty()
-                        && !diff.old_text.ends_with('\n')
-                        && orig.contains(&line);
-                    let removed = if removes_line { &line } else { &diff.old_text };
-                    let updated = orig.replace(removed, &diff.new_text);
-                    if updated.len() <= DIFF_SIDE_BYTES_MAX {
-                        diff.old_text = orig.to_owned();
-                        diff.new_text = updated;
-                    }
-                }
-                let counts = line_change_counts(&diff.old_text, &diff.new_text);
-                diff.additions = counts.map(|(a, _)| a);
-                diff.deletions = counts.map(|(_, d)| d);
+            if succeeded && only_one {
+                diff.settle_whole_file(created, original_file);
             }
-            primary_op.get_or_insert(diff.operation);
-            if let Some(a) = diff.additions {
-                total_add = Some(total_add.unwrap_or(0).saturating_add(a));
-            }
-            if let Some(d) = diff.deletions {
-                total_del = Some(total_del.unwrap_or(0).saturating_add(d));
-            }
+            total = Some(total.map_or(diff.change, |sum: DiffSummary| sum.with(diff.change)));
             if succeeded
-                && diff.mapped.is_none()
-                && let Ok(fresh) = resources.map_existing(&diff.path)
+                && diff.resource.named().is_none()
+                && let Ok(resource) = turn.resources.map_existing(&diff.path)
             {
-                diff.resource = SafeResourceLocation::Resource {
-                    resource: fresh.clone(),
-                };
-                diff.mapped = Some(fresh);
+                diff.resource = SafeResourceLocation::Resource { resource };
             }
-            let summary =
-                SafeText::new("fileSummary", diff.operation.describe(&diff.resource)).or_frame()?;
-            let facts = FileChangeFacts {
-                resource: diff.resource.clone(),
-                summary,
-                additions: diff.additions,
-                deletions: diff.deletions,
-                operation: diff.operation,
-            };
-            let over_side_cap = diff.old_text.len() > DIFF_SIDE_BYTES_MAX
-                || diff.new_text.len() > DIFF_SIDE_BYTES_MAX;
-            if succeeded
-                && diff.mapped.is_some()
+            let facts = diff.facts()?;
+            let mapped = succeeded && diff.resource.named().is_some();
+            let too_big = [&diff.old_text, &diff.new_text]
+                .iter()
+                .any(|side| side.len() > DIFF_SIDE_BYTES_MAX);
+            if mapped
+                && !too_big
                 && self.admitted_pairs < DIFFS_PER_TURN
-                && !over_side_cap
                 && let PairAdmission::Admitted {
                     old_bytes,
                     new_bytes,
@@ -260,77 +216,38 @@ impl DiffStore {
                 } = admit_pair(&diff.old_text, &diff.new_text)
             {
                 self.admitted_pairs += 1;
-                let id = make_id(&diff.external_key)?;
-                out.push(AdapterEvent::Item {
-                    id: id.clone(),
-                    lifecycle: ItemLifecycle::Completed,
-                    tool_state: None,
-                    payload: NormalizedPayload::file_admitted(
-                        facts,
-                        0,
-                        (old_bytes as u64, new_bytes as u64),
-                        digest,
-                    ),
-                });
-                out.push(AdapterEvent::FilePair {
-                    id,
+                let sizes = (old_bytes as u64, new_bytes as u64);
+                let payload = NormalizedPayload::file_admitted(facts, 0, sizes, digest);
+                turn.item(&diff.external_key, ItemLifecycle::Completed, None, payload)?;
+                turn.out.push(AdapterEvent::FilePair {
+                    id: turn.item_id(&diff.external_key)?,
                     external_item_id: diff.external_key.clone(),
                     old_text: diff.old_text.clone(),
                     new_text: diff.new_text.clone(),
                 });
-            } else {
-                out.push(AdapterEvent::Item {
-                    id: make_id(&diff.external_key)?,
-                    lifecycle: if succeeded {
-                        ItemLifecycle::Completed
-                    } else {
-                        ItemLifecycle::Failed
-                    },
-                    tool_state: None,
-                    payload: NormalizedPayload::file_summary_only(
-                        facts,
-                        succeeded && (over_side_cap || diff.mapped.is_some()),
-                    ),
-                });
+                continue;
             }
+            let lifecycle = if succeeded {
+                ItemLifecycle::Completed
+            } else {
+                ItemLifecycle::Failed
+            };
+            let truncated = succeeded && (too_big || mapped);
+            let payload = NormalizedPayload::file_summary_only(facts, truncated);
+            turn.item(&diff.external_key, lifecycle, None, payload)?;
         }
-        Ok(primary_op.map(|operation| DiffSummary {
-            operation,
-            additions: total_add,
-            deletions: total_del,
-        }))
+        Ok(total)
     }
 
-    pub(super) fn drain_remaining(
+    pub(super) fn settle_open(
         &mut self,
         succeeded: bool,
-        resources: &dyn ResourceMapper,
-        make_id: &impl Fn(&ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError>,
-        out: &mut Vec<AdapterEvent>,
+        turn: &mut Turn<'_>,
     ) -> Result<(), AdapterRuntimeError> {
-        let tool_ids: Vec<String> = self
-            .diffs
-            .iter()
-            .filter(|diff| !diff.settled)
-            .map(|diff| diff.tool_id.clone())
-            .collect();
-        let mut seen = BTreeMap::new();
-        for tool_id in tool_ids {
-            if seen.insert(tool_id.clone(), ()).is_none() {
-                self.settle_tool_diffs(
-                    SettleDiffParams {
-                        tool_id: &tool_id,
-                        succeeded,
-                        is_create: false,
-                        original_file: None,
-                    },
-                    resources,
-                    make_id,
-                    out,
-                )?;
-            }
+        while let Some(open) = self.diffs.iter().find(|diff| !diff.settled) {
+            let tool_id = open.tool_id.clone();
+            self.settle_tool_diffs(&tool_id, succeeded, false, None, turn)?;
         }
-        self.clear();
         Ok(())
     }
 }
@@ -348,7 +265,7 @@ pub(super) fn pending_file_change(
         Err(UnavailableResourceReason::Missing) => "Create",
         Err(_) => "Write",
     };
-    let target = match map_diff_resource(&first.path, resources) {
+    let target = match shown_resource(&first.path, resources) {
         SafeResourceLocation::Resource { resource } => {
             Some(resource.relative_path.as_str().to_owned())
         }
@@ -367,33 +284,4 @@ pub(super) fn pending_file_change(
         push_pending_change(&mut text, &diff.path, old, &diff.new_text);
     }
     Some(text)
-}
-
-fn map_diff_resource(path: &str, resources: &dyn ResourceMapper) -> SafeResourceLocation {
-    match resources.map_existing(path) {
-        Ok(resource) => SafeResourceLocation::Resource { resource },
-        Err(UnavailableResourceReason::Missing) => match resources.map_missing_display(path) {
-            Some(resource) => SafeResourceLocation::Resource { resource },
-            None => SafeResourceLocation::unavailable(UnavailableResourceReason::Missing),
-        },
-        Err(reason) => SafeResourceLocation::unavailable(reason),
-    }
-}
-
-pub(super) fn file_action_label(
-    operation: FileChangeOperation,
-    resource: &SafeResourceLocation,
-) -> String {
-    let target = match resource {
-        SafeResourceLocation::Resource { resource } => {
-            let rel = resource.relative_path.as_str();
-            if rel.is_empty() { "file" } else { rel }
-        }
-        SafeResourceLocation::Unavailable { .. } => "file",
-    };
-    match operation {
-        FileChangeOperation::Created => format!("Created {target}"),
-        FileChangeOperation::Updated => format!("Edited {target}"),
-        FileChangeOperation::Deleted => format!("Deleted {target}"),
-    }
 }

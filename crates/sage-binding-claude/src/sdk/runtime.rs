@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -7,11 +7,9 @@ use super::{
     admission::AdmittedClaudeSdkBinding,
     bridge::{Inbound, SdkBridge},
     launch::SessionLaunch,
-    runtime_translate::{SdkTranslator, TurnIds, permissions::DenialRecord},
+    runtime_translate::SdkTranslator,
 };
-pub(super) use config_mgmt::{
-    ActiveSdkSession, ActiveTurn, DeliveryUnknown, InflightEgress, InflightOutcome,
-};
+pub(super) use config_mgmt::{ActiveSdkSession, ActiveTurn, InflightEgress, InflightOutcome};
 pub use factory::ClaudeSdkRuntimeFactory;
 use sage_acp_core::{
     ActivationMode, AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
@@ -21,7 +19,7 @@ use sage_acp_core::{
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
-    intent::{CapabilitySnapshotV1, ExternalId},
+    intent::{CapabilitySnapshotV1, ExternalId, GoalCapabilities},
     session_config::{ConfigIntent, SessionConfig},
 };
 
@@ -30,8 +28,6 @@ pub(in crate::sdk) struct ClaudeSdkRuntime {
     translator: SdkTranslator,
     capabilities: Option<CapabilitySnapshotV1>,
     active: Option<ActiveSdkSession>,
-    denials: BTreeMap<String, DenialRecord>,
-    next_denial_sequence: u64,
     next_egress_id: u64,
     next_turn_seq: u64,
     pending_session_open: Option<Option<ExternalId>>,
@@ -40,7 +36,7 @@ pub(in crate::sdk) struct ClaudeSdkRuntime {
     sanctioned_mode: Option<&'static str>,
     refusal_detail: Option<RefusalDetail>,
     deferred: Vec<AdapterEvent>,
-    delivery_unknown: Option<DeliveryUnknown>,
+    delivery_unknown: bool,
     native: Option<sage_acp_core::NativeRpcReply>,
     usage: Arc<sage_acp_protocol::usage::UsageCell>,
     sent: Vec<InflightEgress>,
@@ -60,6 +56,46 @@ pub(in crate::sdk) struct ClaudeSdkRuntime {
 }
 
 impl ClaudeSdkRuntime {
+    fn new(
+        binding: Arc<AdmittedClaudeSdkBinding>,
+        root: Option<sage_project::ProjectRootAuthority>,
+        mcp: sage_acp_core::McpAdmission,
+        epoch: RuntimeEpoch,
+        session_id: SageAgentSessionId,
+    ) -> Self {
+        Self {
+            bridge: None,
+            translator: SdkTranslator::default(),
+            capabilities: None,
+            active: None,
+            next_egress_id: 0,
+            next_turn_seq: 0,
+            pending_session_open: None,
+            pending_config: false,
+            selected_mode: None,
+            sanctioned_mode: None,
+            refusal_detail: None,
+            deferred: Vec::new(),
+            delivery_unknown: false,
+            native: None,
+            usage: Arc::default(),
+            sent: Vec::new(),
+            steering: Steering::default(),
+            started: None,
+            launch: None,
+            binding,
+            root,
+            mcp,
+            artifact_stream: Default::default(),
+            cwd: None,
+            titles: Default::default(),
+            epoch,
+            session_id,
+            held: Default::default(),
+            logged_init_tools: false,
+        }
+    }
+
     fn bridge(&mut self) -> Result<&mut SdkBridge, AdapterRuntimeError> {
         self.bridge.as_mut().or_operation()
     }
@@ -79,14 +115,9 @@ impl ClaudeSdkRuntime {
             .ok_or(AdapterRuntimeError::UnsupportedCommand)
     }
 
-    pub(super) fn reserve_request_id(&mut self) -> Result<u64, AdapterRuntimeError> {
-        let next = self
-            .next_egress_id
-            .checked_add(1)
-            .filter(|id| *id <= i64::MAX as u64)
-            .or_operation()?;
-        self.next_egress_id = next;
-        Ok(next)
+    fn goal_capabilities(&self) -> GoalCapabilities {
+        let bridge = self.bridge.as_ref();
+        bridge.map_or_else(Default::default, SdkBridge::goal_capabilities)
     }
 
     pub(super) fn has_open_turn(&self) -> bool {
@@ -96,7 +127,7 @@ impl ClaudeSdkRuntime {
     }
 
     pub(super) fn harness_turn_admitted(&self) -> bool {
-        self.delivery_unknown.is_none()
+        !self.delivery_unknown
             && !self.pending_config
             && !self.has_open_turn()
             && self.admitted_current_mode().is_some()
@@ -217,17 +248,10 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     }
 
     fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        let goal = self
-            .bridge
-            .as_ref()
-            .map(SdkBridge::goal_capabilities)
-            .unwrap_or_default();
-        self.capabilities
-            .as_ref()
-            .map(|capabilities| CapabilitySnapshotV1 {
-                goal,
-                ..capabilities.clone()
-            })
+        self.capabilities.clone().map(|mut capabilities| {
+            capabilities.goal = self.goal_capabilities();
+            capabilities
+        })
     }
 
     fn catalog_capabilities(&self) -> Option<CapabilitySnapshotV1> {
@@ -242,7 +266,9 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     }
 
     fn fork_session(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.fork_egress()
+        let config = self.binding.config_directory();
+        let sdk = self.bridge()?.fork(config, None).or_operation()?;
+        self.control_egress(&sdk)
     }
 
     fn release_fork(
@@ -264,11 +290,14 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     }
 
     fn read_usage(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.usage_request()
+        let sdk = self.bridge()?.usage_read().or_operation()?;
+        self.control_egress(&sdk)
     }
 
     fn abandon_passive_read(&mut self) {
-        self.abandon_passive_requests();
+        if let Some(bridge) = self.bridge.as_mut() {
+            bridge.abandon_passive_requests();
+        }
     }
 
     fn goal_state(&self) -> Option<&sage_acp_core::GoalState> {
@@ -323,20 +352,12 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     }
 
     fn unfinished_replies(&mut self) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {
-        let Some(active) = self.active.as_ref() else {
+        if !self.has_open_turn() {
             return Ok(Vec::new());
-        };
-        let Some(turn) = active.turn.as_ref() else {
-            return Ok(Vec::new());
-        };
-        let ids = TurnIds {
-            binding_digest: self.binding.binding_digest(),
-            runtime_epoch: self.epoch,
-            session_id: &self.session_id,
-            external_session_id: &active.external_id,
-            turn: Some((&turn.external_turn_id, &turn.client_message_id)),
-        };
-        ids.replies(self.translator.replies.close_all(false))
+        }
+        let mut turn = self.turn(&oversize::NoResources)?;
+        turn.replies(self.translator.replies.close_all(false))?;
+        Ok(turn.out)
     }
 
     fn adopt_turn(

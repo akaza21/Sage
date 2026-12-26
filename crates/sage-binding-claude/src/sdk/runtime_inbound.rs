@@ -1,12 +1,12 @@
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use super::super::{
     bridge::{BridgeEvent, Inbound},
     runtime_translate::{auth_refusal_detail, conversation_missing},
 };
-use super::{
-    ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, sdk_frame,
-};
+use super::{ActiveSdkSession, ClaudeSdkRuntime, sdk_capabilities, sdk_frame};
 use sage_acp_core::{
     AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
     EgressToken, OrAdapterError, ResourceMapper,
@@ -71,24 +71,12 @@ impl ClaudeSdkRuntime {
         if !self.harness_turn_admitted() {
             return Err(AdapterRuntimeError::Operation);
         }
-        let seq = self.next_turn_seq.checked_add(1).or_operation()?;
-        let client_request_id = seq.to_string();
-        let external_turn_id =
-            ExternalId::new("externalTurnId", format!("prompt-{seq}")).or_operation()?;
         let native_mode = self.admitted_current_mode().or_operation()?;
-        self.next_turn_seq = seq;
-        self.translator.begin_prompt(&client_request_id);
+        let turn = self.next_turn(client_message_id, native_mode)?;
         self.bridge()?
-            .adopt(client_request_id.clone())
+            .adopt(turn.client_request_id.clone())
             .or_operation()?;
-        let active = self.active.as_mut().or_operation()?;
-        active.turn = Some(ActiveTurn {
-            client_request_id,
-            external_turn_id,
-            client_message_id,
-            cancel_written: false,
-            native_mode,
-        });
+        self.open_turn(turn)?;
         let mut batch = AdapterBatchBuilder::new();
         if !self.translate(&mut batch, inbound, resources)? {
             self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
@@ -102,122 +90,76 @@ impl ClaudeSdkRuntime {
         inbound: Inbound,
         resources: &dyn ResourceMapper,
     ) -> Result<bool, AdapterRuntimeError> {
-        let mut observed = false;
-        for event in std::mem::take(&mut self.deferred) {
-            observed = true;
-            self.held.push_event(batch, event)?;
-        }
-        for event in self.steering.answers(inbound.steers) {
-            observed = true;
-            self.held.push_event(batch, event)?;
-        }
+        let mut out = std::mem::take(&mut self.deferred);
+        out.extend(self.steering.answers(inbound.steers));
         self.answered(inbound.native, inbound.usage);
-        for event in inbound.session {
-            if let Some(active) = &self.active {
+        if let Some(active) = &self.active {
+            out.extend(inbound.session.into_iter().map(|event| {
                 let id = self.session_identity(active.external_id.clone());
-                observed = true;
-                self.held
-                    .push_event(batch, AdapterEvent::Session { id, event })?;
-            }
+                AdapterEvent::Session { id, event }
+            }));
         }
         if !inbound.children.is_empty() {
-            let mut out = Vec::new();
-            let ids = super::delivery::turn_ids_of(
-                &self.binding,
-                self.epoch,
-                &self.session_id,
-                self.active.as_ref(),
-            )?;
+            let mut turn = self.turn(resources)?;
             for (key, child) in inbound.children {
                 self.translator
-                    .translate_child_event(key, child, &ids, resources, &mut out)?;
+                    .translate_child_event(&key, child, &mut turn)?;
             }
-            for event in out {
-                observed = true;
-                self.held.push_event(batch, event)?;
-            }
+            out.append(&mut turn.out);
         }
         for event in inbound.events {
-            if self.handle_bridge_event(event, batch, resources, &mut observed)? {
+            if let Some(mode) = self.bridge_event(event, resources, &mut out)? {
+                self.held.push_all_events(batch, out)?;
+                self.push_mode_violation(&mode, batch)?;
                 return Ok(true);
             }
         }
+        let observed = !out.is_empty();
+        self.held.push_all_events(batch, out)?;
         for reply in inbound.replies {
             self.held.push_egress(batch, settling(&reply)?)?;
         }
         Ok(observed)
     }
 
-    fn handle_bridge_event(
+    fn bridge_event(
         &mut self,
         event: BridgeEvent,
-        batch: &mut AdapterBatchBuilder,
         resources: &dyn ResourceMapper,
-        observed: &mut bool,
-    ) -> Result<bool, AdapterRuntimeError> {
+        out: &mut Vec<AdapterEvent>,
+    ) -> Result<Option<String>, AdapterRuntimeError> {
         match event {
             BridgeEvent::Initialized => {
-                let goal = self
-                    .bridge
-                    .as_ref()
-                    .map(SdkBridge::goal_capabilities)
-                    .unwrap_or_default();
-                let mut capabilities = sdk_capabilities(
-                    self.binding.harness_version(),
-                    self.binding_is_characterised(),
-                    goal,
-                );
-                capabilities.rewind.fork_at &= self.binding_is_characterised();
+                let characterised = self.binding_is_characterised();
+                let goal = self.goal_capabilities();
+                let mut capabilities =
+                    sdk_capabilities(self.binding.harness_version(), characterised, goal);
+                capabilities.rewind.fork_at &= characterised;
                 self.capabilities = Some(capabilities.clone());
-                *observed = true;
-                self.held
-                    .push_event(batch, AdapterEvent::Initialized { capabilities })?;
+                out.push(AdapterEvent::Initialized { capabilities });
             }
             BridgeEvent::SessionReady(commands) => {
                 let expected = self.pending_session_open.take().or_frame()?;
-                let external_str = self
-                    .bridge
-                    .as_ref()
-                    .map(SdkBridge::session_id_str)
-                    .or_frame()?;
-                let external_id = ExternalId::new("externalSessionId", external_str).or_frame()?;
-                if expected.as_ref().is_some_and(|exp| exp != &external_id) {
+                let bridge = self.bridge.as_ref().or_frame()?;
+                let external_id =
+                    ExternalId::new("externalSessionId", bridge.session_id_str()).or_frame()?;
+                if expected.is_some_and(|expected| expected != external_id) {
                     return Err(AdapterRuntimeError::Frame);
                 }
-                let config = self
-                    .bridge
-                    .as_ref()
-                    .and_then(SdkBridge::session_settings)
-                    .or_frame()?
-                    .session_config()
-                    .or_frame()?;
+                let settings = bridge.session_settings().or_frame()?;
                 self.active = Some(ActiveSdkSession {
                     external_id: external_id.clone(),
                     turn: None,
-                    config,
+                    config: settings.session_config().or_frame()?,
                     commands: Default::default(),
                 });
                 self.apply_commands(commands)?;
                 let id = self.session_identity(external_id);
-                *observed = true;
-                self.held
-                    .push_event(batch, AdapterEvent::SessionReady { id, loaded: false })?;
+                out.push(AdapterEvent::SessionReady { id, loaded: false });
             }
-            BridgeEvent::CommandsUpdated(commands) => {
-                self.apply_commands(commands)?;
-            }
-            BridgeEvent::ModeUpdated(mode) => {
-                if self.apply_mode_updated(mode, batch)? {
-                    *observed = true;
-                    return Ok(true);
-                }
-            }
-            BridgeEvent::ConfigUpdated(settings) => {
-                if self.apply_config_updated(settings, batch)? {
-                    *observed = true;
-                    return Ok(true);
-                }
-            }
+            BridgeEvent::CommandsUpdated(commands) => self.apply_commands(commands)?,
+            BridgeEvent::ModeUpdated(mode) => return self.apply_mode_updated(&mode),
+            BridgeEvent::ConfigUpdated(settings) => return self.apply_config_updated(&settings),
             BridgeEvent::ConfigRefused => {
                 self.pending_config = false;
                 return Err(AdapterRuntimeError::ConfigMutationRejected);
@@ -232,140 +174,44 @@ impl ClaudeSdkRuntime {
             BridgeEvent::RateLimitWindow {
                 limit_reached,
                 window,
-            } => {
-                self.usage.upsert_window(limit_reached, window);
+            } => self.usage.upsert_window(limit_reached, window),
+            BridgeEvent::ToolInputStart { id, name } => {
+                self.artifact_stream.start_tool(&id, &name);
             }
-            ev @ (BridgeEvent::ToolInputStart { .. }
-            | BridgeEvent::ToolInputDelta { .. }
-            | BridgeEvent::ToolInputStop { .. }) => self.handle_artifact_stream_event(ev),
+            BridgeEvent::ToolInputDelta { id, partial_json } => {
+                let artifacts = self.mcp.artifact_capability().map(Arc::as_ref);
+                self.artifact_stream
+                    .push_json_delta(&id, &partial_json, artifacts);
+            }
+            BridgeEvent::ToolInputStop { id } => {
+                let artifacts = self.mcp.artifact_capability().map(Arc::as_ref);
+                self.artifact_stream.finish_tool(&id, artifacts);
+            }
             BridgeEvent::TurnEnd {
                 client_request_id,
                 outcome,
             } => {
                 self.artifact_stream.clear();
-                let active_turn_matches = self
-                    .active
-                    .as_ref()
-                    .and_then(|a| a.turn.as_ref())
-                    .is_some_and(|t| t.client_request_id == client_request_id);
-                if !active_turn_matches {
-                    return Err(AdapterRuntimeError::Frame);
-                }
-                let mut out = Vec::new();
-                let ids = super::delivery::turn_ids_of(
-                    &self.binding,
-                    self.epoch,
-                    &self.session_id,
-                    self.active.as_ref(),
-                )?;
-                let refusal = self
-                    .translator
-                    .translate_turn_end(outcome, &ids, resources, &mut out)?;
-                if let Some(refusal) = refusal {
-                    if let Some(active) = self.active.as_mut() {
-                        active.turn = None;
-                    }
-                    self.deferred.clear();
-                    self.refusal_detail = Some(refusal);
+                let mut turn = self.turn(resources)?;
+                let active = self.active.as_mut().or_frame()?;
+                active
+                    .turn
+                    .take_if(|turn| turn.client_request_id == client_request_id)
+                    .or_frame()?;
+                let refusal = self.translator.translate_turn_end(outcome, &mut turn)?;
+                if refusal.is_some() {
+                    self.refusal_detail = refusal;
                     return Err(AdapterRuntimeError::SignInRequired);
                 }
-                for ev in out {
-                    *observed = true;
-                    self.held.push_event(batch, ev)?;
-                }
-                if let Some(active) = self.active.as_mut() {
-                    active.turn = None;
-                }
+                out.append(&mut turn.out);
             }
-            turn_event => {
-                let mut out = Vec::new();
-                let ids = super::delivery::turn_ids_of(
-                    &self.binding,
-                    self.epoch,
-                    &self.session_id,
-                    self.active.as_ref(),
-                )?;
-                match turn_event {
-                    BridgeEvent::Text {
-                        item_id,
-                        text,
-                        complete,
-                    } => {
-                        self.translator
-                            .translate_text(item_id, text, complete, &ids, &mut out)?;
-                    }
-                    BridgeEvent::Thought {
-                        text,
-                        estimated_tokens,
-                    } => {
-                        self.translator.translate_thought(
-                            text,
-                            estimated_tokens,
-                            &ids,
-                            &mut out,
-                        )?;
-                    }
-                    BridgeEvent::CompactionNotice => {
-                        self.translator.translate_compaction(&ids, &mut out)?;
-                    }
-                    BridgeEvent::Plan(entries) => {
-                        self.translator.translate_plan(entries, &ids, &mut out)?;
-                    }
-                    BridgeEvent::ToolStart(start) => self
-                        .translator
-                        .translate_tool_start(start, &ids, resources, &mut out)?,
-                    BridgeEvent::ToolRunning { id } => {
-                        self.translator.tool_running_update(&id, &ids, &mut out)?
-                    }
-                    BridgeEvent::ToolProgress {
-                        id,
-                        output,
-                        progress,
-                    } => self
-                        .translator
-                        .translate_tool_progress(&id, output, progress, &ids, &mut out)?,
-                    BridgeEvent::ToolFinish(finish) => self
-                        .translator
-                        .translate_tool_finish(*finish, &ids, resources, &mut out)?,
-                    BridgeEvent::PermissionAsk(ask) => {
-                        self.translator.translate_permission_ask(
-                            *ask,
-                            &ids,
-                            &mut self.denials,
-                            &mut self.next_denial_sequence,
-                            resources,
-                            &mut out,
-                        )?;
-                    }
-                    BridgeEvent::PermissionWithdrawn {
-                        wire_id,
-                        tool_goes_on,
-                    } => {
-                        self.translator.resolve_withdrawn(
-                            (&wire_id, tool_goes_on),
-                            &ids,
-                            &mut self.denials,
-                            resources,
-                            &mut out,
-                        )?;
-                    }
-                    BridgeEvent::Usage { used, size } => {
-                        self.translator
-                            .translate_usage(used, size, &ids, &mut out)?;
-                    }
-                    BridgeEvent::TurnSpend(spend) => {
-                        self.translator
-                            .translate_turn_spend(spend, &ids, &mut out)?;
-                    }
-                    _ => unreachable!(),
-                }
-                for ev in out {
-                    *observed = true;
-                    self.held.push_event(batch, ev)?;
-                }
+            event => {
+                let mut turn = self.turn(resources)?;
+                self.translator.translate(event, &mut turn)?;
+                out.append(&mut turn.out);
             }
         }
-        Ok(false)
+        Ok(None)
     }
 }
 

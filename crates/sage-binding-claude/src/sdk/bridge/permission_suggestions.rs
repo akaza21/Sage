@@ -5,7 +5,7 @@ use sage_acp_core::{MessageFields, sanitize_permission_command_with_roots};
 use sage_core::text::clip_utf8;
 
 pub(super) const ALLOW_ONCE: &str = "allow_once";
-pub(super) const ANSWER: &str = "answer";
+pub(in crate::sdk) const ANSWER: &str = "answer";
 pub(super) const ALLOW_EDITS: &str = "allow-always-accept-edits";
 const ALLOW_INTO: &str = "allow-always-";
 

@@ -31,6 +31,7 @@ mod types;
 mod usage;
 
 pub(in crate::sdk) use outbound::BridgeCommand;
+pub(in crate::sdk) use permission_suggestions::ANSWER;
 pub(super) use types::*;
 pub(super) use usage::{UsageReply, parse_usage_probe_outcome, read_request as usage_read_request};
 
@@ -277,7 +278,7 @@ impl SdkBridge {
     }
 }
 
-fn refusal(request_id: &str, error: &str) -> Value {
+pub(super) fn refusal(request_id: &str, error: &str) -> Value {
     json!({
         "type": "control_response",
         "response": {"subtype": "error", "request_id": request_id, "error": error},
