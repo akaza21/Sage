@@ -1,7 +1,7 @@
 //! The pictures of a chat, decoded once and kept while the chat is open.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -188,6 +188,11 @@ impl ImageCache {
                 _ => {}
             }
         }
+        let mut seen = HashSet::new();
+        viewed.retain(|picture| {
+            let image = picture.decoded.as_ref();
+            image.is_none_or(|image| seen.insert(image.id))
+        });
         viewed
     }
 }
