@@ -4,8 +4,8 @@ use std::{
 };
 
 use crate::{
-    ActivationProcessDriver, ActivationProjectionRecoveryHandoff, ActivationZeroProcessHandoff,
-    BlockingStdout, ProjectIntentAuthority, RunnerProcessControl, RuntimeHost,
+    ActivationProcessDriver, ActivationZeroProcessHandoff, BlockingStdout, ProjectIntentAuthority,
+    RunnerProcessControl, RuntimeHost,
 };
 
 use crate::{
@@ -55,7 +55,7 @@ pub enum ActivationStartFailure<H: HarnessProcess<Tree: RunnerProcessControl>> {
         substep: RunnerStartSubstep,
     },
     Projection {
-        handoff: ActivationProjectionRecoveryHandoff<H>,
+        handoff: ActivationZeroProcessHandoff<H>,
         substep: RunnerStartSubstep,
     },
     Retained {
@@ -65,6 +65,32 @@ pub enum ActivationStartFailure<H: HarnessProcess<Tree: RunnerProcessControl>> {
     OwnedByRunner {
         substep: RunnerStartSubstep,
     },
+}
+
+impl<H: HarnessProcess<Tree: RunnerProcessControl>> ActivationStartFailure<H> {
+    /// Stops the agent process and hands back whatever is left of it.
+    pub(crate) fn stopping(
+        mut driver: ActivationProcessDriver<H>,
+        substep: RunnerStartSubstep,
+        deadline: Instant,
+    ) -> Self {
+        driver.fail_before_runner();
+        match driver.take_zero_process_handoff_before(deadline) {
+            Ok(handoff) => Self::Teardown { handoff, substep },
+            Err(failure) => {
+                tracing::warn!(
+                    activation_checkpoint = "live_runner.startup.recover",
+                    teardown_error = ?failure.error,
+                    ?substep,
+                    "ACP startup recovery retained driver after teardown wait failed"
+                );
+                Self::Retained {
+                    driver: failure.driver,
+                    substep,
+                }
+            }
+        }
+    }
 }
 
 pub(crate) struct RunInput<

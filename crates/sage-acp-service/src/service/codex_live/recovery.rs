@@ -166,7 +166,7 @@ impl Lane<'_> {
                 driver.fail_before_runner();
                 match driver.take_zero_process_handoff_before(deadline) {
                     Ok(handoff) => {
-                        let (_, journal, _) = handoff.parts.into_parts();
+                        let journal = handoff.parts.journal;
                         self.shutdown_journal(abort, journal, handoff.proof)
                     }
                     Err(failure) => Err(PendingCodexRecovery::Driver {

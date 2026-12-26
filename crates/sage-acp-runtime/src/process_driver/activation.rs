@@ -5,6 +5,7 @@ mod diagnostic;
 mod exit;
 mod handoff;
 
+use crate::adapter_pump::ingress::unadmittable::StdoutRead;
 use crate::{
     ActivationFlush, ActivationJournal, ActivationPump, ActivationPumpError, ActivationStartupStep,
     ProcessTreeControl, StdinTransport,
@@ -55,17 +56,11 @@ pub struct ActivationProcessDriver<
     pending_exit: Option<PendingExit>,
 }
 
-pub(super) type RetainedActivationDriverConstruction<H, J> = Result<
-    ActivationProcessDriver<H, J>,
-    Box<(
-        ActivationPump<<H as HarnessProcess>::Adapter, J, <H as HarnessProcess>::Resources>,
-        <H as HarnessProcess>::Input,
-        <H as HarnessProcess>::Tree,
-        RuntimeOwner,
-        Arc<dyn DriverClock>,
-        ActivationDriverError,
-    )>,
->;
+type UnboundActivation<H, J> = Box<(
+    ActivationPump<<H as HarnessProcess>::Adapter, J, <H as HarnessProcess>::Resources>,
+    <H as HarnessProcess>::Input,
+    <H as HarnessProcess>::Tree,
+)>;
 
 impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
     pub fn new_retained(
@@ -74,18 +69,11 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
         control: H::Tree,
         owner: RuntimeOwner,
         clock: Arc<dyn DriverClock>,
-    ) -> RetainedActivationDriverConstruction<H, J> {
+    ) -> Result<Self, UnboundActivation<H, J>> {
         if pump.runtime_owner() != owner
             || owner.runtime_epoch == sage_acp_protocol::contract::RuntimeEpoch::ZERO
         {
-            return Err(Box::new((
-                pump,
-                transport,
-                control,
-                owner,
-                clock,
-                ActivationDriverError::IdentityMismatch,
-            )));
+            return Err(Box::new((pump, transport, control)));
         }
         Ok(Self {
             pump,
@@ -210,7 +198,11 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
         now_millis: i64,
     ) -> Result<DriverProgress, ActivationDriverError> {
         let mut progress = DriverProgress::default();
-        let mut produced = match self.pump.push_stdout_chunk(chunk, now_millis).await {
+        let mut produced = match self
+            .pump
+            .read_stdout(StdoutRead::Chunk(chunk), now_millis)
+            .await
+        {
             Ok(produced) => produced,
             Err(error) => {
                 self.log_frame_failure("activation.accept_chunk", chunk, &error);
@@ -223,7 +215,11 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
                 self.flush_all(&mut progress)?;
             }
             self.dispatch_urgent(mailbox, &mut progress)?;
-            produced = match self.pump.drain_stdout(now_millis).await {
+            produced = match self
+                .pump
+                .read_stdout(StdoutRead::Buffered, now_millis)
+                .await
+            {
                 Ok(produced) => produced,
                 Err(error) => {
                     let driver_error = self.pump_error(error);
@@ -241,7 +237,7 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
         loop {
             let produced = self
                 .pump
-                .finish_stdout(now_millis)
+                .read_stdout(StdoutRead::End, now_millis)
                 .await
                 .map_err(|error| self.pump_error(error))?;
             if !produced {

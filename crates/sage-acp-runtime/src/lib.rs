@@ -26,7 +26,7 @@ pub use activation_pump::{
     ActivatedSession, ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
     ActivationPump, ActivationPumpError, ActivationReceipt, CoordinatorActivationHandoff,
     CoordinatorActivationJournal, CoordinatorShutdownHandoff, IdleActivationParts,
-    RecoveryActivationParts, TeardownActivationParts, intersect_capabilities,
+    StoppedActivationParts, intersect_capabilities,
 };
 pub use adapter_pump::steer::steered_prompt_items;
 pub use adapter_pump::{
@@ -51,17 +51,17 @@ pub use notifier::{
 };
 pub(crate) use process_driver::ReaderTerminal;
 pub use process_driver::{
-    ActivationDriverError, ActivationProcessDriver, ActivationProjectionRecoveryHandoff,
-    ActivationRebindFailure, ActivationStartFailure, ActivationZeroProcessHandoff,
-    ActiveCloseBeginState, BlockingStdout, BlockingStdoutReader, CloseError, CloseFailure,
-    ClosingProcessWrite, CompletedActivationDriverParts, CoordinatorZeroToken, DriverClock,
-    DriverError, DriverMailbox, DriverProgress, FirstTurnBindError, FirstTurnBindFailure,
-    FirstTurnWorkerContext, HarnessProcess, LiveRunnerExit, LiveRunnerHandle,
-    MailboxError as DriverMailboxError, PrepareTurnError, PrepareTurnFailure,
-    PreparedActivationTurn, PreparedDriverTurn, PreparedProcessWrite, PreparedWriteError,
-    ProcessAdapterDriver, ProcessLivePort, ProcessOf, ProcessTreeControl, RunnerControl,
-    RunnerProcessControl, RunnerStartSubstep, StdinTransport, SystemDriverClock, TeardownCause,
-    TreeLeaseOwner, WorkerZeroProof, WriteFenceError, ZeroCloseState, ZeroProcessHandoff,
+    ActivationDriverError, ActivationProcessDriver, ActivationRebindFailure,
+    ActivationStartFailure, ActivationZeroProcessHandoff, ActiveCloseBeginState, BlockingStdout,
+    BlockingStdoutReader, CloseError, CloseFailure, ClosingProcessWrite,
+    CompletedActivationDriverParts, CoordinatorZeroToken, DriverClock, DriverError, DriverMailbox,
+    DriverProgress, FirstTurnBindError, FirstTurnBindFailure, FirstTurnWorkerContext,
+    HarnessProcess, LiveRunnerExit, LiveRunnerHandle, MailboxError as DriverMailboxError,
+    PrepareTurnError, PrepareTurnFailure, PreparedActivationTurn, PreparedDriverTurn,
+    PreparedProcessWrite, PreparedWriteError, ProcessAdapterDriver, ProcessLivePort, ProcessOf,
+    ProcessTreeControl, RunnerControl, RunnerProcessControl, RunnerStartSubstep, StdinTransport,
+    SystemDriverClock, TeardownCause, TreeLeaseOwner, WorkerZeroProof, WriteFenceError,
+    ZeroCloseState, ZeroProcessHandoff,
 };
 pub use projection_publisher::{
     ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher, TurnNotice,

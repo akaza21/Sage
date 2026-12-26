@@ -201,34 +201,18 @@ fn recover_activation_startup<H: HarnessProcess<Tree: RunnerProcessControl>>(
     let failure = match driver.take_projection_recovery_before(deadline) {
         Ok(handoff) => handle::ActivationStartFailure::Projection { handoff, substep },
         Err(failure) => {
-            let error = failure.error;
-            let mut driver = failure.driver;
-            driver.fail_before_runner();
-            if matches!(error, ActivationDriverError::Tree) {
+            if matches!(failure.error, ActivationDriverError::Tree) {
                 tracing::warn!(
                     activation_checkpoint = "live_runner.startup.recover",
-                    projection_error = ?error,
+                    projection_error = ?failure.error,
                     ?substep,
                     "ACP startup recovery retained driver after projection convergence timeout"
                 );
+                let mut driver = failure.driver;
+                driver.fail_before_runner();
                 handle::ActivationStartFailure::Retained { driver, substep }
             } else {
-                match driver.take_zero_process_handoff_before(deadline) {
-                    Ok(handoff) => handle::ActivationStartFailure::Teardown { handoff, substep },
-                    Err(teardown_failure) => {
-                        tracing::warn!(
-                            activation_checkpoint = "live_runner.startup.recover",
-                            projection_error = ?error,
-                            teardown_error = ?teardown_failure.error,
-                            ?substep,
-                            "ACP startup recovery retained driver after teardown wait failed"
-                        );
-                        handle::ActivationStartFailure::Retained {
-                            driver: teardown_failure.driver,
-                            substep,
-                        }
-                    }
-                }
+                handle::ActivationStartFailure::stopping(failure.driver, substep, deadline)
             }
         }
     };

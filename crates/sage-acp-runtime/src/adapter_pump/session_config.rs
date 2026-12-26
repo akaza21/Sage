@@ -170,11 +170,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         if self.teardown {
             return Err(HostError::RecoveryRequired);
         }
-        let result = poll_title(&mut self.adapter, cancel, transport);
-        if result.is_err() {
-            self.teardown = true;
-        }
-        result
+        poll_title(&mut self.adapter, cancel, transport).inspect_err(|_| self.teardown = true)
     }
     pub(crate) fn title_started(&mut self) {
         if !self.teardown {

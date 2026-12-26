@@ -76,20 +76,11 @@ impl LiveRunnerHandle {
         cleanup_deadline: Instant,
     ) -> Result<(), ActivationStartFailure<H>> {
         if startup_deadline > cleanup_deadline || Instant::now() >= startup_deadline {
-            let mut activation = activation;
-            activation.fail_before_runner();
-            return Err(
-                match activation.take_zero_process_handoff_before(cleanup_deadline) {
-                    Ok(handoff) => ActivationStartFailure::Teardown {
-                        handoff,
-                        substep: RunnerStartSubstep::Timeout,
-                    },
-                    Err(failure) => ActivationStartFailure::Retained {
-                        driver: failure.driver,
-                        substep: RunnerStartSubstep::Timeout,
-                    },
-                },
-            );
+            return Err(ActivationStartFailure::stopping(
+                activation,
+                RunnerStartSubstep::Timeout,
+                cleanup_deadline,
+            ));
         }
         let mut retained = self.lock_thread();
         if retained.is_some() {
@@ -127,20 +118,10 @@ impl LiveRunnerHandle {
             },
         )
         .map_err(|_| {
-            let mut driver = lock(&activation)
+            let driver = lock(&activation)
                 .take()
                 .expect("failed thread spawn retains activation");
-            driver.fail_before_runner();
-            match driver.take_zero_process_handoff_before(cleanup_deadline) {
-                Ok(handoff) => ActivationStartFailure::Teardown {
-                    handoff,
-                    substep: RunnerStartSubstep::Spawn,
-                },
-                Err(failure) => ActivationStartFailure::Retained {
-                    driver: failure.driver,
-                    substep: RunnerStartSubstep::Spawn,
-                },
-            }
+            ActivationStartFailure::stopping(driver, RunnerStartSubstep::Spawn, cleanup_deadline)
         })?;
         *retained = Some(worker);
         match startup.recv_timeout(startup_deadline.saturating_duration_since(Instant::now())) {

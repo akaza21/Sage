@@ -1,14 +1,13 @@
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper,
 };
+use sage_acp_protocol::intent::SafeResourceRef;
 use sage_core::limits::LIMITS;
 
-#[cfg(any(test, feature = "test-support"))]
-use super::payload::finalize_event_payload;
 use super::{
     AdapterPump,
     batch_journal::AdapterBatchJournal,
-    coalescer::DeferredIngressState,
+    coalescer::NormalizedFact,
     error::{AdapterPumpError, NonfatalRefusal},
     events::DurableAdapterEvent,
     normalize::{
@@ -17,15 +16,21 @@ use super::{
     },
 };
 
-mod decode;
 mod harness_turn;
-mod held;
+mod preamble;
 mod request_deadlines;
-mod shape;
 mod teardown;
 pub(crate) mod unadmittable;
-use shape::IngestMode;
-use unadmittable::{DecodedStep, recover_or_route_dense_frame};
+use unadmittable::{
+    DecodedStep, IngestFailure, StdoutRead, ingest_frame, route_unadmittable_envelope,
+};
+
+/// What a refused setting or sign-in means for the frame that carries it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OnRefusal {
+    Report,
+    Skip,
+}
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     #[cfg(any(test, feature = "test-support"))]
@@ -34,13 +39,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         chunk: &[u8],
         now_millis: i64,
     ) -> Result<bool, AdapterPumpError> {
-        let frame = match self.decode_chunk(chunk) {
-            Ok(frame) => frame,
-            Err(AdapterPumpError::Frame(failure)) => return self.latch_frame(failure),
-            Err(error) => return Err(error),
-        };
-        self.accept_optional(frame, now_millis, IngestMode::Immediate)
-            .await
+        let accepted = self.push_stdout_chunk_deferred(chunk, now_millis).await?;
+        self.flush_pending().await?;
+        Ok(accepted)
     }
 
     pub(crate) async fn push_stdout_chunk_deferred(
@@ -48,14 +49,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         chunk: &[u8],
         now_millis: i64,
     ) -> Result<bool, AdapterPumpError> {
-        let frame = match self.decode_chunk(chunk) {
-            Ok(frame) => frame,
-            Err(AdapterPumpError::Frame(failure)) => {
-                return self.fail_deferred_frame(failure).await;
-            }
-            Err(error) => return Err(error),
-        };
-        self.accept_optional(frame, now_millis, IngestMode::Deferred)
+        self.read_stdout(StdoutRead::Chunk(chunk), now_millis, OnRefusal::Report)
             .await
     }
 
@@ -63,14 +57,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &mut self,
         now_millis: i64,
     ) -> Result<bool, AdapterPumpError> {
-        let frame = match self.decode_pending() {
-            Ok(frame) => frame,
-            Err(AdapterPumpError::Frame(failure)) => {
-                return self.fail_deferred_frame(failure).await;
-            }
-            Err(error) => return Err(error),
-        };
-        self.accept_optional(frame, now_millis, IngestMode::Deferred)
+        self.read_stdout(StdoutRead::Buffered, now_millis, OnRefusal::Report)
             .await
     }
 
@@ -78,92 +65,88 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &mut self,
         now_millis: i64,
     ) -> Result<bool, AdapterPumpError> {
-        let step = match self.decode_pending() {
-            Ok(step) => step,
-            Err(AdapterPumpError::Frame(failure)) => {
-                return self.fail_deferred_frame(failure).await;
-            }
-            Err(error) => return Err(error),
-        };
-        let frame = match step {
-            DecodedStep::None => return Ok(false),
-            DecodedStep::Unadmittable(envelope) => {
-                return self
-                    .accept_unadmittable(*envelope, now_millis, IngestMode::Deferred)
-                    .await;
-            }
-            DecodedStep::Frame(frame) => frame,
-        };
-        self.enforce_provisional_deadline(now_millis)?;
-        let decoded = match self.adapter.decode_ingress(&frame) {
-            Ok(decoded) => decoded,
-            Err(structural_error) => {
-                match recover_or_route_dense_frame(
-                    &mut self.adapter,
-                    &frame,
-                    structural_error,
-                    &self.resources,
-                ) {
-                    Ok(Some(batch)) => {
-                        self.accept_batch(batch, now_millis, IngestMode::Deferred)
-                            .await?;
-                        return Ok(true);
-                    }
-                    Ok(None) => return Ok(true),
-                    Err(failure) => return self.fail_deferred_frame(failure).await,
-                }
-            }
-        };
-        match self
-            .adapter
-            .ingest_decoded(&frame, decoded, &self.resources)
-        {
-            Ok(batch) => {
-                self.refresh_provisional_deadline(now_millis);
-                self.accept_ingested(batch, now_millis, IngestMode::Deferred)
-                    .await?
-            }
-            Err(error) if NonfatalRefusal::from_adapter(&error).is_some() => {}
-            Err(AdapterRuntimeError::MandatoryDenyTeardown) => {
-                return self
-                    .fail_deferred_mandatory_deny(IngestMode::Deferred)
-                    .await;
-            }
-            Err(AdapterRuntimeError::Frame) => {
-                let failure = sage_acp_core::FrameFailure::from_adapter(
-                    &frame,
-                    self.adapter.frame_rejection_note(),
-                );
-                return self.fail_deferred_frame(failure).await;
-            }
-            Err(error) => {
-                if !self.pending.is_empty() {
-                    let _ = self.flush_deferred().await;
-                }
-                self.pending.clear();
-                self.teardown = true;
-                return Err(error.into());
-            }
-        }
-        Ok(true)
+        self.read_stdout(StdoutRead::Buffered, now_millis, OnRefusal::Skip)
+            .await
     }
 
     pub async fn finish_stdout_deferred(
         &mut self,
         now_millis: i64,
     ) -> Result<bool, AdapterPumpError> {
-        let frame = match self.decode_finish() {
-            Ok(frame) => frame,
-            Err(AdapterPumpError::Frame(failure)) => {
-                return self.fail_deferred_frame(failure).await;
-            }
-            Err(error) => return Err(error),
-        };
-        let accepted = self.accept_last_frame(frame, now_millis).await?;
+        let accepted = self
+            .read_stdout(StdoutRead::End, now_millis, OnRefusal::Report)
+            .await?
+            || self.accept_unfinished_replies(now_millis).await?;
         if !self.decoder.has_pending_input() {
             self.flush_deferred().await?;
         }
         Ok(accepted)
+    }
+
+    async fn read_stdout(
+        &mut self,
+        read: StdoutRead<'_>,
+        now_millis: i64,
+        on_refusal: OnRefusal,
+    ) -> Result<bool, AdapterPumpError> {
+        self.ensure_live()?;
+        if self.next_turn_started {
+            return match read {
+                StdoutRead::Chunk(_) => Err(AdapterPumpError::Intent),
+                StdoutRead::Buffered | StdoutRead::End => Ok(false),
+            };
+        }
+        let frame = match DecodedStep::read(&mut self.decoder, read) {
+            Ok(DecodedStep::None) => return Ok(false),
+            Ok(DecodedStep::Frame(frame)) => frame,
+            Ok(DecodedStep::Unadmittable(envelope)) => {
+                match route_unadmittable_envelope(&mut self.adapter, *envelope) {
+                    Ok(Some(batch)) => self.accept_batch(batch, now_millis).await?,
+                    Ok(None) => {}
+                    Err(failure) => return Err(self.fail_deferred(failure).await),
+                }
+                return Ok(true);
+            }
+            Err(failure) => return Err(self.fail_deferred(failure).await),
+        };
+        self.enforce_provisional_deadline(now_millis)?;
+        if self.skip_stdout_preamble(&frame) {
+            return Ok(false);
+        }
+        match ingest_frame(&mut self.adapter, &frame, &self.resources) {
+            Ok(Some(batch)) => {
+                self.refresh_provisional_deadline(now_millis);
+                self.accept_ingested(batch, now_millis).await?;
+            }
+            Ok(None) => {}
+            Err(IngestFailure::Frame(failure)) => return Err(self.fail_deferred(failure).await),
+            Err(IngestFailure::Adapter(error)) => {
+                self.accept_refusal(error, frame.len(), now_millis, on_refusal)
+                    .await?;
+            }
+        }
+        Ok(true)
+    }
+
+    async fn accept_refusal(
+        &mut self,
+        error: AdapterRuntimeError,
+        source_bytes: usize,
+        now_millis: i64,
+        on_refusal: OnRefusal,
+    ) -> Result<(), AdapterPumpError> {
+        let Some(refusal) = NonfatalRefusal::from_adapter(&error) else {
+            let _ = self.flush_pending().await;
+            return Err(self.fail(error));
+        };
+        if on_refusal == OnRefusal::Skip {
+            return Ok(());
+        }
+        self.flush_pending().await?;
+        if refusal == NonfatalRefusal::SignIn {
+            self.fail_turn_for_sign_in(now_millis, source_bytes).await?;
+        }
+        Err(refusal.into())
     }
 
     pub(crate) fn has_pending_stdout_input(&self) -> bool {
@@ -175,10 +158,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         now_millis: i64,
     ) -> Result<bool, AdapterPumpError> {
         self.enforce_provisional_deadline(now_millis)?;
-        if matches!(
-            self.pending.state(now_millis),
-            DeferredIngressState::FlushNeeded { .. }
-        ) {
+        if self.pending.flush_needed(now_millis) {
             self.flush_deferred().await
         } else {
             Ok(false)
@@ -194,54 +174,82 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         Ok(true)
     }
 
+    async fn accept_ingested(
+        &mut self,
+        batch: AdapterBatch,
+        now_millis: i64,
+    ) -> Result<(), AdapterPumpError> {
+        self.accept_batch(batch, now_millis).await?;
+        loop {
+            match self.adapter.held_batch() {
+                Ok(Some(batch)) => self.accept_batch(batch, now_millis).await?,
+                Ok(None) => return Ok(()),
+                Err(error) => return Err(self.fail_deferred(error).await),
+            }
+        }
+    }
+
     async fn accept_batch(
         &mut self,
         batch: AdapterBatch,
         now_millis: i64,
-        mode: IngestMode,
     ) -> Result<(), AdapterPumpError> {
         for files in self.command_files(batch.events()).await {
-            self.accept_events(files, now_millis, mode).await?;
+            self.accept_events(files, now_millis).await?;
         }
-        self.accept_events(batch, now_millis, mode).await
+        self.accept_events(batch, now_millis).await
     }
 
     async fn accept_events(
         &mut self,
         batch: AdapterBatch,
         now_millis: i64,
-        mode: IngestMode,
     ) -> Result<(), AdapterPumpError> {
         let source_bytes = batch.actual_bytes();
         let (events, egress) = batch.into_parts();
-        if let Err(error) = validate_batch(&events, &egress, source_bytes) {
-            return self.fail_deferred_protocol(mode, error).await;
+        let collected = match validate_batch(&events, &egress, source_bytes) {
+            Ok(()) => self.collect_facts(events, now_millis),
+            Err(error) => Err(error),
+        };
+        let (mut facts, writes) = match collected {
+            Ok(collected) => collected,
+            Err(error) => return Err(self.fail_deferred(error).await),
+        };
+        let room =
+            (LIMITS.queues.journal_facts_per_transaction as usize).saturating_sub(facts.len());
+        facts.append(&mut self.agent_writes(writes, room, now_millis).await);
+
+        let force = !egress.is_empty() || facts.iter().any(control_critical);
+        if self.pending.would_exceed(&facts, source_bytes) && !self.pending.is_empty() {
+            self.commit_pending(Vec::new()).await?;
         }
-        let mut prospective_terminal = self.terminal;
-        let mut facts = Vec::new();
+        if let Err(error) = self.pending.push(facts, source_bytes, now_millis) {
+            return Err(self.fail(error));
+        }
+        if (force && (!self.pending.is_empty() || !egress.is_empty()))
+            || self.pending.flush_needed(now_millis)
+        {
+            self.commit_pending(egress).await?;
+        }
+        Ok(())
+    }
+
+    fn collect_facts(
+        &mut self,
+        events: Vec<AdapterEvent>,
+        now_millis: i64,
+    ) -> Result<(Vec<NormalizedFact>, Vec<SafeResourceRef>), AdapterPumpError> {
+        let mut terminal = self.terminal;
+        let mut facts = Vec::with_capacity(events.len());
         let mut writes = Vec::new();
-        if facts.try_reserve_exact(events.len()).is_err() {
-            return self
-                .fail_deferred_protocol(mode, AdapterPumpError::BatchCapacity)
-                .await;
-        }
         for event in events {
-            if let Some(file) = self.written_file(&event, prospective_terminal)
-                && writes.try_reserve(1).is_ok()
-            {
-                writes.push(file);
-            }
+            writes.extend(self.written_file(&event, terminal));
             if let AdapterEvent::TurnStarted { id } = &event {
-                if let Err(error) = self.accept_turn_started(id, prospective_terminal) {
-                    return self.fail_deferred_protocol(mode, error).await;
-                }
+                self.accept_turn_started(id, terminal)?;
                 continue;
             }
             self.note_steer_response(&event);
-            match self.steered_facts(&event, now_millis, prospective_terminal) {
-                Ok(mut steered) => facts.append(&mut steered),
-                Err(error) => return self.fail_deferred_protocol(mode, error).await,
-            }
+            facts.append(&mut self.steered_facts(&event, now_millis, terminal)?);
             if let AdapterEvent::FilePair {
                 id,
                 external_item_id,
@@ -249,92 +257,41 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 new_text,
             } = &event
                 && self.exact_turn(id)
-                && prospective_terminal.is_none()
+                && terminal.is_none()
                 && file_pair_exceeds_diff_caps(old_text, new_text)
                 && downgrade_preceding_file_change(&mut facts, external_item_id)
             {
                 continue;
             }
-            let fact = match self.normalize(event, now_millis, prospective_terminal) {
-                Ok(value) => value,
-                Err(error) => return self.fail_deferred_protocol(mode, error).await,
-            };
-            if let Some(fact) = fact {
+            if let Some(fact) = self.normalize(event, now_millis, terminal)? {
                 if let DurableAdapterEvent::Turn { state, .. } = &fact.event
                     && state.is_terminal()
                 {
-                    prospective_terminal = Some(*state);
+                    terminal = Some(*state);
                 }
                 facts.push(fact);
             }
         }
-        let room =
-            (LIMITS.queues.journal_facts_per_transaction as usize).saturating_sub(facts.len());
-        let mut writes = self.agent_writes(writes, room, now_millis).await;
-        if facts.try_reserve(writes.len()).is_ok() {
-            facts.append(&mut writes);
-        }
-
-        #[cfg(any(test, feature = "test-support"))]
-        if matches!(mode, IngestMode::Immediate) {
-            let mut durable = Vec::new();
-            if durable.try_reserve_exact(facts.len()).is_err() {
-                return self.fail_capacity(AdapterPumpError::BatchCapacity);
-            }
-            let mut exact_batch_bytes = 0usize;
-            for mut fact in facts {
-                let exact_bytes = match finalize_event_payload(&mut fact.event) {
-                    Ok(Some(bytes)) => bytes,
-                    Ok(None) => fact.exact_payload_bytes.unwrap_or(fact.payload_bytes),
-                    Err(error) => return self.fail_deferred_protocol(mode, error).await,
-                };
-                exact_batch_bytes = exact_batch_bytes.saturating_add(exact_bytes);
-                if exact_batch_bytes > LIMITS.queues.journal_bytes_per_transaction as usize {
-                    return self.fail_capacity(AdapterPumpError::BatchCapacity);
-                }
-                durable.push(fact.event);
-            }
-            return self.commit_and_egress(durable, source_bytes, egress).await;
-        }
-
-        let force = !egress.is_empty() || facts.iter().any(control_critical);
-        if self.pending.would_exceed(&facts, source_bytes) && !self.pending.is_empty() {
-            self.commit_pending(Vec::new()).await?;
-        }
-        if self.pending.would_exceed(&facts, source_bytes) {
-            return self.fail_capacity(AdapterPumpError::BatchCapacity);
-        }
-        if let Err(error) = self.pending.push(facts, source_bytes, now_millis) {
-            return self.fail_capacity(error);
-        }
-        let threshold = matches!(
-            self.pending.state(now_millis),
-            DeferredIngressState::FlushNeeded { .. }
-        );
-        if (force && (!self.pending.is_empty() || !egress.is_empty())) || threshold {
-            self.commit_pending(egress).await?;
-        }
-        Ok(())
+        Ok((facts, writes))
     }
 
-    async fn commit_pending(&mut self, egress: Vec<AdapterEgress>) -> Result<(), AdapterPumpError> {
-        let mut egress = Some(egress);
+    async fn commit_pending(
+        &mut self,
+        mut egress: Vec<AdapterEgress>,
+    ) -> Result<(), AdapterPumpError> {
         loop {
-            let (durable, actual_bytes) = self.pending.take().inspect_err(|_| {
-                self.teardown = true;
-            })?;
+            let (durable, actual_bytes) = self.pending.take().map_err(|error| self.fail(error))?;
             let is_last = self.pending.is_empty();
-            let chunk_egress = if is_last {
-                egress.take().unwrap_or_default()
+            let replies = if is_last {
+                std::mem::take(&mut egress)
             } else {
                 Vec::new()
             };
-            self.commit_and_egress(durable, actual_bytes, chunk_egress)
+            self.commit_and_egress(durable, actual_bytes, replies)
                 .await?;
             if is_last {
-                break;
+                return Ok(());
             }
         }
-        Ok(())
     }
 }

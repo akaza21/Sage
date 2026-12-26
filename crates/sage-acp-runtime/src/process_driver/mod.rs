@@ -59,7 +59,6 @@ pub use write_fence::WriteFenceError;
 mod tests;
 pub use activation::{ActivationDriverError, ActivationProcessDriver};
 pub use activation_parts::{
-    ActivationProjectionRecoveryHandoff, ActivationRebindFailure, ActivationZeroProcessHandoff,
-    CompletedActivationDriverParts, FirstTurnBindError, FirstTurnBindFailure,
-    PreparedActivationTurn,
+    ActivationRebindFailure, ActivationZeroProcessHandoff, CompletedActivationDriverParts,
+    FirstTurnBindError, FirstTurnBindFailure, PreparedActivationTurn,
 };
