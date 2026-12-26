@@ -40,6 +40,15 @@ pub struct ProjectChatSearchResult {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchedTexts {
+    #[default]
+    All,
+    Failed,
+    OutOfTime,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectChatSearchResponse {
@@ -49,7 +58,7 @@ pub struct ProjectChatSearchResponse {
     pub query: String,
     pub results: Vec<ProjectChatSearchResult>,
     pub has_more: bool,
-    pub is_partial: bool,
+    pub searched: SearchedTexts,
     pub elapsed_ms: u64,
 }
 
@@ -131,7 +140,7 @@ fn search_with_limits(
 ) -> AppResult<ProjectChatSearchResponse> {
     let query = validate_chat_search_request(request)?;
     reader::with_snapshot(database, limits.deadline, |connection, started| {
-        let mut is_partial = false;
+        let mut searched = SearchedTexts::All;
         let mut chats = if query.is_empty() {
             load_title_matches(connection, &request.project_id, "", limits)?
         } else {
@@ -151,7 +160,11 @@ fn search_with_limits(
             );
             if let Err(error) = texts {
                 tracing::warn!(%error, "chat texts could not be searched");
-                is_partial = true;
+                searched = if started.elapsed() >= limits.deadline {
+                    SearchedTexts::OutOfTime
+                } else {
+                    SearchedTexts::Failed
+                };
             }
             matched.sort_by(|left, right| {
                 right
@@ -198,7 +211,7 @@ fn search_with_limits(
             query,
             results,
             has_more,
-            is_partial,
+            searched,
             elapsed_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
         };
         if response_bytes(&response)? > limits.max_response_bytes {
@@ -332,7 +345,7 @@ fn fits_response_budget(
         query: query.into(),
         results,
         has_more: true,
-        is_partial: false,
+        searched: SearchedTexts::OutOfTime,
         elapsed_ms: u64::MAX,
     };
     Ok(response_bytes(&probe)? <= maximum)

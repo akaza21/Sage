@@ -3,7 +3,7 @@ use std::collections::hash_map::Entry;
 
 use sage_db::database::Database;
 use sage_domain::project::ProjectListItem;
-use sage_workbench_store::{ProjectChatSearchRequest, search_project_chats};
+use sage_workbench_store::{ProjectChatSearchRequest, SearchedTexts, search_project_chats};
 use sage_workspace::search::SearchControl;
 
 use super::chat_search_text::{ChatSearchHitRow, clean_search_snippet_markdown};
@@ -82,7 +82,7 @@ fn text_matches(
     project: &ProjectListItem,
     query: &str,
     needle: &str,
-) -> (Vec<ChatSearchHitRow>, bool) {
+) -> (Vec<ChatSearchHitRow>, SearchedTexts) {
     let listed: HashMap<&str, _> = (project.rail_chats.iter())
         .map(|chat| (chat.id.as_str(), chat))
         .collect();
@@ -92,8 +92,10 @@ fn text_matches(
         expected_transition_epoch: 0,
         query: query.to_owned(),
     };
-    let (found, is_partial) = search_project_chats(database, &request)
-        .map_or_else(|_| (Vec::new(), true), |it| (it.results, it.is_partial));
+    let (found, searched) = search_project_chats(database, &request).map_or_else(
+        |_| (Vec::new(), SearchedTexts::Failed),
+        |it| (it.results, it.searched),
+    );
     let found = found.into_iter().map(|hit| {
         let listed = listed.get(hit.chat_id.as_str());
         let title = match hit.title.trim() {
@@ -119,7 +121,7 @@ fn text_matches(
             ..hit_row(project, &hit.chat_id, &chat.title)
         })
     });
-    (found.chain(indexed).collect(), is_partial)
+    (found.chain(indexed).collect(), searched)
 }
 
 pub(super) fn search_chats(
@@ -127,15 +129,15 @@ pub(super) fn search_chats(
     projects: &[ProjectListItem],
     query: &str,
     control: &SearchControl,
-) -> (Vec<ChatSearchHitRow>, bool) {
+) -> (Vec<ChatSearchHitRow>, SearchedTexts) {
     let query = query.trim();
     let needle = query.to_lowercase();
-    let (mut found, mut is_partial) = (Vec::new(), false);
+    let (mut found, mut searched) = (Vec::new(), SearchedTexts::All);
     for project in projects.iter().take_while(|_| !control.is_cancelled()) {
         let mut by_chat: HashMap<String, ChatSearchHitRow> = HashMap::new();
         let titles = title_matches(project, &needle);
-        let (texts, misses_some) = text_matches(database, project, query, &needle);
-        is_partial |= misses_some;
+        let (texts, searched_here) = text_matches(database, project, query, &needle);
+        searched = searched.max(searched_here);
         for hit in titles.into_iter().chain(texts) {
             match by_chat.entry(hit.chat_id.clone()) {
                 Entry::Vacant(place) => {
@@ -151,7 +153,7 @@ pub(super) fn search_chats(
         }
         found.extend(by_chat.into_values());
     }
-    (best_first(found), is_partial)
+    (best_first(found), searched)
 }
 
 #[derive(Default)]
@@ -159,7 +161,7 @@ pub(super) struct ChatSearchState {
     pub(super) query: String,
     pub(super) results: Vec<ChatSearchHitRow>,
     pub(super) is_pending: bool,
-    pub(super) is_partial: bool,
+    pub(super) searched: SearchedTexts,
 }
 
 impl ChatSearchState {
@@ -170,17 +172,17 @@ impl ChatSearchState {
             .flat_map(|project| title_matches(project, &needle));
         self.results = best_first(titles.collect());
         self.is_pending = !needle.is_empty();
-        self.is_partial = false;
+        self.searched = SearchedTexts::All;
         self.query = query;
     }
 
     pub(super) fn show(
         &mut self,
-        (results, is_partial): (Vec<ChatSearchHitRow>, bool),
+        (results, searched): (Vec<ChatSearchHitRow>, SearchedTexts),
         is_pending: bool,
     ) {
         self.results = results;
-        self.is_partial = is_partial;
+        self.searched = searched;
         self.is_pending = is_pending;
     }
 }

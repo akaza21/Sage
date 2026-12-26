@@ -48,7 +48,7 @@ pub use chat::pin::ChatPinStore;
 pub use chat::read_state::mark_read;
 pub use chat::search::{
     ProjectChatSearchRequest, ProjectChatSearchResponse, ProjectChatSearchResult,
-    READER_BUSY_TIMEOUT, search_project_chats, validate_chat_search_request,
+    READER_BUSY_TIMEOUT, SearchedTexts, search_project_chats, validate_chat_search_request,
 };
 pub use chat_queries::{active_turn_chat_ids, chat_is_live_in_active_project, chat_tab_exists};
 pub use chat_queue::{

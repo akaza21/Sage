@@ -13,7 +13,7 @@ use sage_acp_store::{StartSessionCommand, hex_digest, load_chat_page, start_sess
 use sage_db::chat_search_index::IndexedChatItem;
 use sage_workbench_store::{
     CleanupScope, DataCleanupStore, ProjectChatSearchRequest, ProjectChatSearchResponse,
-    create_private_chat, search_project_chats, set_private_chat_project,
+    SearchedTexts, create_private_chat, search_project_chats, set_private_chat_project,
 };
 
 #[test]
@@ -83,7 +83,7 @@ fn a_chat_search_waits_for_the_one_before_it() {
         later_search.join().unwrap()
     });
     assert!(response.results.iter().any(|hit| hit.chat_id == chat));
-    assert!(!response.is_partial);
+    assert_eq!(response.searched, SearchedTexts::All);
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn a_chat_is_found_by_its_title_when_the_texts_cannot_be_searched() {
     index.execute("DROP TABLE chat_search_items", []).unwrap();
     let response = search(&store, "release");
     assert!(response.results.iter().any(|hit| hit.chat_id == chat));
-    assert!(response.is_partial);
+    assert_eq!(response.searched, SearchedTexts::Failed);
 }
 
 fn add_private_chat(store: &TestStore) -> (String, String) {
