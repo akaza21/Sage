@@ -40,7 +40,7 @@ impl DelegationObserver {
     fn should_forward_progress(&self, chat_id: &str) -> bool {
         let now = self.handle.now();
         let mut guard = lock(&self.last_forwarded);
-        guard.retain(|id, _| id == chat_id || self.handle.is_tracked_active_child(id));
+        guard.retain(|id, _| id == chat_id || self.handle.is_running(id));
         if let Some(prev) = guard.get(chat_id)
             && now.saturating_duration_since(*prev) < PROGRESS_FORWARD_INTERVAL
         {
@@ -54,7 +54,7 @@ impl DelegationObserver {
 impl NotificationSink for DelegationObserver {
     fn observe_committed_projection(&self, event: &ProjectionChangedV1) {
         let chat_id = event.chat_id.as_str();
-        if self.handle.is_tracked_active_child(chat_id) && self.should_forward_progress(chat_id) {
+        if self.handle.is_running(chat_id) && self.should_forward_progress(chat_id) {
             #[cfg(any(test, debug_assertions, feature = "test-support"))]
             self.forwarded_progress.fetch_add(1, Ordering::AcqRel);
             self.handle

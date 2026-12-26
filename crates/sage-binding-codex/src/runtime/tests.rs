@@ -2,8 +2,6 @@ use crate::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use serde_json::{Value, json};
 
 use super::*;
-#[cfg(windows)]
-use crate::CodexProjectRootAuthority;
 use crate::Platform;
 use sage_acp_core::{
     AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter,
@@ -57,16 +55,14 @@ fn fixture_runtime() -> CodexRuntime {
 }
 
 #[cfg(windows)]
-fn launch_root() -> CodexProjectRootAuthority {
-    CodexProjectRootAuthority::for_test(
-        ProjectRootAuthority::for_test(
-            SageProjectId::parse("project-codex-launch").unwrap(),
-            ProjectGeneration::ZERO,
-            SageRootId::parse("root-codex-launch").unwrap(),
-            &std::env::current_dir().unwrap(),
-        )
-        .unwrap(),
+fn launch_root() -> ProjectRootAuthority {
+    ProjectRootAuthority::for_test(
+        SageProjectId::parse("project-codex-launch").unwrap(),
+        ProjectGeneration::ZERO,
+        SageRootId::parse("root-codex-launch").unwrap(),
+        &std::env::current_dir().unwrap(),
     )
+    .unwrap()
 }
 
 #[cfg(windows)]

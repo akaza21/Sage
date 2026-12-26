@@ -3,15 +3,12 @@ use std::sync::Arc;
 use sage_acp_core::{
     ARTIFACT_MCP_FRAME_BYTES, ArtifactToolError, JsonRpcEnvelope, canonical_artifact_tool_name,
 };
-use sage_core::artifacts::{
-    ArtifactKind, ArtifactRecord, ArtifactSummary, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES,
-    MAX_TITLE_BYTES,
-};
+use sage_core::artifacts::{ArtifactKind, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::ARTIFACTS_MCP_SERVER_NAME;
-use crate::mcp_rpc::McpServerInfo;
+use super::{ARTIFACTS_MCP_SERVER_NAME, StoreArtifactsPort};
+use crate::mcp_rpc::{EmptyArgs, McpServerInfo, decode_tool};
 
 const SERVER_INSTRUCTIONS: &str = "Sage local Artifact tools. ALWAYS call sage_create_artifact with kind 'mermaid', 'svg', or 'html' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode text boxes, and use 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables. HTML artifacts run offline with auto-synced Light/Dark CSS tokens (--sage-bg, --sage-surface, --sage-fg, --sage-muted, --sage-border, --sage-accent, --sage-success, --sage-warning, --sage-danger, --sage-chart-1..6, --sage-radius, --sage-font-sans, --sage-font-mono). Use sage_update_artifact or sage_patch_artifact to publish v2..vN revisions, and sage_list_artifacts / sage_read_artifact to inspect artifacts and unresolved user highlight annotations.";
 
@@ -75,10 +72,6 @@ pub struct ReadArtifactArgs {
     pub version: Option<i64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EmptyArtifactArgs {}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct SavedArtifact {
     pub artifact_id: String,
@@ -93,17 +86,6 @@ pub struct SavedArtifact {
     pub file_path: Option<String>,
     pub unresolved_annotation_count: usize,
     pub updated_at: i64,
-}
-
-pub trait ArtifactsMcpPort: Send + Sync + 'static {
-    fn create_artifact(&self, args: CreateArtifactArgs)
-    -> Result<SavedArtifact, ArtifactToolError>;
-    fn update_artifact(&self, args: UpdateArtifactArgs)
-    -> Result<SavedArtifact, ArtifactToolError>;
-    fn patch_artifact(&self, args: PatchArtifactArgs) -> Result<SavedArtifact, ArtifactToolError>;
-    fn write_refused(&self) {}
-    fn list_artifacts(&self) -> Result<Vec<ArtifactSummary>, ArtifactToolError>;
-    fn read_artifact(&self, args: ReadArtifactArgs) -> Result<ArtifactRecord, ArtifactToolError>;
 }
 
 pub fn artifacts_mcp_tools() -> Vec<Value> {
@@ -203,12 +185,12 @@ pub fn artifacts_mcp_tools() -> Vec<Value> {
     ]
 }
 
-pub struct ArtifactsMcpServer<P: ArtifactsMcpPort> {
-    port: Arc<P>,
+pub struct ArtifactsMcpServer {
+    port: Arc<StoreArtifactsPort>,
 }
 
-impl<P: ArtifactsMcpPort> ArtifactsMcpServer<P> {
-    pub fn new(port: Arc<P>) -> Self {
+impl ArtifactsMcpServer {
+    pub fn new(port: Arc<StoreArtifactsPort>) -> Self {
         Self { port }
     }
 
@@ -231,8 +213,7 @@ impl<P: ArtifactsMcpPort> ArtifactsMcpServer<P> {
         let called = JsonRpcEnvelope::parse_tool_call_params(params)
             .map_err(|error| error.to_string())
             .and_then(|(name, args)| {
-                call_artifact_tool(self.port.as_ref(), &name, args)
-                    .map_err(|error| error.to_string())
+                call_artifact_tool(&self.port, &name, args).map_err(|error| error.to_string())
             });
         match called {
             Ok(data) => json!({
@@ -249,34 +230,24 @@ impl<P: ArtifactsMcpPort> ArtifactsMcpServer<P> {
 }
 
 pub(super) fn call_artifact_tool(
-    port: &impl ArtifactsMcpPort,
+    port: &StoreArtifactsPort,
     name: &str,
     args: Value,
 ) -> Result<Value, ArtifactToolError> {
+    let invalid = ArtifactToolError::InvalidParams;
     let answer = match name {
-        "sage_create_artifact" => decode_tool(args, |a| port.create_artifact(a)),
-        "sage_update_artifact" => decode_tool(args, |a| port.update_artifact(a)),
-        "sage_patch_artifact" => decode_tool(args, |a| port.patch_artifact(a)),
-        "sage_list_artifacts" => decode_tool(args, |_: EmptyArtifactArgs| {
-            port.list_artifacts()
-                .map(|artifacts| json!({ "artifacts": artifacts }))
+        "sage_create_artifact" => decode_tool(args, invalid, |a| port.create_artifact(a)),
+        "sage_update_artifact" => decode_tool(args, invalid, |a| port.update_artifact(a)),
+        "sage_patch_artifact" => decode_tool(args, invalid, |a| port.patch_artifact(a)),
+        "sage_list_artifacts" => decode_tool(args, invalid, |_: EmptyArgs| {
+            let artifacts = port.list_artifacts()?;
+            Ok(json!({ "artifacts": artifacts }))
         }),
-        "sage_read_artifact" => decode_tool(args, |a| port.read_artifact(a)),
-        _ => Err(ArtifactToolError::InvalidParams(format!(
-            "Unknown tool: {name}"
-        ))),
+        "sage_read_artifact" => decode_tool(args, invalid, |a| port.read_artifact(a)),
+        _ => Err(invalid(format!("Unknown tool: {name}"))),
     };
     if answer.is_err() && canonical_artifact_tool_name(name).is_some() {
         port.write_refused();
     }
     answer
-}
-
-fn decode_tool<A: for<'de> Deserialize<'de>, T: Serialize>(
-    args: Value,
-    run: impl FnOnce(A) -> Result<T, ArtifactToolError>,
-) -> Result<Value, ArtifactToolError> {
-    let args = serde_json::from_value::<A>(args)
-        .map_err(|e| ArtifactToolError::InvalidParams(format!("Invalid arguments: {e}")))?;
-    serde_json::to_value(run(args)?).map_err(|e| ArtifactToolError::Unavailable(e.to_string()))
 }

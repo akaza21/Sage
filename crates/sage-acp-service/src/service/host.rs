@@ -2,31 +2,38 @@ use sage_core::sync::lock;
 use std::{
     future::Future,
     pin::Pin,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
 };
 
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
 
-use super::AcpService;
-pub use crate::error::AcpHostError;
 use sage_acp_core::McpAdmission;
+use sage_browser::BrowserMcpSessionState;
+use sage_workbench_store::{ChildGenerationRef, commit_attached_updates};
 
-type PendingUpdates = (
-    String,
-    String,
-    Vec<sage_workbench_store::ChildGenerationRef>,
-);
+use super::{AcpService, browser_mcp::session_state};
+use crate::artifacts_mcp::{
+    ARTIFACTS_MCP_BRIDGE, ArtifactsMcpServer, ArtifactsNoticeSink, StoreArtifactsPort,
+};
+use crate::delegation::{
+    mcp::AgentsMcpServer,
+    mcp_transport::AGENTS_MCP_BRIDGE,
+    port::ServiceAgentsPort,
+    runner::{ChildRunner, DelegationNoticeSink},
+    supervisor_handle::DelegationHandle,
+    wake::prepare_pending_subagent_updates,
+};
+pub use crate::error::AcpHostError;
+use crate::mcp_tcp::{LoopbackMcpListener, McpBridge, McpStopHandle};
+
+type PendingUpdates = (RuntimeOwner, Vec<ChildGenerationRef>);
 
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 pub trait AcpHost: Send + Sync + 'static {
     fn service(&self) -> &AcpService;
     fn spawn(&self, task: HostFuture<()>);
-    fn open_external_link(&self, url: &str) -> Result<(), AcpHostError>;
     fn retire_preview_owner(&self, owner: &RuntimeOwner) -> bool;
     fn prepare_browser_mcp(
         &self,
@@ -40,51 +47,23 @@ pub trait AcpHost: Send + Sync + 'static {
     fn emit_browser_agent_control(&self, tab: &str);
 }
 
-pub struct McpListenerGuard {
-    revoked: Arc<AtomicBool>,
-    stop_handle: Option<crate::delegation::mcp_transport::AgentsMcpStopHandle>,
-    committed: bool,
-}
+/// Stops an agent's listener unless its session was committed.
+pub struct McpListenerGuard(Option<McpStopHandle>);
 
 impl McpListenerGuard {
-    pub fn new(revoked: Arc<AtomicBool>) -> Self {
-        Self {
-            revoked,
-            stop_handle: None,
-            committed: false,
-        }
+    pub fn new(stop: McpStopHandle) -> Self {
+        Self(Some(stop))
     }
 
-    pub(crate) fn with_stop_handle(
-        revoked: Arc<AtomicBool>,
-        stop_handle: crate::delegation::mcp_transport::AgentsMcpStopHandle,
-    ) -> Self {
-        Self {
-            revoked,
-            stop_handle: Some(stop_handle),
-            committed: false,
-        }
-    }
-
-    pub fn commit(&mut self) {
-        self.committed = true;
-    }
-
-    pub(super) fn take_stop_handle(
-        &mut self,
-    ) -> Option<crate::delegation::mcp_transport::AgentsMcpStopHandle> {
-        self.committed = true;
-        self.stop_handle.take()
+    pub(super) fn commit(&mut self) -> Option<McpStopHandle> {
+        self.0.take()
     }
 }
 
 impl Drop for McpListenerGuard {
     fn drop(&mut self) {
-        if !self.committed {
-            self.revoked.store(true, Ordering::SeqCst);
-            if let Some(handle) = &self.stop_handle {
-                handle.stop();
-            }
+        if let Some(stop) = &self.0 {
+            stop.stop();
         }
     }
 }
@@ -94,18 +73,15 @@ pub(super) fn retire_preview(host: Option<&Arc<dyn AcpHost>>, owner: &RuntimeOwn
 }
 
 impl AcpService {
-    pub fn delegation(&self) -> &crate::delegation::supervisor_handle::DelegationHandle {
+    pub fn delegation(&self) -> &DelegationHandle {
         &self.delegation
     }
 
-    pub fn set_child_runner(&self, runner: Arc<dyn crate::delegation::runner::ChildRunner>) {
+    pub fn set_child_runner(&self, runner: Arc<dyn ChildRunner>) {
         self.delegation.set_runner(runner);
     }
 
-    pub fn set_delegation_notice_sink(
-        &self,
-        sink: crate::delegation::runner::DelegationNoticeSink,
-    ) {
+    pub fn set_delegation_notice_sink(&self, sink: DelegationNoticeSink) {
         self.delegation.set_notice_sink(sink);
     }
 
@@ -117,8 +93,13 @@ impl AcpService {
         self.artifacts_mcp.store(true, Ordering::Release);
     }
 
-    pub fn set_artifacts_notice_sink(&self, sink: crate::artifacts_mcp::ArtifactsNoticeSink) {
+    pub fn set_artifacts_notice_sink(&self, sink: ArtifactsNoticeSink) {
         *lock(&self.artifacts_notice_sink) = Some(sink);
+    }
+
+    fn session_liveness(&self, owner: &RuntimeOwner) -> impl Fn() -> bool + Send + Sync + use<> {
+        let (database, owner) = (self.database.clone(), owner.clone());
+        move || session_state(&database, &owner) != BrowserMcpSessionState::Ended
     }
 
     pub(super) fn attach_artifacts_mcp(
@@ -129,36 +110,18 @@ impl AcpService {
         if !self.artifacts_mcp.load(Ordering::Acquire) {
             return None;
         }
-        let port = Arc::new(crate::artifacts_mcp::StoreArtifactsPort::new(
+        let port = Arc::new(StoreArtifactsPort::new(
             self.database.artifacts().clone(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
             Arc::clone(&self.artifacts_notice_sink),
         ));
-        admission.set_artifact_capability(
-            Arc::clone(&port) as Arc<dyn sage_acp_core::ArtifactCapability>
-        );
-
-        let host = crate::artifacts_mcp::ArtifactsMcpTcpHost::bind().ok()?;
-        push_bridge(
-            admission,
-            crate::artifacts_mcp::ARTIFACTS_MCP_SERVER_NAME,
-            crate::artifacts_mcp::ARTIFACTS_MCP_BRIDGE_ARG,
-            host.child_env(),
-        )?;
-        let server = Arc::new(crate::artifacts_mcp::ArtifactsMcpServer::new(port));
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_thread = Arc::clone(&stop);
-        let db = self.database.clone();
-        let live_owner = owner.clone();
-        let _ = std::thread::Builder::new()
-            .name("sage-artifacts-mcp-host".into())
-            .spawn(move || {
-                host.serve(server, stop_thread, move || {
-                    session_is_alive(&db, &live_owner)
-                });
-            });
-        Some(McpListenerGuard::new(stop))
+        admission.set_artifact_capability(port.clone());
+        let server = Arc::new(ArtifactsMcpServer::new(port));
+        let is_alive = self.session_liveness(owner);
+        listen(&ARTIFACTS_MCP_BRIDGE, admission, move |listener| {
+            server.serve(listener, is_alive);
+        })
     }
 
     pub fn try_attach_agents_mcp(
@@ -172,40 +135,19 @@ impl AcpService {
         if !self.agents_mcp.load(Ordering::Acquire) || self.delegation.runner().is_none() {
             return None;
         }
-        let db_active = self.database.clone();
-        let owner_active = owner.clone();
-        let port = Arc::new(crate::delegation::port::ServiceAgentsPort::new(
+        let server = Arc::new(AgentsMcpServer::new(ServiceAgentsPort::new(
             self.database.clone(),
             owner.clone(),
             self.delegation.clone(),
             access_mode,
-            Arc::new(move || session_is_alive(&db_active, &owner_active)),
+            Arc::new(self.session_liveness(owner)),
             sage_core::rt::handle().clone(),
-        ));
-        let server = Arc::new(crate::delegation::mcp::AgentsMcpServer::new(port));
-        admission
-            .set_agents_capability(Arc::clone(&server) as Arc<dyn sage_acp_core::AgentsCapability>);
-
-        let host = crate::delegation::mcp_transport::AgentsMcpTcpHost::bind().ok()?;
-        push_bridge(
-            admission,
-            sage_acp_core::AGENTS_MCP_SERVER_NAME,
-            crate::delegation::AGENTS_MCP_BRIDGE_ARG,
-            host.child_env(),
-        )?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_handle = host.stop_handle(Arc::clone(&stop));
-        let serve_handle = stop_handle.clone();
-        let db = self.database.clone();
-        let live_owner = owner.clone();
-        let _ = std::thread::Builder::new()
-            .name("sage-agents-mcp-host".into())
-            .spawn(move || {
-                host.serve_with_handle(server, serve_handle, move || {
-                    session_is_alive(&db, &live_owner)
-                });
-            });
-        Some(McpListenerGuard::with_stop_handle(stop, stop_handle))
+        )));
+        admission.set_agents_capability(server.clone());
+        let is_alive = self.session_liveness(owner);
+        listen(&AGENTS_MCP_BRIDGE, admission, move |listener| {
+            server.serve(listener, is_alive);
+        })
     }
 
     #[cfg(any(test, debug_assertions, feature = "test-support"))]
@@ -243,32 +185,23 @@ impl AcpService {
             return None;
         }
         let runner = self.delegation.runner()?;
-        let project_id = intent.command.owner.project_id.as_str().to_owned();
-        let chat_id = intent.command.owner.chat_id.as_str().to_owned();
-        let (augmented, refs) = crate::delegation::wake::prepare_pending_subagent_updates(
+        let owner = &intent.command.owner;
+        let (augmented, children) = prepare_pending_subagent_updates(
             &self.database,
-            Some(runner.as_ref()),
-            &project_id,
-            &chat_id,
+            runner.as_ref(),
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
             intent.command.prompt.clone(),
         )?;
         intent.command.prompt = augmented;
-        Some((project_id, chat_id, refs))
+        Some((intent.command.owner.clone(), children))
     }
 
     pub(super) fn commit_user_turn_subagent_updates(&self, pending: Option<PendingUpdates>) {
-        if let Some((project_id, chat_id, refs)) = pending {
-            let _ = crate::delegation::wake::commit_pending_subagent_updates(
-                &self.database,
-                &project_id,
-                &chat_id,
-                &refs,
-            );
+        if let Some((owner, children)) = pending {
+            let (project, chat) = (owner.project_id.as_str(), owner.chat_id.as_str());
+            let _ = commit_attached_updates(&self.database, project, chat, &children);
         }
-    }
-
-    pub(super) fn app_host(&self) -> Option<&Arc<dyn AcpHost>> {
-        self.host.as_ref()
     }
 
     pub(super) fn browser_host(&self) -> Option<&Arc<dyn AcpHost>> {
@@ -278,38 +211,17 @@ impl AcpService {
     }
 }
 
-fn push_bridge(
+fn listen(
+    bridge: &'static McpBridge,
     admission: &mut McpAdmission,
-    name: &str,
-    argument: &str,
-    env: Vec<(String, String)>,
-) -> Option<()> {
-    let descriptor = sage_acp_core::McpServerDescriptor::Stdio {
-        name: name.to_owned(),
-        command: std::env::current_exe().ok()?.to_str()?.to_owned(),
-        args: vec![argument.to_owned()],
-        env: env
-            .into_iter()
-            .map(|(name, value)| sage_acp_core::McpEnv::new(name, value))
-            .collect(),
-    };
-    admission.push_server(descriptor).ok()
-}
-
-fn session_is_alive(database: &Database, owner: &RuntimeOwner) -> bool {
-    match sage_acp_store::browser_mcp_session_state_row(database, owner) {
-        Ok(Some((session, Some(epoch)))) => {
-            matches!(
-                session.as_str(),
-                "starting" | "recovering" | "ready" | "active"
-            ) && matches!(epoch.as_str(), "starting" | "running")
-        }
-        Ok(Some((session, None))) => {
-            matches!(
-                session.as_str(),
-                "created" | "starting" | "ready" | "active"
-            )
-        }
-        _ => false,
-    }
+    serve: impl FnOnce(LoopbackMcpListener) + Send + 'static,
+) -> Option<McpListenerGuard> {
+    let listener = LoopbackMcpListener::bind(bridge).ok()?;
+    let command = std::env::current_exe().ok()?.to_str()?.to_owned();
+    admission.push_server(listener.descriptor(command)).ok()?;
+    let guard = McpListenerGuard::new(listener.stop_handle());
+    let _ = std::thread::Builder::new()
+        .name(format!("{}-mcp-host", bridge.name))
+        .spawn(move || serve(listener));
+    Some(guard)
 }

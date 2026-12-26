@@ -1,6 +1,6 @@
 use sage_acp_core::ChoiceRecorder;
 use sage_acp_protocol::{
-    contract::BoundedVec,
+    contract::{BoundedVec, SageAgentSessionId},
     scheduler::RuntimeOwner,
     session_config::{
         ConfigMutation, ConfigOption, ConfigValue, SessionConfig, reported::current_value,
@@ -13,7 +13,7 @@ use sage_acp_store::{
     store_session_config_choice,
 };
 
-use super::{AcpService, stored::read};
+use super::{AcpService, restore::category, stored::read};
 
 fn model_notice(
     config: &SessionConfig,
@@ -34,13 +34,7 @@ fn model_notice(
     else {
         return None;
     };
-    config
-        .config_options
-        .as_slice()
-        .iter()
-        .find(|option| &option.id == config_id)
-        .filter(|option| option.category.as_ref().map(|c| c.as_str()) == Some("model"))?;
-    Some(SessionConfigNotice {
+    (category(config, config_id) == Some("model")).then(|| SessionConfigNotice {
         config_id: config_id.clone(),
         saved: saved.clone(),
         current: current.clone(),
@@ -68,7 +62,7 @@ pub(super) fn remember(
 impl AcpService {
     pub fn remember_start_choice(
         &self,
-        session: &sage_acp_protocol::contract::SageAgentSessionId,
+        session: &SageAgentSessionId,
         choice: &ConfigMutation,
         offered: &ConfigOption,
     ) -> bool {
@@ -91,7 +85,7 @@ impl AcpService {
 
     pub(in crate::service) fn launch_choices(
         &self,
-        session: &sage_acp_protocol::contract::SageAgentSessionId,
+        session: &SageAgentSessionId,
     ) -> Vec<ConfigMutation> {
         load_session_config_choices(&self.database, session)
             .inspect_err(|error| tracing::warn!(?error, "stored session config was not read"))
@@ -105,10 +99,6 @@ impl AcpService {
                 remember(&database, owner, choice);
             }
         })
-    }
-
-    pub(super) fn remember_config_choice(&self, owner: &RuntimeOwner, choice: &ConfigMutation) {
-        remember(&self.database, owner, choice);
     }
 
     fn replace_stored(

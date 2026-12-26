@@ -100,20 +100,22 @@ fn a_pre_upgrade_claude_turn_with_an_attachment_keeps_its_uuid_checkpoint_undo()
         .undoable_turn(&owner, &turn)
         .unwrap()
         .expect("existing last-turn Undo");
+    let rewind = || super::TurnRewind {
+        owner: &owner,
+        turn_id: &turn,
+        undo,
+        cut: || Ok(sdk::resolve_undo(&config, session, turn.as_str()).unwrap()),
+    };
     assert!(matches!(
-        service.prepare_rewind(&owner, turn.clone(), undo, true, || {
-            sdk::resolve_undo(&config, session, turn.as_str())
-        }),
+        service.prepare_rewind(rewind(), true),
         Err(sage_acp_core::SessionControlError::Refused(_))
     ));
-    let (command, control) = service
-        .prepare_rewind(&owner, turn.clone(), undo, false, || {
-            sdk::resolve_undo(&config, session, turn.as_str())
-        })
-        .unwrap();
+    let (command, control) = service.prepare_rewind(rewind(), false).unwrap();
     assert_eq!(
         control,
-        sage_acp_protocol::session_control::SessionControl::UndoTurn { turn_id: turn }
+        sage_acp_protocol::session_control::SessionControl::UndoTurn {
+            turn_id: turn.clone()
+        }
     );
     assert_eq!(
         command.cut_at.as_deref(),
@@ -204,7 +206,7 @@ fn cold_on_resume_session_allows_chained_multi_turn_rewinds() {
                 &fixture.chat,
                 &session,
                 turn.clone(),
-                |_, _, _| Ok::<_, &str>(cut_at.map(str::to_owned)),
+                |_, _, _| Ok(cut_at.map(str::to_owned)),
             )
             .unwrap();
         assert_eq!(fixture.page_turns(), left);
@@ -220,7 +222,7 @@ fn cold_rewind_is_refused_for_non_on_resume_sessions() {
     fixture.turn(t1.as_str(), 0);
     let err = service
         .rewind_conversation_cold_with(&fixture.project, &fixture.chat, &session, t1, |_, _, _| {
-            Ok::<_, &str>(None)
+            Ok(None)
         })
         .unwrap_err();
     assert!(matches!(

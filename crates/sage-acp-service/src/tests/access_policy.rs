@@ -304,7 +304,7 @@ fn dispatch_errors_read_as_sentences_for_the_user() {
 
 #[test]
 fn antigravity_full_access_sets_its_launch_flag_and_a_switch_relaunches_only_an_idle_runtime() {
-    use crate::service::registry::{BindingProjectRoot, BindingRegistry, StandardAcpProjectRoots};
+    use crate::service::registry::{BindingProjectRoot, BindingRegistry};
     use crate::service::{AcpService, CodexSessionError, SessionDispatchError};
     use crate::test_support::{
         block_on, create_project_with_chat,
@@ -339,17 +339,15 @@ fn antigravity_full_access_sets_its_launch_flag_and_a_switch_relaunches_only_an_
     ));
     let service = AcpService::new_with_registry_for_test(database, registry).unwrap();
     let binding_id = BindingId::new("bindingId", ANTIGRAVITY_BINDING_ID).unwrap();
-    let make_root = || {
-        BindingProjectRoot::StandardAcp(StandardAcpProjectRoots {
-            primary: ProjectRootAuthority::for_test(
-                project_id.clone(),
-                ProjectGeneration::new(1).unwrap(),
-                root_id.clone(),
-                &root_path,
-            )
-            .unwrap(),
-            additional: Vec::new(),
-        })
+    let make_root = || BindingProjectRoot {
+        primary: ProjectRootAuthority::for_test(
+            project_id.clone(),
+            ProjectGeneration::new(1).unwrap(),
+            root_id.clone(),
+            &root_path,
+        )
+        .unwrap(),
+        additional: Vec::new(),
     };
     let page = service
         .load_chat_page(project_id.clone(), chat_id.clone(), None)

@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{BufReader, ErrorKind};
 use std::net::TcpStream;
 use std::sync::{
     Arc,
@@ -8,107 +8,56 @@ use std::time::Duration;
 
 use sage_acp_core::ARTIFACT_MCP_FRAME_BYTES;
 
-use super::mcp::{ArtifactsMcpPort, ArtifactsMcpServer};
-use super::{ARTIFACTS_MCP_ADDR_ENV, ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_TOKEN_ENV};
-use crate::mcp_tcp::{
-    LoopbackMcpListener, authenticate_connection, read_bounded_line,
-    run_stdio_tcp_bridge_if_requested,
+use super::mcp::ArtifactsMcpServer;
+use super::{ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME};
+use crate::mcp_tcp::{LoopbackMcpListener, McpBridge, read_bounded_line, write_line};
+
+const MAX_LINE_BYTES: usize = ARTIFACT_MCP_FRAME_BYTES + 1024;
+
+pub static ARTIFACTS_MCP_BRIDGE: McpBridge = McpBridge {
+    name: ARTIFACTS_MCP_SERVER_NAME,
+    argument: ARTIFACTS_MCP_BRIDGE_ARG,
+    addr_env: "SAGE_ARTIFACTS_MCP_ADDR",
+    token_env: "SAGE_ARTIFACTS_MCP_TOKEN",
+    max_line_bytes: MAX_LINE_BYTES,
+    max_connections: 16,
+    idle_timeout: Some(Duration::from_secs(35)),
 };
 
-const MAX_CONCURRENT_CONNECTIONS: usize = 16;
-const MAX_LINE_BYTES: usize = ARTIFACT_MCP_FRAME_BYTES + 1024;
-const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(35);
-
-pub struct ArtifactsMcpTcpHost {
-    listener: LoopbackMcpListener,
-}
-
-impl ArtifactsMcpTcpHost {
-    pub fn bind() -> std::io::Result<Self> {
-        Ok(Self {
-            listener: LoopbackMcpListener::bind(true)?,
-        })
-    }
-
-    pub fn addr(&self) -> &str {
-        &self.listener.addr
-    }
-
-    pub fn token(&self) -> &str {
-        &self.listener.token
-    }
-
-    pub fn child_env(&self) -> Vec<(String, String)> {
-        self.listener
-            .child_env(ARTIFACTS_MCP_ADDR_ENV, ARTIFACTS_MCP_TOKEN_ENV)
-    }
-
-    pub fn serve<P: ArtifactsMcpPort>(
-        self,
-        server: Arc<ArtifactsMcpServer<P>>,
-        stop: Arc<AtomicBool>,
+impl ArtifactsMcpServer {
+    pub fn serve(
+        self: Arc<Self>,
+        listener: LoopbackMcpListener,
         is_alive: impl Fn() -> bool + Send + 'static,
     ) {
-        let digest = self.listener.token_digest;
-        self.listener.serve(
-            "sage-artifacts-mcp-conn",
-            MAX_CONCURRENT_CONNECTIONS,
-            || !stop.load(Ordering::Acquire) && is_alive(),
-            |stream| {
-                let server = Arc::clone(&server);
-                let stop = Arc::clone(&stop);
-                move || handle_tcp_connection(stream, server, digest, stop)
-            },
-        );
+        listener.serve(is_alive, move |reader, writer, stop| {
+            self.answer_lines(reader, writer, stop);
+        });
     }
-}
 
-fn handle_tcp_connection<P: ArtifactsMcpPort>(
-    stream: TcpStream,
-    server: Arc<ArtifactsMcpServer<P>>,
-    expected_digest: [u8; 32],
-    stop: Arc<AtomicBool>,
-) {
-    let Some((mut reader, mut writer)) =
-        authenticate_connection(stream, expected_digest, Some(IDLE_READ_TIMEOUT))
-    else {
-        return;
-    };
-    let mut line = String::new();
-    while !stop.load(Ordering::Acquire) {
-        match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {
-            Ok(Some(0)) | Ok(None) => break,
-            Ok(Some(_)) => {
-                let trimmed = line.trim_end_matches(['\r', '\n']);
-                if trimmed.is_empty() {
-                    continue;
+    fn answer_lines(
+        &self,
+        mut reader: BufReader<TcpStream>,
+        mut writer: TcpStream,
+        stop: &AtomicBool,
+    ) {
+        let mut line = String::new();
+        while !stop.load(Ordering::Acquire) {
+            match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {
+                Ok(Some(0) | None) => break,
+                Ok(Some(_)) => {
+                    let frame = line.trim_end_matches(['\r', '\n']);
+                    if !frame.is_empty()
+                        && let Some(reply) = self.handle(frame.as_bytes())
+                        && write_line(&mut writer, &reply).is_err()
+                    {
+                        break;
+                    }
                 }
-                if let Some(reply) = server.handle(trimmed.as_bytes())
-                    && (writer.write_all(&reply).is_err()
-                        || writer.write_all(b"\n").is_err()
-                        || writer.flush().is_err())
-                {
-                    break;
-                }
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
             }
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                continue;
-            }
-            Err(_) => break,
         }
     }
-}
-
-pub fn run_artifacts_mcp_bridge_if_requested() {
-    run_stdio_tcp_bridge_if_requested(
-        ARTIFACTS_MCP_BRIDGE_ARG,
-        ARTIFACTS_MCP_ADDR_ENV,
-        ARTIFACTS_MCP_TOKEN_ENV,
-        MAX_LINE_BYTES,
-    );
 }

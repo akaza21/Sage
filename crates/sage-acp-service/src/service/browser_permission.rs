@@ -1,3 +1,8 @@
+use std::{
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
 use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::{
     contract::{
@@ -7,14 +12,29 @@ use sage_acp_protocol::{
     lifecycle::ServerRequestState,
     scheduler::RuntimeOwner,
 };
-use sage_acp_runtime::{JournalLane, TurnNotice};
+use sage_acp_runtime::{HostError, TurnNotice};
 use sage_acp_store::{RequestStateCommand, StoreMutation};
 use sage_browser::{
     BrowserAuthority, BrowserPermissionChoice, BrowserPermissionDecider, BrowserPermissionPrompt,
 };
-use std::time::{Duration, Instant};
+use sage_core::limits::LIMITS;
 
-#[derive(Clone)]
+use super::stored_session::commit_control;
+
+const MAX_PENDING: usize = 16;
+const PROMPTED_OPERATIONS: [&str; 9] = [
+    "openTab",
+    "navigate",
+    "snapshotPage",
+    "act",
+    "waitFor",
+    "screenshot",
+    "readConsole",
+    "readNetwork",
+    "cdp",
+];
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct BrowserPermissionOwner {
     pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
@@ -23,23 +43,9 @@ pub struct BrowserPermissionOwner {
 
 pub(super) struct PendingBrowserPermission {
     pub(super) owner: BrowserPermissionOwner,
-    pub(super) sender: std::sync::mpsc::SyncSender<BrowserPermissionChoice>,
-    pub(super) live: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    pub(super) sender: mpsc::SyncSender<BrowserPermissionChoice>,
+    pub(super) live: Arc<dyn Fn() -> bool + Send + Sync>,
     pub(super) elevated: bool,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserPermissionDecisionResponse {
-    source: &'static str,
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-    session_id: SageAgentSessionId,
-    turn_id: SageTurnId,
-    runtime_epoch: RuntimeEpoch,
-    request_id: SageServerRequestId,
-    decision: &'static str,
-    state: &'static str,
 }
 
 pub struct ServiceBrowserPermissionDecider<'a> {
@@ -74,16 +80,9 @@ impl super::AcpService {
     }
 
     pub fn browser_owner_precheck_matches(&self, owner: &BrowserPermissionOwner) -> bool {
-        self.current_browser_owner(
-            &owner.owner.project_id,
-            &owner.owner.chat_id,
-            &owner.owner.session_id,
-        )
-        .is_some_and(|current| {
-            current.turn_id == owner.turn_id
-                && current.owner.runtime_epoch == owner.owner.runtime_epoch
-                && current.binding_digest == owner.binding_digest
-        })
+        let runtime = &owner.owner;
+        self.current_browser_owner(&runtime.project_id, &runtime.chat_id, &runtime.session_id)
+            .is_some_and(|current| current == *owner)
     }
 
     pub fn current_browser_owner(
@@ -101,7 +100,7 @@ impl super::AcpService {
                     && &active.tree.session_id == session_id
             });
         let turn_id = active.as_ref().and_then(|active| active.turn_id.as_ref());
-        let (turn_id, epoch, digest) = sage_acp_store::current_browser_owner_row(
+        let (turn_id, epoch, binding_digest) = sage_acp_store::current_browser_owner_row(
             &self.database,
             project_id.as_str(),
             chat_id.as_str(),
@@ -117,7 +116,7 @@ impl super::AcpService {
                 runtime_epoch: RuntimeEpoch::new(u64::try_from(epoch).ok()?).ok()?,
             },
             turn_id: SageTurnId::parse(turn_id).ok()?,
-            binding_digest: digest,
+            binding_digest,
         })
     }
 
@@ -125,15 +124,15 @@ impl super::AcpService {
         &self,
         owner: &BrowserPermissionOwner,
         request_id: &SageServerRequestId,
-    ) -> Result<String, sage_acp_runtime::HostError> {
+    ) -> Result<String, HostError> {
         sage_acp_store::server_request_kind(
             &self.database,
             &owner.owner,
             owner.turn_id.as_str(),
             request_id.as_str(),
         )
-        .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?
-        .ok_or(sage_acp_runtime::HostError::Intent)
+        .map_err(|_| HostError::RecoveryRequired)?
+        .ok_or(HostError::Intent)
     }
 
     pub fn resolve_browser_permission_decision(
@@ -141,8 +140,7 @@ impl super::AcpService {
         owner: BrowserPermissionOwner,
         request_id: SageServerRequestId,
         choice: BrowserPermissionChoice,
-    ) -> Result<BrowserPermissionDecisionResponse, sage_acp_runtime::HostError> {
-        use sage_acp_runtime::HostError;
+    ) -> Result<(), HostError> {
         if !is_browser_request_kind(&self.permission_request_kind(&owner, &request_id)?) {
             return Err(HostError::Intent);
         }
@@ -151,13 +149,12 @@ impl super::AcpService {
                 .browser_permissions
                 .lock()
                 .map_err(|_| HostError::RecoveryRequired)?;
-            let Some(pending) = requests.get(&request_id) else {
-                return Err(HostError::Intent);
-            };
-            if pending.owner.owner != owner.owner
-                || pending.owner.turn_id != owner.turn_id
-                || !choice_fits(pending.elevated, choice)
-            {
+            let answers = requests.get(&request_id).is_some_and(|pending| {
+                pending.owner.owner == owner.owner
+                    && pending.owner.turn_id == owner.turn_id
+                    && choice_fits(pending.elevated, choice)
+            });
+            if !answers {
                 return Err(HostError::Intent);
             }
             requests.remove(&request_id).ok_or(HostError::Intent)?
@@ -168,25 +165,7 @@ impl super::AcpService {
         }
         self.transition_browser_permission(&pending.owner, &request_id, choice)?;
         let _ = pending.sender.send(choice);
-        Ok(BrowserPermissionDecisionResponse {
-            source: "browser",
-            project_id: owner.owner.project_id,
-            chat_id: owner.owner.chat_id,
-            session_id: owner.owner.session_id,
-            turn_id: owner.turn_id,
-            runtime_epoch: owner.owner.runtime_epoch,
-            request_id,
-            decision: match choice {
-                BrowserPermissionChoice::AllowOnce => "allowOnce",
-                BrowserPermissionChoice::AllowForOriginSession => "allowForOriginSession",
-                BrowserPermissionChoice::AllowDeveloperMode => "allowDeveloperMode",
-                BrowserPermissionChoice::Deny => "deny",
-            },
-            state: match choice {
-                BrowserPermissionChoice::Deny => "resolvedDeclined",
-                _ => "resolvedAllowed",
-            },
-        })
+        Ok(())
     }
 
     pub(crate) fn request_browser_permission(
@@ -195,93 +174,64 @@ impl super::AcpService {
         prompt: &BrowserPermissionPrompt,
         still_live: impl Fn() -> bool + Send + Sync + 'static,
     ) -> BrowserPermissionChoice {
+        self.ask_browser_permission(owner, prompt, Arc::new(still_live))
+            .unwrap_or(BrowserPermissionChoice::Deny)
+    }
+
+    fn ask_browser_permission(
+        &self,
+        owner: BrowserPermissionOwner,
+        prompt: &BrowserPermissionPrompt,
+        live: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Option<BrowserPermissionChoice> {
         if prompt.scope.session_id != owner.owner.session_id.as_str()
             || (prompt.scope.tab_id == 0 && prompt.operation != "openTab")
-            || !matches!(
-                prompt.operation,
-                "openTab"
-                    | "navigate"
-                    | "snapshotPage"
-                    | "act"
-                    | "waitFor"
-                    | "screenshot"
-                    | "readConsole"
-                    | "readNetwork"
-                    | "cdp"
-            )
-            || !still_live()
+            || !PROMPTED_OPERATIONS.contains(&prompt.operation)
+            || !live()
             || !self.browser_turn_live(&owner)
         {
-            return BrowserPermissionChoice::Deny;
+            return None;
         }
         let request_id = SageServerRequestId::new();
-        let Some(intent) = local_intent(&owner, prompt, &request_id) else {
-            return BrowserPermissionChoice::Deny;
-        };
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        let live: std::sync::Arc<dyn Fn() -> bool + Send + Sync> = std::sync::Arc::new(still_live);
+        let intent = local_intent(&owner, prompt, &request_id)?;
+        let (sender, receiver) = mpsc::sync_channel(1);
         {
-            let Ok(mut pending) = self.browser_permissions.lock() else {
-                return BrowserPermissionChoice::Deny;
-            };
-            if pending.len() >= 16 {
-                return BrowserPermissionChoice::Deny;
+            let mut pending = self.browser_permissions.lock().ok()?;
+            if pending.len() >= MAX_PENDING {
+                return None;
             }
             pending.insert(
                 request_id.clone(),
                 PendingBrowserPermission {
                     owner: owner.clone(),
                     sender,
-                    live: std::sync::Arc::clone(&live),
+                    live: Arc::clone(&live),
                     elevated: prompt.operation == "cdp",
                 },
             );
         }
-        let now = sage_core::time::now_millis();
-        let committed = self
-            .journal
-            .enqueue_one(
-                JournalLane::Control,
-                StoreMutation::ReceivePermission {
-                    intent,
-                    now_millis: now,
-                },
-                u64::try_from(now)
-                    .unwrap_or_default()
-                    .saturating_add(sage_core::limits::LIMITS.deadlines_ms.ordinary_rpc),
-            )
-            .and_then(|ticket| ticket.blocking_committed());
+        let within_ms = LIMITS.deadlines_ms.ordinary_rpc;
+        let committed = commit_control(&self.journal, within_ms, |now_millis| {
+            StoreMutation::ReceivePermission { intent, now_millis }
+        });
         let Ok(commit) = committed else {
-            self.browser_permissions
-                .lock()
-                .ok()
-                .and_then(|mut pending| pending.remove(&request_id));
-            return BrowserPermissionChoice::Deny;
+            self.forget_browser_permission(&request_id);
+            return None;
         };
         let _ = self.publisher.publish_committed_with(
             ProjectionChangedV1::for_owner(&owner.owner, commit.projection_revision),
             TurnNotice::Possible,
         );
         let deadline = Instant::now() + Duration::from_secs(300);
-        loop {
-            if !(live)() || !self.browser_turn_live(&owner) || Instant::now() >= deadline {
-                self.cancel_browser_permission(&owner, &request_id);
-                return BrowserPermissionChoice::Deny;
-            }
+        let may_run = || live() && self.browser_turn_live(&owner);
+        while may_run() && Instant::now() < deadline {
             match receiver.recv_timeout(Duration::from_millis(25)) {
-                Ok(choice) => {
-                    return if (live)() && self.browser_turn_live(&owner) {
-                        choice
-                    } else {
-                        BrowserPermissionChoice::Deny
-                    };
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    return BrowserPermissionChoice::Deny;
-                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                answer => return answer.ok().filter(|_| may_run()),
             }
         }
+        self.cancel_browser_permission(&owner, &request_id);
+        None
     }
 
     fn browser_turn_live(&self, owner: &BrowserPermissionOwner) -> bool {
@@ -294,15 +244,18 @@ impl super::AcpService {
         .unwrap_or(false)
     }
 
+    fn forget_browser_permission(&self, request_id: &SageServerRequestId) {
+        if let Ok(mut pending) = self.browser_permissions.lock() {
+            pending.remove(request_id);
+        }
+    }
+
     fn cancel_browser_permission(
         &self,
         owner: &BrowserPermissionOwner,
         request_id: &SageServerRequestId,
     ) {
-        self.browser_permissions
-            .lock()
-            .ok()
-            .and_then(|mut pending| pending.remove(request_id));
+        self.forget_browser_permission(request_id);
         let _ =
             self.transition_browser_permission(owner, request_id, BrowserPermissionChoice::Deny);
     }
@@ -312,45 +265,35 @@ impl super::AcpService {
         owner: &BrowserPermissionOwner,
         request_id: &SageServerRequestId,
         choice: BrowserPermissionChoice,
-    ) -> Result<(), sage_acp_runtime::HostError> {
-        let states: &[ServerRequestState] = match choice {
-            BrowserPermissionChoice::Deny => &[
-                ServerRequestState::DeclinePending,
-                ServerRequestState::DeclineCommitted,
-                ServerRequestState::ResponseQueued,
-                ServerRequestState::ResolvedDeclined,
+    ) -> Result<(), HostError> {
+        use ServerRequestState::*;
+        let states = match choice {
+            BrowserPermissionChoice::Deny => [
+                DeclinePending,
+                DeclineCommitted,
+                ResponseQueued,
+                ResolvedDeclined,
             ],
             BrowserPermissionChoice::AllowOnce
             | BrowserPermissionChoice::AllowForOriginSession
-            | BrowserPermissionChoice::AllowDeveloperMode => &[
-                ServerRequestState::AllowPending,
-                ServerRequestState::AllowCommitted,
-                ServerRequestState::ResponseQueued,
-                ServerRequestState::ResolvedAllowed,
+            | BrowserPermissionChoice::AllowDeveloperMode => [
+                AllowPending,
+                AllowCommitted,
+                ResponseQueued,
+                ResolvedAllowed,
             ],
         };
-        for state in states {
-            let now = sage_core::time::now_millis();
-            self.journal
-                .enqueue_one(
-                    JournalLane::Control,
-                    StoreMutation::RequestState(RequestStateCommand {
-                        owner: owner.owner.clone(),
-                        turn_id: owner.turn_id.clone(),
-                        request_id: request_id.clone(),
-                        state: *state,
-                        kept_answers: None,
-                        user_deny_note: None,
-                        now_millis: now,
-                    }),
-                    u64::try_from(now)
-                        .unwrap_or_default()
-                        .saturating_add(sage_core::limits::LIMITS.deadlines_ms.ordinary_rpc),
-                )
-                .and_then(|ticket| ticket.blocking_committed())
-                .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?;
-        }
-        Ok(())
+        states.into_iter().try_for_each(|state| {
+            self.commit_request_state(|now_millis| RequestStateCommand {
+                owner: owner.owner.clone(),
+                turn_id: owner.turn_id.clone(),
+                request_id: request_id.clone(),
+                state,
+                kept_answers: None,
+                user_deny_note: None,
+                now_millis,
+            })
+        })
     }
 }
 

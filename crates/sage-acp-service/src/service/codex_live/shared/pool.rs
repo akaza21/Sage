@@ -1,33 +1,24 @@
-use sage_core::sync::lock;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use sage_acp_core::{LaunchSpec, StdinEndpoint, StdoutEndpoint, TreeControl, ZeroProcessToken};
+use sage_core::sync::lock;
 
-use super::host::CodexSharedHost;
-use super::lease::LeasePipes;
-use super::types::{HostPoolRemoval, SharedHostKey};
-
-#[derive(Default)]
-struct PoolState {
-    next_id: u64,
-    buckets: HashMap<SharedHostKey, Vec<Arc<CodexSharedHost>>>,
-}
+use super::{host::CodexSharedHost, lease::LeasePipes, types::SharedHostKey};
 
 #[derive(Default)]
-pub(crate) struct CodexSharedHostPool(Mutex<PoolState>);
+pub(crate) struct CodexSharedHostPool(Mutex<Vec<(SharedHostKey, Arc<CodexSharedHost>)>>);
 
 impl CodexSharedHostPool {
-    pub(in crate::service) fn can_share(spec: &LaunchSpec) -> bool {
-        if spec.has_test_after_artifact_verified() {
-            return false;
-        }
-        spec.fixed_args.as_slice() == [std::ffi::OsStr::new("app-server")]
+    pub(super) fn can_share(spec: &LaunchSpec) -> bool {
+        !spec.has_test_after_artifact_verified()
+            && spec.fixed_args.as_slice() == [std::ffi::OsStr::new("app-server")]
     }
 
     pub(super) fn try_acquire_existing(
-        self: &Arc<Self>,
+        &self,
         binding_digest: &str,
         spec: &LaunchSpec,
         lease_epoch: u64,
@@ -36,16 +27,11 @@ impl CodexSharedHostPool {
             return None;
         }
         let key = SharedHostKey::from_spec(binding_digest, spec);
-        let candidates = {
-            let guard = lock(&self.0);
-            guard.buckets.get(&key).cloned().unwrap_or_default()
-        };
-        for host in candidates {
-            if let Some(admitted) = host.try_admit(lease_epoch) {
-                return Some(LeasePipes::from_admitted(admitted));
-            }
-        }
-        None
+        let hosts = lock(&self.0).clone();
+        hosts
+            .iter()
+            .filter(|(held, _)| *held == key)
+            .find_map(|(_, host)| host.try_admit(lease_epoch))
     }
 
     pub(super) fn launch_first(
@@ -53,72 +39,34 @@ impl CodexSharedHostPool {
         binding_digest: &str,
         spec: &LaunchSpec,
         lease_epoch: u64,
-        endpoints: (StdinEndpoint, StdoutEndpoint, TreeControl),
-        deadlines: (Instant, Instant),
-    ) -> Result<(LeasePipes, bool), Option<ZeroProcessToken>> {
-        let (stdin, stdout, control) = endpoints;
-        let (handshake_deadline, cleanup_deadline) = deadlines;
-        let key = SharedHostKey::from_spec(binding_digest, spec);
-        let host_id = {
-            let mut guard = lock(&self.0);
-            guard.next_id = guard.next_id.wrapping_add(1);
-            guard.next_id
+        (stdin, stdout, control): (StdinEndpoint, StdoutEndpoint, TreeControl),
+        (handshake_deadline, cleanup_deadline): (Instant, Instant),
+    ) -> Result<LeasePipes, Option<ZeroProcessToken>> {
+        let pool = Arc::downgrade(self);
+        let evict = move |host: &CodexSharedHost| {
+            if let Some(pool) = pool.upgrade() {
+                lock(&pool.0).retain(|(_, held)| !std::ptr::eq(&**held, host));
+            }
         };
-        let pool_ref: Arc<dyn HostPoolRemoval> = self.clone();
-        let host = CodexSharedHost::spawn(
-            host_id,
-            key.clone(),
-            Arc::downgrade(&pool_ref),
-            stdin,
-            stdout,
-            control,
-            cleanup_deadline,
-        )?;
-        let Some((admitted, poolable)) =
+        let host =
+            CodexSharedHost::spawn(Box::new(evict), stdin, stdout, control, cleanup_deadline)?;
+        let Some((pipes, poolable)) =
             host.perform_handshake_and_admit_first(lease_epoch, handshake_deadline)
         else {
             host.force_shutdown(cleanup_deadline);
             return Err(None);
         };
-        let pipes = LeasePipes::from_admitted(admitted);
         if poolable {
-            let mut guard = lock(&self.0);
-            guard.buckets.entry(key).or_default().push(host);
+            let key = SharedHostKey::from_spec(binding_digest, spec);
+            lock(&self.0).push((key, host));
         }
-        Ok((pipes, poolable))
-    }
-
-    pub(super) fn remove_host(&self, key: &SharedHostKey, host_id: u64) {
-        let mut guard = lock(&self.0);
-        let empty = match guard.buckets.get_mut(key) {
-            Some(list) => {
-                list.retain(|host| host.id() != host_id);
-                list.is_empty()
-            }
-            None => false,
-        };
-        if empty {
-            guard.buckets.remove(key);
-        }
+        Ok(pipes)
     }
 
     pub(crate) fn shutdown_all(&self, deadline: Instant) {
-        let hosts: Vec<Arc<CodexSharedHost>> = {
-            let mut guard = lock(&self.0);
-            guard
-                .buckets
-                .drain()
-                .flat_map(|(_, list)| list.into_iter())
-                .collect()
-        };
-        for host in hosts {
+        let hosts = std::mem::take(&mut *lock(&self.0));
+        for (_, host) in hosts {
             host.force_shutdown(deadline);
         }
-    }
-}
-
-impl HostPoolRemoval for CodexSharedHostPool {
-    fn remove_host(&self, key: &SharedHostKey, host_id: u64) {
-        CodexSharedHostPool::remove_host(self, key, host_id);
     }
 }

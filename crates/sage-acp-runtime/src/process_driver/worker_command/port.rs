@@ -188,10 +188,6 @@ impl RuntimeEngine for ProcessLivePort {
             Ok(WorkerReply::Zero(_)) => {}
             reply => return unless_ended(reply.and(Err(HostError::State))),
         }
-        #[cfg(any(test, feature = "test-support"))]
-        if std::mem::take(&mut self.finish_park_failure) {
-            return Err(HostError::Deadline);
-        }
         let owner = self.owner.clone();
         let parked = self.call_until(WorkerCommand::ParkAfterZero { owner }, deadline);
         unless_ended(parked.and_then(WorkerReply::unit))

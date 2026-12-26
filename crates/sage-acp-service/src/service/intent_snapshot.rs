@@ -1,7 +1,7 @@
 use sage_acp_core::IntentSnapshot;
 use sage_acp_protocol::contract::{
-    ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId,
-    SageProjectId, SageTurnId,
+    ContractError, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
+    SageChatId, SageProjectId, SageTurnId,
 };
 use sage_acp_store::{StoreError, chat_intent_snapshot_row};
 use sage_db::database::Database;
@@ -14,24 +14,19 @@ pub(super) fn load_intent_snapshot(
 ) -> Result<IntentSnapshot, StoreError> {
     let row = chat_intent_snapshot_row(database, project_id.as_str(), chat_id.as_str())?
         .ok_or(StoreError::Conflict("chat"))?;
+    let runtime_epoch = |value| counter(value, "runtime epoch", RuntimeEpoch::new);
     Ok(IntentSnapshot {
         project_id,
         project_generation,
         chat_id,
-        projection_revision: projection(row.0, "projection revision")?,
-        intent_revision: projection(row.1, "intent revision")?,
+        projection_revision: counter(row.0, "projection revision", ProjectionRevision::new)?,
+        intent_revision: counter(row.1, "intent revision", ProjectionRevision::new)?,
         session_id: row
             .2
             .map(SageAgentSessionId::parse)
             .transpose()
             .map_err(|_| StoreError::Corrupt("session id"))?,
-        runtime_epoch: row
-            .3
-            .map(|value| {
-                RuntimeEpoch::new(checked(value, "runtime epoch")?)
-                    .map_err(|_| StoreError::Corrupt("runtime epoch"))
-            })
-            .transpose()?,
+        runtime_epoch: row.3.map(runtime_epoch).transpose()?,
         turn_id: row
             .4
             .map(SageTurnId::parse)
@@ -40,10 +35,13 @@ pub(super) fn load_intent_snapshot(
     })
 }
 
-fn projection(value: i64, resource: &'static str) -> Result<ProjectionRevision, StoreError> {
-    ProjectionRevision::new(checked(value, resource)?).map_err(|_| StoreError::Corrupt(resource))
-}
-
-fn checked(value: i64, resource: &'static str) -> Result<u64, StoreError> {
-    u64::try_from(value).map_err(|_| StoreError::Corrupt(resource))
+fn counter<T>(
+    value: i64,
+    resource: &'static str,
+    new: fn(u64) -> Result<T, ContractError>,
+) -> Result<T, StoreError> {
+    let value = u64::try_from(value).ok();
+    value
+        .and_then(|value| new(value).ok())
+        .ok_or(StoreError::Corrupt(resource))
 }

@@ -2,90 +2,89 @@ use std::sync::{
     Arc, Condvar, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sage_acp_core::TreeExit;
 use sage_acp_protocol::contract::RuntimeEpoch;
 use sage_acp_runtime::RunnerControl;
 use sage_binding_codex::CodexDiscoveryRunError;
+use sage_core::sync::lock;
 
-const LIVE_OPERATIONS: usize = super::LIVE_RUNTIME_LANES;
-
-mod admission;
-mod invalidation;
-use admission::{AdmissionLease, AdmissionState};
-
-fn stop_until(control: &RunnerControl, deadline: Instant) -> Result<(), CodexDiscoveryRunError> {
-    if Instant::now() >= deadline {
-        return Err(CodexDiscoveryRunError::Timeout);
-    }
-    control
-        .request_termination(TreeExit::ParentShutdown)
-        .map_err(|_| CodexDiscoveryRunError::Cleanup)
-}
-
-pub(super) struct PreparedCodexOperation {
-    invalidation_epoch: u64,
-    class: OperationClass,
-    cancelled: Arc<AtomicBool>,
-    _admission: AdmissionLease,
-}
+type Outcome = Result<(), CodexDiscoveryRunError>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum OperationClass {
+pub(super) enum OperationClass {
     Ephemeral,
     Live,
 }
 
-type Settlement = Arc<Mutex<Option<Result<(), CodexDiscoveryRunError>>>>;
+impl OperationClass {
+    fn limit(self) -> usize {
+        match self {
+            Self::Ephemeral => 1,
+            Self::Live => super::LIVE_RUNTIME_LANES,
+        }
+    }
+}
+
+struct AdmissionLease {
+    admitted: Arc<Mutex<[usize; 2]>>,
+    class: OperationClass,
+}
+
+impl Drop for AdmissionLease {
+    fn drop(&mut self) {
+        lock(&self.admitted)[self.class as usize] -= 1;
+    }
+}
+
+pub(super) struct PreparedCodexOperation {
+    pub(super) invalidation_epoch: u64,
+    cancelled: Arc<AtomicBool>,
+    admission: AdmissionLease,
+}
 
 struct OperationSlot {
     id: u64,
     class: OperationClass,
-    settlement: Settlement,
     cancel_requested: bool,
     cancelled: Arc<AtomicBool>,
     cancellation: Option<RunnerControl>,
 }
 
-#[derive(Default)]
+impl OperationSlot {
+    fn request_cancel(&mut self) -> Option<RunnerControl> {
+        self.cancel_requested = true;
+        self.cancellation.clone()
+    }
+}
+
 struct ActiveState {
     next_id: u64,
     running: Vec<OperationSlot>,
+    ephemeral_outcome: Outcome,
 }
 
 impl ActiveState {
     fn count(&self, class: OperationClass) -> usize {
-        self.running
-            .iter()
-            .filter(|slot| slot.class == class)
-            .count()
-    }
-
-    fn slot_mut(&mut self, id: u64) -> Option<&mut OperationSlot> {
-        self.running.iter_mut().find(|slot| slot.id == id)
+        let same = |slot: &&OperationSlot| slot.class == class;
+        self.running.iter().filter(same).count()
     }
 }
 
 pub(super) struct ActiveCodexOperation {
     gate: Arc<CodexOperationGate>,
     id: u64,
-    settled: bool,
+    outcome: Outcome,
 }
 
 impl ActiveCodexOperation {
-    pub(super) fn register_control(
-        &self,
-        cancellation: RunnerControl,
-    ) -> Result<(), CodexDiscoveryRunError> {
-        let mut active = self
-            .gate
-            .active
-            .lock()
-            .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
+    pub(super) fn register_control(&self, cancellation: RunnerControl) -> Outcome {
+        let mut active = lock(&self.gate.active);
         let slot = active
-            .slot_mut(self.id)
-            .filter(|slot| slot.cancellation.is_none())
+            .running
+            .iter_mut()
+            .find(|slot| slot.id == self.id && slot.cancellation.is_none())
             .ok_or(CodexDiscoveryRunError::Cleanup)?;
         slot.cancellation = Some(cancellation);
         if slot.cancelled.load(Ordering::Acquire) {
@@ -97,30 +96,59 @@ impl ActiveCodexOperation {
         }
     }
 
-    pub(super) fn settle_run<T>(self, result: &Result<T, CodexDiscoveryRunError>) {
-        self.settle(match result {
-            Err(CodexDiscoveryRunError::Cleanup) => Err(CodexDiscoveryRunError::Cleanup),
-            _ => Ok(()),
-        });
-    }
-
-    pub(super) fn settle(mut self, settlement: Result<(), CodexDiscoveryRunError>) {
-        self.gate.finish_active(self.id, settlement);
-        self.settled = true;
+    pub(super) fn settle(mut self, outcome: Outcome) {
+        self.outcome = outcome;
     }
 }
 
 impl Drop for ActiveCodexOperation {
     fn drop(&mut self) {
-        if !self.settled {
-            self.gate
-                .finish_active(self.id, Err(CodexDiscoveryRunError::Cleanup));
+        let mut active = lock(&self.gate.active);
+        let finished = active.running.iter().position(|slot| slot.id == self.id);
+        if let Some(index) = finished
+            && active.running.remove(index).class == OperationClass::Ephemeral
+        {
+            active.ephemeral_outcome = self.outcome;
         }
+        self.gate.active_changed.notify_all();
     }
 }
 
+pub(in crate::service) struct CancelOnDrop {
+    gate: Arc<CodexOperationGate>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        let cancellation = {
+            let mut active = lock(&self.gate.active);
+            self.cancelled.store(true, Ordering::Release);
+            active
+                .running
+                .iter_mut()
+                .find(|slot| Arc::ptr_eq(&slot.cancelled, &self.cancelled))
+                .and_then(OperationSlot::request_cancel)
+        };
+        let _ = stop(cancellation);
+    }
+}
+
+fn stop(controls: impl IntoIterator<Item = RunnerControl>) -> Outcome {
+    let mut outcome = Ok(());
+    for control in controls {
+        if control
+            .request_termination(TreeExit::ParentShutdown)
+            .is_err()
+        {
+            outcome = Err(CodexDiscoveryRunError::Cleanup);
+        }
+    }
+    outcome
+}
+
 pub(super) struct CodexOperationGate {
-    admission: Arc<Mutex<AdmissionState>>,
+    admitted: Arc<Mutex<[usize; 2]>>,
     next_runtime_epoch: AtomicU64,
     invalidation_epoch: AtomicU64,
     shutting_down: AtomicBool,
@@ -131,59 +159,41 @@ pub(super) struct CodexOperationGate {
 impl CodexOperationGate {
     pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
-            admission: Arc::new(Mutex::new(AdmissionState::default())),
+            admitted: Arc::default(),
             next_runtime_epoch: AtomicU64::new(1),
             invalidation_epoch: AtomicU64::new(1),
             shutting_down: AtomicBool::new(false),
-            active: Mutex::new(ActiveState::default()),
+            active: Mutex::new(ActiveState {
+                next_id: 0,
+                running: Vec::new(),
+                ephemeral_outcome: Ok(()),
+            }),
             active_changed: Condvar::new(),
         })
     }
 
-    pub(super) fn prepare(&self) -> Result<PreparedCodexOperation, CodexDiscoveryRunError> {
-        self.prepare_class(OperationClass::Ephemeral)
-    }
-
-    pub(super) fn prepare_live(&self) -> Result<PreparedCodexOperation, CodexDiscoveryRunError> {
-        self.prepare_class(OperationClass::Live)
-    }
-
-    fn prepare_class(
+    pub(super) fn prepare(
         &self,
         class: OperationClass,
     ) -> Result<PreparedCodexOperation, CodexDiscoveryRunError> {
-        if self.shutting_down.load(Ordering::Acquire) {
-            return Err(CodexDiscoveryRunError::Unavailable);
-        }
+        self.ensure_running()?;
         {
-            let mut admission = self
-                .admission
-                .lock()
-                .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-            let admitted = match class {
-                OperationClass::Ephemeral => !admission.ephemeral,
-                OperationClass::Live => admission.live < LIVE_OPERATIONS,
-            };
-            if !admitted {
+            let mut admitted = lock(&self.admitted);
+            let count = &mut admitted[class as usize];
+            if *count >= class.limit() {
                 return Err(CodexDiscoveryRunError::Busy);
             }
-            match class {
-                OperationClass::Ephemeral => admission.ephemeral = true,
-                OperationClass::Live => admission.live += 1,
-            }
+            *count += 1;
         }
         let admission = AdmissionLease {
-            admission: Arc::clone(&self.admission),
+            admitted: Arc::clone(&self.admitted),
             class,
         };
-        if self.shutting_down.load(Ordering::Acquire) {
-            return Err(CodexDiscoveryRunError::Unavailable);
-        }
+        self.ensure_running()?;
         Ok(PreparedCodexOperation {
-            invalidation_epoch: self.invalidation_epoch.load(Ordering::Acquire),
-            class,
-            cancelled: Arc::new(AtomicBool::new(false)),
-            _admission: admission,
+            invalidation_epoch: self.current_epoch(),
+            cancelled: Arc::default(),
+            admission,
         })
     }
 
@@ -191,37 +201,25 @@ impl CodexOperationGate {
         self: &Arc<Self>,
         prepared: &PreparedCodexOperation,
     ) -> Result<ActiveCodexOperation, CodexDiscoveryRunError> {
+        let mut active = lock(&self.active);
         self.validate_admission(prepared)?;
-        let mut active = self
-            .active
-            .lock()
-            .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-        self.validate_admission(prepared)?;
-        if self.shutting_down.load(Ordering::Acquire) {
-            return Err(CodexDiscoveryRunError::Unavailable);
-        }
-        let admitted = active.count(prepared.class)
-            < match prepared.class {
-                OperationClass::Ephemeral => 1,
-                OperationClass::Live => LIVE_OPERATIONS,
-            };
-        if !admitted {
+        let class = prepared.admission.class;
+        if active.count(class) >= class.limit() {
             return Err(CodexDiscoveryRunError::Busy);
         }
         let id = active.next_id;
-        active.next_id = active.next_id.wrapping_add(1);
+        active.next_id = id.wrapping_add(1);
         active.running.push(OperationSlot {
             id,
-            class: prepared.class,
+            class,
             cancel_requested: false,
             cancelled: Arc::clone(&prepared.cancelled),
             cancellation: None,
-            settlement: Arc::new(Mutex::new(None)),
         });
         Ok(ActiveCodexOperation {
             gate: Arc::clone(self),
             id,
-            settled: false,
+            outcome: Err(CodexDiscoveryRunError::Cleanup),
         })
     }
 
@@ -230,35 +228,73 @@ impl CodexOperationGate {
         RuntimeEpoch::new(epoch).map_err(|_| CodexDiscoveryRunError::Transport)
     }
 
-    pub(super) fn validate_admission(
-        &self,
-        prepared: &PreparedCodexOperation,
-    ) -> Result<(), CodexDiscoveryRunError> {
-        if prepared.cancelled.load(Ordering::Acquire) {
-            return Err(CodexDiscoveryRunError::Timeout);
-        }
-        self.validate_epoch(prepared.invalidation_epoch)
-    }
-
-    pub(super) fn validate_epoch(&self, expected: u64) -> Result<(), CodexDiscoveryRunError> {
-        if !self.is_current(expected) {
-            return Err(CodexDiscoveryRunError::Drift);
-        }
+    fn ensure_running(&self) -> Outcome {
         if self.shutting_down.load(Ordering::Acquire) {
             return Err(CodexDiscoveryRunError::Unavailable);
         }
         Ok(())
     }
 
-    pub(super) fn is_current(&self, expected: u64) -> bool {
-        self.invalidation_epoch.load(Ordering::Acquire) == expected
+    pub(super) fn validate_admission(&self, prepared: &PreparedCodexOperation) -> Outcome {
+        if prepared.cancelled.load(Ordering::Acquire) {
+            return Err(CodexDiscoveryRunError::Timeout);
+        }
+        self.validate_epoch(prepared.invalidation_epoch)
     }
 
-    pub(super) fn prepared_epoch(prepared: &PreparedCodexOperation) -> u64 {
-        prepared.invalidation_epoch
+    pub(super) fn validate_epoch(&self, expected: u64) -> Outcome {
+        if self.current_epoch() != expected {
+            return Err(CodexDiscoveryRunError::Drift);
+        }
+        self.ensure_running()
     }
 
     pub(super) fn current_epoch(&self) -> u64 {
         self.invalidation_epoch.load(Ordering::Acquire)
+    }
+
+    pub(super) fn cancel_on_drop(
+        self: &Arc<Self>,
+        prepared: &PreparedCodexOperation,
+    ) -> CancelOnDrop {
+        CancelOnDrop {
+            gate: Arc::clone(self),
+            cancelled: Arc::clone(&prepared.cancelled),
+        }
+    }
+
+    fn cancel(&self, cancelled: impl Fn(OperationClass) -> bool) -> Outcome {
+        let controls: Vec<_> = {
+            let mut active = lock(&self.active);
+            self.invalidation_epoch.fetch_add(1, Ordering::AcqRel);
+            let slots = active.running.iter_mut();
+            slots
+                .filter(|slot| cancelled(slot.class))
+                .filter_map(OperationSlot::request_cancel)
+                .collect()
+        };
+        stop(controls)
+    }
+
+    pub(super) fn invalidate(&self) {
+        let _ = self.cancel(|_| true);
+    }
+
+    pub(super) fn shutdown(&self, timeout: Duration) -> Outcome {
+        self.shutting_down.store(true, Ordering::Release);
+        let probing = |active: &ActiveState| active.count(OperationClass::Ephemeral) > 0;
+        let was_probing = probing(&lock(&self.active));
+        let stopped = self.cancel(|class| class == OperationClass::Ephemeral);
+        if !was_probing {
+            return stopped;
+        }
+        let (active, _) = self
+            .active_changed
+            .wait_timeout_while(lock(&self.active), timeout, |active| probing(active))
+            .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
+        if probing(&active) {
+            return stopped.and(Err(CodexDiscoveryRunError::Timeout));
+        }
+        stopped.and(active.ephemeral_outcome)
     }
 }

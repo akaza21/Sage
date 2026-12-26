@@ -1,33 +1,39 @@
-use sage_core::sync::lock;
 use std::{
     sync::{Arc, atomic::AtomicU64},
     time::Instant,
 };
 
-use crate::service::{CodexLaunchSetupError, CodexSessionError, live_lanes::Lane};
-use sage_acp_core::NativeResourceMapper;
+use sage_acp_core::{ActivationMode, NativeResourceMapper, RuntimeChannels};
 use sage_acp_runtime::{
     ActivationPump, CoordinatorActivationJournal, DriverClock, DriverMailbox,
     FirstTurnWorkerContext, LiveRunnerHandle, ProcessLivePort, RuntimeHost, SendCoordinator,
-    SystemDriverClock,
+    SystemDriverClock, chat_title::TitleScheduler,
 };
 use sage_acp_store::ActivateSessionCommand;
+use sage_core::sync::lock;
 
 use super::{
-    helpers::{LAUNCH_ALLOWANCE, map_slot_error, observe_runner, recovery_required},
+    helpers::{LAUNCH_ALLOWANCE, map_slot_error, recovery_required},
     shared::AcquiredCodexPipes,
     types::{
         ActivationAbortIntent, CodexActivationDriver, DatabaseAuthority, PendingCodexRecovery,
     },
 };
+use crate::service::{
+    CodexLaunchSetupError, CodexSessionError,
+    catalog_capabilities::CatalogCapabilities,
+    live_lanes::Lane,
+    registry::{AdmittedBindingRecord, BindingProjectRoot},
+    usage::quota_observer,
+};
 
 impl Lane<'_> {
     pub(crate) async fn activate_session_with_full_access(
         &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
+        admitted: AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
-        project_root: crate::service::registry::BindingProjectRoot,
-        deadlines: (Instant, Instant),
+        project_root: BindingProjectRoot,
+        (operation_deadline, cleanup_deadline): (Instant, Instant),
         full_access_override: Option<bool>,
     ) -> Result<(), CodexSessionError> {
         let title_capability = admitted.title_capability();
@@ -39,136 +45,104 @@ impl Lane<'_> {
             project_root,
             full_access_override,
         )?;
-        let abort = ActivationAbortIntent::from_prepared(&prepared);
+        let owner = prepared.owner.clone();
         let resources = NativeResourceMapper::new(roots).map_err(|_| CodexSessionError::Intent)?;
-        let (operation_deadline, cleanup_deadline) = deadlines;
         self.reclaim_zero_process_capacity(cleanup_deadline)
             .map_err(|_| recovery_required("earlier runtime was not reclaimed"))?;
-        self.park_idle_runtime_for_replacement(cleanup_deadline)?;
-        self.runtime
-            .reserve_start(prepared.owner.clone())
-            .map_err(map_slot_error)?;
-        self.runtime
-            .set_launched_full_access(prepared.launched_full_access);
-        if matches!(
-            prepared.intent.mode,
-            sage_acp_core::ActivationMode::New { .. }
-        ) {
-            self.runtime.config.mark_new_session(&prepared.owner);
+        if self.can_park_idle_runtime() {
+            self.park_idle_runtime(cleanup_deadline)?;
         }
-        prepared
-            .runtime
-            .bind_launch_choices(&self.launch_choices(&prepared.owner.session_id));
-        prepared.runtime.bind_activation(&prepared.intent.mode);
-        let mut spec = match prepared.runtime.launch_spec() {
-            Ok(spec) => spec,
-            Err(error) => {
-                let _ = self.runtime.abandon_start(&prepared.owner);
-                return Err(CodexSessionError::from_launch_preparation(error));
-            }
-        };
+        let slot = &self.runtime;
+        slot.reserve_start(owner.clone()).map_err(map_slot_error)?;
+        slot.set_launched_full_access(prepared.launched_full_access);
+        if matches!(prepared.intent.mode, ActivationMode::New { .. }) {
+            slot.config.mark_new_session(&owner);
+        }
+        let runtime = &mut prepared.runtime;
+        runtime.bind_launch_choices(&self.launch_choices(&owner.session_id));
+        runtime.bind_activation(&prepared.intent.mode);
+        let mut spec = runtime.launch_spec().map_err(|error| {
+            let _ = slot.abandon_start(&owner);
+            CodexSessionError::from_launch_preparation(error)
+        })?;
         spec.absolute_cleanup_deadline = Some(cleanup_deadline + LAUNCH_ALLOWANCE);
-        prepared.runtime.capture_title_environment(&spec);
+        runtime.capture_title_environment(&spec);
+        let abort = ActivationAbortIntent::from_prepared(&prepared);
+        let deadlines = (operation_deadline, cleanup_deadline);
         let AcquiredCodexPipes {
+            starting,
             session_lease,
             mut stdin,
             stdout,
-            control,
             active,
             operation_deadline,
-            cleanup_deadline,
         } = self
-            .acquire_codex_pipes(
-                &abort,
-                command,
-                &spec,
-                (operation_deadline, cleanup_deadline),
-            )
+            .acquire_codex_pipes(abort, command, &spec, deadlines)
             .await?;
-        let mailbox = match DriverMailbox::new() {
-            Ok(mailbox) => Arc::new(mailbox),
-            Err(_) => {
-                return Err(self
-                    .abort_pre_runner(
-                        &abort,
-                        session_lease,
-                        &mut stdin,
-                        &control,
-                        cleanup_deadline,
-                        CodexLaunchSetupError::Mailbox,
-                        Some(active),
-                    )
-                    .await);
-            }
+        let Ok(mailbox) = DriverMailbox::new().map(Arc::new) else {
+            let setup = CodexLaunchSetupError::Mailbox;
+            return Err(self
+                .abort_before_driver(&starting, session_lease, &mut stdin, setup)
+                .await);
         };
-        let (runtime, slot) = (&mut prepared.runtime, &self.runtime);
-        let channels = sage_acp_core::RuntimeChannels {
+        let runtime = &mut prepared.runtime;
+        let channels = RuntimeChannels {
             commands: Arc::clone(&slot.commands),
             mcp: Arc::clone(&slot.mcp),
             config: Arc::clone(&slot.config),
             goal: Arc::clone(&slot.goal),
             usage: Arc::clone(&slot.usage),
         };
-        runtime.attach_channels(abort.owner.clone(), channels);
-        runtime.observe_usage(crate::service::usage::quota_observer(
+        runtime.attach_channels(owner.clone(), channels);
+        runtime.observe_usage(quota_observer(
             self.database.clone(),
             binding_id.clone(),
             Arc::clone(&self.quota_changed),
         ));
-        runtime.attach_catalog_capabilities(
-            super::super::catalog_capabilities::CatalogCapabilities::new(
-                abort.owner.clone(),
-                (
-                    prepared.intent.curated_ceiling.clone(),
-                    prepared.intent.sage_policy.clone(),
-                ),
-                self.database.clone(),
-                Arc::clone(&self.publisher),
+        runtime.attach_catalog_capabilities(CatalogCapabilities::new(
+            owner.clone(),
+            (
+                prepared.intent.curated_ceiling.clone(),
+                prepared.intent.sage_policy.clone(),
             ),
-        );
-        let titles = sage_acp_runtime::chat_title::TitleScheduler::new(
+            self.database.clone(),
+            Arc::clone(&self.publisher),
+        ));
+        let titles = TitleScheduler::new(
             self.database.clone(),
             Arc::clone(&self.publisher),
             title_capability,
             Arc::clone(&self.title_admission),
-        )
-        .with_preferences(self.title_settings(), binding_id);
-        runtime.attach_titles(titles);
-        let pump = match ActivationPump::new_retained(
-            prepared.runtime,
-            CoordinatorActivationJournal::new(session_lease),
-            resources,
-            prepared.intent,
-        ) {
+        );
+        runtime.attach_titles(titles.with_preferences(self.title_settings(), binding_id));
+        let journal = CoordinatorActivationJournal::new(session_lease);
+        let pump =
+            ActivationPump::new_retained(prepared.runtime, journal, resources, prepared.intent);
+        let pump = match pump {
             Ok(pump) => pump,
             Err(journal) => {
+                let setup = CodexLaunchSetupError::PumpAssembly;
                 let session_lease = journal
                     .into_pending_lease()
                     .map_err(|_| recovery_required("pump assembly kept the lease"))?;
                 return Err(self
-                    .abort_pre_runner(
-                        &abort,
-                        session_lease,
-                        &mut stdin,
-                        &control,
-                        cleanup_deadline,
-                        CodexLaunchSetupError::PumpAssembly,
-                        Some(active),
-                    )
+                    .abort_before_driver(&starting, session_lease, &mut stdin, setup)
                     .await);
             }
         };
         let clock = Arc::new(SystemDriverClock) as Arc<dyn DriverClock>;
-        let activation = match CodexActivationDriver::new_retained(
+        let activation = CodexActivationDriver::new_retained(
             pump,
             stdin,
-            control.clone(),
-            abort.owner.clone(),
+            starting.control.clone(),
+            owner.clone(),
             Arc::clone(&clock),
-        ) {
+        );
+        let activation = match activation {
             Ok(activation) => activation,
             Err(failure) => {
-                let (mut pump, mut stdin, control) = *failure;
+                let (mut pump, mut stdin, _) = *failure;
+                let setup = CodexLaunchSetupError::DriverAssembly;
                 pump.force_teardown();
                 let Ok(stopped) = pump.try_into_stopped_parts() else {
                     return Err(recovery_required("driver assembly kept its parts"));
@@ -178,68 +152,34 @@ impl Lane<'_> {
                     .into_teardown_lease()
                     .map_err(|_| recovery_required("driver assembly kept the lease"))?;
                 return Err(self
-                    .abort_pre_runner(
-                        &abort,
-                        session_lease,
-                        &mut stdin,
-                        &control,
-                        cleanup_deadline,
-                        CodexLaunchSetupError::DriverAssembly,
-                        Some(active),
-                    )
+                    .abort_before_driver(&starting, session_lease, &mut stdin, setup)
                     .await);
             }
         };
-        let runner = LiveRunnerHandle::new(Arc::clone(&mailbox), control);
-        let port = ProcessLivePort::new_managed(abort.owner.clone(), Arc::clone(&runner));
-        #[cfg(test)]
-        let port = {
-            let mut port = port;
-            if std::mem::take(&mut *lock(&self.runtime_port_finish_park_failure)) {
-                port.set_finish_park_failure();
-            }
-            port
+        let runner = LiveRunnerHandle::new(Arc::clone(&mailbox), starting.control.clone());
+        let port = ProcessLivePort::new_managed(owner.clone(), Arc::clone(&runner));
+        let Ok(host) = RuntimeHost::start_with_shutdown_recovery(port, Arc::clone(&runner)) else {
+            let setup = CodexLaunchSetupError::HostAssembly;
+            return Err(self.abort_driver(&starting, activation, setup, None).await);
         };
-        let host = match RuntimeHost::start_with_shutdown_recovery(port, Arc::clone(&runner)) {
-            Ok(host) => Arc::new(host),
-            Err(_) => {
-                return Err(self
-                    .abort_driver_before_runner(
-                        &abort,
-                        activation,
-                        cleanup_deadline,
-                        CodexLaunchSetupError::HostAssembly,
-                        None,
-                        Some(active),
-                    )
-                    .await);
-            }
-        };
-        let refused = if host.activate(abort.owner.clone()).is_err() {
+        let host = Arc::new(host);
+        let refused = if host.activate(owner.clone()).is_err() {
             Some(CodexLaunchSetupError::HostActivation)
         } else {
-            let slot = self.runtime.finish_start(&abort.owner, Arc::clone(&host));
-            slot.err().map(|_| CodexLaunchSetupError::RuntimeSlot)
+            let claimed = slot.finish_start(&owner, Arc::clone(&host));
+            claimed.err().map(|_| CodexLaunchSetupError::RuntimeSlot)
         };
         if let Some(setup) = refused {
             return Err(self
-                .abort_driver_before_runner(
-                    &abort,
-                    activation,
-                    cleanup_deadline,
-                    setup,
-                    Some((host, false)),
-                    Some(active),
-                )
+                .abort_driver(&starting, activation, setup, Some(host))
                 .await);
         }
+        let authority =
+            DatabaseAuthority(self.database.clone(), lock(&self.harness_access).clone());
         let context = FirstTurnWorkerContext {
-            owner: abort.owner.clone(),
+            owner: owner.clone(),
             coordinator: SendCoordinator::new(
-                Arc::new(DatabaseAuthority(
-                    self.database.clone(),
-                    self.runtime.harness_access.get(),
-                )),
+                Arc::new(authority),
                 self.journal.clone(),
                 Arc::clone(&self.publisher),
             ),
@@ -250,66 +190,31 @@ impl Lane<'_> {
             session_recovery: Some(self.sessions.clone()),
             zero_sequence: AtomicU64::new(0),
         };
-        let active = Arc::new(std::sync::Mutex::new(Some(active)));
         if let Err(failure) = runner.start_activation(
             activation,
             context,
             stdout,
             Arc::downgrade(&host),
             operation_deadline,
-            cleanup_deadline,
+            starting.cleanup_deadline,
         ) {
-            let active = lock(&active).take();
             return Err(self
-                .recover_runner_start(&abort, failure, host, runner, active)
+                .recover_runner_start(&starting, failure, host, runner)
                 .await);
         }
-        observe_runner(
-            &self.runtime,
-            &abort.owner,
-            &runner,
-            &self.codex_recovery,
-            Arc::clone(&active),
-            self.app_host().cloned(),
-            #[cfg(any(debug_assertions, feature = "diagnostics"))]
-            Arc::clone(&self.codex_runtime_identity),
-        );
-        if self.runtime.publish_start(&abort.owner).is_err() {
-            let recovery = PendingCodexRecovery::Runner {
-                owner: abort.owner.clone(),
-                runner,
-            };
-            return Err(self.needs_recovery(
-                &abort.owner,
-                recovery,
-                "started runtime was not published",
-            ));
-        }
-        #[cfg(any(debug_assertions, feature = "diagnostics"))]
-        if let Some(tree_control) = runner.control() {
-            let _ = self.codex_runtime_identity.publish(
-                &abort.owner,
-                super::super::runtime_identity::AdmittedEntrypointInput {
-                    path: &spec.artifact.canonical_absolute_path,
-                    sha256: spec.artifact.sha256,
-                    bytes: spec.artifact.byte_len,
-                    kind: spec.artifact.entrypoint_kind,
-                    version: &prepared.harness_version,
-                    binding_digest: &abort.binding_digest,
-                },
-                &tree_control,
-            );
+        self.observe_runner(&owner, &runner, active);
+        if slot.publish_start(&owner).is_err() {
+            let recovery = PendingCodexRecovery::Runner(owner, runner);
+            return Err(self.needs_recovery(recovery, "started runtime was not published"));
         }
         #[cfg(windows)]
         if let Some(guard) = prepared.browser_mcp_guard.as_mut() {
             guard.commit();
         }
-        if let Some(guard) = prepared.agents_mcp_guard.as_mut() {
-            if let Some(handle) = guard.take_stop_handle() {
-                self.runtime.install_agents_listener(handle);
-            } else {
-                guard.commit();
-            }
+        if let Some(guard) = prepared.agents_mcp_guard.as_mut()
+            && let Some(stop) = guard.commit()
+        {
+            slot.install_agents_listener(stop);
         }
         if let Some(guard) = prepared.artifacts_mcp_guard.as_mut() {
             guard.commit();

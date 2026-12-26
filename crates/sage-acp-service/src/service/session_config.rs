@@ -1,176 +1,121 @@
-use super::*;
 use sage_acp_protocol::{
-    contract::BoundedVec,
+    lifecycle::{Residency, SessionState},
     scheduler::RuntimeOwner,
-    session_config::{ConfigIntent, SessionConfig},
+    session_config::{ConfigIntent, ConfigMutation, SessionConfigOverlay},
 };
-use sage_acp_store::{Awaiting, RestoredSessionConfig};
+use sage_acp_runtime::HostError;
+use sage_acp_store::{AcpChatPage, Awaiting, RestoredSessionConfig, SessionProjection, StoreError};
+
+use super::{
+    AcpService,
+    live_lanes::Lane,
+    page_bytes::{PAGE_BYTES, PageBytes},
+    runtime_slot::RuntimeSlotError,
+    session_control::needs_recovery,
+};
 
 mod remember;
 mod restore;
 mod stored;
+use restore::category;
 pub use stored::QueueError;
 
 impl AcpService {
-    pub fn configure_session(
-        &self,
-        intent: ConfigIntent,
-    ) -> Result<(), sage_acp_runtime::HostError> {
-        self.configure_session_until(intent, None)
+    pub fn configure_session(&self, intent: ConfigIntent) -> Result<(), HostError> {
+        self.send_config(intent, None, false)
     }
-    pub(super) fn configure_session_until(
-        &self,
-        intent: ConfigIntent,
-        deadline: Option<std::time::Instant>,
-    ) -> Result<(), sage_acp_runtime::HostError> {
-        self.send_config(intent, deadline, false)
-    }
+
     pub(super) fn send_config(
         &self,
         intent: ConfigIntent,
         deadline: Option<std::time::Instant>,
         restoring: bool,
-    ) -> Result<(), sage_acp_runtime::HostError> {
-        let lane = self
-            .lane_for(&intent.owner)
-            .ok_or(sage_acp_runtime::HostError::Intent)?;
+    ) -> Result<(), HostError> {
+        let lane = self.lane_for(&intent.owner).ok_or(HostError::Intent)?;
         let host = lane
             .runtime
             .for_owner(&intent.owner)
-            .map_err(|_| sage_acp_runtime::HostError::Intent)?;
+            .map_err(|_| HostError::Intent)?;
         lane.runtime
             .config
             .validate(&intent)
-            .map_err(|_| sage_acp_runtime::HostError::Intent)?;
+            .map_err(|_| HostError::Intent)?;
         let next_turn = !restoring && self.model_change_waits_for_turn(&lane, &intent);
         let result = match deadline {
             Some(deadline) => host.configure_session_until(intent.clone(), deadline),
             None if next_turn => host.configure_session_next_turn(intent.clone()),
             None => host.configure_session(intent.clone()),
         };
-        match (result.is_ok(), restoring) {
-            (true, false) => self.remember_config_choice(&intent.owner, &intent.mutation),
-            (true, true) => self.confirm_restored(&intent.owner, &intent.mutation),
-            (false, _) => {}
+        match &result {
+            Ok(_) if restoring => self.confirm_restored(&intent.owner, &intent.mutation),
+            Ok(_) => remember::remember(&self.database, &intent.owner, &intent.mutation),
+            Err(error) if needs_recovery(error, false) => {
+                self.retain_config_effect_recovery(&intent.owner, &host);
+            }
+            Err(_) => {}
         }
-        if let Err(error) = &result
-            && super::session_control::needs_recovery(error, false)
-        {
-            self.retain_config_effect_recovery(intent.owner.clone(), host);
-        }
-        result.map(|_| ())
+        result.map(drop)
     }
-    fn model_change_waits_for_turn(
-        &self,
-        lane: &super::live_lanes::Lane<'_>,
-        intent: &ConfigIntent,
-    ) -> bool {
-        let sage_acp_protocol::session_config::ConfigMutation::Option { config_id, .. } =
-            &intent.mutation
-        else {
+
+    fn model_change_waits_for_turn(&self, lane: &Lane<'_>, intent: &ConfigIntent) -> bool {
+        let ConfigMutation::Option { config_id, .. } = &intent.mutation else {
             return false;
         };
-        let is_model = lane
-            .runtime
+        lane.runtime
             .config
             .live_snapshot(&intent.owner)
-            .is_some_and(|overlay| {
-                overlay
-                    .config
-                    .config_options
-                    .as_slice()
-                    .iter()
-                    .any(|option| {
-                        option.id == *config_id
-                            && option
-                                .category
-                                .as_ref()
-                                .is_some_and(|category| category.as_str() == "model")
-                    })
-            });
-        is_model
+            .is_some_and(|overlay| category(&overlay.config, config_id) == Some("model"))
             && self
                 .session_capabilities(&intent.owner)
                 .is_some_and(|capabilities| capabilities.model_change_during_turn)
     }
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn report_session_config_for_test(
-        &self,
-        owner: &RuntimeOwner,
-        config: sage_acp_protocol::session_config::SessionConfig,
-    ) {
-        let lane = self
-            .lane_for(owner)
-            .expect("a runtime lane holds the owner");
-        lane.runtime.config.reserve(owner.clone());
-        lane.runtime.config.update(owner, config).unwrap();
-        lane.runtime.config.publish(owner);
-    }
-    pub fn live_session_config(
-        &self,
-        owner: &RuntimeOwner,
-    ) -> Option<sage_acp_protocol::session_config::SessionConfigOverlay> {
+
+    pub fn live_session_config(&self, owner: &RuntimeOwner) -> Option<SessionConfigOverlay> {
         self.lane_for(owner)?.runtime.config.live_snapshot(owner)
     }
-    pub(super) fn compose_session_config(&self, page: &mut AcpChatPage) -> Result<(), StoreError> {
-        page.session_config = None;
-        let mut sessions = page.sessions.as_slice().to_vec();
-        for session in &mut sessions {
-            session.capabilities.config_count = 0;
-            if Some(&session.id) != page.current_session_id.as_ref()
-                || session.residency != sage_acp_protocol::lifecycle::Residency::Hot
-                || !matches!(
-                    session.state,
-                    sage_acp_protocol::lifecycle::SessionState::Ready
-                        | sage_acp_protocol::lifecycle::SessionState::Active
-                )
-            {
-                continue;
-            }
-            let Some(runtime_epoch) = session.runtime_epoch else {
-                continue;
-            };
-            let owner = RuntimeOwner {
-                project_id: page.project_id.clone(),
-                chat_id: page.chat_id.clone(),
-                session_id: session.id.clone(),
-                runtime_epoch,
-            };
-            let Some(lane) = self.lane_for(&owner) else {
-                continue;
-            };
-            if matches!(
-                lane.runtime.for_owner(&owner),
-                Ok(_) | Err(super::runtime_slot::RuntimeSlotError::Recovery)
-            ) {
-                page.session_config = lane.runtime.config.snapshot(&owner);
-                session.capabilities.config_count = page
-                    .session_config
-                    .as_ref()
-                    .filter(|c| !c.removed)
-                    .map_or(0, |c| c.config.config_options.as_slice().len() as u16);
-            }
-        }
-        page.restored_session_config = None;
-        page.session_config_notice = None;
-        let target = next_send_target(&sessions, page.current_session_id.as_ref());
-        if page.session_config.is_none()
-            && let Some((session, awaiting)) = target
+
+    fn reported_config(&self, page: &AcpChatPage) -> Option<SessionConfigOverlay> {
+        let session = page.current_session()?;
+        if session.residency != Residency::Hot
+            || !matches!(session.state, SessionState::Ready | SessionState::Active)
         {
-            page.restored_session_config =
-                self.restored_session_config(&session.id)
-                    .map(|config| RestoredSessionConfig {
-                        sage_agent_session_id: session.id.clone(),
+            return None;
+        }
+        let owner = page.current_owner()?;
+        let runtime = self.lane_for(&owner)?.runtime;
+        matches!(
+            runtime.for_owner(&owner),
+            Ok(_) | Err(RuntimeSlotError::Recovery)
+        )
+        .then(|| runtime.config.snapshot(&owner))?
+    }
+
+    pub(super) fn compose_session_config(&self, page: &mut AcpChatPage) {
+        page.session_config = self.reported_config(page);
+        let options = page
+            .session_config
+            .as_ref()
+            .filter(|overlay| !overlay.removed)
+            .map_or(0, |overlay| overlay.config.config_options.as_slice().len());
+        for session in page.sessions.as_mut_slice() {
+            let current = Some(&session.id) == page.current_session_id.as_ref();
+            session.capabilities.config_count = if current { options as u16 } else { 0 };
+        }
+        let target =
+            next_send_target(page).map(|(session, awaiting)| (session.id.clone(), awaiting));
+        page.session_config_notice = target
+            .as_ref()
+            .and_then(|(session, _)| self.session_config_notice(session));
+        page.restored_session_config =
+            target
+                .filter(|_| page.session_config.is_none())
+                .and_then(|(session, awaiting)| {
+                    Some(RestoredSessionConfig {
+                        config: self.restored_session_config(&session)?,
+                        sage_agent_session_id: session,
                         awaiting,
-                        config,
-                    });
-        }
-        if let Some((session, _)) = target {
-            page.session_config_notice = self.session_config_notice(&session.id);
-        }
-        page.sessions = BoundedVec::new("sessions", sessions)
-            .map_err(|_| StoreError::Corrupt("session config page"))?;
-        Ok(())
+                    })
+                });
     }
 
     pub(super) fn fit_session_config_to_page_budget(
@@ -178,37 +123,39 @@ impl AcpService {
         page: &mut AcpChatPage,
         size: &PageBytes,
     ) -> Result<(), StoreError> {
-        fit_config_to_page_budget(
-            page,
-            size,
-            sage_core::limits::LIMITS.durable.history_page_bytes as usize,
-            |session| self.stored_choices_view(session),
-        )
+        if size.fit(page)? {
+            return Ok(());
+        }
+        if let Some(restored) = page.restored_session_config.take() {
+            page.restored_session_config = self
+                .stored_choices_view(&restored.sage_agent_session_id)
+                .map(|config| RestoredSessionConfig { config, ..restored });
+            if size.fit(page)? {
+                return Ok(());
+            }
+            page.restored_session_config = None;
+            if size.fit(page)? {
+                return Ok(());
+            }
+        }
+        page.session_config_notice = None;
+        size.require(page)
     }
 }
 
-fn next_send_target<'a>(
-    sessions: &'a [sage_acp_store::SessionProjection],
-    head: Option<&sage_acp_protocol::contract::SageAgentSessionId>,
-) -> Option<(&'a sage_acp_store::SessionProjection, Awaiting)> {
-    let Some(head) = head else {
-        return sessions
-            .iter()
-            .rev()
-            .find(|session| !session.legacy)
-            .map(|session| (session, Awaiting::Start));
+fn next_send_target(page: &AcpChatPage) -> Option<(&SessionProjection, Awaiting)> {
+    if page.current_session_id.is_none() {
+        let started = page.sessions.as_slice().iter().rfind(|it| !it.legacy)?;
+        return Some((started, Awaiting::Start));
+    }
+    let session = page.current_session()?;
+    let live = session.runtime_epoch.is_some() && session.residency == Residency::Hot;
+    let awaiting = if live {
+        Awaiting::Report
+    } else {
+        Awaiting::Resume
     };
-    let session = sessions.iter().find(|session| &session.id == head)?;
-    let live = session.runtime_epoch.is_some()
-        && session.residency == sage_acp_protocol::lifecycle::Residency::Hot;
-    Some((
-        session,
-        if live {
-            Awaiting::Report
-        } else {
-            Awaiting::Resume
-        },
-    ))
+    Some((session, awaiting))
 }
 
 pub(super) fn config_reserve(
@@ -216,7 +163,7 @@ pub(super) fn config_reserve(
     size: &PageBytes,
 ) -> Result<Option<usize>, StoreError> {
     let full = size.of(page)?;
-    if full <= sage_core::limits::LIMITS.durable.history_page_bytes as usize {
+    if full <= PAGE_BYTES {
         return Ok(None);
     }
     let fields = (
@@ -231,33 +178,4 @@ pub(super) fn config_reserve(
         page.session_config_notice,
     ) = fields;
     Ok(Some(full.saturating_sub(bare?)).filter(|reserve| *reserve > 0))
-}
-
-fn fit_config_to_page_budget(
-    page: &mut AcpChatPage,
-    size: &PageBytes,
-    limit: usize,
-    stored_only: impl FnOnce(&sage_acp_protocol::contract::SageAgentSessionId) -> Option<SessionConfig>,
-) -> Result<(), StoreError> {
-    if size.of(page)? <= limit {
-        return Ok(());
-    }
-    if let Some(restored) = page.restored_session_config.take() {
-        page.restored_session_config = stored_only(&restored.sage_agent_session_id)
-            .map(|config| RestoredSessionConfig { config, ..restored });
-        if size.of(page)? <= limit {
-            return Ok(());
-        }
-        page.restored_session_config = None;
-        if size.of(page)? <= limit {
-            return Ok(());
-        }
-    }
-    if page.session_config_notice.take().is_some() && size.of(page)? <= limit {
-        return Ok(());
-    }
-    Err(StoreError::Capacity {
-        resource: "historyPage",
-        limit: sage_core::limits::LIMITS.durable.history_page_bytes,
-    })
 }

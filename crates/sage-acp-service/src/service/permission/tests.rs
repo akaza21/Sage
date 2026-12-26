@@ -107,13 +107,9 @@ fn decisions_reach_the_runtime_with_a_refusal_reason_only_where_it_is_accepted()
         ("request-allow", PermissionDecision::AllowOnce),
         ("request-ask", because()),
     ] {
-        let response = service
+        service
             .resolve_permission_decision(intent(&owner, request, decision))
             .unwrap();
-        let response = serde_json::to_value(response).unwrap();
-        assert_eq!(response["chatId"], owner.chat_id.as_str());
-        assert_eq!(response["turnId"], "turn-permission");
-        assert_eq!(response["requestId"], request);
     }
     let decisions: Vec<_> = commands
         .lock()

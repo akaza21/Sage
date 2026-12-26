@@ -1,7 +1,9 @@
 use sage_acp_core::ProjectionChangedV1;
-use sage_acp_protocol::contract::ProjectionRevision;
 
-use crate::service::{AcpService, CodexSessionError, explicit_close_deadline};
+use crate::service::{
+    AcpService, CodexSessionError,
+    registry::{AdmittedBindingRecord, BindingProjectRoot},
+};
 use sage_acp_store::{
     ReplaceSessionHeadCommand, SessionMutation, StartSessionCommand, replace_session_head,
 };
@@ -11,8 +13,8 @@ use super::head_continuation::store_error;
 impl AcpService {
     pub async fn switch_session(
         &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
-        project_root: &crate::service::registry::BindingProjectRoot,
+        admitted: AdmittedBindingRecord<'_>,
+        project_root: &BindingProjectRoot,
         mut command: StartSessionCommand,
         carry_context: bool,
     ) -> Result<SessionMutation, CodexSessionError> {
@@ -21,7 +23,7 @@ impl AcpService {
         if let Err(release) = self.release_chat_runtime(
             &command.project_id,
             &command.chat_id,
-            explicit_close_deadline(),
+            sage_acp_runtime::RuntimeHost::close_deadline(),
             || true,
         ) {
             return Err(super::release_refusal(
@@ -30,17 +32,11 @@ impl AcpService {
             ));
         }
 
-        let current_rev = sage_acp_store::chat_projection_revision(
-            &self.database,
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-        )
-        .map_err(|_| CodexSessionError::Intent)?
-        .ok_or(CodexSessionError::Intent)?;
-        if let Ok(rev) = ProjectionRevision::new(current_rev.max(0) as u64)
-            && rev.get() > command.expected_projection_revision.get()
-        {
-            command.expected_projection_revision = rev;
+        let current = self
+            .projection_revision(&command.project_id, &command.chat_id)
+            .map_err(|_| CodexSessionError::Intent)?;
+        if current.get() > command.expected_projection_revision.get() {
+            command.expected_projection_revision = current;
         }
 
         let project_id = command.project_id.clone();

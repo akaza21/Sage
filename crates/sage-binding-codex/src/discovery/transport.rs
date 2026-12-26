@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{AdmittedCodexBinding, CodexProjectRootAuthority, CodexRuntime};
+use crate::{AdmittedCodexBinding, CodexRuntime};
 use sage_acp_core::{
     AdapterRuntimeError, Frame, FrameWriteOutcome, LaunchFailure, OutboundFrame,
     PlatformSupervisor, StdinEndpoint, TreeCapacityPool, TreeControl, TreeExit, ZeroProcessToken,
@@ -12,6 +12,7 @@ use sage_acp_core::{
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
+use sage_project::ProjectRootAuthority;
 
 use super::{
     CodexDiscoveryContent,
@@ -55,7 +56,7 @@ impl AdmittedDiscovery {
 
 pub fn discover_admitted(
     binding: Arc<AdmittedCodexBinding>,
-    project_root: CodexProjectRootAuthority,
+    project_root: ProjectRootAuthority,
     runtime_epoch: RuntimeEpoch,
     deadline: CodexDiscoveryDeadline,
     on_launch: impl FnOnce(TreeControl) -> Result<(), CodexDiscoveryRunError>,
@@ -90,7 +91,7 @@ struct ProcessTransport {
 impl ProcessTransport {
     fn launch(
         binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
+        project_root: ProjectRootAuthority,
         runtime_epoch: RuntimeEpoch,
         deadline: CodexDiscoveryDeadline,
         on_launch: impl FnOnce(TreeControl) -> Result<(), CodexDiscoveryRunError>,

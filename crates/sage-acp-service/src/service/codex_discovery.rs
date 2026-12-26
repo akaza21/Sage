@@ -1,48 +1,57 @@
-use sage_core::sync::lock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::ipc::{CodexDiscoveryResponse, GetCodexDiscoveryRequest};
+use sage_acp_protocol::intent::ModelId;
 use sage_binding_codex::{
     AdmittedCodexBinding, CodexBindingRegistration, CodexDiscoveryDeadline, CodexDiscoveryRunError,
-    CodexProjectRootAuthority, discover_admitted,
+    discover_admitted,
 };
+use sage_core::sync::lock;
+use sage_domain::harness::ModelOption;
+use sage_project::ProjectRootAuthority;
 
 use super::CodexSessionError;
-
-use super::codex_operation::{ActiveCodexOperation, CodexOperationGate, PreparedCodexOperation};
+use super::codex_operation::{
+    ActiveCodexOperation, CodexOperationGate, OperationClass, PreparedCodexOperation,
+};
+use crate::ipc::{CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 
 mod cache;
-mod probe;
-use cache::{
-    CacheKey, CacheScope, DiscoveryCache, launchable_models, response_from, validate_scope,
-};
 mod flight;
-use flight::{DiscoveryFlight, DiscoveryFlightKey};
+use cache::{CacheScope, DiscoveryCache, launchable_models, response_from};
+use flight::DiscoveryFlight;
 
-pub struct PreparedCodexDiscovery {
+type Discovered = Result<CodexDiscoveryResponse, CodexDiscoveryRunError>;
+
+struct Probe {
     request: GetCodexDiscoveryRequest,
-    project_root: Option<CodexProjectRootAuthority>,
-    operation: Option<PreparedCodexOperation>,
+    project_root: ProjectRootAuthority,
     deadline: CodexDiscoveryDeadline,
     invalidation_epoch: u64,
     catalog_generation: u64,
-    flight: Arc<DiscoveryFlight>,
-    owns_flight: bool,
-    completed: bool,
+}
+
+struct OwnedFlight(Arc<DiscoveryFlight>);
+
+impl Drop for OwnedFlight {
+    fn drop(&mut self) {
+        self.0.complete(Err(CodexDiscoveryRunError::Cleanup));
+    }
+}
+
+pub struct PreparedCodexDiscovery {
+    probe: Probe,
+    turn: Turn,
+}
+
+enum Turn {
+    Owned(PreparedCodexOperation, OwnedFlight),
+    Joined(Arc<DiscoveryFlight>),
 }
 
 impl PreparedCodexDiscovery {
     pub fn joins_another(&self) -> bool {
-        !self.owns_flight
-    }
-}
-
-impl Drop for PreparedCodexDiscovery {
-    fn drop(&mut self) {
-        if self.owns_flight && !self.completed {
-            self.flight.complete(Err(CodexDiscoveryRunError::Cleanup));
-        }
+        matches!(self.turn, Turn::Joined(_))
     }
 }
 
@@ -61,7 +70,7 @@ impl CodexDiscoveryManager {
         Arc::new(Self {
             registration,
             gate,
-            cache: DiscoveryCache::new(),
+            cache: DiscoveryCache::default(),
             flight: Mutex::new(None),
         })
     }
@@ -69,145 +78,160 @@ impl CodexDiscoveryManager {
     pub fn prepare(
         &self,
         request: GetCodexDiscoveryRequest,
-        project_root: CodexProjectRootAuthority,
+        project_root: ProjectRootAuthority,
         deadline: CodexDiscoveryDeadline,
     ) -> Result<PreparedCodexDiscovery, CodexDiscoveryRunError> {
         deadline.ensure_operation()?;
-        validate_scope(&request, &project_root)?;
-        let invalidation_epoch = self.gate.current_epoch();
-        let catalog_generation = self.registration.model_catalog().generation();
-        let key = DiscoveryFlightKey {
-            refresh: request.refresh,
-            project_id: request.project_id.clone(),
-            root_id: project_root.root_id().clone(),
-            root_identity: project_root.identity_bytes(),
-            binding_id: request.binding_id.clone(),
-        };
-        let mut flight = self
-            .flight
-            .lock()
-            .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-        let existing = flight
-            .as_ref()
-            .filter(|existing| existing.matches_active(&key));
-        let (operation, active_flight) = match existing {
-            Some(existing) => (None, Arc::clone(existing)),
-            None => (Some(self.gate.prepare()?), DiscoveryFlight::new(key)),
-        };
-        let owns_flight = operation.is_some();
-        if owns_flight {
-            *flight = Some(Arc::clone(&active_flight));
+        let scope = CacheScope::of(&project_root);
+        if scope.project_id != request.project_id
+            || scope.project_generation != request.project_generation
+        {
+            return Err(CodexDiscoveryRunError::InvalidScope);
         }
-        Ok(PreparedCodexDiscovery {
-            request,
-            project_root: Some(project_root),
-            operation,
+        let probe = Probe {
+            invalidation_epoch: self.gate.current_epoch(),
+            catalog_generation: self.registration.model_catalog().generation(),
             deadline,
-            invalidation_epoch,
-            catalog_generation,
-            flight: active_flight,
-            owns_flight,
-            completed: false,
-        })
+            project_root,
+            request,
+        };
+        let wanted = DiscoveryFlight::new(
+            probe.request.refresh,
+            scope,
+            probe.request.binding_id.clone(),
+        );
+        let mut flight = lock(&self.flight);
+        let turn = match flight.as_ref().filter(|active| active.answers(&wanted)) {
+            Some(active) => Turn::Joined(Arc::clone(active)),
+            None => {
+                let operation = self.gate.prepare(OperationClass::Ephemeral)?;
+                *flight = Some(Arc::clone(&wanted));
+                Turn::Owned(operation, OwnedFlight(wanted))
+            }
+        };
+        Ok(PreparedCodexDiscovery { probe, turn })
     }
 
-    pub fn discover(
-        &self,
-        mut prepared: PreparedCodexDiscovery,
-    ) -> Result<CodexDiscoveryResponse, CodexDiscoveryRunError> {
-        if !prepared.owns_flight {
-            let joined = prepared
-                .flight
-                .wait_until(prepared.deadline.cleanup_end())?;
-            return self.revalidate_joined(&prepared, &joined);
-        }
-        let flight = Arc::clone(&prepared.flight);
-        let result = self.discover_owned(&mut prepared);
+    pub fn discover(&self, prepared: PreparedCodexDiscovery) -> Discovered {
+        let PreparedCodexDiscovery { probe, turn } = prepared;
+        let (operation, OwnedFlight(flight)) = match &turn {
+            Turn::Owned(operation, flight) => (operation, flight),
+            Turn::Joined(flight) => {
+                let joined = flight.wait_until(probe.deadline.cleanup_end())?;
+                return self.revalidate_joined(&probe, &joined);
+            }
+        };
+        let result = self.discover_owned(probe, operation);
         flight.complete(result.clone());
-        prepared.completed = true;
-        self.clear_flight(&flight);
+        lock(&self.flight).take_if(|active| Arc::ptr_eq(active, flight));
         result
     }
 
-    fn discover_owned(
-        &self,
-        prepared: &mut PreparedCodexDiscovery,
-    ) -> Result<CodexDiscoveryResponse, CodexDiscoveryRunError> {
-        let operation = prepared
-            .operation
-            .as_ref()
-            .ok_or(CodexDiscoveryRunError::Cleanup)?;
+    fn discover_owned(&self, probe: Probe, operation: &PreparedCodexOperation) -> Discovered {
         self.gate.validate_admission(operation)?;
-        let (binding, scope) = self.resolve_scope(prepared)?;
-        if !prepared.request.refresh
-            && let Some(response) = self.cache.response_for(&scope)?
+        probe.deadline.ensure_operation()?;
+        let (binding, scope) = self.scope_for(&probe)?;
+        let digest = binding.binding_digest();
+        if !probe.request.refresh
+            && let Some(response) = self.cache.response_for(&scope, digest)
         {
             self.gate.validate_admission(operation)?;
             return Ok(response);
         }
         let active = self.gate.begin(operation)?;
-        let result = self.probe_admitted(prepared, &active, binding, scope);
-        active.settle_run(&result);
+        let result = self.probe_admitted(probe, operation, &active, binding, scope);
+        active.settle(match result {
+            Err(CodexDiscoveryRunError::Cleanup) => Err(CodexDiscoveryRunError::Cleanup),
+            _ => Ok(()),
+        });
         result
     }
 
-    fn revalidate_joined(
-        &self,
-        prepared: &PreparedCodexDiscovery,
-        joined: &CodexDiscoveryResponse,
-    ) -> Result<CodexDiscoveryResponse, CodexDiscoveryRunError> {
-        prepared.deadline.ensure_total()?;
-        self.gate.validate_epoch(prepared.invalidation_epoch)?;
-        let (_, scope) = self.scope_for(prepared)?;
+    fn revalidate_joined(&self, probe: &Probe, joined: &CodexDiscoveryResponse) -> Discovered {
+        let current = || {
+            probe.deadline.ensure_total()?;
+            self.gate.validate_epoch(probe.invalidation_epoch)
+        };
+        current()?;
+        let (binding, scope) = self.scope_for(probe)?;
         let response = self
             .cache
-            .response_for(&scope)?
+            .response_for(&scope, binding.binding_digest())
             .filter(|cached| {
                 cached.binding_id == joined.binding_id
                     && cached.runtime_epoch == joined.runtime_epoch
             })
             .ok_or(CodexDiscoveryRunError::Drift)?;
-        prepared.deadline.ensure_total()?;
-        self.gate.validate_epoch(prepared.invalidation_epoch)?;
+        current()?;
         Ok(response)
-    }
-
-    fn resolve_scope(
-        &self,
-        prepared: &PreparedCodexDiscovery,
-    ) -> Result<(Arc<AdmittedCodexBinding>, CacheScope), CodexDiscoveryRunError> {
-        prepared.deadline.ensure_operation()?;
-        self.scope_for(prepared)
     }
 
     fn scope_for(
         &self,
-        prepared: &PreparedCodexDiscovery,
+        probe: &Probe,
     ) -> Result<(Arc<AdmittedCodexBinding>, CacheScope), CodexDiscoveryRunError> {
         let binding = self
             .registration
             .refresh()
             .inspect_err(|_| self.cache.clear())?;
-        if prepared.request.binding_id.as_str() != binding.binding_id() {
+        if probe.request.binding_id.as_str() != binding.binding_id() {
             return Err(CodexDiscoveryRunError::InvalidScope);
         }
-        let project_root = prepared
-            .project_root
-            .as_ref()
-            .ok_or(CodexDiscoveryRunError::Cleanup)?;
-        project_root.revalidate().map_err(|_| {
+        probe.project_root.revalidate().map_err(|_| {
             self.cache.clear();
             CodexDiscoveryRunError::Drift
         })?;
-        let binding_digest = binding.binding_digest();
-        let scope = CacheScope {
-            project_id: prepared.request.project_id.clone(),
-            project_generation: prepared.request.project_generation,
-            root_id: project_root.root_id().clone(),
-            root_identity: project_root.identity_bytes(),
-            binding_digest,
-        };
-        Ok((binding, scope))
+        Ok((binding, CacheScope::of(&probe.project_root)))
+    }
+
+    fn probe_admitted(
+        &self,
+        probe: Probe,
+        operation: &PreparedCodexOperation,
+        active: &ActiveCodexOperation,
+        binding: Arc<AdmittedCodexBinding>,
+        scope: CacheScope,
+    ) -> Discovered {
+        let digest = binding.binding_digest();
+        let account_read_started_at = sage_core::time::now_millis();
+        let discovery = discover_admitted(
+            binding,
+            probe.project_root,
+            self.gate.allocate_runtime_epoch()?,
+            probe.deadline,
+            |control| active.register_control(control.into()),
+        )
+        .inspect_err(|error| {
+            if *error == CodexDiscoveryRunError::Drift {
+                self.cache.clear();
+                self.registration.invalidate_drift();
+            }
+        })?;
+        probe.deadline.ensure_total()?;
+        discovery.revalidate().inspect_err(|_| self.cache.clear())?;
+        let response = response_from(
+            &probe.request,
+            &scope,
+            discovery.runtime_epoch(),
+            &discovery.content,
+            account_read_started_at,
+        );
+        probe.deadline.ensure_total()?;
+        let catalog = self.registration.model_catalog();
+        let generation = probe.catalog_generation;
+        self.cache.publish_if_current(
+            scope,
+            digest,
+            &response,
+            || {
+                self.gate.current_epoch() == operation.invalidation_epoch
+                    && catalog.generation() == generation
+            },
+            || {
+                catalog.refresh(generation, digest, launchable_models(&response));
+            },
+        )?;
+        Ok(response)
     }
 
     pub fn invalidate(&self) {
@@ -219,10 +243,10 @@ impl CodexDiscoveryManager {
         &self,
         prepared: &PreparedCodexDiscovery,
     ) -> Option<impl Send + 'static + use<>> {
-        prepared
-            .operation
-            .as_ref()
-            .map(|operation| self.gate.cancel_on_drop(operation))
+        match &prepared.turn {
+            Turn::Owned(operation, _) => Some(self.gate.cancel_on_drop(operation)),
+            Turn::Joined(_) => None,
+        }
     }
 
     pub fn forget_snapshot(&self) {
@@ -232,28 +256,30 @@ impl CodexDiscoveryManager {
 
     pub(super) fn launch_model(
         &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_id: &sage_acp_protocol::intent::BindingId,
-        binding_digest: [u8; 32],
-        model_id: Option<&sage_acp_protocol::intent::ModelId>,
-    ) -> Option<sage_domain::harness::ModelOption> {
-        project_root.revalidate().ok()?;
-        self.cache
-            .launch_model(project_root, binding_id, binding_digest, model_id)
+        root: &ProjectRootAuthority,
+        binding_id: &str,
+        digest: [u8; 32],
+        model: Option<&ModelId>,
+    ) -> Option<ModelOption> {
+        let response = self.cache.session_response(root, binding_id, digest, model);
+        let offered = response.ok()?.models;
+        let launched = offered.iter().find(|entry| match model {
+            Some(model) => &entry.id == model,
+            None => entry.is_default,
+        })?;
+        Some(launched.into())
     }
 
     pub(super) fn validate_session_model(
         &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_id: &sage_acp_protocol::intent::BindingId,
-        binding_digest: [u8; 32],
-        model_id: Option<&sage_acp_protocol::intent::ModelId>,
+        root: &ProjectRootAuthority,
+        binding_id: &str,
+        digest: [u8; 32],
+        model: Option<&ModelId>,
     ) -> Result<(), CodexSessionError> {
-        project_root
-            .revalidate()
-            .map_err(|_| CodexSessionError::Intent)?;
         self.cache
-            .validate_session_model(project_root, binding_id, binding_digest, model_id)
+            .session_response(root, binding_id, digest, model)
+            .map(drop)
     }
 
     pub fn shutdown(&self, timeout: Duration) -> Result<(), CodexDiscoveryRunError> {
@@ -261,83 +287,27 @@ impl CodexDiscoveryManager {
         self.gate.shutdown(timeout)
     }
 
-    fn publish(
-        &self,
-        expected_invalidation_epoch: u64,
-        catalog_generation: u64,
-        key: CacheKey,
-        response: CodexDiscoveryResponse,
-    ) -> Result<(), CodexDiscoveryRunError> {
-        let binding_digest = key.scope.binding_digest;
-        let catalog = self.registration.model_catalog();
-        self.cache.publish_if_current(
-            key,
-            response,
-            || {
-                self.gate.is_current(expected_invalidation_epoch)
-                    && catalog.generation() == catalog_generation
-            },
-            |published| {
-                catalog.refresh(
-                    catalog_generation,
-                    binding_digest,
-                    launchable_models(published),
-                );
-            },
-        )
-    }
-
-    fn clear_flight(&self, completed: &Arc<DiscoveryFlight>) {
-        let mut flight = lock(&self.flight);
-        if flight
-            .as_ref()
-            .is_some_and(|active| Arc::ptr_eq(active, completed))
-        {
-            *flight = None;
-        }
-    }
-
     #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn seed_session_validation_for_test(
-        &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_digest: [u8; 32],
-        model: Option<sage_acp_protocol::intent::ModelId>,
-    ) {
-        self.seed_session_validation_for_binding_for_test(
-            project_root,
-            binding_digest,
-            sage_binding_codex::CODEX_BINDING_ID,
-            model,
-        );
-    }
-
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn seed_session_validation_for_binding_for_test(
-        &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_digest: [u8; 32],
-        binding_id: &str,
-        model: Option<sage_acp_protocol::intent::ModelId>,
-    ) {
+    pub(super) fn seed_for_test(&self, root: &ProjectRootAuthority) {
+        let scope = CacheScope::of(root);
+        let response = CodexDiscoveryResponse {
+            project_id: scope.project_id.clone(),
+            project_generation: scope.project_generation,
+            root_id: scope.root_id.clone(),
+            binding_id: sage_acp_protocol::intent::BindingId::new(
+                "bindingId",
+                sage_binding_codex::CODEX_BINDING_ID,
+            )
+            .unwrap(),
+            runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch::new(97).unwrap(),
+            account: crate::ipc::CodexDiscoveryAccount::ManagedChatgpt,
+            account_read_started_at: 1,
+            models: Vec::new(),
+            default_model_id: None,
+        };
+        let digest = self.registration.refresh().unwrap().binding_digest();
         self.cache
-            .seed_session_validation(project_root, binding_digest, binding_id, model, &[]);
-    }
-
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn seed_session_catalog_for_test(
-        &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_digest: [u8; 32],
-        model: sage_acp_protocol::intent::ModelId,
-        effort_levels: &[&str],
-    ) {
-        self.cache.seed_session_validation(
-            project_root,
-            binding_digest,
-            sage_binding_codex::CODEX_BINDING_ID,
-            Some(model),
-            effort_levels,
-        );
+            .publish_if_current(scope, digest, &response, || true, || ())
+            .unwrap();
     }
 }

@@ -1,6 +1,6 @@
 //! Background quota probing across all admitted curated harnesses.
 //!
-//! Uses `BindingRegistry` metadata (`KNOWN_HARNESS_SPECS` -> `BindingRecord::probe_usage_outcome`)
+//! Uses `BindingRegistry` metadata (`KNOWN_HARNESS_SPECS` -> `AgentBinding::probe_usage_outcome`)
 //! without branching protocol behavior on harness names. Publishes each harness incrementally as
 //! its probe finishes so fast harnesses never stall behind slower ones.
 

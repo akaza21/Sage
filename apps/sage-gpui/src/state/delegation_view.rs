@@ -326,7 +326,7 @@ impl WorkbenchState {
                     model_id: view.identity.model_id.as_deref(),
                     model_display_name: view.identity.model_display_name.as_deref(),
                     effort: view.identity.effort.as_deref(),
-                    identity_source: view.identity.identity_source.as_str(),
+                    identity_source: view.identity.identity_source,
                 },
                 catalog,
             )

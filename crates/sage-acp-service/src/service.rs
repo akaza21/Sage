@@ -1,7 +1,4 @@
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use crate::service::registry::{AdmittedBindingRecord, BindingRegistry, RegistryUnavailable};
 use sage_acp_protocol::{
@@ -10,7 +7,6 @@ use sage_acp_protocol::{
 };
 use sage_acp_runtime::{
     BoundedThread, JournalHandle, ProjectionNotifier, ProjectionPublisher, SessionCoordinator,
-    ThreadWaitError,
 };
 use sage_acp_store::{AcpChatPage, StoreError};
 use sage_db::database::Database;
@@ -23,7 +19,6 @@ pub(crate) mod background_terminals;
 mod bootstrap;
 pub(crate) mod browser_attached;
 mod browser_attachment;
-#[cfg(windows)]
 mod browser_mcp;
 pub(crate) mod browser_permission;
 mod browser_shutdown;
@@ -39,12 +34,12 @@ mod live_routes;
 mod lost_children;
 mod page_bytes;
 pub(crate) use live_lanes::ChatRuntimeRelease;
-pub use live_lanes::{LIVE_RUNTIME_LANES, explicit_close_deadline};
+pub use live_lanes::LIVE_RUNTIME_LANES;
 mod permission;
 mod session;
 pub use chat_fork::ChatForkError;
 pub use native_read::NativeReadError;
-pub use permission::{PermissionDecisionIntent, PermissionDecisionResponse};
+pub use permission::PermissionDecisionIntent;
 pub(crate) mod catalog_capabilities;
 mod chat_fork;
 mod child_transcript;
@@ -59,13 +54,12 @@ mod project_switch;
 pub use child_transcript::{ChildTranscriptRead, ChildTranscriptReadError};
 pub use native_import::{ImportLister, ImportedHistory, ListedSessions};
 pub(crate) mod registry;
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
-pub(crate) mod runtime_identity;
 mod runtime_slot;
 mod session_config;
 pub use session_config::QueueError;
 mod session_control;
 mod session_surface;
+mod stored_session;
 mod turn_undo;
 
 mod session_error;
@@ -79,7 +73,6 @@ mod shutdown;
 pub(crate) mod standard_auth;
 #[cfg(any(test, feature = "test-support"))]
 mod test_hooks;
-#[cfg(windows)]
 pub use browser_mcp::session_state as browser_mcp_session_state;
 pub use host::{AcpHost, AcpHostError, HostFuture, McpListenerGuard};
 #[cfg(any(test, feature = "test-support"))]
@@ -96,8 +89,6 @@ pub use configuration::ServiceHostConfig;
 use intent_snapshot::load_intent_snapshot;
 
 use page_bytes::PageBytes;
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
-use runtime_identity::CodexRuntimeIdentityLedger;
 use runtime_slot::RuntimeSlot;
 
 pub struct AcpService {
@@ -118,6 +109,7 @@ pub struct AcpService {
     >,
     browser_attachments: sage_browser::BrowserAttachments,
     host: Option<Arc<dyn AcpHost>>,
+    harness_access: Mutex<Option<HarnessTurnAccess>>,
     agents_mcp: AtomicBool,
     delegation: crate::delegation::supervisor_handle::DelegationHandle,
     artifacts_mcp: AtomicBool,
@@ -131,14 +123,6 @@ pub struct AcpService {
     codex_shared_hosts: Arc<codex_live::CodexSharedHostPool>,
     live_trees: Arc<sage_acp_core::TreeCapacityPool>,
     quota_changed: usage::QuotaChangedSlot,
-    #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    codex_runtime_identity: Arc<CodexRuntimeIdentityLedger>,
-    #[cfg(test)]
-    codex_runtime_release_fail_once: AtomicBool,
-    #[cfg(test)]
-    codex_runtime_release_fail_always: AtomicBool,
-    #[cfg(test)]
-    runtime_port_finish_park_failure: Mutex<bool>,
 }
 
 impl AcpService {
@@ -183,11 +167,9 @@ impl AcpService {
     {
         self.with_user_turn_subagent_updates(intent, |intent| {
             let intent = self.recycle_for_access_mode_if_needed(binding_id, intent)?;
-            self.resolve_session_binding(binding_id)
-                .map_err(|_| {
-                    sage_acp_core::PromptSendError::not_started(SessionDispatchError::Binding)
-                })?
-                .dispatch_turn(self, intent)
+            self.admit_dispatch(binding_id)
+                .map_err(sage_acp_core::PromptSendError::not_started)?;
+            self.send_session_turn(intent)
                 .map_err(|failure| failure.map(SessionDispatchError::Operation))
         })
     }
@@ -199,9 +181,8 @@ impl AcpService {
     ) -> Result<sage_acp_runtime::HostOutcome, SessionDispatchError> {
         self.registry
             .route(binding_id.as_str())
-            .map_err(|_| SessionDispatchError::Binding)?
-            .dispatch_cancel(self, intent)
-            .map_err(SessionDispatchError::Operation)
+            .map_err(|_| SessionDispatchError::Binding)?;
+        Ok(self.cancel_session_turn(intent)?)
     }
 
     pub fn load_chat_page(
@@ -211,32 +192,26 @@ impl AcpService {
         cursor: Option<PageCursor>,
     ) -> Result<AcpChatPage, StoreError> {
         sage_core::blocking::in_place(|| {
-            let mut page = sage_acp_store::load_chat_page_reserving(
-                &self.database,
-                project_id.clone(),
-                chat_id.clone(),
-                cursor.clone(),
-                0,
-            )?;
-            self.compose_session_config(&mut page)?;
-            self.compose_lost_children(&mut page)?;
-            let mut size = PageBytes::measure(&page)?;
-            if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
-                page = sage_acp_store::load_chat_page_reserving(
+            let load = |reserve| {
+                let mut page = sage_acp_store::load_chat_page_reserving(
                     &self.database,
-                    project_id,
-                    chat_id,
-                    cursor,
+                    project_id.clone(),
+                    chat_id.clone(),
+                    cursor.clone(),
                     reserve,
                 )?;
-                self.compose_session_config(&mut page)?;
+                self.compose_session_config(&mut page);
                 self.compose_lost_children(&mut page)?;
-                size = PageBytes::measure(&page)?;
+                let size = PageBytes::measure(&page)?;
+                Ok::<_, StoreError>((page, size))
+            };
+            let (mut page, mut size) = load(0)?;
+            if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
+                (page, size) = load(reserve)?;
             }
             self.fit_session_config_to_page_budget(&mut page, &size)?;
-            self.compose_goal(&mut page);
             self.compose_usage(&mut page);
-            self.fit_goal_to_page_budget(&mut page, &size)?;
+            self.compose_goal(&mut page, &size)?;
             self.compose_session_surface(&mut page)?;
             Ok(page)
         })

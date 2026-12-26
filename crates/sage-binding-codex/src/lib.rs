@@ -43,9 +43,7 @@ pub use incoming::{
 };
 pub use manifest::{PINNED_SCHEMA_SHA256 as CODEX_SCHEMA_SHA256, Platform};
 pub use request::{NativeProjectRoot, OutgoingRequest, RequestError, RequestKind};
-pub use runtime::{
-    CodexRuntime, CodexRuntimeFactory, authority::CodexProjectRootAuthority, launch_effort_option,
-};
+pub use runtime::{CodexRuntime, CodexRuntimeFactory, launch_effort_option};
 pub use state::{AdapterError, CodexAdapter, ExternalKind, ScopedExternalId};
 
 #[cfg(any(test, feature = "test-support"))]

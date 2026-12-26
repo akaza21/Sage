@@ -5,7 +5,7 @@ use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 
 use sage_acp_core::{LaunchSpec, RequiredContainment};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::service) struct SharedHostKey {
     binding_digest: String,
     executable: PathBuf,
@@ -44,8 +44,4 @@ impl SharedHostKey {
             },
         }
     }
-}
-
-pub(super) trait HostPoolRemoval: Send + Sync {
-    fn remove_host(&self, key: &SharedHostKey, host_id: u64);
 }

@@ -18,7 +18,7 @@ fn apply_below_floor_notice(definition: &mut HarnessDefinition, reported: &str) 
 
 pub(crate) fn annotate_binding(
     definition: &mut HarnessDefinition,
-    record: &sage_acp_service::BindingRecord,
+    record: &dyn sage_acp_service::AgentBinding,
 ) {
     definition.requires_project_root = record.requires_project_root();
     match record.bound_build() {

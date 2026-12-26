@@ -30,14 +30,8 @@ impl AcpService {
 
 #[cfg(windows)]
 impl AcpService {
-    pub fn seed_codex_discovery_for_test(
-        &self,
-        project_root: &sage_binding_codex::CodexProjectRootAuthority,
-        model: Option<sage_acp_protocol::intent::ModelId>,
-    ) {
-        let binding = self.codex_registration().refresh().unwrap();
-        self.codex_discovery_manager()
-            .seed_session_validation_for_test(project_root, binding.binding_digest(), model);
+    pub fn seed_codex_discovery_for_test(&self, project_root: &sage_project::ProjectRootAuthority) {
+        self.codex_discovery.seed_for_test(project_root);
     }
 }
 

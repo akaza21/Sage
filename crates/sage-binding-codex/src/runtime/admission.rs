@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use super::{
-    CodexRuntime, ItemSnapshots, RuntimeLaunchAuthority, authority::CodexProjectRootAuthority,
-};
+use super::{CodexRuntime, ItemSnapshots, RuntimeLaunchAuthority};
 use crate::admission::AdmittedCodexBinding;
 use sage_acp_core::declared_test_commands_for_project;
 use sage_acp_core::{AdapterRuntimeError, HeldOutput};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+use sage_project::ProjectRootAuthority;
 
 impl CodexRuntime {
     #[cfg(any(test, feature = "test-support"))]
@@ -35,7 +34,7 @@ impl CodexRuntime {
 
     pub fn from_admitted_binding(
         binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
+        project_root: ProjectRootAuthority,
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Result<Self, AdapterRuntimeError> {
@@ -50,7 +49,7 @@ impl CodexRuntime {
 
     pub fn from_admitted_binding_with_mcp(
         binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
+        project_root: ProjectRootAuthority,
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
         mcp: sage_acp_core::McpAdmission,

@@ -21,16 +21,3 @@ pub enum AcpHostError {
     #[error("{0}")]
     Failed(String),
 }
-
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum RuntimeIdentityError {
-    #[error("process identity receipt unavailable")]
-    ReceiptUnavailable,
-    #[error("runtime identity ledger unavailable")]
-    LedgerUnavailable,
-    #[error("runtime identity owner is already recorded or exited")]
-    OwnerRejected,
-    #[error("runtime identity field is invalid")]
-    InvalidField,
-}

@@ -1,15 +1,22 @@
 use sage_acp_core::ReleaseVersion;
-use sage_acp_protocol::{contract::SafeText, scheduler::RuntimeOwner};
+use sage_acp_protocol::{
+    contract::{RuntimeEpoch, SafeText, SageAgentSessionId},
+    scheduler::RuntimeOwner,
+};
 use sage_acp_store::{ActivateSessionCommand, DurableSessionRow};
 use sage_binding_acp::OPENCODE_BINDING_ID;
 use sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID;
+use sage_db::database::Database;
 
-use super::{super::AcpService, CodexSessionError, load_durable_session};
+use super::{
+    super::{AcpService, registry::AdmittedBindingRecord},
+    CodexSessionError, load_durable_session,
+};
 
 impl AcpService {
     pub(in crate::service) fn continue_head_session(
         &self,
-        admitted: &crate::service::registry::AdmittedBindingRecord<'_>,
+        admitted: &AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
     ) -> Result<ActivateSessionCommand, CodexSessionError> {
         let identity = admitted.identity();
@@ -30,7 +37,10 @@ impl AcpService {
             admitted.binding_id(),
             identity.harness_version,
             identity.binding_digest_hex,
-        ) && resumes_sessions(admitted)?
+        ) && admitted
+            .supported_capabilities()
+            .map_err(CodexSessionError::Binding)?
+            .resume_session
         {
             sage_acp_store::link_resumed_session(
                 &self.database,
@@ -80,25 +90,16 @@ pub(crate) fn store_error(error: sage_acp_store::StoreError) -> CodexSessionErro
 }
 
 pub(crate) fn next_runtime_epoch(
-    database: &sage_db::database::Database,
-    session: &sage_acp_protocol::contract::SageAgentSessionId,
-) -> Result<sage_acp_protocol::contract::RuntimeEpoch, CodexSessionError> {
+    database: &Database,
+    session: &SageAgentSessionId,
+) -> Result<RuntimeEpoch, CodexSessionError> {
     let latest = sage_acp_store::session_max_runtime_epoch(database, session.as_str())
         .map_err(|_| CodexSessionError::Intent)?;
     latest
         .checked_add(1)
         .and_then(|next| u64::try_from(next).ok())
-        .and_then(|next| sage_acp_protocol::contract::RuntimeEpoch::new(next).ok())
+        .and_then(|next| RuntimeEpoch::new(next).ok())
         .ok_or(CodexSessionError::Intent)
-}
-
-fn resumes_sessions(
-    admitted: &crate::service::registry::AdmittedBindingRecord<'_>,
-) -> Result<bool, CodexSessionError> {
-    admitted
-        .supported_capabilities()
-        .map(|capabilities| capabilities.resume_session)
-        .map_err(CodexSessionError::Binding)
 }
 
 /// A later release resumes a chat by the agent's own id. So does another copy of the same
@@ -125,9 +126,9 @@ fn continues_on_installed_copy(
 }
 
 pub(super) fn restarts_after_undo(
-    database: &sage_db::database::Database,
+    database: &Database,
     session: &DurableSessionRow,
-    session_id: &sage_acp_protocol::contract::SageAgentSessionId,
+    session_id: &SageAgentSessionId,
 ) -> Result<bool, CodexSessionError> {
     if session.state != "ready" || session.residency != "cold" {
         return Ok(false);

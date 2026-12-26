@@ -18,12 +18,12 @@ use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostPromptIntent, NotificationSink, NotificationSinkFuture};
 use sage_acp_service::{
-    AGENTS_PROTOCOL_VERSION, AcpService, AdmittedHarness, AdmittedModel, AgentsMcpServer,
-    AgentsMcpTcpHost, ArtifactsMcpServer, BindingRegistry, ChatQueueStore as _, ChildOwnerRef,
+    AGENTS_MCP_BRIDGE, AGENTS_PROTOCOL_VERSION, AcpService, AdmittedHarness, AdmittedModel,
+    AgentsMcpServer, ArtifactsMcpServer, BindingRegistry, ChatQueueStore as _, ChildOwnerRef,
     ChildRunner, ChildSteerRequest, ChildTurnRequest, DelegationHandle, DelegationObserver,
     DelegationSupervisor, DeliveryOutcome, DispatchMode, DispatchReceipt, DurableQueuedPrompt,
-    QueuedPromptStatus, RunnerError, ServiceAgentsPort, ServiceHostConfig, StoreArtifactsPort,
-    WAKE_BATCH_WINDOW, WaitArgs, WaitCancelToken, execute_parent_delivery,
+    LoopbackMcpListener, QueuedPromptStatus, RunnerError, ServiceAgentsPort, ServiceHostConfig,
+    StoreArtifactsPort, WAKE_BATCH_WINDOW, WaitArgs, WaitCancelToken, execute_parent_delivery,
     prepare_pending_subagent_updates,
 };
 use sage_acp_store::{PrepareTurnCommand, open_migrated_database};
@@ -45,7 +45,7 @@ use sage_workbench_store::{
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
-type AgentsServer = Arc<AgentsMcpServer<ServiceAgentsPort>>;
+type AgentsServer = Arc<AgentsMcpServer>;
 
 struct RecordingRunner {
     db: Database,
@@ -173,8 +173,8 @@ impl Delegation {
             .enable_all()
             .build()
             .unwrap();
-        let (supervisor, handle) =
-            DelegationSupervisor::new(db.clone(), Some(runner.clone()), None);
+        let supervisor = DelegationSupervisor::new(db.clone(), Some(runner.clone()));
+        let handle = supervisor.handle();
         handle.set_spawn_approval_required(false);
         rt.spawn(supervisor.run());
         let mut delegation = Self {
@@ -359,14 +359,14 @@ impl Delegation {
         access: impl Fn() -> SessionAccessMode + Send + Sync + 'static,
         active: impl Fn() -> bool + Send + Sync + 'static,
     ) -> AgentsServer {
-        Arc::new(AgentsMcpServer::new(Arc::new(ServiceAgentsPort::new(
+        Arc::new(AgentsMcpServer::new(ServiceAgentsPort::new(
             self.db.clone(),
             self.owner(chat),
             self.handle.clone(),
             Arc::new(access),
             Arc::new(active),
             self.rt.handle().clone(),
-        ))))
+        )))
     }
 
     fn service(&self) -> AcpService {
@@ -761,16 +761,17 @@ fn settled_children_wake_an_idle_parent_once_and_steer_or_wait_for_a_busy_one() 
 
 #[test]
 fn a_wake_notice_carries_no_control_characters_from_a_child_title() {
-    let notice = sage_acp_service::format_wake_notice(
-        7,
-        &[sage_acp_service::WakeNoticeItem {
-            child_chat_id: "child".into(),
-            title: format!("Audit\x07 {}", "x".repeat(100)),
-            harness_display: "Antigravity".into(),
-            model_display: "Gemini 4 Neon".into(),
-            status_label: "completed".into(),
-        }],
-    );
+    let child = sage_workbench_store::PendingWakeChild {
+        child_chat_id: "child".into(),
+        root_chat_id: "root".into(),
+        title: format!("Audit\x07 {}", "x".repeat(100)),
+        binding_id: Some("antigravity".into()),
+        model_id: None,
+        state: SubthreadState::Completed,
+        wait_reason: None,
+        settle_generation: 1,
+    };
+    let notice = sage_acp_service::format_wake_notice(7, &[child], &[]);
     assert!(
         notice.contains(&format!("\"Audit {}\"", "x".repeat(74))),
         "{notice}"
@@ -794,7 +795,7 @@ fn updates_beyond_the_wake_cap_travel_with_the_next_messages_that_are_really_sen
     for _ in 0..2 {
         let runner = delegation.runner.as_ref();
         let capped = execute_parent_delivery(&delegation.db, runner, &delegation.project, parent);
-        assert!(matches!(capped, Ok(DeliveryOutcome::Capped { .. })));
+        assert!(matches!(capped, Ok(DeliveryOutcome::Capped)));
     }
     let pending = || {
         delegation.count(
@@ -830,7 +831,7 @@ fn updates_beyond_the_wake_cap_travel_with_the_next_messages_that_are_really_sen
     let missing = BindingId::new("bindingId", "missing-binding").unwrap();
     assert!(service.dispatch_session_turn(&missing, intent()).is_err());
     let too_long = sage_acp_core::Prompt::new("prompt", "a".repeat(99_990)).unwrap();
-    let runner = Some(delegation.runner.as_ref() as &dyn ChildRunner);
+    let runner = delegation.runner.as_ref();
     let attached = prepare_pending_subagent_updates(
         &delegation.db,
         runner,
@@ -867,16 +868,16 @@ fn a_wait_ends_when_a_running_child_settles_or_it_is_cancelled() {
                 until: Some("settled".into()),
                 timeout_secs: Some(30),
             };
-            let waited = handle.wait_for(&project, &parent, &args, Arc::new(disconnect));
+            let waited = handle.wait_for(&project, &parent, &args, &disconnect);
             waited.await.unwrap()
         })
     };
-    let already_cancelled = WaitCancelToken::new();
+    let already_cancelled = WaitCancelToken::default();
     already_cancelled.cancel();
     let cancelled = delegation.rt.block_on(wait(already_cancelled)).unwrap();
     assert!(cancelled.timed_out);
 
-    let waiter = wait(WaitCancelToken::new());
+    let waiter = wait(WaitCancelToken::default());
     delegation.waits_for_waiters(1);
     assert!(!waiter.is_finished(), "a settled sibling ends no wait");
     delegation.finish_turn(&running, "t-running");
@@ -945,11 +946,10 @@ fn a_restart_closes_running_children_and_keeps_approved_ones_queued() {
 }
 
 fn serve(server: AgentsServer) -> (String, String, impl FnOnce()) {
-    let host = AgentsMcpTcpHost::bind().unwrap();
-    let (addr, token) = (host.addr().to_owned(), host.token().to_owned());
-    let stop = host.stop_handle(Arc::new(AtomicBool::new(false)));
-    let serving = stop.clone();
-    let thread = std::thread::spawn(move || host.serve_with_handle(server, serving, || true));
+    let listener = LoopbackMcpListener::bind(&AGENTS_MCP_BRIDGE).unwrap();
+    let (addr, token) = (listener.addr().to_owned(), listener.token().to_owned());
+    let stop = listener.stop_handle();
+    let thread = std::thread::spawn(move || server.serve(listener, || true));
     let stop_and_join = move || {
         stop.stop();
         thread.join().unwrap();
@@ -1035,6 +1035,17 @@ fn a_waiting_connection_keeps_answering_until_its_wait_is_cancelled_or_dropped()
     );
     delegation.waits_for_waiters(0);
     assert!(cancelled_at.elapsed() < Duration::from_secs(8));
+
+    client.send(&wait(400, 30));
+    delegation.waits_for_waiters(1);
+    for id in 401..=410 {
+        client.send(&wait(id, 30));
+        client.send(&cancel(id));
+    }
+    client.send(&wait(411, 1));
+    client.send(&cancel(400));
+    let replies = by_id(&mut client, 2);
+    assert!(timed_out(&replies[&400]) && timed_out(&replies[&411]));
     drop(client);
     stop();
     delegation.stop();

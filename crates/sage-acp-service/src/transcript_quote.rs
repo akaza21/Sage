@@ -1,6 +1,6 @@
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Serialize};
 
-use super::attached_context::AttachedContexts;
+use super::attached_context::{AttachedContexts, checked_on_read};
 use sage_acp_protocol::contract::{ContractError, RequiredText, has_unsafe_display_character};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -9,69 +9,43 @@ pub enum QuoteKind {
     TranscriptQuote,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, remote = "Self")]
 pub struct TranscriptQuoteContext {
     pub kind: QuoteKind,
     pub ordinal: u8,
     pub source_turn_id: String,
     pub source_item_id: String,
     pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
     pub start_offset: u64,
     pub end_offset: u64,
 }
 
-impl<'de> Deserialize<'de> for TranscriptQuoteContext {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Wire {
-            kind: QuoteKind,
-            ordinal: u8,
-            source_turn_id: String,
-            source_item_id: String,
-            text: String,
-            comment: Option<String>,
-            start_offset: u64,
-            end_offset: u64,
-        }
-        let value = Wire::deserialize(deserializer)?;
-        let unsafe_display = |text: &str| {
-            text.chars()
-                .any(|ch| ch != '\n' && ch != '\t' && has_unsafe_display_character(ch))
+impl TranscriptQuoteContext {
+    fn check(&self) -> Result<(), &'static str> {
+        let id = |id: &str| (1..=512).contains(&id.len()) && !id.chars().any(char::is_control);
+        let text = |text: &str| {
+            let unsafe_display =
+                |ch| !matches!(ch, '\n' | '\t') && has_unsafe_display_character(ch);
+            text.len() <= 4096 && !text.contains('\0') && !text.chars().any(unsafe_display)
         };
-        if !(1..=8).contains(&value.ordinal)
-            || unsafe_display(&value.text)
-            || value.comment.as_deref().is_some_and(unsafe_display)
-            || [&value.source_turn_id, &value.source_item_id]
-                .iter()
-                .any(|id| id.is_empty() || id.len() > 512 || id.chars().any(char::is_control))
-            || value.text.trim().is_empty()
-            || value.text.len() > 4096
-            || value.text.contains('\0')
-            || value
-                .comment
-                .as_ref()
-                .is_some_and(|text| text.len() > 4096 || text.contains('\0'))
-            || value.end_offset <= value.start_offset
-            || value.end_offset > 9_007_199_254_740_991
-        {
-            return Err(de::Error::custom("invalid bounded transcript quote"));
-        }
-        Ok(Self {
-            kind: value.kind,
-            ordinal: value.ordinal,
-            source_turn_id: value.source_turn_id,
-            source_item_id: value.source_item_id,
-            text: value.text,
-            comment: value.comment,
-            start_offset: value.start_offset,
-            end_offset: value.end_offset,
-        })
+        let valid = (1..=8).contains(&self.ordinal)
+            && id(&self.source_turn_id)
+            && id(&self.source_item_id)
+            && text(&self.text)
+            && !self.text.trim().is_empty()
+            && self.comment.as_deref().is_none_or(text)
+            && self.start_offset < self.end_offset
+            && self.end_offset <= 9_007_199_254_740_991;
+        valid
+            .then_some(())
+            .ok_or("invalid bounded transcript quote")
     }
 }
+
+checked_on_read!(TranscriptQuoteContext);
 
 pub(crate) use sage_acp_core::Prompt;
 use sage_acp_core::PromptContext;

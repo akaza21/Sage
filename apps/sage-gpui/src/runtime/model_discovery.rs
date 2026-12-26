@@ -176,7 +176,7 @@ pub(super) async fn resolve_launch_model_for_session(
     let database = &inner.database;
     let project_id = &roots.project_id;
     let project_generation = roots.generation;
-    if !admitted.has_model_discovery().unwrap_or(false) {
+    if !admitted.has_model_discovery() {
         let cold_models = admitted
             .launch_models(false)
             .is_none_or(|models| models.is_empty());
@@ -213,10 +213,7 @@ pub(super) async fn resolve_launch_model_for_session(
         let owned_root = admitted.project_root(database, roots).map_err(|e| {
             AppError::InvalidRequest(format!("codex project root unavailable: {e:?}"))
         })?;
-        let BindingProjectRoot::Codex(codex_root) = owned_root else {
-            return Ok((requested, false));
-        };
-        let prepared = match manager.prepare(request.clone(), codex_root, deadline) {
+        let prepared = match manager.prepare(request.clone(), owned_root.primary, deadline) {
             Err(CodexRunError::Busy) => {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 continue;
