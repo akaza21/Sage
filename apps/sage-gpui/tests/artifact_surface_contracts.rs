@@ -31,8 +31,8 @@ use sage_gpui::agent::artifact_surface::{
 };
 use sage_gpui::agent::selectable_md::{
     ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
-    SelectionScope, link_annotation_marks, mark_ranges, occurrence_index_for_range,
-    scope_container, slice_marks_for_segment,
+    SelectionScope, link_annotation_marks, mark_ranges, marks_in_parts, occurrence_index_for_range,
+    scope_container,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
 use sage_gpui::runtime::BackendRuntime;
@@ -502,16 +502,23 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
     }
 
     let marks = AnnotationMarks {
-        marks: Arc::new(vec![mark("a", "note", 0), mark("b", "note", 1)]),
+        marks: Arc::new((0..4).map(|n| mark(&n.to_string(), quote, n)).collect()),
         on_click: Arc::new(|_, _, _| {}),
     };
-    let mut seen = [0, 0];
-    slice_marks_for_segment(&marks, "first note\n", &mut seen);
-    let second = slice_marks_for_segment(&marks, "second note", &mut seen);
-    let [only] = &second.marks[..] else {
-        panic!("one mark in the second segment");
-    };
-    assert_eq!((only.id.as_ref(), only.occurrence), ("b", 0));
+    let around_a_diagram = [
+        "Review **session** one, Review session two.",
+        "Then Review session three, `Review session` four.",
+    ];
+    let shown = marks_in_parts(&marks, &around_a_diagram).into_iter();
+    let shown = shown.map(|part| {
+        let marks = part.marks.iter();
+        marks
+            .map(|m| (m.id.clone(), m.occurrence))
+            .collect::<Vec<_>>()
+    });
+    let expected = [[("0", 0), ("2", 1)], [("1", 0), ("3", 1)]];
+    let expected = expected.map(|part| part.map(|(id, n)| (id.to_owned(), n)).to_vec());
+    assert_eq!(shown.collect::<Vec<_>>(), expected);
     let overlapping = ["it Friday", "Friday and", "launch", "absent"].map(|q| mark("a", q, 0));
     let ranges = mark_ranges("Ship it Friday and launch", None, &overlapping, &[]);
     assert_eq!(ranges, [5..14, 19..25]);

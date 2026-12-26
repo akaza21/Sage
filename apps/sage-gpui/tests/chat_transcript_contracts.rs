@@ -1662,13 +1662,13 @@ fn the_first_drag_in_the_other_chat_of_a_split_selects_its_text(cx: &mut TestApp
         let text = |scope| vcx.read(|cx| ActiveSelectionScope::selected_text_in_scope(scope, cx).0);
         scopes.map(text)
     };
-    let drag = |vcx: &mut VisualTestContext, text: &'static str| {
+    let drag = |vcx: &mut VisualTestContext, text: &'static str, above: f32| {
         let text = vcx.debug_bounds(text).unwrap().origin;
         let held = Some(gpui::MouseButton::Left);
         vcx.simulate_mouse_move(text + point(px(1.0), px(8.0)), None, Modifiers::none());
         settle(vcx);
         let before = selected(vcx);
-        let from = text + point(px(1.0), px(8.0));
+        let from = text + point(px(1.0), px(8.0 - above));
         vcx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
         for x in [40.0, 250.0] {
             vcx.simulate_mouse_move(text + point(px(x), px(8.0)), held, Modifiers::none());
@@ -1679,11 +1679,21 @@ fn the_first_drag_in_the_other_chat_of_a_split_selects_its_text(cx: &mut TestApp
         before
     };
     let (none, all) = (String::new(), "Made both files.".to_owned());
-    drag(vcx, "md-primary-item-1-0");
+    drag(vcx, "md-primary-item-1-0", 0.0);
     assert_eq!(selected(vcx), [all.clone(), none.clone()]);
-    let before = drag(vcx, "md-secondary-item-1-0");
+    let before = drag(vcx, "md-secondary-item-1-0", 0.0);
     assert_eq!(before, [all.clone(), none.clone()], "pointing keeps it");
-    assert_eq!(selected(vcx), [none, all]);
+    assert_eq!(selected(vcx), [none.clone(), all.clone()]);
+
+    let text = vcx.debug_bounds("md-secondary-item-1-0").unwrap().top();
+    let above = text + px(14.0) - vcx.debug_bounds("chat-scope-secondary").unwrap().top();
+    let above = f32::from(above);
+    drag(vcx, "md-primary-item-1-0", 0.0);
+    drag(vcx, "md-secondary-item-1-0", above);
+    assert_eq!(selected(vcx), [none.clone(), none.clone()], "never in both");
+    click(vcx, "chat-scope-primary");
+    drag(vcx, "md-secondary-item-1-0", above);
+    assert_eq!(selected(vcx), [none, all], "from above the transcript");
 }
 
 #[gpui::test]

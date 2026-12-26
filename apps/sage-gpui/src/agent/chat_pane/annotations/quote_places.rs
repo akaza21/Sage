@@ -5,6 +5,22 @@ const MAX_LINKED_QUOTE_BYTES: usize = 400;
 pub(super) struct QuotePlace {
     pub range: Range<usize>,
     pub linkable: Vec<Range<usize>>,
+    pub is_plain: bool,
+}
+
+/// Where a text shown in `parts` has `quote`: the part and the place in it. The order is the one
+/// of the whole text, so first the plain places of every part and then the others.
+pub(crate) fn places_in_parts<T: AsRef<str>>(parts: &[T], quote: &str) -> Vec<(usize, usize)> {
+    let mut places = Vec::new();
+    for (part, text) in parts.iter().enumerate() {
+        let here = quote_places(text.as_ref(), quote).into_iter().enumerate();
+        places.extend(here.map(|(nth, place)| (!place.is_plain, part, nth)));
+    }
+    places.sort_unstable();
+    places
+        .into_iter()
+        .map(|(_, part, nth)| (part, nth))
+        .collect()
 }
 
 /// Every place where `source` shows `quote`: first those in plain prose, then those with
@@ -24,12 +40,19 @@ pub(super) fn quote_places(source: &str, quote: &str) -> Vec<QuotePlace> {
         let range = parts[0].start..parts[parts.len() - 1].end;
         let linkable = parts.into_iter().filter(|part| can_link && is_prose(part));
         let linkable = linkable.collect();
-        QuotePlace { range, linkable }
+        QuotePlace {
+            range,
+            linkable,
+            is_plain: false,
+        }
     };
     let written = source.match_indices(quote);
     let written = written.map(|(at, _)| place(std::iter::once(at..at + quote.len()).collect()));
     let (mut places, mut others): (Vec<_>, Vec<_>) =
         written.partition(|place| !can_link || !place.linkable.is_empty());
+    for place in &mut places {
+        place.is_plain = true;
+    }
     let (shown, written_at) = shown_text(source);
     for (at, _) in shown.match_indices(quote) {
         let mut parts: Vec<Range<usize>> = Vec::new();

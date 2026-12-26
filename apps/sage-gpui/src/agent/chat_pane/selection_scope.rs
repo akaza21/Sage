@@ -10,6 +10,7 @@ use gpui::{
     App, Div, ElementId, Entity, Global, InteractiveElement as _, MouseButton, Pixels, Point,
     Stateful, StatefulInteractiveElement as _, WeakEntity, Window, div,
 };
+use gpui_base::GlobalState;
 use gpui_component::text::TextViewState;
 
 use super::annotations::marks::occurrence_index_for_range;
@@ -186,9 +187,9 @@ impl ActiveSelectionScope {
     fn press(scope: SelectionScope, window: &mut Window, cx: &mut App) {
         let state = cx.default_global::<Self>();
         let last = std::mem::replace(&mut state.active_scope, scope);
-        state.dragging_scope = Some(scope);
-        let had_capture = state.last_capture.take().is_some();
-        let listener = state.listeners.get(&last).filter(|_| had_capture).cloned();
+        (state.dragging_scope, state.hovered_scope) = (Some(scope), Some(scope));
+        let capture = state.last_capture.take();
+        let listener = capture.and_then(|capture| state.listeners.get(&capture.scope).cloned());
         let others = state.views.iter().filter(|(of, _)| **of != scope);
         let others: Vec<_> = others.flat_map(|(_, views)| live(views)).collect();
         clear_selections(others, cx);
@@ -203,7 +204,22 @@ impl ActiveSelectionScope {
     /// Text under the pointer can be selected at once, also while another pane keeps its selection.
     fn hover(scope: SelectionScope, window: &mut Window, cx: &mut App) {
         let state = cx.default_global::<Self>();
-        if state.dragging_scope.is_none() && state.hovered_scope.replace(scope) != Some(scope) {
+        if state.dragging_scope.is_some() || state.hovered_scope.replace(scope) == Some(scope) {
+            return;
+        }
+        let active = state.active_scope;
+        if Self::selected_in(active, Point::default(), cx).is_none() {
+            cx.default_global::<Self>().active_scope = scope;
+        }
+        window.refresh();
+    }
+
+    /// A drag that starts outside both panes would select text in both.
+    fn press_outside(scope: SelectionScope, window: &mut Window, cx: &mut App) {
+        let state = cx.default_global::<Self>();
+        if state.hovered_scope == Some(scope) && state.active_scope != scope {
+            state.active_scope = scope;
+            GlobalState::suppress_text_selection(cx);
             window.refresh();
         }
     }
@@ -285,6 +301,11 @@ pub fn scope_container(
         })
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             ActiveSelectionScope::press(scope, window, cx);
+        })
+        .on_mouse_down_out(move |ev, window, cx| {
+            if ev.button == MouseButton::Left {
+                ActiveSelectionScope::press_outside(scope, window, cx);
+            }
         })
         .on_mouse_up(MouseButton::Left, move |ev, window, cx| {
             ActiveSelectionScope::finish_press(scope, ev.position, on_up.clone(), window, cx);

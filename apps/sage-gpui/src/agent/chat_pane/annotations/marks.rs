@@ -11,7 +11,7 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, v_flex};
 use sage_core::text::clip_utf8;
 
-use super::quote_places::{QuotePlace, is_free, quote_places};
+use super::quote_places::{QuotePlace, is_free, places_in_parts, quote_places};
 use crate::state::{CitationSource, ComposerCitationMeta, WorkbenchState};
 
 const MARK_LINK: &str = "](sage-annotation:";
@@ -128,10 +128,6 @@ pub fn occurrence_index_for_range(source: &str, quote: &str, range_start: usize)
         .map_or(0, |(nth, _)| nth)
 }
 
-pub fn count_quote(source: &str, quote: &str) -> usize {
-    quote_places(source, quote).len()
-}
-
 fn unwrap_mark_links(source: &str, offset: usize) -> (String, usize) {
     let mut plain = String::with_capacity(source.len());
     let (mut cursor, mut removed) = (0, 0);
@@ -157,25 +153,21 @@ fn unwrap_mark_links(source: &str, offset: usize) -> (String, usize) {
     (plain, offset - removed)
 }
 
-pub fn slice_marks_for_segment(
-    marks: &AnnotationMarks,
-    segment: &str,
-    seen_before: &mut [usize],
-) -> AnnotationMarks {
-    let mut local = Vec::new();
-    for (mark, seen) in marks.marks.iter().zip(seen_before) {
-        let here = *seen..*seen + count_quote(segment, &mark.quote);
-        if here.contains(&mark.occurrence) {
-            let mut mark = mark.clone();
-            mark.occurrence -= here.start;
-            local.push(mark);
+/// The marks of a text that is shown in `parts`, for each part.
+pub fn marks_in_parts<T: AsRef<str>>(marks: &AnnotationMarks, parts: &[T]) -> Vec<AnnotationMarks> {
+    let mut marks_of = vec![Vec::new(); parts.len()];
+    for mark in marks.marks.iter() {
+        let places = places_in_parts(parts, &mark.quote);
+        if let Some(&(part, occurrence)) = places.get(mark.occurrence) {
+            let mark = mark.clone();
+            marks_of[part].push(AnnotationMark { occurrence, ..mark });
         }
-        *seen = here.end;
     }
-    AnnotationMarks {
+    let in_part = |local| AnnotationMarks {
         marks: Arc::new(local),
         on_click: Arc::clone(&marks.on_click),
-    }
+    };
+    marks_of.into_iter().map(in_part).collect()
 }
 
 pub type LinkedSpans = Vec<Option<Range<usize>>>;

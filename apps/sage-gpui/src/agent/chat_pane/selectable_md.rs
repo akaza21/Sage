@@ -3,9 +3,10 @@
 //! helpers).
 
 pub use super::annotations::marks::{
-    AnnotationMark, AnnotationMarks, count_quote, format_selection_anchor, link_annotation_marks,
-    mark_ranges, occurrence_from_anchor, occurrence_index_for_range, slice_marks_for_segment,
+    AnnotationMark, AnnotationMarks, format_selection_anchor, link_annotation_marks, mark_ranges,
+    marks_in_parts, occurrence_from_anchor, occurrence_index_for_range,
 };
+pub(crate) use super::annotations::places_in_parts;
 pub use super::find_registry::{count_text_view_find_matches, find_case_insensitive_ranges};
 pub use super::md_preprocess::{
     ParsedPlanChecklist, PlanStepKind, escape_markdown_inline, format_plan_checklist_markdown,
