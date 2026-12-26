@@ -183,8 +183,8 @@ fn new_session_auth_refusal_is_not_reported_as_a_protocol_error() {
 }
 
 #[test]
-fn a_chat_resumes_its_conversation_unless_opencode_no_longer_has_it() {
-    let answer = |outcome: Value| {
+fn a_chat_resumes_its_conversation_unless_opencode_twice_fails_to_read_it() {
+    let resume = |answers: &[Value]| {
         let root = opencode_root("resume");
         let mut runtime = constructed_runtime(&root, 5, "opencode-resume", VERSION);
         initialize_runtime(&mut runtime);
@@ -196,31 +196,39 @@ fn a_chat_resumes_its_conversation_unless_opencode_no_longer_has_it() {
             native_root: r"C:\fixture-workspace\opencode\resume".into(),
             model: None,
         };
-        let resume = runtime.command(resume).unwrap();
-        let mut reply = written(&mut runtime, resume);
-        assert_eq!(reply["method"], "session/resume");
-        assert_eq!(reply["params"]["sessionId"], SESSION_ID);
-        reply = json!({"jsonrpc": "2.0", "id": reply["id"]});
-        reply
-            .as_object_mut()
-            .unwrap()
-            .extend(outcome.as_object().unwrap().clone());
-        runtime.ingest(&frame(reply), &Mapper)
+        let mut asked = vec![runtime.command(resume).unwrap()];
+        let mut outcome = Err(AdapterRuntimeError::Operation);
+        for answer in answers {
+            let request = written(&mut runtime, asked.pop().expect("a request"));
+            assert_eq!(request["method"], "session/resume");
+            assert_eq!(request["params"]["sessionId"], SESSION_ID);
+            let mut answer = answer.clone();
+            answer["jsonrpc"] = "2.0".into();
+            answer["id"] = request["id"].clone();
+            outcome = runtime.ingest(&frame(answer), &Mapper).map(|batch| {
+                let (events, egress) = batch.into_parts();
+                asked = egress;
+                events
+            });
+        }
+        outcome
     };
-    let resumed = answer(json!({"result": {"configOptions": []}})).unwrap();
-    assert!(matches!(
-        resumed.events(),
-        [AdapterEvent::SessionReady { .. }, ..]
-    ));
     let failed = |service: &str| {
         let message = "Internal error: OpenCode service failure";
-        answer(json!({"error": {"code": -32603, "message": message, "data": {"service": service}}}))
+        json!({"error": {"code": -32603, "message": message, "data": {"service": service}}})
     };
-    assert!(matches!(
-        failed("session"),
-        Err(AdapterRuntimeError::SessionNotFound)
-    ));
-    assert!(matches!(failed("config"), Err(AdapterRuntimeError::Frame)));
+    let (read, unread) = (json!({"result": {"configOptions": []}}), failed("session"));
+    for answers in [vec![read.clone()], vec![unread.clone(), read]] {
+        let events = resume(&answers).unwrap();
+        assert!(matches!(
+            events[..],
+            [AdapterEvent::SessionReady { .. }, ..]
+        ));
+    }
+    let gone = resume(&[unread.clone(), unread]);
+    assert!(matches!(gone, Err(AdapterRuntimeError::SessionNotFound)));
+    let other = resume(&[failed("config")]);
+    assert!(matches!(other, Err(AdapterRuntimeError::Frame)));
 }
 
 #[test]

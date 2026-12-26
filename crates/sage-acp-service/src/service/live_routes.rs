@@ -243,6 +243,9 @@ impl CodexSessionError {
             Self::ModelGone => {
                 "This model is no longer available. Choose another model and send again.".into()
             }
+            Self::OlderAgent { used, installed } => format!(
+                "This chat was last used with version {used} of its agent, but {installed} is installed now. Update the agent and send again, or start a new chat. A new chat will not remember this one."
+            ),
             Self::Intent => "The chat session changed before sending. Try again.".into(),
             Self::DeliveryUnknown => {
                 "The harness session reset while sending. The message may have already been delivered, so check the chat before sending it again.".into()

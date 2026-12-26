@@ -1142,6 +1142,12 @@ rl.on('line', (line) => {{
         std::fs::write(self.base.join("mode.txt"), mode).unwrap();
     }
 
+    fn set_version(&self, from: &str, to: &str) {
+        let program = (self.base).join("bin/node_modules/@openai/codex/bin/codex.js");
+        let script = std::fs::read_to_string(&program).unwrap();
+        std::fs::write(program, script.replace(from, to)).unwrap();
+    }
+
     fn rpc_log(&self) -> String {
         std::fs::read_to_string(self.base.join("rpc.jsonl")).unwrap_or_default()
     }
@@ -1396,6 +1402,17 @@ fn current_session(rt: &BackendRuntime, project: &str, chat: &str) -> SessionPro
 fn latest_turn(rt: &BackendRuntime, project: &str, chat: &str) -> TurnProjection {
     let page = rt.load_chat_page(project, chat).unwrap();
     page.turns.as_slice()[0].clone()
+}
+
+fn send_error(events: &mut tokio::sync::broadcast::Receiver<BackendEvent>) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "the send did not fail");
+        match events.try_recv() {
+            Ok(BackendEvent::SendFailed { error, .. }) => break error,
+            _ => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
 }
 
 fn codex_prompt(project: &str, chat: &str, effort: Option<&str>, text: &str) -> SendPromptRequest {
@@ -2198,6 +2215,35 @@ fn an_agent_that_ignores_stop_or_dies_never_holds_the_chat() {
 }
 
 #[test]
+fn a_chat_waits_for_an_update_when_its_agent_is_older_than_before() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    drop(rt);
+
+    let current = sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+    codex.set_version(current, "0.147.0");
+    let rt = codex.open_runtime();
+    let mut events = rt.subscribe();
+    send(&rt, &project, &chat, "second");
+    let error = send_error(&mut events);
+    let used = format!("was last used with version {current} of its agent");
+    assert!(
+        error.contains(&used) && error.contains("0.147.0"),
+        "{error}"
+    );
+    assert!(error.contains("Update the agent"), "{error}");
+    drop(rt);
+
+    codex.set_version("0.147.0", current);
+    let rt = codex.open_runtime();
+    send(&rt, &project, &chat, "second");
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert_eq!(codex.sent_turns()[1]["threadId"], "thr-parent");
+    assert!(page.session_notices.is_empty());
+}
+
+#[test]
 fn a_conversation_that_cannot_be_reopened_says_so_and_keeps_trying() {
     for failure in ["damaged", "stops_while_loading"] {
         let codex = FakeCodex::install();
@@ -2208,14 +2254,7 @@ fn a_conversation_that_cannot_be_reopened_says_so_and_keeps_trying() {
         codex.set_mode(failure);
         let mut events = rt.subscribe();
         send(&rt, &project, &chat, "second");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let error = loop {
-            assert!(Instant::now() < deadline, "{failure}: the send failed");
-            match events.try_recv() {
-                Ok(BackendEvent::SendFailed { error, .. }) => break error,
-                _ => std::thread::sleep(Duration::from_millis(10)),
-            }
-        };
+        let error = send_error(&mut events);
         assert!(
             error.contains("The agent could not reopen this conversation. Send again to retry"),
             "{failure}: {error}"

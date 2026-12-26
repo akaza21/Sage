@@ -17,6 +17,7 @@ pub struct StandardAcpHandshake {
     stage: Stage,
     mcp: McpAdmission,
     session_request_id: u64,
+    asked_again: bool,
 }
 
 impl StandardAcpHandshake {
@@ -26,6 +27,7 @@ impl StandardAcpHandshake {
             stage: Stage::New,
             mcp: McpAdmission::default(),
             session_request_id: 2,
+            asked_again: false,
         }
     }
 
@@ -185,8 +187,11 @@ impl StandardAcpHandshake {
             self.stage = Stage::Ready;
             return Err(StandardAcpHandshakeError::SignInRequired);
         }
-        if expected_id.is_some() && session_not_found(response) {
+        if expected_id.is_some() && (session_not_found(response) || session_unread(response)) {
             self.stage = Stage::Ready;
+            if session_unread(response) && !std::mem::replace(&mut self.asked_again, true) {
+                return Err(StandardAcpHandshakeError::SessionUnread);
+            }
             return Err(StandardAcpHandshakeError::SessionNotFound);
         }
         let result = response
@@ -233,15 +238,17 @@ fn auth_refusal(response: &Value) -> bool {
         })
 }
 
+fn session_unread(response: &Value) -> bool {
+    let service = response.pointer("/error/data/service");
+    response.pointer("/error/code").and_then(Value::as_i64) == Some(-32603)
+        && service.and_then(Value::as_str) == Some("session")
+}
+
 fn session_not_found(response: &Value) -> bool {
     let Some(error) = response.get("error") else {
         return false;
     };
     let code = error.get("code").and_then(Value::as_i64);
-    let failed_service = error.pointer("/data/service").and_then(Value::as_str);
-    if code == Some(-32603) && failed_service == Some("session") {
-        return true;
-    }
     let Some(message) = error.text("message") else {
         return false;
     };
@@ -267,4 +274,6 @@ pub enum StandardAcpHandshakeError {
     SignInRequired,
     #[error("standard ACP session was not found")]
     SessionNotFound,
+    #[error("standard ACP harness could not read the session")]
+    SessionUnread,
 }

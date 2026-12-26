@@ -217,6 +217,7 @@ impl StandardAcpRuntime {
                 self.pending_initial_model = None;
                 return self.sign_in_required();
             }
+            Err(StandardAcpHandshakeError::SessionUnread) => return self.open_session_again(),
             accepted => accepted
                 .map_err(handshake_error)
                 .and_then(|id| ExternalId::new("externalSessionId", id).or_frame())?,
