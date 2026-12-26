@@ -200,10 +200,9 @@ fn thread_that_wrote(record: &PullRequestRecord, state: &WorkbenchState) -> Opti
     let mut rows = state.thread_list().rows().iter();
     let row = rows.find(|row| row.chat_ids.iter().any(names_it))?;
     let thread = &row.thread;
-    let mut side_chats = row.side_chats.iter().map(|side| &side.chat_id);
-    let side_chat = side_chats.find(|chat_id| names_it(chat_id));
-    let chat_id = side_chat.filter(|_| !names_it(&thread.thread_id));
-    let chat_id = chat_id.unwrap_or(&thread.thread_id);
+    let side_chats = row.side_chats.iter().map(|side| &side.chat_id);
+    let mut chats = std::iter::once(&thread.thread_id).chain(side_chats);
+    let chat_id = chats.find(|it| names_it(it)).unwrap_or(&thread.thread_id);
     let (mark, agent) = agent_look(thread.binding_id.as_deref()?, state);
     Some(NoteReader {
         project_id: thread.project_id.clone(),

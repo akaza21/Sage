@@ -33,7 +33,6 @@ pub(super) fn comment_gutter_btn<V: DiffHost>(
         .w(px(GUTTER_PX))
         .h_full()
         .flex_shrink_0()
-        .items_center()
         .justify_center()
         .cursor_pointer()
         .text_size(px(10.5))
@@ -68,15 +67,12 @@ pub(crate) fn comment_enter_subscription<V: DiffHost>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> Subscription {
-    cx.subscribe_in(
-        &surface.comment_input,
-        window,
-        |this, _, ev: &InputEvent, w, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. }) {
-                submit_inline_comment(this, w, cx);
-            }
-        },
-    )
+    let input = &surface.comment_input;
+    cx.subscribe_in(input, window, |this, _, event, window, cx| {
+        if matches!(event, InputEvent::PressEnter { .. }) {
+            submit_inline_comment(this, window, cx);
+        }
+    })
 }
 
 pub(crate) fn submit_inline_comment<V: DiffHost>(
@@ -96,18 +92,26 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
     }
     let place = format!("{}:{lines}", host.comment_path(cx));
     let label = format!("{LINE_COMMENT_LABEL}{}:{lines}", host.comment_label(cx));
-    let (reader, dest) = (host.note_reader().cloned(), host.comment_destination());
+    let reader = host.note_reader().cloned();
     let is_taken = host.workbench().clone().update(cx, |state, cx| {
         if let Some(reader) = reader {
             state.push_toast(format!("Note goes to “{}”.", reader.title), false);
             let message = line_comment_text(&place, body);
             state.reply_to_thread(&reader.project_id, &reader.chat_id, message, cx);
         } else {
-            let (chat_key, payload) = (dest.chat_key(state), format!("{place}\n{body}"));
+            let review = state.editor_review.session.as_ref();
+            let review = review.filter(|_| V::IS_REVIEWED);
+            let chat_key = review.map_or_else(|| state.active_chat_key(), |it| it.chat_id.clone());
+            let payload = format!("{place}\n{body}");
             if !state.push_context_chip(&chat_key, label.clone(), payload, cx) {
                 return false;
             }
-            state.push_toast(format!("Attached {label} to {}.", dest.names().1), false);
+            let to = if V::IS_REVIEWED {
+                "review chat"
+            } else {
+                "composer"
+            };
+            state.push_toast(format!("Attached {label} to {to}."), false);
         }
         cx.notify();
         true
@@ -149,45 +153,42 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
 ) -> AnyElement {
     let comment = host.diff_surface().comment.as_ref();
     let lines = comment.map_or_else(String::new, LineComment::lines);
-    let lines = if lines.contains('-') {
-        format!("Lines {}", lines.replace('-', "–"))
-    } else {
-        format!("Line {lines}")
-    };
+    let s = if lines.contains('-') { "s" } else { "" };
+    let lines = format!("Line{s} {}", lines.replace('-', "–"));
     let lines_changed = comment.is_some_and(LineComment::lines_changed);
     let reader = host.note_reader();
     let hint = match reader {
         _ if lines_changed => format!("{lines} · these lines changed"),
         Some(reader) => format!("Note for {} · {lines} · {}", reader.agent, reader.title),
-        None => format!("{lines} · {}", host.comment_destination().names().0),
+        None if V::IS_REVIEWED => format!("{lines} · review"),
+        None => format!("{lines} · agent"),
     };
     let submit = reader.map_or("Comment", |_| "Send to agent");
     // Bound the card to the visible pane (PR06-LIVE-P2): a narrow pane drops the gutter indent
     // and the fixed width keeps long typed text from pushing `Comment` past the pane edge.
-    let vw = Some(host.diff_surface().viewport_w.get())
-        .filter(|w| *w > 0.0)
-        .unwrap_or(540.0);
+    let vw = host.diff_surface().viewport_w.get();
+    let vw = if vw > 0.0 { vw } else { 540.0 };
     let indent = if vw < 380.0 { 8.0 } else { 44.0 };
     let box_w = (vw - indent - 12.0).clamp(200.0, 480.0);
     let eid = ent.entity_id();
     let (e_escape, e_cancel, e_send) = (ent.clone(), ent.clone(), ent.clone());
-    let button = |id: &'static str, label: &'static str| {
-        div()
+    let button = |id: &'static str, label: &'static str, aria_label: &'static str| {
+        h_flex()
             .id((id, eid))
             .h(px(26.0))
             .px(px(10.0))
             .rounded(px(7.0))
-            .flex()
-            .items_center()
             .cursor_pointer()
             .text_xs()
+            .flex_shrink_0()
+            .role(gpui::Role::Button)
+            .aria_label(aria_label)
             .child(label)
     };
     v_flex()
         .my(px(6.0))
         .ml(px(indent))
         .w(px(box_w))
-        .max_w(px(box_w))
         .overflow_hidden()
         .rounded(px(10.0))
         .bg(p.composer)
@@ -211,7 +212,6 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
         )
         .child(
             h_flex()
-                .items_center()
                 .gap(px(6.0))
                 .px(px(10.0))
                 .pb(px(8.0))
@@ -223,21 +223,15 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                         .min_w_0()
                         .truncate()
                         .text_size(px(11.5))
-                        .text_color(if lines_changed {
-                            p.warning
-                        } else {
-                            p.text_muted
-                        })
+                        .text_color(p.text_muted)
                         .when(lines_changed, |hint| {
+                            let hint = hint.text_color(p.warning);
                             hint.debug_selector(|| "diff-comment-lines-changed".into())
                         })
                         .child(hint),
                 )
                 .child(
-                    button("diff-comment-cancel", "Cancel")
-                        .role(gpui::Role::Button)
-                        .aria_label("Cancel line comment")
-                        .flex_shrink_0()
+                    button("diff-comment-cancel", "Cancel", "Cancel line comment")
                         .text_color(p.text_secondary)
                         .hover(move |s| s.bg(p.row_hover))
                         .on_click(move |_, window, cx| {
@@ -245,11 +239,8 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                         }),
                 )
                 .child(
-                    button("diff-comment-submit", submit)
+                    button("diff-comment-submit", submit, submit)
                         .debug_selector(|| "diff-comment-submit".into())
-                        .role(gpui::Role::Button)
-                        .aria_label(submit)
-                        .flex_shrink_0()
                         .px(px(12.0))
                         .bg(p.accent)
                         .font_weight(FontWeight::SEMIBOLD)

@@ -25,7 +25,7 @@ use super::comment_box::comment_enter_subscription;
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
 use super::diff_render::{DiffListChrome, render_diff_body};
-use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, NoteReader};
+use super::diff_surface::{DiffHost, DiffSurface, NoteReader};
 use super::diff_syntax::{LoadedDiff, load_diff};
 use super::git_rules::is_safe_discard;
 use super::line_comment::LineComment;
@@ -306,6 +306,8 @@ impl DiffTabView {
 }
 
 impl DiffHost for DiffTabView {
+    const IS_REVIEWED: bool = true;
+
     fn diff_surface(&self) -> &DiffSurface {
         &self.surface
     }
@@ -316,10 +318,6 @@ impl DiffHost for DiffTabView {
 
     fn workbench(&self) -> &Entity<WorkbenchState> {
         &self.state
-    }
-
-    fn comment_destination(&self) -> CommentDestination {
-        CommentDestination::ReviewChat
     }
 
     fn note_reader(&self) -> Option<&NoteReader> {

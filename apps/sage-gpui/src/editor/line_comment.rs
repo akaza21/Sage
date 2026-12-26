@@ -62,10 +62,8 @@ impl LineComment {
         let lines_before = first_line.map_or(0, |first| line.saturating_sub(first));
         let first = top.saturating_sub(LINES_AROUND);
         let mut seen = String::new();
-        for (ix, shown) in prepared.rows.iter().enumerate().skip(first) {
-            if ix > row + LINES_AROUND {
-                break;
-            }
+        let shown = prepared.rows.iter().enumerate();
+        for (ix, shown) in shown.take(row + LINES_AROUND + 1).skip(first) {
             let mark = if (top..=row).contains(&ix) { '>' } else { ' ' };
             for (sign, text) in shown.signed_lines() {
                 let _ = writeln!(seen, "{mark} {sign}{text}");

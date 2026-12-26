@@ -24,32 +24,6 @@ use super::line_comment::LineComment;
 
 const ROWS_ABOVE_CHANGE: usize = 5;
 
-/// Which chat composer receives a diff line comment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommentDestination {
-    /// The Editor review session's chat, falling back to the active chat.
-    ReviewChat,
-    /// The active Agent chat.
-    ActiveChat,
-}
-
-impl CommentDestination {
-    pub(super) fn chat_key(self, st: &WorkbenchState) -> String {
-        let review = match self {
-            Self::ReviewChat => st.editor_review.session.as_ref().map(|r| r.chat_id.clone()),
-            Self::ActiveChat => None,
-        };
-        review.unwrap_or_else(|| st.active_chat_key())
-    }
-
-    pub(super) fn names(self) -> (&'static str, &'static str) {
-        match self {
-            Self::ReviewChat => ("review", "review chat"),
-            Self::ActiveChat => ("agent", "composer"),
-        }
-    }
-}
-
 /// The thread of a pull request. A note goes there as a message, never to GitHub.
 #[derive(Clone)]
 pub(crate) struct NoteReader {
@@ -207,10 +181,12 @@ impl DiffSurface {
 
 /// A view hosting a [`DiffSurface`] rendered by the shared diff row renderers.
 pub(crate) trait DiffHost: 'static + Sized {
+    /// Comments go to the chat of the review, if there is one, and not to the open chat.
+    const IS_REVIEWED: bool;
+
     fn diff_surface(&self) -> &DiffSurface;
     fn diff_surface_mut(&mut self) -> &mut DiffSurface;
     fn workbench(&self) -> &Entity<WorkbenchState>;
-    fn comment_destination(&self) -> CommentDestination;
 
     fn note_reader(&self) -> Option<&NoteReader> {
         None
