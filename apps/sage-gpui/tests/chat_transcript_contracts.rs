@@ -325,6 +325,43 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
     assert!(text_top(vcx) < at_the_first - 1_000.0);
 }
 
+#[gpui::test]
+fn a_diagram_that_gets_its_size_late_never_moves_the_text_below_it(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let steps = (0..9).map(|step| format!("S{step}[Late step {step}] --> S{}\n", step + 1));
+    let diagram = format!("```mermaid\nflowchart TD\n{}```", steps.collect::<String>());
+    let notes = "Notes about persistence.\n\n".repeat(60);
+    let content = (
+        None,
+        says(TextRole::Assistant, &format!("{notes}{diagram}\n\n{notes}")),
+    );
+    let turns = vec![turn(&page, 1, TurnState::Completed, vec![content])];
+    page.turns = BoundedVec::new("turns", turns).unwrap();
+    let item = page.turns.as_slice()[0].items.as_slice()[0].id.clone();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let picture: &'static str = format!("md-primary-{}-m1-diag-img", item.as_str()).leak();
+    let text_below = |vcx: &mut VisualTestContext| {
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+        vcx.read(|cx| {
+            let views = RenderedFindRegistry::views_for_item(scope, item.as_str(), cx);
+            f32::from(views[1].1.read(cx).bounds().top())
+        })
+    };
+    let mut steps_with_picture = 0;
+    for step in 0..80 {
+        let before = text_below(vcx);
+        wheel(vcx, 40.0);
+        settle(vcx);
+        let moved = text_below(vcx) - before;
+        assert!((moved - 40.0).abs() < 2.0, "step {step} moved {moved}");
+        steps_with_picture += usize::from(vcx.debug_bounds(picture).is_some());
+        if steps_with_picture == 5 {
+            return;
+        }
+    }
+    panic!("the diagram was never drawn");
+}
+
 fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32, role: &str) {
     let (project, chat) = (page.project_id.as_str(), page.chat_id.as_str());
     let message = format!(

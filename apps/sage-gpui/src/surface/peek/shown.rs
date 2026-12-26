@@ -17,6 +17,7 @@ use crate::ui::Status;
 pub(super) struct Shown {
     pub(super) title: SharedString,
     pub(super) project_id: String,
+    pub(super) opens: String,
     pub(super) details: RowDetails,
     pub(super) place: SharedString,
     pub(super) mark: Option<HarnessMark>,
@@ -91,6 +92,7 @@ impl Shown {
         Some(Self {
             title: display_chat_title(&row.thread.title).into(),
             project_id: row.thread.project_id.clone(),
+            opens: state.chat_to_open(thread_id, request.as_ref().map(|(request, _)| request)),
             details,
             place: details.place(project_label(&row.thread), state.local_device_name()),
             mark: details.mark(thread_mark(state, &row.thread)),

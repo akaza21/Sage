@@ -17,7 +17,7 @@ use crate::mermaid::zoom_pan::{ZoomPanState, compute_lightbox_open_view};
 use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
 use crate::mermaid::{
     DiagramId, ViewportKey, compute_diagram_display_layout, compute_viewport_raster_plan,
-    measure_diagram_natural_size, menu_button,
+    known_diagram_size, menu_button,
 };
 use crate::popover::PopoverDismissRegistry;
 use crate::state::{ImageLightboxState, WorkbenchState};
@@ -85,7 +85,7 @@ impl RenderOnce for LightboxView {
         if track.read(cx).active_key != key {
             let source = current.diagram_source.as_ref();
             let natural_size = source
-                .and_then(|(src, raw)| measure_diagram_natural_size(src, *raw, p.is_dark))
+                .and_then(|(src, raw)| known_diagram_size(src, *raw, p.is_dark))
                 .or_else(|| (current.render_image.as_deref()).map(|image| shown_size(image, scale)))
                 .or_else(decoded_size);
             track.update(cx, |track, _| {

@@ -101,14 +101,13 @@ impl PiArtifactStream {
         if let Some(index) = content_index {
             self.indices.remove(&index);
         }
-        if self.saw_delta.remove(tool_call_id) {
-            self.tracker.finish_tool(tool_call_id, Some(capability));
-        } else if let Some(args) = arguments {
-            observe_args(&mut self.tracker, tool_call_id, tool_name, args, capability);
-            self.tracker.finish_tool(tool_call_id, Some(capability));
-        } else {
-            self.tracker.finish_tool(tool_call_id, Some(capability));
+        if !self.saw_delta.remove(tool_call_id)
+            && let Some(args) = arguments
+        {
+            self.tracker
+                .observe_raw_input(tool_call_id, tool_name, args, capability);
         }
+        self.tracker.finish_tool(tool_call_id, Some(capability));
         self.tool_names.remove(tool_call_id);
         if self.flushed_on_toolcall_end.len() < MAX_TRACKED_STREAMS {
             self.flushed_on_toolcall_end.insert(tool_call_id.to_owned());
@@ -130,7 +129,8 @@ impl PiArtifactStream {
             return;
         }
         if let Some(args) = args {
-            observe_args(&mut self.tracker, tool_call_id, tool_name, args, capability);
+            self.tracker
+                .observe_raw_input(tool_call_id, tool_name, args, capability);
         } else {
             self.tracker.start_tool(tool_call_id, tool_name);
         }
@@ -149,47 +149,16 @@ impl PiArtifactStream {
         };
         if let Some(args) = args {
             self.flushed_on_toolcall_end.remove(tool_call_id);
-            observe_args(
-                &mut self.tracker,
-                tool_call_id,
-                effective_name,
-                args,
-                capability,
-            );
+            self.tracker
+                .observe_raw_input(tool_call_id, effective_name, args, capability);
         }
     }
 
-    pub(super) fn finish_execution(
-        &mut self,
-        tool_call_id: &str,
-        capability: &dyn ArtifactCapability,
-    ) {
+    pub(super) fn finish_execution(&mut self, tool_call_id: &str) {
         self.tool_names.remove(tool_call_id);
         self.saw_delta.remove(tool_call_id);
         self.flushed_on_toolcall_end.remove(tool_call_id);
-        self.tracker.finish_tool(tool_call_id, Some(capability));
-    }
-}
-
-fn observe_args(
-    tracker: &mut ArtifactStreamTracker,
-    tool_call_id: &str,
-    tool_name: &'static str,
-    args: &Value,
-    capability: &dyn ArtifactCapability,
-) {
-    match args {
-        Value::Object(_) => {
-            tracker.observe_raw_input(tool_call_id, tool_name, args, Some(capability));
-        }
-        Value::String(raw) => {
-            if let Ok(parsed @ Value::Object(_)) = serde_json::from_str::<Value>(raw) {
-                tracker.observe_raw_input(tool_call_id, tool_name, &parsed, Some(capability));
-            } else if tracker.start_tool(tool_call_id, tool_name) {
-                tracker.push_json_delta(tool_call_id, raw, Some(capability));
-            }
-        }
-        _ => {}
+        self.tracker.finish_tool(tool_call_id, None);
     }
 }
 

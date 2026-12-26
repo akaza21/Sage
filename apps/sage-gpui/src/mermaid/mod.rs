@@ -39,7 +39,7 @@ pub(crate) use canvas_header::menu_button;
 pub(crate) use canvas_menu::DiagramMenu;
 pub use card::{
     DiagramCache, DiagramCacheKey, DiagramEntryState, MAX_CACHE_BYTES, diagram_cache_bytes,
-    make_diagram_cache_key, measure_diagram_natural_size,
+    known_diagram_size, make_diagram_cache_key,
 };
 pub(crate) use export::SavedPicture;
 pub use export::prepare_export_svg;
@@ -324,13 +324,9 @@ fn render_diagram(source: &str, is_raw_svg: bool, dark: bool) -> Result<Rendered
     }
 }
 
-fn diagram_natural_size(source: &str, is_raw_svg: bool, dark: bool) -> Option<(f32, f32)> {
-    if is_raw_svg {
-        let is_drawable = source.len() <= MAX_INPUT_BYTES && find_svg_open_tag(source).is_some();
-        return is_drawable.then(|| parse_svg_dimensions(source));
-    }
-    let drawn = render_mermaid(source, dark).ok()?;
-    Some((drawn.width, drawn.height))
+fn svg_natural_size(source: &str) -> Option<(f32, f32)> {
+    let is_drawable = source.len() <= MAX_INPUT_BYTES && find_svg_open_tag(source).is_some();
+    is_drawable.then(|| parse_svg_dimensions(source))
 }
 
 pub fn sanitize_svg(raw: &str) -> Result<String, String> {

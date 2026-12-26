@@ -100,7 +100,13 @@ impl RightPaneFileTree {
             "Refresh workspace tree",
         )
         .debug_selector(|| "rp-tree-refresh".into())
-        .on_click(cx.listener(|pane, _, _, cx| pane.file_tree.refresh(&pane.state, cx)));
+        .track_focus(&self.refresh_focus)
+        .on_click(cx.listener(|pane, _, window, cx| {
+            if !pane.file_tree.focus.is_focused(window) {
+                window.focus(&pane.file_tree.refresh_focus, cx);
+            }
+            pane.file_tree.refresh(&pane.state, cx);
+        }));
         let filter = search_pill(input, 12.0, p)
             .flex_1()
             .min_w_0()
