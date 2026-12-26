@@ -1,5 +1,4 @@
-use super::{AcpService, SessionControlError};
-use sage_acp_core::ProjectionChangedV1;
+use super::{AcpService, SessionControlError, file_rewind};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
     intent::{BindingId, CapabilitySnapshotV1, RewindTargets},
@@ -22,23 +21,17 @@ impl AcpService {
             chat_id,
             session_id,
             before,
-            |binding, external, turn| {
-                self.resolve_session_binding(binding)
-                    .map_err(|_| "The conversation transcript is unavailable.".to_owned())?
-                    .agent
-                    .undo_cut(external, turn)
-                    .map_err(|error| error.to_string())
-            },
+            |binding, external, turn| self.undo_cut(binding, external, turn),
         )
     }
 
-    pub(super) fn rewind_conversation_cold_with<E: std::fmt::Display>(
+    pub(super) fn rewind_conversation_cold_with(
         &self,
         project_id: &SageProjectId,
         chat_id: &SageChatId,
         session_id: &SageAgentSessionId,
         before: SageTurnId,
-        resolve_cut: impl FnOnce(&BindingId, &str, &str) -> Result<Option<String>, E>,
+        resolve_cut: impl FnOnce(&BindingId, &str, &str) -> Result<Option<String>, SessionControlError>,
     ) -> Result<Option<SafeText<512>>, SessionControlError> {
         let (binding, external, rewind_turns, latest_epoch) =
             sage_acp_store::load_cold_rewind_plan(
@@ -62,9 +55,7 @@ impl AcpService {
                 },
             )
             .map_err(|error| match error {
-                StoreError::RewindUnavailable { reason } => {
-                    SessionControlError::Refused(SafeText::new("controlSummary", reason).ok())
-                }
+                StoreError::RewindUnavailable { reason } => file_rewind::refusal(reason),
                 StoreError::Conflict("session") => SessionControlError::Unavailable,
                 _ => SessionControlError::RecoveryRequired(None),
             })??;
@@ -73,9 +64,7 @@ impl AcpService {
             .map_err(|_| SessionControlError::RecoveryRequired(None))?;
         let binding = BindingId::new("bindingId", binding)
             .map_err(|_| SessionControlError::RecoveryRequired(None))?;
-        let cut_at = resolve_cut(&binding, &external, before.as_str()).map_err(|error| {
-            SessionControlError::Refused(SafeText::new("controlSummary", error.to_string()).ok())
-        })?;
+        let cut_at = resolve_cut(&binding, &external, before.as_str())?;
         let command = TurnUndoneCommand {
             owner: RuntimeOwner {
                 project_id: project_id.clone(),
@@ -93,15 +82,9 @@ impl AcpService {
             .map_err(|_| SessionControlError::RecoveryRequired(None))?;
 
         if let Some(projection_revision) = recorded.published {
-            let _ = self.publisher.publish_committed(ProjectionChangedV1 {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: session_id.clone(),
-                projection_revision,
-                child_projection_epoch: 0,
-            });
+            self.publish(&command.owner, projection_revision);
         }
 
-        Ok(SafeText::new("controlSummary", COLD_REWIND_SUMMARY).ok())
+        Ok(file_rewind::summary(COLD_REWIND_SUMMARY))
     }
 }

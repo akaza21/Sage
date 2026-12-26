@@ -202,9 +202,11 @@ impl Lane<'_> {
     ) -> Result<Result<HostOutcome, CodexSessionError>, LiveHostRecoveryPhase> {
         let deadline = Instant::now() + sage_acp_core::close_budget();
         match self.converge_closed_shutdown(owner, host, authority, recovering, deadline) {
-            Ok(()) => Ok(super::super::host::retire_preview(self.app_host(), owner)
-                .then_some(outcome)
-                .ok_or(CodexSessionError::Recovery)),
+            Ok(()) => Ok(
+                super::super::host::retire_preview(self.host.as_ref(), owner)
+                    .then_some(outcome)
+                    .ok_or(CodexSessionError::Recovery),
+            ),
             Err(authority) => Err(LiveHostRecoveryPhase::Closed {
                 intent,
                 outcome,

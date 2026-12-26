@@ -40,7 +40,7 @@ mod permission;
 mod session;
 pub use chat_fork::ChatForkError;
 pub use native_read::NativeReadError;
-pub use permission::{PermissionDecisionIntent, PermissionDecisionResponse};
+pub use permission::PermissionDecisionIntent;
 pub(crate) mod catalog_capabilities;
 mod chat_fork;
 mod child_transcript;

@@ -145,12 +145,14 @@ impl Written {
         let cut_at = (self.history.turns[0] != self.turn)
             .then(|| "00000000-0000-4000-8000-000000000002".to_owned());
         let outcome = crate::test_support::block_on(self.service.rewind_turn(
-            &self.owner,
-            &self.turn,
-            self.undo,
+            super::TurnRewind {
+                owner: &self.owner,
+                turn_id: &self.turn,
+                undo: self.undo,
+                cut: || Ok(cut_at),
+            },
             mode,
             &mut control,
-            || Ok::<_, String>(cut_at),
         ));
         (outcome, steps.into_inner().unwrap())
     }

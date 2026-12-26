@@ -26,7 +26,6 @@ pub type HostFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 pub trait AcpHost: Send + Sync + 'static {
     fn service(&self) -> &AcpService;
     fn spawn(&self, task: HostFuture<()>);
-    fn open_external_link(&self, url: &str) -> Result<(), AcpHostError>;
     fn retire_preview_owner(&self, owner: &RuntimeOwner) -> bool;
     fn prepare_browser_mcp(
         &self,
@@ -265,10 +264,6 @@ impl AcpService {
                 &refs,
             );
         }
-    }
-
-    pub(super) fn app_host(&self) -> Option<&Arc<dyn AcpHost>> {
-        self.host.as_ref()
     }
 
     pub(super) fn browser_host(&self) -> Option<&Arc<dyn AcpHost>> {

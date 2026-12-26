@@ -5,13 +5,15 @@ use std::{
 
 use sage_acp_protocol::{contract::SageProjectId, scheduler::Scheduler};
 use sage_acp_runtime::{
-    BoundedThread, JournalError, JournalHandle, JournalLane, ProjectionNotifier,
-    ProjectionPublisher, SessionCoordinator,
+    BoundedThread, JournalError, JournalHandle, ProjectionNotifier, ProjectionPublisher,
+    SessionCoordinator,
 };
 use sage_acp_store::{DatabaseAcpStore, StoreError, StoreMutation, StoreMutationResult};
 use sage_db::database::Database;
 
-use super::{AcpService, CodexDiscoveryManager, ServiceConfiguration};
+use super::{
+    AcpService, CodexDiscoveryManager, ServiceConfiguration, stored_session::commit_control,
+};
 
 impl AcpService {
     pub(super) fn title_settings(&self) -> Option<sage_acp_core::TitleSettings> {
@@ -31,18 +33,10 @@ impl AcpService {
         let mut journal_thread =
             BoundedThread::spawn("sage-acp-journal", move || runner.run_blocking())
                 .map_err(|_| StoreError::Corrupt("journal thread start"))?;
-        let recovery = journal
-            .enqueue_one(
-                JournalLane::Control,
-                StoreMutation::RecoverAfterRestart {
-                    now_millis: sage_core::time::now_millis(),
-                },
-                u64::try_from(sage_core::time::now_millis())
-                    .unwrap_or_default()
-                    .saturating_add(30_000),
-            )
-            .and_then(|ticket| ticket.blocking_committed())
-            .map_err(journal_store_error);
+        let recovery = commit_control(&journal, 30_000, |now_millis| {
+            StoreMutation::RecoverAfterRestart { now_millis }
+        })
+        .map_err(journal_store_error);
         if !matches!(
             recovery.as_ref().map(|commit| commit.results.as_slice()),
             Ok([StoreMutationResult::Recovery(_)])

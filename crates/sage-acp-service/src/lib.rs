@@ -13,7 +13,6 @@ mod service;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 mod transcript_quote;
-mod turn_undo;
 
 pub use artifacts_mcp::{
     ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange, ArtifactsMcpPort,
@@ -75,10 +74,8 @@ pub use service::browser_attached::{
 #[cfg(windows)]
 pub use service::browser_mcp_session_state;
 pub use service::browser_permission::{
-    BrowserPermissionDecisionResponse, BrowserPermissionOwner, ServiceBrowserPermissionDecider,
-    is_browser_request_kind,
+    BrowserPermissionOwner, ServiceBrowserPermissionDecider, is_browser_request_kind,
 };
-pub use service::file_rewind::FileRewindPreview;
 pub use service::project_roots::ProjectRoots;
 pub use service::registry::access::{bound_access_modes, governs_session_modes, lists_mode};
 pub use service::registry::{
@@ -101,8 +98,8 @@ pub use service::{
     ChildTranscriptReadError, CodexAdmissionRefusal, CodexDiscoveryManager, CodexDiscoveryWindow,
     CodexLaunchSetupError, CodexRunError, CodexSessionError, CustomExecutableRefusal, HostFuture,
     ImportLister, ImportedHistory, LIVE_RUNTIME_LANES, ListedSessions, McpListenerGuard,
-    NativeReadError, PermissionDecisionIntent, PermissionDecisionResponse, PreparedCodexDiscovery,
-    QueueError, ServiceHostConfig, SessionDispatchError, explicit_close_deadline,
+    NativeReadError, PermissionDecisionIntent, PreparedCodexDiscovery, QueueError,
+    ServiceHostConfig, SessionDispatchError, explicit_close_deadline,
 };
 pub use transcript_quote::{QuoteKind, TranscriptQuoteContext};
 
