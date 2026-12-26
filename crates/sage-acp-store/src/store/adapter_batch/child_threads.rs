@@ -1,5 +1,6 @@
+use crate::store::rows::Rows;
 use crate::store::store_error::require;
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::Transaction;
 
 use sage_acp_protocol::{
     intent::{ExternalId, NormalizedPayload},
@@ -30,22 +31,18 @@ pub(super) fn apply(
         return Err(StoreError::Conflict("childThreadItem"));
     }
     let mutation = super::super::item_ingress::apply_item_ingress_in(transaction, item)?;
-    let kind: String = transaction.query_row(
+    let kind: String = transaction.one(
         "SELECT kind FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
          AND turn_id=?4 AND runtime_epoch=?5 AND id=?6",
         turn_params![owner, mutation.item_id.as_str()],
-        |row| row.get(0),
     )?;
     require(kind == "collaboration", "childThreadItem")?;
 
-    let existing_owner: Option<(String, String, String, i64, String)> = transaction
-        .query_row(
-            "SELECT project_id,chat_id,session_id,runtime_epoch,parent_thread_id
+    let existing_owner: Option<(String, String, String, i64, String)> = transaction.maybe(
+        "SELECT project_id,chat_id,session_id,runtime_epoch,parent_thread_id
              FROM acp_child_thread_owners WHERE native_child_thread_id=?1",
-            [child.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        [child.as_str()],
+    )?;
     match existing_owner {
         Some((project, chat, session, epoch, parent))
             if project == owner.owner.project_id.as_str()
@@ -71,13 +68,10 @@ pub(super) fn apply(
             )?;
         }
     }
-    let existing_child: Option<String> = transaction
-        .query_row(
-            "SELECT native_child_thread_id FROM acp_child_thread_bindings WHERE item_id=?1",
-            [mutation.item_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let existing_child: Option<String> = transaction.maybe(
+        "SELECT native_child_thread_id FROM acp_child_thread_bindings WHERE item_id=?1",
+        [mutation.item_id.as_str()],
+    )?;
     let inserted = match existing_child {
         Some(existing) if existing == child.as_str() => false,
         Some(_) => {

@@ -2,7 +2,7 @@ use rusqlite::{Connection, params};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
 
-use super::{StoreError, facts::owner_params, owner::Owner};
+use super::{StoreError, facts::owner_params, owner::Owner, rows::Rows};
 
 pub type ActiveWorkspaceCapture = (Vec<PendingWorkspaceCaptureRow>, Option<TurnEditScopeInputs>);
 
@@ -25,12 +25,10 @@ fn edit_scope_inputs_in(
     session_id: &str,
     turn_id: &str,
 ) -> Result<TurnEditScopeInputs, StoreError> {
-    let has_structured_diff: bool = connection.query_row(
+    let has_structured_diff: bool = connection.one(
         "SELECT EXISTS(SELECT 1 FROM items d WHERE d.project_id=?1 AND d.chat_id=?2 AND d.session_id=?3 AND d.turn_id=?4 AND d.kind = 'fileChangeDiff')",
-        params![project_id, chat_id, session_id, turn_id],
-        |row| row.get(0),
-    )?;
-    let mut statement = connection.prepare(
+        params![project_id, chat_id, session_id, turn_id])?;
+    let tool_rows = connection.rows(
         "SELECT
             CASE
                 WHEN (
@@ -74,12 +72,8 @@ fn edit_scope_inputs_in(
          WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
            AND i.kind IN ('toolCall', 'toolUpdateResult')
            AND COALESCE(i.tool_state, '') NOT IN ('declined', 'cancelled')",
+        params![project_id, chat_id, session_id, turn_id],
     )?;
-    let tool_rows = statement
-        .query_map(params![project_id, chat_id, session_id, turn_id], |row| {
-            row.try_into()
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
     Ok(TurnEditScopeInputs {
         has_structured_diff,
         tool_rows,
@@ -98,22 +92,18 @@ pub fn pending_workspace_captures_for_active_turn(
         ..
     } = owner.into();
     let connection = database.connection();
-    let active: bool = connection.query_row(
+    let active: bool = connection.one(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND (?5 IS NULL OR id=?5) AND terminal_at IS NULL)",
-        owner_params![owner, turn],
-        |row| row.get(0),
-    )?;
+        owner_params![owner, turn])?;
     if !active {
         return Ok(None);
     }
     let rows = pending_workspace_captures(&connection, session)?;
     let scope_inputs = match turn {
         Some(turn_id)
-            if connection.query_row(
+            if connection.one::<bool>(
                 "SELECT EXISTS(SELECT 1 FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND kind IN ('toolCall', 'toolUpdateResult', 'fileChangeDiff'))",
-                params![project, chat, session, turn_id],
-                |row| row.get::<_, bool>(0),
-            )? =>
+                params![project, chat, session, turn_id])? =>
         {
             Some(edit_scope_inputs_in(&connection, project, chat, session, turn_id)?)
         }

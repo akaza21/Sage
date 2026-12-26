@@ -1,4 +1,3 @@
-use crate::store::facts::owner_params;
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -11,7 +10,9 @@ use sage_acp_protocol::{
 use sage_db::database::Database;
 use serde::Serialize;
 
-use super::{StoreError, StoredName, session_surface, terminal_reason};
+use super::{
+    StoreError, StoredName, facts::owner_params, rows::Rows, session_surface, terminal_reason,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,14 +44,10 @@ pub fn session_binding_id(
     database: &Database,
     session_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT binding_id FROM agent_sessions WHERE id=?1",
-            [session_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+    Ok(database.connection().maybe(
+        "SELECT binding_id FROM agent_sessions WHERE id=?1",
+        [session_id],
+    )?)
 }
 
 pub fn session_binding_ids<'a>(
@@ -60,13 +57,8 @@ pub fn session_binding_ids<'a>(
     let connection = database.connection();
     let mut out = HashMap::new();
     for id in session_ids {
-        if let Ok(Some(b)) = connection
-            .query_row(
-                "SELECT binding_id FROM agent_sessions WHERE id=?1",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()
+        if let Ok(Some(b)) =
+            connection.maybe("SELECT binding_id FROM agent_sessions WHERE id=?1", [id])
         {
             out.insert(id.to_owned(), b);
         }
@@ -107,14 +99,10 @@ pub fn session_capabilities_json(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            [session_id, project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+    Ok(database.connection().maybe(
+        "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
+        [session_id, project_id, chat_id],
+    )?)
 }
 
 pub fn undoable_turn_capabilities(
@@ -130,12 +118,9 @@ pub fn undoable_turn_capabilities(
         return Ok(None);
     }
     connection
-        .query_row(
+        .maybe(
             "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            [session, project, chat],
-            |row| row.get(0),
-        )
-        .optional()?
+            [session, project, chat])?
         .ok_or(StoreError::Conflict("session"))
         .map(Some)
 }
@@ -149,10 +134,8 @@ pub fn child_thread_parent_id(
     runtime_epoch: i64,
     agent_key: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT o.parent_thread_id FROM acp_child_thread_bindings b
+    Ok(database.connection().maybe(
+        "SELECT o.parent_thread_id FROM acp_child_thread_bindings b
          JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
          WHERE b.item_id=?1 AND b.project_id=?2 AND b.chat_id=?3
            AND b.session_id=?4 AND b.runtime_epoch=?5
@@ -160,17 +143,15 @@ pub fn child_thread_parent_id(
            AND o.project_id=b.project_id AND o.chat_id=b.chat_id
            AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
            AND length(o.source) > 0",
-            params![
-                item_id,
-                project_id,
-                chat_id,
-                session_id,
-                runtime_epoch,
-                agent_key
-            ],
-            |row| row.get(0),
-        )
-        .optional()?)
+        params![
+            item_id,
+            project_id,
+            chat_id,
+            session_id,
+            runtime_epoch,
+            agent_key
+        ],
+    )?)
 }
 
 pub fn turn_client_intent_id(
@@ -178,14 +159,10 @@ pub fn turn_client_intent_id(
     session_id: &str,
     turn_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
-            params![session_id, turn_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+    Ok(database.connection().maybe(
+        "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
+        params![session_id, turn_id],
+    )?)
 }
 
 pub fn background_output_session_and_activity(
@@ -222,17 +199,13 @@ pub fn background_output_tool_payload(
     owner: &RuntimeOwner,
     external_item_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT payload_json FROM items
+    Ok(database.connection().maybe(
+        "SELECT payload_json FROM items
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4
                AND external_item_id=?5 AND kind='toolCall'
              ORDER BY rowid DESC LIMIT 1",
-            owner_params![owner, external_item_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+        owner_params![owner, external_item_id],
+    )?)
 }
 
 pub fn load_chat_statuses(

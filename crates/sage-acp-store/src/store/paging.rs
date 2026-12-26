@@ -4,7 +4,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 
-use super::StoreError;
+use super::{StoreError, rows::Rows};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecoveryCandidate {
@@ -15,26 +15,23 @@ pub(crate) struct RecoveryCandidate {
 pub(crate) fn load_recovery_candidates(
     connection: &rusqlite::Connection,
 ) -> Result<Vec<RecoveryCandidate>, StoreError> {
-    let mut statement = connection.prepare(
+    let live_tree_limit = sage_core::limits::LIMITS.process.operational_live_trees as usize;
+    let rows: Vec<(String, String, String, String, i64)> = connection.rows(
         "SELECT s.project_id, s.chat_id, s.id, s.state, e.runtime_epoch
          FROM session_runtime_epochs e
          JOIN agent_sessions s ON s.id=e.session_id
          WHERE e.state IN ('starting','running','terminating')
          ORDER BY e.started_at, s.id
          LIMIT ?1",
+        [live_tree_limit as i64 + 1],
     )?;
-    let live_tree_limit = sage_core::limits::LIMITS.process.operational_live_trees as usize;
-    let rows = statement.query_map([live_tree_limit as i64 + 1], |row| {
-        <(String, String, String, String, i64)>::try_from(row)
-    })?;
-    let mut candidates = Vec::with_capacity(live_tree_limit);
+    if rows.len() > live_tree_limit {
+        return Err(StoreError::Corrupt(
+            "live runtime trees exceed the bounded limit",
+        ));
+    }
+    let mut candidates = Vec::with_capacity(rows.len());
     for row in rows {
-        if candidates.len() == live_tree_limit {
-            return Err(StoreError::Corrupt(
-                "live runtime trees exceed the bounded limit",
-            ));
-        }
-        let row = row?;
         let runtime_epoch = u64::try_from(row.4)
             .ok()
             .and_then(|value| RuntimeEpoch::new(value).ok())

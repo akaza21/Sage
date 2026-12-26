@@ -3,7 +3,7 @@
 //! same Chat transcript and recording a `sessionHarnessSwitch` fact when
 //! changing harnesses so Turn 1 can carry a bounded, redacted context summary.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
@@ -15,6 +15,7 @@ use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
     facts::commit,
+    rows::Rows,
     session_head::{HeadSession, install_head, resumable_conversation},
     sessions::{StartSessionCommand, validate_start},
 };
@@ -49,33 +50,27 @@ pub fn replace_session_head(
         start.now_millis,
     )?;
 
-    let existing: Option<(String, String, Option<String>, String, i64)> = transaction
-        .query_row(
-            "SELECT s.id,s.binding_id,s.model_id,s.state,s.revision
+    let existing: Option<(String, String, Option<String>, String, i64)> = transaction.maybe(
+        "SELECT s.id,s.binding_id,s.model_id,s.state,s.revision
              FROM chat_session_heads h
              JOIN agent_sessions s ON s.id=h.session_id
              WHERE h.project_id=?1 AND h.chat_id=?2",
-            params![start.project_id.as_str(), start.chat_id.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        params![start.project_id.as_str(), start.chat_id.as_str()],
+    )?;
 
     let mut previous_harness: Option<(SageAgentSessionId, String, Option<String>)> = None;
     if let Some((old_id, old_binding, old_model, old_state, old_revision)) = existing {
-        let active_turn: bool = transaction.query_row(
+        let active_turn: bool = transaction.one(
             "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1
                AND state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown'))",
-            [old_id.as_str()],
-            |row| row.get(0),
-        )?;
+            [old_id.as_str()])?;
         if active_turn {
             return Err(StoreError::Conflict("activeTurn"));
         }
-        let active_epoch: bool = transaction.query_row(
+        let active_epoch: bool = transaction.one(
             "SELECT EXISTS(SELECT 1 FROM session_runtime_epochs WHERE session_id=?1
                AND state IN ('starting','running','terminating'))",
             [old_id.as_str()],
-            |row| row.get(0),
         )?;
         if active_epoch {
             return Err(StoreError::Conflict("runtimeEpoch"));

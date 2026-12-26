@@ -1,4 +1,3 @@
-use crate::store::facts::owner_params;
 use rusqlite::{OptionalExtension, params};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
@@ -6,7 +5,7 @@ use sage_acp_protocol::{
 };
 use sage_db::database::Database;
 
-use super::StoreError;
+use super::{StoreError, facts::owner_params, rows::Rows};
 use crate::{ChildTranscriptScope, ChildTranscriptStoreError};
 
 pub(crate) mod session;
@@ -37,7 +36,7 @@ pub fn current_browser_owner_row(
 ) -> Result<Option<(String, i64, String)>, StoreError> {
     Ok(database
         .connection()
-        .query_row(
+        .maybe(
             "SELECT t.id,t.runtime_epoch,s.binding_digest FROM turns t
              JOIN agent_sessions s ON s.id=t.session_id
              JOIN session_runtime_epochs e ON e.session_id=t.session_id AND e.runtime_epoch=t.runtime_epoch
@@ -47,10 +46,7 @@ pub fn current_browser_owner_row(
                AND t.state NOT IN ('queued','cancelling')
                AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
              ORDER BY t.ordinal DESC LIMIT 1",
-            params![project_id, chat_id, session_id, turn_id],
-            |row| row.try_into(),
-        )
-        .optional()?)
+            params![project_id, chat_id, session_id, turn_id])?)
 }
 
 pub fn server_request_kind(
@@ -59,15 +55,11 @@ pub fn server_request_kind(
     turn_id: &str,
     request_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT kind FROM server_requests WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
+    Ok(database.connection().maybe(
+        "SELECT kind FROM server_requests WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
              AND runtime_epoch=?4 AND turn_id=?5 AND id=?6",
-            owner_params![owner, turn_id, request_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+        owner_params![owner, turn_id, request_id],
+    )?)
 }
 
 pub fn browser_turn_is_live(
@@ -76,15 +68,13 @@ pub fn browser_turn_is_live(
     turn_id: &str,
     binding_digest: &str,
 ) -> Result<bool, StoreError> {
-    Ok(database.connection().query_row(
+    Ok(database.connection().one(
         "SELECT EXISTS(SELECT 1 FROM turns t JOIN agent_sessions s ON s.id=t.session_id
          JOIN session_runtime_epochs e ON e.session_id=t.session_id AND e.runtime_epoch=t.runtime_epoch
          WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.runtime_epoch=?4 AND t.id=?5
            AND s.binding_digest=?6 AND s.state IN ('ready','active') AND e.state='running'
            AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown'))",
-        owner_params![owner, turn_id, binding_digest],
-        |row| row.get(0),
-    )?)
+        owner_params![owner, turn_id, binding_digest])?)
 }
 
 pub fn probe_child_transcript(
@@ -93,16 +83,13 @@ pub fn probe_child_transcript(
 ) -> Result<(Option<String>, Option<String>, bool), ChildTranscriptStoreError> {
     let connection = database.connection();
     let row: Option<(String, String)> = connection
-        .query_row(
+        .maybe(
             "SELECT capabilities_json, binding_id FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
             params![
                 scope.owner.session_id.as_str(),
                 scope.owner.project_id.as_str(),
                 scope.owner.chat_id.as_str()
-            ],
-            |row| row.try_into(),
-        )
-        .optional()
+            ])
         .map_err(|e| ChildTranscriptStoreError::Projection(e.into()))?;
     let running = match crate::verify_current_binding(&connection, scope) {
         Ok(()) => true,

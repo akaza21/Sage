@@ -3,7 +3,7 @@
 //! activity rows. Updates rewrite the row in place, so storage never grows
 //! with the number of events.
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
@@ -18,7 +18,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 
-use super::{AdapterStoreOwner, StoreError, facts::SessionWrite, owner::Owner};
+use super::{AdapterStoreOwner, StoreError, facts::SessionWrite, owner::Owner, rows::Rows};
 
 /// Upper bound of one serialized surface; the schema enforces the same cap.
 pub(super) const SURFACE_BYTES_MAX: usize = 65_536;
@@ -195,18 +195,14 @@ pub fn chat_view(
     let connection = database.connection();
     let mut base = read(&connection, project, chat, current_session)?
         .map(|(surface, _)| surface.view(runtime_epoch));
-    let mut statement = connection.prepare(
+    let earlier: Vec<(String, String)> = connection.rows(
         "SELECT session_id, surface_json FROM acp_session_surfaces
          WHERE project_id=?1 AND chat_id=?2 AND session_id!=?3
          ORDER BY updated_at DESC, session_id DESC
          LIMIT 32",
+        params![project, chat, current_session],
     )?;
-    let rows = statement
-        .query_map(params![project, chat, current_session], |row| {
-            <(String, String)>::try_from(row)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    for (session_id, json) in rows {
+    for (session_id, json) in earlier {
         let Ok(surface) = serde_json::from_str::<SessionSurface>(&json) else {
             continue;
         };
@@ -260,11 +256,10 @@ pub(super) fn runs_background_work_in(
     chat: &str,
     session: &str,
 ) -> Result<bool, StoreError> {
-    let epoch: Option<i64> = connection.query_row(
+    let epoch: Option<i64> = connection.one(
         "SELECT MAX(runtime_epoch) FROM session_runtime_epochs
          WHERE session_id=?1 AND state IN ('starting','running','terminating')",
         params![session],
-        |row| row.get(0),
     )?;
     let Some(epoch) = epoch.and_then(|epoch| u64::try_from(epoch).ok()) else {
         return Ok(false);
@@ -320,18 +315,15 @@ pub fn is_undoable_turn(
     session: &str,
     turn: &str,
 ) -> Result<bool, StoreError> {
-    let latest: Option<(String, String, Option<i64>)> = connection
-        .query_row(
-            concat!(
-                "SELECT t.id,t.session_id,t.terminal_at FROM turns t
+    let latest: Option<(String, String, Option<i64>)> = connection.maybe(
+        concat!(
+            "SELECT t.id,t.session_id,t.terminal_at FROM turns t
                  WHERE t.project_id=?1 AND t.chat_id=?2 AND ",
-                super::turn_undo::visible_turn!("t.session_id", "t.id"),
-                " ORDER BY t.created_at DESC, t.ordinal DESC LIMIT 1"
-            ),
-            params![project, chat],
-            |row| row.try_into(),
-        )
-        .optional()?;
+            super::turn_undo::visible_turn!("t.session_id", "t.id"),
+            " ORDER BY t.created_at DESC, t.ordinal DESC LIMIT 1"
+        ),
+        params![project, chat],
+    )?;
     Ok(latest
         .is_some_and(|(id, owner, terminal)| id == turn && owner == session && terminal.is_some()))
 }
@@ -342,14 +334,11 @@ pub(crate) fn read(
     chat: &str,
     session: &str,
 ) -> Result<Option<(SessionSurface, EntityRevision)>, StoreError> {
-    let Some((json, revision)) = connection
-        .query_row(
-            "SELECT surface_json,revision FROM acp_session_surfaces
+    let Some((json, revision)) = connection.maybe::<(String, i64)>(
+        "SELECT surface_json,revision FROM acp_session_surfaces
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3",
-            params![project, chat, session],
-            |row| <(String, i64)>::try_from(row),
-        )
-        .optional()?
+        params![project, chat, session],
+    )?
     else {
         return Ok(None);
     };

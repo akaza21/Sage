@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use sage_acp_protocol::{
     contract::{EntityRevision, SageItemId, SageTurnId},
@@ -16,6 +16,7 @@ use super::{
         session_projection, turn_params,
     },
     owner::Owner,
+    rows::Rows,
     store_error::ensure_one,
     turn_admission::{self, require_current_runtime},
     usage::{self, Growth},
@@ -48,16 +49,13 @@ pub(crate) fn lookup_active_turn(
     connection: &rusqlite::Connection,
     command: &TurnMutationCommand,
 ) -> Result<Option<TurnMutation>, StoreError> {
-    let row = connection
-        .query_row(
-            "SELECT t.state,t.delivery_state,t.revision,c.projection_revision
+    let row = connection.maybe::<(String, String, i64, i64)>(
+        "SELECT t.state,t.delivery_state,t.revision,c.projection_revision
              FROM turns t JOIN chats c ON c.id=t.chat_id AND c.project_id=t.project_id
              WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
                AND t.runtime_epoch=?5 LIMIT 1",
-            turn_params![command],
-            |row| <(String, String, i64, i64)>::try_from(row),
-        )
-        .optional()?;
+        turn_params![command],
+    )?;
     row.map(|(state, delivery, revision, projection)| {
         Ok(TurnMutation {
             state: TurnState::stored(&state)?,
@@ -205,20 +203,15 @@ fn duplicate_turn(
     command: &PrepareTurnCommand,
     digest: &str,
 ) -> Result<Option<PreparedTurn>, StoreError> {
-    let existing: Option<(String,i64,i64,String,String,String)> = connection.query_row(
+    let existing: Option<(String,i64,i64,String,String,String)> = connection.maybe(
         "SELECT t.id,t.revision,t.runtime_epoch,i.id,t.project_id,t.chat_id FROM turns t
          JOIN items i ON i.turn_id=t.id AND i.ordinal=0 WHERE t.session_id=?1 AND t.client_intent_id=?2",
-        params![command.owner.session_id.as_str(),command.client_intent_id.as_str()],
-        |row| row.try_into(),
-    ).optional()?;
+        params![command.owner.session_id.as_str(),command.client_intent_id.as_str()])?;
     let Some((turn, revision, epoch, item, project, chat)) = existing else {
         return Ok(None);
     };
-    let stored_digest: String = connection.query_row(
-        "SELECT payload_digest FROM items WHERE id=?1",
-        [&item],
-        |row| row.get(0),
-    )?;
+    let stored_digest: String =
+        connection.one("SELECT payload_digest FROM items WHERE id=?1", [&item])?;
     if epoch != command.owner.runtime_epoch.get() as i64
         || stored_digest != digest
         || project != command.owner.project_id.as_str()

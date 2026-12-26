@@ -7,6 +7,7 @@
 //! an ended turn's row must show moves the parent projection, so every view of
 //! the row is pushed it.
 
+use crate::store::rows::Rows;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
@@ -175,9 +176,8 @@ pub(super) fn record_child_state(
         }
         ended_turns.push(observed.turn.to_owned());
     }
-    let row: Option<(Option<String>, bool)> = transaction
-        .query_row(
-            "SELECT COALESCE((SELECT json_extract(s.value,'$[1]')
+    let row: Option<(Option<String>, bool)> = transaction.maybe(
+        "SELECT COALESCE((SELECT json_extract(s.value,'$[1]')
                        FROM json_each(i.payload_json,'$.payload.agentStates') s
                       WHERE json_extract(s.value,'$[0]')=?2),
                     CASE WHEN json_extract(i.payload_json,'$.payload.agentKey')=?2
@@ -188,10 +188,8 @@ pub(super) fn record_child_state(
                JOIN turns t ON t.id=i.turn_id AND t.project_id=i.project_id
                 AND t.chat_id=i.chat_id AND t.session_id=i.session_id
               WHERE i.id=?1 AND i.kind='collaboration'",
-            params![scope.item_id, scope.child_thread_id],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        params![scope.item_id, scope.child_thread_id],
+    )?;
     let after = Recorded {
         turn: observed.turn.to_owned(),
         ordinal,
@@ -387,13 +385,12 @@ fn is_current_runtime(
     connection: &Connection,
     owner: &RuntimeOwner,
 ) -> Result<bool, rusqlite::Error> {
-    connection.query_row(
+    connection.one(
         "SELECT EXISTS(SELECT 1 FROM chat_session_heads h
            JOIN session_runtime_epochs e ON e.session_id=h.session_id
            WHERE h.project_id=?1 AND h.chat_id=?2 AND h.session_id=?3 AND e.runtime_epoch=?4
              AND e.state IN ('starting','running','terminating'))",
         owner_params![owner],
-        |row| row.get(0),
     )
 }
 

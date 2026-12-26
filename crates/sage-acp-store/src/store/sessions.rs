@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use sage_acp_protocol::{
     contract::{
@@ -13,6 +13,7 @@ use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
     facts::{commit, owner_params},
+    rows::Rows,
     session_head::{HeadSession, install_head},
 };
 
@@ -63,10 +64,9 @@ pub fn start_session(
         command.now_millis,
     )?;
     let (project, chat) = (command.project_id.as_str(), command.chat_id.as_str());
-    let occupied: bool = transaction.query_row(
+    let occupied: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2)",
         params![project, chat],
-        |row| row.get(0),
     )?;
     if occupied {
         return Err(StoreError::Conflict("chatSessionHead"));
@@ -133,16 +133,13 @@ pub fn activate_session(
         command.now_millis,
     )?;
     let (state, revision): (String, i64) = transaction
-        .query_row(
+        .maybe(
             "SELECT state,revision FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",
             params![
                 command.owner.project_id.as_str(),
                 command.owner.chat_id.as_str(),
                 command.owner.session_id.as_str()
-            ],
-            |row| row.try_into(),
-        )
-        .optional()?
+            ])?
         .ok_or(StoreError::Conflict("session"))?;
     let target = match state.as_str() {
         "created" => SessionState::Starting,
@@ -151,21 +148,19 @@ pub fn activate_session(
             return Err(StoreError::InvalidTransition("sessionActivation"));
         }
     };
-    let head:bool=transaction.query_row("SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",params![command.owner.project_id.as_str(),command.owner.chat_id.as_str(),command.owner.session_id.as_str()],|row|row.get(0))?;
+    let head:bool=transaction.one("SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",params![command.owner.project_id.as_str(),command.owner.chat_id.as_str(),command.owner.session_id.as_str()])?;
     // Bounded concurrency: at most `operational_live_trees` live
     // epochs exist at once, and never two for one session.
-    let (open, open_for_session): (i64, i64) = transaction.query_row(
+    let (open, open_for_session): (i64, i64) = transaction.one(
         "SELECT COUNT(*), COALESCE(SUM(session_id=?1),0) FROM session_runtime_epochs
          WHERE state IN ('starting','running','terminating')",
         [command.owner.session_id.as_str()],
-        |row| row.try_into(),
     )?;
     let capacity_available = open_for_session == 0
         && open < sage_core::limits::LIMITS.process.operational_live_trees as i64;
-    let maximum: i64 = transaction.query_row(
+    let maximum: i64 = transaction.one(
         "SELECT COALESCE(MAX(runtime_epoch),0) FROM session_runtime_epochs WHERE session_id=?1",
         [command.owner.session_id.as_str()],
-        |row| row.get(0),
     )?;
     if !head
         || !capacity_available

@@ -1,7 +1,8 @@
 use super::super::usage::{self, Growth};
 use super::*;
+use crate::store::rows::Rows;
 use crate::store::store_error::require;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
 
@@ -63,10 +64,7 @@ pub(crate) fn pending(
     chat: &str,
 ) -> Result<Option<PendingUndo>, StoreError> {
     connection
-        .query_row(PENDING_SQL, params![project, chat], |row| {
-            <(i64, String, String, String)>::try_from(row)
-        })
-        .optional()?
+        .maybe::<(i64, String, String, String)>(PENDING_SQL, params![project, chat])?
         .map(|(sequence, session, turn, json)| {
             let value: serde_json::Value =
                 serde_json::from_str(&json).map_err(|_| StoreError::Corrupt("undo intent"))?;
@@ -126,7 +124,7 @@ pub fn start(database: &Database, command: &TurnUndoneCommand) -> Result<(), Sto
         command.owner.chat_id.as_str(),
         command.owner.session_id.as_str(),
     );
-    let running: bool = tx.query_row(
+    let running: bool = tx.one(
         "SELECT EXISTS(SELECT 1 FROM session_runtime_epochs e JOIN chat_session_heads h
          ON h.session_id=e.session_id WHERE h.project_id=?1 AND h.chat_id=?2
          AND e.session_id=?3 AND e.runtime_epoch=?4 AND e.state='running')",
@@ -136,7 +134,6 @@ pub fn start(database: &Database, command: &TurnUndoneCommand) -> Result<(), Sto
             session,
             command.owner.runtime_epoch.get() as i64
         ],
-        |row| row.get(0),
     )?;
     if !running || pending(&tx, project, chat)?.is_some() || !command.matches_latest(&tx)? {
         return Err(StoreError::Conflict("undoIntent"));

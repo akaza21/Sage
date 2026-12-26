@@ -18,6 +18,7 @@ use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
     facts::commit,
+    rows::Rows,
     session_head::{HeadSession, install_head},
     sessions::valid_digest,
 };
@@ -142,19 +143,16 @@ pub fn unstarted_continuation(
     chat: &str,
     earlier: &str,
 ) -> Result<Option<SessionMutation>, StoreError> {
-    let row: Option<(String, i64, i64)> = connection
-        .query_row(
-            "SELECT s.id,s.revision,c.projection_revision FROM agent_sessions s
+    let row: Option<(String, i64, i64)> = connection.maybe(
+        "SELECT s.id,s.revision,c.projection_revision FROM agent_sessions s
              JOIN chat_session_heads h ON h.session_id=s.id
              JOIN chats c ON c.project_id=s.project_id AND c.id=s.chat_id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.state='created'
                AND (s.resumes_session_id=?3 OR EXISTS(SELECT 1 FROM session_facts f
                  WHERE f.session_id=s.id AND f.kind='sessionRestarted'
                    AND json_extract(f.payload_json,'$.replacesSessionId')=?3))",
-            params![project, chat, earlier],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        params![project, chat, earlier],
+    )?;
     row.map(|(id, revision, projection)| {
         let session =
             SageAgentSessionId::parse(id).map_err(|_| StoreError::Corrupt("session id"))?;

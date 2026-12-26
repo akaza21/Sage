@@ -12,6 +12,7 @@ use sage_core::limits::LIMITS;
 use super::{
     EntityMutation, StoreError, StoredName,
     facts::{SessionWrite, commit, turn_params},
+    rows::Rows,
     store_error::require,
     terminal::{applied, duplicate as duplicate_entity},
 };
@@ -268,7 +269,7 @@ fn verify_turn_owner(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
 ) -> Result<(), StoreError> {
-    let valid: bool = transaction.query_row(
+    let valid: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM turns t
          JOIN agent_sessions s ON s.id=t.session_id
          JOIN session_runtime_epochs e ON e.session_id=t.session_id
@@ -278,7 +279,6 @@ fn verify_turn_owner(
              'completed','interrupted','cancelled','failed','deliveryUnknown'
            ) AND s.state IN ('ready','active') AND e.state='running')",
         turn_params![command],
-        |row| row.get(0),
     )?;
     require(valid, "itemOwner")
 }

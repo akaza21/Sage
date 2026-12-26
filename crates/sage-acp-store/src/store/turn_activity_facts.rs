@@ -13,7 +13,7 @@
 
 use std::{collections::VecDeque, sync::Mutex};
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::projection::TurnSessionActivityProjection;
@@ -30,7 +30,9 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::{AdapterStoreOwner, StoreError, StoredName, facts::SessionWrite, history::TurnRow};
+use super::{
+    AdapterStoreOwner, StoreError, StoredName, facts::SessionWrite, history::TurnRow, rows::Rows,
+};
 
 const KIND: &str = "sessionActivity";
 const ROWS_PER_TURN: usize = SESSION_ACTIVITIES_MAX;
@@ -83,10 +85,9 @@ pub(super) fn record(
     if !admitted {
         return Ok(false);
     }
-    let used: i64 = transaction.query_row(
+    let used: i64 = transaction.one(
         "SELECT fact_count FROM acp_session_usage WHERE session_id=?1",
         [session],
-        |row| row.get(0),
     )?;
     let headroom = LIMITS.durable.facts_per_session * HEADROOM_PERCENT / 100;
     if used >= headroom as i64 {
@@ -166,26 +167,22 @@ fn owning_turn(
     if !previous {
         return Ok(current.to_owned());
     }
-    let (ordinal, state): (i64, String) = transaction.query_row(
+    let (ordinal, state): (i64, String) = transaction.one(
         "SELECT ordinal,state FROM turns WHERE session_id=?1 AND id=?2",
         params![owner.owner.session_id.as_str(), current],
-        |row| row.try_into(),
     )?;
     if TurnState::stored(&state)?.is_terminal() {
         return Ok(current.to_owned());
     }
-    let earlier = transaction
-        .query_row(
-            "SELECT id FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND ordinal<?3
+    let earlier = transaction.maybe::<String>(
+        "SELECT id FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND ordinal<?3
              ORDER BY ordinal DESC LIMIT 1",
-            params![
-                owner.owner.session_id.as_str(),
-                owner.owner.runtime_epoch.get() as i64,
-                ordinal
-            ],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?;
+        params![
+            owner.owner.session_id.as_str(),
+            owner.owner.runtime_epoch.get() as i64,
+            ordinal
+        ],
+    )?;
     Ok(earlier.unwrap_or_else(|| current.to_owned()))
 }
 

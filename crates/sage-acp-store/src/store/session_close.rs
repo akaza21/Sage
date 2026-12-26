@@ -1,5 +1,4 @@
-use crate::store::store_error::require;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use sage_acp_protocol::lifecycle::{Residency, SessionState, TurnState};
 
@@ -7,9 +6,10 @@ use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
     facts::commit,
+    rows::Rows,
     sessions::CloseSessionCommand,
     state::StoredName,
-    store_error::ensure_one,
+    store_error::{ensure_one, require},
     terminalize::terminalize_epoch,
 };
 
@@ -30,7 +30,7 @@ impl ClosingRow {
         command: &CloseSessionCommand,
     ) -> Result<Self, StoreError> {
         let (state, revision, projection_revision): (String, i64, i64) = transaction
-            .query_row(
+            .maybe(
                 "SELECT state,revision,projection_revision FROM agent_sessions
                  WHERE project_id=?1 AND chat_id=?2 AND id=?3",
                 params![
@@ -38,9 +38,7 @@ impl ClosingRow {
                     command.owner.chat_id.as_str(),
                     command.owner.session_id.as_str()
                 ],
-                |row| row.try_into(),
-            )
-            .optional()?
+            )?
             .ok_or(StoreError::Conflict("session"))?;
         Ok(Self {
             state: SessionState::stored(&state)?,
@@ -153,15 +151,13 @@ fn epoch_state(
     command: &CloseSessionCommand,
 ) -> Result<String, StoreError> {
     transaction
-        .query_row(
+        .maybe(
             "SELECT state FROM session_runtime_epochs WHERE session_id=?1 AND runtime_epoch=?2",
             params![
                 command.owner.session_id.as_str(),
                 command.owner.runtime_epoch.get() as i64
             ],
-            |row| row.get(0),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("runtimeEpoch"))
 }
 
@@ -169,20 +165,17 @@ fn ensure_same_intent(
     transaction: &Transaction<'_>,
     command: &CloseSessionCommand,
 ) -> Result<(), StoreError> {
-    let epoch: Option<i64> = transaction
-        .query_row(
-            "SELECT json_extract(payload_json,'$.runtimeEpoch') FROM session_facts
+    let epoch: Option<i64> = transaction.maybe(
+        "SELECT json_extract(payload_json,'$.runtimeEpoch') FROM session_facts
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND kind='sessionCloseIntent'
                AND json_extract(payload_json,'$.clientIntentId')=?4 LIMIT 1",
-            params![
-                command.owner.project_id.as_str(),
-                command.owner.chat_id.as_str(),
-                command.owner.session_id.as_str(),
-                command.client_intent_id.as_str()
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
+        params![
+            command.owner.project_id.as_str(),
+            command.owner.chat_id.as_str(),
+            command.owner.session_id.as_str(),
+            command.client_intent_id.as_str()
+        ],
+    )?;
     require(
         epoch == Some(command.owner.runtime_epoch.get() as i64),
         "clientIntent",

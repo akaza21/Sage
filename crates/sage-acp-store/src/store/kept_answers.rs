@@ -3,13 +3,13 @@
 //! The protocol crate decides what is kept (`UserInputRequest::kept_answers`);
 //! secret answers never reach this module.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_acp_protocol::{
     contract::{SafeText, SageServerRequestId},
     intent::user_input::UserInputAnswers,
 };
 
-use super::{RequestStateCommand, StoreError, facts::SessionWrite};
+use super::{RequestStateCommand, StoreError, facts::SessionWrite, rows::Rows};
 
 const KIND: &str = "permissionAnswers";
 const DENY_NOTE_KIND: &str = "permissionDenyNote";
@@ -62,15 +62,12 @@ pub(super) fn read_deny_note(
     session_id: &str,
     request_id: &SageServerRequestId,
 ) -> Result<Option<SafeText<2048>>, StoreError> {
-    let payload: Option<String> = connection
-        .query_row(
-            "SELECT payload_json FROM session_facts
+    let payload: Option<String> = connection.maybe(
+        "SELECT payload_json FROM session_facts
              WHERE session_id=?1 AND kind=?2 AND json_extract(payload_json,'$.entityId')=?3
              ORDER BY sequence DESC LIMIT 1",
-            params![session_id, DENY_NOTE_KIND, request_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
+        params![session_id, DENY_NOTE_KIND, request_id.as_str()],
+    )?;
     payload
         .map(|payload| {
             serde_json::from_str::<UserDenyNoteFact>(&payload)
@@ -86,15 +83,12 @@ pub(super) fn read(
     session_id: &str,
     request_id: &SageServerRequestId,
 ) -> Result<Option<UserInputAnswers>, StoreError> {
-    let payload: Option<String> = connection
-        .query_row(
-            "SELECT payload_json FROM session_facts
+    let payload: Option<String> = connection.maybe(
+        "SELECT payload_json FROM session_facts
              WHERE session_id=?1 AND kind=?2 AND json_extract(payload_json,'$.entityId')=?3
              ORDER BY sequence DESC LIMIT 1",
-            params![session_id, KIND, request_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
+        params![session_id, KIND, request_id.as_str()],
+    )?;
     payload
         .map(|payload| {
             serde_json::from_str::<KeptAnswersFact>(&payload)

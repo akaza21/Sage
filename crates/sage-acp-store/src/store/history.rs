@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::encoded_len::encoded_len;
 use sage_db::database::Database;
 
@@ -12,7 +12,7 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::StoreError;
+use super::{StoreError, rows::Rows};
 
 pub(super) struct TurnRow {
     pub(super) id: String,
@@ -70,22 +70,18 @@ pub(super) fn load_page(
     fork: Option<&super::chat_fork::ForkHistory>,
 ) -> Result<AcpChatPage, StoreError> {
     let (title, projection): (String, i64) = connection
-        .query_row(
+        .maybe(
             "SELECT title,projection_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![project_id.as_str(), chat_id.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("chat"))?;
     let sessions = super::history_sessions::load_sessions(connection, &project_id, &chat_id)?;
     let project_roots = load_project_roots(connection, &project_id)?;
     let current = connection
-        .query_row(
+        .maybe::<String>(
             "SELECT session_id FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2",
             params![project_id.as_str(), chat_id.as_str()],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
+        )?
         .map(SageAgentSessionId::parse)
         .transpose()
         .map_err(|_| StoreError::Corrupt("head session id"))?;
@@ -200,18 +196,19 @@ pub(super) fn load_project_roots(
     connection: &rusqlite::Connection,
     project: &SageProjectId,
 ) -> Result<Vec<SageRootId>, StoreError> {
-    let mut statement = connection
-        .prepare("SELECT id FROM project_roots WHERE project_id=?1 ORDER BY ordinal,id LIMIT 9")?;
-    let mut roots = Vec::with_capacity(8);
-    for row in statement.query_map([project.as_str()], |row| row.get::<_, String>(0))? {
-        if roots.len() == 8 {
-            return Err(StoreError::Corrupt("project root limit+1"));
-        }
-        roots.push(SageRootId::parse(row?).map_err(|_| StoreError::Corrupt("project root id"))?);
+    let roots: Vec<String> = connection.rows(
+        "SELECT id FROM project_roots WHERE project_id=?1 ORDER BY ordinal,id LIMIT 9",
+        [project.as_str()],
+    )?;
+    if roots.len() > 8 {
+        return Err(StoreError::Corrupt("project root limit+1"));
     }
     // Rootless Projects are valid. Item decoding still checks each referenced
     // resource against this set, so an empty set admits no file resources.
-    Ok(roots)
+    roots
+        .into_iter()
+        .map(|id| SageRootId::parse(id).map_err(|_| StoreError::Corrupt("project root id")))
+        .collect()
 }
 
 pub(super) fn load_turn_rows(
@@ -232,19 +229,15 @@ pub(super) fn load_turn_rows(
              AND undone.turn_id=t.id AND undone.kind='turnUndone'
              AND (?7 IS NULL OR undone.session_id<>?8 OR undone.sequence<=?7))
            AND (?7 IS NULL OR s.ordinal<?9 OR (s.ordinal=?9 AND t.ordinal<=?10))";
-    let sql = match cursor {
-        Some(boundary) if boundary.includes_boundary_turn() => format!(
-            "{base} AND (s.ordinal<?4 OR (s.ordinal=?4 AND
-             (t.ordinal<?5 OR (t.ordinal=?5 AND t.id<=?6))))
-             ORDER BY s.ordinal DESC,t.ordinal DESC,t.id DESC LIMIT 21"
-        ),
-        Some(_) => format!(
-            "{base} AND (s.ordinal<?4 OR (s.ordinal=?4 AND
-             (t.ordinal<?5 OR (t.ordinal=?5 AND t.id<?6))))
-             ORDER BY s.ordinal DESC,t.ordinal DESC,t.id DESC LIMIT 21"
-        ),
-        None => format!("{base} ORDER BY s.ordinal DESC,t.ordinal DESC,t.id DESC LIMIT 21"),
-    };
+    let before = cursor.map_or(String::new(), |boundary| {
+        let through = if boundary.includes_boundary_turn() {
+            "<="
+        } else {
+            "<"
+        };
+        format!("AND (s.ordinal,t.ordinal,t.id){through}(?4,?5,?6)")
+    });
+    let sql = format!("{base} {before} ORDER BY s.ordinal DESC,t.ordinal DESC,t.id DESC LIMIT 21");
     let mut statement = connection.prepare(&sql)?;
     let mapper = |row: &rusqlite::Row<'_>| {
         Ok(TurnRow {
@@ -263,44 +256,23 @@ pub(super) fn load_turn_rows(
             item_before: None,
         })
     };
-    let mut result = Vec::with_capacity(21);
-    if let Some(boundary) = cursor {
-        for row in statement.query_map(
+    let mut result = statement
+        .query_map(
             params![
                 project.as_str(),
                 chat.as_str(),
                 welcome,
-                boundary.session_ordinal,
-                boundary.turn_ordinal,
-                boundary.turn_id,
+                cursor.map(|boundary| boundary.session_ordinal),
+                cursor.map(|boundary| boundary.turn_ordinal),
+                cursor.map(|boundary| &boundary.turn_id),
                 fork.map(|f| f.sequence),
                 fork.map(|f| f.session.as_str()),
                 fork.map(|f| f.session_ordinal),
                 fork.map(|f| f.through_ordinal)
             ],
             mapper,
-        )? {
-            result.push(row?);
-        }
-    } else {
-        for row in statement.query_map(
-            params![
-                project.as_str(),
-                chat.as_str(),
-                welcome,
-                Option::<i64>::None,
-                Option::<i64>::None,
-                Option::<String>::None,
-                fork.map(|f| f.sequence),
-                fork.map(|f| f.session.as_str()),
-                fork.map(|f| f.session_ordinal),
-                fork.map(|f| f.through_ordinal)
-            ],
-            mapper,
-        )? {
-            result.push(row?);
-        }
-    }
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
     let more = result.len() > LIMITS.durable.history_page_turns as usize;
     if more {
         result.pop();

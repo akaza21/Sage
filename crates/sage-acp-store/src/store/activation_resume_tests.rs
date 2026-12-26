@@ -4,6 +4,7 @@
 use rusqlite::Connection;
 
 use super::{
+    rows::Rows,
     test_fixtures::{chat, live_session, project},
     *,
 };
@@ -77,9 +78,7 @@ fn complete(
 
 fn stored_capabilities(connection: &Connection) -> String {
     connection
-        .query_row("SELECT capabilities_json FROM agent_sessions", [], |row| {
-            row.get(0)
-        })
+        .one("SELECT capabilities_json FROM agent_sessions", [])
         .unwrap()
 }
 

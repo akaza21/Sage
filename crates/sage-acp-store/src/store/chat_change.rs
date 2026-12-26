@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use sage_acp_protocol::{
     contract::{
@@ -16,6 +16,7 @@ use super::{
         projection_from_i64,
     },
     owner::Owner,
+    rows::Rows,
     store_error::ensure_one,
 };
 
@@ -274,12 +275,10 @@ pub(super) fn validate_chat_revision(
     expected: ProjectionRevision,
 ) -> Result<(), StoreError> {
     let (intent, current): (i64, i64) = transaction
-        .query_row(
+        .maybe(
             "SELECT intent_revision,projection_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![project.as_str(), chat.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("chat"))?;
     if !admits_projection(
         projection_from_i64(intent)?,

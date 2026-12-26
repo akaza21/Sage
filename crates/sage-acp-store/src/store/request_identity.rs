@@ -6,6 +6,7 @@ use sage_core::limits::LIMITS;
 use super::{
     StoreError,
     facts::{hex_digest, turn_params},
+    rows::Rows,
     sessions::valid_digest,
     store_error::require,
 };
@@ -97,7 +98,7 @@ pub(super) fn verify_owner(
     transaction: &Transaction<'_>,
     intent: &PermissionIntent,
 ) -> Result<(), StoreError> {
-    let valid: bool = transaction.query_row(
+    let valid: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM turns t
          JOIN agent_sessions s ON s.id=t.session_id
          JOIN session_runtime_epochs e ON e.session_id=t.session_id
@@ -108,7 +109,6 @@ pub(super) fn verify_owner(
              'completed','interrupted','cancelled','failed','deliveryUnknown'
            ))",
         turn_params![intent, intent.binding_digest],
-        |row| row.get(0),
     )?;
     require(valid, "requestOwner")
 }

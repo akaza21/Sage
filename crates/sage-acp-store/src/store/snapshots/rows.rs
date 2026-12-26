@@ -1,6 +1,7 @@
 use super::{FilePairCommand, ItemIngressCommand, StoreError};
+use crate::store::rows::Rows;
 use crate::store::{facts::turn_params, store_error::require};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use sage_acp_protocol::{
     contract::SageItemId,
     intent::{NormalizedPayload, SafeResourceLocation},
@@ -24,10 +25,9 @@ pub(super) fn lookup(
         ..
     } = &command.payload
     {
-        let owned: bool = transaction.query_row(
+        let owned: bool = transaction.one(
             "SELECT EXISTS(SELECT 1 FROM project_roots WHERE id=?1 AND project_id=?2)",
             params![resource.root_id.as_str(), command.owner.project_id.as_str()],
-            |row| row.get(0),
         )?;
         require(owned, "filePairResource")?;
     }
@@ -133,11 +133,10 @@ pub(super) fn current_revision(
     if content_digest != digest {
         return Ok(None);
     }
-    let present: bool = transaction.query_row(
+    let present: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM acp_file_change_snapshots
          WHERE item_id=?1 AND snapshot_revision=?2 AND content_digest=?3)",
         params![existing.id, *snapshot_revision as i64, digest],
-        |row| row.get(0),
     )?;
     if !present {
         return Err(StoreError::Corrupt("missing current file snapshot"));
@@ -153,12 +152,10 @@ pub(super) fn next_revision(
         return Ok(1);
     };
     let max: i64 = transaction
-        .query_row(
+        .maybe(
             "SELECT last_revision FROM acp_file_change_snapshot_sequences WHERE item_id=?1",
             [&existing.id],
-            |row| row.get(0),
-        )
-        .optional()?
+        )?
         .unwrap_or(0);
     max.checked_add(1)
         .and_then(|next| u64::try_from(next).ok())
@@ -169,11 +166,10 @@ pub(super) fn turn_count(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
 ) -> Result<i64, StoreError> {
-    Ok(transaction.query_row(
+    Ok(transaction.one(
         "SELECT COUNT(*) FROM acp_file_change_snapshots WHERE project_id=?1 AND chat_id=?2
          AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5",
         turn_params![command],
-        |row| row.get(0),
     )?)
 }
 

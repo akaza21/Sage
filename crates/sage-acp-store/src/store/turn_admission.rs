@@ -2,9 +2,9 @@
 //! (`PrepareTurn`) or the harness itself (`OpenHarnessTurn`). Each check
 //! runs inside the opening transaction on the store writer.
 
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::Transaction;
 
-use super::{StoreError, facts::owner_params};
+use super::{StoreError, facts::owner_params, rows::Rows};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 /// The session's head runs `runtime_epoch`, is resident, and holds no Turn
@@ -13,16 +13,13 @@ pub(super) fn require_current_runtime(
     transaction: &Transaction<'_>,
     owner: &RuntimeOwner,
 ) -> Result<(), StoreError> {
-    let runtime: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT s.state,s.residency FROM agent_sessions s
+    let runtime: Option<(String, String)> = transaction.maybe(
+        "SELECT s.state,s.residency FROM agent_sessions s
          JOIN chat_session_heads h ON h.session_id=s.id
          JOIN session_runtime_epochs e ON e.session_id=s.id AND e.state='running'
          WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
-            owner_params![owner],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        owner_params![owner],
+    )?;
     match runtime {
         Some((state, residency))
             if matches!(state.as_str(), "ready" | "active") && residency == "hot" => {}
@@ -59,10 +56,9 @@ pub(super) fn next_turn_ordinal(
     transaction: &rusqlite::Transaction<'_>,
     session: &str,
 ) -> Result<i64, StoreError> {
-    let ordinal = transaction.query_row(
+    let ordinal = transaction.one(
         "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM turns WHERE session_id=?1",
         [session],
-        |row| row.get(0),
     )?;
     if ordinal < 0 {
         return Err(StoreError::CounterExhausted);

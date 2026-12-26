@@ -12,6 +12,7 @@ use sage_core::limits::LIMITS;
 use super::{
     EntityMutation, StoreError,
     facts::{SessionWrite, commit, hex_digest, next_revision, turn_params},
+    rows::Rows,
     state::StoredName,
     store_error::require,
     terminal::{applied, duplicate as duplicate_entity},
@@ -76,10 +77,9 @@ pub(super) fn apply_activity_ingress_in(
     if let Some(existing) = existing_activity(transaction, &command)? {
         return update_existing(transaction, command, existing, provenance);
     }
-    let count: i64 = transaction.query_row(
+    let count: i64 = transaction.one(
         "SELECT COUNT(*) FROM session_activities WHERE turn_id=?1",
         [command.turn_id.as_str()],
-        |r| r.get(0),
     )?;
     if count >= LIMITS.native_thread_projection.activity_groups_per_turn as i64 {
         return Err(StoreError::Capacity {
@@ -87,10 +87,9 @@ pub(super) fn apply_activity_ingress_in(
             limit: LIMITS.native_thread_projection.activity_groups_per_turn,
         });
     }
-    let maximum: i64 = transaction.query_row(
+    let maximum: i64 = transaction.one(
         "SELECT COALESCE(MAX(observed_sequence),0) FROM session_activities WHERE turn_id=?1",
         [command.turn_id.as_str()],
-        |r| r.get(0),
     )?;
     if maximum >= observed_sequence {
         return Err(StoreError::Conflict("activitySequence"));
@@ -254,7 +253,7 @@ fn verify_owner(
     transaction: &Transaction<'_>,
     command: &ActivityIngressCommand,
 ) -> Result<(), StoreError> {
-    let valid: bool = transaction.query_row(
+    let valid: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM turns t JOIN items i ON i.id=?6
          JOIN agent_sessions s ON s.id=t.session_id
          JOIN session_runtime_epochs e ON e.session_id=t.session_id
@@ -266,7 +265,6 @@ fn verify_owner(
            AND i.project_id=t.project_id AND i.chat_id=t.chat_id
            AND i.session_id=t.session_id AND i.turn_id=t.id AND i.runtime_epoch=t.runtime_epoch)",
         turn_params![command, command.parent_item_id.as_str()],
-        |row| row.get(0),
     )?;
     require(valid, "activityOwner")?;
     if let Some(parent) = &command.parent_activity_id {
@@ -284,11 +282,10 @@ pub(super) fn require_activity(
     activity: &[&dyn rusqlite::ToSql],
     resource: &'static str,
 ) -> Result<(), StoreError> {
-    let owned: bool = transaction.query_row(
+    let owned: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM session_activities WHERE project_id=?1 AND chat_id=?2
          AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5 AND id=?6)",
         activity,
-        |row| row.get(0),
     )?;
     require(owned, resource)
 }

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::{
     StoreError, child_transcript::settled::settle_ended_turn, history::load_project_roots,
-    item_rows, legacy_welcome, projection_decode::decode_item, queries,
+    item_rows, legacy_welcome, projection_decode::decode_item, queries, rows::Rows,
 };
 use crate::projection::{ItemContent, ItemProjection, TextRole};
 
@@ -162,10 +162,9 @@ pub fn turn_started_since(
     chat_id: &str,
     since: i64,
 ) -> Result<bool, StoreError> {
-    let started = database.read_connection().query_row(
+    let started = database.read_connection().one(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE chat_id=?1 AND created_at>=?2)",
         params![chat_id, since],
-        |row| row.get(0),
     )?;
     Ok(started)
 }

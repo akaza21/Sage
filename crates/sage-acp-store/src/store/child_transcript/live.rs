@@ -1,8 +1,9 @@
 use crate::store::facts::owner_params;
+use crate::store::rows::Rows;
 use crate::store::store_error::require;
 use std::collections::HashSet;
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use crate::store::{AdapterStoreOwner, ChildLiveItemCommand, StoreError};
 use sage_acp_protocol::{
@@ -55,7 +56,7 @@ fn store_live_item_in(
     command: &ChildLiveItemCommand,
 ) -> Result<bool, StoreError> {
     let bound: Option<(String, Option<String>)> = transaction
-        .query_row(
+        .maybe(
             "SELECT b.item_id,s.turn_id FROM acp_child_thread_bindings b
              JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
              LEFT JOIN acp_child_thread_states s ON s.native_child_thread_id=b.native_child_thread_id
@@ -64,10 +65,7 @@ fn store_live_item_in(
                AND o.project_id=b.project_id AND o.chat_id=b.chat_id
                AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
                AND o.parent_thread_id=?6 AND length(o.source) > 0",
-            owner_params![[command.child_thread_id.as_str()], owner.owner, owner.external_session_id.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?;
+            owner_params![[command.child_thread_id.as_str()], owner.owner, owner.external_session_id.as_str()])?;
     let Some((item_id, recorded_turn)) = bound else {
         return Err(StoreError::Conflict("childTranscriptOwner"));
     };
@@ -221,7 +219,7 @@ fn store_turn_status_in(
         }
     };
     let item_id: String = transaction
-        .query_row(
+        .maybe(
             "SELECT b.item_id FROM acp_child_thread_bindings b
          JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
          WHERE b.native_child_thread_id=?1 AND b.project_id=?2 AND b.chat_id=?3
@@ -234,9 +232,7 @@ fn store_turn_status_in(
                 owner.owner,
                 owner.external_session_id.as_str()
             ],
-            |row| row.get(0),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("childTranscriptOwner"))?;
     let scope = ChildTranscriptScope {
         owner: owner.owner.clone(),

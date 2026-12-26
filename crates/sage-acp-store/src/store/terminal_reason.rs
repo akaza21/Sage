@@ -6,7 +6,7 @@ use sage_acp_protocol::{
     lifecycle::{TurnTerminalOutcome, TurnTerminalReason},
 };
 
-use super::{StoreError, history::TurnRow, owner::Owner};
+use super::{StoreError, history::TurnRow, owner::Owner, rows::Rows};
 
 const MESSAGE_LIMIT: u64 = 8192;
 
@@ -89,7 +89,7 @@ pub(super) fn record_recovered_in(
     now_millis: i64,
 ) -> Result<bool, StoreError> {
     let harness_error: Option<String> = transaction
-        .query_row(
+        .maybe::<Option<String>>(
             "SELECT CASE WHEN json_type(payload_json,'$.payload.message')='text'
                          THEN json_extract(payload_json,'$.payload.message') END
              FROM items WHERE session_id=?1 AND runtime_epoch=?2 AND turn_id=?3
@@ -97,9 +97,7 @@ pub(super) fn record_recovered_in(
                AND json_extract(payload_json,'$.payload.kind') IS NULL
              ORDER BY ordinal DESC LIMIT 1",
             params![owner.session, epoch.get() as i64, owner.turn],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()?
+        )?
         .flatten();
     let outcome = TurnTerminalOutcome {
         message: recordable_text(harness_error).or_else(|| outcome.message.clone()),

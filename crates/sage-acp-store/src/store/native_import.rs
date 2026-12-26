@@ -15,6 +15,7 @@ use sage_acp_protocol::{
 use super::{
     StoreError,
     chat_change::ChatChange,
+    rows::Rows,
     session_head::{HeadSession, NativeThread, install_head},
 };
 
@@ -29,22 +30,18 @@ pub fn import_lister(
 ) -> Result<Option<RuntimeOwner>, StoreError> {
     let (session, epoch) = pinned.unzip();
     let epoch = epoch.map(|epoch| epoch.get() as i64);
-    let row: Option<(String, String, i64)> = database
-        .connection()
-        .query_row(
-            &format!(
-                "SELECT s.chat_id,s.id,e.runtime_epoch FROM chat_session_heads h
+    let row: Option<(String, String, i64)> = database.connection().maybe(
+        &format!(
+            "SELECT s.chat_id,s.id,e.runtime_epoch FROM chat_session_heads h
                  JOIN agent_sessions s ON s.id=h.session_id AND s.project_id=h.project_id
                    AND s.chat_id=h.chat_id
                  JOIN session_runtime_epochs e ON e.session_id=s.id AND e.state='running'
                  WHERE h.project_id=?1 AND s.residency='hot' AND s.state IN ('ready','active')
                    AND {ADMITS_IMPORT} AND (?2 IS NULL OR (s.id=?2 AND e.runtime_epoch=?3))
                  ORDER BY s.updated_at DESC LIMIT 1"
-            ),
-            params![project_id.as_str(), session.map(|id| id.as_str()), epoch],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        ),
+        params![project_id.as_str(), session.map(|id| id.as_str()), epoch],
+    )?;
     row.map(|(chat, session, epoch)| {
         Ok(RuntimeOwner {
             project_id: project_id.clone(),
@@ -71,11 +68,10 @@ pub fn install_import(
     now_millis: i64,
 ) -> Result<SageAgentSessionId, StoreError> {
     let project = lister.project_id.as_str();
-    let held: bool = transaction.query_row(
+    let held: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE project_id=?1
            AND external_session_id=?2)",
         params![project, thread.as_str()],
-        |row| row.get(0),
     )?;
     if held {
         return Err(StoreError::Conflict("importedSession"));
@@ -86,15 +82,13 @@ pub fn install_import(
         Option<String>,
         String,
     ) = transaction
-        .query_row(
+        .maybe(
             &format!(
                 "SELECT binding_id,binding_digest,harness_version,capabilities_json
                  FROM agent_sessions s WHERE id=?1 AND project_id=?2 AND {ADMITS_IMPORT}"
             ),
             params![lister.session_id.as_str(), project],
-            |row| row.try_into(),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("importLister"))?;
     let change = ChatChange::begin(transaction, &lister.project_id, chat, now_millis)?;
     let session_id = install_head(
@@ -175,17 +169,13 @@ pub fn imported_threads(
     database: &Database,
     project_id: &SageProjectId,
 ) -> Result<Vec<String>, StoreError> {
-    let connection = database.connection();
-    let mut statement = connection.prepare(
+    Ok(database.connection().rows(
         "SELECT s.external_session_id FROM acp_imported_histories i
          JOIN agent_sessions s ON s.id=i.session_id
          WHERE s.project_id=?1 AND s.external_session_id IS NOT NULL
          ORDER BY i.created_at DESC LIMIT 100",
-    )?;
-    let threads = statement
-        .query_map([project_id.as_str()], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    Ok(threads)
+        [project_id.as_str()],
+    )?)
 }
 
 pub const HELD_THREADS: &str = "SELECT external_session_id FROM agent_sessions

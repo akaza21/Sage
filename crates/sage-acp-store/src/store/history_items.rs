@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::encoded_len::encoded_len;
 
 use crate::projection::{ActivityProjection, ItemProjection, TurnProjection};
@@ -18,6 +18,7 @@ use super::{
     history::TurnRow,
     history_cursor,
     projection_decode::{ItemRow, decode_item},
+    rows::Rows,
 };
 
 const CURSOR_JSON_RESERVE: usize = 514;
@@ -346,14 +347,11 @@ fn load_turn_usage(
     turn: &TurnRow,
 ) -> Result<Option<crate::projection::TurnUsageProjection>, StoreError> {
     let snapshot = connection
-        .query_row(
+        .maybe::<(i64, i64, Option<i64>)>(
             "SELECT input_tokens,output_tokens,context_window
              FROM acp_turn_usage_snapshots
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5",
-            params![turn.project_id, turn.chat_id, turn.session_id, turn.id, turn.runtime_epoch],
-            |row| <(i64, i64, Option<i64>)>::try_from(row),
-        )
-        .optional()?;
+            params![turn.project_id, turn.chat_id, turn.session_id, turn.id, turn.runtime_epoch])?;
     let Some((input, output, context)) = snapshot else {
         return Ok(None);
     };
