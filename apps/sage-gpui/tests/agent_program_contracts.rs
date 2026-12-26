@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::AcpChatPage;
+use sage_domain::harness::ModelOption;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
 use sage_test_support::TestTempDir;
 use sage_workbench_store::CustomAcpAgentDraft;
@@ -116,9 +117,11 @@ fn an_agent_keeps_its_settings_only_in_a_local_folder() {
 const TALKATIVE_AGENT: &str = r#"
 process.stdout.write('loading settings\n42\n\n');
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+const options = ['small', 'large'].map((value) => ({ value, name: `Talk ${value}` }));
+const model = { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'large', options };
 const answers = {
   initialize: { protocolVersion: 1, agentCapabilities: {} },
-  'session/new': { sessionId: `talk-${process.pid}` },
+  'session/new': { sessionId: `talk-${process.pid}`, configOptions: [model] },
   'session/prompt': { stopReason: 'end_turn' },
 };
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
@@ -128,12 +131,22 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 "#;
 
 fn answered(runtime: &BackendRuntime, project: &str, chat: &str, turns: usize) -> AcpChatPage {
+    answered_by(runtime, project, chat, turns, None)
+}
+
+fn answered_by(
+    runtime: &BackendRuntime,
+    project: &str,
+    chat: &str,
+    turns: usize,
+    model: Option<&str>,
+) -> AcpChatPage {
     let mut events = runtime.subscribe();
     let prompt = SendPromptRequest {
         project_id: project.into(),
         chat_id: chat.into(),
         binding_id: "custom-acp-1".into(),
-        model_id: None,
+        model_id: model.map(str::to_owned),
         effort: None,
         access_mode: SessionAccessMode::Ask,
         prompt_text: "hello".into(),
@@ -194,9 +207,49 @@ fn an_own_agent_that_prints_first_and_cannot_resume_answers_before_and_after_a_r
     drop(runtime);
 
     let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
-    let page = answered(&runtime, &project, &chat, 2);
+    let page = answered_by(&runtime, &project, &chat, 2, Some("small"));
     let notice = &page.session_notices[0];
     assert!(notice.text.as_str().contains("does not remember"));
+    runtime.shutdown_background_workers();
+}
+
+#[test]
+fn the_models_an_own_agent_reports_can_be_picked_from_then_on() {
+    let folder = TestTempDir::new("sage-agent-models");
+    let (runtime, project) = with_talkative_agent(&folder);
+    let mut events = runtime.subscribe();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut reported = |chat: &str, model| {
+        answered_by(&runtime, &project, chat, 1, model);
+        loop {
+            assert!(Instant::now() < deadline, "no models were listed");
+            match events.try_recv() {
+                Ok(BackendEvent::HarnessModelsReady { harness_id, models })
+                    if harness_id.starts_with("custom") =>
+                {
+                    break (harness_id, models);
+                }
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    };
+    let expected = [
+        ("small", "Talk small", Some(false)),
+        ("large", "Talk large", Some(true)),
+    ];
+    let is_expected = |models: &[ModelOption]| {
+        let listed = models.iter();
+        listed
+            .map(|model| (model.id.as_str(), model.name.as_str(), model.is_default))
+            .eq(expected)
+    };
+    for model in [None, Some("small")] {
+        let chat = runtime.create_chat(&project).unwrap();
+        let (harness, models) = reported(&chat, model);
+        assert!(is_expected(&models), "{models:?}");
+        let remembered = runtime.settings().remembered_harness_models(&harness);
+        assert!(is_expected(&remembered.unwrap()));
+    }
     runtime.shutdown_background_workers();
 }
 
