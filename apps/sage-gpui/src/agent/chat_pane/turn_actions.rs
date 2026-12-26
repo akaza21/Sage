@@ -394,6 +394,9 @@ pub(super) fn rewind_turn_control(
     h_flex()
         .id(SharedString::from(format!("{id}-menu")))
         .debug_selector(move || menu_dbg.clone())
+        .min_w_0()
+        .max_w_full()
+        .flex_wrap()
         .gap(px(4.0))
         .px(px(6.0))
         .py(px(1.5))
@@ -409,6 +412,7 @@ pub(super) fn rewind_turn_control(
         .when_some(warn_label, |row, txt| {
             row.child(
                 div()
+                    .min_w_0()
                     .text_size(px(11.0))
                     .text_color(palette.text_muted)
                     .child(txt),

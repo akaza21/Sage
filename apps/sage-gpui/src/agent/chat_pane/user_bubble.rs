@@ -234,6 +234,9 @@ pub(super) fn render_user_bubble(
             h_flex()
                 .id("prompt-actions")
                 .show_when_reached()
+                .max_w_full()
+                .flex_wrap()
+                .justify_end()
                 .gap(px(6.0))
                 .items_center()
                 .when(!time_label.is_empty(), |d| {
