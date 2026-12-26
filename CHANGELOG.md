@@ -144,6 +144,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Save link as…` in the browser always asks where to save, also when Sage is set to save downloads without asking. With asking on, a program you decided to keep asks too.
 - The reason why a message was not sent shows once, above the message box. The pop-up shows only when that chat is not on screen.
 - An OpenCode chat remembers its earlier messages after a restart of Sage. If the conversation was deleted in OpenCode, the chat goes on with a new one and says so.
+- That also works when the chat had a model. Before, the message was refused because the model was "no longer available".
+- The model menu lists the models that OpenCode, or an agent you added yourself, reports in a chat, and keeps them for new chats. Before, there was nothing to choose from.
 - A chat whose agent is older now than when the chat was last used says so, with both versions and what to do. So does a chat whose agent now runs from another copy or another config directory. Before, both only said `The chat session changed before sending. Try again.`
 - A chat whose agent could not start, for example before you signed in, works after the agent is updated or replaced. Before, the chat could not be used any more.
 - A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
