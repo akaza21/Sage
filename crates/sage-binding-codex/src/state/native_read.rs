@@ -1,12 +1,10 @@
 use sage_acp_core::NativeRead;
 use sage_acp_protocol::contract::RequiredText;
 
-use super::{AdapterError, CodexAdapter};
+use super::{AdapterError, CodexAdapter, McpListAnswer, RequestKind, push_bounded};
 use crate::request::OutgoingRequest;
 
 const LISTED_SESSIONS_MAX: usize = 256;
-
-const MAX_ABANDONED_READS: usize = 4;
 
 impl CodexAdapter {
     pub fn child_read_pending(&self) -> bool {
@@ -15,10 +13,14 @@ impl CodexAdapter {
 
     pub(crate) fn oversize_recoverable(&self) -> bool {
         self.child_read_pending()
-            || !self.abandoned_reads.is_empty()
+            || self.abandoned(RequestKind::is_native_read) > 0
             || self.fork_pending().is_some()
             || self.skills_read_pending()
             || self.mcp_list_awaited()
+    }
+
+    fn read_id(&self) -> Option<u64> {
+        self.pending_read.as_ref().map(|(id, _)| *id)
     }
 
     pub(crate) fn read_scope(&self) -> Option<(u64, &NativeRead)> {
@@ -32,7 +34,7 @@ impl CodexAdapter {
     ) -> Result<OutgoingRequest, AdapterError> {
         if !self.goal_supported()
             || self.pending_read.is_some()
-            || self.abandoned_reads.len() >= MAX_ABANDONED_READS
+            || self.abandoned_too_many(RequestKind::is_native_read)
         {
             return Err(AdapterError::CapabilityUnavailable);
         }
@@ -43,8 +45,7 @@ impl CodexAdapter {
                 parent_thread_id: parent,
                 ..
             } => {
-                if self.external_thread_id.as_ref().map(|value| value.as_str())
-                    != Some(parent.as_str())
+                if self.bound_thread_id() != Some(parent.as_str())
                     || !self.is_child_thread(child)
                     || child == parent
                 {
@@ -54,20 +55,14 @@ impl CodexAdapter {
                 OutgoingRequest::turns_list(id, &child, cursor, false)?
             }
             NativeRead::ImportableSessions { excluded, .. } => {
-                self.require_method(|methods| methods.snapshot.native_session_import)?;
-                let root = self
-                    .native_root
-                    .as_ref()
-                    .ok_or(AdapterError::CapabilityUnavailable)?;
+                self.require_method(|methods| methods.native_session_import)?;
+                let root = self.native_root.as_ref();
+                let root = root.ok_or(AdapterError::CapabilityUnavailable)?;
                 OutgoingRequest::session_list(id, root, cursor, excluded)?
             }
             NativeRead::ImportTurns { thread_id, .. } => {
-                self.require_method(|methods| methods.snapshot.native_session_import)?;
-                if !self
-                    .listed_sessions
-                    .iter()
-                    .any(|listed| listed == thread_id)
-                {
+                self.require_method(|methods| methods.native_session_import)?;
+                if !self.listed_sessions.contains(thread_id) {
                     return Err(AdapterError::IdentityConflict);
                 }
                 let thread = RequiredText::<512>::new("threadId", thread_id.clone())?;
@@ -82,38 +77,30 @@ impl CodexAdapter {
     pub(crate) fn remember_listed(&mut self, threads: impl IntoIterator<Item = String>) {
         for thread in threads {
             self.listed_sessions.retain(|listed| *listed != thread);
-            self.listed_sessions.push(thread);
+            push_bounded(&mut self.listed_sessions, LISTED_SESSIONS_MAX, thread);
         }
-        let excess = self
-            .listed_sessions
-            .len()
-            .saturating_sub(LISTED_SESSIONS_MAX);
-        self.listed_sessions.drain(..excess);
     }
 
     pub(crate) fn complete_native_read(&mut self, id: u64) -> Result<(), AdapterError> {
-        if self.read_scope().map(|(pending, _)| pending) != Some(id)
-            || !self
-                .pending_kind(id)
-                .is_some_and(|kind| kind.is_native_read())
+        if self.read_id() != Some(id)
+            || !(self.pending_kind(id)).is_some_and(RequestKind::is_native_read)
         {
             return Err(AdapterError::ForeignRequest);
         }
         self.pending_read = None;
-        let removed = self.take_pending(id);
-        debug_assert!(removed.is_some_and(|kind| kind.is_native_read()));
+        self.take_pending(id);
         self.child_read_tombstone = Some(id);
         Ok(())
     }
 
     pub(crate) fn oversized_child_response(&mut self, id: u64) -> Result<bool, AdapterError> {
-        if self.mcp_list_oversized(id) {
+        if self.take_mcp_list_answer(id) == Some(McpListAnswer::Awaited) {
             return Ok(true);
         }
         if self.take_abandoned_read(id) {
             return Ok(false);
         }
-        if self.read_scope().map(|(pending, _)| pending) == Some(id) {
+        if self.read_id() == Some(id) {
             self.complete_native_read(id)?;
             return Ok(true);
         }
@@ -128,21 +115,16 @@ impl CodexAdapter {
     }
 
     pub(crate) fn is_child_read_tombstone_id_active(&self) -> bool {
-        self.child_read_tombstone.is_some() || !self.abandoned_reads.is_empty()
+        self.child_read_tombstone.is_some() || self.abandoned(RequestKind::is_native_read) > 0
     }
 
     pub(crate) fn abandon_native_read(&mut self) {
-        let Some((id, _)) = self.pending_read.take() else {
-            return;
-        };
-        let removed = self.take_pending(id);
-        debug_assert!(removed.is_some_and(|kind| kind.is_native_read()));
-        self.abandoned_reads.push(id);
+        if self.pending_read.take().is_some() {
+            self.abandon(RequestKind::is_native_read);
+        }
     }
 
     pub(crate) fn take_abandoned_read(&mut self, id: u64) -> bool {
-        let before = self.abandoned_reads.len();
-        self.abandoned_reads.retain(|dead| *dead != id);
-        self.abandoned_reads.len() != before
+        self.take_abandoned(id, RequestKind::is_native_read)
     }
 }

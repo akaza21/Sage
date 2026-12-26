@@ -3,20 +3,15 @@ use sage_acp_protocol::{
     intent::{NormalizedPayload, TOOL_PROGRESS_BYTES},
 };
 
-use super::CodexAdapter;
+use super::{CodexAdapter, push_bounded};
 
-pub(crate) const RUNNING_MCP_TOOLS_MAX: usize = 32;
+const RUNNING_MCP_TOOLS_MAX: usize = 32;
 
 #[derive(Clone, Debug, PartialEq)]
-struct RunningMcpTool {
+pub(super) struct RunningMcpTool {
     turn: String,
     item: String,
     payload: NormalizedPayload,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct RunningMcpTools {
-    calls: Vec<RunningMcpTool>,
 }
 
 impl CodexAdapter {
@@ -26,26 +21,21 @@ impl CodexAdapter {
         item: &str,
         payload: &NormalizedPayload,
     ) {
-        let calls = &mut self.running_mcp_tools.calls;
-        calls.retain(|call| call.item != item);
-        if calls.len() == RUNNING_MCP_TOOLS_MAX {
-            calls.remove(0);
-        }
-        calls.push(RunningMcpTool {
+        self.forget_running_mcp_tool(item);
+        let call = RunningMcpTool {
             turn: turn.to_owned(),
             item: item.to_owned(),
             payload: payload.clone(),
-        });
+        };
+        push_bounded(&mut self.running_mcp_tools, RUNNING_MCP_TOOLS_MAX, call);
     }
 
     pub(crate) fn forget_running_mcp_tool(&mut self, item: &str) {
-        self.running_mcp_tools
-            .calls
-            .retain(|call| call.item != item);
+        self.running_mcp_tools.retain(|call| call.item != item);
     }
 
     pub(crate) fn clear_running_mcp_tools(&mut self) {
-        self.running_mcp_tools.calls.clear();
+        self.running_mcp_tools.clear();
     }
 
     pub(crate) fn report_mcp_tool_progress(
@@ -54,10 +44,7 @@ impl CodexAdapter {
         item: &str,
         progress: Option<SafeText<TOOL_PROGRESS_BYTES>>,
     ) -> Option<NormalizedPayload> {
-        let call = self
-            .running_mcp_tools
-            .calls
-            .iter_mut()
+        let call = (self.running_mcp_tools.iter_mut())
             .find(|call| call.turn == turn && call.item == item)?;
         let NormalizedPayload::ToolCall { execution, .. } = &mut call.payload else {
             return None;

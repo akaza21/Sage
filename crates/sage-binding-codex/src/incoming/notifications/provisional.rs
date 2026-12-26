@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 
-use super::{CodexAdapter, IncomingEvent, IngressDisposition, IngressError, identity, text};
+use super::{CodexAdapter, IncomingEvent, IngressDisposition, IngressError, expect_thread, text};
 
 pub(super) fn verify_first_user_message(
     adapter: &mut CodexAdapter,
@@ -13,9 +13,7 @@ pub(super) fn verify_first_user_message(
     if requested != ItemLifecycle::Started {
         return Err(IngressError::Identity);
     }
-    adapter
-        .expect_thread(text(params, "threadId", 512)?)
-        .map_err(identity)?;
+    expect_thread(adapter, params)?;
     let turn = text(params, "turnId", 512)?;
     let item = params.object("item").ok_or(IngressError::Malformed)?;
     if text(item, "type", 64)? != "userMessage" {
@@ -23,9 +21,7 @@ pub(super) fn verify_first_user_message(
     }
     let _ = text(item, "id", 512)?;
     let client_id = text(item, "clientId", 512)?;
-    let id = adapter
-        .verify_provisional_user_message(turn, client_id)
-        .map_err(identity)?;
+    let id = adapter.verify_provisional_user_message(turn, client_id)?;
     Ok(IncomingEvent::Turn {
         id,
         state: TurnState::Running,

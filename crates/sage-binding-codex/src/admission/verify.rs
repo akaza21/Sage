@@ -6,20 +6,16 @@ use super::{AdmittedCodexBinding, CodexAdmissionUnavailable, EntrypointIdentity}
 
 impl AdmittedCodexBinding {
     pub fn revalidate(&self) -> Result<(), CodexAdmissionUnavailable> {
-        if self.is_observed() {
-            #[cfg(windows)]
-            let _manifest_guard = self
-                .npm_launch()
-                .map(|npm| npm.manifest.open_guard())
-                .transpose()
-                .map_err(|_| CodexAdmissionUnavailable::Drift)?;
-            let current = observed_entrypoint_identity(&self.entrypoint.path)?;
-            return (current.sha256 == self.entrypoint.sha256
-                && current.byte_len == self.entrypoint.byte_len)
-                .then_some(())
-                .ok_or(CodexAdmissionUnavailable::Drift);
-        }
-        Err(CodexAdmissionUnavailable::IndependentAdmission)
+        #[cfg(windows)]
+        let _manifest_guard = self
+            .npm_launch()
+            .map(|npm| npm.manifest.open_guard())
+            .transpose()
+            .map_err(|_| CodexAdmissionUnavailable::Drift)?;
+        let current = observed_entrypoint_identity(&self.entrypoint.path)?;
+        (current.sha256 == self.entrypoint.sha256 && current.byte_len == self.entrypoint.byte_len)
+            .then_some(())
+            .ok_or(CodexAdmissionUnavailable::Drift)
     }
 }
 
@@ -27,24 +23,18 @@ pub(super) fn observed_entrypoint_identity(
     path: &std::path::Path,
 ) -> Result<EntrypointIdentity, CodexAdmissionUnavailable> {
     const MAX_OBSERVED_EXECUTABLE_BYTES: u64 = 512 * 1024 * 1024;
-    let path = path
-        .canonicalize()
-        .map_err(|_| CodexAdmissionUnavailable::IndependentAdmission)?;
-    let metadata = path
-        .metadata()
-        .map_err(|_| CodexAdmissionUnavailable::IndependentAdmission)?;
+    let unavailable = |_| CodexAdmissionUnavailable::IndependentAdmission;
+    let path = path.canonicalize().map_err(unavailable)?;
+    let metadata = path.metadata().map_err(unavailable)?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_OBSERVED_EXECUTABLE_BYTES
     {
         return Err(CodexAdmissionUnavailable::IndependentAdmission);
     }
-    let mut file =
-        File::open(&path).map_err(|_| CodexAdmissionUnavailable::IndependentAdmission)?;
+    let mut file = File::open(&path).map_err(unavailable)?;
     let mut digest = Sha256::new();
     let mut chunk = [0_u8; 64 * 1024];
     loop {
-        let read = file
-            .read(&mut chunk)
-            .map_err(|_| CodexAdmissionUnavailable::IndependentAdmission)?;
+        let read = file.read(&mut chunk).map_err(unavailable)?;
         if read == 0 {
             break;
         }

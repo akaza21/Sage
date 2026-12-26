@@ -26,7 +26,7 @@
 | Method | Sage Trigger | Unified Backend / UI Target |
 |---|---|---|
 | `initialize` (`capabilities.experimentalApi: true`) + `initialized` | Session & probe startup | Negotiates `CapabilitySnapshotV1` (models, compact, review, goal, fork) |
-| `account/read`, `account/login/start`, `account/logout` | Auth health & Settings | Sign-in state (`ChatGPT` / API key / signed out) & login flow |
+| `account/read` | Startup/background probe | Sign-in state (`ChatGPT` / API key / signed out). Signing in runs `codex login` in the terminal |
 | `account/rateLimits/read` | Startup/background quota probe (`discovery/usage_probe.rs`) & `AcpService::read_usage_with_rpc` | `RateLimits` -> `UsageSnapshot` (`5-hour` primary 300m, `Weekly` secondary 10080m, plan type e.g. `Plus`) -> `UsageCell` -> SQLite -> GPUI Codex split-arc ring & headerless popover |
 | `model/list` (paginated) | Model discovery (`discovery/probe.rs`) | `ModelOption[]` with `supportedReasoningEfforts` (`low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`) |
 | `skills/list` (`cwds: [project_root]`, `forceReload`) | Session ready & `skills/changed` | `CommandState` (`CommandDispatch::Skill { path }`) + built-in commands (`/compact`, `/review`, `/status`, `/mcp`) |

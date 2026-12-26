@@ -11,7 +11,7 @@ use sage_acp_runtime::{
 use sage_acp_store::{DatabaseAcpStore, StoreError, StoreMutation, StoreMutationResult};
 use sage_db::database::Database;
 
-use super::{AcpService, CodexAuthManager, CodexDiscoveryManager, ServiceConfiguration};
+use super::{AcpService, CodexDiscoveryManager, ServiceConfiguration};
 
 impl AcpService {
     pub(super) fn title_settings(&self) -> Option<sage_acp_core::TitleSettings> {
@@ -76,10 +76,6 @@ impl AcpService {
             configuration.registry.codex_admission().clone(),
             Arc::clone(&codex_gate),
         );
-        let codex_auth = CodexAuthManager::new(
-            configuration.registry.codex_admission().clone(),
-            Arc::clone(&codex_gate),
-        );
         let service = Self {
             file_stage_reader: Arc::new(tokio::sync::Mutex::new(())),
             browser_permissions: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -103,7 +99,6 @@ impl AcpService {
             title_settings: configuration.host_config.title_settings,
             codex_gate,
             codex_discovery,
-            codex_auth,
             codex_shared_hosts: Arc::default(),
             live_trees: sage_acp_core::TreeCapacityPool::live(),
             quota_changed: Arc::default(),

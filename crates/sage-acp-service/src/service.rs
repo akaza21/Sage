@@ -27,7 +27,6 @@ mod browser_attachment;
 mod browser_mcp;
 pub(crate) mod browser_permission;
 mod browser_shutdown;
-mod codex_auth;
 mod codex_discovery;
 mod codex_launch_failure;
 mod codex_live;
@@ -86,11 +85,9 @@ pub use host::{AcpHost, AcpHostError, HostFuture, McpListenerGuard};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_hooks::PreparedActivationProbe;
 
-pub use codex_auth::{CodexAuthAction, CodexAuthManager, PreparedCodexAuth};
 mod codex_boundary;
 pub use codex_boundary::{
-    CodexAdmissionRefusal, CodexApiKey, CodexAuthWindow, CodexDiscoveryWindow, CodexRunError,
-    CustomExecutableRefusal,
+    CodexAdmissionRefusal, CodexDiscoveryWindow, CodexRunError, CustomExecutableRefusal,
 };
 pub use codex_discovery::{CodexDiscoveryManager, PreparedCodexDiscovery};
 pub use codex_launch_failure::CodexLaunchSetupError;
@@ -131,7 +128,6 @@ pub struct AcpService {
     title_settings: Option<sage_acp_core::TitleSettings>,
     codex_gate: Arc<codex_operation::CodexOperationGate>,
     codex_discovery: Arc<CodexDiscoveryManager>,
-    codex_auth: Arc<CodexAuthManager>,
     codex_shared_hosts: Arc<codex_live::CodexSharedHostPool>,
     live_trees: Arc<sage_acp_core::TreeCapacityPool>,
     quota_changed: usage::QuotaChangedSlot,
@@ -175,7 +171,6 @@ impl AcpService {
                     RegistryUnavailable::Admission(CodexAdmissionRefusal::Drift)
                 ) {
                     self.codex_discovery.invalidate();
-                    self.codex_auth.invalidate();
                 }
             })
     }

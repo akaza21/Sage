@@ -46,8 +46,7 @@ pub(super) fn approval_review(
     let external = format!("approval-review-{review_id}");
     let payload = NormalizedPayload::ToolCall {
         category: ToolCategory::Think,
-        label: SafeText::new("toolLabel", clip_display(&line, LINE_BYTES))
-            .map_err(|_| IngressError::Content)?,
+        label: SafeText::new("toolLabel", clip_display(&line, LINE_BYTES))?,
         input_summary: None,
         output_summary: None,
         locations: BoundedVec::default(),
@@ -94,5 +93,5 @@ fn subject(adapter: &CodexAdapter, params: &Map<String, Value>) -> String {
 }
 
 fn field<'a>(object: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a str> {
-    object?.get(key)?.as_str()
+    object?.text(key)
 }

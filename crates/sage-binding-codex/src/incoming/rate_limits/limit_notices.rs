@@ -14,15 +14,16 @@ impl RateLimitBucket {
             .iter()
             .filter_map(|window| {
                 let used = window.used_percent.clamp(0, 100);
-                let (level, text) = if used >= 100 {
-                    let text = format!("You've reached a Codex usage limit ({used}% used).");
-                    (SessionNoticeLevel::Error, text)
-                } else if used >= WARN_PERCENT {
-                    let text = format!("You're close to a Codex usage limit ({used}% used).");
-                    (SessionNoticeLevel::Warning, text)
-                } else {
-                    let text = format!("Your Codex usage limit is clear ({used}% used).");
-                    (SessionNoticeLevel::Info, text)
+                let (level, text) = match used {
+                    100 => (
+                        SessionNoticeLevel::Error,
+                        "You've reached a Codex usage limit",
+                    ),
+                    WARN_PERCENT.. => (
+                        SessionNoticeLevel::Warning,
+                        "You're close to a Codex usage limit",
+                    ),
+                    _ => (SessionNoticeLevel::Info, "Your Codex usage limit is clear"),
                 };
                 let minutes = window
                     .minutes
@@ -35,7 +36,8 @@ impl RateLimitBucket {
                     ),
                     level,
                     diagnostic: false,
-                    text: RequiredText::new("noticeText", text).ok()?,
+                    text: RequiredText::new("noticeText", format!("{text} ({used}% used)."))
+                        .ok()?,
                     source: Some(RequiredText::new("noticeSource", "codex").ok()?),
                     usage_limit: Some(UsageLimitNotice {
                         provider: RequiredText::new("usageProvider", "Codex").ok()?,

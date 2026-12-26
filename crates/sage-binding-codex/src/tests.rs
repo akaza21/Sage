@@ -213,12 +213,7 @@ fn an_observed_codex_must_name_the_admitted_build_and_an_absolute_home() {
         if let Some(home) = home {
             result.insert("codexHome".into(), json!(home));
         }
-        super::state::capabilities::valid_initialize_result(
-            &result,
-            &version_line("codex-cli"),
-            "",
-            super::state::capabilities::InitializeIdentity::Observed,
-        )
+        super::state::capabilities::valid_initialize_result(&result, &version_line("codex-cli"))
     };
     let home = Some("/home/username/.codex");
     assert!(accepted(user_agent("sage", "dumb"), home));
@@ -571,7 +566,10 @@ fn a_turn_in_another_access_mode_than_asked_is_refused() {
 
     let mut adapter = adapter();
     ready(&mut adapter);
-    adapter.observe_build_for_test("codex-cli 0.175.0", NewerThanTested);
+    adapter.observe_build_for_test(super::degrade::ObservedBuild {
+        version: "codex-cli 0.175.0".into(),
+        characterisation: NewerThanTested,
+    });
     run_turn(&mut adapter, SessionAccessMode::WorkspaceWrite);
     ingest(&mut adapter, &turn_completed("turn-1", "completed"));
     prompt(&mut adapter, 3, SessionAccessMode::ReadOnly).unwrap();

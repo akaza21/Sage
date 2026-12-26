@@ -134,7 +134,7 @@ impl BindingProjectRoot {
         match self {
             Self::Codex(root) => Ok(root),
             Self::Claude(_) | Self::StandardAcp(_) | Self::Pi(_) => {
-                Err(sage_binding_codex::CodexAdmissionUnavailable::Drift.into())
+                Err(sage_binding_codex::CodexAdmissionUnavailable::Drift)
             }
         }
     }

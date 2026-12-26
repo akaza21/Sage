@@ -1,8 +1,7 @@
-use super::{
-    CodexAdapter, CommandItemSnapshots, SubagentLabels, TurnStartCorrelations,
-    errors::observed_platform,
-};
-use crate::admission::AdmittedCodexBinding;
+use super::{CodexAdapter, errors::observed_platform};
+#[cfg(any(test, feature = "test-support"))]
+use crate::manifest::Platform;
+use crate::{admission::AdmittedCodexBinding, degrade::ObservedBuild};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 impl CodexAdapter {
@@ -12,14 +11,8 @@ impl CodexAdapter {
     }
 
     #[cfg(test)]
-    pub(crate) fn observe_build_for_test(
-        &mut self,
-        version_line: &str,
-        characterisation: sage_domain::harness::HarnessCharacterisation,
-    ) {
-        self.runtime_version = version_line.to_owned();
-        self.codex_home.clear();
-        self.observed_build_characterisation = Some(characterisation);
+    pub(crate) fn observe_build_for_test(&mut self, build: ObservedBuild) {
+        self.build = build;
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -28,29 +21,27 @@ impl CodexAdapter {
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Self {
-        Self::new_base(
-            binding_digest,
-            runtime_epoch,
-            session_id,
-            crate::test_identity::MANAGED_CODEX_HOME.into(),
-        )
+        let build = ObservedBuild {
+            version: sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION.into(),
+            characterisation: sage_domain::harness::HarnessCharacterisation::Characterised,
+        };
+        let mut adapter = Self::new(binding_digest, build, runtime_epoch, session_id);
+        adapter.platform = Platform::WindowsX86_64;
+        adapter
     }
 
-    fn new_base(
+    fn new(
         binding_digest: [u8; 32],
+        build: ObservedBuild,
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
-        codex_home: String,
     ) -> Self {
         Self {
             binding_digest,
             runtime_epoch,
             session_id,
-            platform: super::super::manifest::Platform::WindowsX86_64,
-            codex_home,
-            runtime_version: sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION.into(),
-            capability_ceiling: super::super::manifest::pinned_capability_ceiling(),
-            observed_build_characterisation: None,
+            platform: observed_platform(),
+            build,
             pending: Vec::new(),
             negotiated: None,
             external_thread_id: None,
@@ -61,48 +52,39 @@ impl CodexAdapter {
             said_edits_are_refused: false,
             files_awaiting_approval: Vec::new(),
             recent_warnings: Vec::new(),
-            turn_start_correlations: TurnStartCorrelations::new(),
-            active_turn_id: None,
+            turn_starts: Default::default(),
             provisional_turn: None,
             action_handoff: None,
             native_turn: Default::default(),
             deferred_interrupt: false,
-            active_turn_client_message_id: None,
-            active_item_terminals: Vec::new(),
-            active_terminal_id_bytes: 0,
-            active_unretried_error_fingerprints: Vec::new(),
-            active_turn_user_stop: false,
-            active_turn_plan: None,
+            active_turn: None,
             previous_turn: None,
-            older_turns: std::collections::VecDeque::new(),
-            command_item_snapshots: CommandItemSnapshots::default(),
-            running_mcp_tools: Default::default(),
-            running_hooks: Default::default(),
+            older_turns: Vec::new(),
+            command_item_snapshots: Default::default(),
+            running_mcp_tools: Vec::new(),
+            running_hooks: Vec::new(),
             compactions: Default::default(),
-            subagent_labels: SubagentLabels::default(),
+            subagent_labels: Vec::new(),
             child_threads: Vec::new(),
             bound_child_threads: Vec::new(),
             unknown_child_notification_reported: false,
             permission_requests: Vec::new(),
-            goal_state: sage_acp_core::GoalState::Unsupported,
-            goal_notification_generation: 0,
-            goal_get_fence: None,
-            goal_mutation_fence: None,
+            goal: Default::default(),
             pending_read: None,
             child_read_tombstone: None,
-            abandoned_reads: Vec::new(),
+            abandoned: Vec::new(),
+            rate_limits_blocked: false,
             native_root: None,
             listed_sessions: Vec::new(),
-            rate_limits_abandoned: super::rate_limits::AbandonedReads::default(),
-            terminals_tombstones: Vec::new(),
-            mcp: super::McpTracking::default(),
+            mcp_refresh_queued: false,
+            mcp_revision: 0,
             skills: Default::default(),
             pending_fork: None,
-            forks: super::fork::ForkLedger::default(),
+            forks: Default::default(),
             revert_target: None,
             reverted_turn: None,
-            usage_high_water: (0, 0, 0),
-            turn_spend_accum: None,
+            usage_high_water: Default::default(),
+            turn_spend: Default::default(),
         }
     }
 
@@ -111,18 +93,12 @@ impl CodexAdapter {
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Self {
-        let mut adapter = Self::new_base(
+        let mut adapter = Self::new(
             binding.binding_digest(),
+            binding.build().clone(),
             runtime_epoch,
             session_id,
-            String::new(),
         );
-        if binding.is_observed() {
-            adapter.runtime_version = binding.harness_version().to_owned();
-            adapter.codex_home.clear();
-            adapter.platform = observed_platform();
-            adapter.observed_build_characterisation = Some(binding.characterisation());
-        }
         adapter.refuses_edits = binding.refuses_edits();
         adapter
     }

@@ -1,7 +1,9 @@
 use sage_acp_core::hex;
 
+use crate::degrade::ObservedBuild;
+
 use super::{
-    AdmittedCodexBinding, CodexAdmissionUnavailable, ObservedEntrypoint,
+    AdmittedCodexBinding, CodexAdmissionUnavailable,
     verify::{observed_binding_digest, observed_entrypoint_identity},
 };
 
@@ -23,16 +25,16 @@ impl AdmittedCodexBinding {
         let characterisation = sage_acp_core::codex_characterisation(&version);
         Ok(Self {
             entrypoint,
-            observed: Some(ObservedEntrypoint {
-                codex_home,
-                #[cfg(windows)]
-                npm,
-            }),
+            codex_home,
+            #[cfg(windows)]
+            npm,
             binding_digest,
             binding_digest_hex,
             artifact_digest,
-            harness_version: version,
-            characterisation,
+            build: ObservedBuild {
+                version,
+                characterisation,
+            },
             #[cfg(all(any(test, feature = "test-support"), windows))]
             _cleanup: None,
         })

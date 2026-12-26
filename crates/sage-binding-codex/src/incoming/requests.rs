@@ -3,18 +3,22 @@ use std::hash::{Hash, Hasher};
 use serde_json::{Map, Value, json};
 
 use sage_acp_core::{MessageFields, admit_browse_url};
-use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory, user_input::UserInputRequest};
+use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
+    contract::BoundedVec,
+    intent::{NormalizedPayload, PermissionOptionKind, ToolCategory, user_input::UserInputRequest},
+    lifecycle::ServerRequestState,
+};
 use sage_core::limits::LIMITS;
 
 use super::super::CODEX_BROWSE_TOOL_NAME;
 use super::super::state::{
     ASYNC_USER_INPUT_TOOL, CodexAdapter, ELICITATION_METHOD, ExternalKind, PermissionRegistration,
-    PermissionRequestParams, USER_INPUT_METHOD,
+    PermissionRequest, USER_INPUT_METHOD,
 };
 use super::{
     DenyResponse, IncomingEvent, IngressDisposition, IngressError, record_unprojected,
-    support::{identity, is_browse_alias, permission, request_id_text, text},
+    support::{is_browse_alias, permission, request_id_text, text},
 };
 
 pub(super) fn server_request(
@@ -40,30 +44,29 @@ pub(super) fn server_request(
     let thread = text(params, "threadId", 512)?;
     let turn = text(params, "turnId", 512)?;
     let item = text(params, "itemId", 512)?;
-    let result = if method == "item/permissions/requestApproval" {
-        json!({"permissions": {}})
-    } else {
-        json!({"decision": "decline"})
-    };
-    let bytes = reply(id, "result", result)?;
-    let asking_turn = adapter.turn_that_asks(thread, turn).map_err(identity)?;
+    let asks_permissions = method == "item/permissions/requestApproval";
+    let bytes = reply(
+        id,
+        "result",
+        if asks_permissions {
+            json!({"permissions": {}})
+        } else {
+            json!({"decision": "decline"})
+        },
+    )?;
+    let asking_turn = adapter.turn_that_asks(thread, turn)?;
     let Some(turn) = asking_turn.filter(|_| adapter.turn_access() != SessionAccessMode::FullAccess)
     else {
         return Ok(IncomingEvent::HostToolReply { bytes }.into());
     };
     let always_allow_scopes = super::super::state::always::session_scope(method);
-    let offered = offered_approval_kinds(params, !always_allow_scopes.is_empty());
-    let requested_permissions = (method == "item/permissions/requestApproval")
-        .then(|| params.get("permissions").cloned())
-        .flatten();
-    let operation = approval_text::summary(adapter, method, params, workspace_roots);
     let payload = NormalizedPayload::PermissionRequest {
         category,
-        summary: operation,
-        offered_option_kinds: Some(
-            sage_acp_protocol::contract::BoundedVec::new("permissionOptionKinds", offered)
-                .expect("fixed permission choices"),
-        ),
+        summary: approval_text::summary(adapter, method, params, workspace_roots),
+        offered_option_kinds: Some(BoundedVec::new(
+            "permissionOptionKinds",
+            offered_approval_kinds(params, !always_allow_scopes.is_empty()),
+        )?),
         always_allow_scopes,
         accepts_deny_reason: false,
         reason: approval_text::reason(params, adapter.asks_from_helper(thread)),
@@ -80,7 +83,10 @@ pub(super) fn server_request(
             bytes,
             payload,
             form: None,
-            requested_permissions,
+            requested_permissions: params
+                .get("permissions")
+                .filter(|_| asks_permissions)
+                .cloned(),
         },
     )
 }
@@ -101,26 +107,20 @@ fn project_server_request(
     request: PendingServerRequest<'_>,
 ) -> Result<IngressDisposition, IngressError> {
     let PendingServerRequest {
-        object,
-        method,
-        turn,
-        item,
-        bytes,
-        payload,
-        form,
-        requested_permissions,
+        turn, item, bytes, ..
     } = request;
-    let request_id = request_id_text(object.get("id").ok_or(IngressError::Malformed)?)?;
+    let request_id = request_id_text(request.object.get("id").ok_or(IngressError::Malformed)?)?;
     let external_request = match adapter
-        .register_permission_request(PermissionRequestParams {
-            request_id: &request_id,
-            fingerprint: request_fingerprint(object),
-            method,
-            turn_id: turn,
-            item_id: item,
-            response: &bytes,
-            form,
-            requested_permissions,
+        .register_permission_request(PermissionRequest {
+            id: request_id,
+            fingerprint: request_fingerprint(request.object),
+            method: request.method.to_owned(),
+            turn_id: turn.to_owned(),
+            item_id: item.to_owned(),
+            response: bytes.clone(),
+            state: ServerRequestState::Received,
+            form: request.form,
+            requested_permissions: request.requested_permissions,
         })
         .map_err(permission)?
     {
@@ -129,20 +129,17 @@ fn project_server_request(
             return Ok(IngressDisposition::DuplicateServerRequest { denial: None });
         }
         PermissionRegistration::DuplicateCommitted(bytes) => {
-            return Ok(IngressDisposition::DuplicateServerRequest {
-                denial: Some(bytes),
-            });
+            let denial = Some(bytes);
+            return Ok(IngressDisposition::DuplicateServerRequest { denial });
         }
         PermissionRegistration::CapExceeded => {
             return Ok(IngressDisposition::AutoDeclineServerRequest { bytes });
         }
     };
     let event = IncomingEvent::Permission {
-        turn_id: adapter.scoped_turn(turn).map_err(identity)?,
-        item_id: adapter
-            .scoped_in_turn(ExternalKind::Item, turn, item)
-            .map_err(identity)?,
-        payload,
+        turn_id: adapter.scoped_turn(turn)?,
+        item_id: adapter.scoped_in_turn(ExternalKind::Item, turn, item)?,
+        payload: request.payload,
         denial: Box::new(DenyResponse {
             external_request,
             bytes,
@@ -155,11 +152,8 @@ pub(super) mod approval_text;
 mod elicitation;
 pub(super) mod user_input;
 
-fn offered_approval_kinds(
-    params: &Map<String, Value>,
-    always: bool,
-) -> Vec<sage_acp_protocol::intent::PermissionOptionKind> {
-    use sage_acp_protocol::intent::PermissionOptionKind::{AllowAlways, AllowOnce, RejectOnce};
+fn offered_approval_kinds(params: &Map<String, Value>, always: bool) -> Vec<PermissionOptionKind> {
+    use PermissionOptionKind::{AllowAlways, AllowOnce, RejectOnce};
     let decisions = params.list("availableDecisions");
     if decisions.is_some_and(|decisions| !decisions.iter().any(|decision| decision == "accept")) {
         vec![RejectOnce]
@@ -181,19 +175,21 @@ pub(crate) fn approval_category(method: &str) -> Option<ToolCategory> {
 
 fn unsupported_request(id: &Value, method: &str) -> Result<IngressDisposition, IngressError> {
     record_unprojected(method);
-    let bytes = reply(
+    answer_now(
         id,
         "error",
         json!({"code": -32601, "message": "Sage does not implement this Codex server request"}),
-    )?;
+    )
+}
+
+fn answer_now(id: &Value, field: &str, body: Value) -> Result<IngressDisposition, IngressError> {
+    let bytes = reply(id, field, body)?;
     Ok(IncomingEvent::HostToolReply { bytes }.into())
 }
 
 fn reply(id: &Value, field: &str, body: Value) -> Result<Vec<u8>, IngressError> {
-    let mut frame = Map::new();
-    frame.insert("id".to_owned(), id.clone());
-    frame.insert(field.to_owned(), body);
-    let bytes = serde_json::to_vec(&Value::Object(frame)).map_err(|_| IngressError::Malformed)?;
+    let bytes =
+        serde_json::to_vec(&json!({"id": id, field: body})).map_err(|_| IngressError::Malformed)?;
     if bytes.len() >= LIMITS.wire.frame_bytes as usize
         || bytes.iter().any(|byte| matches!(byte, b'\n' | b'\r'))
     {
@@ -209,8 +205,8 @@ fn dynamic_tool_call(
 ) -> Result<IngressDisposition, IngressError> {
     let thread = text(params, "threadId", 512)?;
     let turn = text(params, "turnId", 512)?;
-    adapter.expect_thread(thread).map_err(identity)?;
-    adapter.expect_turn(turn).map_err(identity)?;
+    adapter.expect_thread(thread)?;
+    adapter.expect_turn(turn)?;
     let _call_id = text(params, "callId", 512)?;
     let tool = text(params, "tool", 128)?;
     let id = object.get("id").ok_or(IngressError::Malformed)?;
@@ -218,41 +214,32 @@ fn dynamic_tool_call(
         return Err(IngressError::UnsupportedServerRequest);
     }
     if tool != CODEX_BROWSE_TOOL_NAME {
-        return unavailable_tool(id, tool);
+        record_unprojected(tool);
+        return answer_now(
+            id,
+            "result",
+            tool_answer(false, "Sage does not provide this tool"),
+        );
     }
-    let args = params.object("arguments").ok_or(IngressError::Malformed)?;
-    let href = args
-        .text("url")
+    let href = params
+        .object("arguments")
+        .and_then(|arguments| arguments.text("url"))
         .and_then(admit_browse_url)
         .ok_or(IngressError::Malformed)?;
-    let bytes = reply(
-        id,
-        "result",
-        json!({
-            "success": true,
-            "contentItems": [{"type": "inputText", "text": href}]
-        }),
-    )?;
-    Ok(IncomingEvent::HostToolReply { bytes }.into())
+    answer_now(id, "result", tool_answer(true, &href))
 }
 
-fn unavailable_tool(id: &Value, tool: &str) -> Result<IngressDisposition, IngressError> {
-    record_unprojected(tool);
-    let bytes = reply(
-        id,
-        "result",
-        json!({
-            "success": false,
-            "contentItems": [{
-                "type": "inputText",
-                "text": "Sage does not provide this tool"
-            }]
-        }),
-    )?;
-    Ok(IncomingEvent::HostToolReply { bytes }.into())
+fn tool_answer(success: bool, text: &str) -> Value {
+    json!({"success": success, "contentItems": [{"type": "inputText", "text": text}]})
 }
 
 fn request_fingerprint(object: &Map<String, Value>) -> u64 {
+    fn hash_members(members: &Map<String, Value>, hasher: &mut impl Hasher) {
+        for (key, value) in members {
+            key.hash(hasher);
+            hash_value(value, hasher);
+        }
+    }
     fn hash_value(value: &Value, hasher: &mut impl Hasher) {
         std::mem::discriminant(value).hash(hasher);
         match value {
@@ -261,16 +248,10 @@ fn request_fingerprint(object: &Map<String, Value>) -> u64 {
             Value::Number(value) => value.to_string().hash(hasher),
             Value::String(value) => value.hash(hasher),
             Value::Array(values) => values.iter().for_each(|value| hash_value(value, hasher)),
-            Value::Object(values) => values.iter().for_each(|(key, value)| {
-                key.hash(hasher);
-                hash_value(value, hasher);
-            }),
+            Value::Object(values) => hash_members(values, hasher),
         }
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for (key, value) in object {
-        key.hash(&mut hasher);
-        hash_value(value, &mut hasher);
-    }
+    hash_members(object, &mut hasher);
     hasher.finish()
 }

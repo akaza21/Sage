@@ -1,4 +1,4 @@
-use sage_acp_core::MessageFields;
+use sage_acp_core::{ErrorCategory, MessageFields, format_provider_error};
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{contract::SafeText, lifecycle::TurnTerminalReason};
@@ -35,23 +35,26 @@ pub(super) fn failure_reason(
     error: &Map<String, Value>,
     message: &str,
 ) -> Option<FailureReason> {
-    let info = error.get("codexErrorInfo").filter(|info| !info.is_null())?;
-    let (variant, http_status) = match info {
-        Value::String(name) => (Some(name.as_str()), None),
-        Value::Object(map) if map.len() == 1 => {
-            let (name, body) = map.iter().next().expect("single variant entry");
-            let status = body.number("httpStatusCode");
-            (Some(name.as_str()), status)
+    let formatted = format_provider_error(message);
+    let (reason, remediation) = match error.get("codexErrorInfo") {
+        None | Some(Value::Null) => {
+            if formatted.category == ErrorCategory::Other && !formatted.had_raw_json {
+                return None;
+            }
+            None
         }
-        _ => (None, None),
-    };
-    let (mut reason, mut remediation) = classify(variant.unwrap_or_default(), http_status);
-    let formatted = sage_acp_core::format_provider_error(message);
-    if remediation.is_none() {
-        reason = formatted.reason;
-        remediation = formatted.remediation;
+        Some(Value::String(name)) => classify(name, None),
+        Some(Value::Object(map)) if map.len() == 1 => map
+            .iter()
+            .next()
+            .and_then(|(name, body)| classify(name, body.number("httpStatusCode"))),
+        Some(_) => None,
     }
-    let clean_msg = if formatted.had_raw_json {
+    .map_or(
+        (formatted.reason, formatted.remediation),
+        |(reason, remediation)| (reason, Some(remediation)),
+    );
+    let message = if formatted.had_raw_json {
         formatted.headline
     } else {
         sanitize(message)
@@ -59,57 +62,31 @@ pub(super) fn failure_reason(
     Some(FailureReason {
         id,
         reason,
-        message: SafeText::new("turnTerminalReasonMessage", clean_msg).ok(),
+        message: SafeText::new("turnTerminalReasonMessage", message).ok(),
         remediation,
     })
 }
 
-pub(super) fn fallback_failure_reason(
-    id: ScopedExternalId,
-    message: &str,
-) -> Option<FailureReason> {
-    let formatted = sage_acp_core::format_provider_error(message);
-    if formatted.category == sage_acp_core::ErrorCategory::Other && !formatted.had_raw_json {
-        return None;
-    }
-    let clean_msg = if formatted.had_raw_json {
-        formatted.headline
-    } else {
-        sanitize(message)
-    };
-    Some(FailureReason {
-        id,
-        reason: formatted.reason,
-        message: SafeText::new("turnTerminalReasonMessage", clean_msg).ok(),
-        remediation: formatted.remediation,
-    })
-}
-
-fn classify(variant: &str, http_status: Option<u64>) -> (TurnTerminalReason, Option<&'static str>) {
+fn classify(variant: &str, http_status: Option<u64>) -> Option<(TurnTerminalReason, &'static str)> {
     use TurnTerminalReason::{AuthRequired, Other};
-    match variant {
-        "unauthorized" => (AuthRequired, Some(SIGN_IN)),
-        "usageLimitExceeded" => (Other, Some(USAGE_LIMIT)),
-        "sessionBudgetExceeded" => (Other, Some(SESSION_BUDGET)),
+    Some(match variant {
+        "unauthorized" => (AuthRequired, SIGN_IN),
+        "usageLimitExceeded" => (Other, USAGE_LIMIT),
+        "sessionBudgetExceeded" => (Other, SESSION_BUDGET),
         "apiKeySpendLimitExceeded"
         | "projectSpendLimitExceeded"
-        | "organizationSpendLimitExceeded" => (Other, Some(SPEND_LIMIT)),
-        "rateLimitExceeded" => (Other, Some(RATE_LIMIT)),
-        "contextWindowExceeded" => (Other, Some(CONTEXT_WINDOW)),
+        | "organizationSpendLimitExceeded" => (Other, SPEND_LIMIT),
+        "rateLimitExceeded" => (Other, RATE_LIMIT),
+        "contextWindowExceeded" => (Other, CONTEXT_WINDOW),
         "httpConnectionFailed"
         | "responseStreamConnectionFailed"
         | "responseStreamDisconnected"
-        | "responseTooManyFailedAttempts"
-            if http_status == Some(401) =>
-        {
-            (AuthRequired, Some(SIGN_IN))
-        }
-        "httpConnectionFailed"
-        | "responseStreamConnectionFailed"
-        | "responseStreamDisconnected"
-        | "responseTooManyFailedAttempts" => (Other, Some(CONNECTION)),
-        "serverOverloaded" | "internalServerError" => (Other, Some(SERVICE_BUSY)),
-        "modelNotFound" => (Other, Some(MODEL_MISSING)),
-        _ => (Other, None),
-    }
+        | "responseTooManyFailedAttempts" => match http_status {
+            Some(401) => (AuthRequired, SIGN_IN),
+            _ => (Other, CONNECTION),
+        },
+        "serverOverloaded" | "internalServerError" => (Other, SERVICE_BUSY),
+        "modelNotFound" => (Other, MODEL_MISSING),
+        _ => return None,
+    })
 }

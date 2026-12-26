@@ -3,7 +3,10 @@ use serde_json::{Map, Value, json};
 use sage_core::limits::LIMITS;
 use sage_core::text::truncate_utf8;
 
-use super::{CodexAdapter, IngressError, record_unprojected};
+use super::{
+    CodexAdapter, IngressDisposition, IngressError, notifications::CHILD_ITEM_KINDS, support::text,
+    unprojected,
+};
 use sage_acp_core::{
     DenseSchema, MessageFields, TRUNCATED_PAYLOAD_SUFFIX, compact_dense_value,
     write_bounded_json_preview,
@@ -13,37 +16,22 @@ const BOUNDED_PREVIEW_BYTES: usize = 8_192;
 const BOUNDED_ARRAY_KEEP: usize = 32;
 const BOUNDED_FILE_CHANGES_KEEP: usize = 128;
 
-pub(super) enum DenseOutcome {
-    Ingest,
-    IgnoreUnprojected,
-    RefuseRequest(Value),
-}
-
 pub(super) fn compact_dense_notification(
     value: &mut Value,
     adapter: &mut CodexAdapter,
-) -> Option<Result<DenseOutcome, IngressError>> {
-    let object = value.as_object_mut()?;
+) -> Result<Option<IngressDisposition>, IngressError> {
+    let object = value.as_object_mut().ok_or(IngressError::Malformed)?;
     if object.contains_key("result") || object.contains_key("error") {
-        return None;
+        return Err(IngressError::Malformed);
     }
-    let Some(method) = object.text("method") else {
-        return Some(Err(IngressError::Malformed));
-    };
-    if method.is_empty()
-        || method.len() > LIMITS.wire.method_bytes as usize
-        || method.contains('\0')
-    {
-        return Some(Err(IngressError::Malformed));
-    }
-    let method_owned = method.to_owned();
-    if let Some(wire_id) = object.get("id").cloned() {
+    let method = text(object, "method", LIMITS.wire.method_bytes as usize)?.to_owned();
+    if let Some(wire_id) = object.get("id") {
         // Only allowlist approval requests for compacted ingestion (where user
         // reviews the summary and no compacted input is echoed back). Refuse
         // all other dense `id`-bearing requests (such as dynamic `item/tool/call`,
         // `requestUserInput`, or elicitation) cleanly on the reply lane.
         if !matches!(
-            method_owned.as_str(),
+            method.as_str(),
             "item/commandExecution/requestApproval"
                 | "item/fileChange/requestApproval"
                 | "item/permissions/requestApproval"
@@ -51,126 +39,99 @@ pub(super) fn compact_dense_notification(
                 | "applyPatchApproval"
         ) {
             tracing::warn!(
-                codex_method = %method_owned,
+                codex_method = %method,
                 "Refusing structurally dense non-approval Codex server request"
             );
-            return Some(Ok(DenseOutcome::RefuseRequest(wire_id)));
+            return refuse_dense(wire_id).map(Some);
         }
         compact_dense_value(value, &DenseSchema::CODEX);
         tracing::warn!(
-            codex_method = %method_owned,
+            codex_method = %method,
             "Compacted structurally dense Codex approval request"
         );
-        return Some(Ok(DenseOutcome::Ingest));
+        return Ok(None);
     }
-    let Some(params) = object.get_mut("params").and_then(Value::as_object_mut) else {
-        return Some(Err(IngressError::Malformed));
-    };
-
-    let thread = params.text("threadId").map(str::to_owned);
-    if let Some(thread_id) = thread.as_deref()
-        && !adapter.is_bound_child_thread(thread_id)
-        && adapter.ignore_unbound_thread_notification(thread_id)
+    let params = object_mut(object, "params").ok_or(IngressError::Malformed)?;
+    let thread = params.text("threadId");
+    let is_bound_child = thread.is_some_and(|thread| adapter.is_bound_child_thread(thread));
+    if !is_bound_child
+        && thread.is_some_and(|thread| adapter.ignore_unbound_thread_notification(thread))
     {
         tracing::warn!(
-            codex_method = %method_owned,
+            codex_method = %method,
             "Ignored structurally dense notification on unbound child Codex thread"
         );
-        return Some(Ok(DenseOutcome::IgnoreUnprojected));
+        return Ok(Some(IngressDisposition::IgnoredLate));
     }
 
-    match method_owned.as_str() {
+    match method.as_str() {
         "turn/started" | "turn/completed" => {
-            if let Some(turn) = params.get_mut("turn").and_then(Value::as_object_mut) {
+            if let Some(turn) = object_mut(params, "turn") {
                 turn.insert("items".to_owned(), Value::Array(Vec::new()));
-                if let Some(err) = turn.get_mut("error").and_then(Value::as_object_mut) {
+                if let Some(err) = object_mut(turn, "error") {
                     err.remove("misalignment");
                     clip_string_field(err, "additionalDetails", BOUNDED_PREVIEW_BYTES);
                     clip_string_field(err, "message", BOUNDED_PREVIEW_BYTES);
                 }
             }
             tracing::warn!(
-                codex_method = %method_owned,
+                codex_method = %method,
                 "Stripped oversized turn.items from Codex turn lifecycle notification"
             );
-            Some(Ok(DenseOutcome::Ingest))
         }
         "item/started" | "item/completed" => {
-            let Some(item) = params.get_mut("item").and_then(Value::as_object_mut) else {
-                return Some(Err(IngressError::Malformed));
-            };
-            let is_bound_child = thread
-                .as_deref()
-                .is_some_and(|thread_id| adapter.is_bound_child_thread(thread_id));
-            compact_item_payload(item, is_bound_child, &method_owned);
-            Some(Ok(DenseOutcome::Ingest))
+            let item = object_mut(params, "item").ok_or(IngressError::Malformed)?;
+            compact_item_payload(item, is_bound_child, &method);
         }
-        "turn/plan/updated" => {
-            if let Some(plan) = params.get_mut("plan").and_then(Value::as_array_mut)
-                && plan.len() > BOUNDED_FILE_CHANGES_KEEP
-            {
-                plan.truncate(BOUNDED_FILE_CHANGES_KEEP);
-            }
-            Some(Ok(DenseOutcome::Ingest))
-        }
-        "skills/changed" => {
-            params.clear();
-            Some(Ok(DenseOutcome::Ingest))
-        }
+        "turn/plan/updated" => clip_list(params, "plan", BOUNDED_FILE_CHANGES_KEEP),
+        "skills/changed" => params.clear(),
         "hook/started" | "hook/completed" => {
-            compact_hook_params(params);
-            Some(Ok(DenseOutcome::Ingest))
+            if let Some(run) = object_mut(params, "run") {
+                clip_list(run, "entries", BOUNDED_ARRAY_KEEP);
+            }
         }
-        other if is_skippable_dense_notification(other) => {
-            record_unprojected(other);
+        other if !is_critical_projected_notification(other) => {
             tracing::warn!(
                 codex_method = %other,
-                "Skipped structurally dense non-critical Codex notification"
+                "Skipped structurally dense Codex notification"
             );
-            Some(Ok(DenseOutcome::IgnoreUnprojected))
-        }
-        unknown if !is_critical_projected_notification(unknown) => {
-            record_unprojected(unknown);
-            tracing::warn!(
-                codex_method = %unknown,
-                "Skipped structurally dense unrecognized Codex notification"
-            );
-            Some(Ok(DenseOutcome::IgnoreUnprojected))
+            return unprojected(other).map(Some);
         }
         _ => {
             compact_dense_value(value, &DenseSchema::CODEX);
-            Some(Ok(DenseOutcome::Ingest))
         }
+    }
+    Ok(None)
+}
+
+pub(super) fn refuse_dense(wire_id: &Value) -> Result<IngressDisposition, IngressError> {
+    let bytes = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": wire_id,
+        "error": {"code": -32000, "message": "Dense request refused"}
+    }))
+    .map_err(|_| IngressError::Malformed)?;
+    Ok(IngressDisposition::AutoDeclineServerRequest { bytes })
+}
+
+fn object_mut<'a>(
+    object: &'a mut Map<String, Value>,
+    key: &str,
+) -> Option<&'a mut Map<String, Value>> {
+    object.get_mut(key)?.as_object_mut()
+}
+
+fn clip_list(object: &mut Map<String, Value>, key: &str, keep: usize) {
+    if let Some(list) = object.get_mut(key).and_then(Value::as_array_mut) {
+        list.truncate(keep);
     }
 }
 
-fn is_skippable_dense_notification(method: &str) -> bool {
-    method.starts_with("rawResponseItem/")
-        || method.starts_with("codex/event/")
-        || matches!(
-            method,
-            "turn/diff/updated"
-                | "fs/changed"
-                | "item/fileChange/outputDelta"
-                | "item/fileChange/patchUpdated"
-                | "item/mcpToolCall/progress"
-                | "thread/tokenUsage/updated"
-                | "thread/compacted"
-                | "thread/name/updated"
-                | "thread/realtime/started"
-                | "thread/realtime/closed"
-                | "thread/realtime/error"
-                | "account/updated"
-                | "account/rateLimits/updated"
-                | "account/login/completed"
-                | "model/rerouted"
-                | "deprecationNotice"
-                | "configWarning"
-                | "windows/worldWritableWarning"
-                | "windowsSandbox/setupCompleted"
-        )
-        || method.starts_with("mcpServer/")
-        || method.starts_with("fuzzyFileSearch/")
+fn keep_only_identity(item: &mut Map<String, Value>) {
+    let [kind, id] = ["type", "id"].map(|key| item.text(key).unwrap_or_default().to_owned());
+    item.clear();
+    item.insert("type".to_owned(), Value::String(kind));
+    item.insert("id".to_owned(), Value::String(id));
 }
 
 fn is_critical_projected_notification(method: &str) -> bool {
@@ -183,11 +144,6 @@ fn is_critical_projected_notification(method: &str) -> bool {
             | "thread/unarchived"
             | "error"
             | "serverRequest/resolved"
-            | "turn/started"
-            | "turn/completed"
-            | "turn/plan/updated"
-            | "item/started"
-            | "item/completed"
             | "item/agentMessage/delta"
             | "item/plan/delta"
             | "item/reasoning/summaryTextDelta"
@@ -195,38 +151,18 @@ fn is_critical_projected_notification(method: &str) -> bool {
             | "item/reasoning/summaryPartAdded"
             | "item/commandExecution/outputDelta"
             | "item/commandExecution/terminalInteraction"
-            | "hook/started"
-            | "hook/completed"
     )
 }
 
 fn compact_item_payload(item: &mut Map<String, Value>, is_bound_child: bool, method: &str) {
     let kind = item.text("type").map(str::to_owned).unwrap_or_default();
-    let item_id = item.text("id").map(str::to_owned).unwrap_or_default();
-
-    if is_bound_child
-        && !matches!(
-            kind.as_str(),
-            "commandExecution"
-                | "fileChange"
-                | "reasoning"
-                | "agentMessage"
-                | "userMessage"
-                | "mcpToolCall"
-                | "webSearch"
-                | "plan"
-                | "imageView"
-                | "collabAgentToolCall"
-        )
-    {
+    if is_bound_child && !CHILD_ITEM_KINDS.contains(&kind.as_str()) {
         tracing::warn!(
             codex_method = %method,
             child_item_kind = %kind,
             "Stripped dense payload from unprojected Codex child-thread item"
         );
-        item.clear();
-        item.insert("type".to_owned(), Value::String(kind));
-        item.insert("id".to_owned(), Value::String(item_id));
+        keep_only_identity(item);
         return;
     }
 
@@ -238,152 +174,78 @@ fn compact_item_payload(item: &mut Map<String, Value>, is_bound_child: bool, met
     );
 
     match kind.as_str() {
-        "mcpToolCall" => compact_mcp_tool_item(item),
-        "dynamicToolCall" => compact_dynamic_tool_item(item),
-        "webSearch" => {
-            if let Some(action) = item.get_mut("action").and_then(Value::as_object_mut)
-                && let Some(queries) = action.get_mut("queries").and_then(Value::as_array_mut)
-                && queries.len() > 16
-            {
-                queries.truncate(16);
+        "mcpToolCall" => {
+            item.insert("arguments".to_owned(), json!({}));
+            item.remove("mcpAppUi");
+            item.remove("appContext");
+            if let Some(result) = item.get("result") {
+                let shown = result
+                    .get("structuredContent")
+                    .or_else(|| result.get("content"))
+                    .unwrap_or(result);
+                let content = json!([{ "type": "text", "text": truncated_preview(shown) }]);
+                item.insert("result".to_owned(), json!({ "content": content }));
             }
-            prune_map_to_scalar_and_small_strings(
-                item,
-                &["id", "type", "query", "status", "action"],
-            );
+        }
+        "dynamicToolCall" => {
+            item.insert("arguments".to_owned(), json!({}));
+            if let Some(items) = item.get("contentItems") {
+                let content = json!([{ "type": "inputText", "text": truncated_preview(items) }]);
+                item.insert("contentItems".to_owned(), content);
+            }
+        }
+        "webSearch" => {
+            if let Some(action) = object_mut(item, "action") {
+                clip_list(action, "queries", 16);
+            }
+            item.retain(|key, _| {
+                matches!(key.as_str(), "id" | "type" | "query" | "status" | "action")
+            });
         }
         "commandExecution" => {
             item.insert("commandActions".to_owned(), Value::Array(Vec::new()));
             clip_string_field(item, "aggregatedOutput", BOUNDED_PREVIEW_BYTES);
         }
-        "fileChange" => {
-            if let Some(changes) = item.get_mut("changes").and_then(Value::as_array_mut)
-                && changes.len() > BOUNDED_FILE_CHANGES_KEEP
-            {
-                changes.truncate(BOUNDED_FILE_CHANGES_KEEP);
-            }
-        }
+        "fileChange" => clip_list(item, "changes", BOUNDED_FILE_CHANGES_KEEP),
         "reasoning" => {
-            compact_text_list_field(item, "summary");
-            compact_text_list_field(item, "content");
+            for key in ["summary", "content"] {
+                if let Some(list) = item.get(key) {
+                    let text = preview(list);
+                    item.insert(key.to_owned(), json!([text]));
+                }
+            }
         }
         "agentMessage" | "userMessage" => {
-            compact_message_content(item);
-        }
-        "plan" => {
-            if let Some(steps) = item.get_mut("steps").and_then(Value::as_array_mut)
-                && steps.len() > BOUNDED_ARRAY_KEEP
-            {
-                steps.truncate(BOUNDED_ARRAY_KEEP);
+            if let Some(content) = item.get("content") {
+                let content = json!([{ "type": "text", "text": preview(content) }]);
+                item.insert("content".to_owned(), content);
             }
         }
+        "plan" => clip_list(item, "steps", BOUNDED_ARRAY_KEEP),
         "collabAgentToolCall" | "subAgentActivity" => {
-            if let Some(receivers) = item
-                .get_mut("receiverThreadIds")
-                .and_then(Value::as_array_mut)
-                && receivers.len() > BOUNDED_ARRAY_KEEP
-            {
-                receivers.truncate(BOUNDED_ARRAY_KEEP);
-            }
-            if let Some(states) = item.get_mut("agentsStates").and_then(Value::as_object_mut)
-                && states.len() > BOUNDED_ARRAY_KEEP
-            {
-                let keys: Vec<String> = states.keys().skip(BOUNDED_ARRAY_KEEP).cloned().collect();
-                for k in keys {
-                    states.remove(&k);
-                }
+            clip_list(item, "receiverThreadIds", BOUNDED_ARRAY_KEEP);
+            if let Some(states) = object_mut(item, "agentsStates") {
+                let mut kept = 0..BOUNDED_ARRAY_KEEP;
+                states.retain(|_, _| kept.next().is_some());
             }
             item.remove("prompt");
         }
-        _ => {
-            item.clear();
-            item.insert("type".to_owned(), Value::String(kind));
-            item.insert("id".to_owned(), Value::String(item_id));
-        }
+        _ => keep_only_identity(item),
     }
 }
 
-fn compact_mcp_tool_item(item: &mut Map<String, Value>) {
-    item.insert("arguments".to_owned(), Value::Object(Map::new()));
-    item.remove("mcpAppUi");
-    item.remove("appContext");
-    if let Some(result) = item.get("result") {
-        let mut preview = String::new();
-        if let Some(structured) = result.get("structuredContent") {
-            write_bounded_json_preview(structured, &mut preview, BOUNDED_PREVIEW_BYTES);
-        } else if let Some(content) = result.get("content") {
-            write_bounded_json_preview(content, &mut preview, BOUNDED_PREVIEW_BYTES);
-        } else {
-            write_bounded_json_preview(result, &mut preview, BOUNDED_PREVIEW_BYTES);
-        }
-        if !preview.ends_with(TRUNCATED_PAYLOAD_SUFFIX) {
-            preview.push_str(TRUNCATED_PAYLOAD_SUFFIX);
-        }
-        item.insert(
-            "result".to_owned(),
-            json!({
-                "content": [{ "type": "text", "text": preview }]
-            }),
-        );
-    }
-}
-
-fn compact_dynamic_tool_item(item: &mut Map<String, Value>) {
-    item.insert("arguments".to_owned(), Value::Object(Map::new()));
-    if let Some(items) = item.get("contentItems") {
-        let mut preview = String::new();
-        write_bounded_json_preview(items, &mut preview, BOUNDED_PREVIEW_BYTES);
-        if !preview.ends_with(TRUNCATED_PAYLOAD_SUFFIX) {
-            preview.push_str(TRUNCATED_PAYLOAD_SUFFIX);
-        }
-        item.insert(
-            "contentItems".to_owned(),
-            json!([{ "type": "inputText", "text": preview }]),
-        );
-    }
-}
-
-fn compact_text_list_field(item: &mut Map<String, Value>, key: &str) {
-    let Some(list) = item.get(key) else {
-        return;
-    };
+fn preview(value: &Value) -> String {
     let mut preview = String::new();
-    write_bounded_json_preview(list, &mut preview, BOUNDED_PREVIEW_BYTES);
-    item.insert(key.to_owned(), Value::Array(vec![Value::String(preview)]));
+    write_bounded_json_preview(value, &mut preview, BOUNDED_PREVIEW_BYTES);
+    preview
 }
 
-fn compact_message_content(item: &mut Map<String, Value>) {
-    if item.get("content").is_none() {
-        return;
+fn truncated_preview(value: &Value) -> String {
+    let mut preview = preview(value);
+    if !preview.ends_with(TRUNCATED_PAYLOAD_SUFFIX) {
+        preview.push_str(TRUNCATED_PAYLOAD_SUFFIX);
     }
-    let mut preview = String::new();
-    if let Some(content) = item.get("content") {
-        write_bounded_json_preview(content, &mut preview, BOUNDED_PREVIEW_BYTES);
-    }
-    item.insert(
-        "content".to_owned(),
-        json!([{ "type": "text", "text": preview }]),
-    );
-}
-
-fn compact_hook_params(params: &mut Map<String, Value>) {
-    if let Some(run) = params.get_mut("run").and_then(Value::as_object_mut)
-        && let Some(entries) = run.get_mut("entries").and_then(Value::as_array_mut)
-        && entries.len() > BOUNDED_ARRAY_KEEP
-    {
-        entries.truncate(BOUNDED_ARRAY_KEEP);
-    }
-}
-
-fn prune_map_to_scalar_and_small_strings(map: &mut Map<String, Value>, keep: &[&str]) {
-    let keys: Vec<String> = map
-        .keys()
-        .filter(|key| !keep.contains(&key.as_str()))
-        .cloned()
-        .collect();
-    for k in keys {
-        map.remove(&k);
-    }
+    preview
 }
 
 fn clip_string_field(map: &mut Map<String, Value>, key: &str, max_bytes: usize) {

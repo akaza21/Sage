@@ -35,9 +35,9 @@ impl AdmittedBindingRecord<'_> {
 
     pub fn has_model_discovery(&self) -> Result<bool, crate::service::CodexAdmissionRefusal> {
         let result = match (&self.binding, self.record.model_provider) {
-            (AdmittedBinding::Codex(binding), super::ModelProvider::CodexAccount) => binding
-                .model_discovery_available()
-                .map_err(RegistryAdmissionUnavailable::Codex),
+            (AdmittedBinding::Codex(binding), super::ModelProvider::CodexAccount) => {
+                Ok(binding.model_discovery_available())
+            }
             (AdmittedBinding::ClaudeSdk(_), super::ModelProvider::ClaudeAdapter) => Ok(false),
             (AdmittedBinding::StandardAcp { .. }, super::ModelProvider::NoAccountModels)
             | (AdmittedBinding::StandardAcp { .. }, super::ModelProvider::CuratedCliProbe) => {
@@ -46,6 +46,6 @@ impl AdmittedBindingRecord<'_> {
             (AdmittedBinding::PiNative(_), super::ModelProvider::NoAccountModels) => Ok(false),
             _ => Err(RegistryAdmissionUnavailable::Drift),
         };
-        result.map_err(|reason| sage_binding_codex::CodexAdmissionUnavailable::from(reason).into())
+        result.map_err(sage_binding_codex::CodexAdmissionUnavailable::from)
     }
 }

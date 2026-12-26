@@ -268,7 +268,7 @@ impl BindingRegistry {
         binding_id: &str,
     ) -> Result<AdmittedBindingRecord<'_>, RegistryUnavailable> {
         self.route(binding_id)?.admit().map_err(|reason| {
-            RegistryUnavailable::Admission(CodexAdmissionUnavailable::from(reason).into())
+            RegistryUnavailable::Admission(CodexAdmissionUnavailable::from(reason))
         })
     }
 

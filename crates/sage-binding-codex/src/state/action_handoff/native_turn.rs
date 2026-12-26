@@ -33,22 +33,14 @@ impl CodexAdapter {
         turn: &str,
     ) -> Result<Option<ScopedExternalId>, AdapterError> {
         let id = ExternalId::new("externalTurnId", turn.to_owned())?;
-        if self.active_turn_id.is_some()
-            || self.provisional_turn.is_some()
+        if self.turn_in_progress()
             || self.action_handoff.is_some()
-            || self.turn_start_correlations.has_pending()
-            || self.turn_start_correlations.knows(&id)
-            || self
-                .previous_turn
-                .as_ref()
-                .is_some_and(|previous| previous.id == id)
+            || self.turn_starts.knows(&id)
+            || self.turn_is_terminal(turn)
         {
             return Ok(None);
         }
-        let thread = self
-            .external_thread_id
-            .clone()
-            .ok_or(AdapterError::SessionUnavailable)?;
+        let thread = self.thread()?;
         if self.native_turn.announced.replace(id).is_some() {
             return Err(AdapterError::IdentityConflict);
         }
@@ -97,7 +89,7 @@ impl CodexAdapter {
             .pending_access
             .is_some_and(|(request_id, asked)| {
                 self.pending_kind(request_id).is_some()
-                    && self.turn_start_correlations.is_pending(request_id)
+                    && self.turn_starts.is_pending(request_id)
                     && self.thread_access_overrides(asked)
             })
     }
@@ -136,19 +128,11 @@ impl CodexAdapter {
         &mut self,
         client_message_id: RequiredText<512>,
     ) -> Result<ScopedExternalId, AdapterError> {
-        let id = self
-            .native_turn
-            .announced
-            .take()
-            .ok_or(AdapterError::TurnIntentConflict)?;
-        if self.active_turn_id.is_some() || self.provisional_turn.is_some() {
+        let announced = self.native_turn.announced.take();
+        let id = announced.ok_or(AdapterError::TurnIntentConflict)?;
+        if self.active_turn.is_some() || self.provisional_turn.is_some() {
             return Err(AdapterError::TurnIntentConflict);
         }
-        self.active_turn_client_message_id = Some(client_message_id);
-        self.active_item_terminals.clear();
-        self.active_unretried_error_fingerprints.clear();
-        self.active_terminal_id_bytes = 0;
-        self.active_turn_id = Some(id.clone());
-        self.scoped_turn(id.as_str())
+        Ok(self.begin_turn(id, client_message_id))
     }
 }

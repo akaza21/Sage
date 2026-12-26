@@ -77,12 +77,8 @@ impl RateLimits {
 
     fn merge_sparse(&mut self, bucket: RateLimitBucket) {
         if let Some(known) = self.buckets.iter_mut().find(|known| known.id == bucket.id) {
-            if bucket.name.is_some() {
-                known.name = bucket.name;
-            }
-            if bucket.plan.is_some() {
-                known.plan = bucket.plan;
-            }
+            known.name = bucket.name.or(known.name.take());
+            known.plan = bucket.plan.or(known.plan.take());
             known.reached = bucket.reached;
             for incoming in bucket.windows {
                 let exact = incoming
@@ -97,12 +93,8 @@ impl RateLimits {
                 if let Some(idx) = slot_idx {
                     let existing = &mut known.windows[idx];
                     existing.used_percent = incoming.used_percent;
-                    if incoming.minutes.is_some() {
-                        existing.minutes = incoming.minutes;
-                    }
-                    if incoming.resets_at.is_some() {
-                        existing.resets_at = incoming.resets_at;
-                    }
+                    existing.minutes = incoming.minutes.or(existing.minutes);
+                    existing.resets_at = incoming.resets_at.or(existing.resets_at);
                 } else if known.windows.len() < MAX_USAGE_WINDOWS {
                     known.windows.push(incoming);
                 }
@@ -150,7 +142,7 @@ impl RateLimits {
 }
 
 pub(crate) fn pushed_bucket(params: &Map<String, Value>) -> Option<RateLimitBucket> {
-    bucket(params.get("rateLimits")?.as_object()?, None)
+    bucket(params.object("rateLimits")?, None)
 }
 
 fn bucket(value: &Map<String, Value>, key: Option<&str>) -> Option<RateLimitBucket> {
@@ -158,7 +150,7 @@ fn bucket(value: &Map<String, Value>, key: Option<&str>) -> Option<RateLimitBuck
         .into_iter()
         .enumerate()
         .filter_map(|(slot, key)| {
-            let window = value.get(key)?.as_object()?;
+            let window = value.object(key)?;
             let number = |key| window.get(key).and_then(Value::as_i64);
             Some(Window {
                 slot: slot as u8,
@@ -171,7 +163,7 @@ fn bucket(value: &Map<String, Value>, key: Option<&str>) -> Option<RateLimitBuck
     let reached = value
         .get("rateLimitReachedType")
         .is_some_and(|reached| !reached.is_null())
-        || value.get("spendControlReached") == Some(&Value::Bool(true));
+        || value.flag("spendControlReached") == Some(true);
     (!windows.is_empty() || reached).then(|| RateLimitBucket {
         id: text(value, "limitId")
             .or_else(|| key.filter(|key| key.len() <= 128).map(str::to_owned)),

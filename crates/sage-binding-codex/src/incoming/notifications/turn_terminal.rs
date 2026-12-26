@@ -2,11 +2,12 @@ use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ServerRequestState, TerminalUpdate, TurnState};
+use sage_core::limits::LIMITS;
 
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError,
-    error_info::{failure_reason, fallback_failure_reason},
-    support::{error_payload, identity, text},
+    error_info::failure_reason,
+    support::{error_payload, expect_thread, text},
 };
 use super::{hooks::cancelled_hooks, plan};
 
@@ -14,11 +15,10 @@ pub(super) fn turn_completed(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let thread_id = text(params, "threadId", 512)?;
-    adapter.expect_thread(thread_id).map_err(identity)?;
+    let thread_id = expect_thread(adapter, params)?;
     let turn = params.object("turn").ok_or(IngressError::Malformed)?;
     let external = text(turn, "id", 512)?;
-    adapter.expect_turn(external).map_err(identity)?;
+    adapter.expect_turn(external)?;
     let state = match text(turn, "status", 32)? {
         "completed" => TurnState::Completed,
         "interrupted" if adapter.stopped_by_user(external) => TurnState::Cancelled,
@@ -26,41 +26,29 @@ pub(super) fn turn_completed(
         "failed" => TurnState::Failed,
         _ => return Err(IngressError::Malformed),
     };
-    let terminal_error = if state == TurnState::Failed {
-        turn.get("error")
-            .filter(|value| !value.is_null())
-            .map(|value| {
-                let error = value.as_object().ok_or(IngressError::Malformed)?;
-                let message = text(
-                    error,
-                    "message",
-                    sage_core::limits::LIMITS.wire.error_bytes as usize,
-                )?;
-                let payload = error_payload("codex", message, false)?;
-                let id = adapter.scoped_turn(external).map_err(identity)?;
-                let failure = failure_reason(id.clone(), error, message)
-                    .or_else(|| fallback_failure_reason(id, message));
-                Ok::<_, IngressError>((
-                    (!adapter.has_unretried_error(external, message)).then_some(payload),
-                    failure,
-                ))
-            })
-            .transpose()?
-    } else {
-        None
-    };
-    let (terminal_error, failure) = terminal_error.unwrap_or_default();
+    let error = turn
+        .get("error")
+        .filter(|error| state == TurnState::Failed && !error.is_null());
+    let mut failure_events = Vec::new();
+    if let Some(error) = error {
+        let error = error.as_object().ok_or(IngressError::Malformed)?;
+        let message = text(error, "message", LIMITS.wire.error_bytes as usize)?;
+        let payload = error_payload("codex", message, false)?;
+        let id = adapter.scoped_turn(external)?;
+        if !adapter.has_unretried_error(external, message) {
+            failure_events.push(IncomingEvent::Error(payload));
+        }
+        failure_events
+            .extend(failure_reason(id, error, message).map(IncomingEvent::TerminalReason));
+    }
     let plan = (state == TurnState::Completed)
         .then(|| adapter.turn_plan(external))
         .flatten();
-    match adapter
-        .accept_turn_terminal(external, state)
-        .map_err(identity)?
-    {
+    match adapter.accept_turn_terminal(external, state)? {
         TerminalUpdate::Apply => {
             adapter.clear_command_items();
             adapter.clear_running_mcp_tools();
-            let id = adapter.scoped_turn(external).map_err(identity)?;
+            let id = adapter.scoped_turn(external)?;
             let mut events = cancelled_hooks(adapter, thread_id)?;
             for request in adapter.open_permissions(external) {
                 events.extend(withdrawn_question(adapter, &request)?);
@@ -73,12 +61,7 @@ pub(super) fn turn_completed(
                     ItemLifecycle::Completed,
                 )?);
             }
-            if let Some(payload) = terminal_error {
-                events.push(IncomingEvent::Error(payload));
-            }
-            if let Some(failure) = failure {
-                events.push(IncomingEvent::TerminalReason(failure));
-            }
+            events.extend(failure_events);
             events.push(IncomingEvent::Turn { id, state });
             Ok(IngressDisposition::Events(events))
         }
@@ -91,21 +74,16 @@ fn withdrawn_question(
     adapter: &mut CodexAdapter,
     request: &str,
 ) -> Result<Vec<IncomingEvent>, IngressError> {
-    let bytes = adapter
-        .cancelled_permission_response(request)
-        .map_err(identity)?;
-    let resolved = adapter
-        .resolve_external_permission(request)
-        .map_err(identity)?;
-    Ok(
-        resolved.map_or_else(Vec::new, |(turn_id, external_request)| {
-            let withdrawn = IncomingEvent::PermissionResolved {
-                turn_id,
-                external_request,
-                state: ServerRequestState::Cancelled,
-            };
-            let reply = bytes.map(|bytes| IncomingEvent::HostToolReply { bytes });
-            [withdrawn].into_iter().chain(reply).collect()
-        }),
-    )
+    let bytes = adapter.cancelled_permission_response(request)?;
+    let resolved = adapter.resolve_external_permission(request)?;
+    let withdrawn = resolved.map(|(turn_id, external_request)| {
+        let reply = bytes.map(|bytes| IncomingEvent::HostToolReply { bytes });
+        let withdrawn = IncomingEvent::PermissionResolved {
+            turn_id,
+            external_request,
+            state: ServerRequestState::Cancelled,
+        };
+        [withdrawn].into_iter().chain(reply)
+    });
+    Ok(withdrawn.into_iter().flatten().collect())
 }

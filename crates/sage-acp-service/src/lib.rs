@@ -59,10 +59,7 @@ pub use delegation::wire::{
 };
 pub use delegation::{AGENTS_MCP_BRIDGE_ARG, access_rank, clamp_access_mode};
 pub use error::{BrowserAttachmentError, BrowserTabQueryError};
-pub use ipc::{
-    CodexAuthPhase, CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount,
-    CodexDiscoveryResponse, GetCodexDiscoveryRequest,
-};
+pub use ipc::{CodexDiscoveryAccount, CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 pub use prompt_mentions::{MentionRoot, mention_tokens, resolve as resolve_mentions};
 pub use sage_binding_acp::configure_antigravity_models_cache_path;
 #[cfg(any(test, feature = "test-support"))]
@@ -105,13 +102,11 @@ pub use service::standard_auth::{
 pub use service::usage_probe::{QuotaProbeTrigger, should_probe_harness_quota};
 pub use service::{
     AcpHost, AcpHostError, AcpService, ChatForkError, ChildTranscriptRead,
-    ChildTranscriptReadError, CodexAdmissionRefusal, CodexApiKey, CodexAuthAction,
-    CodexAuthManager, CodexAuthWindow, CodexDiscoveryManager, CodexDiscoveryWindow,
+    ChildTranscriptReadError, CodexAdmissionRefusal, CodexDiscoveryManager, CodexDiscoveryWindow,
     CodexLaunchSetupError, CodexRunError, CodexSessionError, CustomExecutableRefusal, HostFuture,
     ImportLister, ImportedHistory, LIVE_RUNTIME_LANES, ListedSessions, McpListenerGuard,
-    NativeReadError, PermissionDecisionIntent, PermissionDecisionResponse, PreparedCodexAuth,
-    PreparedCodexDiscovery, QueueError, ServiceHostConfig, SessionDispatchError,
-    explicit_close_deadline,
+    NativeReadError, PermissionDecisionIntent, PermissionDecisionResponse, PreparedCodexDiscovery,
+    QueueError, ServiceHostConfig, SessionDispatchError, explicit_close_deadline,
 };
 pub use transcript_quote::{QuoteKind, TranscriptQuoteContext};
 

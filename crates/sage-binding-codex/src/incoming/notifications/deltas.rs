@@ -1,15 +1,15 @@
 use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
+use super::super::{
+    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ItemUpdateMode, command_row,
+    support::{expect_thread_and_turn, text},
+    unprojected,
+};
+use super::items::current_item;
 use crate::state::ExternalKind;
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::ItemLifecycle};
 use sage_core::limits::LIMITS;
-
-use super::super::{
-    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ItemUpdateMode,
-    normalize_materialized_command,
-    support::{content, expect_thread_and_turn, identity, text},
-};
 
 pub(super) enum DeltaKind {
     Text,
@@ -17,94 +17,83 @@ pub(super) enum DeltaKind {
     Plan,
 }
 
+fn open_item<'a>(
+    adapter: &CodexAdapter,
+    params: &'a Map<String, Value>,
+) -> Result<Option<(&'a str, &'a str)>, IngressError> {
+    let turn = expect_thread_and_turn(adapter, params)?;
+    if adapter.turn_is_terminal(turn) {
+        return Ok(None);
+    }
+    let external = text(params, "itemId", 512)?;
+    Ok((!adapter.item_is_terminal(turn, external)).then_some((turn, external)))
+}
+
 pub(super) fn summary_part_added(
-    adapter: &mut CodexAdapter,
+    adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let Some(index) = params.number("summaryIndex") else {
-        expect_thread_and_turn(adapter, params)?;
-        super::super::record_unprojected("item/reasoning/summaryPartAdded");
-        return Ok(IngressDisposition::IgnoredLate);
-    };
-    if index == 0 {
-        expect_thread_and_turn(adapter, params)?;
-        return Ok(IngressDisposition::IgnoredLate);
+    match params.number("summaryIndex") {
+        None => {
+            expect_thread_and_turn(adapter, params)?;
+            unprojected("item/reasoning/summaryPartAdded")
+        }
+        Some(0) => {
+            expect_thread_and_turn(adapter, params)?;
+            Ok(IngressDisposition::IgnoredLate)
+        }
+        Some(_) => delta_event(adapter, params, DeltaKind::Thought, Some("\n\n")),
     }
-    delta_event(adapter, params, DeltaKind::Thought, Some("\n\n"))
 }
 
 pub(super) fn command_output_delta(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let turn = expect_thread_and_turn(adapter, params)?;
-    if adapter.turn_is_terminal(turn) {
+    let Some((turn, external)) = open_item(adapter, params)? else {
         return Ok(IngressDisposition::IgnoredLate);
-    }
-    let external = text(params, "itemId", 512)?;
-    if adapter.item_is_terminal(turn, external) {
-        return Ok(IngressDisposition::IgnoredLate);
-    }
+    };
     let delta = params
         .text("delta")
         .filter(|value| value.len() <= LIMITS.wire.frame_bytes as usize && !value.contains('\0'))
         .ok_or(IngressError::Malformed)?;
     let command = adapter.append_command_output_delta(turn, external, delta)?;
-    let (payload, tool_state, terminal) = normalize_materialized_command(&command)?;
-    if terminal.is_some() || tool_state.is_none() {
-        return Err(IngressError::Malformed);
-    }
-    let id = adapter
-        .scoped_in_turn(ExternalKind::Item, turn, external)
-        .map_err(identity)?;
-    adapter.commit_command_item(turn, external, command)?;
-    Ok(IncomingEvent::Item {
-        id,
-        lifecycle: ItemLifecycle::Streaming,
-        tool_state,
-        payload,
-        update_mode: ItemUpdateMode::Replace,
-    }
-    .into())
+    let (payload, tool_state, _) = command_row(&command.next, command.status, command.output)?;
+    let lifecycle = ItemLifecycle::Streaming;
+    let event = current_item(adapter, turn, external, lifecycle, tool_state, payload)?;
+    adapter.commit_command_item(turn, external, command.next)?;
+    Ok(event.into())
 }
 
 pub(super) fn delta_event(
-    adapter: &mut CodexAdapter,
+    adapter: &CodexAdapter,
     params: &Map<String, Value>,
     kind: DeltaKind,
     literal: Option<&str>,
 ) -> Result<IngressDisposition, IngressError> {
-    let turn = expect_thread_and_turn(adapter, params)?;
-    if adapter.turn_is_terminal(turn) {
+    let Some((turn, external)) = open_item(adapter, params)? else {
         return Ok(IngressDisposition::IgnoredLate);
-    }
-    let external = text(params, "itemId", 512)?;
-    if adapter.item_is_terminal(turn, external) {
-        return Ok(IngressDisposition::IgnoredLate);
-    }
+    };
     let value = match literal {
-        Some(literal) => literal.to_owned(),
-        None => text(params, "delta", 262_144)?.to_owned(),
+        Some(literal) => literal,
+        None => text(params, "delta", 262_144)?,
     };
     let payload = match kind {
         DeltaKind::Text => NormalizedPayload::Text {
-            text: SafeText::new("text", value).map_err(content)?,
+            text: SafeText::new("text", value)?,
             phase: None,
         },
         DeltaKind::Thought => NormalizedPayload::ThoughtSummary {
-            summary: SafeText::new("summary", value).map_err(content)?,
+            summary: SafeText::new("summary", value)?,
             duration_ms: None,
             estimated_tokens: None,
         },
         DeltaKind::Plan => NormalizedPayload::Plan {
-            summary: SafeText::new("plan", value).map_err(content)?,
+            summary: SafeText::new("plan", value)?,
         },
     };
-    let id = adapter
-        .scoped_in_turn(ExternalKind::Item, turn, external)
-        .map_err(identity)?;
     Ok(IncomingEvent::Item {
-        id,
+        id: adapter.scoped_in_turn(ExternalKind::Item, turn, external)?,
         lifecycle: ItemLifecycle::Streaming,
         tool_state: None,
         payload,

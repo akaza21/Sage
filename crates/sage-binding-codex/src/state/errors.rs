@@ -1,24 +1,12 @@
-use crate::{
-    incoming::{IncomingEvent, IngressDisposition},
-    manifest::Platform,
-    request::RequestError,
-};
+use crate::{manifest::Platform, request::RequestError};
+use sage_acp_protocol::contract::ContractError;
 
-pub(super) fn observed_platform() -> Platform {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        Platform::MacosAarch64
-    }
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    {
-        Platform::MacosX86_64
-    }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
+pub(super) const fn observed_platform() -> Platform {
+    if cfg!(target_os = "linux") {
         Platform::LinuxX86_64
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
+    } else if cfg!(target_os = "macos") {
+        Platform::MacosAarch64
+    } else {
         Platform::WindowsX86_64
     }
 }
@@ -30,7 +18,7 @@ pub enum AdapterError {
     #[error(transparent)]
     Contract(#[from] sage_acp_protocol::contract::ContractError),
     #[error(transparent)]
-    Ingress(#[from] crate::incoming::IngressError),
+    Ingress(#[from] IngressError),
     #[error("outstanding request ledger is full")]
     PendingFull,
     #[error("duplicate outstanding request id")]
@@ -87,8 +75,64 @@ impl TurnStartedRejection {
     }
 }
 
-impl From<IncomingEvent> for IngressDisposition {
-    fn from(event: IncomingEvent) -> Self {
-        Self::Events(vec![event])
+impl From<AdapterError> for IngressError {
+    fn from(_: AdapterError) -> Self {
+        Self::Identity
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum IngressError {
+    #[error("incoming frame exceeds its byte limit")]
+    FrameBytes,
+    #[error("incoming JSON is malformed or structurally over limit")]
+    Malformed,
+    #[error("incoming response is not correlated to an outstanding request")]
+    Uncorrelated,
+    #[error("incoming message has a conflicting terminal fact")]
+    TerminalConflict,
+    #[error("incoming message exceeds a normalized collection limit")]
+    CollectionLimit,
+    #[error("incoming message identity is invalid or foreign")]
+    Identity,
+    #[error("incoming normalized content is invalid")]
+    Content,
+    #[error("initialize response lacks the required pinned capability evidence")]
+    CapabilityUnavailable,
+    #[error("incoming server request is unsupported and requires runtime teardown")]
+    UnsupportedServerRequest,
+    #[error("permission decline state is conflicting or over limit and requires runtime teardown")]
+    PermissionTeardownRequired,
+    #[error("Codex took the pending prompt into a Turn running under other access")]
+    TurnAccessRefused,
+    #[error("Codex reports that sign-in is required")]
+    SignInRequired,
+    #[error("Codex reports that the requested thread does not exist or has no rollout")]
+    SessionNotFound,
+}
+
+impl From<ContractError> for IngressError {
+    fn from(_: ContractError) -> Self {
+        Self::Content
+    }
+}
+
+pub(crate) fn ingress_error_note(error: IngressError) -> &'static str {
+    match error {
+        IngressError::FrameBytes => "incoming frame exceeded maximum byte limit",
+        IngressError::Malformed => "incoming frame failed Codex schema or shape validation",
+        IngressError::Uncorrelated => "incoming JSON-RPC response had no matching pending request",
+        IngressError::TerminalConflict => "incoming turn terminal conflicted with recorded state",
+        IngressError::CollectionLimit => "incoming collection exceeded normalized limit",
+        IngressError::Identity => "incoming frame arrived for a foreign or expired identity",
+        IngressError::Content => "incoming normalized content failed safety or size contract",
+        IngressError::CapabilityUnavailable => {
+            "initialize reply omitted required protocol capability"
+        }
+        IngressError::UnsupportedServerRequest => "harness sent an unsupported server request",
+        IngressError::PermissionTeardownRequired => "permission decline state required teardown",
+        IngressError::TurnAccessRefused => "harness started a turn under mismatched access mode",
+        IngressError::SignInRequired => "harness reported sign-in required on RPC response",
+        IngressError::SessionNotFound => "harness reported requested thread not found on resume",
     }
 }

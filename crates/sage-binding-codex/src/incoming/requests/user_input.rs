@@ -8,7 +8,7 @@ use sage_acp_protocol::{
 
 use super::super::{
     IncomingEvent, IngressDisposition, IngressError, record_unprojected,
-    support::{identity, sanitize, text},
+    support::{sanitize, text},
 };
 use super::{
     ASYNC_USER_INPUT_TOOL, CodexAdapter, PendingServerRequest, USER_INPUT_METHOD,
@@ -28,7 +28,7 @@ pub(super) fn request(
     let turn = text(params, "turnId", 512)?;
     let item = text(params, "itemId", 512)?;
     let bytes = reply(id, "result", json!({"answers": {}}))?;
-    let Some(turn) = adapter.turn_that_asks(thread, turn).map_err(identity)? else {
+    let Some(turn) = adapter.turn_that_asks(thread, turn)? else {
         return Ok(IncomingEvent::HostToolReply { bytes }.into());
     };
     let payload = parse(params).and_then(|request| question_payload(SUMMARY, None, request));

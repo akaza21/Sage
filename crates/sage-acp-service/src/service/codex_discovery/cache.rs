@@ -7,8 +7,7 @@ use sage_acp_protocol::{
     intent::{BindingId, ModelId},
 };
 use sage_binding_codex::{
-    CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryModel, CodexDiscoveryRunError,
-    CodexProjectRootAuthority,
+    CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryRunError, CodexProjectRootAuthority,
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -252,11 +251,7 @@ pub(super) fn response_from(
             CodexAccountSnapshot::ProviderManaged => CodexDiscoveryAccount::ProviderManaged,
             CodexAccountSnapshot::SignedOut => CodexDiscoveryAccount::SignedOut,
         },
-        models: content
-            .models
-            .iter()
-            .map(CodexDiscoveryModel::from)
-            .collect(),
+        models: content.models.clone(),
         default_model_id: content.default_model_id.clone(),
     }
 }

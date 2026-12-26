@@ -16,7 +16,6 @@ pub fn admit_discovered_codex_with_config_dir(
         return false;
     };
     if let Some(existing) = registration.admitted()
-        && existing.is_observed()
         && existing.codex_home() == config_dir
         && existing.revalidate().is_ok()
         && candidate.executable.canonicalize().ok().as_deref()

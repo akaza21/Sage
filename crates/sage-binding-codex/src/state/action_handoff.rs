@@ -1,8 +1,8 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use sage_acp_core::PROVISIONAL_TURN_HANDOFF_MILLIS;
-
-use super::{AdapterError, CodexAdapter, RequestKind, TurnStartFailure};
+use super::{
+    AdapterError, CodexAdapter, RequestKind, TurnStartFailure, provisional::handoff_deadline,
+};
 
 mod native_turn;
 pub(super) use native_turn::NativeTurn;
@@ -18,7 +18,7 @@ impl CodexAdapter {
         if self.pending_kind(id) != Some(RequestKind::Compact) {
             return Err(AdapterError::TurnIntentConflict);
         }
-        if !self.turn_start_correlations.is_pending(id) {
+        if !self.turn_starts.is_pending(id) {
             return self.finish_turn_start_response(id);
         }
         if self.action_handoff.is_some() {
@@ -27,14 +27,14 @@ impl CodexAdapter {
         self.take_pending(id);
         self.action_handoff = Some(ActionHandoff {
             request_id: id,
-            deadline: Instant::now() + Duration::from_millis(PROVISIONAL_TURN_HANDOFF_MILLIS),
+            deadline: handoff_deadline(),
         });
         Ok(())
     }
 
     pub(super) fn retire_action_handoff(&mut self) -> Result<(), AdapterError> {
         match self.action_handoff.take() {
-            Some(handoff) => self.turn_start_correlations.consume(handoff.request_id),
+            Some(handoff) => self.turn_starts.consume(handoff.request_id),
             None => Ok(()),
         }
     }
@@ -45,8 +45,8 @@ impl CodexAdapter {
             .take()
             .ok_or(AdapterError::TurnIntentConflict)?;
         self.deferred_interrupt = false;
-        let failure = self.fail_correlation(handoff.request_id)?;
-        self.turn_start_correlations.consume(handoff.request_id)?;
+        let failure = self.fail_start(handoff.request_id)?;
+        self.turn_starts.consume(handoff.request_id)?;
         Ok(failure)
     }
 
@@ -55,13 +55,11 @@ impl CodexAdapter {
     }
 
     pub(super) fn action_handoff_expired(&self) -> bool {
-        self.action_handoff
-            .as_ref()
-            .is_some_and(|handoff| Instant::now() >= handoff.deadline)
+        (self.action_handoff.as_ref()).is_some_and(|handoff| Instant::now() >= handoff.deadline)
     }
 
     pub fn defer_cancel(&mut self) -> bool {
-        if self.active_turn_id.is_some() || !self.turn_start_correlations.has_pending() {
+        if self.active_turn.is_some() || !self.turn_starts.has_pending() {
             return false;
         }
         self.deferred_interrupt = true;
@@ -69,10 +67,8 @@ impl CodexAdapter {
     }
 
     pub(crate) fn take_deferred_interrupt(&mut self) -> bool {
-        if !self.deferred_interrupt || self.active_turn_id.is_none() {
-            return false;
-        }
-        self.deferred_interrupt = false;
-        true
+        let due = self.deferred_interrupt && self.active_turn.is_some();
+        self.deferred_interrupt &= !due;
+        due
     }
 }

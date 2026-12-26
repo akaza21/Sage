@@ -4,14 +4,11 @@ impl CodexRuntime {
     pub(in crate::runtime) fn record_browser_failure_diagnostic(
         &mut self,
         disposition: &IngressDisposition,
-        frame: &[u8],
+        value: &serde_json::Value,
     ) {
         if self.browser_failure_warning_logged {
             return;
         }
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(frame) else {
-            return;
-        };
         let failure = (value["method"] == "mcpServer/startupStatus/updated"
             && value["params"]["name"] == "sage-browser"
             && value["params"]["status"] == "failed")

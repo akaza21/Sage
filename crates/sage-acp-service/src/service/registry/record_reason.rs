@@ -13,7 +13,6 @@ impl BindingRecord {
             Admission::Codex(admission) => admission.unavailable().map(|reason| match reason {
                 Codex::IndependentAdmission => HarnessUnavailableReason::AdmissionIncomplete,
                 Codex::Drift => HarnessUnavailableReason::DriftDetected,
-                Codex::Projection(_) => HarnessUnavailableReason::CapabilityProjectionUnavailable,
             }),
             Admission::CustomAcp(admission) => {
                 admission.unavailable().map(|reason| reason.reason())

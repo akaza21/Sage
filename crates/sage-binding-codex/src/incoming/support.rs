@@ -17,15 +17,17 @@ pub(crate) use sanitize::{
     sanitized_command_line, sanitized_command_line_with_roots, sanitized_command_output,
 };
 
-pub(crate) fn command_cwd<M: ResourceMapper + ?Sized>(
-    item: &Map<String, Value>,
+pub(crate) fn is_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
+        && !path.contains('\0')
+}
+
+pub(crate) fn mapped_path<M: ResourceMapper + ?Sized>(
+    path: Option<&str>,
     mapper: &M,
 ) -> Option<SafeResourceLocation> {
-    let path = item.text("cwd").filter(|path| {
-        !path.is_empty()
-            && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
-            && !path.contains('\0')
-    })?;
+    let path = path.filter(|path| is_path(path))?;
     Some(match mapper.map_existing(path) {
         Ok(resource) => SafeResourceLocation::Resource { resource },
         Err(reason) => SafeResourceLocation::unavailable(reason),
@@ -42,12 +44,19 @@ pub(super) fn expect_thread_and_turn<'a>(
     adapter: &CodexAdapter,
     params: &'a Map<String, Value>,
 ) -> Result<&'a str, IngressError> {
-    adapter
-        .expect_thread(text(params, "threadId", 512)?)
-        .map_err(identity)?;
+    expect_thread(adapter, params)?;
     let turn = turn_of(params).ok_or(IngressError::Malformed)?;
-    adapter.expect_turn(turn).map_err(identity)?;
+    adapter.expect_turn(turn)?;
     Ok(turn)
+}
+
+pub(super) fn expect_thread<'a>(
+    adapter: &CodexAdapter,
+    params: &'a Map<String, Value>,
+) -> Result<&'a str, IngressError> {
+    let thread = text(params, "threadId", 512)?;
+    adapter.expect_thread(thread)?;
+    Ok(thread)
 }
 
 pub(super) fn turn_of(params: &Map<String, Value>) -> Option<&str> {
@@ -56,91 +65,17 @@ pub(super) fn turn_of(params: &Map<String, Value>) -> Option<&str> {
         .or_else(|| params.get("turn")?.get("id")?.as_str())
 }
 
-pub(super) fn parse_usage(params: &Map<String, Value>) -> Result<NormalizedPayload, IngressError> {
-    let last = params
-        .object("tokenUsage")
-        .and_then(|usage| usage.get("last"))
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
-    let input_tokens = last.number("inputTokens").ok_or(IngressError::Malformed)?;
-    let output_tokens = last.number("outputTokens").ok_or(IngressError::Malformed)?;
-    let context_window = params
-        .object("tokenUsage")
-        .and_then(|usage| usage.get("modelContextWindow"))
-        .and_then(Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|value| *value > 0);
-    Ok(NormalizedPayload::Usage {
-        input_tokens,
-        output_tokens,
-        context_window,
+pub(super) fn parse_usage(params: &Map<String, Value>) -> Option<NormalizedPayload> {
+    let usage = params.object("tokenUsage")?;
+    let last = usage.object("last")?;
+    Some(NormalizedPayload::Usage {
+        input_tokens: last.number("inputTokens")?,
+        output_tokens: last.number("outputTokens")?,
+        context_window: usage
+            .number("modelContextWindow")
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value > 0),
     })
-}
-
-pub(super) fn parse_turn_spend(
-    adapter: &mut CodexAdapter,
-    turn_id: &str,
-    params: &Map<String, Value>,
-) -> Option<sage_acp_protocol::usage::TurnSpendReport> {
-    let usage = params.get("tokenUsage")?.as_object()?;
-    let (delta_input, delta_cached, delta_output) = if let Some(total) = usage.object("total") {
-        let tot_in = total.number("inputTokens").unwrap_or(0);
-        let tot_cached = total.number("cachedInputTokens").unwrap_or(0);
-        let tot_out = total.number("outputTokens").unwrap_or(0);
-        let prev = adapter.usage_high_water;
-        let delta = if tot_in >= prev.0 && tot_cached >= prev.1 && tot_out >= prev.2 {
-            (tot_in - prev.0, tot_cached - prev.1, tot_out - prev.2)
-        } else {
-            (tot_in, tot_cached, tot_out)
-        };
-        adapter.usage_high_water = (tot_in, tot_cached, tot_out);
-        delta
-    } else {
-        let last = usage.get("last")?.as_object()?;
-        let cached = last.number("cachedInputTokens");
-        let reasoning = last.number("reasoningOutputTokens");
-        if cached.is_none() && reasoning.is_none() {
-            return None;
-        }
-        (
-            last.number("inputTokens").unwrap_or(0),
-            cached.unwrap_or(0),
-            last.number("outputTokens").unwrap_or(0),
-        )
-    };
-    let uncached_input = delta_input.saturating_sub(delta_cached);
-    let (acc_in, acc_out, acc_cached) = match &mut adapter.turn_spend_accum {
-        Some((tid, acc_in, acc_out, acc_cached)) if tid == turn_id => {
-            *acc_in = acc_in.saturating_add(uncached_input);
-            *acc_out = acc_out.saturating_add(delta_output);
-            *acc_cached = acc_cached.saturating_add(delta_cached);
-            (*acc_in, *acc_out, *acc_cached)
-        }
-        slot => {
-            *slot = Some((
-                turn_id.to_owned(),
-                uncached_input,
-                delta_output,
-                delta_cached,
-            ));
-            (uncached_input, delta_output, delta_cached)
-        }
-    };
-    if acc_in == 0 && acc_out == 0 && acc_cached == 0 {
-        return None;
-    }
-    Some(
-        sage_acp_protocol::usage::TurnSpendReport {
-            input_tokens: acc_in,
-            output_tokens: acc_out,
-            cache_read_tokens: acc_cached,
-            cache_write_tokens: 0,
-            cost_micros: None,
-            model_id: None,
-            provider_id: Some("openai".to_owned()),
-        }
-        .sanitized(),
-    )
 }
 
 pub(crate) fn validate_shape(value: &Value) -> Result<(), IngressError> {
@@ -220,7 +155,7 @@ pub(super) fn safe_text(
     if value.len() > max {
         return Err(IngressError::Content);
     }
-    SafeText::new(field, sanitize(value)).map_err(content)
+    Ok(SafeText::new(field, sanitize(value))?)
 }
 
 pub(super) fn error_payload(
@@ -233,8 +168,8 @@ pub(super) fn error_payload(
     }
     Ok(NormalizedPayload::Error {
         kind: None,
-        code: SafeText::new("errorCode", code).map_err(content)?,
-        message: SafeText::new("errorMessage", sanitize(message)).map_err(content)?,
+        code: SafeText::new("errorCode", code)?,
+        message: SafeText::new("errorMessage", sanitize(message))?,
         retryable,
         reason: None,
     })
@@ -249,8 +184,8 @@ pub(crate) fn is_browse_alias(label: &str) -> bool {
 
 pub(super) fn unsupported(kind: &str, summary: &str) -> Result<NormalizedPayload, IngressError> {
     Ok(NormalizedPayload::Unsupported {
-        external_kind: SafeText::new("externalKind", sanitize(kind)).map_err(content)?,
-        summary: SafeText::new("unsupportedSummary", summary).map_err(content)?,
+        external_kind: SafeText::new("externalKind", sanitize(kind))?,
+        summary: SafeText::new("unsupportedSummary", summary)?,
     })
 }
 
@@ -264,15 +199,9 @@ pub(super) fn request_id_text(value: &Value) -> Result<String, IngressError> {
         return Err(IngressError::Malformed);
     }
     let value = format!("{kind}:{value}");
-    if value.len() > 512 {
-        Err(IngressError::Malformed)
-    } else {
-        Ok(value)
-    }
-}
-
-pub(super) fn identity(_: AdapterError) -> IngressError {
-    IngressError::Identity
+    (value.len() <= 512)
+        .then_some(value)
+        .ok_or(IngressError::Malformed)
 }
 
 pub(super) fn capability(_: AdapterError) -> IngressError {
@@ -281,8 +210,4 @@ pub(super) fn capability(_: AdapterError) -> IngressError {
 
 pub(super) fn permission(_: AdapterError) -> IngressError {
     IngressError::PermissionTeardownRequired
-}
-
-pub(super) fn content(_: sage_acp_protocol::contract::ContractError) -> IngressError {
-    IngressError::Content
 }

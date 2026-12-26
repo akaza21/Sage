@@ -16,13 +16,8 @@ use sage_process::process_group::ProcessGroup as ProbeTree;
 #[cfg(windows)]
 use sage_process::process_tree::ProcessTree as ProbeTree;
 
-use super::{
-    CodexDiscoveryProtocol,
-    runner::{
-        CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoveryTransport, DiscoveryZeroProcess,
-        RevalidationCheckpoint,
-    },
-    usage_probe::{ProbedAccount, run_discovery_protocol_with_usage, run_usage_only},
+use super::runner::{
+    CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoverySession, DiscoveryTransport,
 };
 use crate::AdmittedCodexBinding;
 use sage_acp_core::{Frame, FrameError, FrameWriteOutcome, OutboundFrame, profile_directory};
@@ -37,33 +32,17 @@ const SETTLE_POLL: Duration = Duration::from_millis(5);
 const PROBE_BYTES: u64 = 4 * 1024 * 1024;
 const READER_STOP: Duration = Duration::from_millis(200);
 const MAX_UNRESOLVED: usize = 4;
-const PROBE_EPOCH: u64 = 1;
 
-fn probe(
+fn probing<R>(
     binding: &AdmittedCodexBinding,
     deadline: CodexDiscoveryDeadline,
     unresolved: &Arc<AtomicUsize>,
-) -> Option<ProbedAccount> {
+    run: impl FnOnce(DiscoverySession<'_, ProbeTransport<'_>>) -> Result<R, CodexDiscoveryRunError>,
+) -> Option<R> {
     let mut transport = spawn_probe_transport(binding, deadline, unresolved)?;
-    let runtime_epoch = RuntimeEpoch::new(PROBE_EPOCH).ok()?;
-    let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(binding, runtime_epoch);
-    run_discovery_protocol_with_usage(&mut protocol, &mut transport, PROBE_EPOCH, deadline).ok()
-}
-
-fn probe_usage_only(
-    binding: &AdmittedCodexBinding,
-    deadline: CodexDiscoveryDeadline,
-    unresolved: &Arc<AtomicUsize>,
-) -> sage_acp_protocol::usage::UsageProbeOutcome {
-    use sage_acp_protocol::usage::UsageProbeOutcome;
-    let Some(mut transport) = spawn_probe_transport(binding, deadline, unresolved) else {
-        return UsageProbeOutcome::TransientFailure;
-    };
-    let Ok(runtime_epoch) = RuntimeEpoch::new(PROBE_EPOCH) else {
-        return UsageProbeOutcome::TransientFailure;
-    };
-    let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(binding, runtime_epoch);
-    run_usage_only(&mut protocol, &mut transport, PROBE_EPOCH, deadline)
+    let epoch = RuntimeEpoch::new(1).ok()?;
+    let session = DiscoverySession::new(binding, epoch, &mut transport, deadline);
+    run(session).ok()
 }
 
 fn spawn_probe_transport<'a>(
@@ -71,9 +50,6 @@ fn spawn_probe_transport<'a>(
     deadline: CodexDiscoveryDeadline,
     unresolved: &Arc<AtomicUsize>,
 ) -> Option<ProbeTransport<'a>> {
-    if !binding.is_observed() {
-        return None;
-    }
     let left = unresolved.load(Ordering::Acquire);
     if left >= MAX_UNRESOLVED {
         tracing::warn!(
@@ -188,10 +164,8 @@ impl<'a> ProbeTransport<'a> {
 
     fn drain_output(&self, until: Instant) -> bool {
         loop {
-            match self
-                .frames
-                .recv_timeout(until.saturating_duration_since(Instant::now()))
-            {
+            let left = until.saturating_duration_since(Instant::now());
+            match self.frames.recv_timeout(left) {
                 Ok(_) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return true,
                 Err(mpsc::RecvTimeoutError::Timeout) => return false,
@@ -234,10 +208,9 @@ impl DiscoveryTransport for ProbeTransport<'_> {
             .write_all(frame.payload())
             .and_then(|()| stdin.write_all(b"\n"))
             .and_then(|()| stdin.flush());
-        match written {
-            Ok(()) => FrameWriteOutcome::Complete,
-            Err(_) => FrameWriteOutcome::ZeroByteFailure,
-        }
+        written.map_or(FrameWriteOutcome::ZeroByteFailure, |()| {
+            FrameWriteOutcome::Complete
+        })
     }
 
     fn read_frame(&mut self, timeout: Duration) -> Result<Option<Frame>, CodexDiscoveryRunError> {
@@ -251,7 +224,7 @@ impl DiscoveryTransport for ProbeTransport<'_> {
         }
     }
 
-    fn revalidate(&self, _: RevalidationCheckpoint) -> Result<(), CodexDiscoveryRunError> {
+    fn revalidate(&self) -> Result<(), CodexDiscoveryRunError> {
         self.binding
             .revalidate()
             .map_err(|_| CodexDiscoveryRunError::Drift)
@@ -264,10 +237,9 @@ impl DiscoveryTransport for ProbeTransport<'_> {
     fn terminate_zero(
         &mut self,
         _: bool,
-        deadline: CodexDiscoveryDeadline,
-    ) -> Result<DiscoveryZeroProcess, CodexDiscoveryRunError> {
-        self.tear_down(deadline.cleanup_end())?;
-        Ok(DiscoveryZeroProcess::reaped(PROBE_EPOCH))
+        cleanup_end: Instant,
+    ) -> Result<(), CodexDiscoveryRunError> {
+        self.tear_down(cleanup_end)
     }
 }
 
