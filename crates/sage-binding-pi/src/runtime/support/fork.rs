@@ -1,10 +1,10 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::{NativeCommand, NativeRequest, Operation, session_file_key};
+use crate::{Request, session_file_key};
 use sage_acp_core::{AdapterEgress, AdapterRuntimeError, NativeRpcReply, OrAdapterError};
-use sage_acp_protocol::intent::ExternalId;
+use sage_acp_protocol::{intent::ExternalId, session_control::ConversationTarget};
 
-use super::super::{PiRuntime, RequestKind};
+use super::super::PiRuntime;
 use super::session::{SESSION_DIR_SCAN_LIMIT, session_path};
 
 const MAX_TRACKED_FORKS: usize = 8;
@@ -24,7 +24,7 @@ pub(in crate::runtime) struct Fork {
 enum ForkStep {
     Selecting {
         home: String,
-        target: sage_acp_protocol::session_control::ConversationTarget,
+        target: ConversationTarget,
     },
     Cloning {
         home: String,
@@ -52,9 +52,9 @@ impl Drop for PiRuntime {
 }
 
 impl PiRuntime {
-    pub(in crate::runtime) fn begin_fork_at(
+    pub(in crate::runtime) fn begin_fork(
         &mut self,
-        target: sage_acp_protocol::session_control::ConversationTarget,
+        target: Option<ConversationTarget>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         if self.fork.is_some() || self.active_turn.is_some() {
             return Err(AdapterRuntimeError::Operation);
@@ -64,29 +64,13 @@ impl PiRuntime {
             return Err(AdapterRuntimeError::BatchCount);
         }
         let home = self.home_path().or_operation()?;
-        let egress = self.begin_native(NativeRequest::ForkMessages)?;
+        let (request, step) = match target {
+            Some(target) => (Request::ForkMessages, ForkStep::Selecting { home, target }),
+            None => (Request::Clone, ForkStep::Cloning { home }),
+        };
+        let egress = self.begin_native(request, Value::Null)?;
         let command_id = self.command_id(&egress)?;
-        self.fork = Some(Fork {
-            step: ForkStep::Selecting { home, target },
-            command_id,
-        });
-        Ok(egress)
-    }
-    pub(in crate::runtime) fn begin_fork(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if self.fork.is_some() || self.active_turn.is_some() {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        self.retry_fork_cleanup();
-        if self.forks.len() >= MAX_TRACKED_FORKS {
-            return Err(AdapterRuntimeError::BatchCount);
-        }
-        let home = self.home_path().or_operation()?;
-        let egress = self.begin_native(NativeRequest::Clone)?;
-        let command_id = self.command_id(&egress)?;
-        self.fork = Some(Fork {
-            step: ForkStep::Cloning { home },
-            command_id,
-        });
+        self.fork = Some(Fork { step, command_id });
         Ok(egress)
     }
 
@@ -107,40 +91,43 @@ impl PiRuntime {
 
     pub(super) fn fork_reply(
         &mut self,
-        command: NativeCommand,
+        command: Request,
         data: Option<Value>,
         awaited: bool,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         let step = self.fork.as_ref().or_frame()?.step.clone();
         let cancelled = data.as_ref().map(|data| data["cancelled"].as_bool());
-        let (step, request) = match (step, command) {
-            (ForkStep::Selecting { home, target }, NativeCommand::ForkMessages) => {
+        let (step, request, fields) = match (step, command) {
+            (ForkStep::Selecting { home, target }, Request::ForkMessages) => {
                 let entry = data.as_ref().and_then(|data| fork_entry(data, &target));
                 let Some(entry_id) = entry else {
                     self.fork = None;
                     return Ok(self.answer_fork(awaited, NativeRpcReply::Rejected));
                 };
-                (ForkStep::Cloning { home }, NativeRequest::Fork { entry_id })
-            }
-            (ForkStep::Cloning { home }, NativeCommand::Clone | NativeCommand::Fork) => {
-                match cancelled {
-                    None | Some(Some(true)) => {
-                        self.fork = None;
-                        return Ok(self.answer_fork(awaited, NativeRpcReply::Rejected));
-                    }
-                    Some(Some(false)) => (ForkStep::Reading { home }, NativeRequest::ForkState),
-                    Some(None) => return Err(self.lost_fork()),
-                }
-            }
-            (ForkStep::Reading { home }, NativeCommand::ForkState) => {
-                let fork = data.as_ref().and_then(fork_key);
-                let path = home.clone();
                 (
-                    ForkStep::Returning { home, fork },
-                    NativeRequest::ReturnToSession { path },
+                    ForkStep::Cloning { home },
+                    Request::Fork,
+                    json!({"entryId": entry_id}),
                 )
             }
-            (ForkStep::Returning { home, fork }, NativeCommand::ReturnToSession) => {
+            (ForkStep::Cloning { home }, Request::Clone | Request::Fork) => match cancelled {
+                None | Some(Some(true)) => {
+                    self.fork = None;
+                    return Ok(self.answer_fork(awaited, NativeRpcReply::Rejected));
+                }
+                Some(Some(false)) => (ForkStep::Reading { home }, Request::ForkState, Value::Null),
+                Some(None) => return Err(self.lost_fork()),
+            },
+            (ForkStep::Reading { home }, Request::ForkState) => {
+                let fork = data.as_ref().and_then(fork_key);
+                let fields = json!({"sessionPath": home});
+                (
+                    ForkStep::Returning { home, fork },
+                    Request::ReturnToSession,
+                    fields,
+                )
+            }
+            (ForkStep::Returning { home, fork }, Request::ReturnToSession) => {
                 self.commands_discovered = false;
                 if cancelled != Some(Some(false)) {
                     return Err(self.lost_fork());
@@ -152,7 +139,7 @@ impl PiRuntime {
         };
 
         self.fork.as_mut().or_frame()?.step = step;
-        let Ok(egress) = self.begin_one(Operation::Native(request), RequestKind::Native) else {
+        let Ok(egress) = self.send(request, fields) else {
             return Err(self.lost_fork());
         };
         let Ok(command_id) = self.command_id(&egress) else {
@@ -299,10 +286,7 @@ fn fork_key(state: &Value) -> Option<String> {
     session_file_key(state.get("sessionFile")?.as_str()?).map(str::to_owned)
 }
 
-fn fork_entry(
-    data: &Value,
-    target: &sage_acp_protocol::session_control::ConversationTarget,
-) -> Option<String> {
+fn fork_entry(data: &Value, target: &ConversationTarget) -> Option<String> {
     use sha2::{Digest, Sha256};
     let messages = data.get("messages")?.as_array()?;
     if messages.len() > 4096 {

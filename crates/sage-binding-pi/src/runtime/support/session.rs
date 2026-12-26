@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::intent::ExternalId;
 
-use super::super::{PiRuntime, RequestKind};
-use crate::Operation;
+use super::super::PiRuntime;
+use crate::Request;
 
 type Reply = (Option<AdapterEvent>, Option<AdapterEgress>);
 
@@ -27,12 +27,9 @@ impl PiRuntime {
             .into_os_string()
             .into_string()
             .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
-        self.begin_one(
-            Operation::Resume {
-                session_id: id.as_str().to_owned(),
-                path,
-            },
-            RequestKind::ResumeSession,
+        self.send(
+            Request::Resume(id.as_str().to_owned()),
+            serde_json::json!({"sessionPath": path}),
         )
     }
 

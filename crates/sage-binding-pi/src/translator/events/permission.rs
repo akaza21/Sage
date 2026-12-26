@@ -15,10 +15,6 @@ impl PiTranslator {
         &mut self,
         value: &Value,
     ) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let authority_denied = self
-            .active
-            .as_ref()
-            .is_some_and(|turn| turn.authority_denied && turn.lifecycle.terminal().is_none());
         let method = value.text("method").unwrap_or_default();
         if method == "notify" {
             let level = match value.text("notifyType") {
@@ -32,18 +28,14 @@ impl PiTranslator {
             return Ok(vec![AdapterOutput::Chrome(update)]);
         }
         if !matches!(method, "confirm" | "select" | "input" | "editor") {
-            if self
-                .active
-                .as_ref()
-                .is_none_or(|turn| turn.lifecycle.terminal().is_some() || turn.authority_denied)
-            {
+            if self.running().is_none() || self.denied() {
                 return Ok(vec![AdapterOutput::LateIgnored]);
             }
             self.live_turn()?;
             return self.unknown_event("extension_ui_request");
         }
         let id = external_id(value.get("id"))?.ok_or(AdapterError::Malformed)?;
-        if authority_denied {
+        if self.running().is_some() && self.denied() {
             return Ok(vec![AdapterOutput::DialogCancelled { external_id: id }]);
         }
         if method == "select" {

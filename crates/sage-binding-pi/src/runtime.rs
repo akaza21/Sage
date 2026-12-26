@@ -10,7 +10,7 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, ExternalId},
 };
 
-use super::{AdapterError, ModelSummary, Operation, Outbound, PiTranslator};
+use super::{AdapterError, ModelSummary, Outbound, PiTranslator, Request};
 
 mod construct;
 mod ingress;
@@ -19,7 +19,7 @@ mod request_types;
 mod support;
 
 pub(crate) use launch::PiLaunch;
-use request_types::{DeliveryPhase, RequestKind, RequestReservation};
+use request_types::{Reservation, ThinkingRequest};
 
 pub(super) struct TurnIntent {
     external_id: ExternalId,
@@ -65,10 +65,9 @@ pub struct PiRuntime {
     recent_cancelled_dialogs: VecDeque<String>,
     questions: support::Questions,
     staged_initialize: Option<Outbound>,
-    reservations: BTreeMap<u64, RequestReservation>,
+    reservations: BTreeMap<u64, Reservation>,
     next_egress: u64,
     next_item: u64,
-    pub(super) model_count: u16,
     pub(super) current_model: Option<String>,
     pub(super) available_models: Vec<ModelSummary>,
     pub(super) current_thinking: Option<String>,
@@ -81,9 +80,7 @@ pub struct PiRuntime {
     model_request: Option<(String, String)>,
     model_disagreed: bool,
     configuration_models_pending: bool,
-    pub(super) thinking_request_session: Option<ExternalId>,
-    pub(super) thinking_request_owner: Option<(SageAgentSessionId, RuntimeEpoch)>,
-    pub(super) thinking_request_command: Option<String>,
+    thinking_request: Option<ThinkingRequest>,
     pub(super) refresh_thinking_after_model: bool,
     pub(super) thinking_hydration_failed: bool,
     pub(super) initialized: bool,
@@ -219,7 +216,7 @@ impl HarnessAdapter for PiRuntime {
     }
 
     fn read_usage(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.begin_native(super::NativeRequest::SessionStats)
+        self.begin_native(Request::SessionStats, serde_json::Value::Null)
     }
 
     fn abandon_passive_read(&mut self) {
@@ -227,7 +224,7 @@ impl HarnessAdapter for PiRuntime {
     }
 
     fn fork_session(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.begin_fork()
+        self.begin_fork(None)
     }
 
     fn release_fork(
@@ -257,20 +254,18 @@ impl HarnessAdapter for PiRuntime {
             AdapterCommand::Steer { prompt, .. } => self.begin_steer(&prompt),
             AdapterCommand::Initialize => self.begin_initialize(),
             AdapterCommand::ModelPage { cursor: None } if self.initialized => {
-                self.begin_one(Operation::GetModels, RequestKind::Models)
+                self.ask(Request::Models)
             }
             AdapterCommand::ModelPage { .. } => Err(AdapterRuntimeError::UnsupportedCommand),
             AdapterCommand::NewSession {
                 model: Some(model), ..
             } if self.initialized && self.current_model.as_deref() == Some(model.as_str()) => {
-                self.begin_one(Operation::NewSession, RequestKind::NewSession)
+                self.ask(Request::NewSession)
             }
             AdapterCommand::NewSession { model: Some(_), .. } => {
                 Err(AdapterRuntimeError::UnsupportedCommand)
             }
-            AdapterCommand::NewSession { .. } if self.initialized => {
-                self.begin_one(Operation::NewSession, RequestKind::NewSession)
-            }
+            AdapterCommand::NewSession { .. } if self.initialized => self.ask(Request::NewSession),
             AdapterCommand::NewSession { .. } => Err(AdapterRuntimeError::Operation),
             AdapterCommand::ResumeSession {
                 external_session_id,
@@ -303,7 +298,7 @@ impl HarnessAdapter for PiRuntime {
                     return Ok(reply);
                 }
                 self.discard_bridge_edit();
-                self.begin_one(Operation::Abort, RequestKind::Cancel)
+                self.ask(Request::Abort)
             }
             AdapterCommand::Cancel => Err(AdapterRuntimeError::Operation),
             AdapterCommand::ResolvePermission {

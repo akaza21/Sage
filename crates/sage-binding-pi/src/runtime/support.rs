@@ -50,7 +50,6 @@ mod title;
 mod tool_cache;
 mod tool_output;
 use capabilities::capabilities;
-pub(super) use errors::map_pi;
 use identity::text_payload;
 pub(super) use identity::unsupported;
 
@@ -137,7 +136,6 @@ impl PiRuntime {
                 (Some(AdapterEvent::IgnoredLate), None)
             }
             AdapterOutput::Configuration(state) => self.configuration_reply(state)?,
-            AdapterOutput::InitializationProgress => (None, None),
             AdapterOutput::Initialized => {
                 self.initialized = true;
                 (
@@ -152,11 +150,10 @@ impl PiRuntime {
                     self.refresh_configuration()
                 } else if command == "prompt"
                     && (self.refresh_thinking_after_model || self.available_thinking.is_empty())
-                    && self.thinking_request_command.is_none()
+                    && self.thinking_request.is_none()
                 {
                     self.refresh_thinking_after_model = true;
-                    self.begin_one(crate::Operation::GetState, super::RequestKind::RefreshState)
-                        .ok()
+                    self.ask(crate::Request::State).ok()
                 } else {
                     None
                 };
@@ -203,7 +200,7 @@ impl PiRuntime {
                 self.finish_questions();
                 self.artifact_stream.clear();
                 self.active_turn = None;
-                self.clear_thinking_request();
+                self.thinking_request = None;
                 self.deny = None;
                 (Some(event), self.finish_steering())
             }

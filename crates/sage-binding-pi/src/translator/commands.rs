@@ -1,155 +1,137 @@
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::{
-    ActiveTurn, PENDING_COMMANDS, PendingKind, PendingRequest, PiTranslator, TurnLifecycle,
-    TurnPhase, validate_id,
+    ActiveTurn, PENDING_COMMANDS, PendingRequest, PiTranslator, Request, TurnLifecycle, TurnPhase,
+    validate_id,
 };
 use crate::{
-    decode::PROMPT_BYTES,
+    decode::{FRAME_BYTES, PROMPT_BYTES, validate_opaque_text},
     protocol::{AdapterError, Outbound},
 };
 
-fn message_fields(message: String, images: Vec<Value>) -> Map<String, Value> {
-    let mut fields = Map::new();
-    fields.insert("message".into(), Value::String(message));
-    if !images.is_empty() {
-        fields.insert("images".into(), Value::Array(images));
-    }
-    fields
-}
-
 impl PiTranslator {
-    pub(crate) fn mark_command_turn(&mut self) -> Result<(), AdapterError> {
-        let active = self.active.as_mut().ok_or(AdapterError::StaleIntent)?;
-        active.lifecycle.mark_command()
-    }
-
     pub(crate) fn mark_prompt_written(&mut self, command_id: &str) -> Result<(), AdapterError> {
-        let active = self.active.as_mut().ok_or(AdapterError::Correlation)?;
-        if active.prompt_command_id != command_id {
-            return Err(AdapterError::Correlation);
-        }
-        active.lifecycle.written()
+        self.active
+            .as_mut()
+            .filter(|turn| turn.prompt_command_id == command_id)
+            .ok_or(AdapterError::Correlation)?
+            .lifecycle
+            .written()
     }
 
     pub(crate) fn reject_before_write(&mut self, command_id: &str) -> Result<(), AdapterError> {
-        let request = *self
+        let pending = self
             .pending
             .get(command_id)
             .ok_or(AdapterError::Correlation)?;
-        let kind = request.kind;
-        if kind.starts_turn() {
-            let active = self.active.as_ref().ok_or(AdapterError::Correlation)?;
-            if active.prompt_command_id != command_id
-                || active.lifecycle.phase != TurnPhase::Reserved
-            {
-                return Err(AdapterError::Correlation);
-            }
-        }
-        if self
-            .initialization
-            .as_ref()
-            .is_some_and(|intent| intent.state_id == command_id || intent.models_id == command_id)
+        if pending.request.starts_turn()
+            && self.active.as_ref().is_none_or(|turn| {
+                turn.prompt_command_id != command_id || turn.lifecycle.phase != TurnPhase::Reserved
+            })
         {
+            return Err(AdapterError::Correlation);
+        }
+        if (self.initialization.iter().flatten()).any(|id| id == command_id) {
             self.reset_initialization();
             return Ok(());
         }
-        self.pending.remove(command_id);
-        self.closed_config_requests.remove(command_id);
-        if let Some(digest) = request.claimed_echo {
+        let Some(pending) = self.pending.remove(command_id) else {
+            return Ok(());
+        };
+        if let Some(digest) = pending.claimed_echo {
             self.restore_injected(digest);
         }
-        self.clear_pending_setting(kind);
-        match kind {
-            PendingKind::Prompt | PendingKind::Compact => {
-                self.active = None;
-            }
-            PendingKind::Abort => {
-                if let Some(active) = self.active.as_mut()
-                    && request.owner == Some(active.lifecycle.owner)
-                    && active.lifecycle.terminal().is_none()
+        match pending.request {
+            Request::Prompt | Request::Compact => self.active = None,
+            Request::Abort => {
+                if let Some(turn) = self.active.as_mut()
+                    && pending.turn_command.as_ref() == Some(&turn.prompt_command_id)
+                    && !turn.settled()
                 {
-                    active.lifecycle.resolve_abort(false);
+                    turn.lifecycle.resolve_abort(false);
                 }
             }
-            PendingKind::Configuration
-            | PendingKind::ConfigurationModels
-            | PendingKind::State
-            | PendingKind::Models
-            | PendingKind::SetModel
-            | PendingKind::Commands
-            | PendingKind::ThinkingLevels
-            | PendingKind::SetThinkingLevel
-            | PendingKind::SetAutoCompaction
-            | PendingKind::NewSession
-            | PendingKind::Resume
-            | PendingKind::Steer
-            | PendingKind::ClearQueue
-            | PendingKind::Native(_) => {}
+            _ => {}
         }
         Ok(())
     }
 
-    pub(super) fn begin_prompt(
+    pub(crate) fn begin(
         &mut self,
-        turn_key: String,
-        message: String,
-        images: Vec<Value>,
-    ) -> Result<Vec<Outbound>, AdapterError> {
-        validate_message(&message)?;
-        self.begin_turn(
-            turn_key,
-            PendingKind::Prompt,
-            message_fields(message, images),
-        )
-    }
-
-    pub(super) fn begin_compact(
-        &mut self,
-        turn_key: String,
-        instructions: Option<String>,
-    ) -> Result<Vec<Outbound>, AdapterError> {
-        let mut fields = Map::new();
-        if let Some(instructions) = instructions {
-            validate_message(&instructions)?;
-            fields.insert("customInstructions".into(), Value::String(instructions));
+        request: Request,
+        fields: Value,
+    ) -> Result<Outbound, AdapterError> {
+        match &request {
+            Request::NewSession | Request::Resume(_) => {
+                if !self.pending.is_empty() || self.running().is_some() {
+                    return Err(AdapterError::SessionTransitionBusy);
+                }
+                if let Request::Resume(id) = &request {
+                    validate_id("session ID", id)?;
+                }
+            }
+            Request::Steer => return self.begin_steer(fields),
+            Request::Abort if self.running().is_none() => return Err(AdapterError::StaleIntent),
+            Request::SessionName => {
+                let name = fields["name"].as_str().unwrap_or_default();
+                validate_opaque_text(name, super::SESSION_NAME_BYTES)
+                    .map_err(|_| AdapterError::Limit("session name"))?;
+            }
+            _ => {}
         }
-        let outbound = self.begin_turn(turn_key, PendingKind::Compact, fields)?;
-        self.mark_command_turn()?;
+        let outbound = self.issue(request, fields)?;
+        if outbound.request == Request::Abort
+            && let Some(turn) = self.active.as_mut()
+        {
+            turn.lifecycle.request_abort();
+        }
         Ok(outbound)
     }
 
-    fn begin_turn(
+    pub(crate) fn begin_initialize(&mut self) -> Result<[Outbound; 2], AdapterError> {
+        if self.initialization.is_some() {
+            return Err(AdapterError::InitializationAlreadyActive);
+        }
+        if self.pending.len() > PENDING_COMMANDS - 2 {
+            return Err(AdapterError::CommandCapacity);
+        }
+        let both = [
+            self.issue(Request::State, Value::Null)?,
+            self.issue(Request::Models, Value::Null)?,
+        ];
+        self.initialization = Some(both.each_ref().map(|sent| sent.command_id.clone()));
+        Ok(both)
+    }
+
+    pub(crate) fn begin_turn(
         &mut self,
         turn_key: String,
-        kind: PendingKind,
-        fields: Map<String, Value>,
-    ) -> Result<Vec<Outbound>, AdapterError> {
-        if self.launch_admission.is_none() {
+        request: Request,
+        fields: Value,
+        command: bool,
+    ) -> Result<Outbound, AdapterError> {
+        for text in [&fields["message"], &fields["customInstructions"]] {
+            validate_message(text)?;
+        }
+        if !self.admitted {
             return Err(AdapterError::LaunchNotAdmitted);
         }
         validate_id("Turn key", &turn_key)?;
-        if self
-            .pending
-            .values()
-            .any(|request| matches!(request.kind, PendingKind::NewSession | PendingKind::Resume))
+        if (self.pending.values())
+            .any(|pending| matches!(pending.request, Request::NewSession | Request::Resume(_)))
         {
             return Err(AdapterError::SessionTransitionBusy);
         }
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|turn| turn.lifecycle.terminal().is_none())
-        {
+        if self.running().is_some() {
             return Err(AdapterError::PromptAlreadyActive);
         }
-        let outbound = self.issue(kind, fields)?;
+        let outbound = self.issue(request, fields)?;
         self.active = Some(ActiveTurn {
             extension_messages: 0,
             injected_user_messages: Default::default(),
             turn_key,
             prompt_command_id: outbound.command_id.clone(),
-            lifecycle: TurnLifecycle::new(self.next_command),
+            lifecycle: TurnLifecycle::new(command),
             authority_denied: false,
             tools: sage_acp_core::ToolLedger::new(super::TOOLS_PER_TURN),
             compaction_active: false,
@@ -168,44 +150,26 @@ impl PiTranslator {
             dropped_frame: false,
             reply_open: false,
         });
-        Ok(vec![outbound])
+        Ok(outbound)
     }
 
-    pub(super) fn begin_steer(
-        &mut self,
-        message: String,
-        images: Vec<Value>,
-    ) -> Result<Vec<Outbound>, AdapterError> {
-        validate_message(&message)?;
-        if self.active.as_ref().is_none_or(|turn| {
-            turn.authority_denied
-                || turn.lifecycle.terminal().is_some()
-                || turn.lifecycle.phase != TurnPhase::ModelRunning
-        }) {
-            return Err(AdapterError::StaleIntent);
-        }
-        let echo = super::events::injected_digest(&message);
-        let outbound = self.issue(PendingKind::Steer, message_fields(message, images))?;
+    fn begin_steer(&mut self, fields: Value) -> Result<Outbound, AdapterError> {
+        validate_message(&fields["message"])?;
+        self.running()
+            .filter(|turn| {
+                !turn.authority_denied && turn.lifecycle.phase == TurnPhase::ModelRunning
+            })
+            .ok_or(AdapterError::StaleIntent)?;
+        let echo = super::events::injected_digest(fields["message"].as_str().unwrap_or_default());
+        let outbound = self.issue(Request::Steer, fields)?;
         let claimed_echo = self.claim_injected(echo);
-        if let Some(request) = self.pending.get_mut(&outbound.command_id) {
-            request.claimed_echo = claimed_echo;
+        if let Some(pending) = self.pending.get_mut(&outbound.command_id) {
+            pending.claimed_echo = claimed_echo;
         }
-        Ok(vec![outbound])
+        Ok(outbound)
     }
 
-    pub(super) fn one(
-        &mut self,
-        kind: PendingKind,
-        fields: Map<String, Value>,
-    ) -> Result<Vec<Outbound>, AdapterError> {
-        Ok(vec![self.issue(kind, fields)?])
-    }
-
-    pub(super) fn issue(
-        &mut self,
-        kind: PendingKind,
-        mut fields: Map<String, Value>,
-    ) -> Result<Outbound, AdapterError> {
+    fn issue(&mut self, request: Request, mut fields: Value) -> Result<Outbound, AdapterError> {
         if self.pending.len() >= PENDING_COMMANDS {
             return Err(AdapterError::CommandCapacity);
         }
@@ -213,58 +177,45 @@ impl PiTranslator {
             .next_command
             .checked_add(1)
             .ok_or(AdapterError::CommandCapacity)?;
-        let id = format!("pi-{}-{}", self.epoch, self.next_command);
-        fields.insert("type".into(), Value::String(kind.command().into()));
-        fields.insert("id".into(), Value::String(id.clone()));
-        let frame_bytes = if fields.contains_key("images") {
+        let command_id = format!("pi-{}-{}", self.epoch, self.next_command);
+        let frame_bytes = if fields.get("images").is_some() {
             sage_core::limits::PROMPT_FRAME_BYTES
         } else {
-            super::super::decode::FRAME_BYTES
+            FRAME_BYTES
         };
-        let line =
-            serde_json::to_string(&Value::Object(fields)).map_err(|_| AdapterError::Malformed)?;
-        if line
-            .len()
-            .checked_add(1)
-            .is_none_or(|wire_bytes| wire_bytes > frame_bytes)
-        {
+        fields["type"] = request.command().into();
+        fields["id"] = command_id.as_str().into();
+        let line = fields.to_string();
+        if line.len() >= frame_bytes {
             return Err(AdapterError::Limit("outbound frame bytes"));
         }
-        let owner = match kind {
-            PendingKind::Prompt | PendingKind::Compact => Some(self.next_command),
-            PendingKind::Abort | PendingKind::Steer => {
-                self.active.as_ref().map(|turn| turn.lifecycle.owner)
+        let turn_command = match request {
+            Request::Prompt | Request::Compact => Some(command_id.clone()),
+            Request::Abort | Request::Steer => {
+                (self.active.as_ref()).map(|turn| turn.prompt_command_id.clone())
             }
             _ => None,
         };
-        self.pending.insert(
-            id.clone(),
-            PendingRequest {
-                kind,
-                owner,
-                claimed_echo: None,
-            },
-        );
+        let pending = PendingRequest {
+            request: request.clone(),
+            turn_command,
+            claimed_echo: None,
+            closed: false,
+        };
+        self.pending.insert(command_id.clone(), pending);
         Ok(Outbound {
-            command_id: id,
+            command_id,
             line,
+            request,
         })
     }
 }
 
-fn validate_message(message: &str) -> Result<(), AdapterError> {
-    if message.is_empty() || message.len() > PROMPT_BYTES || message.contains('\0') {
-        return Err(AdapterError::Limit("prompt bytes"));
-    }
-    Ok(())
-}
-
-impl PiTranslator {
-    pub(super) fn clear_pending_setting(&mut self, kind: PendingKind) {
-        match kind {
-            PendingKind::SetThinkingLevel => self.pending_thinking = None,
-            PendingKind::SetAutoCompaction => self.pending_auto_compaction = None,
-            _ => {}
-        }
-    }
+fn validate_message(message: &Value) -> Result<(), AdapterError> {
+    let valid = |text: &str| !text.is_empty() && text.len() <= PROMPT_BYTES && !text.contains('\0');
+    message
+        .as_str()
+        .is_none_or(valid)
+        .then_some(())
+        .ok_or(AdapterError::Limit("prompt bytes"))
 }

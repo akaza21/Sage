@@ -2,37 +2,26 @@ mod commands;
 mod dialog;
 pub(crate) use dialog::PendingUiRequest;
 mod events;
-mod fingerprint;
-mod initialization;
 mod lifecycle;
 pub(crate) mod payload;
-mod pending;
 pub(crate) mod plan;
 mod responses;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use self::fingerprint::response_fingerprint;
-use self::initialization::InitializationIntent;
 use self::lifecycle::{TurnLifecycle, TurnPhase};
-use self::payload::{parse_models, parse_state};
-use self::pending::{CompletedResponse, PendingKind, PendingRequest};
 #[cfg(test)]
 use super::decode::decode_record;
 use super::{
     decode::{EXTERNAL_ID_BYTES, Record, Response, validate_opaque_text},
-    manifest::LaunchAdmission,
-    protocol::{
-        AdapterError, AdapterOutput, NativeRequest, Operation, Outbound, TerminalOutcome,
-        ToolOutcome,
-    },
+    protocol::{AdapterError, AdapterOutput, Request, TerminalOutcome, ToolOutcome},
 };
 
 const PENDING_COMMANDS: usize = 16;
-const COMPLETED_COMMANDS: usize = 32;
-const EVICTED_COMPLETED_COMMANDS: usize = 256;
+const COMPARED_REPLIES: usize = 32;
+const KNOWN_REPLIES: usize = COMPARED_REPLIES + 256;
 const TOOLS_PER_TURN: usize = 512;
 const UNKNOWN_KINDS_PER_TURN: usize = 32;
 
@@ -66,27 +55,42 @@ struct ActiveTurn {
     reply_open: bool,
 }
 
+impl ActiveTurn {
+    fn settled(&self) -> bool {
+        self.lifecycle.terminal().is_some()
+    }
+}
+
 #[derive(Debug)]
+struct PendingRequest {
+    request: Request,
+
+    turn_command: Option<String>,
+
+    claimed_echo: Option<[u8; 32]>,
+    closed: bool,
+}
+
+#[derive(Debug)]
+struct Answered {
+    id: String,
+    command: &'static str,
+    digest: u64,
+}
+
+#[derive(Debug, Default)]
 pub(crate) struct PiTranslator {
     pub(crate) bridge_tools: bool,
     epoch: u64,
     next_command: u64,
-    launch_admission: Option<LaunchAdmission>,
+    admitted: bool,
     pending: BTreeMap<String, PendingRequest>,
-    completed: BTreeMap<String, CompletedResponse>,
-    completed_order: VecDeque<String>,
-    evicted_completed: BTreeSet<String>,
-    evicted_completed_order: VecDeque<String>,
+    answered: VecDeque<Answered>,
     active: Option<ActiveTurn>,
-    initialization: Option<InitializationIntent>,
+    initialization: Option<[String; 2]>,
     pending_ui: Option<PendingUiRequest>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) question_clock: Option<std::sync::Arc<std::sync::Mutex<std::time::Instant>>>,
-    pending_thinking: Option<(String, String)>,
-
-    pending_auto_compaction: Option<(String, bool)>,
-    resuming: Option<String>,
-    closed_config_requests: BTreeSet<String>,
 }
 
 pub(crate) const ANSWER_ID: &str = "answer";
@@ -145,147 +149,22 @@ impl PiTranslator {
         self.pending_ui = Some(request);
     }
 
-    fn admitted(epoch: u64, admission: LaunchAdmission) -> Self {
-        debug_assert!(admission.capabilities().prompt());
-        debug_assert!(!admission.capabilities().write_tools());
-        Self::new(epoch, Some(admission))
-    }
-
-    pub(crate) fn native_admitted(epoch: u64) -> Self {
-        Self::admitted(epoch, LaunchAdmission::read_only())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn fixture_admitted(epoch: u64) -> Self {
-        Self::admitted(epoch, LaunchAdmission::fixture())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn unavailable(epoch: u64) -> Self {
-        Self::new(epoch, None)
-    }
-
-    fn new(epoch: u64, launch_admission: Option<LaunchAdmission>) -> Self {
+    pub(crate) fn admitted(epoch: u64) -> Self {
         Self {
-            bridge_tools: false,
             epoch,
-            next_command: 0,
-            launch_admission,
-            pending: BTreeMap::new(),
-            completed: BTreeMap::new(),
-            completed_order: VecDeque::new(),
-            evicted_completed: BTreeSet::new(),
-            evicted_completed_order: VecDeque::new(),
-            active: None,
-            initialization: None,
-            pending_ui: None,
-            #[cfg(any(test, feature = "test-support"))]
-            question_clock: None,
-            pending_thinking: None,
-            pending_auto_compaction: None,
-            resuming: None,
-            closed_config_requests: BTreeSet::new(),
+            admitted: true,
+            ..Self::default()
         }
     }
 
-    pub(crate) fn begin(&mut self, operation: Operation) -> Result<Vec<Outbound>, AdapterError> {
-        match operation {
-            Operation::RefreshConfiguration => self.one(PendingKind::Configuration, Map::new()),
-            Operation::RefreshModels => self.one(PendingKind::ConfigurationModels, Map::new()),
-            Operation::Initialize => self.begin_initialize(),
-            Operation::GetModels => self.one(PendingKind::Models, Map::new()),
-            Operation::SetModel { provider, id } => {
-                validate_id("provider", &provider)?;
-                validate_id("model ID", &id)?;
-                let mut fields = Map::new();
-                fields.insert("provider".into(), Value::String(provider));
-                fields.insert("modelId".into(), Value::String(id));
-                self.one(PendingKind::SetModel, fields)
-            }
-            Operation::GetCommands => self.one(PendingKind::Commands, Map::new()),
-            Operation::GetThinkingLevels => self.one(PendingKind::ThinkingLevels, Map::new()),
-            Operation::SetThinkingLevel { level } => {
-                if self.pending_thinking.is_some() || !valid_thinking_level(&level) {
-                    return Err(AdapterError::Malformed);
-                }
-                let mut fields = Map::new();
-                fields.insert("level".into(), Value::String(level.clone()));
-                let outbound = self.issue(PendingKind::SetThinkingLevel, fields)?;
-                self.pending_thinking = Some((outbound.command_id.clone(), level));
-                Ok(vec![outbound])
-            }
-            Operation::SetAutoCompaction { enabled } => {
-                if self.pending_auto_compaction.is_some() {
-                    return Err(AdapterError::Malformed);
-                }
-                let mut fields = Map::new();
-                fields.insert("enabled".into(), Value::Bool(enabled));
-                let outbound = self.issue(PendingKind::SetAutoCompaction, fields)?;
-                self.pending_auto_compaction = Some((outbound.command_id.clone(), enabled));
-                Ok(vec![outbound])
-            }
-            Operation::NewSession | Operation::Resume { .. } => {
-                if !self.pending.is_empty()
-                    || self
-                        .active
-                        .as_ref()
-                        .is_some_and(|turn| turn.lifecycle.terminal().is_none())
-                {
-                    return Err(AdapterError::SessionTransitionBusy);
-                }
-                let Operation::Resume { session_id, path } = operation else {
-                    return self.one(PendingKind::NewSession, Map::new());
-                };
-                validate_id("session ID", &session_id)?;
-                let mut fields = Map::new();
-                fields.insert("sessionPath".into(), Value::String(path));
-                let outbound = self.one(PendingKind::Resume, fields)?;
-                self.resuming = Some(session_id);
-                Ok(outbound)
-            }
-            Operation::Prompt {
-                turn_key,
-                message,
-                images,
-            } => self.begin_prompt(turn_key, message, images),
-            Operation::Compact {
-                turn_key,
-                instructions,
-            } => self.begin_compact(turn_key, instructions),
-            Operation::Steer { message, images } => self.begin_steer(message, images),
-            Operation::ClearQueue => self.one(PendingKind::ClearQueue, Map::new()),
-            Operation::Abort => {
-                if self
-                    .active
-                    .as_ref()
-                    .ok_or(AdapterError::StaleIntent)?
-                    .lifecycle
-                    .terminal()
-                    .is_some()
-                {
-                    return Err(AdapterError::StaleIntent);
-                }
+    fn running(&self) -> Option<&ActiveTurn> {
+        self.active.as_ref().filter(|turn| !turn.settled())
+    }
 
-                let outbound = self.one(PendingKind::Abort, Map::new())?;
-                self.active
-                    .as_mut()
-                    .ok_or(AdapterError::StaleIntent)?
-                    .lifecycle
-                    .request_abort();
-                Ok(outbound)
-            }
-            Operation::GetState => self.one(PendingKind::State, Map::new()),
-            Operation::Native(request) => {
-                if let NativeRequest::SessionName { name } = &request {
-                    validate_opaque_text(name, SESSION_NAME_BYTES)
-                        .map_err(|_| AdapterError::Limit("session name"))?;
-                }
-                self.one(
-                    PendingKind::Native(request.command()),
-                    request.into_fields(),
-                )
-            }
-        }
+    fn denied(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|turn| turn.authority_denied)
     }
 
     #[cfg(test)]
@@ -304,36 +183,34 @@ impl PiTranslator {
     }
 
     pub(crate) fn model_config_pending(&self) -> bool {
-        self.pending.iter().any(|(id, request)| {
-            request.kind.is_config() && !self.is_closed_config_read(id, request.kind)
+        self.pending.values().any(|pending| {
+            pending.request.is_setting() || (pending.request.is_config() && !pending.closed)
         })
     }
 
-    pub(crate) fn thinking_levels_request_id(&self) -> Option<&str> {
-        self.pending.iter().find_map(|(id, request)| {
-            (request.kind == PendingKind::ThinkingLevels
-                && !self.is_closed_config_read(id, request.kind))
-            .then_some(id.as_str())
+    pub(crate) fn configuration_refresh_pending(&self) -> bool {
+        self.pending.values().any(|PendingRequest { request, .. }| {
+            request.reads_config()
+                || matches!(request, Request::SetModel | Request::SetThinkingLevel(_))
         })
+    }
+
+    pub(crate) fn set_model_pending(&self) -> bool {
+        self.pending
+            .values()
+            .any(|pending| pending.request == Request::SetModel)
     }
 
     pub(crate) fn sole_optional_discovery_request_id(&self, command: &str) -> Option<&str> {
-        let kind = match command {
-            "get_available_thinking_levels" => PendingKind::ThinkingLevels,
-            "get_commands" => PendingKind::Commands,
-            _ => return None,
-        };
+        if !matches!(command, "get_available_thinking_levels" | "get_commands") {
+            return None;
+        }
         let mut requests = self
             .pending
             .iter()
-            .filter(|(_, request)| request.kind == kind);
+            .filter(|(_, pending)| pending.request.command() == command);
         let (id, _) = requests.next()?;
         requests.next().is_none().then_some(id.as_str())
-    }
-
-    fn is_closed_config_read(&self, id: &str, kind: PendingKind) -> bool {
-        matches!(kind, PendingKind::State | PendingKind::ThinkingLevels)
-            && self.closed_config_requests.contains(id)
     }
 }
 

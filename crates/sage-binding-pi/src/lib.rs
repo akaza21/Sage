@@ -19,10 +19,9 @@ mod translator;
 pub use manifest::PI_VERSION;
 pub use native_runtime::PiNativeRuntimeFactory;
 pub use probe::launch_effort_option;
-pub use protocol::{AdapterError, NativeRequest, Operation, Outbound};
 pub(crate) use protocol::{
-    AdapterOutput, ModelSummary, NativeCommand, StateSnapshot, TerminalOutcome, ToolOutcome,
-    session_file_key,
+    AdapterError, AdapterOutput, ModelSummary, Outbound, Request, StateSnapshot, TerminalOutcome,
+    ToolOutcome, session_file_key,
 };
 pub(crate) use runtime::PiLaunch;
 pub use runtime::PiRuntime;

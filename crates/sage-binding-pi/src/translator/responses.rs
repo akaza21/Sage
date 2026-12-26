@@ -1,317 +1,209 @@
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+
+use super::payload::{parse_model, parse_models, parse_state, parse_thinking_levels};
 use super::*;
 use sage_acp_core::MessageFields;
 
 impl PiTranslator {
-    pub(crate) fn configuration_refresh_pending(&self) -> bool {
-        self.pending.values().any(|request| {
-            matches!(
-                request.kind,
-                PendingKind::Configuration
-                    | PendingKind::ConfigurationModels
-                    | PendingKind::Models
-                    | PendingKind::ThinkingLevels
-                    | PendingKind::State
-                    | PendingKind::SetModel
-                    | PendingKind::SetThinkingLevel
-            )
-        })
-    }
-
-    pub(crate) fn set_model_pending(&self) -> bool {
-        self.pending
-            .values()
-            .any(|request| request.kind == PendingKind::SetModel)
-    }
-
     pub(super) fn ingest_response(
         &mut self,
         response: Response,
     ) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let fingerprint = response_fingerprint(&response);
-        let Some(request) = self.pending.remove(&response.id) else {
-            return self.classify_repeated_response(&response, fingerprint);
+        let digest = BuildHasherDefault::<DefaultHasher>::default()
+            .hash_one((response.success, &response.data));
+        let Some(pending) = self.pending.remove(&response.id) else {
+            return self.repeated_response(&response, digest);
         };
-        let kind = request.kind;
-        let closed = self.closed_config_requests.remove(&response.id)
-            || (kind.is_config()
-                && self
-                    .active
-                    .as_ref()
-                    .is_some_and(|turn| turn.authority_denied));
-        if response.command != kind.command() {
-            self.clear_pending_setting(kind);
-            if matches!(kind, PendingKind::State | PendingKind::Models) {
+        let request = pending.request;
+        if response.command != request.command() {
+            if matches!(request, Request::State | Request::Models) {
                 self.reset_initialization();
             }
             return Err(AdapterError::Correlation);
         }
-        self.remember_response(&response, fingerprint);
-        if request.owner.is_some()
-            && self.active.as_ref().is_none_or(|turn| {
-                request.owner != Some(turn.lifecycle.owner) || turn.lifecycle.terminal().is_some()
-            })
-        {
+        self.answered.truncate(KNOWN_REPLIES - 1);
+        self.answered.push_front(Answered {
+            id: response.id.clone(),
+            command: request.command(),
+            digest,
+        });
+        let late = pending.turn_command.is_some()
+            && pending.turn_command.as_ref() != self.running().map(|turn| &turn.prompt_command_id);
+        if late || pending.closed || (request.is_config() && self.denied()) {
             return Ok(vec![AdapterOutput::LateIgnored]);
         }
-        if closed {
-            self.clear_pending_setting(kind);
-            return Ok(vec![AdapterOutput::LateIgnored]);
-        }
-
-        if let (PendingKind::Native(command), false) = (kind, response.success) {
-            return Ok(vec![AdapterOutput::NativeReply {
-                command_id: response.id,
+        let Response {
+            id: command_id,
+            success,
+            data,
+            ..
+        } = response;
+        Ok(vec![match request {
+            command if command.is_native() => AdapterOutput::NativeReply {
+                command_id,
                 command,
-                data: None,
-            }]);
-        }
-
-        if !response.success
-            && matches!(
-                kind,
-                PendingKind::Configuration | PendingKind::ConfigurationModels
-            )
-        {
-            return Ok(vec![AdapterOutput::ConfigurationChanged]);
-        }
-        if !response.success && kind == PendingKind::Commands {
-            return Ok(vec![AdapterOutput::Commands(serde_json::json!([]))]);
-        }
-        if !response.success && !matches!(kind, PendingKind::Steer | PendingKind::ClearQueue) {
-            if kind == PendingKind::Resume {
-                self.resuming = None;
-            }
-            self.clear_pending_setting(kind);
-            if matches!(
-                kind,
-                PendingKind::SetModel
-                    | PendingKind::SetThinkingLevel
-                    | PendingKind::SetAutoCompaction
-            ) {
-                return Err(AdapterError::ConfigMutationRejected);
-            }
-
-            let explained = kind == PendingKind::Compact
-                && self
-                    .active
-                    .as_ref()
-                    .is_some_and(|turn| turn.compaction_failure_shown);
-            let message = response
-                .error
-                .as_deref()
-                .and_then(super::events::failure_text);
-            let mut output = Vec::new();
-            if !explained {
-                output.push(AdapterOutput::Error {
-                    command_id: response.id.clone(),
-                    code: "command_failed",
-                    message: message.clone(),
-                });
-            }
-            if kind.starts_turn() {
-                let active = self.active.as_mut().ok_or(AdapterError::StaleIntent)?;
-                if active.lifecycle.acknowledged(false, false)? {
-                    for settled in self.finish_turn(TerminalOutcome::Failed)? {
-                        if matches!(
-                            settled,
-                            AdapterOutput::TurnTerminal {
-                                outcome: TerminalOutcome::Failed,
-                                ..
-                            }
-                        ) && message.is_some()
-                        {
-                            output.push(AdapterOutput::FailureDetail {
-                                message: message.clone(),
-                            });
-                        }
-                        output.push(settled);
-                    }
-                }
-            } else if kind == PendingKind::Abort {
-                let active = self.active.as_mut().ok_or(AdapterError::StaleIntent)?;
-                active.lifecycle.resolve_abort(false);
-            } else if matches!(kind, PendingKind::State | PendingKind::Models) {
-                self.reset_initialization();
-            }
-            return Ok(output);
-        }
-        match kind {
-            PendingKind::Configuration => Ok(vec![parse_state(&response.data).map_or(
+                data: success.then_some(data),
+            },
+            Request::Configuration => (success.then(|| parse_state(&data).ok()).flatten()).map_or(
                 AdapterOutput::ConfigurationChanged,
                 AdapterOutput::Configuration,
-            )]),
-            PendingKind::ConfigurationModels => {
-                Ok(vec![parse_models(&response.data).map_or(
-                    AdapterOutput::ConfigurationChanged,
-                    AdapterOutput::Models,
-                )])
+            ),
+            Request::ConfigurationModels => (success.then(|| parse_models(&data).ok()).flatten())
+                .map_or(AdapterOutput::ConfigurationChanged, AdapterOutput::Models),
+            Request::Commands if success => AdapterOutput::Commands(data["commands"].clone()),
+            Request::Commands => AdapterOutput::Commands(serde_json::json!([])),
+            Request::Steer => AdapterOutput::SteerResolved {
+                accepted: success && !self.denied(),
+                command_id,
+            },
+            Request::ClearQueue => AdapterOutput::Absorbed,
+            request if !success => {
+                return self.request_failed(&request, command_id, response.error.as_deref());
             }
-            PendingKind::State => {
-                let state = match parse_state(&response.data) {
-                    Ok(state) => state,
-                    Err(error) => {
-                        self.reset_initialization();
-                        return Err(error);
-                    }
+            Request::State | Request::Models => {
+                let parsed = if request == Request::State {
+                    parse_state(&data).map(AdapterOutput::State)
+                } else {
+                    parse_models(&data).map(AdapterOutput::Models)
                 };
-                let mut output = vec![AdapterOutput::State(state)];
-                self.note_initialization(&response.id, PendingKind::State, &mut output);
-                Ok(output)
+                let read = parsed.inspect_err(|_| self.reset_initialization())?;
+                let initialized = self.finish_initialization(&command_id);
+                return Ok(std::iter::once(read).chain(initialized).collect());
             }
-            PendingKind::Models => {
-                let models = match parse_models(&response.data) {
-                    Ok(models) => models,
-                    Err(error) => {
-                        self.reset_initialization();
-                        return Err(error);
-                    }
-                };
-                let mut output = vec![AdapterOutput::Models(models)];
-                self.note_initialization(&response.id, PendingKind::Models, &mut output);
-                Ok(output)
-            }
-            PendingKind::SetModel => Ok(vec![AdapterOutput::ModelSelected(
-                self::payload::parse_model(&response.data)?,
-            )]),
-            PendingKind::Commands => Ok(vec![AdapterOutput::Commands(
-                response.data["commands"].clone(),
-            )]),
-            PendingKind::ThinkingLevels => Ok(vec![AdapterOutput::ThinkingLevels(
-                self::payload::parse_thinking_levels(&response.data)?,
-            )]),
-            PendingKind::SetThinkingLevel => {
-                let (id, level) = self
-                    .pending_thinking
-                    .take()
-                    .ok_or(AdapterError::Correlation)?;
-                if id != response.id {
-                    return Err(AdapterError::Correlation);
-                }
-                Ok(vec![AdapterOutput::ThinkingSelected(level)])
-            }
-            PendingKind::SetAutoCompaction => {
-                let (id, enabled) = self
-                    .pending_auto_compaction
-                    .take()
-                    .ok_or(AdapterError::Correlation)?;
-                if id != response.id {
-                    return Err(AdapterError::Correlation);
-                }
-                Ok(vec![AdapterOutput::AutoCompactionSelected(enabled)])
-            }
-            PendingKind::NewSession => {
-                let id = parse_state(&response.data)?
+            Request::SetModel => AdapterOutput::ModelSelected(parse_model(&data)?),
+            Request::ThinkingLevels => AdapterOutput::ThinkingLevels(parse_thinking_levels(&data)?),
+            Request::SetThinkingLevel(level) => AdapterOutput::ThinkingSelected(level),
+            Request::SetAutoCompaction(enabled) => AdapterOutput::AutoCompactionSelected(enabled),
+            Request::NewSession => {
+                let id = parse_state(&data)?
                     .session_key()
                     .ok_or(AdapterError::Malformed)?;
                 validate_id("session ID", &id)?;
                 self.active = None;
-                Ok(vec![AdapterOutput::SessionOpened(id)])
+                AdapterOutput::SessionOpened(id)
             }
-            PendingKind::Resume => {
-                let id = self.resuming.take().ok_or(AdapterError::Correlation)?;
-                if response.data.flag("cancelled") == Some(true) {
-                    return Ok(vec![AdapterOutput::Error {
-                        command_id: response.id.clone(),
-                        code: "session_switch_cancelled",
-                        message: None,
-                    }]);
-                }
+            Request::Resume(_) if data.flag("cancelled") == Some(true) => AdapterOutput::Error {
+                command_id,
+                code: "session_switch_cancelled",
+                message: None,
+            },
+            Request::Resume(id) => {
                 self.active = None;
-                Ok(vec![AdapterOutput::SessionOpened(id)])
+                AdapterOutput::SessionOpened(id)
             }
-            PendingKind::Prompt | PendingKind::Compact => {
-                let active = self.active.as_mut().ok_or(AdapterError::StaleIntent)?;
-                let handled = kind == PendingKind::Compact
-                    || response.data.text("disposition") == Some("handled");
-                if active.lifecycle.acknowledged(true, handled)? {
+            Request::Abort => {
+                self.turn()?.lifecycle.resolve_abort(true);
+                AdapterOutput::CommandAccepted { command: "abort" }
+            }
+            request => {
+                let handled =
+                    request == Request::Compact || data.text("disposition") == Some("handled");
+                if self.turn()?.lifecycle.acknowledged(true, handled)? {
                     return self.finish_turn(TerminalOutcome::Completed);
                 }
-                Ok(vec![AdapterOutput::CommandAccepted { command: "prompt" }])
+                AdapterOutput::CommandAccepted { command: "prompt" }
             }
+        }])
+    }
 
-            PendingKind::Steer => Ok(vec![AdapterOutput::SteerResolved {
-                accepted: response.success
-                    && self
-                        .active
-                        .as_ref()
-                        .is_some_and(|turn| !turn.authority_denied),
-                command_id: response.id,
-            }]),
+    fn turn(&mut self) -> Result<&mut ActiveTurn, AdapterError> {
+        self.active.as_mut().ok_or(AdapterError::StaleIntent)
+    }
 
-            PendingKind::ClearQueue => Ok(vec![AdapterOutput::Absorbed]),
-            PendingKind::Abort => {
-                self.active
-                    .as_mut()
-                    .ok_or(AdapterError::StaleIntent)?
-                    .lifecycle
-                    .resolve_abort(true);
-                Ok(vec![AdapterOutput::CommandAccepted { command: "abort" }])
+    fn request_failed(
+        &mut self,
+        request: &Request,
+        command_id: String,
+        error: Option<&str>,
+    ) -> Result<Vec<AdapterOutput>, AdapterError> {
+        if request.is_setting() {
+            return Err(AdapterError::ConfigMutationRejected);
+        }
+        let message = error.and_then(super::events::failure_text);
+        let explained = *request == Request::Compact
+            && (self.active.as_ref()).is_some_and(|turn| turn.compaction_failure_shown);
+        let mut output = Vec::new();
+        if !explained {
+            output.push(AdapterOutput::Error {
+                command_id,
+                code: "command_failed",
+                message: message.clone(),
+            });
+        }
+        match request {
+            Request::Prompt | Request::Compact => {
+                if self.turn()?.lifecycle.acknowledged(false, false)? {
+                    let mut settled = self.finish_turn(TerminalOutcome::Failed)?;
+                    if message.is_some()
+                        && let Some(end) = settled.iter().position(|output| {
+                            matches!(
+                                output,
+                                AdapterOutput::TurnTerminal {
+                                    outcome: TerminalOutcome::Failed,
+                                    ..
+                                }
+                            )
+                        })
+                    {
+                        settled.insert(end, AdapterOutput::FailureDetail { message });
+                    }
+                    output.extend(settled);
+                }
             }
-            PendingKind::Native(command) => Ok(vec![AdapterOutput::NativeReply {
-                command_id: response.id,
-                command,
-                data: Some(response.data),
-            }]),
+            Request::Abort => self.turn()?.lifecycle.resolve_abort(false),
+            Request::State | Request::Models => self.reset_initialization(),
+            _ => {}
+        }
+        Ok(output)
+    }
+
+    fn finish_initialization(&mut self, id: &str) -> Option<AdapterOutput> {
+        let ids = self.initialization.as_ref()?;
+        if ids.iter().all(|known| known != id) || ids.iter().any(|id| self.pending.contains_key(id))
+        {
+            return None;
+        }
+        self.initialization = None;
+        Some(AdapterOutput::Initialized)
+    }
+
+    pub(super) fn reset_initialization(&mut self) {
+        for id in self.initialization.take().into_iter().flatten() {
+            self.pending.remove(&id);
         }
     }
 
-    fn classify_repeated_response(
+    fn repeated_response(
         &self,
         response: &Response,
-        fingerprint: u64,
+        digest: u64,
     ) -> Result<Vec<AdapterOutput>, AdapterError> {
-        match self.completed.get(&response.id) {
-            Some(completed)
-                if completed.command == response.command
-                    && completed.success == response.success
-                    && completed.payload_fingerprint == fingerprint =>
-            {
-                let closed = self.active.as_ref().is_some_and(|turn| {
-                    turn.lifecycle.terminal().is_some() || turn.authority_denied
-                }) && matches!(
-                    response.command.as_str(),
-                    "set_model"
-                        | "set_thinking_level"
-                        | "set_auto_compaction"
-                        | "get_available_thinking_levels"
-                        | "get_state"
-                );
-                Ok(vec![if closed {
-                    AdapterOutput::LateIgnored
-                } else {
-                    AdapterOutput::DuplicateIgnored
-                }])
-            }
-            Some(_) => Err(AdapterError::Correlation),
-            None if self.evicted_completed.contains(&response.id) => {
-                Ok(vec![AdapterOutput::DuplicateIgnored])
-            }
-            None => Err(AdapterError::Correlation),
+        let known = self
+            .answered
+            .iter()
+            .position(|reply| reply.id == response.id)
+            .ok_or(AdapterError::Correlation)?;
+        if known >= COMPARED_REPLIES {
+            return Ok(vec![AdapterOutput::DuplicateIgnored]);
         }
-    }
-
-    fn remember_response(&mut self, response: &Response, fingerprint: u64) {
-        if self.completed.len() == COMPLETED_COMMANDS
-            && let Some(oldest) = self.completed_order.pop_front()
-        {
-            self.completed.remove(&oldest);
-            if self.evicted_completed.insert(oldest.clone()) {
-                if self.evicted_completed_order.len() == super::EVICTED_COMPLETED_COMMANDS
-                    && let Some(expired) = self.evicted_completed_order.pop_front()
-                {
-                    self.evicted_completed.remove(&expired);
-                }
-                self.evicted_completed_order.push_back(oldest);
-            }
+        let reply = &self.answered[known];
+        if reply.command != response.command || reply.digest != digest {
+            return Err(AdapterError::Correlation);
         }
-        self.completed.insert(
-            response.id.clone(),
-            CompletedResponse {
-                command: response.command.clone(),
-                success: response.success,
-                payload_fingerprint: fingerprint,
-            },
-        );
-        self.completed_order.push_back(response.id.clone());
+        let closed = self.active.is_some()
+            && (self.running().is_none() || self.denied())
+            && matches!(
+                reply.command,
+                "set_model"
+                    | "set_thinking_level"
+                    | "set_auto_compaction"
+                    | "get_available_thinking_levels"
+                    | "get_state"
+            );
+        Ok(vec![if closed {
+            AdapterOutput::LateIgnored
+        } else {
+            AdapterOutput::DuplicateIgnored
+        }])
     }
 }

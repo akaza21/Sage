@@ -1,5 +1,5 @@
 use super::{AdapterEgress, AdapterEvent, AdapterRuntimeError, PiRuntime, identity};
-use crate::{ModelSummary, Operation, StateSnapshot};
+use crate::{ModelSummary, Request, StateSnapshot};
 use sage_acp_protocol::{intent::NormalizedPayload, lifecycle::ItemLifecycle};
 
 impl PiRuntime {
@@ -23,8 +23,7 @@ impl PiRuntime {
         self.auto_compaction = state.auto_compaction;
 
         let models = if self.fork.is_none() {
-            self.begin_one(Operation::RefreshModels, super::super::RequestKind::Models)
-                .ok()
+            self.ask(Request::ConfigurationModels).ok()
         } else {
             None
         };
@@ -37,15 +36,6 @@ impl PiRuntime {
         models: Vec<ModelSummary>,
     ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
         let event = identity::model_event(models.clone(), self.current_model.as_deref())?;
-        if let AdapterEvent::Models {
-            models: ref listed, ..
-        } = event
-        {
-            self.model_count = listed
-                .len()
-                .try_into()
-                .map_err(|_| AdapterRuntimeError::BatchCount)?;
-        }
         crate::probe::remember_live_models(
             self.binding_digest,
             &models,
@@ -57,14 +47,8 @@ impl PiRuntime {
         if configuration {
             self.configuration_dirty = false;
         }
-        let levels = if configuration
-            && self.initialized
-            && self.external_session.is_some()
-            && self.refresh_thinking_after_model
-            && self.thinking_request_command.is_none()
-            && self.fork.is_none()
-        {
-            Some(self.begin_thinking_discovery()?)
+        let levels = if configuration {
+            self.begin_thinking_discovery()?
         } else {
             None
         };

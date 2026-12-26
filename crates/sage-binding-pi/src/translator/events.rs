@@ -49,20 +49,10 @@ impl PiTranslator {
         if self.active.is_none() {
             return Ok(vec![AdapterOutput::LateIgnored]);
         }
-        if kind != "agent_settled"
-            && self
-                .active
-                .as_ref()
-                .is_some_and(|turn| turn.lifecycle.terminal().is_some())
-        {
+        if kind != "agent_settled" && self.running().is_none() {
             return Ok(vec![AdapterOutput::LateIgnored]);
         }
-        if !matches!(kind, "agent_end" | "agent_settled")
-            && self
-                .active
-                .as_ref()
-                .is_some_and(|turn| turn.authority_denied)
-        {
+        if !matches!(kind, "agent_end" | "agent_settled") && self.denied() {
             return Ok(vec![AdapterOutput::LateIgnored]);
         }
         if matches!(kind, "turn_start" | "turn_end" | "bash_execution_update")
@@ -172,11 +162,7 @@ impl PiTranslator {
         &mut self,
         incoming: TerminalOutcome,
     ) -> Result<Vec<AdapterOutput>, AdapterError> {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|turn| turn.lifecycle.terminal().is_none())
-        {
+        if self.running().is_some() {
             self.close_config_requests();
         }
         let turn = self.active.as_mut().ok_or(AdapterError::StaleIntent)?;
@@ -216,12 +202,9 @@ impl PiTranslator {
     }
 
     pub(super) fn close_config_requests(&mut self) {
-        self.closed_config_requests.extend(
-            self.pending
-                .iter()
-                .filter(|(_, request)| request.kind.is_config())
-                .map(|(id, _)| id.clone()),
-        );
+        for pending in self.pending.values_mut() {
+            pending.closed |= pending.request.is_config();
+        }
     }
 
     fn complete_thought(&mut self, outcome: TerminalOutcome) -> Vec<AdapterOutput> {

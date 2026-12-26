@@ -3,40 +3,25 @@ use sage_acp_core::{
     OutboundFrame,
 };
 
-use super::super::{DeliveryPhase, DenyStage, PiRuntime, RequestKind};
-use crate::Operation;
+use super::super::{DenyStage, PiRuntime};
+use crate::Request;
 
 impl PiRuntime {
     pub(in crate::runtime) fn rollback(&mut self, id: u64) -> Result<(), AdapterRuntimeError> {
         let reservation = self.reservations.remove(&id).or_egress_intent()?;
         self.translator
-            .reject_before_write(&reservation.command_id)
-            .map_err(super::map_pi)?;
-        match reservation.kind {
-            RequestKind::InitializeFirst | RequestKind::InitializeSecond => {
-                self.staged_initialize = None;
-                self.initialized = false;
-            }
-            RequestKind::Commands => self.commands_pending = false,
-            RequestKind::Prompt => self.active_turn = None,
-            RequestKind::Steer => self.rollback_steer(id),
-            RequestKind::ThinkingLevels => {
-                self.clear_thinking_request();
-            }
-
-            RequestKind::Native => {
+            .reject_before_write(&reservation.command_id)?;
+        match reservation.request {
+            Request::State | Request::Models if !self.initialized => self.staged_initialize = None,
+            Request::Commands => self.commands_pending = false,
+            Request::Prompt | Request::Compact => self.active_turn = None,
+            Request::Steer => self.rollback_steer(id),
+            Request::ThinkingLevels => self.thinking_request = None,
+            request if request.is_native() => {
                 self.native_pending = None;
                 self.fork_step_dropped(&reservation.command_id);
             }
-            RequestKind::Models
-            | RequestKind::RefreshState
-            | RequestKind::SetModel
-            | RequestKind::SetThinkingLevel
-            | RequestKind::SetAutoCompaction
-            | RequestKind::NewSession
-            | RequestKind::ResumeSession
-            | RequestKind::ClearQueue
-            | RequestKind::Cancel => {}
+            _ => {}
         }
         Ok(())
     }
@@ -48,54 +33,36 @@ impl PiRuntime {
     ) -> Result<(), AdapterRuntimeError> {
         let id = token.request_id().or_egress_intent()?;
         match resolution {
-            EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes => self.rollback(id),
+            EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes => {
+                self.rollback(id)?;
+            }
             EgressResolution::Queued => {
-                let reservation = self.reservations.get_mut(&id).or_egress_intent()?;
-                reservation.phase = DeliveryPhase::Queued;
-                Ok(())
+                self.reservations.get_mut(&id).or_egress_intent()?.queued = true;
             }
             EgressResolution::Written => {
-                let reservation = self.reservations.get(&id).or_egress_intent()?;
-                if reservation.phase != DeliveryPhase::Queued
-                    && !matches!(
-                        reservation.kind,
-                        RequestKind::SetModel
-                            | RequestKind::SetThinkingLevel
-                            | RequestKind::SetAutoCompaction
-                            | RequestKind::RefreshState
-                            | RequestKind::ThinkingLevels
-                            | RequestKind::Models
-                            | RequestKind::Commands
-                            | RequestKind::Native
-                    )
-                {
-                    return Err(AdapterRuntimeError::EgressIntent);
-                }
-                if reservation.kind == RequestKind::Prompt {
+                let reservation = self.reservations.get(&id).filter(|sent| sent.queued);
+                let reservation = reservation.or_egress_intent()?;
+                if reservation.request.starts_turn() {
                     self.translator
-                        .mark_prompt_written(&reservation.command_id)
-                        .map_err(super::map_pi)?;
+                        .mark_prompt_written(&reservation.command_id)?;
                 }
                 self.reservations.remove(&id);
-                Ok(())
             }
             EgressResolution::DeliveryUnknown => {
-                let reservation = self.reservations.remove(&id).or_egress_intent()?;
-
-                if self.native_pending.as_ref() == Some(&reservation.command_id) {
-                    self.native_pending = None;
-                }
-                self.fork_step_dropped(&reservation.command_id);
+                let command_id = self.reservations.remove(&id).or_egress_intent()?.command_id;
+                self.native_pending
+                    .take_if(|pending| *pending == command_id);
+                self.fork_step_dropped(&command_id);
                 self.staged_initialize = None;
                 self.poisoned = true;
-                Ok(())
             }
         }
+        Ok(())
     }
 
     pub(in crate::runtime) fn snapshot(&self) -> sage_acp_protocol::intent::CapabilitySnapshotV1 {
         let mut snapshot = super::capabilities(
-            self.model_count,
+            self.available_models.len() as u16,
             self.model_session_config()
                 .map_or(0, |config| config.config_options.as_slice().len() as u16),
         );
@@ -109,12 +76,11 @@ impl PiRuntime {
         if !deny.command_id.is_empty() {
             return Ok(None);
         }
-        let mut outbound = self.translator.begin(Operation::Abort).or_teardown()?;
-        if outbound.len() != 1 {
-            return Err(AdapterRuntimeError::MandatoryDenyTeardown);
-        }
+        let outbound = self
+            .translator
+            .begin(Request::Abort, serde_json::Value::Null)
+            .or_teardown()?;
         self.translator.latch_authority_denial();
-        let outbound = outbound.remove(0);
         let frame = OutboundFrame::new(outbound.line.into_bytes()).or_teardown()?;
         let deny = self.deny.as_mut().or_teardown()?;
         deny.command_id = outbound.command_id;

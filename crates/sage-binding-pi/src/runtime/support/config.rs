@@ -1,42 +1,35 @@
-use super::super::PiRuntime;
+use super::super::{PiRuntime, ThinkingRequest};
 use super::identity::model_key;
-use crate::Operation;
+use crate::Request;
 use sage_acp_core::{AdapterEgress, AdapterRuntimeError, HarnessAdapter, OrAdapterError};
 use sage_acp_protocol::session_config::{ConfigIntent, ConfigMutation, ConfigValue};
+use serde_json::json;
 
 const MODEL: &str = "pi.model";
 const THINKING: &str = "pi.thinking";
 const AUTO_COMPACTION: &str = "pi.autoCompaction";
 
 impl PiRuntime {
-    pub(in crate::runtime) fn clear_thinking_request(&mut self) {
-        self.thinking_request_session = None;
-        self.thinking_request_owner = None;
-        self.thinking_request_command = None;
+    pub(crate) fn begin_thinking_discovery(
+        &mut self,
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+        if !self.refresh_thinking_after_model || !self.may_refresh() {
+            return Ok(None);
+        }
+        let egress = self.ask(Request::ThinkingLevels)?;
+        self.thinking_request = Some(ThinkingRequest {
+            command_id: self.command_id(&egress)?,
+            session: self.external_session.clone(),
+        });
+        Ok(Some(egress))
     }
 
-    pub fn begin_thinking_discovery(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if self.poisoned
-            || !self.initialized
-            || self.external_session.is_none()
-            || (self.active_turn.is_some()
-                && !self.refresh_thinking_after_model
-                && !self.available_thinking.is_empty())
-            || self.thinking_request_command.is_some()
-        {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        let egress = self.begin_one(
-            Operation::GetThinkingLevels,
-            super::super::RequestKind::ThinkingLevels,
-        )?;
-        self.thinking_request_session = self.external_session.clone();
-        self.thinking_request_owner = Some((self.session_id.clone(), self.runtime_epoch));
-        self.thinking_request_command = self
-            .translator
-            .thinking_levels_request_id()
-            .map(str::to_owned);
-        Ok(egress)
+    pub(in crate::runtime) fn may_refresh(&self) -> bool {
+        !self.poisoned
+            && self.initialized
+            && self.external_session.is_some()
+            && self.thinking_request.is_none()
+            && self.fork.is_none()
     }
 
     pub(in crate::runtime) fn configure_session(
@@ -68,26 +61,24 @@ impl PiRuntime {
                     .find(|model| model_key(model).ok().as_deref() == Some(value.as_str()))
                     .or_operation()?;
                 let asked = (model.provider.clone(), model.id.clone());
-                let egress = self.begin_one(
-                    Operation::SetModel {
-                        provider: asked.0.clone(),
-                        id: asked.1.clone(),
-                    },
-                    super::super::RequestKind::SetModel,
+                if asked.0.is_empty() {
+                    return Err(AdapterRuntimeError::Frame);
+                }
+                let egress = self.send(
+                    Request::SetModel,
+                    json!({"provider": asked.0, "modelId": asked.1}),
                 )?;
                 self.model_request = Some(asked);
                 self.model_disagreed = false;
                 Ok(egress)
             }
-            (THINKING, ConfigValue::Select { value }) => self.begin_one(
-                Operation::SetThinkingLevel {
-                    level: value.as_str().to_owned(),
-                },
-                super::super::RequestKind::SetThinkingLevel,
+            (THINKING, ConfigValue::Select { value }) => self.send(
+                Request::SetThinkingLevel(value.as_str().to_owned()),
+                json!({"level": value.as_str()}),
             ),
-            (AUTO_COMPACTION, ConfigValue::Boolean { value }) => self.begin_one(
-                Operation::SetAutoCompaction { enabled: *value },
-                super::super::RequestKind::SetAutoCompaction,
+            (AUTO_COMPACTION, ConfigValue::Boolean { value }) => self.send(
+                Request::SetAutoCompaction(*value),
+                json!({"enabled": value}),
             ),
             _ => Err(AdapterRuntimeError::UnsupportedCommand),
         }
@@ -110,10 +101,10 @@ impl PiRuntime {
                 } else {
                     &model.id
                 };
-                Some(serde_json::json!({"value":value,"name":name}))
+                Some(json!({"value":value,"name":name}))
             })
             .collect::<Option<Vec<_>>>()?;
-        let mut config_options = vec![serde_json::json!({
+        let mut config_options = vec![json!({
             "id":MODEL,
             "name":"Model",
             "category":"model",
@@ -130,9 +121,9 @@ impl PiRuntime {
             let options = self
                 .available_thinking
                 .iter()
-                .map(|level| serde_json::json!({"value":level,"name":level}))
+                .map(|level| json!({"value":level,"name":level}))
                 .collect::<Vec<_>>();
-            config_options.push(serde_json::json!({
+            config_options.push(json!({
                 "id":THINKING,
                 "name":"Thinking",
                 "category":"effort",
@@ -144,7 +135,7 @@ impl PiRuntime {
         }
 
         if let Some(enabled) = self.auto_compaction {
-            config_options.push(serde_json::json!({
+            config_options.push(json!({
                 "id":AUTO_COMPACTION,
                 "name":"Auto-compact",
                 "description":"Summarize older context when it is nearly full",
@@ -153,7 +144,7 @@ impl PiRuntime {
             }));
         }
         let mut config = sage_acp_protocol::session_config::SessionConfig::from_wire(
-            &serde_json::json!({"configOptions":config_options}),
+            &json!({"configOptions":config_options}),
             true,
         )
         .ok()?;
@@ -164,7 +155,7 @@ impl PiRuntime {
         if !thinking_reported
             && !self.thinking_hydration_failed
             && (self.refresh_thinking_after_model
-                || self.thinking_request_command.is_some()
+                || self.thinking_request.is_some()
                 || current_supports_thinking)
             && let (Ok(id), Ok(cat)) = (
                 sage_acp_protocol::session_config::ConfigId::new("configId", THINKING),

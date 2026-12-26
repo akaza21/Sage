@@ -88,11 +88,13 @@ impl PiRuntime {
     }
 }
 
-pub(in crate::runtime) fn map_pi(error: AdapterError) -> AdapterRuntimeError {
-    match error {
-        AdapterError::ConfigMutationRejected => AdapterRuntimeError::ConfigMutationRejected,
-        AdapterError::LaunchNotAdmitted => AdapterRuntimeError::LaunchUnavailable,
-        AdapterError::Malformed | AdapterError::Limit(_) => AdapterRuntimeError::Frame,
-        _ => AdapterRuntimeError::Operation,
+impl From<AdapterError> for AdapterRuntimeError {
+    fn from(error: AdapterError) -> Self {
+        match error {
+            AdapterError::ConfigMutationRejected => Self::ConfigMutationRejected,
+            AdapterError::LaunchNotAdmitted => Self::LaunchUnavailable,
+            AdapterError::Malformed | AdapterError::Limit(_) => Self::Frame,
+            _ => Self::Operation,
+        }
     }
 }

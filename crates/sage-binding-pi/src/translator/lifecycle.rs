@@ -1,7 +1,8 @@
 use super::{AdapterError, TerminalOutcome};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum TurnPhase {
+    #[default]
     Reserved,
     AwaitingAcknowledgment,
     AwaitingModel,
@@ -10,9 +11,8 @@ pub(super) enum TurnPhase {
     Settled(TerminalOutcome),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct TurnLifecycle {
-    pub(super) owner: u64,
     pub(super) phase: TurnPhase,
     command: bool,
     prompt_failed: bool,
@@ -21,23 +21,11 @@ pub(super) struct TurnLifecycle {
 }
 
 impl TurnLifecycle {
-    pub(super) fn new(owner: u64) -> Self {
+    pub(super) fn new(command: bool) -> Self {
         Self {
-            owner,
-            phase: TurnPhase::Reserved,
-            command: false,
-            prompt_failed: false,
-            pending_aborts: 0,
-            abort_accepted: false,
+            command,
+            ..Self::default()
         }
-    }
-
-    pub(super) fn mark_command(&mut self) -> Result<(), AdapterError> {
-        if self.phase != TurnPhase::Reserved {
-            return Err(AdapterError::EventSequence);
-        }
-        self.command = true;
-        Ok(())
     }
 
     pub(super) fn is_command(&self) -> bool {
