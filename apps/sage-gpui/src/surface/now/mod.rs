@@ -25,6 +25,7 @@ use self::inbox_card::InboxCard;
 pub(super) use self::model::threads_in_inbox;
 use self::model::{NowModel, recent_threads};
 use crate::agent::{ChatSlot, ComposerView};
+use crate::later;
 use crate::loading::render_load_error_box;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::{DarkThemePreset, SagePalette};
@@ -203,12 +204,11 @@ impl NowPage {
 
     fn load_read_marks(&mut self, window: &Window, cx: &mut Context<Self>) {
         let runtime = self.state.read(cx).runtime.clone();
-        self.read_marks_load = Some(cx.spawn_in(window, async move |page, cx| {
-            let marks = cx
-                .background_executor()
-                .spawn(async move { runtime.settings().chat_read_marks() })
-                .await;
-            let _ = page.update_in(cx, |page, window, cx| {
+        self.read_marks_load = Some(later::load_in(
+            window,
+            cx,
+            move || runtime.settings().chat_read_marks(),
+            move |page, marks, window, cx| {
                 match marks {
                     Ok(loaded) => {
                         let marks = loaded.marks.into_iter();
@@ -221,8 +221,8 @@ impl NowPage {
                     }
                 }
                 page.rebuild(window, cx);
-            });
-        }));
+            },
+        ));
     }
 
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {

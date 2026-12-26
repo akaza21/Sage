@@ -2,6 +2,7 @@ use gpui::{Context, ScrollHandle};
 use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::{Peek, PeekEvent};
+use crate::later;
 use crate::requests::{IGNORE_ANSWERS, RequestTextBox, answer_tick, lasts};
 
 #[derive(Default)]
@@ -40,10 +41,7 @@ impl Peek {
         self.selected = None;
         self.picked = Some((index, choice, by_number));
         let tick = answer_tick(by_number, cx);
-        self.pick_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(tick).await;
-            let _ = this.update(cx, Self::hold_picked);
-        }));
+        self.pick_task = Some(later::after(tick, cx, Self::hold_picked));
     }
 
     pub(in super::super) fn take_selected(&mut self, cx: &mut Context<Self>) -> Option<usize> {

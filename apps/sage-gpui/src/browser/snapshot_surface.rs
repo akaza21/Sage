@@ -15,6 +15,7 @@ use gpui_component::v_flex;
 use sage_core::sync::lock;
 use sage_core::time::now_millis;
 
+use crate::later;
 use crate::theme::SagePalette;
 
 use super::omnibox_rules::origin_of_url;
@@ -281,20 +282,19 @@ impl BrowserPane {
             return;
         }
         let svg = cx.svg_renderer();
-        self.snapshot_decode_task = Some(cx.spawn(async move |this, cx| {
-            let decoded = cx
-                .background_spawn(async move {
-                    let rec = lookup_shared_snapshot(&profile_dir, &key, &expected, dark_mode)?;
-                    decode_snapshot_record(&rec, &svg)
-                })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
+        self.snapshot_decode_task = Some(later::load(
+            cx,
+            move || {
+                let rec = lookup_shared_snapshot(&profile_dir, &key, &expected, dark_mode)?;
+                decode_snapshot_record(&rec, &svg)
+            },
+            move |pane, decoded, cx| {
                 pane.snapshot_decode_task = None;
                 if let Some(frame) = decoded {
                     pane.install_cached_snapshot(frame, cx);
                 }
-            });
-        }));
+            },
+        ));
     }
 
     pub fn preview_thumbnail(&self) -> Option<Arc<gpui::RenderImage>> {

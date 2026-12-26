@@ -6,15 +6,15 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Task, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_browser::BrowsingHistory;
 
+use crate::later;
 use crate::loading::{
     DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner_unfocused,
 };
@@ -105,27 +105,24 @@ impl BrowserPane {
                 .dev_probe_delay
                 .start(cx, |pane| &mut pane.ntp.dev_probe_delay);
         }
-        self.ntp.refresh_task = Some(cx.spawn(async move |this, cx| {
-            let (ports, recent) = cx
-                .background_spawn(async move {
-                    hydrate_favicons_from_history(&history, &svg);
-                    let ports = super::fetch::cached_local_dev_servers(
-                        super::fetch::COMMON_DEV_PORTS,
-                        force,
-                    );
-                    let recent = load_recent_origins(&history);
-                    (ports, recent)
-                })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
+        self.ntp.refresh_task = Some(later::load(
+            cx,
+            move || {
+                hydrate_favicons_from_history(&history, &svg);
+                let ports =
+                    super::fetch::cached_local_dev_servers(super::fetch::COMMON_DEV_PORTS, force);
+                let recent = load_recent_origins(&history);
+                (ports, recent)
+            },
+            move |pane, (ports, recent), cx| {
                 super::favicons::flush_dropped_favicons(cx);
                 pane.ntp.dev_ports = ports;
                 pane.ntp.dev_probe_loaded = true;
                 pane.ntp.dev_probe_delay.reset();
                 pane.ntp.recent_origins = recent;
                 cx.notify();
-            });
-        }));
+            },
+        ));
     }
 }
 

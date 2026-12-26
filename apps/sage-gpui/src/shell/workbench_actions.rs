@@ -6,6 +6,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use super::WorkbenchView;
 use super::keybindings::DismissOverlay;
 use crate::agent::ChatPane;
+use crate::later;
 use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 
 /// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
@@ -30,21 +31,19 @@ pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
             state.drop_turn_notice(&chat_id);
         }
         cx.notify();
+        let runtime = state.runtime.clone();
+        later::load(
+            cx,
+            move || runtime.recheck_harness_binaries(),
+            |state, notices, cx| {
+                for notice in notices {
+                    state.push_toast(notice, false);
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
     });
-    let (runtime, state) = (state.read(cx).runtime.clone(), state.downgrade());
-    cx.spawn(async move |cx| {
-        let notices = cx
-            .background_executor()
-            .spawn(async move { runtime.recheck_harness_binaries() })
-            .await;
-        let _ = state.update(cx, |state, cx| {
-            for notice in notices {
-                state.push_toast(notice, false);
-                cx.notify();
-            }
-        });
-    })
-    .detach();
 }
 
 pub(super) fn note_typed_keys(

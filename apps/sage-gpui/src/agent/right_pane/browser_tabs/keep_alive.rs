@@ -31,13 +31,18 @@ pub(super) fn estimated_browser_content_bounds(
     }
     let vp = window.viewport_size();
     let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
-    let (sidebar_w, plan) = state.resolve_agent_layout_with_overrides(vw, None, None);
-    let pane_w = match plan.right_mode {
-        AgentRightPaneMode::Inline { width } | AgentRightPaneMode::OverlaySheet { width } => width,
-        AgentRightPaneMode::Expanded | AgentRightPaneMode::Hidden => (vw - sidebar_w).max(0.0),
-    };
     let content_h = (vh - TITLEBAR_H - RIGHT_PANE_TAB_STRIP_H - BROWSER_TOOLBAR_H).max(0.0);
-    (pane_w, content_h, scale)
+    (right_pane_width(state, vw), content_h, scale)
+}
+
+pub(in crate::agent::right_pane) fn right_pane_width(state: &WorkbenchState, window_w: f32) -> f32 {
+    let (sidebar_w, plan) = state.resolve_agent_layout_with_overrides(window_w, None, None);
+    match plan.right_mode {
+        AgentRightPaneMode::Inline { width } | AgentRightPaneMode::OverlaySheet { width } => width,
+        AgentRightPaneMode::Expanded | AgentRightPaneMode::Hidden => {
+            (window_w - sidebar_w).max(0.0)
+        }
+    }
 }
 
 pub(super) fn distinct_tab_projects(tabs: &[BrowserTabMeta]) -> Vec<Option<String>> {

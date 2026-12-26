@@ -1,9 +1,11 @@
 use gpui::{App, Context, Focusable as _, KeyDownEvent, Window};
+use gpui_component::input::InputContent;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::OpenRequest;
 
 use super::arrivals::Seen;
 use super::{KeptReply, Mode, Notch, Sent};
+use crate::later::after_in;
 use crate::requests::{IGNORE_ANSWERS, answer_tick, lasts, typed_answer};
 
 impl Notch {
@@ -47,8 +49,7 @@ impl Notch {
             Mode::Arrived => self.show_details(window, cx),
             Mode::Search => {}
             Mode::Rest | Mode::Answered => {
-                let first = self.waiting.first().map(|(request, _)| request.clone());
-                self.open(first, window, cx);
+                self.open(self.first_waiting(), window, cx);
             }
         }
     }
@@ -120,17 +121,24 @@ impl Notch {
         }
         (self.selected, self.picked) = (None, Some(index));
         let tick = answer_tick(by_number, cx);
-        self.pick_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(tick).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if by_number && this.state.read(cx).open_requests.numbers.typed_over() {
-                    this.picked = None;
-                    return cx.notify();
-                }
-                this.hold(choice.decision, None, choice.label, window, cx);
-            });
+        self.pick_task = Some(after_in(tick, window, cx, move |this, window, cx| {
+            if by_number && this.state.read(cx).open_requests.numbers.typed_over() {
+                this.picked = None;
+                return cx.notify();
+            }
+            this.hold(choice.decision, None, choice.label, window, cx);
         }));
         cx.notify();
+    }
+
+    fn set_reply(
+        &self,
+        text: impl Into<InputContent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reply
+            .update(cx, |reply, cx| reply.set_value(text, window, cx));
     }
 
     pub(super) fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -143,11 +151,9 @@ impl Notch {
         }
         match typed_answer(request, &text) {
             Ok((decision, follow_up)) => {
-                self.reply
-                    .update(cx, |reply, cx| reply.set_value("", window, cx));
+                self.set_reply("", window, cx);
                 if !self.hold(decision, follow_up, "Reply".to_owned(), window, cx) {
-                    self.reply
-                        .update(cx, |reply, cx| reply.set_value(text, window, cx));
+                    self.set_reply(text, window, cx);
                 }
             }
             Err(error) => {
@@ -183,7 +189,7 @@ impl Notch {
         });
         self.seen = Seen::capture(self.state.read(cx));
         self.refresh(cx);
-        let next = self.waiting.first().map(|(request, _)| request.clone());
+        let next = self.first_waiting();
         if self.layer.mode == Mode::Open && next.is_some() {
             self.open(next, window, cx);
         } else {
@@ -210,10 +216,8 @@ impl Notch {
             return;
         };
         if let Some(text) = held.typed_text() {
-            let chat = held.request.item.chat_id.as_str().to_owned();
-            let text = text.to_owned();
             self.kept_replies
-                .insert(sent.request_id, KeptReply { chat, text });
+                .insert(sent.request_id, KeptReply::to(&held.request, text));
         }
         self.open(Some(held.request), window, cx);
     }
@@ -225,9 +229,7 @@ impl Notch {
             && let Some((request, _)) = &self.layer.request
         {
             let id = request.request_id.as_str().to_owned();
-            let chat = request.item.chat_id.as_str().to_owned();
-            let text = text.to_string();
-            self.kept_replies.insert(id, KeptReply { chat, text });
+            self.kept_replies.insert(id, KeptReply::to(request, &text));
         }
     }
 
@@ -240,8 +242,7 @@ impl Notch {
             return;
         }
         let chat = request.item.chat_id.as_str().to_owned();
-        self.reply
-            .update(cx, |reply, cx| reply.set_value("", window, cx));
+        self.set_reply("", window, cx);
         self.state
             .update(cx, |state, cx| state.return_typed_text(chat, text, cx));
     }

@@ -1,10 +1,11 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Context};
+use gpui::Context;
 use sage_workbench_store::ThreadOrder;
 
 use super::ThreadsPage;
+use crate::later;
 use crate::state::ThreadRow;
 
 pub(super) const EACH_ORDER: [ThreadOrder; 2] = [ThreadOrder::LastActivity, ThreadOrder::Created];
@@ -30,18 +31,18 @@ impl ThreadsPage {
 
     pub(super) fn load_order(&mut self, cx: &Context<Self>) {
         let runtime = self.state.read(cx).runtime.clone();
-        let saved = cx.background_spawn(async move { runtime.settings().thread_order() });
-        self.load_order = Some(cx.spawn(async move |this, cx| {
-            let Ok(order) = saved.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.order != order {
+        self.load_order = Some(later::load(
+            cx,
+            move || runtime.settings().thread_order(),
+            |this, saved, cx| {
+                if let Ok(order) = saved
+                    && this.order != order
+                {
                     this.order = order;
                     this.rebuild(cx);
                 }
-            });
-        }));
+            },
+        ));
     }
 
     pub(super) fn set_order(&mut self, order: ThreadOrder, cx: &mut Context<Self>) {

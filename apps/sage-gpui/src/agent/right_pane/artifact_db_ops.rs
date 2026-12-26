@@ -1,7 +1,8 @@
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{Context, Entity, Window};
 use sage_core::artifacts::CreateAnnotationInput;
 use sage_domain::chat::WorkbenchWindowMode;
 
+use crate::later::load;
 use crate::runtime::BackendRuntime;
 use crate::state::{RightPaneLens, WorkbenchState};
 
@@ -153,19 +154,18 @@ impl AgentRightPane {
             return;
         };
         let rt = self.state.read(cx).runtime.clone();
-        self.artifact_annotations.persist_task = Some(cx.spawn(async move |this, cx| {
-            let failed = cx
-                .background_spawn(async move { run_annotation_db_task(&rt, task) })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
+        self.artifact_annotations.persist_task = Some(load(
+            cx,
+            move || run_annotation_db_task(&rt, task),
+            |pane, failed, cx| {
                 pane.artifact_annotations.persist_task = None;
                 if let Some(msg) = failed {
                     pane.artifact_annotations.deferred_db_sync = true;
                     toast(&pane.state, msg, true, cx);
                 }
                 pane.drain_annotation_db_queue(cx);
-            });
-        }));
+            },
+        ));
     }
 
     pub(super) fn active_db_context(
