@@ -7,7 +7,7 @@ use tokio::{io::AsyncReadExt, sync::Semaphore};
 
 use super::admission::AdmittedClaudeSdkBinding;
 
-pub(super) const DEFAULT_CLAUDE_TITLE_MODEL: &str = "haiku";
+const DEFAULT_CLAUDE_TITLE_MODEL: &str = "haiku";
 const MAX_TITLE_OUTPUT_BYTES: usize = 1024;
 const MAX_MODEL_ID_BYTES: usize = 128;
 
@@ -42,23 +42,19 @@ fn text_reply(stdout: TitleStdout) -> TitleReply {
             return None;
         }
         let text = String::from_utf8(bytes).ok()?;
-        let title = text.trim().to_owned();
-        if title.is_empty() {
-            return None;
-        }
-        Some(title)
+        let title = text.trim();
+        (!title.is_empty()).then(|| title.to_owned())
     })
 }
 
-#[derive(Clone)]
-pub(super) struct ClaudeTitleLaunch {
+struct ClaudeTitleLaunch {
     executable: PathBuf,
     environment: Vec<(OsString, OsString)>,
     cwd: PathBuf,
 }
 
 impl ClaudeTitleLaunch {
-    pub(super) fn capture(spec: &LaunchSpec) -> Self {
+    fn capture(spec: &LaunchSpec) -> Self {
         Self {
             executable: sage_core::win32_path::simplified(&spec.artifact.canonical_absolute_path),
             environment: spec.environment.as_slice().to_vec(),
@@ -84,24 +80,20 @@ impl ClaudeTitleLaunch {
     }
 }
 
-pub(super) fn validated_model(model: Option<&str>) -> Option<&str> {
-    let trimmed = model?.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > MAX_MODEL_ID_BYTES
-        || trimmed.starts_with('-')
-        || !trimmed.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':' | b'/')
-        })
-    {
-        return None;
-    }
-    Some(trimmed)
+fn validated_model(model: Option<&str>) -> Option<&str> {
+    model.map(str::trim).filter(|model| {
+        (1..=MAX_MODEL_ID_BYTES).contains(&model.len())
+            && !model.starts_with('-')
+            && model
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:/".contains(&byte))
+    })
 }
 
 #[derive(Default)]
 pub(super) struct ClaudeTitleState {
     launch: Option<ClaudeTitleLaunch>,
-    request: Option<ClaudeTitleRequest>,
+    request: Option<TitleProcess>,
     result: Option<Option<String>>,
     model_override: Option<String>,
 }
@@ -124,17 +116,14 @@ impl ClaudeTitleState {
             return Err(AdapterRuntimeError::Operation);
         }
         let launch = self.launch.as_ref().or_launch_unavailable()?;
-        self.request = Some(start_request(
-            binding,
-            launch,
-            input,
-            self.model_override.as_deref(),
-        )?);
+        let command = launch.command(binding, self.model_override.as_deref())?;
+        let deadline = Instant::now() + TITLE_DEADLINE;
+        self.request = Some(TitleProcess::spawn(command, input, deadline, &EXCHANGE)?);
         Ok(())
     }
 
     pub(super) fn poll(&mut self) {
-        if let Some(outcome) = self.request.as_mut().and_then(ClaudeTitleRequest::poll) {
+        if let Some(outcome) = self.request.as_mut().and_then(TitleProcess::poll) {
             self.result = match outcome {
                 TitleOutcome::Generated(title) => Some(Some(title)),
                 TitleOutcome::Failed => Some(None),
@@ -160,26 +149,6 @@ impl ClaudeTitleState {
     }
 }
 
-type ClaudeTitleRequest = TitleProcess;
-
-fn start_request(
-    binding: &AdmittedClaudeSdkBinding,
-    launch: &ClaudeTitleLaunch,
-    input: &str,
-    model_override: Option<&str>,
-) -> Result<ClaudeTitleRequest, AdapterRuntimeError> {
-    let command = launch.command(binding, model_override)?;
-    start_command(command, input, Instant::now() + TITLE_DEADLINE)
-}
-
-fn start_command(
-    command: Command,
-    input: &str,
-    deadline: Instant,
-) -> Result<ClaudeTitleRequest, AdapterRuntimeError> {
-    TitleProcess::spawn(command, input, deadline, &EXCHANGE)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,7 +167,7 @@ mod tests {
     fn an_empty_or_oversized_title_input_starts_nothing() {
         for input in [String::new(), "x".repeat(MAX_TITLE_INPUT_BYTES + 1)] {
             let deadline = Instant::now() + Duration::from_secs(1);
-            let started = start_command(Command::new("node"), &input, deadline);
+            let started = TitleProcess::spawn(Command::new("node"), &input, deadline, &EXCHANGE);
             assert!(started.is_err(), "{} bytes", input.len());
         }
     }
@@ -210,10 +179,11 @@ mod tests {
             "-e",
             "let data='';process.stdin.on('data',c=>data+=c);process.stdin.on('end',()=>{if(data.startsWith('User:\\n'))process.stdout.write('Chat title: Create parallel title swarm\\n');});",
         ]);
-        let mut request = start_command(
+        let mut request = TitleProcess::spawn(
             command,
             "User:\nCan we create such a swarm",
             Instant::now() + Duration::from_secs(10),
+            &EXCHANGE,
         )
         .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);

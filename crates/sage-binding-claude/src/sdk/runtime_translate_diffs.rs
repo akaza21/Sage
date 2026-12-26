@@ -3,17 +3,14 @@ use sage_acp_protocol::{
     file_diff::{PairAdmission, admit_pair, line_change_counts},
     intent::{
         ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
-        UnavailableResourceReason,
+        SafeResourceRef, UnavailableResourceReason,
     },
     lifecycle::ItemLifecycle,
 };
 use sage_core::limits::{DIFF_SIDE_BYTES_MAX, LIMITS};
 
 use super::super::tools::{ToolDiff, ToolSpec};
-use super::{
-    Turn,
-    progress::{located, shown_resource},
-};
+use super::Turn;
 use sage_acp_core::{
     AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper, normalized_label_text,
     push_pending_change, sanitize_permission_cwd,
@@ -284,4 +281,18 @@ pub(super) fn pending_file_change(
         push_pending_change(&mut text, &diff.path, old, &diff.new_text);
     }
     Some(text)
+}
+
+pub(super) fn shown_resource(path: &str, resources: &dyn ResourceMapper) -> SafeResourceLocation {
+    let missing = UnavailableResourceReason::Missing;
+    located(match resources.map_existing(path) {
+        Err(reason) if reason == missing => resources.map_missing_display(path).ok_or(missing),
+        found => found,
+    })
+}
+
+fn located(found: Result<SafeResourceRef, UnavailableResourceReason>) -> SafeResourceLocation {
+    found.map_or_else(SafeResourceLocation::unavailable, |resource| {
+        SafeResourceLocation::Resource { resource }
+    })
 }

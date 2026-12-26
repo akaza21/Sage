@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 use sage_acp_core::InstalledHarness;
 use sage_acp_core::{
     AdapterRuntimeError, Admission, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs,
-    LaunchSpec, ReleaseVersion, contained_launch_spec, digest_from_hex, digest_identity, hex,
-    inherited_environment, set_variable,
+    LaunchSpec, OrAdapterError, ReleaseVersion, contained_launch_spec, digest_from_hex,
+    digest_identity, hex, inherited_environment, set_variable,
 };
 use sage_domain::harness::{HarnessCharacterisation, HarnessUnavailableReason};
 
@@ -80,18 +80,16 @@ pub struct AdmittedClaudeSdkBinding {
 }
 
 fn version_characterisation(version: &str) -> HarnessCharacterisation {
-    let (Some(found), Some(minimum)) = (
-        ReleaseVersion::parse(version),
-        ReleaseVersion::parse(sage_acp_core::CLAUDE_MIN_VERSION),
-    ) else {
-        return HarnessCharacterisation::Uncharacterised;
-    };
-    if found < minimum {
-        HarnessCharacterisation::Uncharacterised
-    } else if found.same_minor_line(&minimum) && !found.is_prerelease() {
-        HarnessCharacterisation::Characterised
-    } else {
-        HarnessCharacterisation::NewerThanTested
+    let minimum = ReleaseVersion::parse(sage_acp_core::CLAUDE_MIN_VERSION);
+    match ReleaseVersion::parse(version).zip(minimum) {
+        Some((found, minimum)) if found >= minimum => {
+            if found.same_minor_line(&minimum) && !found.is_prerelease() {
+                HarnessCharacterisation::Characterised
+            } else {
+                HarnessCharacterisation::NewerThanTested
+            }
+        }
+        _ => HarnessCharacterisation::Uncharacterised,
     }
 }
 
@@ -196,11 +194,8 @@ impl AdmittedClaudeSdkBinding {
         session: &SessionLaunch,
         mcp: &sage_acp_core::McpAdmission,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
-        fn unavailable<E>(_: E) -> AdapterRuntimeError {
-            AdapterRuntimeError::LaunchUnavailable
-        }
-        self.revalidate().map_err(unavailable)?;
-        root.revalidate().map_err(unavailable)?;
+        self.revalidate().or_launch_unavailable()?;
+        root.revalidate().or_launch_unavailable()?;
         let identity = digest_identity(self.binding_digest);
         let artifact = ArtifactExpectation::new(
             identity,
@@ -211,21 +206,21 @@ impl AdmittedClaudeSdkBinding {
         let mut environment = self.session_launch_environment();
         let config = super::fork::config_directory(&environment);
         let mut args = session.args(config.as_deref())?;
-        if let Some(mcp_json) = mcp.claude_config().map_err(unavailable)? {
+        if let Some(mcp_json) = mcp.claude_config().or_launch_unavailable()? {
             args.extend(["--mcp-config".into(), OsString::from(mcp_json)]);
             if let Some(allowed) = mcp.claude_artifact_allowed_tools() {
                 args.extend(["--allowedTools".into(), OsString::from(allowed)]);
             }
-            for (key, value) in mcp.stdio_environment().map_err(unavailable)? {
+            for (key, value) in mcp.stdio_environment().or_launch_unavailable()? {
                 set_variable(&mut environment, &key, value);
             }
         }
         Ok(contained_launch_spec(
             identity,
             epoch,
-            artifact.map_err(unavailable)?,
-            BoundedOsArgs::new(args).map_err(unavailable)?,
-            BoundedEnvironment::new(environment).map_err(unavailable)?,
+            artifact.or_launch_unavailable()?,
+            BoundedOsArgs::new(args).or_launch_unavailable()?,
+            BoundedEnvironment::new(environment).or_launch_unavailable()?,
             root,
         ))
     }

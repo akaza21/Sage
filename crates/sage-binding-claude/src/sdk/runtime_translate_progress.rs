@@ -1,15 +1,15 @@
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{
-        ExternalId, FileChangeOperation, NormalizedPayload, SafeResourceLocation, SafeResourceRef,
-        TOOL_PROGRESS_BYTES, ToolCategory, ToolDetail, UnavailableResourceReason, WebSource,
+        ExternalId, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
+        TOOL_PROGRESS_BYTES, ToolCategory, ToolDetail, WebSource,
     },
     lifecycle::ItemLifecycle,
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sha2::{Digest, Sha256};
 
-use super::diffs::DiffSummary;
+use super::diffs::{DiffSummary, shown_resource};
 use super::{SdkTranslator, TrackedTool, Turn};
 use sage_acp_core::{AdapterRuntimeError, OrAdapterError, ResourceMapper};
 use sage_acp_core::{normalized_label_text, sanitized_command_output, sanitized_content_output};
@@ -193,20 +193,4 @@ pub(super) fn map_locations(
         }
     }
     BoundedVec::new("toolLocations", locations).or_frame()
-}
-
-pub(super) fn shown_resource(path: &str, resources: &dyn ResourceMapper) -> SafeResourceLocation {
-    let missing = UnavailableResourceReason::Missing;
-    located(match resources.map_existing(path) {
-        Err(reason) if reason == missing => resources.map_missing_display(path).ok_or(missing),
-        found => found,
-    })
-}
-
-pub(super) fn located(
-    found: Result<SafeResourceRef, UnavailableResourceReason>,
-) -> SafeResourceLocation {
-    found.map_or_else(SafeResourceLocation::unavailable, |resource| {
-        SafeResourceLocation::Resource { resource }
-    })
 }
