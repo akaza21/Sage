@@ -13,7 +13,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::agent::chat_pane::annotations::{SELECT_TEXT_COMMENT_HINT, comment_card};
 use crate::agent::chat_pane::selectable_md::{
-    SelectionCaptureCallback, SelectionScope, scope_container,
+    SelectionCaptureCallback, SelectionScope, pane_scope_container,
 };
 use crate::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey, render_html_preview};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -236,7 +236,7 @@ fn render_preview_mode(
         .when(!is_media(sel.kind), |body| {
             body.child(render_reference_button(p, cx))
         });
-    let scoped = scope_container(
+    let scoped = pane_scope_container(
         "rp-artifact-preview-scope",
         SelectionScope::ArtifactPane,
         Some(on_selection),

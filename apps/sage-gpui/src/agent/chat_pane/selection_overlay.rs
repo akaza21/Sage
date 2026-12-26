@@ -15,7 +15,7 @@ use super::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, ScopedAnnotationMarks, SelectionSource,
     TextSelectionAnchor, comment_card, pane_size, point_in_pane, render_selection_popover,
 };
-use super::selectable_md::{ActiveSelectionScope, SelectionCapture, scope_container};
+use super::selectable_md::{ActiveSelectionScope, SelectionCapture, pane_scope_container};
 use crate::state::{
     CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, PendingArtifactFocus, WorkbenchState,
 };
@@ -322,7 +322,7 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
         ))
     });
     let focus = selection.transcript_focus.clone();
-    let transcript = scope_container(
+    let transcript = pane_scope_container(
         SharedString::from(format!("chat-scope-{slot}")),
         scope,
         None,
