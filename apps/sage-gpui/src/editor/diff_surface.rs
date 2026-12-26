@@ -8,21 +8,57 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, ListAlignment, ListOffset, ListState,
-    Window, px,
+    SharedString, Window, px,
 };
 use gpui_component::input::InputState;
 
 use sage_domain::editor::FileDiff;
+use sage_ui_model::HarnessMark;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::comment_box::{CommentDestination, NoteReader};
 use super::diff_model::PreparedDiff;
 use super::diff_syntax::DiffSyntax;
 use super::line_comment::LineComment;
 
 const ROWS_ABOVE_CHANGE: usize = 5;
+
+/// Which chat composer receives a diff line comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommentDestination {
+    /// The Editor review session's chat, falling back to the active chat.
+    ReviewChat,
+    /// The active Agent chat.
+    ActiveChat,
+}
+
+impl CommentDestination {
+    pub(super) fn chat_key(self, st: &WorkbenchState) -> String {
+        let review = match self {
+            Self::ReviewChat => st.editor_review.session.as_ref().map(|r| r.chat_id.clone()),
+            Self::ActiveChat => None,
+        };
+        review.unwrap_or_else(|| st.active_chat_key())
+    }
+
+    pub(super) fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::ReviewChat => ("review", "review chat"),
+            Self::ActiveChat => ("agent", "composer"),
+        }
+    }
+}
+
+/// The thread of a pull request. A note goes there as a message, never to GitHub.
+#[derive(Clone)]
+pub(crate) struct NoteReader {
+    pub(crate) project_id: String,
+    pub(crate) chat_id: String,
+    pub(crate) title: String,
+    pub(crate) agent: SharedString,
+    pub(crate) mark: HarnessMark,
+}
 
 pub(crate) struct DiffSurface {
     /// Visible width of the hosting diff viewport, measured each prepaint so the inline comment

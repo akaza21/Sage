@@ -11,7 +11,7 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{ghost_icon_button, tinted_icon, words};
 
-use super::comment_box::NoteReader;
+use super::diff_surface::NoteReader;
 use super::rail_git_agent_marks::agent_look;
 use super::rail_pull_request_files::{PullRequestFiles, pull_request_of_branch};
 use super::rail_rows::{notice_text, side_bar_title};

@@ -1,56 +1,20 @@
 //! The comment on lines of a diff: the `+` beside them, its box, and where it is sent.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*,
+    px,
 };
 use gpui_component::input::{Input, InputEvent};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Sizable as _, h_flex, v_flex};
-use sage_ui_model::HarnessMark;
 
-use crate::state::{LINE_COMMENT_LABEL, WorkbenchState};
+use crate::state::LINE_COMMENT_LABEL;
+use crate::state::citation_format::line_comment_text;
 use crate::theme::{SagePalette, harness_mark};
 
 use super::diff_render::GUTTER_PX;
 use super::diff_surface::{DiffHost, DiffSurface};
 use super::line_comment::LineComment;
-
-/// Which chat composer receives a diff line comment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommentDestination {
-    /// The Editor review session's chat, falling back to the active chat.
-    ReviewChat,
-    /// The active Agent chat.
-    ActiveChat,
-}
-
-impl CommentDestination {
-    fn chat_key(self, st: &WorkbenchState) -> String {
-        let review = match self {
-            Self::ReviewChat => st.editor_review.session.as_ref().map(|r| r.chat_id.clone()),
-            Self::ActiveChat => None,
-        };
-        review.unwrap_or_else(|| st.active_chat_key())
-    }
-
-    fn names(self) -> (&'static str, &'static str) {
-        match self {
-            Self::ReviewChat => ("review", "review chat"),
-            Self::ActiveChat => ("agent", "composer"),
-        }
-    }
-}
-
-/// The thread of a pull request. A note goes there as a message, never to GitHub.
-#[derive(Clone)]
-pub(crate) struct NoteReader {
-    pub(crate) project_id: String,
-    pub(crate) chat_id: String,
-    pub(crate) title: String,
-    pub(crate) agent: SharedString,
-    pub(crate) mark: HarnessMark,
-}
 
 pub(super) fn comment_gutter_btn<V: DiffHost>(
     row_key: usize,
@@ -98,35 +62,6 @@ pub(super) fn comment_gutter_btn<V: DiffHost>(
         .into_any_element()
 }
 
-/// Attaches `body` using a human-readable display `chip_name` (e.g. `alpha/lib.rs`) while keeping
-/// `payload_path` strictly agent-resolvable (`src/lib.rs` on primary root or absolute path on
-/// secondary roots) (`R1`).
-fn attach_line_comment_with_label(
-    state: &Entity<WorkbenchState>,
-    chip_name: &str,
-    payload_path: &str,
-    lines: &str,
-    body: &str,
-    dest: CommentDestination,
-    cx: &mut App,
-) -> bool {
-    let body = body.trim();
-    if body.is_empty() {
-        return false;
-    }
-    let label = format!("{LINE_COMMENT_LABEL}{chip_name}:{lines}");
-    let payload = format!("{payload_path}:{lines}\n{body}");
-    state.update(cx, |st, cx| {
-        let chat_key = dest.chat_key(st);
-        let ok = st.push_context_chip(&chat_key, label.clone(), payload, cx);
-        if ok {
-            st.push_toast(format!("Attached {label} to {}.", dest.names().1), false);
-            cx.notify();
-        }
-        ok
-    })
-}
-
 /// Submits the host's inline line comment when Enter is pressed in its input.
 pub(crate) fn comment_enter_subscription<V: DiffHost>(
     surface: &DiffSurface,
@@ -155,33 +90,29 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
     };
     let lines = comment.lines();
     let body = comment.message(&surface.comment_input.read(cx).value());
-    let payload_path = host.comment_path(cx);
-    if let Some(reader) = host.note_reader() {
-        if body.trim().is_empty() {
-            return;
-        }
-        let place = format!("{payload_path}:{lines}");
-        let (reader, state) = (reader.clone(), host.workbench().clone());
-        state.update(cx, |state, cx| {
-            state.push_toast(format!("Note goes to “{}”.", reader.title), false);
-            let (project_id, chat_id) = (&reader.project_id, &reader.chat_id);
-            state.send_line_comment(project_id, chat_id, &place, body.trim(), cx);
-            cx.notify();
-        });
-        drop_comment(host, window, cx);
+    let body = body.trim();
+    if body.is_empty() {
         return;
     }
-    let chip_name = host.comment_label(cx);
-    let state = host.workbench().clone();
-    if attach_line_comment_with_label(
-        &state,
-        &chip_name,
-        &payload_path,
-        &lines,
-        &body,
-        host.comment_destination(),
-        cx,
-    ) {
+    let place = format!("{}:{lines}", host.comment_path(cx));
+    let label = format!("{LINE_COMMENT_LABEL}{}:{lines}", host.comment_label(cx));
+    let (reader, dest) = (host.note_reader().cloned(), host.comment_destination());
+    let is_taken = host.workbench().clone().update(cx, |state, cx| {
+        if let Some(reader) = reader {
+            state.push_toast(format!("Note goes to “{}”.", reader.title), false);
+            let message = line_comment_text(&place, body);
+            state.reply_to_thread(&reader.project_id, &reader.chat_id, message, cx);
+        } else {
+            let (chat_key, payload) = (dest.chat_key(state), format!("{place}\n{body}"));
+            if !state.push_context_chip(&chat_key, label.clone(), payload, cx) {
+                return false;
+            }
+            state.push_toast(format!("Attached {label} to {}.", dest.names().1), false);
+        }
+        cx.notify();
+        true
+    });
+    if is_taken {
         drop_comment(host, window, cx);
     }
 }

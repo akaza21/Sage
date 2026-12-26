@@ -9,8 +9,7 @@ use gpui_component::input::Input;
 use gpui_component::{IconName, Sizable as _, h_flex};
 use sage_domain::resource::ResourceRef;
 
-use crate::editor::comment_box::CommentDestination;
-use crate::editor::diff_surface::{DiffHost, DiffSurface};
+use crate::editor::diff_surface::{CommentDestination, DiffHost, DiffSurface};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::tinted_icon;

@@ -21,11 +21,11 @@ use crate::runtime::BackendRuntime;
 use crate::state::{Comparison, EditorTab, EditorTabKind, WorkbenchState, short_oid};
 
 use super::code_options::{CodeOptions, shows_side_by_side};
-use super::comment_box::{CommentDestination, NoteReader, comment_enter_subscription};
+use super::comment_box::comment_enter_subscription;
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
 use super::diff_render::{DiffListChrome, render_diff_body};
-use super::diff_surface::{DiffHost, DiffSurface};
+use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, NoteReader};
 use super::diff_syntax::{LoadedDiff, load_diff};
 use super::git_rules::is_safe_discard;
 use super::line_comment::LineComment;
@@ -349,8 +349,9 @@ impl DiffHost for DiffTabView {
         match &self.scope {
             Some(GitDiffScope::Commit(oid)) => format!("{path} (commit {})", short_oid(oid)),
             Some(GitDiffScope::SinceBase { base, .. }) => {
-                let number = self.pull_request(state).map(|(number, _)| number);
-                let of = number.map_or_else(String::new, |it| format!("pull request #{it}, "));
+                let of = self.pull_request(state);
+                let of = of.map(|(number, _)| format!("pull request #{number}, "));
+                let of = of.unwrap_or_default();
                 format!("{path} ({of}compared with {})", ref_name(base))
             }
             _ => path,
