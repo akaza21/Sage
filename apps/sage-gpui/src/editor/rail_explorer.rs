@@ -9,7 +9,6 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 use sage_domain::resource::ResourceRef;
-use sage_repo_state::WatchDirtyDirs;
 use sage_workbench_store::EditorValue;
 
 use crate::state::{GitStatusTone, WorkbenchState, git_status_badge};
@@ -223,18 +222,10 @@ impl ExplorerState {
             return;
         };
         let dirty = runtime.repo_state().take_dirty_explorer_dirs(&pid);
-        if self.tree.is_empty() || settings_changed {
+        if (self.tree.is_empty() && !self.tree.is_loading()) || settings_changed {
             self.tree.load_roots(state, &[], explorer_tree, cx);
         } else {
-            match dirty {
-                WatchDirtyDirs::FullResync => {
-                    self.tree.load_roots(state, &[], explorer_tree, cx);
-                }
-                WatchDirtyDirs::Dirs(dirs) => {
-                    self.tree.refresh_dirty(state, &dirs, explorer_tree, cx);
-                }
-                WatchDirtyDirs::None => {}
-            }
+            self.tree.refresh_dirty(state, dirty, explorer_tree, cx);
         }
         cx.notify();
     }

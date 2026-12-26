@@ -6,12 +6,13 @@
 //! disappear on disk are pruned. Rows are capped at [`MAX_EXPLORER_ENTRIES`] and skip `.git`,
 //! `node_modules`, and a root-level `target`.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 
 use gpui::{Context, Entity, Task};
 use sage_domain::project::{DirectoryListing, WorkspaceEntry};
 use sage_domain::resource::ResourceRef;
+use sage_repo_state::WatchDirtyDirs;
 use sage_workspace::directory_skip::skip_workspace_directory_name;
 
 use crate::runtime::{BackendRuntime, MAX_EXPLORER_ENTRIES};
@@ -24,6 +25,7 @@ pub type DirKey = (String, String);
 pub type DirTreeAccessor<V> = fn(&mut V) -> &mut DirTreeCache;
 
 const MAX_REFRESH_EXPANDED_DIRS: usize = 16;
+const MAX_PENDING_DIRTY_DIRS: usize = 64;
 const MAX_TREE_DEPTH: usize = 12;
 
 type DirRefreshEntry = (DirKey, Result<DirectoryListing, (String, bool)>);
@@ -53,6 +55,7 @@ pub struct DirTreeCache {
     loading: bool,
     revision: u64,
     load_task: Option<Task<()>>,
+    pending_dirty: WatchDirtyDirs,
     expand_tasks: HashMap<DirKey, Task<()>>,
 }
 
@@ -68,6 +71,7 @@ impl DirTreeCache {
             loading: false,
             revision: 0,
             load_task: None,
+            pending_dirty: WatchDirtyDirs::None,
             expand_tasks: HashMap::new(),
         }
     }
@@ -103,15 +107,10 @@ impl DirTreeCache {
 
     /// Drops every listing, expansion, and in-flight task and binds the tree to `project_id`.
     pub fn reset(&mut self, project_id: Option<String>) {
+        let revision = self.revision.wrapping_add(1);
+        *self = Self::new(self.policy);
         self.project_id = project_id;
-        self.expanded_dirs.clear();
-        self.dir_cache.clear();
-        self.truncated_dirs.clear();
-        self.error = None;
-        self.loading = false;
-        self.load_task = None;
-        self.expand_tasks.clear();
-        self.bump();
+        self.revision = revision;
     }
 
     pub fn collapse_all(&mut self) {
@@ -124,12 +123,11 @@ impl DirTreeCache {
         self.expanded_dirs = std::mem::take(&mut self.expanded_dirs)
             .into_iter()
             .map(|(root_id, relative_path)| {
-                let folder = ResourceRef {
+                let f = ResourceRef {
                     root_id,
                     relative_path,
                 };
-                let folder = folder.after_move(from, to).unwrap_or(folder);
-                (folder.root_id, folder.relative_path)
+                res_key(&f.after_move(from, to).unwrap_or(f))
             })
             .collect();
         self.bump();
@@ -167,63 +165,75 @@ impl DirTreeCache {
     ) {
         self.error = None;
         let Some((project, runtime)) = active_project_and_runtime(state, cx) else {
-            self.loading = false;
-            self.load_task = None;
-            self.bump();
-            return;
+            (self.loading, self.load_task) = (false, None);
+            return self.bump();
         };
         let roots: Vec<DirKey> = project
             .roots
             .iter()
             .map(|r| (r.id.clone(), String::new()))
             .collect();
-        let mut dirs: Vec<DirKey> = extra_dirs
-            .iter()
-            .filter(|k| roots.iter().any(|r| r.0 == k.0))
-            .cloned()
-            .collect();
-        let budget = dirs.len().max(MAX_REFRESH_EXPANDED_DIRS + roots.len());
-        let visible = select_visible_refresh_subtree(
-            &roots,
-            &self.expanded_dirs,
-            &self.dir_cache,
-            MAX_REFRESH_EXPANDED_DIRS,
-        );
+        let has_root = |k: &DirKey| roots.iter().any(|r| r.0 == k.0);
+        let mut dirs: Vec<DirKey> = extra_dirs.iter().filter(|k| has_root(k)).cloned().collect();
+        let max = MAX_REFRESH_EXPANDED_DIRS;
+        let budget = dirs.len().max(max + roots.len());
+        let visible =
+            select_visible_refresh_subtree(&roots, &self.expanded_dirs, &self.dir_cache, max);
         let unread = self
             .expanded_dirs
             .iter()
-            .filter(|k| !self.dir_cache.contains_key(*k) && roots.iter().any(|r| r.0 == k.0))
-            .cloned();
-        for key in visible.into_iter().chain(unread) {
+            .filter(|k| !self.dir_cache.contains_key(*k) && has_root(k));
+        for key in visible.into_iter().chain(unread.cloned()) {
             if (dirs.len() < budget || roots.contains(&key)) && !dirs.contains(&key) {
                 dirs.push(key);
             }
         }
-        self.loading = true;
+        (self.pending_dirty, self.loading) = (WatchDirtyDirs::None, true);
         self.bump();
-        self.load_task = Some(spawn_refresh(project.id, runtime, dirs, None, accessor, cx));
+        let st = Some(state.clone());
+        let pid = project.id;
+        self.load_task = Some(spawn_refresh(pid, runtime, dirs, None, st, accessor, cx));
     }
 
     /// Refreshes only the `dirty` directories that are cached, expanded, or roots.
+    /// Queues dirty directories while a root or dirty refresh is already in flight.
     pub fn refresh_dirty<V: 'static>(
         &mut self,
         state: &Entity<WorkbenchState>,
-        dirty: &BTreeSet<DirKey>,
+        dirty: WatchDirtyDirs,
         accessor: DirTreeAccessor<V>,
         cx: &mut Context<V>,
     ) {
+        if self.load_task.is_some() {
+            match (&mut self.pending_dirty, dirty) {
+                (WatchDirtyDirs::FullResync, _) | (_, WatchDirtyDirs::None) => {}
+                (slot, WatchDirtyDirs::FullResync) => *slot = WatchDirtyDirs::FullResync,
+                (slot @ WatchDirtyDirs::None, next) => *slot = next,
+                (WatchDirtyDirs::Dirs(cur), WatchDirtyDirs::Dirs(dirs))
+                    if cur.len().saturating_add(dirs.len()) <= MAX_PENDING_DIRTY_DIRS =>
+                {
+                    cur.extend(dirs);
+                }
+                (slot, _) => *slot = WatchDirtyDirs::FullResync,
+            }
+            return;
+        }
+        let dirty = match dirty {
+            WatchDirtyDirs::None => return,
+            WatchDirtyDirs::FullResync => return self.load_roots(state, &[], accessor, cx),
+            WatchDirtyDirs::Dirs(dirs) => dirs,
+        };
         let Some((project, runtime)) = active_project_and_runtime(state, cx) else {
             return;
         };
         let dirs: Vec<DirKey> = dirty
-            .iter()
+            .into_iter()
             .filter(|k| {
                 project.roots.iter().any(|r| r.id == k.0)
                     && (k.1.is_empty()
-                        || self.dir_cache.contains_key(*k)
-                        || self.expanded_dirs.contains(*k))
+                        || self.dir_cache.contains_key(k)
+                        || self.expanded_dirs.contains(k))
             })
-            .cloned()
             .collect();
         if dirs.is_empty() {
             return;
@@ -231,7 +241,9 @@ impl DirTreeCache {
         if dirs.len() > MAX_REFRESH_EXPANDED_DIRS + project.roots.len() {
             return self.load_roots(state, &[], accessor, cx);
         }
-        self.load_task = Some(spawn_refresh(project.id, runtime, dirs, None, accessor, cx));
+        let st = Some(state.clone());
+        let pid = project.id;
+        self.load_task = Some(spawn_refresh(pid, runtime, dirs, None, st, accessor, cx));
     }
 
     /// Collapses an expanded folder, or expands it and lists it (with its visible expanded
@@ -245,21 +257,17 @@ impl DirTreeCache {
     ) {
         if self.expanded_dirs.remove(&key) {
             self.expand_tasks.remove(&key);
-            self.bump();
-            return;
+            return self.bump();
         }
         self.expanded_dirs.insert(key.clone());
         self.bump();
         let Some((pid, runtime)) = target else {
             return;
         };
-        let dirs = select_visible_refresh_subtree(
-            std::slice::from_ref(&key),
-            &self.expanded_dirs,
-            &self.dir_cache,
-            MAX_REFRESH_EXPANDED_DIRS,
-        );
-        let task = spawn_refresh(pid, runtime, dirs, Some(key.clone()), accessor, cx);
+        let max = MAX_REFRESH_EXPANDED_DIRS;
+        let seeds = std::slice::from_ref(&key);
+        let dirs = select_visible_refresh_subtree(seeds, &self.expanded_dirs, &self.dir_cache, max);
+        let task = spawn_refresh(pid, runtime, dirs, Some(key.clone()), None, accessor, cx);
         self.expand_tasks.insert(key, task);
     }
 
@@ -286,18 +294,12 @@ impl DirTreeCache {
         let Some(entries) = self.dir_cache.get(&dir_key) else {
             return;
         };
-        for entry in entries {
-            if is_skipped(entry, depth == 0) {
-                continue;
-            }
+        for entry in entries.iter().filter(|e| !is_skipped(e, depth == 0)) {
             if out.len() >= MAX_EXPLORER_ENTRIES {
                 *capped = true;
                 break;
             }
-            let key = (
-                entry.resource.root_id.clone(),
-                entry.resource.relative_path.clone(),
-            );
+            let key = res_key(&entry.resource);
             let expanded = entry.kind == "directory" && self.expanded_dirs.contains(&key);
             out.push(TreeRow {
                 entry: entry.clone(),
@@ -312,14 +314,10 @@ impl DirTreeCache {
 
     fn apply_refresh(&mut self, results: Vec<DirRefreshEntry>, expand_key: Option<DirKey>) {
         let is_root_load = expand_key.is_none();
-        match expand_key {
-            None => {
-                self.loading = false;
-                self.load_task = None;
-            }
-            Some(key) => {
-                self.expand_tasks.remove(&key);
-            }
+        if let Some(key) = expand_key {
+            self.expand_tasks.remove(&key);
+        } else {
+            (self.loading, self.load_task) = (false, None);
         }
         let mut root_error = None;
         let mut any_ok = false;
@@ -336,11 +334,7 @@ impl DirTreeCache {
                     self.dir_cache.insert(key, listing.entries);
                 }
                 Err((err, _)) if key.1.is_empty() => root_error = Some(err),
-                Err((_, true)) => {
-                    self.expanded_dirs.remove(&key);
-                    self.dir_cache.remove(&key);
-                    self.truncated_dirs.remove(&key);
-                }
+                Err((_, true)) => self.evict_dir(&key),
                 Err(_) => {}
             }
         }
@@ -352,8 +346,14 @@ impl DirTreeCache {
         self.bump();
     }
 
+    fn evict_dir(&mut self, key: &DirKey) {
+        self.expanded_dirs.remove(key);
+        self.dir_cache.remove(key);
+        self.truncated_dirs.remove(key);
+    }
+
     fn prune_missing_children(&mut self, parent: &DirKey, entries: &[WorkspaceEntry]) {
-        let gone: Vec<String> = self
+        let gone: Vec<DirKey> = self
             .dir_cache
             .keys()
             .filter(|k| {
@@ -364,15 +364,16 @@ impl DirTreeCache {
                         .iter()
                         .any(|e| e.kind == "directory" && e.resource.relative_path == k.1)
             })
-            .map(|k| k.1.clone())
+            .cloned()
             .collect();
-        for rel in gone {
-            let key = (parent.0.clone(), rel);
-            self.expanded_dirs.remove(&key);
-            self.dir_cache.remove(&key);
-            self.truncated_dirs.remove(&key);
+        for key in gone {
+            self.evict_dir(&key);
         }
     }
+}
+
+fn res_key(resource: &ResourceRef) -> DirKey {
+    (resource.root_id.clone(), resource.relative_path.clone())
 }
 
 fn active_project_and_runtime(
@@ -380,10 +381,8 @@ fn active_project_and_runtime(
     cx: &gpui::App,
 ) -> Option<(sage_domain::project::ProjectSummary, BackendRuntime)> {
     let st = state.read(cx);
-    let project = (!st.is_active_project_private())
-        .then(|| st.active_project.clone())
-        .flatten()?;
-    Some((project, st.runtime.clone()))
+    let p = st.active_project.as_ref()?;
+    (!st.is_active_project_private()).then(|| (p.clone(), st.runtime.clone()))
 }
 
 fn is_skipped(entry: &WorkspaceEntry, at_root: bool) -> bool {
@@ -397,13 +396,14 @@ fn spawn_refresh<V: 'static>(
     runtime: BackendRuntime,
     dirs: Vec<DirKey>,
     expand_key: Option<DirKey>,
+    state: Option<Entity<WorkbenchState>>,
     accessor: DirTreeAccessor<V>,
     cx: &mut Context<V>,
 ) -> Task<()> {
     let expected_pid = pid.clone();
     cx.spawn(async move |this, cx| {
-        let results: Vec<DirRefreshEntry> = cx
-            .background_executor()
+        let exec = cx.background_executor();
+        let results = exec
             .spawn(async move { runtime.list_directories(&pid, &dirs) })
             .await;
         let _ = this.update(cx, |view, cx| {
@@ -411,7 +411,12 @@ fn spawn_refresh<V: 'static>(
             if tree.project_id.as_deref() != Some(expected_pid.as_str()) {
                 return;
             }
+            let was_root_load = expand_key.is_none();
             tree.apply_refresh(results, expand_key);
+            if was_root_load && let Some(state) = state {
+                let pending = std::mem::replace(&mut tree.pending_dirty, WatchDirtyDirs::None);
+                tree.refresh_dirty(&state, pending, accessor, cx);
+            }
             cx.notify();
         });
     })
@@ -432,21 +437,17 @@ pub fn select_visible_refresh_subtree(
         let Some(entries) = dir_cache.get(&parent) else {
             continue;
         };
-        for entry in entries
+        for child in entries
             .iter()
             .filter(|e| e.kind == "directory" && !is_skipped(e, parent.1.is_empty()))
+            .map(|e| res_key(&e.resource))
+            .filter(|k| expanded_dirs.contains(k))
         {
-            let child = (
-                entry.resource.root_id.clone(),
-                entry.resource.relative_path.clone(),
-            );
-            if expanded_dirs.contains(&child) {
-                out.push(child.clone());
-                queue.push_back(child);
-                added += 1;
-                if added >= max_expanded {
-                    break;
-                }
+            out.push(child.clone());
+            queue.push_back(child);
+            added += 1;
+            if added >= max_expanded {
+                break;
             }
         }
     }

@@ -120,17 +120,19 @@ impl WorkbenchState {
         if self.async_refresh.repo_project.as_deref() != Some(project_id) {
             return false;
         }
+        let dirty_explorer = self
+            .runtime
+            .repo_state()
+            .has_dirty_explorer_dirs(project_id);
         let Some(snapshot) = self.runtime.repo_state().snapshot(project_id) else {
-            return false;
+            self.explorer_revision += u64::from(dirty_explorer);
+            return dirty_explorer;
         };
         if snapshot.generation <= self.async_refresh.repo_generation {
-            let files_changed = !self.refreshes_git_itself()
-                || self
-                    .runtime
-                    .repo_state()
-                    .has_dirty_explorer_dirs(project_id);
+            let files_changed = !self.refreshes_git_itself();
             self.git_revision += u64::from(files_changed);
-            return files_changed;
+            self.explorer_revision += u64::from(dirty_explorer);
+            return files_changed || dirty_explorer;
         }
         let branches_changed = self.repositories.roots.len() != snapshot.status.roots.len()
             || self
@@ -146,6 +148,7 @@ impl WorkbenchState {
         self.async_refresh.repo_generation = snapshot.generation;
         self.repositories = snapshot.status.clone();
         self.git_revision = self.git_revision.wrapping_add(1);
+        self.explorer_revision += u64::from(dirty_explorer);
         let desired_project = self
             .active_repo_project()
             .filter(|_| self.shows_branch_pull_requests());

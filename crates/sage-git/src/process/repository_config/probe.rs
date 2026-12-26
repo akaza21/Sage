@@ -207,7 +207,7 @@ async fn probe_repo_fsmonitor(
     authority: Option<&GitRootAuthority>,
     repository: &AdmittedRepository,
 ) -> AppResult<bool> {
-    for scope in ["--local", "--worktree"] {
+    for scope in ["--worktree", "--local"] {
         let value = probe_git(
             root,
             authority,
