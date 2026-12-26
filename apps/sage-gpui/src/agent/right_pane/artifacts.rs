@@ -177,12 +177,17 @@ impl AgentRightPane {
         let sent = self.state.update(cx, |s, cx| {
             let page = s.chat_pages.get(&chat_id);
             let running = page.is_some_and(|l| l.view.cancellable_turn_id.is_some());
-            let (sent, msg) = if running {
-                let queued = s.queue_prompt(&chat_id, prompt.clone(), cx);
-                (queued, "Queued artifact feedback for active chat.")
+            let waits = running && !s.is_read_at_once(&chat_id, &prompt, false);
+            let sent = if running {
+                s.queue_prompt(&chat_id, prompt.clone(), cx)
             } else {
-                let sent = s.dispatch_prompt_to_chat(Some(chat_id), prompt.clone(), false, cx);
-                (sent.is_ok(), "Sent artifact feedback to chat.")
+                s.dispatch_prompt_to_chat(Some(chat_id), prompt.clone(), false, cx)
+                    .is_ok()
+            };
+            let msg = if waits {
+                "Queued artifact feedback for active chat."
+            } else {
+                "Sent artifact feedback to chat."
             };
             if sent {
                 s.push_toast(msg, false);

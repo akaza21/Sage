@@ -70,8 +70,13 @@ impl AgentRightPane {
                     .get(cid)
                     .is_some_and(|loaded| loaded.view.cancellable_turn_id.is_some())
             {
+                let msg = if s.is_read_at_once(cid, &trimmed, false) {
+                    "Sent message to chat."
+                } else {
+                    "Queued message for active chat."
+                };
                 if s.queue_prompt(cid, trimmed, cx) {
-                    s.push_toast("Queued message for active chat.", false);
+                    s.push_toast(msg, false);
                     cx.notify();
                     return true;
                 }

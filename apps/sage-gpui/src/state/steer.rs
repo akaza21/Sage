@@ -1,6 +1,7 @@
 //! Default active-turn steering, queued prompt draining, and non-blocking turn cancellation.
 
 mod message_box;
+mod running_turn;
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
@@ -11,62 +12,17 @@ use super::{PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
 impl WorkbenchState {
     pub(super) fn try_steer_queued_entry(&mut self, chat_id: &str, queue_id: u64) {
-        if !self.has_live_turn(chat_id) {
-            return;
-        }
         let Some(project_id) = self.project_id_for_chat(chat_id) else {
             return;
         };
-        let steer_meta = self.chat_pages.get(chat_id).and_then(|loaded| {
-            let turn_id = loaded
-                .view
-                .cancellable_turn_id
-                .as_ref()?
-                .as_str()
-                .to_owned();
-            let session = loaded.page.current_session()?;
-            if !session.capabilities.active_turn_steer {
-                return None;
-            }
-            let running_model = self.selection_from_page(&loaded.page, false)?.model_id;
-            Some((
-                session.id.as_str().to_owned(),
-                turn_id,
-                session.binding_id.as_str().to_owned(),
-                running_model,
-            ))
-        });
-        let Some((session_id, turn_id, binding_id, running_model)) = steer_meta else {
+        let mut waiting = self.queued_prompts_for(chat_id).iter();
+        let Some(item) = waiting.find(|queued| queued.id == queue_id).cloned() else {
             return;
         };
-        let item_snapshot = self
-            .queued_prompts
-            .get(chat_id)
-            .and_then(|list| list.iter().find(|q| q.id == queue_id))
-            .cloned();
-        let Some(item) = item_snapshot else {
+        let (harness, model) = (item.harness_id.as_deref(), item.model_id.as_deref());
+        let Some(turn) = self.turn_that_reads(chat_id, item.plan_mode, harness, model) else {
             return;
         };
-        if item.plan_mode && self.started_coding(chat_id, &turn_id) {
-            return;
-        }
-        if let Some(req_hid) = item.harness_id.as_deref() {
-            let req_bid = self
-                .harnesses
-                .iter()
-                .find(|h| h.id == req_hid)
-                .and_then(|h| h.binding_id.as_deref());
-            if let Some(rb) = req_bid
-                && !crate::runtime::same_binding(rb, &binding_id)
-            {
-                return;
-            }
-        }
-        if let (Some(req_mid), Some(cur_mid)) = (item.model_id.as_deref(), running_model.as_deref())
-            && req_mid != cur_mid
-        {
-            return;
-        }
         if let Some(entry) = self
             .queued_prompts
             .get_mut(chat_id)
@@ -79,9 +35,9 @@ impl WorkbenchState {
             crate::runtime::SteerTurnRequest {
                 project_id,
                 chat_id: chat_id.to_owned(),
-                session_id,
-                turn_id,
-                binding_id,
+                session_id: turn.session_id,
+                turn_id: turn.turn_id,
+                binding_id: turn.binding_id,
                 queue_id,
                 prompt_text: item.text,
                 images: item.images,
@@ -89,26 +45,6 @@ impl WorkbenchState {
             },
             forget_first,
         );
-    }
-
-    fn started_coding(&self, chat_id: &str, turn_id: &str) -> bool {
-        (self.chat_pages.get(chat_id).into_iter())
-            .flat_map(|loaded| loaded.page.turns.as_slice())
-            .filter(|turn| turn.id.as_str() == turn_id)
-            .flat_map(|turn| turn.items.as_slice())
-            .any(|item| {
-                matches!(
-                    item.content,
-                    ItemContent::PermissionRequest {
-                        is_plan_approval: true,
-                        state: ServerRequestState::AllowPending
-                            | ServerRequestState::AllowCommitted
-                            | ServerRequestState::ResponseQueued
-                            | ServerRequestState::ResolvedAllowed,
-                        ..
-                    }
-                )
-            })
     }
 
     pub(super) fn steer_when_declined(

@@ -2807,6 +2807,60 @@ fn a_question_codex_asks_while_it_works_is_answered_during_the_turn_or_ends_with
 }
 
 #[gpui::test]
+fn the_button_says_whether_the_agent_reads_the_message_now_or_later(cx: &mut TestAppContext) {
+    for (mode, reads_now, text, says) in [
+        ("busy", true, "hi", "Send: Send now, while the agent works"),
+        ("busy", true, "/hi", "Queue: Send after the agent's answer"),
+        ("busy", false, "hi", "Queue: Send after the agent's answer"),
+        (
+            "asks",
+            true,
+            "hi",
+            "Send: Decline the open request and send",
+        ),
+        (
+            "asks",
+            false,
+            "hi",
+            "Queue: Decline the open request, then send after the agent's answer",
+        ),
+        ("asks_question", true, "hi", "Send: Answer the question"),
+        (
+            "asks_secret",
+            true,
+            "hi",
+            "Send: Decline the open request and send",
+        ),
+    ] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let mut page = if mode == "busy" {
+            let (project, chat) = codex.chat_with_one_turn(&rt);
+            let prompt = codex_prompt(&project, &chat, Some("high"), "look around");
+            codex.half_answered(&rt, &project, &chat, prompt)
+        } else {
+            let (project, chat) = codex.chat_that_is_asked(&rt, mode);
+            rt.load_chat_page(&project, &chat).unwrap()
+        };
+        let chat = page.chat_id.as_str().to_owned();
+        let mut sessions = page.sessions.as_slice().to_vec();
+        for session in &mut sessions {
+            session.capabilities.active_turn_steer = reads_now;
+        }
+        page.sessions = BoundedVec::new("sessions", sessions).unwrap();
+        let (state, vcx) = show_chat(cx, rt.clone(), page);
+        state.update(vcx, |s, cx| s.select_chat(chat.clone(), cx));
+        settle(vcx);
+        vcx.simulate_input(text);
+        settle(vcx);
+        assert!(
+            vcx.debug_bounds(says).is_some(),
+            "{mode} {reads_now} {text}"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_plan_message_reaches_a_running_turn_only_while_that_turn_plans(cx: &mut TestAppContext) {
     for (running, reaches_it) in [(M::Plan, true), (M::Ask, false)] {
         let codex = FakeCodex::install();

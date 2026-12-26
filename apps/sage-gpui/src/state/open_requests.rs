@@ -257,16 +257,19 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn open_targets(&self, chat_id: &str) -> impl Iterator<Item = PermissionTarget> {
+        (self.chat_pages.get(chat_id).into_iter())
+            .flat_map(|loaded| loaded.page.turns.as_slice())
+            .flat_map(|turn| turn.items.as_slice())
+            .filter_map(PermissionTarget::from_item)
+    }
+
     pub(super) fn decline_open_requests(
         &mut self,
         chat_id: &str,
         cx: &mut Context<Self>,
     ) -> Vec<tokio::sync::oneshot::Receiver<bool>> {
-        let targets: Vec<_> = (self.chat_pages.get(chat_id).into_iter())
-            .flat_map(|loaded| loaded.page.turns.as_slice())
-            .flat_map(|turn| turn.items.as_slice())
-            .filter_map(PermissionTarget::from_item)
-            .collect();
+        let targets: Vec<_> = self.open_targets(chat_id).collect();
         targets
             .iter()
             .filter_map(|target| self.answer_request(target, PermissionDecision::DENY, None, cx))
