@@ -1,8 +1,7 @@
-use rusqlite::OptionalExtension;
 use sage_acp_protocol::contract::BoundedVec;
 use sage_core::limits::ATTACHED_CONTEXT_LIMIT;
 
-use super::StoreError;
+use super::{StoreError, rows::Rows};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct PromptMetadata {
@@ -15,18 +14,15 @@ pub fn load_prompt_metadata(
     connection: &rusqlite::Connection,
     turn_id: &str,
 ) -> Result<PromptMetadata, StoreError> {
-    let payload: Option<String> = connection
-        .query_row(
-            concat!(
-                "SELECT CASE WHEN payload_bytes<=262144 THEN payload_json ELSE NULL END FROM items i
+    let payload: Option<String> = connection.maybe(
+        concat!(
+            "SELECT CASE WHEN payload_bytes<=262144 THEN payload_json ELSE NULL END FROM items i
                  WHERE i.turn_id=?1 AND i.ordinal=0 AND i.kind='text' AND ",
-                crate::prompted_turn!("i.session_id", "i.turn_id"),
-                " LIMIT 1"
-            ),
-            [turn_id],
-            |row| row.get(0),
-        )
-        .optional()?;
+            crate::prompted_turn!("i.session_id", "i.turn_id"),
+            " LIMIT 1"
+        ),
+        [turn_id],
+    )?;
     let Some(payload) = payload else {
         return Ok(PromptMetadata::default());
     };

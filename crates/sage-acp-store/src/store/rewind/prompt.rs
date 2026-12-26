@@ -1,5 +1,6 @@
 //! Only send-time receipts identify transmitted prompts. Display data cannot.
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::store::rows::Rows;
+use rusqlite::{Connection, params};
 use serde::Deserialize;
 
 use crate::store::StoreError;
@@ -14,14 +15,11 @@ pub(super) fn digest(
     struct SendIntent {
         native_prompt_digest: Option<[u8; 32]>,
     }
-    let saved: Option<Option<String>> = connection
-        .query_row(
-            "SELECT CASE WHEN payload_bytes<=4096 THEN payload_json END FROM session_facts
+    let saved: Option<Option<String>> = connection.maybe(
+        "SELECT CASE WHEN payload_bytes<=4096 THEN payload_json END FROM session_facts
          WHERE session_id=?1 AND turn_id=?2 AND kind='sendIntent' LIMIT 1",
-            params![session, turn],
-            |r| r.get(0),
-        )
-        .optional()?;
+        params![session, turn],
+    )?;
     if let Some(saved) = saved {
         let saved: SendIntent =
             serde_json::from_str(saved.as_deref().ok_or(StoreError::PayloadTooLarge)?)

@@ -5,6 +5,7 @@ use sage_core::limits::LIMITS;
 use super::{
     ItemIngressCommand, StoreError,
     facts::turn_params,
+    rows::Rows,
     store_error::check_add,
     usage::{self, Growth},
 };
@@ -15,7 +16,7 @@ pub(super) fn ensure_capacity(
     count: i64,
     bytes: i64,
 ) -> Result<i64, StoreError> {
-    let turn: (i64, i64, i64) = transaction.query_row(
+    let turn: (i64, i64, i64) = transaction.one(
         "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0)
          + COALESCE((SELECT SUM(old_bytes+new_bytes) FROM acp_file_change_snapshots
             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
@@ -23,7 +24,6 @@ pub(super) fn ensure_capacity(
          FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
            AND runtime_epoch=?5",
         turn_params![command],
-        |row| row.try_into(),
     )?;
     check_add(turn.0, count, LIMITS.wire.items_per_turn, "turnItems")?;
     check_add(

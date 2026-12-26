@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use rusqlite::{Connection, types::ValueRef};
 use sage_db::error::SqliteResultExt;
 use sha2::{Digest, Sha256};
@@ -8,124 +6,74 @@ pub(crate) mod expected;
 pub(crate) mod preflight;
 pub(crate) mod version;
 use expected::{expected_legacy_v10_session_events_fingerprint, expected_schema_fingerprint};
-use version::{class_for_version, reject_newer_history};
+use version::reject_newer_history;
 
 pub(super) use preflight::reject_newer_live;
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
 pub(super) use super::file_artifact::{FileFingerprint, file_fingerprint, open_read_only};
+use super::{exists, invalid, limit, schema_upgrade::LATEST_VERSION};
 
 pub(super) const V10_LEGACY_SESSION_EVENTS: &str = "CREATE TABLE session_events (\n  id TEXT PRIMARY KEY,\n  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,\n  sequence INTEGER NOT NULL,\n  kind TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  created_at INTEGER NOT NULL,\n  UNIQUE (session_id, sequence)\n) STRICT;\nCREATE INDEX idx_session_events_order\n  ON session_events(session_id, sequence);";
-const MAX_SCHEMA_VERSION: usize = super::delegation_delivery::VERSION as usize;
 const MAX_SCHEMA_OBJECTS: usize = 192;
 const MAX_SCHEMA_BYTES: usize = 1_048_576;
 const MAX_COLUMNS: usize = 128;
 const MAX_LOGICAL_ROWS: usize = 200_000;
 
+/// The shape of a database. Backup manifests of older versions of Sage name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(try_from = "String", into = "String")]
 pub(super) enum SchemaClass {
     Fresh,
-    LegacyV1,
-    LegacyV2,
-    LegacyV3,
-    LegacyV4,
-    CurrentV5,
-    CurrentV6,
-    CurrentV7,
-    CurrentV8,
-    CurrentV9,
-    CurrentV10,
-    CurrentV10LegacySessionEvents,
-    CurrentV11,
-    CurrentV12,
-    CurrentV13,
-    CurrentV14,
-    CurrentV15,
-    CurrentV16,
-    CurrentV17,
-    CurrentV18,
-    CurrentV19,
-    CurrentV20,
-    CurrentV21,
-    CurrentV22,
-    CurrentV23,
-    /// Schema v23 plus the session resume link; its version number lives in
-    /// `session_resume_link::VERSION`.
-    CurrentResumeLink,
-    /// The resume link schema plus each chat title's source; its version
-    /// number lives in `title_source::VERSION`.
-    CurrentTitleSource,
-    /// The title source schema plus the per-Turn session facts index; its
-    /// version number lives in `session_facts_turn_index::VERSION`.
-    CurrentSessionFactsTurnIndex,
-    /// The per-Turn index schema plus browser operation terminals keyed by
-    /// their start; its version number lives in
-    /// `operation_terminal_index::VERSION`.
-    CurrentOperationTerminalIndex,
-    /// The operation terminal schema plus undo starts and settlements indexed
-    /// by kind; its version lives in `turn_undo_intent_indexes::VERSION`.
-    CurrentTurnUndoIntentIndexes,
-    /// The undo intent index schema plus imported session histories; its
-    /// version number lives in `imported_history::VERSION`.
-    CurrentImportedHistory,
-    /// The imported history schema with capabilities refreshed on resume;
-    /// its version lives in `session_capabilities::VERSION`.
-    CurrentSessionCapabilities,
-    /// The session capabilities schema with each child thread's last state;
-    /// its version lives in `child_thread_states::VERSION`.
-    CurrentChildThreadStates,
-    CurrentPrivateProjects,
-    CurrentSignInEvidenceIndexes,
-    /// The sign-in evidence schema plus each file's latest agent write; its
-    /// version lives in `agent_file_writes::VERSION`.
-    CurrentAgentFileWrites,
-    /// The agent file writes schema whose live sessions may republish the
-    /// capabilities they derive from their command catalog; its version lives
-    /// in `catalog_capabilities::VERSION`.
-    CurrentCatalogCapabilities,
-    /// The catalog capabilities schema with `usageLimit` terminal reasons and
-    /// optional `resets_at_ms`; its version lives in
-    /// `turn_usage_limit_reset::VERSION`.
-    CurrentTurnUsageLimitReset,
-    /// The turn usage limit reset schema with widened durable usage CHECK
-    /// ceilings and `delegated_subthreads`; its version lives in
-    /// `delegation_and_limits::VERSION`.
-    CurrentDelegationAndLimits,
-    CurrentItemUpdatedIndex,
-    /// The item updated index schema with typed `appClosed` turn terminal reasons;
-    /// its version lives in `turn_app_closed_reason::VERSION`.
-    CurrentTurnAppClosedReason,
-    /// The turn appClosed reason schema with the `acp_chat_project_moves` in-transaction
-    /// move guard; its version lives in `chat_project_move_guard::VERSION`.
-    CurrentChatProjectMoveGuard,
-    /// The chat project move guard schema with in-place cold unstarted fork rebind guard;
-    /// its version lives in `fork_rebind_identity_guard::VERSION`.
-    CurrentForkRebindIdentityGuard,
-    /// The fork rebind identity guard schema widened for sage-agents/2 delegation
-    /// lifecycle, idempotent requests, and durable wakes; its version lives in
-    /// `delegation_delivery::VERSION`.
-    CurrentDelegationDelivery,
+    Version(u32),
+    V10LegacySessionEvents,
 }
 
-pub(super) const CURRENT_SCHEMA_CLASS: SchemaClass = SchemaClass::CurrentDelegationDelivery;
-
 impl SchemaClass {
-    /// Every schema from v18 on, which opens and verifies in place: the
-    /// later migrations only add to it.
-    pub(super) fn is_v18_or_later(self) -> bool {
-        self.has_reached(Self::CurrentV18)
+    pub(super) const CURRENT: Self = Self::Version(LATEST_VERSION);
+
+    pub(super) fn version(self) -> u32 {
+        match self {
+            Self::Fresh => 0,
+            Self::Version(version) => version,
+            Self::V10LegacySessionEvents => 10,
+        }
     }
 
     pub(super) fn is_legacy(self) -> bool {
-        matches!(
-            self,
-            Self::LegacyV1 | Self::LegacyV2 | Self::LegacyV3 | Self::LegacyV4
-        )
+        (1..5).contains(&self.version())
+    }
+
+    /// From v18 on a database opens and upgrades in place, without a backup.
+    pub(super) fn is_v18_or_later(self) -> bool {
+        self.version() >= 18
     }
 
     pub(super) fn requires_retained_backup(self) -> bool {
-        self.is_legacy() || (self.has_reached(Self::CurrentV5) && !self.is_v18_or_later())
+        (1..18).contains(&self.version())
+    }
+}
+
+impl From<SchemaClass> for String {
+    fn from(class: SchemaClass) -> Self {
+        match class {
+            SchemaClass::Fresh => "fresh".into(),
+            SchemaClass::V10LegacySessionEvents => "currentV10LegacySessionEvents".into(),
+            SchemaClass::Version(version) if class.is_legacy() => format!("legacyV{version}"),
+            SchemaClass::Version(version) => format!("currentV{version}"),
+        }
+    }
+}
+
+impl TryFrom<String> for SchemaClass {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        [Self::Fresh, Self::V10LegacySessionEvents]
+            .into_iter()
+            .chain((1..=LATEST_VERSION).map(Self::Version))
+            .find(|class| String::from(*class) == name)
+            .ok_or("unknown database schema")
     }
 }
 
@@ -135,15 +83,6 @@ pub(super) struct DatabaseFingerprint {
     pub(super) schema: SchemaClass,
     pub(super) schema_sha256: String,
     pub(super) logical_sha256: String,
-}
-
-pub(super) fn classify_path(path: &Path) -> AppResult<SchemaClass> {
-    sage_core::files::reject_path_alias(path)?;
-    if !path.exists() || std::fs::metadata(path)?.len() == 0 {
-        return Ok(SchemaClass::Fresh);
-    }
-    let connection = open_read_only(path)?;
-    classify_connection(&connection)
 }
 
 pub(super) fn classify_connection(connection: &Connection) -> AppResult<SchemaClass> {
@@ -160,15 +99,10 @@ pub(super) fn classify_connection(connection: &Connection) -> AppResult<SchemaCl
             |row| row.get(0),
         )
         .db()?;
-    let has_migrations: bool = connection
-        .query_row(
-            "SELECT EXISTS(
-           SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations'
-         )",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let has_migrations = exists(
+        connection,
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations'",
+    )?;
     if !has_migrations {
         if marker == 0 && tables == 0 {
             return Ok(SchemaClass::Fresh);
@@ -179,12 +113,12 @@ pub(super) fn classify_connection(connection: &Connection) -> AppResult<SchemaCl
     let versions = connection
         .prepare("SELECT version FROM schema_migrations ORDER BY version COLLATE BINARY LIMIT ?1")
         .db()?
-        .query_map([MAX_SCHEMA_VERSION as i64 + 1], |row| row.get::<_, i64>(0))
+        .query_map([LATEST_VERSION + 1], |row| row.get::<_, i64>(0))
         .db()?
         .collect::<Result<Vec<_>, _>>()
         .db()?;
     if versions.is_empty()
-        || versions.len() > MAX_SCHEMA_VERSION
+        || versions.len() > LATEST_VERSION as usize
         || versions
             .iter()
             .enumerate()
@@ -199,14 +133,13 @@ pub(super) fn classify_connection(connection: &Connection) -> AppResult<SchemaCl
     if version >= 5 && marker != i64::from(version) {
         return invalid("current schema requires both exact version markers");
     }
-    let class = class_for_version(version)?;
     let actual = schema_fingerprint(connection)?;
     let expected = expected_schema_fingerprint(version)?;
     if actual == expected {
-        return Ok(class);
+        return Ok(SchemaClass::Version(version));
     }
     if version == 10 && actual == expected_legacy_v10_session_events_fingerprint()? {
-        return Ok(SchemaClass::CurrentV10LegacySessionEvents);
+        return Ok(SchemaClass::V10LegacySessionEvents);
     }
     invalid("Sage schema objects do not match the exact declared version")
 }
@@ -346,12 +279,4 @@ fn update_value(hash: &mut Sha256, value: ValueRef<'_>) {
 fn update_bytes(hash: &mut Sha256, value: &[u8]) {
     hash.update((value.len() as u64).to_be_bytes());
     hash.update(value);
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
-}
-
-fn limit<T>(message: &str) -> AppResult<T> {
-    Err(AppError::ResourceLimit(message.into()))
 }

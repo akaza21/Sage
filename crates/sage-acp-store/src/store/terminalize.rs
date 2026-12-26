@@ -8,7 +8,7 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::{StoreError, StoredName, facts::SessionWrite, terminal_reason};
+use super::{StoreError, StoredName, facts::SessionWrite, rows::Rows, terminal_reason};
 
 struct OpenCounts {
     turns: u64,
@@ -70,16 +70,12 @@ pub(crate) fn terminalize_recovery_epoch(
         epoch,
         turn: None,
     };
-    let mut statement = transaction.prepare(
+    let turns: Vec<(String, String, String)> = transaction.rows(
         "SELECT id,state,delivery_state FROM turns WHERE session_id=?1 AND runtime_epoch=?2
          AND state IN ('queued','sending','running','waitingModel','waitingTool',
                        'waitingApproval','waitingUser','cancelling') LIMIT 2",
+        params![scope.session, epoch.get() as i64],
     )?;
-    let turns = statement
-        .query_map(params![scope.session, epoch.get() as i64], |row| {
-            row.try_into()
-        })?
-        .collect::<Result<Vec<(String, String, String)>, _>>()?;
     if turns.len() > 1 {
         return Err(StoreError::Corrupt("multiple live turns in runtime epoch"));
     }
@@ -293,7 +289,6 @@ fn count(
     let sql = format!(
         "SELECT COUNT(*) FROM {table} WHERE session_id=?1 AND runtime_epoch=?2 AND {predicate}{turn_clause}"
     );
-    let value: i64 =
-        transaction.query_row(&sql, params_from_iter(scope.values(None)), |row| row.get(0))?;
+    let value: i64 = transaction.one(&sql, params_from_iter(scope.values(None)))?;
     u64::try_from(value).map_err(|_| StoreError::Corrupt("terminalization count"))
 }

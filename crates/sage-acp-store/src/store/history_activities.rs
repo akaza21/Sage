@@ -1,18 +1,21 @@
 use std::collections::BTreeMap;
 
-use rusqlite::params_from_iter;
-
 use sage_acp_core::ActivityRole;
 
 use crate::projection::ActivityProjection;
 use sage_acp_protocol::{
-    contract::{EntityRevision, SageActivityId, SageItemId, SageTurnId},
+    contract::{SageActivityId, SageItemId, SageTurnId},
     intent::ActivityProvenanceV1,
     lifecycle::ActivityLifecycle,
 };
 use sage_core::limits::LIMITS;
 
-use super::{StoreError, StoredName, history::TurnRow};
+use super::{
+    StoreError, StoredName,
+    facts::{entity_revision_from_i64, parse},
+    history::TurnRow,
+    rows::{Rows, row},
+};
 
 pub(super) fn retain_bounded_turn_prefix(
     connection: &rusqlite::Connection,
@@ -22,101 +25,99 @@ pub(super) fn retain_bounded_turn_prefix(
     if turns.is_empty() {
         return Ok(());
     }
-    let ids: Vec<&str> = turns.iter().map(|value| value.id.as_str()).collect();
-    let marks = vec!["?"; ids.len()].join(",");
-    let sql = format!(
-        "SELECT turn_id,COUNT(*) FROM session_activities
-         WHERE turn_id IN ({marks}) GROUP BY turn_id LIMIT 21"
-    );
-    let mut statement = connection.prepare(&sql)?;
-    let mut counts = BTreeMap::new();
-    for row in statement.query_map(params_from_iter(ids.iter()), |row| {
-        <(String, i64)>::try_from(row)
-    })? {
-        let (turn_id, count) = row?;
-        if count < 0 || count > LIMITS.native_thread_projection.activity_groups_per_turn as i64 {
-            return Err(StoreError::Corrupt("activity groups per turn"));
-        }
-        counts.insert(turn_id, count as usize);
+    let counts: BTreeMap<String, i64> = connection
+        .rows(
+            "SELECT turn_id,COUNT(*) FROM session_activities
+             WHERE turn_id IN (SELECT value FROM json_each(?1)) GROUP BY turn_id",
+            [turn_ids(turns)],
+        )?
+        .into_iter()
+        .collect();
+    if counts
+        .values()
+        .any(|count| *count > LIMITS.native_thread_projection.activity_groups_per_turn as i64)
+    {
+        return Err(StoreError::Corrupt("activity groups per turn"));
     }
-    let mut retained = 0_usize;
-    let mut keep = turns.len();
-    for (index, turn) in turns.iter().enumerate() {
-        let next = retained
-            .checked_add(counts.get(&turn.id).copied().unwrap_or(0))
-            .ok_or(StoreError::Corrupt("activity page count"))?;
-        if next > LIMITS.native_thread_projection.activity_nodes_per_page as usize {
-            keep = index;
-            *has_more = true;
-            break;
-        }
-        retained = next;
+    let limit = LIMITS.native_thread_projection.activity_nodes_per_page as i64;
+    let mut retained = 0;
+    let fits = turns.iter().position(|turn| {
+        retained += counts.get(&turn.id).copied().unwrap_or(0);
+        retained > limit
+    });
+    if let Some(keep) = fits {
+        turns.truncate(keep);
+        *has_more = true;
     }
-    turns.truncate(keep);
     Ok(())
+}
+
+fn turn_ids(turns: &[TurnRow]) -> String {
+    let ids: Vec<&str> = turns.iter().map(|turn| turn.id.as_str()).collect();
+    serde_json::json!(ids).to_string()
+}
+
+row! {
+    struct ActivityRow {
+        id: String,
+        turn_id: String,
+        parent_activity_id: Option<String>,
+        parent_item_id: String,
+        role: String,
+        lifecycle: String,
+        depth: i64,
+        provenance_json: String,
+        revision: i64,
+    }
+}
+
+impl ActivityRow {
+    fn project(self) -> Result<ActivityProjection, StoreError> {
+        let provenance = serde_json::from_str::<ActivityProvenanceV1>(&self.provenance_json)
+            .map_err(|_| StoreError::Corrupt("activity provenance"))?;
+        provenance
+            .validate_for_persistence()
+            .map_err(|_| StoreError::Corrupt("activity provenance authority"))?;
+        Ok(ActivityProjection {
+            id: parse(self.id, SageActivityId::parse, "activity id")?,
+            turn_id: parse(self.turn_id, SageTurnId::parse, "turn id")?,
+            parent_activity_id: self
+                .parent_activity_id
+                .map(|id| parse(id, SageActivityId::parse, "parent activity"))
+                .transpose()?,
+            parent_item_id: parse(self.parent_item_id, SageItemId::parse, "parent item")?,
+            role: ActivityRole::stored(&self.role)?,
+            lifecycle: ActivityLifecycle::stored(&self.lifecycle)?,
+            depth: u8::try_from(self.depth).map_err(|_| StoreError::Corrupt("activity depth"))?,
+            provenance,
+            revision: entity_revision_from_i64(self.revision)?,
+        })
+    }
 }
 
 pub(super) fn load_activities(
     connection: &rusqlite::Connection,
     turns: &[TurnRow],
 ) -> Result<BTreeMap<String, Vec<ActivityProjection>>, StoreError> {
-    let mut grouped = BTreeMap::new();
+    let mut grouped = BTreeMap::<_, Vec<_>>::new();
     if turns.is_empty() {
         return Ok(grouped);
     }
-    let ids: Vec<&str> = turns.iter().map(|value| value.id.as_str()).collect();
-    let marks = vec!["?"; ids.len()].join(",");
-    let sql = format!(
+    let rows: Vec<ActivityRow> = connection.rows(
         "SELECT id,turn_id,parent_activity_id,parent_item_id,role,lifecycle,depth,
-                provenance_json,revision FROM session_activities WHERE turn_id IN ({marks})
-         ORDER BY turn_id,observed_sequence LIMIT 129"
-    );
-    let mut statement = connection.prepare(&sql)?;
-    let mut seen = 0;
-    for row in statement.query_map(params_from_iter(ids.iter()), |row| {
-        <(
-            String,
-            String,
-            Option<String>,
-            String,
-            String,
-            String,
-            i64,
-            String,
-            i64,
-        )>::try_from(row)
-    })? {
-        seen += 1;
-        if seen > 128 {
-            return Err(StoreError::Corrupt("activity page limit+1"));
-        }
-        let row = row?;
-        let turn = row.1.clone();
-        let provenance = serde_json::from_str::<ActivityProvenanceV1>(&row.7)
-            .map_err(|_| StoreError::Corrupt("activity provenance"))?;
-        provenance
-            .validate_for_persistence()
-            .map_err(|_| StoreError::Corrupt("activity provenance authority"))?;
+                provenance_json,revision FROM session_activities
+         WHERE turn_id IN (SELECT value FROM json_each(?1))
+         ORDER BY turn_id,observed_sequence LIMIT 129",
+        [turn_ids(turns)],
+    )?;
+    if rows.len() > 128 {
+        return Err(StoreError::Corrupt("activity page limit+1"));
+    }
+    for row in rows {
         grouped
-            .entry(turn.clone())
-            .or_insert_with(Vec::new)
-            .push(ActivityProjection {
-                id: SageActivityId::parse(row.0).map_err(|_| StoreError::Corrupt("activity id"))?,
-                turn_id: SageTurnId::parse(turn).map_err(|_| StoreError::Corrupt("turn id"))?,
-                parent_activity_id: row
-                    .2
-                    .map(SageActivityId::parse)
-                    .transpose()
-                    .map_err(|_| StoreError::Corrupt("parent activity"))?,
-                parent_item_id: SageItemId::parse(row.3)
-                    .map_err(|_| StoreError::Corrupt("parent item"))?,
-                role: ActivityRole::stored(&row.4)?,
-                lifecycle: ActivityLifecycle::stored(&row.5)?,
-                depth: u8::try_from(row.6).map_err(|_| StoreError::Corrupt("activity depth"))?,
-                provenance,
-                revision: EntityRevision::new(row.8 as u64)
-                    .map_err(|_| StoreError::Corrupt("activity revision"))?,
-            });
+            .entry(row.turn_id.clone())
+            .or_default()
+            .push(row.project()?);
     }
     Ok(grouped)
 }

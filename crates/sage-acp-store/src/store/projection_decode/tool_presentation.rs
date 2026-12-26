@@ -32,48 +32,7 @@ pub(super) fn retain_live_progress(
     }
 }
 
-pub(super) struct ToolCallDecodeInput {
-    pub category: ToolCategory,
-    pub label: SafeText<512>,
-    pub input_summary: Option<SafeText<65536>>,
-    pub output_summary: Option<SafeText<65536>>,
-    pub locations: BoundedVec<SafeResourceLocation, { COMMAND_RESOURCE_LIMIT }>,
-    pub command_activity: CommandActivity,
-    pub execution: ToolExecution,
-    pub activity_id: Option<SageActivityId>,
-}
-
-pub(super) fn decode_tool_call(
-    input: ToolCallDecodeInput,
-) -> Result<crate::projection::ItemContent, StoreError> {
-    let ToolCallDecodeInput {
-        category,
-        label,
-        input_summary,
-        output_summary,
-        locations,
-        command_activity,
-        execution,
-        activity_id,
-    } = input;
-    let pres = presentation(PresentationInput {
-        category,
-        label,
-        locations,
-        command_activity,
-        execution,
-        activity_id,
-        input_summary: input_summary.as_ref().map(SafeText::as_str),
-        output_summary: output_summary.as_ref().map(SafeText::as_str),
-    })?;
-    Ok(crate::projection::ItemContent::ToolCall {
-        presentation: pres,
-        input_summary,
-        output_summary,
-    })
-}
-
-pub(super) struct PresentationInput<'a> {
+pub(super) struct ToolCall<'a> {
     pub category: ToolCategory,
     pub label: SafeText<512>,
     pub locations: BoundedVec<SafeResourceLocation, { COMMAND_RESOURCE_LIMIT }>,
@@ -84,47 +43,17 @@ pub(super) struct PresentationInput<'a> {
     pub output_summary: Option<&'a str>,
 }
 
-struct FileChangeFields {
-    additions: Option<u64>,
-    deletions: Option<u64>,
-    preview_hunk: Option<SafeText<8192>>,
-    original_resources: BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
-}
-
-fn extract_file_change(detail: Option<ToolDetail>) -> FileChangeFields {
-    match detail {
-        Some(ToolDetail::FileChange {
-            additions,
-            deletions,
-            preview_hunk,
-            original_resources,
-            ..
-        }) => FileChangeFields {
-            additions,
-            deletions,
-            preview_hunk,
-            original_resources,
-        },
-        _ => FileChangeFields {
-            additions: None,
-            deletions: None,
-            preview_hunk: None,
-            original_resources: BoundedVec::default(),
-        },
-    }
-}
-
-pub(super) fn presentation(input: PresentationInput<'_>) -> Result<ToolPresentation, StoreError> {
-    let PresentationInput {
+pub(super) fn presentation(call: ToolCall<'_>) -> Result<ToolPresentation, StoreError> {
+    let ToolCall {
         category,
         label,
-        locations,
+        locations: resources,
         command_activity,
         execution,
         activity_id,
         input_summary,
         output_summary,
-    } = input;
+    } = call;
     let detail = execution.detail.map(|boxed| *boxed);
     if matches!(
         category,
@@ -150,8 +79,8 @@ pub(super) fn presentation(input: PresentationInput<'_>) -> Result<ToolPresentat
             });
         }
     }
-    Ok(match category {
-        ToolCategory::Read => {
+    Ok(match (category, detail) {
+        (ToolCategory::Read, detail) => {
             let (line_start, line_end) = match detail {
                 Some(ToolDetail::Read {
                     line_start,
@@ -161,137 +90,124 @@ pub(super) fn presentation(input: PresentationInput<'_>) -> Result<ToolPresentat
             };
             ToolPresentation::Read {
                 label,
-                resources: locations,
+                resources,
                 line_start,
                 line_end,
             }
         }
-        ToolCategory::Edit => {
-            let fc = extract_file_change(detail);
-            ToolPresentation::Edit {
-                label,
-                resources: locations,
-                additions: fc.additions,
-                deletions: fc.deletions,
-                preview_hunk: fc.preview_hunk,
+        (
+            ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete | ToolCategory::Move,
+            detail,
+        ) => {
+            let (additions, deletions, preview_hunk, original_resources) = match detail {
+                Some(ToolDetail::FileChange {
+                    additions,
+                    deletions,
+                    preview_hunk,
+                    original_resources,
+                    ..
+                }) => (additions, deletions, preview_hunk, original_resources),
+                _ => (None, None, None, BoundedVec::default()),
+            };
+            match category {
+                ToolCategory::Edit => ToolPresentation::Edit {
+                    label,
+                    resources,
+                    additions,
+                    deletions,
+                    preview_hunk,
+                },
+                ToolCategory::Create => ToolPresentation::Create {
+                    label,
+                    resources,
+                    additions,
+                    deletions,
+                    preview_hunk,
+                },
+                ToolCategory::Delete => ToolPresentation::Delete {
+                    label,
+                    resources,
+                    additions,
+                    deletions,
+                    preview_hunk,
+                },
+                _ => ToolPresentation::Move {
+                    label,
+                    resources,
+                    original_resources,
+                    additions,
+                    deletions,
+                    preview_hunk,
+                },
             }
         }
-        ToolCategory::Create => {
-            let fc = extract_file_change(detail);
-            ToolPresentation::Create {
-                label,
-                resources: locations,
-                additions: fc.additions,
-                deletions: fc.deletions,
-                preview_hunk: fc.preview_hunk,
-            }
-        }
-        ToolCategory::Delete => {
-            let fc = extract_file_change(detail);
-            ToolPresentation::Delete {
-                label,
-                resources: locations,
-                additions: fc.additions,
-                deletions: fc.deletions,
-                preview_hunk: fc.preview_hunk,
-            }
-        }
-        ToolCategory::Move => {
-            let fc = extract_file_change(detail);
-            ToolPresentation::Move {
-                label,
-                resources: locations,
-                original_resources: fc.original_resources,
-                additions: fc.additions,
-                deletions: fc.deletions,
-                preview_hunk: fc.preview_hunk,
-            }
-        }
-        ToolCategory::List => {
-            let entry_count = match detail {
+        (ToolCategory::List, detail) => ToolPresentation::List {
+            label,
+            resources,
+            entry_count: match detail {
                 Some(ToolDetail::List { entry_count }) => entry_count,
                 _ => None,
-            };
-            ToolPresentation::List {
-                label,
-                resources: locations,
-                entry_count,
-            }
-        }
-        ToolCategory::Execute => {
-            let display_command = match detail {
+            },
+        },
+        (ToolCategory::Execute, detail) => ToolPresentation::Execute {
+            label,
+            display_command: match detail {
                 Some(ToolDetail::Execute { display_command }) => display_command,
                 _ => None,
-            };
-            ToolPresentation::Execute {
-                label,
-                display_command,
-                cwd: execution.cwd,
-                exit_code: execution.exit_code,
-                output_tail: execution.output_tail,
-                output_truncated: execution.output_truncated,
-                output_head: execution.output_head.map(|head| *head),
-                output_total_bytes: execution.output_total_bytes,
-                output_omitted_bytes: execution.output_omitted_bytes,
-                output_omitted_lines: execution.output_omitted_lines,
-                output_spill: execution.output_spill.map(|spill| *spill),
-                resources: locations,
-                activity: command_activity,
-            }
-        }
-        ToolCategory::Search => {
-            let (query_summary, match_count, truncated) = match detail {
+            },
+            cwd: execution.cwd,
+            exit_code: execution.exit_code,
+            output_tail: execution.output_tail,
+            output_truncated: execution.output_truncated,
+            output_head: execution.output_head.map(|head| *head),
+            output_total_bytes: execution.output_total_bytes,
+            output_omitted_bytes: execution.output_omitted_bytes,
+            output_omitted_lines: execution.output_omitted_lines,
+            output_spill: execution.output_spill.map(|spill| *spill),
+            resources,
+            activity: command_activity,
+        },
+        (ToolCategory::Search, detail) => {
+            let (query, match_count, truncated) = match &detail {
                 Some(ToolDetail::Search {
                     query,
                     match_count,
                     truncated,
-                }) => (
-                    SafeText::new("query", query.as_str()).map_err(contract)?,
-                    match_count,
-                    truncated,
-                ),
-                _ => (
-                    SafeText::new("query", label.as_str()).map_err(contract)?,
-                    None,
-                    false,
-                ),
+                }) => (query.as_str(), *match_count, *truncated),
+                _ => (label.as_str(), None, false),
             };
             ToolPresentation::Search {
-                query_summary,
+                query_summary: text("query", query)?,
                 label,
-                resources: BoundedVec::new("resources", locations.as_slice().to_vec())
+                resources: BoundedVec::new("resources", resources.as_slice().to_vec())
                     .map_err(contract)?,
                 match_count,
                 truncated,
             }
         }
-        ToolCategory::Fetch => {
-            let (url, title, content_type) = match detail {
-                Some(ToolDetail::WebFetch {
-                    url,
-                    title,
-                    content_type,
-                }) => (
-                    Some(SafeText::new("url", url.as_str()).map_err(contract)?),
-                    title,
-                    content_type,
-                ),
-                _ => (None, None, None),
-            };
-            ToolPresentation::Fetch {
-                label,
+        (
+            ToolCategory::Fetch,
+            Some(ToolDetail::WebFetch {
                 url,
                 title,
                 content_type,
-            }
-        }
-        ToolCategory::WebSearch => {
+            }),
+        ) => ToolPresentation::Fetch {
+            label,
+            url: Some(text("url", url.as_str())?),
+            title,
+            content_type,
+        },
+        (ToolCategory::Fetch, _) => ToolPresentation::Fetch {
+            label,
+            url: None,
+            title: None,
+            content_type: None,
+        },
+        (ToolCategory::WebSearch, detail) => {
             let (query, sources) = match detail {
                 Some(ToolDetail::WebSearch { query, sources }) => (Some(query), sources),
-                _ => (
-                    None,
-                    BoundedVec::new("sources", Vec::new()).map_err(contract)?,
-                ),
+                _ => (None, BoundedVec::default()),
             };
             ToolPresentation::WebSearch {
                 label,
@@ -299,38 +215,30 @@ pub(super) fn presentation(input: PresentationInput<'_>) -> Result<ToolPresentat
                 sources,
             }
         }
-        ToolCategory::ImageView => ToolPresentation::ImageView {
-            label,
-            resources: locations,
-        },
-        ToolCategory::Think => ToolPresentation::Think { label },
-        ToolCategory::SwitchMode => {
-            let (mode_id, mode_label, plan_markdown) = match detail {
-                Some(ToolDetail::SwitchMode {
-                    mode_id,
-                    mode_label,
-                    plan_markdown,
-                }) => (
-                    mode_id
-                        .map(|id| SafeText::new("modeId", id.as_str()))
-                        .transpose()
-                        .map_err(contract)?,
-                    mode_label
-                        .map(|lbl| SafeText::new("modeLabel", lbl.as_str()))
-                        .transpose()
-                        .map_err(contract)?,
-                    plan_markdown,
-                ),
-                _ => (None, None, None),
-            };
-            ToolPresentation::SwitchMode {
-                label,
+        (ToolCategory::ImageView, _) => ToolPresentation::ImageView { label, resources },
+        (ToolCategory::Think, _) => ToolPresentation::Think { label },
+        (
+            ToolCategory::SwitchMode,
+            Some(ToolDetail::SwitchMode {
                 mode_id,
                 mode_label,
                 plan_markdown,
-            }
-        }
-        ToolCategory::Mcp => {
+            }),
+        ) => ToolPresentation::SwitchMode {
+            label,
+            mode_id: mode_id.map(|id| text("modeId", id.as_str())).transpose()?,
+            mode_label: mode_label
+                .map(|label| text("modeLabel", label.as_str()))
+                .transpose()?,
+            plan_markdown,
+        },
+        (ToolCategory::SwitchMode, _) => ToolPresentation::SwitchMode {
+            label,
+            mode_id: None,
+            mode_label: None,
+            plan_markdown: None,
+        },
+        (ToolCategory::Mcp, detail) => {
             let (server_label, tool_label, display_title, read_only) = match detail {
                 Some(ToolDetail::Mcp {
                     server,
@@ -338,24 +246,16 @@ pub(super) fn presentation(input: PresentationInput<'_>) -> Result<ToolPresentat
                     display_title,
                     read_only,
                 }) => (
-                    SafeText::new("server", server.as_str()).map_err(contract)?,
-                    SafeText::new("tool", tool.as_str()).map_err(contract)?,
+                    text("server", server.as_str())?,
+                    text("tool", tool.as_str())?,
                     display_title,
                     read_only,
                 ),
-                _ => (
-                    SafeText::new(
-                        "server",
-                        execution
-                            .mcp_server
-                            .as_ref()
-                            .map_or("MCP", |server| server.as_str()),
-                    )
-                    .map_err(contract)?,
-                    label.clone(),
-                    None,
-                    false,
-                ),
+                _ => {
+                    let server = execution.mcp_server.as_ref();
+                    let server = server.map_or("MCP", |server| server.as_str());
+                    (text("server", server)?, label.clone(), None, false)
+                }
             };
             ToolPresentation::Mcp {
                 label,
@@ -366,19 +266,23 @@ pub(super) fn presentation(input: PresentationInput<'_>) -> Result<ToolPresentat
                 progress: execution.progress.map(|progress| *progress),
             }
         }
-        ToolCategory::Subagent => ToolPresentation::Subagent {
+        (ToolCategory::Subagent, _) => ToolPresentation::Subagent {
             label,
             activity_id,
             task_lifecycle: execution.task_lifecycle,
             origin: SubagentPresentationOrigin::Native,
         },
-        ToolCategory::Extension => ToolPresentation::Other {
+        (ToolCategory::Extension, _) => ToolPresentation::Other {
             label,
-            raw_kind: Some(SafeText::new("rawKind", "extension").map_err(contract)?),
+            raw_kind: Some(text("rawKind", "extension")?),
         },
-        ToolCategory::Other => ToolPresentation::Other {
+        (ToolCategory::Other, _) => ToolPresentation::Other {
             label,
             raw_kind: None,
         },
     })
+}
+
+fn text<const N: usize>(field: &'static str, value: &str) -> Result<SafeText<N>, StoreError> {
+    SafeText::new(field, value).map_err(contract)
 }

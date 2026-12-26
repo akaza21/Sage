@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::rows::Rows;
 use crate::store::{
     terminalize::recovery_turn_state,
     test_fixtures::{chat, live_session, project},
@@ -92,14 +93,12 @@ fn a_restart_ends_everything_the_lost_runtime_left_open() {
         Some((turn, TurnState::DeliveryUnknown))
     );
     let stored: String = connection
-        .query_row(
+        .one(
             "SELECT concat_ws(' ',t.state,t.delivery_state,s.state,s.residency,e.state,e.exit_kind,
                     (SELECT COUNT(*) FROM chat_session_heads),(SELECT COUNT(*) FROM session_facts),
                     i.lifecycle,a.lifecycle,r.state)
              FROM turns t, agent_sessions s, session_runtime_epochs e, items i, session_activities a, server_requests r",
-            [],
-            |row| row.get(0),
-        )
+            [])
         .unwrap();
     assert_eq!(
         stored,
@@ -119,10 +118,9 @@ fn a_crash_in_the_middle_of_a_turn_keeps_a_resumable_conversation() {
     let report = recover_after_restart(&mut connection, 50).unwrap();
     assert!(report.terminal_turn.is_some());
     let stored: (String, String, i64) = connection
-        .query_row(
+        .one(
             "SELECT state,residency,(SELECT COUNT(*) FROM chat_session_heads) FROM agent_sessions",
             [],
-            |row| row.try_into(),
         )
         .unwrap();
     assert_eq!(stored, ("ready".into(), "cold".into(), 1));
