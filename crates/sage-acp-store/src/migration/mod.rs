@@ -24,41 +24,28 @@ pub(crate) mod v18_backup;
 use sage_core::files::sync_parent;
 use sage_db::error::SqliteResultExt;
 
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path};
 
-use rusqlite::{Connection, backup::Backup};
+use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
+use uuid::Uuid;
 
 use self::{
-    backup::{VerifiedBackup, ensure, load_retained_pair, verify_sqlite},
-    fingerprint::{
-        SchemaClass, classify_path, database_fingerprint, file_fingerprint, open_read_only,
+    backup::{
+        VerifiedBackup, copy_database, ensure, load_retained_pair, seal_stage, verify_sqlite,
     },
-    limits::{LIVE_SQLITE_BYTES, TEMP_SQLITE_BYTES},
+    fingerprint::{SchemaClass, database_fingerprint, file_fingerprint, open_read_only},
     opened::{LivePathAnchor, OpenedDatabase},
     paths::MigrationPaths,
-    platform::{MigrationLock, sync_file},
+    platform::MigrationLock,
     publish::recover_or_publish,
     schema_upgrade::{LATEST_VERSION, upgrade},
 };
 
 pub fn open_or_migrate(path: &Path) -> AppResult<OpenedDatabase> {
-    let mut opened = open_through_v18(path)?;
-    let paths = (path != Path::new(":memory:"))
-        .then(|| MigrationPaths::new(path))
-        .transpose()?;
-    let _lock = paths
-        .as_ref()
-        .map(|paths| MigrationLock::acquire(paths.parent()))
-        .transpose()?;
-    upgrade(&mut opened.connection, LATEST_VERSION)?;
-    Ok(opened)
-}
-
-fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
     if path == Path::new(":memory:") {
         let mut connection = Connection::open_in_memory().db()?;
-        upgrade(&mut connection, 18)?;
+        upgrade(&mut connection, LATEST_VERSION)?;
         return Ok(OpenedDatabase {
             connection,
             live_path_anchor: LivePathAnchor { _anchor: None },
@@ -83,7 +70,7 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
         build_intent::resume(&paths)?;
         let _ = recover_or_publish(&paths)?;
     } else if paths.has_replacement_artifact() {
-        recover_unmanifested_stage(&paths)?;
+        return invalid("unmanifested replacement artifacts block migration");
     }
 
     let (source_schema, had_wal) = match &admitted_snapshot {
@@ -94,7 +81,7 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
         admitted_snapshot = None;
     }
     v18_backup::admit_source(&paths, source_schema)?;
-    match source_schema {
+    let mut opened = match source_schema {
         SchemaClass::Fresh => {
             reject_unexpected_backup_artifacts(&paths)?;
             let anchor = if path.exists() {
@@ -110,7 +97,7 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
             upgrade(&mut connection, 18)?;
             verify_current(&connection)?;
             anchor.verify_path(path)?;
-            Ok(opened_database(connection, anchor))
+            opened_database(connection, anchor)
         }
         class if class.is_v18_or_later() => {
             let _ = reject_partial_backup_publication(&paths)?;
@@ -125,11 +112,13 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
             let needs_full_integrity = had_wal || source_schema != SchemaClass::CURRENT;
             verify_current_with_integrity(&connection, needs_full_integrity)?;
             anchor.verify_path(path)?;
-            Ok(opened_database(connection, anchor))
+            opened_database(connection, anchor)
         }
-        class if class.is_legacy() => migrate_replacement(&paths),
-        class => upgrade_in_place(&paths, class),
-    }
+        class if class.is_legacy() => migrate_replacement(&paths)?,
+        class => upgrade_in_place(&paths, class)?,
+    };
+    upgrade(&mut opened.connection, LATEST_VERSION)?;
+    Ok(opened)
 }
 
 fn migrate_replacement(paths: &MigrationPaths) -> AppResult<OpenedDatabase> {
@@ -182,56 +171,19 @@ fn opened_database(connection: Connection, anchor: platform::SqlitePathAnchor) -
 fn build_replacement(
     paths: &MigrationPaths,
     backup: &VerifiedBackup,
-    nonce: &str,
+    nonce: Uuid,
 ) -> AppResult<()> {
-    if paths.replacement_stage.exists()
-        || paths.replacement_journal.exists()
-        || paths.replacement_stage_owner.exists()
-    {
-        return invalid("replacement build target already exists");
-    }
     let source = open_read_only(&paths.backup_final)?;
-    if database_fingerprint(&source)? != backup.backup_database {
+    if database_fingerprint(&source)? != backup.source.database {
         return invalid("verified backup changed before replacement build");
     }
-    let anchor = stage_owner::create_bound_stage(
-        &paths.replacement_stage,
-        &paths.replacement_journal,
-        &paths.replacement_stage_owner,
-        nonce,
-    )?;
+    let bound = stage_owner::create_bound_stage(paths.replacement_build(), nonce)?;
     fail_replacement_build_if_injected()?;
-    let mut destination = Connection::open(&paths.replacement_stage).db()?;
-    destination
-        .pragma_update(None, "journal_mode", "TRUNCATE")
-        .db()?;
-    let page_size: i64 = destination
-        .pragma_query_value(None, "page_size", |row| row.get(0))
-        .db()?;
-    destination
-        .pragma_update(
-            None,
-            "max_page_count",
-            (TEMP_SQLITE_BYTES as i64) / page_size.max(1),
-        )
-        .db()?;
-    Backup::new(&source, &mut destination)
-        .db()?
-        .run_to_completion(256, Duration::ZERO, None)
-        .db()?;
+    let mut replacement = copy_database(&source, &paths.replacement_stage)?;
     drop(source);
-    upgrade(&mut destination, 18)?;
-    verify_current(&destination)?;
-    destination.close().map_err(|(_, error)| error).db()?;
-    anchor.verify_path(&paths.replacement_stage)?;
-    anchor.sync()?;
-    drop(anchor);
-    if fs::metadata(&paths.replacement_stage)?.len() > LIVE_SQLITE_BYTES {
-        return Err(AppError::ResourceLimit(
-            "replacement database exceeds the 1 GiB limit".into(),
-        ));
-    }
-    sync_file(&paths.replacement_stage)?;
+    upgrade(&mut replacement, 18)?;
+    verify_current(&replacement)?;
+    seal_stage(replacement, bound, &paths.replacement_stage)?;
     sync_parent(&paths.replacement_stage)
 }
 
@@ -305,20 +257,6 @@ fn verify_current_with_integrity(
     Ok(())
 }
 
-fn recover_unmanifested_stage(paths: &MigrationPaths) -> AppResult<()> {
-    let only_stage = paths.replacement_stage.exists()
-        && !paths.retired_live.exists()
-        && !paths.retired_wal.exists()
-        && !paths.retired_shm.exists();
-    if !only_stage || !classify_path(&paths.live)?.is_legacy() {
-        return invalid("unmanifested replacement artifacts block migration");
-    }
-    let staged = open_read_only(&paths.replacement_stage)?;
-    verify_current(&staged)?;
-    drop(staged);
-    invalid("unmanifested v5 stage cannot be source-bound and is preserved")
-}
-
 fn reject_unexpected_backup_artifacts(paths: &MigrationPaths) -> AppResult<()> {
     if paths.has_backup_artifact() {
         return invalid("migration backup artifacts coexist with a fresh database");
@@ -327,21 +265,16 @@ fn reject_unexpected_backup_artifacts(paths: &MigrationPaths) -> AppResult<()> {
 }
 
 fn reject_partial_backup_publication(paths: &MigrationPaths) -> AppResult<Option<VerifiedBackup>> {
-    if paths.backup_stage.exists()
-        || paths.backup_journal.exists()
+    if !paths.has_backup_artifact() {
+        return Ok(None);
+    }
+    if paths.backup_build().any_exists()
         || paths.backup_build_intent.exists()
-        || paths.backup_stage_owner.exists()
         || paths.manifest_stage.exists()
     {
         return invalid("partial backup publication coexists with schema v5");
     }
-    if paths.backup_final.exists() != paths.manifest_final.exists() {
-        return invalid("retained backup pair is incomplete");
-    }
-    if paths.backup_final.exists() {
-        return load_retained_pair(paths).map(Some);
-    }
-    Ok(None)
+    load_retained_pair(paths).map(Some)
 }
 
 pub(crate) fn invalid<T>(message: &str) -> AppResult<T> {

@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use rusqlite::{Connection, types::ValueRef};
 use sage_db::error::SqliteResultExt;
 use sha2::{Digest, Sha256};
@@ -85,15 +83,6 @@ pub(super) struct DatabaseFingerprint {
     pub(super) schema: SchemaClass,
     pub(super) schema_sha256: String,
     pub(super) logical_sha256: String,
-}
-
-pub(super) fn classify_path(path: &Path) -> AppResult<SchemaClass> {
-    sage_core::files::reject_path_alias(path)?;
-    if !path.exists() || std::fs::metadata(path)?.len() == 0 {
-        return Ok(SchemaClass::Fresh);
-    }
-    let connection = open_read_only(path)?;
-    classify_connection(&connection)
 }
 
 pub(super) fn classify_connection(connection: &Connection) -> AppResult<SchemaClass> {

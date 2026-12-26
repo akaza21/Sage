@@ -100,7 +100,7 @@ fn assert_current(connection: &Connection, case: &str) {
 
 fn backup_paths(paths: &MigrationPaths, version: u32) -> MigrationPaths {
     if version >= 16 {
-        v18_backup::paths_for_v18(paths)
+        paths.before_v18()
     } else {
         paths.clone()
     }
@@ -116,8 +116,14 @@ fn seed_backup_where_creation_is_unavailable(paths: &MigrationPaths) {
         let source_set = backup::source_set(paths, &source).unwrap();
         let database = database_fingerprint(&source).unwrap();
         fs::copy(&paths.live, &paths.backup_final).unwrap();
-        let backup = file_fingerprint(&paths.backup_final).unwrap();
-        let manifest = manifest::BackupManifest::new(source_set, backup, database, 1);
+        let manifest = manifest::BackupManifest {
+            schema_version: manifest::ManifestVersion,
+            app_identity: manifest::AppIdentity::Sage,
+            source: source_set,
+            backup: file_fingerprint(&paths.backup_final).unwrap(),
+            backup_database: database,
+            created_at: 1,
+        };
         manifest::write_stage(&paths.manifest_final, &manifest).unwrap();
     }
 }
@@ -136,7 +142,7 @@ fn every_schema_upgrades_with_its_rows_and_a_verified_backup() {
         assert_current(&upgraded, &case);
         assert_eq!(user_rows(&upgraded), rows, "{case}");
         if version < 18 {
-            backup::verify_retained_pair(&backup).expect(&case);
+            backup::load_retained_pair(&backup).expect(&case);
             let original = open_read_only(&backup.backup_final).unwrap();
             assert_eq!(
                 fingerprint::classify_connection(&original).ok(),
@@ -525,7 +531,7 @@ fn a_source_that_cannot_be_backed_up_is_left_alone() {
         assert!(result.is_err(), "{case}");
         assert!(!paths.has_backup_artifact(), "{case}");
         assert_eq!(
-            classify_path(&paths.live).unwrap(),
+            fingerprint::classify_connection(&open_read_only(&paths.live).unwrap()).unwrap(),
             SchemaClass::Version(4),
             "{case}"
         );
@@ -645,7 +651,7 @@ fn v1_to_v4_sources_are_replaced_and_keep_a_verified_backup() {
     assert!(user_rows(&migrated).contains("hello"));
     drop(migrated);
     assert!(!paths.has_replacement_artifact());
-    backup::verify_retained_pair(&paths).unwrap();
+    backup::load_retained_pair(&paths).unwrap();
     append(&paths.backup_final, b"tampered");
     let live = file_fingerprint(&paths.live).unwrap();
     assert!(open_or_migrate(&paths.live).is_err());
@@ -668,7 +674,7 @@ fn a_retry_after_a_checkpoint_reuses_the_backup_with_its_wal_rows() {
         let writer = write_in_wal(&paths.live, RENAME_PROJECT);
         test_failpoint::arm(failpoint);
         assert!(open_or_migrate(&paths.live).is_err(), "{failpoint}");
-        backup::verify_retained_pair(&paths).unwrap();
+        backup::load_retained_pair(&paths).unwrap();
         let backup_before = fs::read(&paths.backup_final).unwrap();
         writer
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
@@ -749,13 +755,7 @@ fn a_crash_while_building_the_replacement_converges() {
                 let source = Connection::open(&paths.live).unwrap();
                 let source_set = backup::source_set(&paths, &source).unwrap();
                 let intent = backup::begin_backup_build(&paths, &source_set).unwrap();
-                stage_owner::create_bound_stage(
-                    &paths.backup_stage,
-                    &paths.backup_journal,
-                    &paths.backup_stage_owner,
-                    &intent.nonce,
-                )
-                .unwrap();
+                stage_owner::create_bound_stage(paths.backup_build(), intent.nonce).unwrap();
                 fs::write(&paths.backup_stage, b"partial-backup").unwrap();
             } else {
                 let backup = ensure(&paths).unwrap();
@@ -783,7 +783,7 @@ fn a_crash_while_building_the_replacement_converges() {
         assert_current(&migrated, prefix);
         assert!(user_rows(&migrated).contains("hello"), "{prefix}");
         assert!(!paths.has_replacement_artifact(), "{prefix}");
-        backup::verify_retained_pair(&paths).expect(prefix);
+        backup::load_retained_pair(&paths).expect(prefix);
     }
 }
 
@@ -891,32 +891,28 @@ fn rename_if_present(from: &Path, to: &Path) {
 #[cfg(windows)]
 fn create_replacement_stage(paths: &MigrationPaths) {
     let intent = build_intent::read_intent(paths).unwrap();
-    stage_owner::create_bound_stage(
-        &paths.replacement_stage,
-        &paths.replacement_journal,
-        &paths.replacement_stage_owner,
-        &intent.nonce,
-    )
-    .unwrap();
+    stage_owner::create_bound_stage(paths.replacement_build(), intent.nonce).unwrap();
 }
 
 #[cfg(windows)]
 fn build_replacement_stage(paths: &MigrationPaths, backup: &VerifiedBackup) {
     let intent = build_intent::read_intent(paths).unwrap();
-    build_replacement(paths, backup, &intent.nonce).unwrap();
+    build_replacement(paths, backup, intent.nonce).unwrap();
 }
 
 #[cfg(windows)]
 fn write_replacement_manifest(paths: &MigrationPaths, backup: VerifiedBackup) {
     let source_after = checkpoint_source(paths, &backup).unwrap();
     let stage = open_read_only(&paths.replacement_stage).unwrap();
-    let manifest = ReplacementManifest::new(
-        backup.source,
-        source_after,
-        backup.backup_file,
-        file_fingerprint(&paths.replacement_stage).unwrap(),
-        database_fingerprint(&stage).unwrap(),
-    );
+    let manifest = ReplacementManifest {
+        schema_version: manifest::ManifestVersion,
+        app_identity: manifest::AppIdentity::Sage,
+        source_before_checkpoint: backup.source,
+        source_after_checkpoint: source_after,
+        backup: backup.backup_file,
+        replacement: file_fingerprint(&paths.replacement_stage).unwrap(),
+        replacement_database: database_fingerprint(&stage).unwrap(),
+    };
     write_stage(&paths.replacement_manifest, &manifest).unwrap();
 }
 

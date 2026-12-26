@@ -14,8 +14,8 @@ use super::{
     },
     invalid,
     limits::{LIVE_SQLITE_BYTES, SIDE_FILES_BYTES, WAL_HARD_BYTES},
-    manifest::{read, write_stage},
-    paths::MigrationPaths,
+    manifest::{ManifestVersion, read, write_stage},
+    paths::{MigrationPaths, file_name},
     platform::{copy_bounded_create_new, file_is_prefix_of, require_free_bytes},
 };
 use sage_core::files::{reject_path_alias, remove_synced};
@@ -23,13 +23,17 @@ use sage_core::files::{reject_path_alias, remove_synced};
 pub(crate) mod snapshot;
 pub(super) use snapshot::LiveSnapshot;
 
-const PROBE_APP_IDENTITY: &str = "sage-ade-0006a-migration-probe-v1";
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum ProbeAppIdentity {
+    #[serde(rename = "sage-ade-0006a-migration-probe-v1")]
+    Sage,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ProbeIdentity {
-    schema_version: u32,
-    app_identity: String,
+    schema_version: ManifestVersion,
+    app_identity: ProbeAppIdentity,
     source_main: FileFingerprint,
     source_wal: FileFingerprint,
     source_shm: FileFingerprint,
@@ -201,8 +205,8 @@ fn write_identity(
         return invalid("probe identity requires a live main file and nonempty WAL");
     }
     let identity = ProbeIdentity {
-        schema_version: 1,
-        app_identity: PROBE_APP_IDENTITY.into(),
+        schema_version: ManifestVersion,
+        app_identity: ProbeAppIdentity::Sage,
         source_main: main.clone(),
         source_wal: wal.clone(),
         source_shm: shm.clone(),
@@ -230,9 +234,7 @@ pub(super) fn recover_probe(paths: &MigrationPaths) -> AppResult<()> {
 }
 
 fn validate_identity(paths: &MigrationPaths, identity: &ProbeIdentity) -> AppResult<()> {
-    if identity.schema_version != 1
-        || identity.app_identity != PROBE_APP_IDENTITY
-        || identity.probe_main_name != file_name(&paths.probe_main)?
+    if identity.probe_main_name != file_name(&paths.probe_main)?
         || identity.probe_wal_name != file_name(&paths.probe_wal)?
         || identity.probe_shm_name != file_name(&paths.probe_shm)?
         || !identity.source_main.present
@@ -308,10 +310,4 @@ fn cleanup_probe(paths: &MigrationPaths) -> AppResult<()> {
     remove_synced(&paths.probe_wal)?;
     remove_synced(&paths.probe_main)?;
     remove_synced(&paths.probe_manifest)
-}
-
-fn file_name(path: &std::path::Path) -> AppResult<&str> {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| AppError::InvalidRequest("probe filename is not UTF-8".into()))
 }
