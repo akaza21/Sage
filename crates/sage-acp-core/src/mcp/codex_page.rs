@@ -50,12 +50,23 @@ pub(super) struct CodexServerInfo {
     pub(super) version: Text,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(from = "Field<IgnoredAny>")]
 pub(super) struct Text(pub(super) Option<String>);
+
+impl From<Field<IgnoredAny>> for Text {
+    fn from(field: Field<IgnoredAny>) -> Self {
+        Self(match field {
+            Field::Text(text) => Some(text),
+            _ => None,
+        })
+    }
+}
 
 /// An object read as `T`, or nothing when the field holds anything else.
 /// `T` reads any object, so a malformed one never fails the page.
-#[derive(Debug)]
+#[derive(Debug, Deserialize)]
+#[serde(from = "Field<T>", bound = "T: Deserialize<'de>")]
 pub(super) struct Object<T>(pub(super) Option<T>);
 
 impl<T> Default for Object<T> {
@@ -64,44 +75,110 @@ impl<T> Default for Object<T> {
     }
 }
 
+impl<T> From<Field<T>> for Object<T> {
+    fn from(field: Field<T>) -> Self {
+        Self(match field {
+            Field::Object(object) => Some(object),
+            _ => None,
+        })
+    }
+}
+
 /// How many entries a map or list holds; zero for anything else.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(from = "Field<MapLength>")]
 pub(super) struct Entries(pub(super) u32);
 
-macro_rules! scalars_read_as {
-    ($absent:expr) => {
-        fn visit_bool<E: Error>(self, _: bool) -> Result<Self::Value, E> {
-            Ok($absent)
-        }
-        fn visit_i64<E: Error>(self, _: i64) -> Result<Self::Value, E> {
-            Ok($absent)
-        }
-        fn visit_u64<E: Error>(self, _: u64) -> Result<Self::Value, E> {
-            Ok($absent)
-        }
-        fn visit_f64<E: Error>(self, _: f64) -> Result<Self::Value, E> {
-            Ok($absent)
-        }
-        fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
-            Ok($absent)
-        }
-    };
+impl From<Field<MapLength>> for Entries {
+    fn from(field: Field<MapLength>) -> Self {
+        let count = match field {
+            Field::List(count) | Field::Object(MapLength(count)) => count,
+            _ => 0,
+        };
+        Self(u32::try_from(count).unwrap_or(u32::MAX))
+    }
 }
 
-fn drain_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<usize, A::Error> {
-    let mut count = 0;
-    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
-        count += 1;
+struct MapLength(usize);
+
+impl<'de> Deserialize<'de> for MapLength {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Entries;
+        impl<'de> Visitor<'de> for Entries {
+            type Value = MapLength;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<MapLength, A::Error> {
+                let mut count = 0;
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
+                    count += 1;
+                }
+                Ok(MapLength(count))
+            }
+        }
+        deserializer.deserialize_map(Entries)
     }
-    Ok(count)
 }
 
-fn drain_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<usize, A::Error> {
-    let mut count = 0;
-    while seq.next_element::<IgnoredAny>()?.is_some() {
-        count += 1;
+/// Any JSON value, of which only a text, the length of a list, or an object read as `T` is kept.
+enum Field<T> {
+    Text(String),
+    List(usize),
+    Object(T),
+    Other,
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Field<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FieldVisitor<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for FieldVisitor<T> {
+            type Value = Field<T>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_str<E: Error>(self, value: &str) -> Result<Field<T>, E> {
+                Ok(Field::Text(value.to_owned()))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Field<T>, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Field::Object)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Field<T>, A::Error> {
+                let mut count = 0;
+                while seq.next_element::<IgnoredAny>()?.is_some() {
+                    count += 1;
+                }
+                Ok(Field::List(count))
+            }
+
+            fn visit_bool<E: Error>(self, _: bool) -> Result<Field<T>, E> {
+                Ok(Field::Other)
+            }
+
+            fn visit_i64<E: Error>(self, _: i64) -> Result<Field<T>, E> {
+                Ok(Field::Other)
+            }
+
+            fn visit_u64<E: Error>(self, _: u64) -> Result<Field<T>, E> {
+                Ok(Field::Other)
+            }
+
+            fn visit_f64<E: Error>(self, _: f64) -> Result<Field<T>, E> {
+                Ok(Field::Other)
+            }
+
+            fn visit_unit<E: Error>(self) -> Result<Field<T>, E> {
+                Ok(Field::Other)
+            }
+        }
+        deserializer.deserialize_any(FieldVisitor(PhantomData))
     }
-    Ok(count)
 }
 
 fn select_servers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ServerSelection, D::Error> {
@@ -124,93 +201,4 @@ fn select_servers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ServerSe
         }
     }
     deserializer.deserialize_seq(ServersVisitor)
-}
-
-impl<'de> Deserialize<'de> for Text {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct TextVisitor;
-        impl<'de> Visitor<'de> for TextVisitor {
-            type Value = Text;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("any JSON value")
-            }
-
-            fn visit_str<E: Error>(self, value: &str) -> Result<Text, E> {
-                Ok(Text(Some(value.to_owned())))
-            }
-
-            fn visit_string<E: Error>(self, value: String) -> Result<Text, E> {
-                Ok(Text(Some(value)))
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Text, A::Error> {
-                drain_map(map).map(|_| Text(None))
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Text, A::Error> {
-                drain_seq(seq).map(|_| Text(None))
-            }
-
-            scalars_read_as!(Text(None));
-        }
-        deserializer.deserialize_any(TextVisitor)
-    }
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ObjectVisitor<T>(PhantomData<T>);
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
-            type Value = Object<T>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("any JSON value")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Object<T>, A::Error> {
-                T::deserialize(MapAccessDeserializer::new(map)).map(|value| Object(Some(value)))
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Object<T>, A::Error> {
-                drain_seq(seq).map(|_| Object(None))
-            }
-
-            fn visit_str<E: Error>(self, _: &str) -> Result<Object<T>, E> {
-                Ok(Object(None))
-            }
-
-            scalars_read_as!(Object(None));
-        }
-        deserializer.deserialize_any(ObjectVisitor(PhantomData))
-    }
-}
-
-impl<'de> Deserialize<'de> for Entries {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct EntriesVisitor;
-        impl<'de> Visitor<'de> for EntriesVisitor {
-            type Value = usize;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("any JSON value")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<usize, A::Error> {
-                drain_map(map)
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<usize, A::Error> {
-                drain_seq(seq)
-            }
-
-            fn visit_str<E: Error>(self, _: &str) -> Result<usize, E> {
-                Ok(0)
-            }
-
-            scalars_read_as!(0);
-        }
-        let count = deserializer.deserialize_any(EntriesVisitor)?;
-        Ok(Self(u32::try_from(count).unwrap_or(u32::MAX)))
-    }
 }

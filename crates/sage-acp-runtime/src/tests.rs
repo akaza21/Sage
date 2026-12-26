@@ -177,8 +177,6 @@ fn snapshot(turn_id: Option<SageTurnId>) -> IntentSnapshot {
         session_id: Some(command.owner.session_id),
         runtime_epoch: Some(command.owner.runtime_epoch),
         turn_id,
-        turn_state: None,
-        turn_revision: None,
     }
 }
 

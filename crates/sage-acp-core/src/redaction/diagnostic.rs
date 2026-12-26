@@ -8,20 +8,18 @@ mod url;
 use super::text::{
     breaks_a_token,
     credentials::{
-        attached_short_value, auth_scheme, contains_token, has_userinfo, is_sensitive_prose_flag,
-        public_token_key, sensitive_assignment, sensitive_key, url_userinfo,
+        attached_short_value, auth_scheme, contains_token, has_userinfo, is_one_of,
+        is_sensitive_prose_flag, public_token_key, sensitive_assignment, sensitive_key,
+        url_userinfo,
     },
     next_token,
     paths::{PathContext, PathMode, absolute_path},
     pem::{redact_pem, scan_window},
+    secrets::REDACTED,
 };
 use url::sanitize_http_url_token;
 
-enum QuoteScan {
-    Value(usize),
-    TokenOnly,
-    Exhausted,
-}
+const CLOSERS: [char; 10] = ['"', '\'', '`', ')', ']', '}', '>', ',', ';', '.'];
 
 pub fn sanitize_diagnostic_text(value: &str) -> String {
     super::text::redact(
@@ -122,109 +120,72 @@ fn sanitize_words(value: &str, json_depth: u8) -> String {
             && let Some((sanitized_url, url_suffix)) =
                 sanitize_http_url_token(token, prefix, bare, suffix)
         {
-            output.push_str(prefix);
-            output.push_str(&sanitized_url);
-            output.push_str(url_suffix);
+            output.extend([prefix, &sanitized_url, url_suffix]);
         } else if redact_next || value_start.is_some() {
             let start = value_start.unwrap_or_default();
-            let empty = assignment.is_some_and(|(_, empty)| empty);
-            let quoted = scan_quoted_value(&remaining[start..]);
-            if !redact_next && empty {
+            let value = &remaining[start..];
+            let kept = if redact_next { "" } else { secret_prefix };
+            if !redact_next && assignment.is_some_and(|(_, empty)| empty) {
                 if bare
                     .trim_end_matches(':')
                     .trim_matches(['"', '\''])
                     .eq_ignore_ascii_case("bearer")
                 {
-                    output.push_str(prefix);
-                    output.push_str("[redacted]");
-                    output.push_str(suffix);
+                    output.extend([prefix, REDACTED, suffix]);
                 } else {
                     output.push_str(token);
                 }
                 next = true;
-            } else if remaining[start..].starts_with(['{', '['])
-                && !remaining[start..].starts_with("[redacted]")
-            {
-                if !redact_next {
-                    output.push_str(secret_prefix);
-                }
-                output.push_str("[redacted]");
-                consumed = start
-                    + json::container_end(&remaining[start..], 0)
-                        .unwrap_or(remaining.len() - start);
-            } else if matches!(&quoted, QuoteScan::Exhausted) {
-                if !redact_next {
-                    output.push_str(secret_prefix);
-                }
-                output.push_str("[redacted]");
-                consumed = remaining.len();
-            } else if let QuoteScan::Value(length) = quoted {
-                if !redact_next {
-                    output.push_str(secret_prefix);
-                }
-                output.push_str("[redacted]");
+            } else if let Some(length) = json::container(value).or_else(|| quoted_value(value)) {
+                output.extend([kept, REDACTED]);
                 consumed = start + length;
             } else if json_tail
                 && value_start.is_some()
-                && let Some(index) = json::scalar_tail(&remaining[start..], token_len - start)
+                && let Some(length) = json::scalar_tail(value, token_len - start)
             {
-                output.push_str(secret_prefix);
-                output.push_str("[redacted]");
-                consumed = start + index;
+                output.extend([secret_prefix, REDACTED]);
+                consumed = start + length;
             } else {
-                if !redact_next || !token.starts_with(['"', '\'']) {
-                    output.push_str(secret_prefix);
-                }
-                output.push_str("[redacted]");
-                output.push_str(suffix);
+                let is_quoted = token.starts_with(['"', '\'']);
+                let kept = if is_quoted { kept } else { secret_prefix };
+                output.extend([kept, REDACTED, suffix]);
                 next = scheme || start == token.len() || (redact_next && bare == ":");
             }
         } else if token
-            .strip_prefix("[redacted]")
+            .strip_prefix(REDACTED)
             .is_some_and(|tail| tail.starts_with(char::is_alphanumeric))
         {
-            output.push_str("[redacted]");
+            output.push_str(REDACTED);
         } else if attached_short_value(bare)
             && let Some(length) = super::text::values::attached_flag_end(
                 &remaining[prefix.len()..],
                 PathMode::Diagnostic,
             )
         {
-            output.push_str(prefix);
-            output.push_str("[redacted]");
             consumed = prefix.len() + length;
             let (_, _, ending) = diagnostic_word(&remaining[..consumed]);
-            output.push_str(ending);
+            output.extend([prefix, REDACTED, ending]);
         } else if contains_token(bare) || attached_short_value(bare) {
-            output.push_str(prefix);
-            output.push_str("[redacted]");
-            output.push_str(suffix);
+            output.extend([prefix, REDACTED, suffix]);
         } else if let Some((start, end)) = url_userinfo(bare)
             && !has_userinfo(&bare[end..])
             && absolute_path(&bare[end + 1..], PathMode::Diagnostic).is_none()
         {
-            output.push_str(prefix);
-            output.push_str(&bare[..start]);
-            output.push_str("[redacted]");
-            output.push_str(&bare[end..]);
-            output.push_str(suffix);
+            output.extend([prefix, &bare[..start], REDACTED, &bare[end..], suffix]);
         } else if let Some(length) =
             paths.redact(token, "", &remaining[token_len..], PathMode::Diagnostic)
         {
-            output.push_str(prefix);
-            output.push_str("[path]");
             consumed += length;
-            let (_, ending_body, ending) = if length == 0 {
-                (prefix, bare, suffix)
+            let (ending_body, ending) = if length == 0 {
+                (bare, suffix)
             } else {
-                diagnostic_word(&remaining[..consumed])
+                let (_, body, ending) = diagnostic_word(&remaining[..consumed]);
+                (body, ending)
             };
-            output.push_str(&ending_body[ending_body.trim_end_matches(':').len()..]);
-            output.push_str(ending);
+            let colons = &ending_body[ending_body.trim_end_matches(':').len()..];
+            output.extend([prefix, "[path]", colons, ending]);
         } else if has_userinfo(bare) {
-            output.push_str(prefix);
-            output.push_str("[redacted]");
-            output.push_str(suffix);
+            output.extend([prefix, REDACTED, suffix]);
         } else {
             output.push_str(token);
             next = auth_scheme(&lower) || is_sensitive_prose_flag(bare);
@@ -295,9 +256,8 @@ fn assignment_start(token: &str, prefix: &str, bare: &str, suffix: &str) -> Opti
 fn diagnostic_word(token: &str) -> (&str, &str, &str) {
     let bare_start = token.trim_start_matches(['"', '\'', '`', '(', '[', '{', '<', ',', ';']);
     let prefix_len = token.len() - bare_start.len();
-    let mut bare = bare_start.trim_end_matches(['"', '\'', '`', ')', ']', '}', '>', ',', ';', '.']);
-    let drive_root =
-        bare.len() == 3 && bare.as_bytes()[0].is_ascii_alphabetic() && bare.as_bytes()[1] == b':';
+    let mut bare = bare_start.trim_end_matches(CLOSERS);
+    let drive_root = matches!(bare.as_bytes(), [drive, b':', _] if drive.is_ascii_alphabetic());
     if !drive_root && bare.ends_with('\\') && bare_start[bare.len()..].starts_with('"') {
         bare = &bare[..bare.len() - 1];
     }
@@ -306,51 +266,27 @@ fn diagnostic_word(token: &str) -> (&str, &str, &str) {
 
 fn diagnostic_assignment(key: &str, separator: char, value: &str) -> bool {
     sensitive_assignment(key, separator, value)
-        || (separator == ':'
-            && ["credentials", "passwords"]
-                .iter()
-                .any(|name| key.eq_ignore_ascii_case(name)))
+        || (separator == ':' && is_one_of(key, &["credentials", "passwords"]))
 }
 
-fn scan_quoted_value(value: &str) -> QuoteScan {
-    let Some(quote) = value.chars().next() else {
-        return QuoteScan::TokenOnly;
-    };
-    if !matches!(quote, '"' | '\'') {
-        return QuoteScan::TokenOnly;
+fn quoted_value(value: &str) -> Option<usize> {
+    let quote = *value.as_bytes().first()?;
+    if !matches!(quote, b'"' | b'\'') {
+        return None;
     }
     let window = scan_window(value);
-    if let Some(end) = super::text::spans::quote_end(
-        value,
-        1,
-        quote as u8,
-        false,
-        window.len(),
-        PathMode::Diagnostic,
-    ) {
-        let boundary = end + word_len(&window[end..]);
-        if boundary == window.len()
-            && window.len() < value.len()
-            && !value[boundary..]
-                .chars()
-                .next()
-                .is_some_and(char::is_whitespace)
-        {
-            return QuoteScan::Exhausted;
-        }
-        return QuoteScan::Value(
-            end + window[end..boundary]
-                .trim_end_matches(['"', '\'', '\x60', ')', ']', '}', '>', ',', ';', '.'])
-                .len(),
-        );
+    let is_whole = window.len() == value.len();
+    let mode = PathMode::Diagnostic;
+    let Some(end) = super::text::spans::quote_end(value, 1, quote, false, window.len(), mode)
+    else {
+        return (!is_whole || quote == b'\'').then_some(value.len());
+    };
+    let boundary = end + word_len(&window[end..]);
+    if boundary == window.len() && !is_whole && !value[boundary..].starts_with(char::is_whitespace)
+    {
+        return Some(value.len());
     }
-    if window.len() < value.len() {
-        QuoteScan::Exhausted
-    } else if quote == '\'' {
-        QuoteScan::Value(value.len())
-    } else {
-        QuoteScan::TokenOnly
-    }
+    Some(end + window[end..boundary].trim_end_matches(CLOSERS).len())
 }
 
 #[cfg(test)]

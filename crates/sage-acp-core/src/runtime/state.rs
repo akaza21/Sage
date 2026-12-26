@@ -1,7 +1,13 @@
 use super::{AdapterEgress, AdapterRuntimeError, HarnessAdapter, LaunchableRuntime, NativeRuntime};
-use crate::{host::PumpIntent, process::LaunchSpec, title_admission::ForegroundLease};
+use crate::{
+    command_list::CommandChannel, config_channel::ConfigChannel, goal::GoalChannel,
+    host::PumpIntent, mcp::McpChannel, process::LaunchSpec, title_admission::ForegroundLease,
+};
 use sage_acp_protocol::{
-    intent::CapabilitySnapshotV1, scheduler::RuntimeOwner, session_config::ConfigMutation,
+    intent::CapabilitySnapshotV1,
+    scheduler::RuntimeOwner,
+    session_config::ConfigMutation,
+    usage::{UsageChannel, UsageObserver, UsageState},
 };
 use std::sync::Arc;
 
@@ -27,19 +33,24 @@ impl ChatRuntimeRelease {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct RuntimeChannels {
+    pub commands: Arc<CommandChannel>,
+    pub mcp: Arc<McpChannel>,
+    pub config: Arc<ConfigChannel>,
+    pub goal: Arc<GoalChannel>,
+    pub usage: Arc<UsageChannel>,
+}
+
 pub(super) struct OwnedChannels {
-    pub(super) commands: Option<(RuntimeOwner, Arc<crate::command_list::CommandChannel>)>,
-    pub(super) usage: Option<(RuntimeOwner, Arc<sage_acp_protocol::usage::UsageChannel>)>,
+    pub(super) owner: RuntimeOwner,
+    pub(super) to: RuntimeChannels,
 }
 
 impl Drop for OwnedChannels {
     fn drop(&mut self) {
-        if let Some((owner, channel)) = &self.commands {
-            channel.clear(owner);
-        }
-        if let Some((owner, channel)) = &self.usage {
-            channel.clear(owner);
-        }
+        self.to.commands.clear(&self.owner);
+        self.to.usage.clear(&self.owner);
     }
 }
 
@@ -60,63 +71,13 @@ pub trait CatalogLane: Send {
     fn observe(&mut self, revision: Option<u64>, advertised: Option<CapabilitySnapshotV1>);
 }
 
-pub enum NoTitleLane {}
-
-impl TitleLane for NoTitleLane {
-    fn foreground_turn(&self) -> ForegroundLease {
-        match *self {}
-    }
-
-    fn started(&mut self, _intent: &PumpIntent, _adapter: &mut dyn HarnessAdapter) {
-        match *self {}
-    }
-
-    fn completed(&mut self, _intent: &PumpIntent, _adapter: &mut dyn HarnessAdapter) {
-        match *self {}
-    }
-
-    fn poll_after(&self) -> Option<std::time::Duration> {
-        match *self {}
-    }
-
-    fn cancel(&mut self, _adapter: &mut dyn HarnessAdapter) {
-        match *self {}
-    }
-
-    fn poll(&mut self, _adapter: &mut dyn HarnessAdapter) -> Option<AdapterEgress> {
-        match *self {}
-    }
-}
-
-pub enum NoCatalogLane {}
-
-impl CatalogLane for NoCatalogLane {
-    fn settled(&self, _revision: Option<u64>) -> bool {
-        match *self {}
-    }
-
-    fn session_ready(&mut self) {
-        match *self {}
-    }
-
-    fn observe(&mut self, _revision: Option<u64>, _advertised: Option<CapabilitySnapshotV1>) {
-        match *self {}
-    }
-}
-
-impl<T, C> NativeRuntime<T, C> {
+impl NativeRuntime {
     pub fn new(runtime: impl LaunchableRuntime + 'static) -> Self {
         Self {
+            channels: None,
             inner: Box::new(runtime),
-            config: None,
-            goal: None,
-            channels: OwnedChannels {
-                commands: None,
-                usage: None,
-            },
             titles: None,
             catalog: None,
-            mcp: None,
         }
     }
 
@@ -136,101 +97,64 @@ impl<T, C> NativeRuntime<T, C> {
         self.inner.capture_title_environment(spec);
     }
 
+    pub(super) fn publish_commands(&self) {
+        if let Some(OwnedChannels { owner, to }) = &self.channels {
+            to.commands.update(owner, self.inner.available_commands());
+        }
+    }
+
+    pub(super) fn publish_mcp(&self) {
+        if let Some(OwnedChannels { owner, to }) = &self.channels {
+            to.mcp.update(owner, self.inner.mcp_revision());
+        }
+    }
+
     pub(super) fn publish_config(&self) -> Result<(), AdapterRuntimeError> {
         self.publish_commands();
         self.publish_mcp();
-        if let Some((owner, channel)) = &self.config {
+        if let Some(OwnedChannels { owner, to }) = &self.channels {
             match self.inner.session_config() {
-                Some(config) => channel.update(owner, config),
-                None => channel.remove(owner),
+                Some(config) => to.config.update(owner, config),
+                None => to.config.remove(owner),
             }
             .map_err(|_| AdapterRuntimeError::Frame)?;
-            channel.set_hydrating(owner, self.inner.config_hydrating());
+            to.config
+                .set_hydrating(owner, self.inner.config_hydrating());
         }
         Ok(())
     }
 
     pub(super) fn publish_goal(&self) {
-        if let Some((owner, channel)) = &self.goal
+        if let Some(OwnedChannels { owner, to }) = &self.channels
             && let Some(goal) = self.inner.goal_state()
         {
-            channel.update_observed(owner, goal);
+            to.goal.update(owner, goal);
         }
     }
 
-    pub fn attach_titles(&mut self, titles: T)
-    where
-        T: TitleLane,
-    {
-        self.titles = Some(titles);
-    }
-
-    pub fn attach_usage(
-        &mut self,
-        owner: RuntimeOwner,
-        channel: Arc<sage_acp_protocol::usage::UsageChannel>,
-    ) {
+    pub fn attach_channels(&mut self, owner: RuntimeOwner, to: RuntimeChannels) {
+        to.mcp.reserve(owner.clone());
         if let Some(cell) = self.inner.usage() {
-            channel.attach(owner.clone(), cell);
-            self.channels.usage = Some((owner, channel));
+            to.usage.attach(owner.clone(), cell);
         }
+        self.channels = Some(OwnedChannels { owner, to });
     }
 
-    pub fn observe_usage(&self, observer: sage_acp_protocol::usage::UsageObserver) {
-        if let Some((owner, channel)) = &self.channels.usage
-            && let Some(cell) = channel.cell(owner)
-        {
-            if let sage_acp_protocol::usage::UsageState::Usage { ref snapshot } = cell.state() {
+    pub fn observe_usage(&self, observer: UsageObserver) {
+        if let Some(cell) = self.inner.usage() {
+            if let UsageState::Usage { ref snapshot } = cell.state() {
                 observer(snapshot);
             }
             cell.set_observer(Some(observer));
         }
     }
 
-    pub fn attach_config(
-        &mut self,
-        owner: RuntimeOwner,
-        channel: Arc<crate::config_channel::ConfigChannel>,
-    ) {
-        self.config = Some((owner, channel));
+    pub fn attach_titles(&mut self, titles: impl TitleLane + 'static) {
+        self.titles = Some(Box::new(titles));
     }
 
-    pub fn attach_goal(&mut self, owner: RuntimeOwner, channel: Arc<crate::goal::GoalChannel>) {
-        self.goal = Some((owner, channel));
-    }
-
-    pub fn attach_commands(
-        &mut self,
-        owner: RuntimeOwner,
-        channel: Arc<crate::command_list::CommandChannel>,
-    ) {
-        self.channels.commands = Some((owner, channel));
-    }
-
-    pub fn attach_mcp(&mut self, owner: RuntimeOwner, channel: Arc<crate::mcp::McpChannel>) {
-        channel.attach(&owner);
-        self.mcp = Some((owner, channel));
-    }
-
-    pub fn attach_catalog_capabilities(&mut self, capabilities: C)
-    where
-        C: CatalogLane,
-    {
-        self.catalog = Some(capabilities);
+    pub fn attach_catalog_capabilities(&mut self, capabilities: impl CatalogLane + 'static) {
+        self.catalog = Some(Box::new(capabilities));
         self.follow_catalog_capabilities(None);
-    }
-}
-
-impl NativeRuntime<NoTitleLane, NoCatalogLane> {
-    pub fn into_lanes<T, C>(self) -> NativeRuntime<T, C> {
-        NativeRuntime {
-            inner: self.inner,
-            config: self.config,
-            goal: self.goal,
-            channels: self.channels,
-            titles: None,
-            catalog: None,
-            mcp: self.mcp,
-        }
     }
 }

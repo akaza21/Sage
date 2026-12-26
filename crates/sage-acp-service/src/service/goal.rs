@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::{GoalAction, GoalNoticeSink, GoalState, NativeRpcReply, NativeRpcRequest};
+use sage_acp_core::{GoalAction, GoalState, NativeRpcReply, NativeRpcRequest};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 impl AcpService {
@@ -47,7 +47,7 @@ impl AcpService {
         }
         goal_reply(self.native_rpc(&owner, &host, NativeRpcRequest::Goal(action), false))
     }
-    pub fn set_goal_notice_sink(&self, sink: GoalNoticeSink) {
+    pub fn set_goal_notice_sink(&self, sink: sage_acp_core::OwnerNoticeSink) {
         for lane in self.lanes() {
             lane.runtime.goal.set_sink(sink.clone());
         }

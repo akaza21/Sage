@@ -5,15 +5,7 @@ use sage_db::database::Database;
 
 use super::StoreError;
 
-pub(crate) type ChatIntentSnapshotRow = (
-    i64,
-    i64,
-    Option<String>,
-    Option<i64>,
-    Option<String>,
-    Option<String>,
-    Option<i64>,
-);
+pub(crate) type ChatIntentSnapshotRow = (i64, i64, Option<String>, Option<i64>, Option<String>);
 
 row! {
     pub struct DurableSessionRow {
@@ -33,10 +25,8 @@ pub fn chat_intent_snapshot_row(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<ChatIntentSnapshotRow>, StoreError> {
-    Ok(database
-        .read_connection()
-        .maybe(
-            "SELECT c.projection_revision,c.intent_revision,h.session_id,e.runtime_epoch,t.id,t.state,t.revision
+    Ok(database.read_connection().maybe(
+        "SELECT c.projection_revision,c.intent_revision,h.session_id,e.runtime_epoch,t.id
              FROM chats c
              LEFT JOIN chat_session_heads h
                ON h.project_id=c.project_id AND h.chat_id=c.id
@@ -48,7 +38,8 @@ pub fn chat_intent_snapshot_row(
               AND t.state IN ('queued','sending','running','waitingModel','waitingTool',
                               'waitingApproval','waitingUser','cancelling')
              WHERE c.project_id=?1 AND c.id=?2",
-            params![project_id, chat_id])?)
+        params![project_id, chat_id],
+    )?)
 }
 
 pub fn external_session_capabilities_json(

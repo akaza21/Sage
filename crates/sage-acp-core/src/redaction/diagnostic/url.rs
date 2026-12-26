@@ -1,6 +1,7 @@
 use super::super::text::{
     credentials::{contains_token, has_userinfo, public_token_key, sensitive_key, url_userinfo},
     paths::{PathMode, absolute_path},
+    secrets::REDACTED,
     tokens::url_path_secret_span,
 };
 
@@ -30,8 +31,11 @@ pub(super) fn sanitize_http_url_token<'a>(
 /// - redacts query parameter values (rather than blanking the entire URL)
 ///   while preserving the public scheme, host, and safe path.
 fn sanitize_http_url(bare: &str) -> Option<String> {
-    let lower = bare.to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+    let has_scheme = |scheme: &str| {
+        bare.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    };
+    if !has_scheme("http://") && !has_scheme("https://") {
         return None;
     }
     let mut url = bare.to_owned();
@@ -41,85 +45,57 @@ fn sanitize_http_url(bare: &str) -> Option<String> {
         if has_userinfo(&url[end..])
             || absolute_path(&url[end + 1..], PathMode::Diagnostic).is_some()
         {
-            return Some("[redacted]".to_owned());
+            return Some(REDACTED.to_owned());
         }
-        url.replace_range(start..end, "[redacted]");
+        url.replace_range(start..end, REDACTED);
         modified = true;
     }
 
     if let Some((start, end)) = url_path_secret_span(&url) {
-        url.replace_range(start..end, "[redacted]");
+        url.replace_range(start..end, REDACTED);
         modified = true;
     }
 
-    let (before_fragment, fragment) = match url.find('#') {
-        Some(idx) => (&url[..idx], Some(&url[idx..])),
-        None => (url.as_str(), None),
-    };
-    let (base, query) = match before_fragment.find('?') {
-        Some(idx) => (&before_fragment[..idx], Some(&before_fragment[idx + 1..])),
+    let (before_fragment, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
+    let (base, query) = match before_fragment.split_once('?') {
+        Some((base, query)) => (base, Some(query)),
         None => (before_fragment, None),
     };
 
     // Fail closed if the scheme/host/path still embeds a secret token (e.g.
     // `ghp_...` or JWT in path) even when a query string is present.
     if contains_token(base) {
-        return Some("[redacted]".to_owned());
+        return Some(REDACTED.to_owned());
     }
 
-    if let Some(q) = query {
-        let mut rebuilt = String::with_capacity(url.len());
-        rebuilt.push_str(base);
-        rebuilt.push('?');
-        for (idx, pair) in q.split('&').enumerate() {
-            if idx > 0 {
-                rebuilt.push('&');
-            }
-            if let Some((key, val)) = pair.split_once('=') {
-                rebuilt.push_str(key);
-                rebuilt.push('=');
-                if val.is_empty() || val == "[redacted]" {
-                    rebuilt.push_str(val);
-                } else if !public_token_key(key)
-                    || sensitive_key(key)
-                    || contains_token(val)
-                    || absolute_path(val, PathMode::Diagnostic).is_some()
-                {
-                    rebuilt.push_str("[redacted]");
-                    modified = true;
-                } else {
-                    rebuilt.push_str(val);
-                }
-            } else if pair == "[redacted]" {
-                rebuilt.push_str(pair);
-            } else if contains_token(pair) {
-                rebuilt.push_str("[redacted]");
-                modified = true;
-            } else {
-                rebuilt.push_str(pair);
-            }
-        }
-        if let Some(frag) = fragment {
-            if frag == "#[redacted]" {
-                rebuilt.push_str(frag);
-            } else if contains_token(frag) {
-                rebuilt.push_str("#[redacted]");
-                modified = true;
-            } else {
-                rebuilt.push_str(frag);
-            }
-        }
-        return Some(if modified { rebuilt } else { url });
-    }
-
-    if let Some(frag) = fragment
-        && frag != "#[redacted]"
-        && contains_token(frag)
+    let is_secret_value = |key: &str, value: &str| {
+        !value.is_empty()
+            && value != REDACTED
+            && (!public_token_key(key)
+                || sensitive_key(key)
+                || contains_token(value)
+                || absolute_path(value, PathMode::Diagnostic).is_some())
+    };
+    let mut shown = base.to_owned();
+    for (index, pair) in query
+        .into_iter()
+        .flat_map(|query| query.split('&'))
+        .enumerate()
     {
-        let mut rebuilt = base.to_owned();
-        rebuilt.push_str("#[redacted]");
-        return Some(rebuilt);
+        shown.push(if index == 0 { '?' } else { '&' });
+        match pair.split_once('=') {
+            Some((key, value)) if is_secret_value(key, value) => {
+                shown.extend([key, "=", REDACTED]);
+            }
+            None if pair != REDACTED && contains_token(pair) => shown.push_str(REDACTED),
+            _ => shown.push_str(pair),
+        }
     }
-
-    if modified { Some(url) } else { None }
+    if fragment != "#[redacted]" && contains_token(fragment) {
+        shown.push_str("#[redacted]");
+        modified = true;
+    } else {
+        shown.push_str(fragment);
+    }
+    (modified || query.is_some()).then_some(shown)
 }

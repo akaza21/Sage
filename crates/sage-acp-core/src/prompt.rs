@@ -130,17 +130,10 @@ impl Prompt {
             .map_or(self.as_str(), |context| context.display.as_str())
     }
     pub fn user_payload(&self) -> serde_json::Value {
-        let mut payload = match self.context.as_deref() {
-            Some(PromptContext {
-                display,
-                attached: Some(attached),
-                ..
-            }) => {
-                serde_json::json!({ "role": "user", "text": display, "attachedContext": attached })
-            }
-            Some(context) => serde_json::json!({ "role": "user", "text": context.display }),
-            None => serde_json::json!({ "role": "user", "text": self.as_str() }),
-        };
+        let mut payload = serde_json::json!({ "role": "user", "text": self.display_text() });
+        if let Some(attached) = self.context.as_ref().and_then(|c| c.attached.as_ref()) {
+            payload["attachedContext"] = attached.clone();
+        }
         payload["attachments"] = self.resources.0.len().into();
         if let Some(action) = &self.action {
             payload["sessionAction"] = serde_json::json!(action);

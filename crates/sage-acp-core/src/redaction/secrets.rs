@@ -229,29 +229,34 @@ impl SecretContext {
     }
 }
 
-pub(crate) fn append(
-    output: &mut String,
-    value: &str,
+pub(crate) struct Bounded {
+    pub text: String,
     maximum: usize,
     field: &'static str,
-) -> Result<(), ContractError> {
-    let invalid_length = || ContractError::InvalidLength {
-        field,
-        minimum: 0,
-        maximum,
-    };
-    let next = output
-        .len()
-        .checked_add(value.len())
-        .ok_or_else(invalid_length)?;
-    if next > maximum {
-        return Err(invalid_length());
+}
+
+impl Bounded {
+    pub(crate) fn new(field: &'static str, maximum: usize) -> Self {
+        Self {
+            text: String::new(),
+            maximum,
+            field,
+        }
     }
-    output
-        .try_reserve(value.len())
-        .map_err(|_| invalid_length())?;
-    output.push_str(value);
-    Ok(())
+
+    pub(crate) fn push(&mut self, value: &str) -> Result<(), ContractError> {
+        if value.len() > self.maximum - self.text.len()
+            || self.text.try_reserve(value.len()).is_err()
+        {
+            return Err(ContractError::InvalidLength {
+                field: self.field,
+                minimum: 0,
+                maximum: self.maximum,
+            });
+        }
+        self.text.push_str(value);
+        Ok(())
+    }
 }
 
 fn classify_password_cli(token: &str) -> PasswordCliContext {

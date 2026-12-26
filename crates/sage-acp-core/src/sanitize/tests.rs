@@ -1,5 +1,5 @@
 use super::*;
-use crate::command_summary::sanitize_command_summary;
+use crate::command_summary::sanitize_command_summary_with_roots;
 
 #[test]
 fn retained_commands_and_output_hide_paths_after_shell_boundaries_at_any_position() {
@@ -11,7 +11,10 @@ fn retained_commands_and_output_hide_paths_after_shell_boundaries_at_any_positio
                 r"\\server\private\file.txt",
             ] {
                 let input = format!("echo {prefix}{boundary}{path}");
-                assert!(sanitize_command_summary(&input).is_err(), "{input}");
+                assert!(
+                    sanitize_command_summary_with_roots(&input, &[]).is_err(),
+                    "{input}"
+                );
                 let shown = sanitized_command_output(&input).unwrap();
                 assert!(!shown.contains(path), "{input}: {shown}");
                 assert!(shown.contains("[redacted]"), "{input}: {shown}");
@@ -34,7 +37,7 @@ fn retained_commands_and_output_redact_complete_quoted_secret_values() {
                 "x".repeat(600)
             );
             for shown in [
-                sanitize_command_summary(&input)
+                sanitize_command_summary_with_roots(&input, &[])
                     .unwrap()
                     .as_str()
                     .to_owned(),
@@ -90,7 +93,10 @@ fn quoted_paths_and_secret_tails_are_fully_redacted_without_hiding_safe_followin
 #[test]
 fn redaction_expansion_remains_bounded_for_command_and_output_values() {
     assert!(normalized_text::<9>("text", "--token a").is_err());
-    assert!(sanitize_command_summary(&format!("{} --token a", "x".repeat(65_526))).is_err());
+    assert!(
+        sanitize_command_summary_with_roots(&format!("{} --token a", "x".repeat(65_526)), &[])
+            .is_err()
+    );
     let output = sanitized_command_output(&"--pw a ".repeat(149_796)).unwrap();
     assert_eq!(output.len(), 2_396_736);
     assert!(sanitized_command_output(&"x".repeat(1_048_577)).is_err());
@@ -109,7 +115,10 @@ fn shell_paths_do_not_inherit_source_comment_or_markup_exemptions() {
         r"cat \/home/alice/private.txt",
         r"cat C\:\\Users\Alice\private.txt",
     ] {
-        assert!(sanitize_command_summary(input).is_err(), "{input}");
+        assert!(
+            sanitize_command_summary_with_roots(input, &[]).is_err(),
+            "{input}"
+        );
         assert!(
             !sanitized_command_output(input).unwrap().contains("private"),
             "{input}"
@@ -128,7 +137,7 @@ fn authorization_headers_and_substitution_values_share_complete_redaction() {
         "--token $(printf '%s' 'private value') env",
     ] {
         for shown in [
-            sanitize_command_summary(input)
+            sanitize_command_summary_with_roots(input, &[])
                 .unwrap_or_else(|error| panic!("{input}: {error:?}"))
                 .as_str()
                 .to_owned(),
@@ -166,7 +175,12 @@ fn separators_and_marker_names_inside_secret_values_are_literal_content() {
         ),
     ] {
         assert_eq!(sanitized_command_output(input).unwrap(), expected);
-        assert_eq!(sanitize_command_summary(input).unwrap().as_str(), expected);
+        assert_eq!(
+            sanitize_command_summary_with_roots(input, &[])
+                .unwrap()
+                .as_str(),
+            expected
+        );
     }
 }
 

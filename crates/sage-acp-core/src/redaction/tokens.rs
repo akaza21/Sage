@@ -43,13 +43,9 @@ struct PrefixedToken {
 
 impl PrefixedToken {
     fn starts(&self, rest: &[u8]) -> bool {
-        rest.strip_prefix(self.prefix).is_some_and(|tail| {
-            tail.iter()
-                .take(self.minimum)
-                .take_while(|byte| (self.alphabet)(byte))
-                .count()
-                == self.minimum
-        })
+        rest.strip_prefix(self.prefix)
+            .and_then(|tail| tail.get(..self.minimum))
+            .is_some_and(|tail| tail.iter().all(self.alphabet))
     }
 }
 
@@ -76,7 +72,7 @@ const PREFIXED_TOKENS: &[PrefixedToken] = &[
     },
 ];
 
-fn is_base64url(byte: &u8) -> bool {
+pub(super) fn is_base64url(byte: &u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
 }
 
@@ -105,7 +101,6 @@ impl JwtScan {
         if index >= self.run_end {
             let run = bytes[index..]
                 .iter()
-                .inspect(|_| work::record(|work| work.jwt_run_bytes += 1))
                 .take_while(|byte| is_base64url(byte))
                 .count();
             self.run_end = index + run;
@@ -115,20 +110,10 @@ impl JwtScan {
             && bytes[self.run_end..]
                 .strip_prefix(b".")
                 .and_then(|payload| payload.strip_prefix(JWT_SEGMENT_START))
-                .is_some_and(|payload| {
-                    payload
-                        .iter()
-                        .take(JWT_SEGMENT_MINIMUM)
-                        .take_while(|byte| is_base64url(byte))
-                        .count()
-                        == JWT_SEGMENT_MINIMUM
-                })
+                .and_then(|payload| payload.get(..JWT_SEGMENT_MINIMUM))
+                .is_some_and(|payload| payload.iter().all(is_base64url))
     }
 }
-
-/// Longest AWS access key tail `contains_token` inspects after a prefix: the
-/// 16 key characters plus one to reject a longer run.
-pub(super) const AWS_KEY_TAIL_SCAN: usize = 17;
 
 pub(crate) fn contains_token(value: &str) -> bool {
     if url_path_secret_span(value).is_some() {
@@ -136,58 +121,45 @@ pub(crate) fn contains_token(value: &str) -> bool {
     }
     let bytes = value.as_bytes();
     let mut jwt = JwtScan::default();
-    for index in 0..bytes.len() {
-        work::record(|work| work.positions += 1);
+    (0..bytes.len()).any(|index| {
         if index > 0 && bytes[index - 1].is_ascii_alphabetic() {
-            continue;
+            return false;
         }
         let rest = &bytes[index..];
-        if rest.starts_with(b"AKIA") || rest.starts_with(b"ASIA") {
-            work::record(|work| work.aws_prefixes += 1);
-            let tail = rest[4..]
-                .iter()
-                .take(AWS_KEY_TAIL_SCAN)
-                .inspect(|_| work::record(|work| work.aws_tail_bytes += 1))
-                .take_while(|byte| byte.is_ascii_alphanumeric());
-            let (length, uppercase) = tail.fold((0usize, true), |(length, uppercase), byte| {
-                (
-                    length + 1,
-                    uppercase && (byte.is_ascii_uppercase() || byte.is_ascii_digit()),
-                )
-            });
-            if length == 16 && uppercase {
-                return true;
-            }
-            continue;
-        }
-        if jwt.starts_at(bytes, index) || PREFIXED_TOKENS.iter().any(|token| token.starts(rest)) {
-            return true;
-        }
-        let prefix = if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case(b"sk-") {
-            3
-        } else if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case(b"ghp_") {
-            4
-        } else if rest.len() >= 5
-            && rest[..3].eq_ignore_ascii_case(b"xox")
-            && rest[3].is_ascii_alphabetic()
-            && rest[4] == b'-'
+        if let Some(tail) = [b"AKIA", b"ASIA"]
+            .into_iter()
+            .find_map(|prefix| rest.strip_prefix(prefix))
         {
-            5
-        } else {
-            continue;
-        };
-        let tail = rest[prefix..]
-            .iter()
-            .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
-        let (length, alphanumeric) = tail.fold((0usize, false), |(length, alphanumeric), byte| {
-            (length + 1, alphanumeric || byte.is_ascii_alphanumeric())
-        });
-        if length >= 3 && alphanumeric {
-            return true;
+            return tail.get(..16).is_some_and(|key| {
+                key.iter()
+                    .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+            }) && !tail.get(16).is_some_and(u8::is_ascii_alphanumeric);
         }
-    }
-    false
+        let starts = |prefix: &[u8]| {
+            rest.get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        };
+        jwt.starts_at(bytes, index)
+            || PREFIXED_TOKENS.iter().any(|token| token.starts(rest))
+            || (starts(b"sk-") && has_key(&rest[3..]))
+            || (starts(b"ghp_") && has_key(&rest[4..]))
+            || (starts(b"xox")
+                && rest.get(3).is_some_and(u8::is_ascii_alphabetic)
+                && rest.get(4) == Some(&b'-')
+                && has_key(&rest[5..]))
+    })
 }
+
+fn has_key(tail: &[u8]) -> bool {
+    tail.get(..3)
+        .is_some_and(|start| start.iter().all(is_base64url))
+        && tail
+            .iter()
+            .find(|byte| !matches!(byte, b'-' | b'_'))
+            .is_some_and(u8::is_ascii_alphanumeric)
+}
+
+const URL_SECRET_END: [char; 10] = ['?', '#', '"', '\'', ')', ']', '}', '>', ',', ';'];
 
 /// Detects path-embedded credentials inside webhook and bot URLs:
 /// - Slack webhooks: `hooks.slack.com/services/T.../B.../<secret>`
@@ -196,113 +168,49 @@ pub(crate) fn contains_token(value: &str) -> bool {
 ///
 /// Returns the byte span `(start, end)` of the secret portion inside `value`.
 pub(crate) fn url_path_secret_span(value: &str) -> Option<(usize, usize)> {
+    if !value.contains('/') {
+        return None;
+    }
     let lower = value.to_ascii_lowercase();
-    if let Some(pos) = lower.find("hooks.slack.com/services/") {
-        let start = pos + "hooks.slack.com/services/".len();
-        let rest = &value[start..];
-        let end_rel = rest
-            .find(['?', '#', '"', '\'', ')', ']', '}', '>', ',', ';'])
-            .unwrap_or(rest.len());
-        let tail = &rest[..end_rel];
+    let after = |marker: &str| {
+        let start = lower.find(marker)? + marker.len();
+        Some((start, value[start..].split(URL_SECRET_END).next()?))
+    };
+    let is_id =
+        |id: &str, minimum| id.len() >= minimum && id.bytes().all(|byte| byte.is_ascii_digit());
+    let is_secret = |secret: &str, minimum| {
+        secret.len() >= minimum && secret.as_bytes().iter().all(is_base64url)
+    };
+    let slack = || {
+        let (start, tail) = after("hooks.slack.com/services/")?;
         let mut parts = tail.split('/');
-        let team = parts.next().unwrap_or_default();
-        let bot = parts.next().unwrap_or_default();
-        let secret = parts.next().unwrap_or_default();
-        if team.len() >= 2
-            && bot.len() >= 2
-            && secret.len() >= 6
-            && team.as_bytes()[0].eq_ignore_ascii_case(&b't')
-            && bot.as_bytes()[0].eq_ignore_ascii_case(&b'b')
-            && secret
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return Some((start, start + end_rel));
-        }
-    }
-    for marker in ["discord.com/api/webhooks/", "discordapp.com/api/webhooks/"] {
-        if let Some(pos) = lower.find(marker) {
-            let start = pos + marker.len();
-            let rest = &value[start..];
-            let end_rel = rest
-                .find(['?', '#', '"', '\'', ')', ']', '}', '>', ',', ';'])
-                .unwrap_or(rest.len());
-            let tail = &rest[..end_rel];
-            if let Some((id, token)) = tail.split_once('/') {
-                let token = token.split('/').next().unwrap_or(token);
-                if id.len() >= 5
-                    && id.bytes().all(|b| b.is_ascii_digit())
-                    && token.len() >= 8
-                    && token
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                {
-                    return Some((start, start + id.len() + 1 + token.len()));
-                }
-            }
-        }
-    }
-    if let Some(pos) = lower.find("api.telegram.org/bot") {
-        let start = pos + "api.telegram.org/bot".len();
-        let rest = &value[start..];
-        let seg_end = rest
-            .find(['/', '?', '#', '"', '\'', ')', ']', '}', '>', ',', ';'])
-            .unwrap_or(rest.len());
-        let seg = &rest[..seg_end];
-        if let Some((bot_id, token)) = seg.split_once(':')
-            && bot_id.len() >= 4
-            && bot_id.bytes().all(|b| b.is_ascii_digit())
-            && token.len() >= 8
-            && token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return Some((start, start + seg_end));
-        }
-    }
-    None
+        let mut names = |letter: char| {
+            let part = parts.next()?;
+            (part.len() >= 2 && part.to_ascii_lowercase().starts_with(letter)).then_some(())
+        };
+        names('t').and_then(|()| names('b'))?;
+        is_secret(parts.next()?, 6).then_some((start, start + tail.len()))
+    };
+    let discord = |marker| {
+        let (start, tail) = after(marker)?;
+        let mut parts = tail.split('/');
+        let (id, token) = (parts.next()?, parts.next()?);
+        (is_id(id, 5) && is_secret(token, 8)).then_some((start, start + id.len() + 1 + token.len()))
+    };
+    let telegram = || {
+        let (start, tail) = after("api.telegram.org/bot")?;
+        let bot = tail.split('/').next()?;
+        let (id, token) = bot.split_once(':')?;
+        (is_id(id, 4) && is_secret(token, 8)).then_some((start, start + bot.len()))
+    };
+    slack()
+        .or_else(|| discord("discord.com/api/webhooks/"))
+        .or_else(|| discord("discordapp.com/api/webhooks/"))
+        .or_else(telegram)
 }
 
-/// Test-only accounting of the work the shape scanners do on this thread, so
-/// tests can bound it by input size instead of by wall-clock time.
-pub(super) mod work {
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub(crate) struct ScanWork {
-        /// Outer-loop byte positions visited.
-        pub positions: usize,
-        pub aws_prefixes: usize,
-        pub aws_tail_bytes: usize,
-        pub jwt_run_bytes: usize,
-        /// Value bytes `file_reference` read as a line reference.
-        pub reference_bytes: usize,
-    }
-
-    #[cfg(test)]
-    thread_local! {
-        static WORK: std::cell::Cell<ScanWork> =
-            const {
-                std::cell::Cell::new(ScanWork {
-                    positions: 0,
-                    aws_prefixes: 0,
-                    aws_tail_bytes: 0,
-                    jwt_run_bytes: 0,
-                    reference_bytes: 0,
-                })
-            };
-    }
-
-    #[cfg(test)]
-    pub(crate) fn record(update: impl FnOnce(&mut ScanWork)) {
-        WORK.with(|cell| {
-            let mut work = cell.get();
-            update(&mut work);
-            cell.set(work);
-        });
-    }
-
-    #[cfg(not(test))]
-    #[inline(always)]
-    pub(crate) fn record(_update: impl FnOnce(&mut ScanWork)) {}
+pub(crate) fn is_one_of(text: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| text.eq_ignore_ascii_case(name))
 }
 
 pub(crate) fn sensitive_header(body: &str, mode: Mode) -> bool {
@@ -324,13 +232,8 @@ pub(crate) fn sensitive_header(body: &str, mode: Mode) -> bool {
 }
 
 pub(crate) fn sensitive_header_name(name: &str, mode: Mode) -> bool {
-    ["authorization", "proxy-authorization"]
-        .iter()
-        .any(|header| name.eq_ignore_ascii_case(header))
-        || (mode == Mode::Permission
-            && ["cookie", "x-api-key", "x-auth-token"]
-                .iter()
-                .any(|header| name.eq_ignore_ascii_case(header)))
+    is_one_of(name, &["authorization", "proxy-authorization"])
+        || (mode == Mode::Permission && is_one_of(name, &["cookie", "x-api-key", "x-auth-token"]))
 }
 
 pub(crate) fn quoted_assignment_syntax(body: &str) -> bool {
@@ -350,35 +253,36 @@ pub(crate) fn attached_short_value(value: &str) -> bool {
     }
     match bytes[1] {
         b'P' | b'U' => value.contains(':') || value.contains(['"', '\'']),
-        b'p' | b'u' => ![
-            "-password",
-            "-pass",
-            "-pw",
-            "-passwd",
-            "-pwd",
-            "-path",
-            "-print",
-            "-print0",
-            "-prune",
-            "-perm",
-            "-port",
-            "-profile",
-            "-pattern",
-            "-prefix",
-            "-pretty",
-            "-project",
-            "-package",
-            "-pid",
-            "-plain",
-            "-uri",
-            "-url",
-            "-utf8",
-            "-update",
-            "-uniq",
-            "-untracked",
-        ]
-        .iter()
-        .any(|flag| value.eq_ignore_ascii_case(flag)),
+        b'p' | b'u' => !is_one_of(
+            value,
+            &[
+                "-password",
+                "-pass",
+                "-pw",
+                "-passwd",
+                "-pwd",
+                "-path",
+                "-print",
+                "-print0",
+                "-prune",
+                "-perm",
+                "-port",
+                "-profile",
+                "-pattern",
+                "-prefix",
+                "-pretty",
+                "-project",
+                "-package",
+                "-pid",
+                "-plain",
+                "-uri",
+                "-url",
+                "-utf8",
+                "-update",
+                "-uniq",
+                "-untracked",
+            ],
+        ),
         _ => false,
     }
 }

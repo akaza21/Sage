@@ -6,12 +6,20 @@ use sage_core::limits::{LIMITS, UNTERMINATED_LINE_BYTES};
 use super::envelope::{
     EnvelopeKind, EnvelopeReason, EnvelopeScanner, EnvelopeSpec, ScannedEnvelope,
 };
+use super::{BoundedMethodTag, extract_wire_tag};
 
 const READ_CHUNK_BYTES: usize = 8 * 1024;
+const FRAME_LIMIT: usize = LIMITS.wire.frame_bytes as usize;
 
 struct Discarding {
     scanner: EnvelopeScanner,
-    fallback_method: Option<super::BoundedMethodTag>,
+    fallback_method: Option<BoundedMethodTag>,
+}
+
+impl Discarding {
+    fn method(&self) -> Option<BoundedMethodTag> {
+        self.scanner.method_tag().or(self.fallback_method)
+    }
 }
 
 /// A validated UTF-8 JSON frame. Raw bytes are deliberately private and this
@@ -70,11 +78,11 @@ pub struct IncrementalFrameDecoder {
     pending_cursor: usize,
     pending_cr: bool,
     eof_seen: bool,
-    resync_newline: bool,
-    resync_bytes: usize,
+    /// Bytes skipped so far while looking for the end of a line that was given up.
+    skipped: Option<usize>,
     discarding: Option<Box<Discarding>>,
     unadmittable: Option<Box<ScannedEnvelope>>,
-    rejected_method: Option<Box<super::BoundedMethodTag>>,
+    rejected_method: Option<Box<BoundedMethodTag>>,
 }
 
 impl IncrementalFrameDecoder {
@@ -93,7 +101,7 @@ impl IncrementalFrameDecoder {
         self.spec = spec;
     }
 
-    pub fn take_rejected_method(&mut self) -> Option<super::BoundedMethodTag> {
+    pub fn take_rejected_method(&mut self) -> Option<BoundedMethodTag> {
         self.rejected_method.take().map(|tag| *tag)
     }
 
@@ -113,15 +121,7 @@ impl IncrementalFrameDecoder {
         }
         self.pending.clear();
         self.pending_cursor = 0;
-        if self.pending.capacity() < chunk.len() {
-            self.pending
-                .try_reserve_exact(chunk.len())
-                .map_err(|_| FrameError::Io)?;
-            if self.pending.capacity() > READ_CHUNK_BYTES {
-                self.pending = Vec::new();
-                return Err(FrameError::Io);
-            }
-        }
+        reserve(&mut self.pending, chunk.len(), READ_CHUNK_BYTES)?;
         self.pending.extend_from_slice(chunk);
         self.drain_pending()
     }
@@ -132,7 +132,7 @@ impl IncrementalFrameDecoder {
         &mut self,
         input: &mut impl std::io::Read,
     ) -> Result<Option<Frame>, FrameError> {
-        let mut chunk = [0_u8; 8 * 1024];
+        let mut chunk = [0_u8; READ_CHUNK_BYTES];
         loop {
             if let Some(frame) = self.drain_pending()? {
                 return Ok(Some(frame));
@@ -151,11 +151,9 @@ impl IncrementalFrameDecoder {
         while self.pending_cursor < self.pending.len() {
             let byte = self.pending[self.pending_cursor];
             self.pending_cursor += 1;
-            match self.accept_byte(byte) {
-                Ok(Some(frame)) => return Ok(Some(frame)),
-                Ok(None) if self.unadmittable.is_some() => return Ok(None),
-                Ok(None) => {}
-                Err(error) => return Err(error),
+            let frame = self.accept_byte(byte)?;
+            if frame.is_some() || self.unadmittable.is_some() {
+                return Ok(frame);
             }
         }
         self.pending.clear();
@@ -171,25 +169,21 @@ impl IncrementalFrameDecoder {
         if self.unadmittable.is_some() {
             return Ok(None);
         }
-        if self.assembly.is_empty()
-            && !self.pending_cr
-            && self.discarding.is_none()
-            && !self.resync_newline
-        {
-            Ok(None)
-        } else {
-            self.reset_frame();
-            Err(FrameError::PartialEof)
+        if self.at_line_start() {
+            return Ok(None);
         }
+        self.reject(FrameError::PartialEof)
     }
 
     pub fn is_frame_aligned(&self) -> bool {
-        !self.has_pending_input()
-            && self.assembly.is_empty()
+        !self.has_pending_input() && self.at_line_start() && self.unadmittable.is_none()
+    }
+
+    fn at_line_start(&self) -> bool {
+        self.assembly.is_empty()
             && !self.pending_cr
             && self.discarding.is_none()
-            && !self.resync_newline
-            && self.unadmittable.is_none()
+            && self.skipped.is_none()
     }
 
     pub fn has_pending_input(&self) -> bool {
@@ -202,64 +196,37 @@ impl IncrementalFrameDecoder {
     /// (`Nul`, `UnexpectedDelimiter`) without losing sibling frames in the same
     /// read chunk.
     pub fn discard_current_line(&mut self) {
+        self.start_line(Some(0));
+    }
+
+    fn start_line(&mut self, skipped: Option<usize>) {
         self.assembly.clear();
         self.pending_cr = false;
         self.discarding = None;
-        self.resync_newline = true;
-        self.resync_bytes = 0;
+        self.skipped = skipped;
     }
 
     #[cfg(test)]
     pub fn reset(&mut self) {
-        self.assembly.clear();
-        self.pending.clear();
-        self.pending_cursor = 0;
-        self.pending_cr = false;
-        self.eof_seen = false;
-        self.resync_newline = false;
-        self.resync_bytes = 0;
-        self.discarding = None;
-        self.unadmittable = None;
+        *self = Self::with_envelope_spec(self.spec);
     }
 
     fn accept_byte(&mut self, byte: u8) -> Result<Option<Frame>, FrameError> {
         if byte == b'\0' {
-            self.reset_frame();
-            return Err(FrameError::Nul);
+            return self.reject(FrameError::Nul);
         }
         if byte == b'\n' {
-            self.pending_cr = false;
-            if self.resync_newline {
-                self.resync_newline = false;
-                self.resync_bytes = 0;
-                return Ok(None);
-            }
-            if let Some(discarding) = self.discarding.take() {
-                let envelope = discarding.scanner.finish(EnvelopeReason::Oversize);
-                if envelope.kind == EnvelopeKind::Malformed {
-                    self.record_rejected_method(envelope.method.or(discarding.fallback_method));
-                    return Err(FrameError::Oversize);
-                }
-                self.unadmittable = Some(Box::new(envelope));
-                return Ok(None);
-            }
-            if std::str::from_utf8(&self.assembly).is_err() {
-                self.reset_frame();
-                return Err(FrameError::InvalidUtf8);
-            }
-            return Ok(Some(Frame(std::mem::take(&mut self.assembly))));
+            return self.end_line();
         }
-        if self.resync_newline {
-            self.resync_bytes = self.resync_bytes.saturating_add(1);
-            if self.resync_bytes > UNTERMINATED_LINE_BYTES {
-                self.reset_frame();
-                return Err(FrameError::Oversize);
+        if let Some(skipped) = &mut self.skipped {
+            *skipped += 1;
+            if *skipped > UNTERMINATED_LINE_BYTES {
+                return self.reject(FrameError::Oversize);
             }
             return Ok(None);
         }
         if self.pending_cr {
-            self.reset_frame();
-            return Err(FrameError::UnexpectedDelimiter);
+            return self.reject(FrameError::UnexpectedDelimiter);
         }
         if byte == b'\r' {
             self.pending_cr = true;
@@ -269,92 +236,69 @@ impl IncrementalFrameDecoder {
             if discarding.scanner.bytes_seen() >= UNTERMINATED_LINE_BYTES as u64
                 || discarding.scanner.feed(byte).is_err()
             {
-                let method = discarding
-                    .scanner
-                    .method_tag()
-                    .or(discarding.fallback_method);
-                self.enter_resync(method);
-                return Err(FrameError::Oversize);
+                let method = discarding.method();
+                return self.give_up_line(method);
             }
             return Ok(None);
         }
-        let maximum = frame_limit();
-        if self.assembly.len() >= maximum {
-            let fallback_method = super::extract_wire_tag(&self.assembly);
-            let mut scanner = EnvelopeScanner::new(self.spec);
-            for &existing in &self.assembly {
-                if scanner.feed(existing).is_err() {
-                    let method = scanner.method_tag().or(fallback_method);
-                    self.enter_resync(method);
-                    return Err(FrameError::Oversize);
-                }
-            }
-            if scanner.feed(byte).is_err() {
-                let method = scanner.method_tag().or(fallback_method);
-                self.enter_resync(method);
-                return Err(FrameError::Oversize);
+        if self.assembly.len() >= FRAME_LIMIT {
+            let mut discarding = Discarding {
+                scanner: EnvelopeScanner::new(self.spec),
+                fallback_method: extract_wire_tag(&self.assembly),
+            };
+            let mut line = self.assembly.iter().chain(std::slice::from_ref(&byte));
+            if !line.all(|&byte| discarding.scanner.feed(byte).is_ok()) {
+                return self.give_up_line(discarding.method());
             }
             self.assembly.clear();
-            self.discarding = Some(Box::new(Discarding {
-                scanner,
-                fallback_method,
-            }));
+            self.discarding = Some(Box::new(discarding));
             return Ok(None);
         }
-        self.reserve_for_next(maximum)?;
+        if self.assembly.len() == self.assembly.capacity() {
+            let room = (FRAME_LIMIT - self.assembly.len()).min(READ_CHUNK_BYTES);
+            reserve(&mut self.assembly, room, FRAME_LIMIT)?;
+        }
         self.assembly.push(byte);
         Ok(None)
     }
 
-    fn enter_resync(&mut self, method: Option<super::BoundedMethodTag>) {
-        self.record_rejected_method(method);
-        self.assembly.clear();
+    fn end_line(&mut self) -> Result<Option<Frame>, FrameError> {
         self.pending_cr = false;
-        self.discarding = None;
-        self.resync_newline = true;
-        self.resync_bytes = 0;
+        if self.skipped.take().is_some() {
+            return Ok(None);
+        }
+        if let Some(discarding) = self.discarding.take() {
+            let envelope = discarding.scanner.finish(EnvelopeReason::Oversize);
+            if envelope.kind == EnvelopeKind::Malformed {
+                self.rejected_method = discarding.method().map(Box::new);
+                return Err(FrameError::Oversize);
+            }
+            self.unadmittable = Some(Box::new(envelope));
+            return Ok(None);
+        }
+        if std::str::from_utf8(&self.assembly).is_err() {
+            return self.reject(FrameError::InvalidUtf8);
+        }
+        Ok(Some(Frame(std::mem::take(&mut self.assembly))))
     }
 
-    fn reserve_for_next(&mut self, maximum: usize) -> Result<(), FrameError> {
-        if self.assembly.len() < self.assembly.capacity() {
-            return Ok(());
-        }
-        let remaining = maximum.saturating_sub(self.assembly.capacity());
-        if remaining == 0 {
-            self.record_rejected_method(super::extract_wire_tag(&self.assembly));
-            return Err(FrameError::Oversize);
-        }
-        self.assembly
-            .try_reserve_exact(remaining.min(READ_CHUNK_BYTES))
-            .map_err(|_| FrameError::Io)?;
-        if self.assembly.capacity() > maximum {
-            self.assembly = Vec::new();
-            return Err(FrameError::Io);
-        }
-        Ok(())
-    }
-
-    fn record_rejected_method(&mut self, method: Option<super::BoundedMethodTag>) {
+    fn give_up_line(
+        &mut self,
+        method: Option<BoundedMethodTag>,
+    ) -> Result<Option<Frame>, FrameError> {
         self.rejected_method = method.map(Box::new);
+        self.start_line(Some(0));
+        Err(FrameError::Oversize)
     }
 
-    fn reset_frame(&mut self) {
-        let method = self
-            .discarding
-            .as_ref()
-            .and_then(|discarding| {
-                discarding
-                    .scanner
-                    .method_tag()
-                    .or(discarding.fallback_method)
-            })
-            .or_else(|| super::extract_wire_tag(&self.assembly));
-        self.record_rejected_method(method);
-        self.assembly.clear();
-        self.pending_cr = false;
-        self.resync_newline = false;
-        self.resync_bytes = 0;
-        self.discarding = None;
+    fn reject(&mut self, error: FrameError) -> Result<Option<Frame>, FrameError> {
+        let method = match &self.discarding {
+            Some(discarding) => discarding.method(),
+            None => extract_wire_tag(&self.assembly),
+        };
+        self.rejected_method = method.map(Box::new);
+        self.start_line(None);
+        Err(error)
     }
 
     #[cfg(test)]
@@ -400,8 +344,13 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
     }
 }
 
-pub(super) fn frame_limit() -> usize {
-    usize::try_from(LIMITS.wire.frame_bytes).expect("wire frame limit fits usize")
+fn reserve(buffer: &mut Vec<u8>, room: usize, limit: usize) -> Result<(), FrameError> {
+    buffer.try_reserve_exact(room).map_err(|_| FrameError::Io)?;
+    if buffer.capacity() > limit {
+        *buffer = Vec::new();
+        return Err(FrameError::Io);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
