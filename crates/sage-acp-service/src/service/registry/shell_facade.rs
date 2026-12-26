@@ -108,10 +108,7 @@ pub fn observe_codex_host_present() -> bool {
 
 impl BindingRegistry {
     pub fn refresh_codex(&self) -> Result<(), CodexAdmissionRefusal> {
-        self.codex_admission()
-            .refresh()
-            .map(drop)
-            .map_err(CodexAdmissionRefusal::from)
+        self.codex_admission().refresh().map(drop)
     }
 
     pub fn admit_discovered_codex(&self, discovered: Option<&InstalledHarness>) {

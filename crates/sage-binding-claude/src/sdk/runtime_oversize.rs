@@ -1,9 +1,7 @@
-use std::sync::Arc;
-
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{ClaudeSdkRuntime, SdkBridge, sdk_frame};
-use crate::sdk::bridge::BridgeEvent;
+use crate::sdk::bridge::refusal;
 pub(super) use sage_acp_core::NoResources;
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, DenseSchema, EgressToken,
@@ -12,23 +10,6 @@ use sage_acp_core::{
 };
 
 impl ClaudeSdkRuntime {
-    pub(super) fn handle_artifact_stream_event(&mut self, event: BridgeEvent) {
-        let capability = self.mcp.artifact_capability().map(Arc::as_ref);
-        match event {
-            BridgeEvent::ToolInputStart { id, name } => {
-                self.artifact_stream.start_tool(&id, &name);
-            }
-            BridgeEvent::ToolInputDelta { id, partial_json } => {
-                self.artifact_stream
-                    .push_json_delta(&id, &partial_json, capability);
-            }
-            BridgeEvent::ToolInputStop { id } => {
-                self.artifact_stream.finish_tool(&id, capability);
-            }
-            _ => {}
-        }
-    }
-
     pub(super) fn note_oversize_notification(
         &mut self,
         method: Option<sage_acp_core::BoundedMethodTag>,
@@ -57,19 +38,11 @@ impl ClaudeSdkRuntime {
             bytes = envelope.bytes,
             "Claude SDK refusing oversized control_request exceeding frame size limit"
         );
-        let reply = json!({
-            "type": "control_response",
-            "response": {
-                "subtype": "error",
-                "request_id": request_id,
-                "error": "Sage refused an oversized control request exceeding frame size limit",
-            }
-        });
-        let egress = AdapterEgress::new(
-            sdk_frame(&reply)?,
-            EgressToken::harness_reply(HarnessReplyKind::Rejected),
+        let reply = refusal(
+            request_id,
+            "Sage refused an oversized control request exceeding frame size limit",
         );
-        AdapterBatch::new(vec![AdapterEvent::Absorbed], vec![egress]).map(Some)
+        AdapterBatch::new(vec![AdapterEvent::Absorbed], vec![rejected(&reply)?]).map(Some)
     }
 
     pub(super) fn ingest_oversize(
@@ -101,14 +74,7 @@ impl ClaudeSdkRuntime {
             // Never ingest a compacted `control_request`: compaction previews
             // `request.input` into a string, and approving it would echo back
             // a corrupted `updatedInput`. Always refuse on the reply lane.
-            let mut egress = Vec::new();
-            if let Some(reply) = SdkBridge::refusal(&sdk) {
-                egress.push(AdapterEgress::new(
-                    sdk_frame(&reply)?,
-                    EgressToken::harness_reply(HarnessReplyKind::Rejected),
-                ));
-            }
-            return self.held.split_batch(vec![AdapterEvent::Absorbed], egress);
+            return self.absorbed(&sdk);
         }
         if let Some(obj) = sdk.as_object_mut() {
             obj.remove("tool_use_result");
@@ -125,15 +91,19 @@ impl ClaudeSdkRuntime {
         {
             return Ok(batch);
         }
-        let mut egress = Vec::new();
-        if let Some(reply) = SdkBridge::refusal(&sdk) {
-            egress.push(AdapterEgress::new(
-                sdk_frame(&reply)?,
-                EgressToken::harness_reply(HarnessReplyKind::Rejected),
-            ));
-        }
-        self.held.split_batch(vec![AdapterEvent::Absorbed], egress)
+        self.absorbed(&sdk)
     }
+
+    fn absorbed(&mut self, sdk: &Value) -> Result<AdapterBatch, AdapterRuntimeError> {
+        let reply = SdkBridge::refusal(sdk);
+        let refused = reply.as_ref().map(rejected).transpose()?;
+        self.held.split_batch(vec![AdapterEvent::Absorbed], refused)
+    }
+}
+
+fn rejected(reply: &Value) -> Result<AdapterEgress, AdapterRuntimeError> {
+    let token = EgressToken::harness_reply(HarnessReplyKind::Rejected);
+    Ok(AdapterEgress::new(sdk_frame(reply)?, token))
 }
 
 fn normalize_compacted_sdk_content(sdk: &mut Value) {

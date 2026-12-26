@@ -9,12 +9,14 @@ impl CodexRuntime {
         request_id: u64,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        if resolution == EgressResolution::DeliveryUnknown {
-            match self.inner.pending_kind(request_id) {
-                Some(RequestKind::McpListRefresh) => {
-                    self.inner.abandon_mcp_refresh(request_id);
-                    return Ok(());
-                }
+        let kind = self.inner.pending_kind(request_id);
+        let unknown = resolution == EgressResolution::DeliveryUnknown;
+        if kind == Some(RequestKind::McpListRefresh) && (unknown || resolution.is_unsent()) {
+            self.inner.abandon_mcp_refresh();
+            return Ok(());
+        }
+        if unknown {
+            match kind {
                 Some(RequestKind::GoalGet) => self.inner.goal_get_delivery_unknown(request_id),
                 Some(RequestKind::GoalPause | RequestKind::GoalClear) => {
                     self.inner.goal_mutation_delivery_unknown(request_id)
@@ -23,11 +25,6 @@ impl CodexRuntime {
             }
         }
         if resolution.is_unsent() {
-            let kind = self.inner.pending_kind(request_id);
-            if kind == Some(RequestKind::McpListRefresh) {
-                self.inner.abandon_mcp_refresh(request_id);
-                return Ok(());
-            }
             self.inner
                 .reject_before_write(request_id)
                 .map_err(map_adapter)?;

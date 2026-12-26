@@ -20,6 +20,7 @@ pub mod chips;
 pub mod editor;
 pub mod file_actions;
 pub mod file_icons;
+pub mod later;
 pub mod loading;
 pub mod logging;
 pub mod mermaid;

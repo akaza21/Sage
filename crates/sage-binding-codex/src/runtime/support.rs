@@ -3,11 +3,10 @@ use super::super::{
     state::CodexAdapter,
 };
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, AdapterModel, AdapterRuntimeError,
-    EgressToken, OrAdapterError, OutboundFrame,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, AdapterRuntimeError, EgressToken,
+    OrAdapterError, OutboundFrame,
 };
 use sage_acp_protocol::intent::ExternalId;
-use sage_core::limits::LIMITS;
 
 impl super::CodexRuntime {
     pub(super) fn next_id(&mut self) -> Result<u64, AdapterRuntimeError> {
@@ -52,6 +51,18 @@ impl super::CodexRuntime {
                 Err(AdapterRuntimeError::Frame)
             }
         }
+    }
+
+    pub(super) fn continuation(
+        &self,
+        id: u64,
+        bytes: Vec<u8>,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let frame = OutboundFrame::new(bytes).or_frame()?;
+        Ok(AdapterEgress::new(
+            frame,
+            EgressToken::native_rpc_continuation(id),
+        ))
     }
 
     pub(super) fn duplicate_server_request_batch(
@@ -140,33 +151,6 @@ pub(super) fn one(event: AdapterEvent) -> Result<AdapterBatch, AdapterRuntimeErr
     AdapterBatch::new(vec![event], Vec::new())
 }
 
-pub(super) fn model_values(
-    models: &[ModelDescriptor],
-) -> Result<Vec<AdapterModel>, AdapterRuntimeError> {
-    if models.len() > LIMITS.wire.models_or_config_entries as usize {
-        return Err(AdapterRuntimeError::BatchCount);
-    }
-    let bytes = models
-        .iter()
-        .try_fold(0_usize, |total, model| {
-            total
-                .checked_add(model.id.as_str().len())?
-                .checked_add(model.name.as_str().len())
-        })
-        .or_batch_bytes()?;
-    if bytes > LIMITS.wire.models_or_config_bytes as usize {
-        return Err(AdapterRuntimeError::BatchBytes);
-    }
-    let mut output = Vec::new();
-    output.try_reserve_exact(models.len()).or_batch_bytes()?;
-    output.extend(models.iter().map(|model| AdapterModel {
-        id: model.id.clone(),
-        name: model.name.clone(),
-        is_default: model.is_default,
-    }));
-    Ok(output)
-}
-
 pub(super) fn effort_option(model: &ModelDescriptor, current: &str) -> Option<serde_json::Value> {
     if model.supported_efforts.is_empty() {
         return None;
@@ -178,13 +162,7 @@ pub(super) fn effort_option(model: &ModelDescriptor, current: &str) -> Option<se
             .map(|effort| (effort.id.as_str(), Some(effort.description.as_str()))),
         current,
     );
-    let default = model.default_effort.as_ref().filter(|default| {
-        model
-            .supported_efforts
-            .iter()
-            .any(|effort| effort.id == **default)
-    });
-    if let Some(default) = default {
+    if let Some(default) = model.offered_default() {
         option["defaultValue"] = serde_json::json!(default);
     }
     Some(option)

@@ -1,17 +1,11 @@
 use sage_domain::chat::{
     AgentChatSplit, DEFAULT_SPLIT_PERCENT, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT,
 };
-use serde::{Deserialize, Serialize};
 
 const MAX_ID_BYTES: usize = 512;
 
 /// User intent against the bounded max-2 persistent chat split in Agent mode.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentChatSplitIntent {
     OpenToSide {
         focused_chat_id: String,
@@ -31,11 +25,9 @@ pub enum AgentChatSplitIntent {
     Clear,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentChatSplitTransition {
     pub pair: Option<AgentChatSplit>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub survivor: Option<String>,
     pub changed: bool,
 }
@@ -76,11 +68,7 @@ pub fn reduce_agent_chat_split(
         .cloned()
         .and_then(normalize_agent_chat_split);
     if !valid_id(project_id) {
-        return AgentChatSplitTransition {
-            pair: None,
-            survivor: None,
-            changed: false,
-        };
+        return unchanged(None);
     }
 
     match intent {
@@ -94,13 +82,13 @@ pub fn reduce_agent_chat_split(
             {
                 return unchanged(cur);
             }
-            if let Some(ref pair) = cur
-                && (pair.primary_chat_id == target_chat_id
-                    || pair.secondary_chat_id == target_chat_id)
+            if cur
+                .as_ref()
+                .is_some_and(|pair| shows(pair, &target_chat_id))
             {
                 return unchanged(cur);
             }
-            let next = match cur {
+            changed(match cur {
                 Some(mut pair) => {
                     if focused_chat_id == pair.secondary_chat_id {
                         pair.primary_chat_id = target_chat_id;
@@ -115,12 +103,7 @@ pub fn reduce_agent_chat_split(
                     secondary_chat_id: target_chat_id,
                     split_percent: DEFAULT_SPLIT_PERCENT,
                 },
-            };
-            AgentChatSplitTransition {
-                pair: Some(next),
-                survivor: None,
-                changed: true,
-            }
+            })
         }
         AgentChatSplitIntent::ReplaceFocused {
             focused_chat_id,
@@ -129,10 +112,7 @@ pub fn reduce_agent_chat_split(
             let Some(mut pair) = cur else {
                 return unchanged(None);
             };
-            if !is_persistent_chat_id(&next_chat_id)
-                || pair.primary_chat_id == next_chat_id
-                || pair.secondary_chat_id == next_chat_id
-            {
+            if !is_persistent_chat_id(&next_chat_id) || shows(&pair, &next_chat_id) {
                 return unchanged(Some(pair));
             }
             if focused_chat_id.as_deref() == Some(pair.secondary_chat_id.as_str()) {
@@ -140,27 +120,18 @@ pub fn reduce_agent_chat_split(
             } else {
                 pair.primary_chat_id = next_chat_id;
             }
-            AgentChatSplitTransition {
-                pair: Some(pair),
-                survivor: None,
-                changed: true,
-            }
+            changed(pair)
         }
         AgentChatSplitIntent::SwapPanes => {
             let Some(pair) = cur else {
                 return unchanged(None);
             };
-            let next = AgentChatSplit {
+            changed(AgentChatSplit {
                 project_id: pair.project_id,
                 primary_chat_id: pair.secondary_chat_id,
                 secondary_chat_id: pair.primary_chat_id,
                 split_percent: clamp_split_percent(100u8.saturating_sub(pair.split_percent)),
-            };
-            AgentChatSplitTransition {
-                pair: Some(next),
-                survivor: None,
-                changed: true,
-            }
+            })
         }
         AgentChatSplitIntent::SetPercent { split_percent } => {
             let Some(mut pair) = cur else {
@@ -171,11 +142,7 @@ pub fn reduce_agent_chat_split(
                 return unchanged(Some(pair));
             }
             pair.split_percent = clamped;
-            AgentChatSplitTransition {
-                pair: Some(pair),
-                survivor: None,
-                changed: true,
-            }
+            changed(pair)
         }
         AgentChatSplitIntent::CloseSlot { closing_chat_id } => {
             let Some(pair) = cur else {
@@ -199,6 +166,18 @@ pub fn reduce_agent_chat_split(
             survivor: None,
             changed: cur.is_some(),
         },
+    }
+}
+
+fn shows(pair: &AgentChatSplit, chat_id: &str) -> bool {
+    pair.primary_chat_id == chat_id || pair.secondary_chat_id == chat_id
+}
+
+fn changed(pair: AgentChatSplit) -> AgentChatSplitTransition {
+    AgentChatSplitTransition {
+        pair: Some(pair),
+        survivor: None,
+        changed: true,
     }
 }
 

@@ -1,16 +1,17 @@
 use std::sync::Arc;
 
-use crate::{AdmittedCodexBinding, CodexProjectRootAuthority};
+use crate::AdmittedCodexBinding;
 use sage_acp_core::{
     AdapterRuntimeError, LaunchSpec, LaunchableRuntime, NativeRuntime, RuntimeFactory,
 };
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+use sage_project::ProjectRootAuthority;
 
 use super::CodexRuntime;
 
 pub struct CodexRuntimeFactory {
     binding: Arc<AdmittedCodexBinding>,
-    project_root: CodexProjectRootAuthority,
+    project_root: ProjectRootAuthority,
     mcp: sage_acp_core::McpAdmission,
 }
 
@@ -18,14 +19,14 @@ impl CodexRuntimeFactory {
     #[cfg(all(any(test, feature = "test-support"), windows))]
     pub fn from_admitted_binding(
         binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
+        project_root: ProjectRootAuthority,
     ) -> Self {
         Self::with_mcp(binding, project_root, Default::default())
     }
 
     pub fn with_mcp(
         binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
+        project_root: ProjectRootAuthority,
         mcp: sage_acp_core::McpAdmission,
     ) -> Self {
         Self {

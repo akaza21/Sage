@@ -9,9 +9,9 @@ use uuid::Uuid;
 
 const MAX_HOPS: usize = 16;
 
-pub(super) const MAX_ENTRIES: usize = 200_000;
-pub(super) const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
-pub(super) const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ENTRIES: usize = 200_000;
+const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TranscriptError {
@@ -63,7 +63,11 @@ impl Entry<'_> {
     }
 
     fn is_main_reply(&self) -> bool {
-        self.kind == Some("assistant") && self.sidechain != Some(true)
+        self.is_main("assistant")
+    }
+
+    fn is_main(&self, kind: &str) -> bool {
+        self.kind == Some(kind) && self.sidechain != Some(true)
     }
 }
 
@@ -96,7 +100,6 @@ pub(super) fn last_reply(path: &Path) -> Option<String> {
         if entry.is_main_reply() {
             last = entry.id().or(last);
         }
-        true
     })
     .ok()?;
     last.map(|id| id.hyphenated().to_string())
@@ -108,38 +111,26 @@ pub(super) fn cut_at(path: &Path, prompt: &str) -> Result<Option<String>, Transc
     let mut start = None;
     let mut invalid = false;
     for_each_entry(path, |entry| {
-        if start.is_some() {
-            return true;
-        }
-        let Some(id) = entry.id() else {
-            return true;
+        let (None, Some(id)) = (start, entry.id()) else {
+            return;
         };
         let parent = match entry.parent {
-            Parent::Root => None,
             Parent::Id(id) => Some(id),
-            _ => {
+            Parent::Root => None,
+            Parent::Missing | Parent::Invalid => {
                 invalid = true;
                 None
             }
         };
-        let ancestry = (
-            parent,
-            entry.is_main_reply(),
-            entry.kind == Some("user") && entry.sidechain != Some(true),
-        );
+        let is_prompt = entry.is_main("user");
+        let ancestry = (parent, entry.is_main_reply(), is_prompt);
         if id == prompt {
-            if entry.kind == Some("user") && entry.sidechain != Some(true) {
-                start = Some(parent);
-            } else {
-                invalid = true;
-            }
-        } else if entries
-            .insert(id, ancestry)
-            .is_some_and(|previous| previous != ancestry)
-        {
-            invalid = true;
+            start = is_prompt.then_some(parent);
+            invalid |= !is_prompt;
+        } else {
+            let previous = entries.insert(id, ancestry);
+            invalid |= previous.is_some_and(|previous| previous != ancestry);
         }
-        true
     })?;
     if invalid {
         return Err(TranscriptError::ParentChain);
@@ -163,17 +154,10 @@ pub(super) fn cut_at(path: &Path, prompt: &str) -> Result<Option<String>, Transc
     Err(TranscriptError::ParentChain)
 }
 
-fn for_each_entry(
-    path: &Path,
-    mut visit: impl FnMut(Entry<'_>) -> bool,
-) -> Result<(), TranscriptError> {
-    let file = std::fs::File::open(path).map_err(|_| TranscriptError::Unreadable)?;
-    if file
-        .metadata()
-        .map_err(|_| TranscriptError::Unreadable)?
-        .len()
-        > MAX_TOTAL_BYTES
-    {
+fn for_each_entry(path: &Path, mut visit: impl FnMut(Entry<'_>)) -> Result<(), TranscriptError> {
+    let unreadable = |_| TranscriptError::Unreadable;
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    if file.metadata().map_err(unreadable)?.len() > MAX_TOTAL_BYTES {
         return Err(TranscriptError::ByteLimit);
     }
     let mut reader = std::io::BufReader::new(file.take(MAX_TOTAL_BYTES + 1));
@@ -184,7 +168,7 @@ fn for_each_entry(
         let read = (&mut reader)
             .take((MAX_LINE_BYTES + 1) as u64)
             .read_until(b'\n', &mut line)
-            .map_err(|_| TranscriptError::Unreadable)?;
+            .map_err(unreadable)?;
         if read == 0 {
             return Ok(());
         }
@@ -199,10 +183,8 @@ fn for_each_entry(
         if count > MAX_ENTRIES {
             return Err(TranscriptError::EntryLimit);
         }
-        if let Ok(entry) = serde_json::from_slice::<Entry<'_>>(&line)
-            && !visit(entry)
-        {
-            return Ok(());
+        if let Ok(entry) = serde_json::from_slice(&line) {
+            visit(entry);
         }
     }
 }
@@ -214,13 +196,8 @@ pub(super) fn validate_cut(path: &Path, at: &str) -> Result<(), TranscriptError>
         found |= entry.id() == Some(at)
             && entry.sidechain != Some(true)
             && matches!(entry.kind, Some("assistant" | "system" | "attachment"));
-        true
     })?;
-    if found {
-        Ok(())
-    } else {
-        Err(TranscriptError::ParentChain)
-    }
+    found.then_some(()).ok_or(TranscriptError::ParentChain)
 }
 
 pub fn resolve_undo(

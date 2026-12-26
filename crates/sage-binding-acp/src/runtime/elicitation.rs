@@ -1,16 +1,18 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
-    HarnessReplyKind, MessageFields, OrAdapterError,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, ELICITATION_CREATE,
+    EgressResolution, EgressToken, Elicitation, HarnessReplyKind, MessageFields, OrAdapterError,
+    accepted, admit, refused,
 };
 use sage_acp_protocol::{
     intent::{ExternalId, user_input::UserInputRequest},
     permissions::PermissionDecision,
 };
 
-use super::{StandardAcpRuntime, outbound, permission_identity, scoped_permission_id};
-use sage_acp_core::{ELICITATION_CREATE, Elicitation, accepted, admit, refused};
+use super::{
+    StandardAcpRuntime, answer, permission_identity, scoped_permission_id, sending, telling,
+};
 
 const MAX_ELICITATIONS: usize = 8;
 
@@ -47,6 +49,70 @@ impl ElicitationIntent {
     pub(super) fn bound_to_tool(&self, tool_id: &str) -> bool {
         self.tool_id.as_deref() == Some(tool_id)
     }
+
+    pub(super) fn resolve(
+        &mut self,
+        request_id: &str,
+        decision: &PermissionDecision,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        if self.reply != Reply::Pending {
+            return Err(AdapterRuntimeError::LaterPermissionMiss);
+        }
+        match decision {
+            PermissionDecision::Answer(answers) if self.form.admit(answers).is_ok() => {
+                let result = accepted(&self.form, answers);
+                self.reply_with(request_id, Reply::Accepted, result)
+            }
+            PermissionDecision::Deny(_) => {
+                self.reply_with(request_id, Reply::Declined, refused(true))
+            }
+            PermissionDecision::Ask => Err(AdapterRuntimeError::Operation),
+            _ => Err(AdapterRuntimeError::UnsupportedCommand),
+        }
+    }
+
+    pub(super) fn cancel(
+        &mut self,
+        request_id: &str,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        if self.reply != Reply::Pending {
+            return Err(AdapterRuntimeError::PermissionIntent);
+        }
+        self.reply_with(request_id, Reply::Cancelled, refused(false))
+    }
+
+    pub(super) fn settle(
+        &mut self,
+        resolution: Option<EgressResolution>,
+    ) -> Result<(), AdapterRuntimeError> {
+        if self.reply == Reply::Pending {
+            return Err(AdapterRuntimeError::EgressIntent);
+        }
+        match resolution {
+            None | Some(EgressResolution::Queued) => {}
+            Some(EgressResolution::Written) => self.written = true,
+            Some(_) => return Err(AdapterRuntimeError::MandatoryDenyTeardown),
+        }
+        Ok(())
+    }
+
+    fn reply_with(
+        &mut self,
+        request_id: &str,
+        reply: Reply,
+        result: Value,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let external =
+            ExternalId::new("permissionRequest", request_id).or_later_permission_miss()?;
+        let token = match reply {
+            Reply::Accepted => EgressToken::permission_allow(external),
+            Reply::Declined => EgressToken::mandatory_deny(external, false),
+            Reply::Cancelled | Reply::Pending => EgressToken::permission_cancel(external),
+        };
+        let egress = answer(&self.wire_id, Ok(result), token)?;
+        self.reply = reply;
+        Ok(egress)
+    }
 }
 
 impl StandardAcpRuntime {
@@ -65,23 +131,19 @@ impl StandardAcpRuntime {
             if existing.request_digest != request_digest {
                 return Err(AdapterRuntimeError::Frame);
             }
-            return AdapterBatch::new(vec![AdapterEvent::IgnoredDuplicate], Vec::new());
+            return telling(AdapterEvent::IgnoredDuplicate);
         }
-        let session = self
-            .active
-            .as_ref()
-            .map(|active| active.external_id.clone());
-        let turn_running = self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.turn.is_some())
-            && !self.close_pending
-            && !self.safety_alerted;
+        let turn = self
+            .turn()
+            .map(|turn| turn.request_id)
+            .filter(|_| !self.close_pending && !self.safety_alerted);
         let params = value.get("params").cloned().unwrap_or(Value::Null);
         let admitted = admit(
             &params,
-            session.as_ref().map_or("", ExternalId::as_str),
-            turn_running,
+            self.active
+                .as_ref()
+                .map_or("", |active| active.external_id.as_str()),
+            turn.is_some(),
         );
         let (payload, form) = match admitted {
             Elicitation::Reply(result) => return reply_now(&wire_id, result),
@@ -93,32 +155,20 @@ impl StandardAcpRuntime {
                 .iter()
                 .find(|(_, intent)| intent.written)
                 .map(|(key, _)| key.clone());
-            match retired {
-                Some(key) => {
-                    self.elicitations.remove(&key);
-                }
-                None => return reply_now(&wire_id, refused(false)),
-            }
+            let Some(key) = retired else {
+                return reply_now(&wire_id, refused(false));
+            };
+            self.elicitations.remove(&key);
         }
-        let mut events = Vec::new();
-        if let Some(coalesced) = self.active.as_mut().map(|active| active.coalescer.drain())
-            && !coalesced.is_empty()
-        {
-            events.extend(self.translate_events(coalesced)?);
-        }
-        let event = AdapterEvent::PermissionRequest {
+        let drained = self.active.as_mut().map(|active| active.coalescer.drain());
+        let mut events = self.translate_events(drained.unwrap_or_default())?;
+        events.push(AdapterEvent::PermissionRequest {
             turn_id: self.turn_identity()?,
             item_id: self.item_identity(request_id.clone())?,
             external_request_id: request_id.clone(),
             payload: *payload,
             request_payload_digest: request_digest,
-        };
-        let turn_request_id = self
-            .active
-            .as_ref()
-            .and_then(|active| active.turn.as_ref())
-            .map_or(0, |turn| turn.request_id);
-        events.push(event);
+        });
         let tool_id = params
             .text("toolCallId")
             .filter(|id| !id.is_empty() && id.len() <= 512)
@@ -132,7 +182,7 @@ impl StandardAcpRuntime {
                 tool_id,
                 reply: Reply::Pending,
                 written: false,
-                turn_request_id,
+                turn_request_id: turn.unwrap_or(0),
             },
         );
         self.held.split_batch(events, Vec::new())
@@ -143,84 +193,9 @@ impl StandardAcpRuntime {
             !(intent.turn_request_id == turn_request_id && intent.reply == Reply::Pending)
         });
     }
-
-    pub(super) fn resolve_elicitation(
-        &mut self,
-        request_id: &str,
-        decision: &PermissionDecision,
-    ) -> Option<Result<AdapterEgress, AdapterRuntimeError>> {
-        let intent = self.elicitations.get_mut(request_id)?;
-        if intent.reply != Reply::Pending {
-            return Some(Err(AdapterRuntimeError::LaterPermissionMiss));
-        }
-        let (reply, result) = match decision {
-            PermissionDecision::Answer(answers) => {
-                if intent.form.admit(answers).is_err() {
-                    return Some(Err(AdapterRuntimeError::UnsupportedCommand));
-                }
-                (Reply::Accepted, accepted(&intent.form, answers))
-            }
-            PermissionDecision::Deny(_) => (Reply::Declined, refused(true)),
-            PermissionDecision::AllowOnce | PermissionDecision::AllowAlways(_) => {
-                return Some(Err(AdapterRuntimeError::UnsupportedCommand));
-            }
-            PermissionDecision::Ask => return Some(Err(AdapterRuntimeError::Operation)),
-        };
-        Some(egress(request_id, intent, reply, result))
-    }
-
-    pub(super) fn cancel_elicitation(
-        &mut self,
-        request_id: &str,
-    ) -> Option<Result<AdapterEgress, AdapterRuntimeError>> {
-        let intent = self.elicitations.get_mut(request_id)?;
-        if intent.reply != Reply::Pending {
-            return Some(Err(AdapterRuntimeError::PermissionIntent));
-        }
-        Some(egress(request_id, intent, Reply::Cancelled, refused(false)))
-    }
-
-    pub(super) fn settle_elicitation(
-        &mut self,
-        request_id: &str,
-        resolution: Option<EgressResolution>,
-    ) -> Option<Result<(), AdapterRuntimeError>> {
-        let intent = self.elicitations.get_mut(request_id)?;
-        if intent.reply == Reply::Pending {
-            return Some(Err(AdapterRuntimeError::EgressIntent));
-        }
-        match resolution {
-            None | Some(EgressResolution::Queued) => {}
-            Some(EgressResolution::Written) => intent.written = true,
-            Some(_) => return Some(Err(AdapterRuntimeError::MandatoryDenyTeardown)),
-        }
-        Some(Ok(()))
-    }
-}
-
-fn egress(
-    request_id: &str,
-    intent: &mut ElicitationIntent,
-    reply: Reply,
-    result: Value,
-) -> Result<AdapterEgress, AdapterRuntimeError> {
-    let external = ExternalId::new("permissionRequest", request_id).or_later_permission_miss()?;
-    let token = match reply {
-        Reply::Accepted => EgressToken::permission_allow(external),
-        Reply::Declined => EgressToken::mandatory_deny(external, false),
-        Reply::Cancelled | Reply::Pending => EgressToken::permission_cancel(external),
-    };
-    let frame = outbound(json!({"jsonrpc": "2.0", "id": intent.wire_id, "result": result}))?;
-    intent.reply = reply;
-    Ok(AdapterEgress::new(frame, token))
 }
 
 fn reply_now(wire_id: &Value, result: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
-    AdapterBatch::new(
-        Vec::new(),
-        vec![AdapterEgress::new(
-            outbound(json!({"jsonrpc": "2.0", "id": wire_id, "result": result}))?,
-            EgressToken::harness_reply(HarnessReplyKind::Elicitation),
-        )],
-    )
+    let token = EgressToken::harness_reply(HarnessReplyKind::Elicitation);
+    sending(answer(wire_id, Ok(result), token)?)
 }

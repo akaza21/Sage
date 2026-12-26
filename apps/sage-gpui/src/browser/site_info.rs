@@ -2,11 +2,12 @@
 //! per-site "Cookies and site data: Clear" + reload, and quick link to Browser settings.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
+use crate::later;
 use crate::popover::popover_surface;
 use crate::state::SettingsSection;
 use crate::theme::SagePalette;
@@ -230,21 +231,18 @@ impl BrowserPane {
             (rt.browsing_history(), rt.profile_dir().to_path_buf())
         };
         let origin_bg = origin.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let res = cx
-                .background_spawn(async move {
-                    let out = clear_site_data_for_origin(&origin_bg);
-                    if out.is_ok() {
-                        let _ = history.remove_favicon(&origin_bg);
-                        super::snapshot_cache::scrub_origin_snapshots(
-                            &origin_bg,
-                            Some(&profile_dir),
-                        );
-                    }
-                    out
-                })
-                .await;
-            let _ = this.update_in(cx, |pane, window, cx| {
+        later::load_in(
+            window,
+            cx,
+            move || {
+                let out = clear_site_data_for_origin(&origin_bg);
+                if out.is_ok() {
+                    let _ = history.remove_favicon(&origin_bg);
+                    super::snapshot_cache::scrub_origin_snapshots(&origin_bg, Some(&profile_dir));
+                }
+                out
+            },
+            move |pane, res, window, cx| {
                 super::favicons::flush_dropped_favicons(cx);
                 match res {
                     Ok(()) => {
@@ -257,8 +255,8 @@ impl BrowserPane {
                     Err(err) => toast(&pane.state, err, true, cx),
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

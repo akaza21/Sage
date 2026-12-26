@@ -1,5 +1,5 @@
 use super::CodexRuntime;
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, OrAdapterError};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -90,25 +90,16 @@ impl CodexRuntime {
             .filter(|m| !m.trim().is_empty() && m.len() <= 128)
             .or_else(|| {
                 (settings["modelProvider"] == "openai"
-                    && self.model_catalog.find("gpt-5.6-luna").is_some())
+                    && self.models.find("gpt-5.6-luna").is_some())
                 .then_some("gpt-5.6-luna")
             })
-            .or_else(|| self.selected_model_id.as_ref().map(|m| m.as_str()))
+            .or_else(|| self.models.selected.as_ref().map(|m| m.as_str()))
             .or_else(|| settings["model"].as_str())
             .or_operation()?;
-        let effort = self.model_catalog.find(model).and_then(|model| {
-            model
-                .supported_efforts
-                .iter()
-                .find(|effort| effort.id.as_str() == "low")
-                .or_else(|| {
-                    model
-                        .supported_efforts
-                        .iter()
-                        .find(|effort| Some(&effort.id) == model.default_effort.as_ref())
-                })
-                .or_else(|| model.supported_efforts.first())
-                .map(|effort| effort.id.as_str().to_owned())
+        let effort = self.models.find(model).and_then(|model| {
+            (model.effort("low").or_else(|| model.offered_default()))
+                .or_else(|| model.supported_efforts.first().map(|effort| &effort.id))
+                .map(|effort| effort.as_str().to_owned())
         });
         settings["model"] = json!(model);
         let mut previous = self.title.take().unwrap_or_default();
@@ -158,12 +149,15 @@ impl CodexRuntime {
             request.cancelled = true;
             return None;
         }
-        let params = match step {
-            Step::Config => json!({"includeLayers":false,"cwd":request.settings["cwd"]}),
+        let (method, params) = match step {
+            Step::Config => (
+                "config/read",
+                json!({"includeLayers":false,"cwd":request.settings["cwd"]}),
+            ),
             Step::Start => {
                 let params = isolation::thread_params(&request.settings, request.config.take()?);
                 request.settings = Value::Null;
-                params
+                ("thread/start", params)
             }
             Step::Turn => {
                 let input = std::mem::take(&mut request.input);
@@ -173,17 +167,13 @@ impl CodexRuntime {
                 if let Some(effort) = &request.effort {
                     params["effort"] = json!(effort);
                 }
-                params
+                ("turn/start", params)
             }
-            Step::Interrupt => json!({"threadId":request.thread,"turnId":request.turn}),
-            Step::Unsubscribe => json!({"threadId":request.thread}),
-        };
-        let method = match step {
-            Step::Config => "config/read",
-            Step::Start => "thread/start",
-            Step::Turn => "turn/start",
-            Step::Interrupt => "turn/interrupt",
-            Step::Unsubscribe => "thread/unsubscribe",
+            Step::Interrupt => (
+                "turn/interrupt",
+                json!({"threadId":request.thread,"turnId":request.turn}),
+            ),
+            Step::Unsubscribe => ("thread/unsubscribe", json!({"threadId":request.thread})),
         };
         let id = self.next_id().ok()?;
         tracing::info!(
@@ -194,24 +184,16 @@ impl CodexRuntime {
         let request = self.title.as_mut()?;
         request.pending.push((id, step));
         request.ids.push(id);
-        let frame = sage_acp_core::OutboundFrame::new(
-            serde_json::to_vec(&json!({"id":id,"method":method,"params":params})).ok()?,
-        )
-        .ok()?;
-        Some(AdapterEgress::new(
-            frame,
-            EgressToken::native_rpc_continuation(id),
-        ))
+        let frame = json!({"id":id,"method":method,"params":params});
+        self.continuation(id, frame.to_string().into_bytes()).ok()
     }
 
     pub(super) fn title_ingress(&mut self, value: &Value) -> bool {
         let Some(request) = &mut self.title else {
             return false;
         };
-        let thread = value
-            .pointer("/params/threadId")
-            .or_else(|| value.pointer("/params/thread/id"))
-            .and_then(Value::as_str);
+        let params = &value["params"];
+        let thread = (params["threadId"].as_str()).or_else(|| text_at(params, "/thread/id"));
         if thread.is_some_and(|thread| request.retired_threads.iter().any(|old| old == thread)) {
             return true;
         }
@@ -223,13 +205,8 @@ impl CodexRuntime {
                 return true;
             };
             if value.get("error").is_some() {
-                tracing::info!(
-                    ?step,
-                    code = value
-                        .pointer("/error/code")
-                        .and_then(serde_json::Value::as_i64),
-                    "Codex auxiliary title declined"
-                );
+                let code = value.pointer("/error/code").and_then(Value::as_i64);
+                tracing::info!(?step, code, "Codex auxiliary title declined");
                 request.cancel();
                 request.result = Some(None);
                 if step == Step::Unsubscribe {
@@ -254,45 +231,30 @@ impl CodexRuntime {
                     }
                 }
                 Step::Start => {
-                    request.thread =
-                        bounded_text(value, "/result/thread/id", 512).filter(|id| !id.is_empty());
+                    request.thread = bounded_id(value, "/result/thread/id");
+                    let sandbox = text_at(value, "/result/sandbox/type");
                     tracing::info!(
                         title_thread_id = request.thread.as_deref(),
-                        sandbox = value
-                            .pointer("/result/sandbox/type")
-                            .and_then(serde_json::Value::as_str),
+                        sandbox,
                         "Codex temporary title thread started"
                     );
-                    if request.thread.is_some()
-                        && value
-                            .pointer("/result/sandbox/type")
-                            .and_then(serde_json::Value::as_str)
-                            == Some("readOnly")
-                    {
+                    if request.thread.is_some() && sandbox == Some("readOnly") {
                         request.next = Some(Step::Turn);
                     } else {
                         request.cancelled = true;
                     }
                 }
                 Step::Turn => {
-                    request.turn =
-                        bounded_text(value, "/result/turn/id", 512).filter(|id| !id.is_empty());
+                    request.turn = bounded_id(value, "/result/turn/id");
                     if request.turn.is_none() {
                         request.cancelled = true;
                     }
                 }
                 Step::Interrupt => {}
                 Step::Unsubscribe => {
-                    tracing::info!(
-                        status = value
-                            .pointer("/result/status")
-                            .and_then(serde_json::Value::as_str),
-                        "Codex temporary title unsubscribe answered"
-                    );
-                    if matches!(
-                        value.pointer("/result/status").and_then(Value::as_str),
-                        Some("notLoaded" | "notSubscribed" | "unsubscribed")
-                    ) {
+                    let status = text_at(value, "/result/status");
+                    tracing::info!(status, "Codex temporary title unsubscribe answered");
+                    if matches!(status, Some("notLoaded" | "notSubscribed" | "unsubscribed")) {
                         request.finish();
                     } else {
                         request.cancel();
@@ -302,18 +264,12 @@ impl CodexRuntime {
             return true;
         }
         let method = value["method"].as_str().unwrap_or_default();
-        let params = &value["params"];
         if method == "thread/started" && params.pointer("/thread/ephemeral") == Some(&json!(true)) {
             if request.thread.is_none() {
                 request.thread = bounded_text(params, "/thread/id", 512);
             }
             return true;
         }
-        let thread = params["threadId"].as_str().or_else(|| {
-            params
-                .pointer("/thread/id")
-                .and_then(serde_json::Value::as_str)
-        });
         if thread.is_none() || thread != request.thread.as_deref() {
             return false;
         }
@@ -321,12 +277,7 @@ impl CodexRuntime {
             request.cancelled = true;
         }
         match method {
-            "item/completed"
-                if params
-                    .pointer("/item/type")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("agentMessage") =>
-            {
+            "item/completed" if text_at(params, "/item/type") == Some("agentMessage") => {
                 request.response = bounded_text(params, "/item/text", 1024);
                 if request.response.is_none() {
                     request.cancelled = true;
@@ -341,33 +292,21 @@ impl CodexRuntime {
                 }
             }
             "turn/completed" => {
-                let completed = params
-                    .pointer("/turn/status")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("completed");
-                request.result = if request.preempted
-                    && params
-                        .pointer("/turn/status")
-                        .and_then(Value::as_str)
-                        .is_some_and(|status| matches!(status, "interrupted" | "cancelled"))
-                {
-                    None
+                let status = text_at(params, "/turn/status");
+                let superseded =
+                    request.preempted && matches!(status, Some("interrupted" | "cancelled"));
+                if superseded {
+                    request.result = None;
                 } else {
-                    Some(
-                        if completed
-                            && (!request.cancelled || request.preempted)
-                            && request.response_bytes <= 1024
-                        {
-                            request
-                                .response
-                                .take()
-                                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                                .and_then(|value| value["title"].as_str().map(str::to_owned))
-                        } else {
-                            None
-                        },
-                    )
-                };
+                    let usable = status == Some("completed")
+                        && (!request.cancelled || request.preempted)
+                        && request.response_bytes <= 1024;
+                    let response = request.response.take().filter(|_| usable);
+                    request.result = Some(response.and_then(|raw| {
+                        let answer: Value = serde_json::from_str(&raw).ok()?;
+                        answer["title"].as_str().map(str::to_owned)
+                    }));
+                }
                 request.cancelled = true;
                 request.interrupted = true;
             }
@@ -380,10 +319,16 @@ impl CodexRuntime {
     }
 }
 
+fn text_at<'a>(value: &'a Value, path: &str) -> Option<&'a str> {
+    value.pointer(path)?.as_str()
+}
+
 fn bounded_text(value: &Value, path: &str, max_bytes: usize) -> Option<String> {
-    value
-        .pointer(path)?
-        .as_str()
+    text_at(value, path)
         .filter(|text| text.len() <= max_bytes)
         .map(str::to_owned)
+}
+
+fn bounded_id(value: &Value, path: &str) -> Option<String> {
+    bounded_text(value, path, 512).filter(|id| !id.is_empty())
 }

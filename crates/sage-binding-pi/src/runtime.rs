@@ -10,7 +10,7 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, ExternalId},
 };
 
-use super::{AdapterError, ModelSummary, Operation, Outbound, PiTranslator};
+use super::{AdapterError, ModelSummary, Outbound, PiTranslator, Request};
 
 mod construct;
 mod ingress;
@@ -19,34 +19,33 @@ mod request_types;
 mod support;
 
 pub(crate) use launch::PiLaunch;
-use request_types::{DeliveryPhase, RequestKind, RequestReservation};
+use request_types::{DenyIntent, DenyStage, Reservation, ThinkingRequest};
+pub(crate) use support::{thinking_select, ui_response};
 
 pub(super) struct TurnIntent {
     external_id: ExternalId,
     client_message_id: RequiredText<512>,
-    text_id: Option<ExternalId>,
-    text_snapshot: Option<sage_acp_core::ReplyStream>,
+    text: Option<support::OpenReply>,
+    thought: Option<support::OpenReply>,
     compaction_id: Option<ExternalId>,
     dialog_notices: u8,
-    thought_id: Option<ExternalId>,
-    thought_snapshot: Option<sage_acp_core::ReplyStream>,
     tools: BTreeMap<String, sage_acp_protocol::intent::NormalizedPayload>,
     tool_snapshot_bytes: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DenyStage {
-    Prepared,
-    Committed,
-    Queued,
-    Written,
-}
-
-pub(super) struct DenyIntent {
-    pub(super) request_id: ExternalId,
-    pub(super) command_id: String,
-    pub(super) stage: DenyStage,
-    pub(super) releases: bool,
+impl TurnIntent {
+    fn new(external_id: ExternalId, client_message_id: RequiredText<512>) -> Self {
+        Self {
+            external_id,
+            client_message_id,
+            text: None,
+            thought: None,
+            compaction_id: None,
+            dialog_notices: 0,
+            tools: BTreeMap::new(),
+            tool_snapshot_bytes: 0,
+        }
+    }
 }
 
 pub struct PiRuntime {
@@ -60,15 +59,14 @@ pub struct PiRuntime {
     session_file: Option<RequiredText<3072>>,
     pub(super) active_turn: Option<TurnIntent>,
     steering: support::Steering,
-    pub(super) deny: Option<DenyIntent>,
+    deny: Option<DenyIntent>,
     cancelled_dialogs: BTreeMap<String, DenyStage>,
     recent_cancelled_dialogs: VecDeque<String>,
     questions: support::Questions,
     staged_initialize: Option<Outbound>,
-    reservations: BTreeMap<u64, RequestReservation>,
+    reservations: BTreeMap<u64, Reservation>,
     next_egress: u64,
     next_item: u64,
-    pub(super) model_count: u16,
     pub(super) current_model: Option<String>,
     pub(super) available_models: Vec<ModelSummary>,
     pub(super) current_thinking: Option<String>,
@@ -81,9 +79,7 @@ pub struct PiRuntime {
     model_request: Option<(String, String)>,
     model_disagreed: bool,
     configuration_models_pending: bool,
-    pub(super) thinking_request_session: Option<ExternalId>,
-    pub(super) thinking_request_owner: Option<(SageAgentSessionId, RuntimeEpoch)>,
-    pub(super) thinking_request_command: Option<String>,
+    thinking_request: Option<ThinkingRequest>,
     pub(super) refresh_thinking_after_model: bool,
     pub(super) thinking_hydration_failed: bool,
     pub(super) initialized: bool,
@@ -219,7 +215,7 @@ impl HarnessAdapter for PiRuntime {
     }
 
     fn read_usage(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.begin_native(super::NativeRequest::SessionStats)
+        self.begin_native(Request::SessionStats, serde_json::Value::Null)
     }
 
     fn abandon_passive_read(&mut self) {
@@ -227,7 +223,7 @@ impl HarnessAdapter for PiRuntime {
     }
 
     fn fork_session(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.begin_fork()
+        self.begin_fork(None)
     }
 
     fn release_fork(
@@ -257,20 +253,18 @@ impl HarnessAdapter for PiRuntime {
             AdapterCommand::Steer { prompt, .. } => self.begin_steer(&prompt),
             AdapterCommand::Initialize => self.begin_initialize(),
             AdapterCommand::ModelPage { cursor: None } if self.initialized => {
-                self.begin_one(Operation::GetModels, RequestKind::Models)
+                self.ask(Request::Models)
             }
             AdapterCommand::ModelPage { .. } => Err(AdapterRuntimeError::UnsupportedCommand),
             AdapterCommand::NewSession {
                 model: Some(model), ..
             } if self.initialized && self.current_model.as_deref() == Some(model.as_str()) => {
-                self.begin_one(Operation::NewSession, RequestKind::NewSession)
+                self.ask(Request::NewSession)
             }
             AdapterCommand::NewSession { model: Some(_), .. } => {
                 Err(AdapterRuntimeError::UnsupportedCommand)
             }
-            AdapterCommand::NewSession { .. } if self.initialized => {
-                self.begin_one(Operation::NewSession, RequestKind::NewSession)
-            }
+            AdapterCommand::NewSession { .. } if self.initialized => self.ask(Request::NewSession),
             AdapterCommand::NewSession { .. } => Err(AdapterRuntimeError::Operation),
             AdapterCommand::ResumeSession {
                 external_session_id,
@@ -303,7 +297,7 @@ impl HarnessAdapter for PiRuntime {
                     return Ok(reply);
                 }
                 self.discard_bridge_edit();
-                self.begin_one(Operation::Abort, RequestKind::Cancel)
+                self.ask(Request::Abort)
             }
             AdapterCommand::Cancel => Err(AdapterRuntimeError::Operation),
             AdapterCommand::ResolvePermission {
@@ -376,24 +370,21 @@ impl HarnessAdapter for PiRuntime {
         if token.cancelled_permission_request().is_some() {
             return self.resolve_dialog_cancel(token, resolution);
         }
-        if token.deny_request().is_some() {
+        if let Some((id, _)) = token.deny_request() {
             if resolution == EgressResolution::Written {
-                self.question_reply_written(token.deny_request().expect("deny token").0);
+                self.question_reply_written(id);
             }
-            return self.resolve_deny(token, resolution);
+            return self.resolve_deny(&token, resolution);
         }
-        if token.allow_request().is_some() {
-            return match resolution {
-                EgressResolution::Queued => Ok(()),
-                EgressResolution::Written => {
-                    self.question_reply_written(token.allow_request().expect("allow token"));
-                    self.deny = None;
-                    Ok(())
-                }
-                EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown => Err(AdapterRuntimeError::EgressIntent),
-            };
+        if let Some(id) = token.allow_request() {
+            if resolution.is_undelivered() {
+                return Err(AdapterRuntimeError::EgressIntent);
+            }
+            if resolution == EgressResolution::Written {
+                self.question_reply_written(id);
+                self.deny = None;
+            }
+            return Ok(());
         }
         self.resolve_request(&token, resolution)
     }

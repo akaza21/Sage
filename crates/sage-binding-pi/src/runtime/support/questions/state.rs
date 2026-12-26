@@ -40,6 +40,11 @@ impl Questions {
     pub(in crate::runtime) fn cancelling(&self) -> bool {
         matches!(self.phase, Phase::Cancelling { .. })
     }
+    pub(in crate::runtime) fn settle(&mut self, id: &str) {
+        self.reply_pending = true;
+        self.visible = None;
+        self.settling = Some(id.to_owned());
+    }
     pub(super) fn start(&mut self) {
         self.phase = Phase::AwaitingAdoption;
     }

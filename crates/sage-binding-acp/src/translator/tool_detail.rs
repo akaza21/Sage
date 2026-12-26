@@ -1,162 +1,120 @@
-use serde_json::{Map, Value};
+use serde_json::{Value, json};
 
-use sage_acp_core::{MessageFields, normalized_label_text};
+use sage_acp_core::{MessageFields, collapse_windows_path_backslashes, normalized_label_text};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
-    intent::{ExternalId, FileChangeOperation, SafeResourceLocation, ToolCategory, ToolDetail},
+    intent::{FileChangeOperation, ToolCategory, ToolDetail},
     lifecycle::ToolState,
 };
-use sage_core::limits::{COMMAND_RESOURCE_LIMIT, DIFF_SIDE_BYTES_MAX};
+use sage_core::limits::DIFF_SIDE_BYTES_MAX;
 
-use super::decode::category_label;
-use super::diff_content::ContentOutcome;
-use super::diff_records::{DiffFacts, DiffObservation, FrameState};
+use super::decode::{Locations, category_label, first_field, first_string, first_text};
+use super::diff_content::{ContentOutcome, ToolFrame};
 use super::tool_classify::raw_input_path;
 use super::tool_mcp::{McpToolInfo, is_raw_mcp_title, mcp_title_tool_name};
 use super::tool_snapshots::map_location;
 use super::tool_web::{bounded_text, build_web_fetch_detail, build_web_search_detail};
-use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
-
-pub(super) struct ToolDetailInput<'a> {
-    pub id: &'a str,
-    pub category: ToolCategory,
-    pub update: &'a Map<String, Value>,
-    pub input_summary: Option<&'a str>,
-    pub mcp: Option<&'a McpToolInfo>,
-}
-
-pub(super) struct WriteCreateCtx<'a> {
-    pub id: &'a ExternalId,
-    pub category: ToolCategory,
-    pub state: ToolState,
-    pub update: &'a Map<String, Value>,
-    pub frame: FrameState,
-}
+use super::{Fields, ResourceMapper, StandardAcpTranslator, TranslationError};
 
 impl StandardAcpTranslator {
     pub(super) fn finalize_write_create(
         &mut self,
-        ctx: WriteCreateCtx<'_>,
-        resources: &impl ResourceMapper,
+        frame: &ToolFrame<'_, impl ResourceMapper>,
+        category: ToolCategory,
         outcome: &mut ContentOutcome,
     ) -> Result<ToolCategory, TranslationError> {
-        let WriteCreateCtx {
-            id,
-            mut category,
-            state,
-            update,
-            frame,
-        } = ctx;
-        if !self.has_pending_write(id.as_str()) {
-            self.record_pending_write(id.as_str(), capture_pending_write(category, update));
-        }
-        if state.is_terminal() {
-            let pending = self.take_pending_write(id.as_str());
-            if state == ToolState::Completed
+        let id = frame.id.as_str();
+        self.record_pending_write(id, || capture_pending_write(category, frame.update));
+        if frame.state.is_terminal() {
+            let pending = self.take_pending_write(id);
+            if frame.state == ToolState::Completed
                 && outcome.observed.is_empty()
-                && self
-                    .diff_record(&format!("{}:diff:0", id.as_str()))
-                    .is_none()
-                && let Some((path, content)) =
-                    should_synthesize_write_create(update, pending.as_ref())
+                && !self.turn.diffs.contains_key(&format!("{id}:diff:0"))
+                && let Some((path, content)) = pending
+                && let Some(entry) = created_file_entry(frame.update, &path, &content)
             {
-                self.synthesize_created_diff(id, &path, &content, resources, frame, outcome)?;
+                self.diff_events(frame, 0, &entry, outcome)?;
             }
         }
-        if category == ToolCategory::Edit
-            && !outcome.observed.is_empty()
-            && outcome
-                .observed
-                .iter()
-                .all(|(_, obs)| obs.facts.operation == FileChangeOperation::Created)
-        {
-            category = ToolCategory::Create;
-        }
-        Ok(category)
+        let mut operations = outcome
+            .observed
+            .iter()
+            .map(|(_, seen)| seen.facts.operation);
+        let created = !outcome.observed.is_empty()
+            && operations.all(|operation| operation == FileChangeOperation::Created);
+        Ok(match category {
+            ToolCategory::Edit if created => ToolCategory::Create,
+            _ => category,
+        })
     }
 
     pub(super) fn update_tool_detail(
         &mut self,
-        input: ToolDetailInput<'_>,
-        observed: &[(String, DiffObservation)],
-        resources: &impl ResourceMapper,
+        frame: &ToolFrame<'_, impl ResourceMapper>,
+        category: ToolCategory,
+        mcp: Option<&McpToolInfo>,
+        operation: Option<FileChangeOperation>,
     ) {
-        let facts: Vec<_> = observed
-            .iter()
-            .map(|(k, o)| (k.clone(), o.facts.clone()))
-            .collect();
-        self.update_tool_detail_facts(input, &facts, resources);
-    }
-
-    pub(super) fn update_tool_detail_facts(
-        &mut self,
-        input: ToolDetailInput<'_>,
-        observed: &[(String, DiffFacts)],
-        resources: &impl ResourceMapper,
-    ) {
-        let tracked_mcp = self
-            .tracked_mcp_tool(input.id)
-            .map(|(s, t)| (s.to_owned(), t.to_owned()));
-        let mcp_pair = input
-            .mcp
-            .map(|m| {
-                (
-                    m.server.as_str(),
-                    m.tool_name.as_str(),
-                    m.display_title.as_ref().map(SafeText::as_str),
-                )
-            })
-            .or_else(|| {
-                tracked_mcp
-                    .as_ref()
-                    .map(|(s, t)| (s.as_str(), t.as_str(), None))
-            });
-        let detail = build_tool_detail(
-            &input,
-            observed,
-            mcp_pair,
-            self.tool_detail(input.id),
-            resources,
-        );
-        self.record_tool_detail(input.id, detail);
+        let id = frame.id.as_str();
+        let record = self.record(id);
+        let input = record.and_then(|record| record.input.as_ref().map(SafeText::as_str));
+        let previous = record.and_then(|record| record.detail.as_ref());
+        let update = frame.update;
+        let detail = match category {
+            ToolCategory::WebSearch => build_web_search_detail(update, input, previous),
+            ToolCategory::Fetch => build_web_fetch_detail(update, previous),
+            ToolCategory::Read => build_read_detail(update),
+            ToolCategory::Search => build_search_detail(update, input, previous),
+            ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete => {
+                operation.map(|operation| file_change_detail(operation, Locations::default()))
+            }
+            ToolCategory::Move => {
+                let originals = move_original_resources(update, frame.resources);
+                let moved = !originals.as_slice().is_empty();
+                operation
+                    .or(moved.then_some(FileChangeOperation::Updated))
+                    .map(|operation| file_change_detail(operation, originals))
+            }
+            ToolCategory::Mcp => match mcp {
+                Some(info) => build_mcp_detail(
+                    info.server.as_str(),
+                    info.tool_name.as_str(),
+                    info.display_title.as_ref().map(SafeText::as_str),
+                    previous,
+                ),
+                None => self
+                    .tracked_mcp_tool(id)
+                    .and_then(|(server, tool)| build_mcp_detail(server, tool, None, previous)),
+            },
+            _ => None,
+        };
+        if detail.is_some() {
+            self.record_mut(id).detail = detail;
+        }
     }
 
     pub(super) fn resolve_tool_label(
         &mut self,
         id: &str,
-        update: &Map<String, Value>,
+        update: &Fields,
         category: ToolCategory,
         mcp: Option<&McpToolInfo>,
     ) -> Result<SafeText<512>, TranslationError> {
-        if category == ToolCategory::Mcp
-            && let Some(info) = mcp
-        {
-            self.tool_labels
-                .insert(id.to_owned(), info.tool_label.clone());
-            return Ok(info.tool_label.clone());
-        }
-        if category == ToolCategory::Mcp
-            && let Some(tool_name) = mcp_title_tool_name(update)
-        {
-            let label = normalized_label_text::<512>("toolLabel", tool_name)?;
-            self.tool_labels.insert(id.to_owned(), label.clone());
-            return Ok(label);
-        }
-        if let Some(title) = update
-            .text("title")
-            .filter(|title| !title.trim().is_empty())
-            .filter(|title| {
-                !(category == ToolCategory::Mcp
-                    && is_raw_mcp_title(title)
-                    && self.tool_labels.contains_key(id))
-            })
-        {
-            let clean = sage_acp_core::collapse_windows_path_backslashes(title);
-            let label = normalized_label_text::<512>("toolLabel", clean.as_ref())?;
-            self.tool_labels.insert(id.to_owned(), label.clone());
-            return Ok(label);
-        }
-        self.stated_or_fallback_label(id, category)
+        let is_mcp = category == ToolCategory::Mcp;
+        let labelled = self.record(id).is_some_and(|record| record.label.is_some());
+        let label = if let Some(info) = mcp.filter(|_| is_mcp) {
+            info.tool_label.clone()
+        } else if let Some(name) = mcp_title_tool_name(update).filter(|_| is_mcp) {
+            normalized_label_text("toolLabel", name)?
+        } else if let Some(title) = update.text("title").filter(|title| {
+            !title.trim().is_empty() && !(is_mcp && labelled && is_raw_mcp_title(title))
+        }) {
+            normalized_label_text("toolLabel", &collapse_windows_path_backslashes(title))?
+        } else {
+            return self.stated_or_fallback_label(id, category);
+        };
+        self.record_mut(id).label = Some(label.clone());
+        Ok(label)
     }
 
     pub(super) fn stated_or_fallback_label(
@@ -164,228 +122,141 @@ impl StandardAcpTranslator {
         id: &str,
         category: ToolCategory,
     ) -> Result<SafeText<512>, TranslationError> {
-        if let Some(label) = self.tool_labels.get(id) {
+        let record = self.record(id);
+        if let Some(label) = record.and_then(|record| record.label.as_ref()) {
             return Ok(label.clone());
         }
-        if category == ToolCategory::Execute
-            && let Some(command) = self.tool_inputs.get(id)
-            && let Ok(label) = normalized_label_text::<512>("toolLabel", command.as_str())
+        let command = record.and_then(|record| record.input.as_ref());
+        if let Some(command) = command.filter(|_| category == ToolCategory::Execute)
+            && let Ok(label) = normalized_label_text("toolLabel", command.as_str())
         {
             return Ok(label);
         }
-        SafeText::new("toolLabel", category_label(self.profile, category)).map_err(Into::into)
+        Ok(SafeText::new(
+            "toolLabel",
+            category_label(self.profile, category),
+        )?)
     }
 }
 
-fn capture_pending_write(
-    category: ToolCategory,
-    update: &Map<String, Value>,
-) -> Option<(String, String)> {
-    if !matches!(category, ToolCategory::Edit | ToolCategory::Create) {
-        return None;
-    }
-    let input = update.get("rawInput")?.as_object()?;
-    if ["oldString", "oldText", "Target", "old_string"]
-        .iter()
-        .any(|k| input.contains_key(*k))
+fn capture_pending_write(category: ToolCategory, update: &Fields) -> Option<(String, String)> {
+    let input = update.object("rawInput")?;
+    let replaces_text = ["oldString", "oldText", "Target", "old_string"];
+    if !matches!(category, ToolCategory::Edit | ToolCategory::Create)
+        || first_field(input, &replaces_text).is_some()
     {
         return None;
     }
     let path = raw_input_path(update)?;
-    let content = input
-        .get("content")
-        .or_else(|| input.get("Content"))
-        .and_then(Value::as_str)?;
+    let content = first_field(input, &["content", "Content"])?.as_str()?;
     (content.len() <= DIFF_SIDE_BYTES_MAX).then(|| (path.to_owned(), content.to_owned()))
 }
 
-fn should_synthesize_write_create(
-    update: &Map<String, Value>,
-    pending_write: Option<&(String, String)>,
-) -> Option<(String, String)> {
-    let (saved_path, content) = pending_write?;
-    let meta = update
-        .get("rawOutput")
-        .and_then(|v| v.get("metadata"))
-        .and_then(Value::as_object);
-    if meta.and_then(|m| m.get("exists")).and_then(Value::as_bool) != Some(false) {
-        return None;
-    }
-    let path = meta
-        .and_then(|m| m.get("filepath").or_else(|| m.get("filePath")))
+fn output_metadata(update: &Fields) -> Option<&Fields> {
+    update.get("rawOutput")?.object("metadata")
+}
+
+fn created_file_entry(update: &Fields, path: &str, content: &str) -> Option<Value> {
+    let meta = output_metadata(update).filter(|meta| meta.flag("exists") == Some(false))?;
+    let path = first_field(meta, &["filepath", "filePath"])
         .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(saved_path.as_str());
-    Some((path.to_owned(), content.clone()))
+        .filter(|path| !path.trim().is_empty())
+        .unwrap_or(path);
+    Some(json!({ "type": "diff", "path": path, "newText": content }))
 }
 
-fn build_tool_detail(
-    input: &ToolDetailInput<'_>,
-    observed: &[(String, DiffFacts)],
-    mcp: Option<(&str, &str, Option<&str>)>,
-    previous: Option<&ToolDetail>,
-    resources: &impl ResourceMapper,
-) -> Option<ToolDetail> {
-    match input.category {
-        ToolCategory::WebSearch => {
-            build_web_search_detail(input.update, input.input_summary, previous)
-        }
-        ToolCategory::Fetch => build_web_fetch_detail(input.update, previous),
-        ToolCategory::Read => build_read_detail(input.update, previous),
-        ToolCategory::Search => build_search_detail(input.update, input.input_summary, previous),
-        ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete | ToolCategory::Move => {
-            build_file_change_detail(input.category, input.update, observed, resources)
-                .or_else(|| previous.cloned())
-        }
-        ToolCategory::Mcp => build_mcp_detail(mcp, previous),
-        _ => previous.cloned(),
-    }
-}
-
-fn build_read_detail(
-    update: &Map<String, Value>,
-    previous: Option<&ToolDetail>,
-) -> Option<ToolDetail> {
-    let display = update
-        .get("rawOutput")
-        .and_then(|v| v.pointer("/metadata/display"))
-        .and_then(Value::as_object);
+fn build_read_detail(update: &Fields) -> Option<ToolDetail> {
+    let display = output_metadata(update).and_then(|meta| meta.object("display"));
     let input = update.object("rawInput");
-    let pick_u32 = |map: Option<&Map<String, Value>>, keys: &[&str]| -> Option<u32> {
-        keys.iter()
-            .find_map(|k| map?.get(*k).and_then(Value::as_u64))
-            .and_then(|n| u32::try_from(n).ok())
+    let line = |map: Option<&Fields>, keys: &[&str]| -> Option<u32> {
+        let stated = keys.iter().find_map(|key| map?.number(key))?;
+        stated.try_into().ok()
     };
-    let line_start = pick_u32(display, &["lineStart", "startLine"])
-        .or_else(|| pick_u32(input, &["StartLine", "start_line", "offset"]));
-    let line_end = pick_u32(display, &["lineEnd", "endLine"])
-        .or_else(|| pick_u32(input, &["EndLine", "end_line"]));
-    if line_start.is_none() && line_end.is_none() {
-        return previous.cloned();
-    }
-    Some(ToolDetail::Read {
+    let line_start = line(display, &["lineStart", "startLine"])
+        .or_else(|| line(input, &["StartLine", "start_line", "offset"]));
+    let line_end =
+        line(display, &["lineEnd", "endLine"]).or_else(|| line(input, &["EndLine", "end_line"]));
+    (line_start.is_some() || line_end.is_some()).then_some(ToolDetail::Read {
         line_start,
         line_end,
     })
 }
 
 fn build_search_detail(
-    update: &Map<String, Value>,
+    update: &Fields,
     input_summary: Option<&str>,
     previous: Option<&ToolDetail>,
 ) -> Option<ToolDetail> {
-    let prev = match previous {
+    let (earlier_query, earlier_count, earlier_truncated) = match previous {
         Some(ToolDetail::Search {
             query,
             match_count,
             truncated,
-        }) => Some((query, *match_count, *truncated)),
-        _ => None,
+        }) => (Some(query), *match_count, *truncated),
+        _ => (None, None, false),
     };
-    let input = update.object("rawInput");
-    let query = input
-        .and_then(|m| {
-            ["pattern", "Pattern", "query", "Query"]
-                .iter()
-                .find_map(|k| m.get(*k).and_then(Value::as_str))
-        })
+    let query = update
+        .object("rawInput")
+        .and_then(|input| first_string(input, &["pattern", "Pattern", "query", "Query"]))
         .or(input_summary)
-        .and_then(|q| bounded_text::<512>("searchQuery", q))
-        .or_else(|| prev.map(|(q, _, _)| q.clone()))?;
-    let meta = update
-        .get("rawOutput")
-        .and_then(|v| v.get("metadata"))
-        .and_then(Value::as_object);
-    let match_count = meta
-        .and_then(|m| m.get("matches"))
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .or_else(|| prev.and_then(|(_, m, _)| m));
-    let truncated = meta
-        .and_then(|m| m.get("truncated"))
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| prev.is_some_and(|(_, _, t)| t));
+        .and_then(|query| bounded_text("searchQuery", query))
+        .or_else(|| earlier_query.cloned())?;
+    let meta = output_metadata(update);
+    let matches = meta.and_then(|meta| meta.number("matches")?.try_into().ok());
+    let truncated = meta.and_then(|meta| meta.flag("truncated"));
     Some(ToolDetail::Search {
         query,
-        match_count,
-        truncated,
+        match_count: matches.or(earlier_count),
+        truncated: truncated.unwrap_or(earlier_truncated),
     })
 }
 
-fn move_original_resources(
-    update: &Map<String, Value>,
-    resources: &impl ResourceMapper,
-) -> BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT> {
-    let Some(input) = update.object("rawInput") else {
-        return BoundedVec::default();
-    };
-    let mut originals = Vec::new();
-    for key in [
-        "old_path",
-        "oldPath",
-        "source",
-        "source_path",
-        "sourcePath",
-        "SourcePath",
-        "from",
-        "src",
-    ] {
-        if let Some(raw) = input.text(key).map(str::trim).filter(|s| !s.is_empty()) {
-            originals.push(map_location(raw, resources));
-            break;
-        }
-    }
-    BoundedVec::new("moveOriginalResources", originals).unwrap_or_default()
+fn move_original_resources(update: &Fields, resources: &impl ResourceMapper) -> Locations {
+    let original = update.object("rawInput").and_then(|input| {
+        first_text(
+            input,
+            &[
+                "old_path",
+                "oldPath",
+                "source",
+                "source_path",
+                "sourcePath",
+                "SourcePath",
+                "from",
+                "src",
+            ],
+        )
+    });
+    let originals = original.map(|path| map_location(path, resources));
+    BoundedVec::new("moveOriginalResources", Vec::from_iter(originals)).unwrap_or_default()
 }
 
-fn build_file_change_detail(
-    category: ToolCategory,
-    update: &Map<String, Value>,
-    observed: &[(String, DiffFacts)],
-    resources: &impl ResourceMapper,
-) -> Option<ToolDetail> {
-    let original_resources = if category == ToolCategory::Move {
-        move_original_resources(update, resources)
-    } else {
-        BoundedVec::default()
-    };
-    if let Some((_, first)) = observed.first() {
-        return Some(ToolDetail::FileChange {
-            operation: first.operation,
-            additions: None,
-            deletions: None,
-            preview_hunk: None,
-            original_resources,
-        });
+fn file_change_detail(operation: FileChangeOperation, original_resources: Locations) -> ToolDetail {
+    ToolDetail::FileChange {
+        operation,
+        additions: None,
+        deletions: None,
+        preview_hunk: None,
+        original_resources,
     }
-    if category == ToolCategory::Move && !original_resources.as_slice().is_empty() {
-        return Some(ToolDetail::FileChange {
-            operation: FileChangeOperation::Updated,
-            additions: None,
-            deletions: None,
-            preview_hunk: None,
-            original_resources,
-        });
-    }
-    None
 }
 
 fn build_mcp_detail(
-    mcp: Option<(&str, &str, Option<&str>)>,
+    server: &str,
+    tool: &str,
+    title: Option<&str>,
     previous: Option<&ToolDetail>,
 ) -> Option<ToolDetail> {
-    let (server_str, tool_str, title_str) = mcp?;
-    let prev_title = match previous {
+    let earlier_title = match previous {
         Some(ToolDetail::Mcp { display_title, .. }) => display_title.clone(),
         _ => None,
     };
-    let display_title = title_str
-        .and_then(|t| normalized_label_text::<256>("mcpTitle", t).ok())
-        .or(prev_title);
     Some(ToolDetail::Mcp {
-        server: normalized_label_text::<128>("mcpServer", server_str).ok()?,
-        tool: normalized_label_text::<128>("mcpTool", tool_str).ok()?,
-        display_title,
+        server: normalized_label_text("mcpServer", server).ok()?,
+        tool: normalized_label_text("mcpTool", tool).ok()?,
+        display_title: title
+            .and_then(|title| normalized_label_text("mcpTitle", title).ok())
+            .or(earlier_title),
         read_only: false,
     })
 }

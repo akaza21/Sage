@@ -1,18 +1,20 @@
-use super::{AdapterError, TerminalOutcome};
+use sage_acp_protocol::lifecycle::TurnState;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use super::AdapterError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum TurnPhase {
+    #[default]
     Reserved,
     AwaitingAcknowledgment,
     AwaitingModel,
     ModelRunning,
     ModelEnded,
-    Settled(TerminalOutcome),
+    Settled(TurnState),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct TurnLifecycle {
-    pub(super) owner: u64,
     pub(super) phase: TurnPhase,
     command: bool,
     prompt_failed: bool,
@@ -21,23 +23,11 @@ pub(super) struct TurnLifecycle {
 }
 
 impl TurnLifecycle {
-    pub(super) fn new(owner: u64) -> Self {
+    pub(super) fn new(command: bool) -> Self {
         Self {
-            owner,
-            phase: TurnPhase::Reserved,
-            command: false,
-            prompt_failed: false,
-            pending_aborts: 0,
-            abort_accepted: false,
+            command,
+            ..Self::default()
         }
-    }
-
-    pub(super) fn mark_command(&mut self) -> Result<(), AdapterError> {
-        if self.phase != TurnPhase::Reserved {
-            return Err(AdapterError::EventSequence);
-        }
-        self.command = true;
-        Ok(())
     }
 
     pub(super) fn is_command(&self) -> bool {
@@ -93,7 +83,7 @@ impl TurnLifecycle {
         }
     }
 
-    pub(super) fn terminal(&self) -> Option<TerminalOutcome> {
+    pub(super) fn terminal(&self) -> Option<TurnState> {
         match self.phase {
             TurnPhase::Settled(outcome) => Some(outcome),
             _ => None,
@@ -102,8 +92,8 @@ impl TurnLifecycle {
 
     pub(super) fn settle(
         &mut self,
-        incoming: TerminalOutcome,
-    ) -> Result<Option<TerminalOutcome>, AdapterError> {
+        incoming: TurnState,
+    ) -> Result<Option<TurnState>, AdapterError> {
         let outcome = self.outcome(incoming);
         match self.terminal() {
             Some(current) if current == outcome => Ok(None),
@@ -128,11 +118,11 @@ impl TurnLifecycle {
         self.abort_accepted || self.pending_aborts > 0
     }
 
-    fn outcome(&self, incoming: TerminalOutcome) -> TerminalOutcome {
+    fn outcome(&self, incoming: TurnState) -> TurnState {
         if self.stopping() {
-            TerminalOutcome::Cancelled
+            TurnState::Cancelled
         } else if self.prompt_failed {
-            TerminalOutcome::Failed
+            TurnState::Failed
         } else {
             incoming
         }

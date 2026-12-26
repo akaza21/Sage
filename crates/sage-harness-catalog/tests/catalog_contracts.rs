@@ -6,7 +6,6 @@ use sage_acp_core::{
 };
 use sage_acp_service::{BindingRegistry, CodexAdmissionRefusal};
 use sage_acp_store::SIMULATOR_ID;
-use sage_binding_acp::StandardAcpBindingSource;
 use sage_binding_codex::CodexBindingRegistration;
 use sage_core::error::AppError;
 use sage_domain::harness::{
@@ -163,7 +162,8 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
     reg.apply_custom_acp_agents(&[make("custom-acp-12", &absent), make("custom-acp-1", &exe)]);
     reg.custom_acp("custom-acp-1")
         .unwrap()
-        .record_sign_in("Team sign-in.");
+        .sign_in
+        .record("Team sign-in.", Vec::new());
     let defs = cat.definitions();
     let custom: Vec<_> = defs.iter().filter(|d| d.source == "custom").collect();
     assert_eq!(custom.len(), 2);
@@ -176,6 +176,12 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
     reg.apply_custom_acp_agents(&[make("custom-acp-5", &exe)]);
     assert_eq!(cat.install_state_of("custom-acp-1"), None);
     assert_eq!(cat.install_state_of("custom-acp-5"), Some(State::Available));
+    let admitted = reg.resolve("custom-acp-5").unwrap();
+    assert_eq!(
+        admitted.binding_id(),
+        "custom-acp-5",
+        "chats are saved under it"
+    );
     let binding = reg.custom_acp("custom-acp-5").unwrap().admitted().unwrap();
     assert_eq!(
         binding.binding_digest_hex(),

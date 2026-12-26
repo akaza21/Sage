@@ -10,7 +10,6 @@ use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
 use super::super::PiRuntime;
 use super::identity::external;
-use crate::ToolOutcome;
 use crate::bridge::files::Prepared;
 use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory};
 
@@ -68,8 +67,7 @@ impl PiRuntime {
         external_id: String,
         name: String,
         path: Option<String>,
-        command: Option<String>,
-        detail: Option<String>,
+        input: Option<String>,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
         let id = external("piItemId", external_id.clone())?;
@@ -81,13 +79,7 @@ impl PiRuntime {
             }
             _ => path,
         });
-        let payload = tool_start_payload(
-            name,
-            path.as_deref(),
-            command.as_deref(),
-            detail.as_deref(),
-            resources,
-        )?;
+        let payload = tool_start_payload(name, path.as_deref(), input.as_deref(), resources)?;
         self.cache_tool(external_id, payload.clone(), false)?;
         self.item(
             id,
@@ -127,7 +119,7 @@ impl PiRuntime {
     pub(super) fn tool_terminal(
         &mut self,
         external_id: String,
-        outcome: ToolOutcome,
+        outcome: ToolState,
         output: Option<String>,
         exit_code: Option<i32>,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
@@ -135,51 +127,48 @@ impl PiRuntime {
 
         let outcome = match self.bridge.as_ref() {
             Some(bridge)
-                if outcome == ToolOutcome::Failed && bridge.declined.contains(&external_id) =>
+                if outcome == ToolState::Failed && bridge.declined.contains(&external_id) =>
             {
-                ToolOutcome::Declined
+                ToolState::Declined
             }
             _ => outcome,
         };
 
-        let output = output
-            .filter(|_| outcome != ToolOutcome::Completed || !self.is_edit_tool(&external_id));
+        let output =
+            output.filter(|_| outcome != ToolState::Completed || !self.is_edit_tool(&external_id));
         let mut payload = self.update_tool(&external_id, output, true)?;
         if let (Some(code), NormalizedPayload::ToolCall { execution, .. }) =
             (exit_code, &mut payload)
         {
             execution.exit_code = Some(code);
         }
-        let (lifecycle, state) = match outcome {
-            ToolOutcome::Completed => (ItemLifecycle::Completed, ToolState::Completed),
-            ToolOutcome::Failed => (ItemLifecycle::Failed, ToolState::Failed),
-            ToolOutcome::Declined => (ItemLifecycle::Cancelled, ToolState::Declined),
-            ToolOutcome::Cancelled => (ItemLifecycle::Cancelled, ToolState::Cancelled),
+        let lifecycle = match outcome {
+            ToolState::Completed => ItemLifecycle::Completed,
+            ToolState::Failed => ItemLifecycle::Failed,
+            _ => ItemLifecycle::Cancelled,
         };
-        self.item(id, lifecycle, Some(state), payload)
+        self.item(id, lifecycle, Some(outcome), payload)
     }
 }
 
 pub(super) fn tool_start_payload(
     name: String,
     path: Option<&str>,
-    command: Option<&str>,
-    detail: Option<&str>,
+    input: Option<&str>,
     resources: &dyn ResourceMapper,
 ) -> Result<NormalizedPayload, AdapterRuntimeError> {
     let mut execution = ToolExecution::default();
     let roots = resources.lexical_roots();
-    let sanitize_input = |raw: &str| {
+    let input_summary = input.and_then(|raw| {
         sage_acp_core::sanitize_command_summary_with_roots(raw, &roots)
             .ok()
-            .filter(|s| !s.as_str().trim().is_empty())
-    };
+            .filter(|summary| !summary.as_str().trim().is_empty())
+    });
     let (category, label, locations, input_summary) = if let Some((server, tool)) =
         super::identity::parse_mcp_tool(&name)
         && let Ok(server_text) = SafeText::new("mcpServer", server)
     {
         execution.mcp_server = Some(Box::new(server_text));
-        let input_summary = detail.and_then(sanitize_input);
         (
             ToolCategory::Mcp,
             tool.to_owned(),
@@ -216,11 +205,6 @@ pub(super) fn tool_start_payload(
             }) => Some(resource.relative_path.as_str()),
             _ => None,
         };
-        let input_summary = match category {
-            ToolCategory::Execute => command.or(detail).and_then(sanitize_input),
-            ToolCategory::Search | ToolCategory::Think => detail.and_then(sanitize_input),
-            _ => None,
-        };
         let label = tool_label(&name, shown, input_summary.as_ref().map(SafeText::as_str));
         let locations = match location {
             Some(location) => BoundedVec::<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>::new(
@@ -230,6 +214,7 @@ pub(super) fn tool_start_payload(
             .or_frame()?,
             None => Default::default(),
         };
+        let input_summary = input_summary.filter(|_| category != ToolCategory::Other);
         (category, label, locations, input_summary)
     };
     Ok(NormalizedPayload::ToolCall {
@@ -243,45 +228,28 @@ pub(super) fn tool_start_payload(
     })
 }
 
-fn first_non_empty_line(s: &str) -> &str {
-    s.lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("")
-}
-
 fn tool_label(name: &str, path: Option<&str>, input: Option<&str>) -> String {
-    let input_line = input.map(first_non_empty_line).filter(|s| !s.is_empty());
+    let input = input.and_then(|input| input.lines().map(str::trim).find(|line| !line.is_empty()));
+    let searched = |verb: &str| match (input, path) {
+        (Some(pattern), Some(path)) => format!("{verb} {pattern} in {path}"),
+        (Some(pattern), None) => format!("{verb} {pattern}"),
+        (None, Some(path)) => format!("Searched {path}"),
+        (None, None) => "Searched files".into(),
+    };
+    let named = |prefix: &str, unnamed: &str| {
+        input.map_or_else(|| unnamed.to_owned(), |input| format!("{prefix}{input}"))
+    };
     match name {
         "read" => format!("Read {}", path.unwrap_or("a file")),
         "edit" => format!("Edited {}", path.unwrap_or("a file")),
         "write" => format!("Wrote {}", path.unwrap_or("a file")),
-        "grep" => match (input_line, path) {
-            (Some(pat), Some(p)) => format!("Search {pat} in {p}"),
-            (Some(pat), None) => format!("Search {pat}"),
-            (None, Some(p)) => format!("Searched {p}"),
-            (None, None) => "Searched files".into(),
-        },
-        "find" => match (input_line, path) {
-            (Some(pat), Some(p)) => format!("Find {pat} in {p}"),
-            (Some(pat), None) => format!("Find {pat}"),
-            (None, Some(p)) => format!("Searched {p}"),
-            (None, None) => "Searched files".into(),
-        },
+        "grep" => searched("Search"),
+        "find" => searched("Find"),
         "ls" => format!("Listed {}", path.unwrap_or("a folder")),
-        "tool_search" => match input_line {
-            Some(q) => format!("Search tools: {q}"),
-            None => "Search tools".into(),
-        },
-        "codemode" => match input_line {
-            Some(line) => format!("codemode: {line}"),
-            None => "Run codemode".into(),
-        },
+        "tool_search" => named("Search tools: ", "Search tools"),
+        "codemode" => named("codemode: ", "Run codemode"),
         "ask_question" => "Ask user".into(),
-        "bash" | "powershell" => match input_line {
-            Some(cmd) => cmd.to_owned(),
-            None => "Shell command".into(),
-        },
+        "bash" | "powershell" => named("", "Shell command"),
         _ => name.into(),
     }
 }

@@ -13,6 +13,7 @@ use super::viewport_hygiene::desktop_viewport_needs_sync;
 use super::warm_start::ViewportSpec;
 use super::worker::{StartMode, WorkerCommand};
 use super::{BrowserPane, DeviceViewport, EngineSurface};
+use crate::later;
 use crate::ui::toast;
 
 const RESIZE_SYNC_INTERVAL: Duration = Duration::from_millis(100);
@@ -191,9 +192,8 @@ impl BrowserPane {
         self.clear_resize_state();
         self.remember_synced_viewport(&vp);
         self.send_worker(WorkerCommand::SetViewport(vp));
-        self.resize_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(RESIZE_SYNC_INTERVAL).await;
-            let _ = this.update(cx, |this, cx| this.finish_resize_cooldown(cx));
+        self.resize_task = Some(later::after(RESIZE_SYNC_INTERVAL, cx, move |this, cx| {
+            this.finish_resize_cooldown(cx)
         }));
     }
 

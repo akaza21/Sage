@@ -1,8 +1,11 @@
 use sage_acp_core::{AdapterRuntimeError, LaunchSpec};
-use std::{path::PathBuf, process::Command};
+use std::{ffi::OsString, path::PathBuf, process::Command};
 
 pub(super) struct TitleLaunch {
-    command: Command,
+    program: OsString,
+    args: Vec<OsString>,
+    environment: Vec<(OsString, OsString)>,
+    directory: PathBuf,
     configuration: Vec<(PathBuf, Option<String>)>,
 }
 
@@ -26,25 +29,18 @@ impl TitleLaunch {
         ];
         let configuration = paths
             .into_iter()
-            .map(|path| {
-                let digest = fingerprint(&path)?;
-                Some((path, digest))
-            })
+            .map(|path| fingerprint(&path).map(|digest| (path, digest)))
             .collect::<Option<Vec<_>>>()?;
         let (program, entry_args) = sage_core::win32_path::ordinary_invocation(
             &spec.artifact.canonical_absolute_path,
             std::slice::from_ref(spec.fixed_args.as_slice().first()?),
         );
-        let cwd = sage_core::win32_path::simplified(spec.project_root.as_path());
-        let mut command = Command::new(&program);
-        command
-            .args(&entry_args)
-            .args(super::title_request::TITLE_ARGS)
-            .env_clear()
-            .envs(environment.iter().cloned())
-            .current_dir(&cwd);
+        let title_args = super::title_request::TITLE_ARGS.iter().map(OsString::from);
         Some(Self {
-            command,
+            program: program.into(),
+            args: entry_args.into_iter().chain(title_args).collect(),
+            environment: environment.to_vec(),
+            directory: sage_core::win32_path::simplified(spec.project_root.as_path()),
             configuration,
         })
     }
@@ -61,17 +57,13 @@ impl TitleLaunch {
         if model.provider.is_empty() || model.id.is_empty() {
             return Err(AdapterRuntimeError::LaunchUnavailable);
         }
-        let mut command = Command::new(self.command.get_program());
-        command.args(self.command.get_args()).env_clear();
-        for (key, value) in self.command.get_envs() {
-            if let Some(value) = value {
-                command.env(key, value);
-            }
-        }
-        if let Some(directory) = self.command.get_current_dir() {
-            command.current_dir(directory);
-        }
-        command.args(["--provider", &model.provider, "--model", &model.id]);
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.args)
+            .args(["--provider", &model.provider, "--model", &model.id])
+            .env_clear()
+            .envs(self.environment.iter().cloned())
+            .current_dir(&self.directory);
         Ok(command)
     }
 }

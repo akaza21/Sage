@@ -4,30 +4,22 @@ use sage_acp_store::SIMULATOR_ID;
 use sage_domain::harness::HarnessInstallState;
 
 impl HarnessCatalog {
-    pub(crate) fn codex_install_state(&self) -> HarnessInstallState {
-        if self.discovered.is_pending() || self.discovered.is_version_checking("codex") {
-            return HarnessInstallState::Detecting;
-        }
-        if self.registry.codex_admission().is_available() {
-            HarnessInstallState::Available
-        } else if self.discovered("codex").is_some() || self.observed_codex_present() {
-            HarnessInstallState::Unavailable
-        } else {
-            HarnessInstallState::NotInstalled
-        }
-    }
-
     pub(crate) fn install_state(&self, harness_id: &str) -> HarnessInstallState {
         if self.discovered.is_pending() || self.discovered.is_version_checking(harness_id) {
             return HarnessInstallState::Detecting;
         }
-        if self
-            .registry
-            .for_harness(harness_id)
-            .is_some_and(|record| record.admission_available())
-        {
+        let is_codex = harness_id == "codex";
+        let available = if is_codex {
+            self.registry.codex_admission().is_available()
+        } else {
+            let record = self.registry.for_harness(harness_id);
+            record.is_some_and(|record| record.admission_available())
+        };
+        if available {
             HarnessInstallState::Available
-        } else if self.discovered(harness_id).is_some() {
+        } else if self.discovered(harness_id).is_some()
+            || (is_codex && self.observed_codex_present())
+        {
             HarnessInstallState::Unavailable
         } else {
             HarnessInstallState::NotInstalled
@@ -46,7 +38,6 @@ impl HarnessCatalog {
     ) -> Option<HarnessInstallState> {
         match harness_id {
             SIMULATOR_ID => simulator_admission(simulator_in_catalog),
-            "codex" => Some(self.codex_install_state()),
             custom if sage_acp_core::custom_acp_number(custom).is_some() => {
                 self.custom_acp_install_state(custom)
             }

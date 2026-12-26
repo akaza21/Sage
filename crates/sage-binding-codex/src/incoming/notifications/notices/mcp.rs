@@ -1,7 +1,7 @@
 use super::{
     CodexAdapter, ID_BYTES, IngressDisposition, IngressError, REAUTHENTICATION_REQUIRED,
-    RequiredText, SessionNoticeLevel, SessionScopedEvent, clean, human, identity, notice,
-    record_unprojected, single,
+    RequiredText, SessionNoticeLevel, SessionScopedEvent, clean, human, notice, single,
+    unprojected,
 };
 use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
@@ -11,35 +11,24 @@ pub(in super::super) fn mcp_oauth_completed(
     adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let Some(_name) = params
-        .text("name")
-        .filter(|name| !name.is_empty() && name.len() <= ID_BYTES)
-    else {
-        record_unprojected("mcpServer/oauthLogin/completed");
-        return Ok(IngressDisposition::IgnoredLate);
+    let named = |key| {
+        params
+            .text(key)
+            .filter(|value| !value.is_empty() && value.len() <= ID_BYTES)
     };
-    if params.flag("success").is_none() {
-        record_unprojected("mcpServer/oauthLogin/completed");
-        return Ok(IngressDisposition::IgnoredLate);
+    if named("name").is_none() || params.flag("success").is_none() {
+        return unprojected("mcpServer/oauthLogin/completed");
     }
-    if let Some(thread) = params.get("threadId").filter(|value| !value.is_null()) {
-        let Some(thread) = thread
-            .as_str()
-            .filter(|t| !t.is_empty() && t.len() <= ID_BYTES)
-        else {
-            record_unprojected("mcpServer/oauthLogin/completed");
-            return Ok(IngressDisposition::IgnoredLate);
+    if params.get("threadId").is_some_and(|id| !id.is_null()) {
+        let Some(thread) = named("threadId") else {
+            return unprojected("mcpServer/oauthLogin/completed");
         };
-        let Some(bound) = adapter.bound_thread_id() else {
+        if adapter.bound_thread_id().is_none() {
             return Ok(IngressDisposition::IgnoredLate);
-        };
-        if bound != thread {
-            return Err(IngressError::Identity);
         }
+        adapter.expect_thread(thread)?;
     }
-    Ok(IngressDisposition::Events(vec![
-        crate::incoming::IncomingEvent::McpOauthCompleted,
-    ]))
+    Ok(crate::incoming::IncomingEvent::McpOauthCompleted.into())
 }
 
 pub(in super::super) fn mcp_startup_failed(
@@ -63,14 +52,11 @@ pub(in super::super) fn mcp_startup_failed(
     let mut notice = notice(SessionNoticeLevel::Warning, "codex mcp", message)?;
     if let SessionScopedEvent::Notice(record) = &mut notice {
         record.diagnostic = true;
-        record.identity = Some(
-            RequiredText::new("noticeIdentity", problem_identity)
-                .map_err(|_| IngressError::Content)?,
-        );
+        record.identity = Some(RequiredText::new("noticeIdentity", problem_identity)?);
     }
     if adapter.bound_thread_id().is_none() {
         adapter.buffer_session_notice(notice);
         return Ok(IngressDisposition::IgnoredLate);
     }
-    single(adapter.thread_session_id(thread).map_err(identity)?, notice)
+    single(adapter.thread_session_id(thread)?, notice)
 }

@@ -1,8 +1,8 @@
 use sage_acp_core::{
     AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressToken, HeldOutput, OrAdapterError, OutboundFrame,
+    EgressToken, HeldOutput, NativeRpcReply, OrAdapterError, OutboundFrame,
 };
-use sage_acp_protocol::declared_test::DeclaredTestCommands;
+use sage_acp_protocol::{declared_test::DeclaredTestCommands, lifecycle::TurnState};
 
 use super::{
     incoming::{IncomingEvent, IngressDisposition},
@@ -46,20 +46,9 @@ pub struct CodexRuntime {
     poisoned: bool,
     pending_browser_failure_details: Vec<(String, String, usize)>,
     browser_failure_warning_logged: bool,
-    native_rpc_reply: Option<sage_acp_core::NativeRpcReply>,
-    selected_model_id: Option<sage_acp_protocol::intent::ModelId>,
-    reported_model_id: Option<sage_acp_protocol::intent::ModelId>,
-    selected_model: Option<super::incoming::ModelDescriptor>,
-    selected_effort: Option<sage_acp_protocol::contract::RequiredText<512>>,
-    launch_effort: model_config::LaunchEffort,
-    model_catalog: model_config::ModelCatalog,
-    model_list_requested: bool,
-    model_catalog_idle_only: bool,
-    model_catalog_entries: usize,
-    model_catalog_bytes: usize,
-    next_model_cursor: Option<sage_acp_protocol::intent::PageCursor>,
-    model_pages_seen: u64,
-    session_config: Option<sage_acp_protocol::session_config::SessionConfig>,
+    native_rpc_reply: Option<NativeRpcReply>,
+    launch_effort: Option<sage_acp_protocol::contract::RequiredText<512>>,
+    models: model_config::ModelState,
     usage: std::sync::Arc<sage_acp_protocol::usage::UsageCell>,
     rate_limits: super::incoming::rate_limits::RateLimits,
     title: Option<title_request::TitleRequest>,
@@ -86,17 +75,17 @@ impl CodexRuntime {
                 }
                 let mut batch = AdapterBatchBuilder::new();
                 for event in events {
-                    let browser_notice = if matches!(
-                        &event,
-                        IncomingEvent::Turn {
-                            state: sage_acp_protocol::lifecycle::TurnState::Running,
-                            ..
+                    let mut browser_notice = None;
+                    if let IncomingEvent::Turn { state, .. } = &event {
+                        if *state == TurnState::Running {
+                            browser_notice = self.mcp.take_browser_unavailable_notice();
                         }
-                    ) {
-                        self.mcp.take_browser_unavailable_notice()
-                    } else {
-                        None
-                    };
+                        if state.is_terminal() {
+                            for item in self.snapshots.finish()? {
+                                self.held.push_event(&mut batch, item)?;
+                            }
+                        }
+                    }
                     if let IncomingEvent::HostToolReply { bytes } = event {
                         let frame = OutboundFrame::new(bytes).or_frame()?;
                         self.held
@@ -107,34 +96,14 @@ impl CodexRuntime {
                             .map_err(|_| AdapterRuntimeError::BatchCount)?;
                         continue;
                     }
-                    if matches!(&event, IncomingEvent::Turn { state, .. } if state.is_terminal()) {
-                        for item in self.snapshots.finish()? {
-                            self.held.push_event(&mut batch, item)?;
-                        }
-                    }
                     let (event, egress) = self.translate_event(event, request_digest)?;
-                    let mandatory = egress
-                        .as_ref()
-                        .is_some_and(|value| value.token().is_mandatory());
-                    self.held.push_event(&mut batch, event).map_err(|error| {
-                        if mandatory {
-                            AdapterRuntimeError::MandatoryDenyTeardown
-                        } else {
-                            error
-                        }
-                    })?;
+                    self.held.push_event(&mut batch, event)?;
                     if let Some(message) = browser_notice {
                         self.held
                             .push_event(&mut batch, browser_unavailable_notice(message)?)?;
                     }
                     if let Some(egress) = egress {
-                        self.held.push_egress(&mut batch, egress).map_err(|error| {
-                            if mandatory {
-                                AdapterRuntimeError::MandatoryDenyTeardown
-                            } else {
-                                error
-                            }
-                        })?;
+                        self.held.push_egress(&mut batch, egress)?;
                     }
                 }
                 Ok(batch.finish())
@@ -147,13 +116,9 @@ impl CodexRuntime {
             IngressDisposition::GoalMutationRejected => {
                 Err(AdapterRuntimeError::GoalMutationRejected)
             }
-            IngressDisposition::Controlled(reply) => {
-                self.native_rpc_reply = Some(reply);
-                one(AdapterEvent::IgnoredLate)
-            }
+            IngressDisposition::Controlled(reply) => self.control_answered(reply),
             IngressDisposition::GoalMutationApplied => {
-                self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::GoalApplied);
-                one(AdapterEvent::IgnoredLate)
+                self.control_answered(NativeRpcReply::GoalApplied)
             }
             IngressDisposition::UsageUpdated(bucket) => self.usage_pushed(bucket, request_digest),
             usage @ (IngressDisposition::UsageRead(_)
@@ -163,9 +128,7 @@ impl CodexRuntime {
                 one(AdapterEvent::IgnoredLate)
             }
             IngressDisposition::Terminals(reply) => {
-                self.native_rpc_reply =
-                    Some(reply.unwrap_or(sage_acp_core::NativeRpcReply::Rejected));
-                one(AdapterEvent::IgnoredLate)
+                self.control_answered(reply.unwrap_or(NativeRpcReply::Rejected))
             }
             IngressDisposition::SettingsUpdated { model, effort } => {
                 self.adopt_reported_settings(Some(model), effort);
@@ -194,89 +157,82 @@ impl CodexRuntime {
     fn translate_event(
         &mut self,
         event: IncomingEvent,
-        request_digest: [u8; 32],
+        request_payload_digest: [u8; 32],
     ) -> Result<(AdapterEvent, Option<AdapterEgress>), AdapterRuntimeError> {
-        let (event, egress) = match event {
-            IncomingEvent::Initialized { capabilities } => self.initialized_event(capabilities)?,
+        let event = match event {
+            IncomingEvent::Initialized { capabilities } => {
+                return self.initialized_event(capabilities);
+            }
             IncomingEvent::SessionReady {
                 id,
                 current_model,
                 current_effort,
-            } => (
-                self.session_ready_event(id, current_model, current_effort),
-                self.queued_mcp_refresh_egress()?,
-            ),
-            IncomingEvent::SessionLoaded { id } => (
-                self.session_loaded_event(id),
-                self.queued_mcp_refresh_egress()?,
-            ),
+            } => {
+                self.snapshots.clear();
+                self.adopt_ready_settings(current_model, current_effort);
+                return self.session_opened(id, false);
+            }
+            IncomingEvent::SessionLoaded { id } => {
+                self.snapshots.clear();
+                return self.session_opened(id, true);
+            }
             IncomingEvent::Models {
                 models,
                 next_cursor,
-            } => self.apply_model_page(models, next_cursor),
-            IncomingEvent::Turn { id, state } => (
-                {
-                    if state.is_terminal() {
-                        self.snapshots.clear();
-                        self.artifact_stream.clear();
-                    }
-                    AdapterEvent::Turn {
-                        id: identity(id),
-                        state,
-                    }
-                },
-                None,
-            ),
+            } => return Ok(self.apply_model_page(models, next_cursor)),
+            IncomingEvent::McpOauthCompleted => {
+                return Ok((AdapterEvent::Absorbed, self.start_or_queue_mcp_refresh()?));
+            }
+            IncomingEvent::McpListRefreshed { updated } => {
+                return Ok((AdapterEvent::Absorbed, self.finish_mcp_refresh(updated)?));
+            }
+            IncomingEvent::Turn { id, state } => {
+                if state.is_terminal() {
+                    self.forget_streams();
+                }
+                AdapterEvent::Turn {
+                    id: identity(id),
+                    state,
+                }
+            }
             IncomingEvent::Item {
                 id,
                 lifecycle,
                 tool_state,
                 payload,
                 update_mode,
-            } => (
-                AdapterEvent::Item {
-                    id: identity(id.clone()),
-                    lifecycle,
-                    tool_state,
-                    payload: match self.snapshots.apply(&id, lifecycle, update_mode, payload) {
-                        Ok(payload) => payload,
-                        Err(error) => {
-                            self.poisoned = true;
-                            self.snapshots.clear();
-                            self.artifact_stream.clear();
-                            return Err(error);
-                        }
+            } => AdapterEvent::Item {
+                payload: (self.snapshots.apply(&id, lifecycle, update_mode, payload)).inspect_err(
+                    |_| {
+                        self.poisoned = true;
+                        self.forget_streams();
                     },
-                },
-                None,
-            ),
+                )?,
+                id: identity(id),
+                lifecycle,
+                tool_state,
+            },
             IncomingEvent::FilePair {
                 id,
                 old_text,
                 new_text,
-            } => (
-                AdapterEvent::FilePair {
-                    external_item_id: id.external_id.clone(),
-                    id: identity(id),
-                    old_text,
-                    new_text,
-                },
-                None,
-            ),
+            } => AdapterEvent::FilePair {
+                external_item_id: id.external_id.clone(),
+                id: identity(id),
+                old_text,
+                new_text,
+            },
             IncomingEvent::ChildThreadItem {
                 id,
                 lifecycle,
                 payload,
                 child_thread_id,
-            } => (
-                AdapterEvent::ChildThreadItem {
-                    id: identity(id),
-                    lifecycle,
-                    payload,
-                    child_thread_id,
-                },
-                None,
-            ),
+            } => AdapterEvent::ChildThreadItem {
+                id: identity(id),
+                lifecycle,
+                payload,
+                child_thread_id,
+            },
             IncomingEvent::ChildLiveItem {
                 child_thread_id,
                 child_turn_id,
@@ -285,114 +241,94 @@ impl CodexRuntime {
                 lifecycle,
                 tool_state,
                 payload,
-            } => (
-                AdapterEvent::ChildLiveItem {
-                    child_thread_id,
-                    child_turn_id,
-                    item_id,
-                    role,
-                    lifecycle,
-                    tool_state,
-                    payload,
-                },
-                None,
-            ),
+            } => AdapterEvent::ChildLiveItem {
+                child_thread_id,
+                child_turn_id,
+                item_id,
+                role,
+                lifecycle,
+                tool_state,
+                payload,
+            },
             IncomingEvent::ChildTurnStatus {
                 child_thread_id,
                 child_turn_id,
                 status,
-            } => (
-                AdapterEvent::ChildTurnStatus {
-                    child_thread_id,
-                    child_turn_id,
-                    status,
-                },
-                None,
-            ),
+            } => AdapterEvent::ChildTurnStatus {
+                child_thread_id,
+                child_turn_id,
+                status,
+            },
             IncomingEvent::Permission {
                 turn_id,
                 item_id,
                 payload,
                 denial,
-            } => (
-                AdapterEvent::PermissionRequest {
-                    turn_id: identity(turn_id),
-                    item_id: identity(item_id),
-                    external_request_id: denial.external_request.external_id,
-                    payload,
-                    request_payload_digest: request_digest,
-                },
-                None,
-            ),
-            IncomingEvent::Usage { turn_id, payload } => (
-                AdapterEvent::Usage {
-                    turn_id: identity(turn_id),
-                    payload,
-                },
-                None,
-            ),
-            IncomingEvent::TurnSpend { turn_id, spend } => (
-                AdapterEvent::TurnSpend {
-                    turn_id: identity(turn_id),
-                    input_tokens: spend.input_tokens,
-                    output_tokens: spend.output_tokens,
-                    cache_read_tokens: spend.cache_read_tokens,
-                    cache_write_tokens: spend.cache_write_tokens,
-                    cost_micros: spend.cost_micros,
-                    model_id: (self.reported_model_id.as_ref())
-                        .map(|model| model.as_str().to_owned()),
-                    provider_id: spend.provider_id,
-                },
-                None,
-            ),
-            IncomingEvent::Session { id, event } => (
-                AdapterEvent::Session {
-                    id: identity(id),
-                    event,
-                },
-                None,
-            ),
+            } => AdapterEvent::PermissionRequest {
+                turn_id: identity(turn_id),
+                item_id: identity(item_id),
+                external_request_id: denial.external_request.external_id,
+                payload,
+                request_payload_digest,
+            },
+            IncomingEvent::Usage { turn_id, payload } => AdapterEvent::Usage {
+                turn_id: identity(turn_id),
+                payload,
+            },
+            IncomingEvent::TurnSpend { turn_id, spend } => AdapterEvent::TurnSpend {
+                turn_id: identity(turn_id),
+                input_tokens: spend.input_tokens,
+                output_tokens: spend.output_tokens,
+                cache_read_tokens: spend.cache_read_tokens,
+                cache_write_tokens: spend.cache_write_tokens,
+                cost_micros: spend.cost_micros,
+                model_id: self.models.reported_name(),
+                provider_id: spend.provider_id,
+            },
+            IncomingEvent::Session { id, event } => AdapterEvent::Session {
+                id: identity(id),
+                event,
+            },
             IncomingEvent::HostToolReply { .. } => unreachable!("handled before translation"),
             IncomingEvent::PermissionResolved {
                 turn_id,
                 external_request,
                 state,
-            } => (
-                AdapterEvent::PermissionResolved {
-                    turn_id: identity(turn_id),
-                    external_request_id: external_request.external_id,
-                    state,
-                },
-                None,
-            ),
+            } => AdapterEvent::PermissionResolved {
+                turn_id: identity(turn_id),
+                external_request_id: external_request.external_id,
+                state,
+            },
             IncomingEvent::Acknowledged { closes_session } => {
                 if closes_session {
-                    self.snapshots.clear();
-                    self.artifact_stream.clear();
+                    self.forget_streams();
                 }
-                (AdapterEvent::Acknowledged, None)
+                AdapterEvent::Acknowledged
             }
             IncomingEvent::SteerResponse {
                 request_id,
                 accepted,
-            } => (
-                AdapterEvent::SteerResponse {
-                    request_id,
-                    accepted,
-                },
-                None,
-            ),
-            IncomingEvent::McpOauthCompleted => {
-                (AdapterEvent::Absorbed, self.trigger_mcp_refresh_egress()?)
-            }
-            IncomingEvent::McpListRefreshed { updated } => (
-                AdapterEvent::Absorbed,
-                self.finish_mcp_refresh_egress(updated)?,
-            ),
-            IncomingEvent::TerminalReason(failure) => (terminal_reason(failure), None),
-            IncomingEvent::Error(payload) => (AdapterEvent::Error(payload), None),
+            } => AdapterEvent::SteerResponse {
+                request_id,
+                accepted,
+            },
+            IncomingEvent::TerminalReason(failure) => terminal_reason(failure),
+            IncomingEvent::Error(payload) => AdapterEvent::Error(payload),
         };
-        Ok((event, egress))
+        Ok((event, None))
+    }
+
+    fn forget_streams(&mut self) {
+        self.snapshots.clear();
+        self.artifact_stream.clear();
+    }
+
+    fn control_answered(
+        &mut self,
+        reply: NativeRpcReply,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.native_rpc_reply = Some(reply);
+        one(AdapterEvent::IgnoredLate)
     }
 }
 

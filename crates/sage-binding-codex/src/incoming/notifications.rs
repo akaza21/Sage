@@ -3,19 +3,22 @@ use serde_json::{Map, Value};
 
 use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ServerRequestState, TurnState};
+use sage_core::limits::LIMITS;
 
-use super::super::state::{AdapterError, TurnStartFailure, TurnStartedRejection};
+use super::super::state::{AdapterError, TurnBinding, TurnStartFailure, TurnStartedRejection};
 use super::{
-    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ResourceMapper, normalize_item,
-    record_unprojected,
+    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ResourceMapper, failed_turn,
+    normalize_item,
     support::{
-        error_payload, expect_thread_and_turn, identity, parse_turn_spend, parse_usage,
-        request_id_text, started_turn_id, text,
+        error_payload, expect_thread, expect_thread_and_turn, parse_usage, request_id_text,
+        started_turn_id, text,
     },
+    unprojected,
 };
 
 mod approval_review;
 mod child_thread;
+pub(super) use child_thread::CHILD_ITEM_KINDS;
 pub(super) use child_thread::item_event as child_item_event;
 pub(super) use child_thread::note_files_to_approve as note_child_files_to_approve;
 pub(super) use child_thread::turn_completed as child_turn_completed;
@@ -30,7 +33,6 @@ use mcp_progress::mcp_tool_progress;
 mod notices;
 mod plan;
 mod provisional;
-mod session;
 mod settings;
 mod status_line;
 mod turn_terminal;
@@ -48,22 +50,18 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
     match method {
         "thread/started" => {
             let thread = params.object("thread").ok_or(IngressError::Malformed)?;
-            adapter
-                .accept_thread_started(text(thread, "id", 512)?)
-                .map_err(identity)?;
+            adapter.accept_thread_started(text(thread, "id", 512)?)?;
             Ok(IngressDisposition::IgnoredLate)
         }
         "remoteControl/status/changed" => {
-            let valid = text(params, "installationId", 512).is_ok()
-                && text(params, "serverName", 512).is_ok()
-                && matches!(
-                    text(params, "status", 32).ok(),
-                    Some("disabled" | "enabled")
-                );
-            if !valid {
-                record_unprojected("remoteControl/status/changed");
+            let named = ["installationId", "serverName"]
+                .iter()
+                .all(|key| text(params, key, 512).is_ok());
+            if named && matches!(params.text("status"), Some("disabled" | "enabled")) {
+                Ok(IngressDisposition::IgnoredLate)
+            } else {
+                unprojected(method)
             }
-            Ok(IngressDisposition::IgnoredLate)
         }
         "skills/changed" => {
             adapter.skills_changed();
@@ -77,140 +75,15 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             }
             None => IngressDisposition::IgnoredLate,
         }),
-        "thread/status/changed" => {
-            let Some(status) = params.object("status") else {
-                record_unprojected("thread/status/changed");
-                return Ok(IngressDisposition::IgnoredLate);
-            };
-            match text(status, "type", 32).ok() {
-                Some("idle" | "notLoaded") => Ok(IngressDisposition::IgnoredLate),
-                Some("active") => {
-                    let valid_flags = status.list("activeFlags").is_some_and(|flags| {
-                        flags.len() <= 32
-                            && flags.iter().all(|flag| {
-                                flag.as_str()
-                                    .is_some_and(|value| !value.is_empty() && value.len() <= 64)
-                            })
-                    });
-                    if !valid_flags {
-                        record_unprojected("thread/status/changed");
-                    }
-                    Ok(IngressDisposition::IgnoredLate)
-                }
-                Some("systemError") => {
-                    let thread = text(params, "threadId", 512)?;
-                    adapter.expect_thread(thread).map_err(identity)?;
-                    if adapter.has_active_turn() {
-                        return Ok(IngressDisposition::IgnoredLate);
-                    }
-                    let payload = error_payload(
-                        "codex",
-                        "Codex reported a system error while starting the turn. Check the selected model or harness connection, then retry.",
-                        false,
-                    )?;
-                    match adapter.fail_pending_turn_start().map_err(identity)? {
-                        TurnStartFailure::Failed(turn) => Ok(IngressDisposition::Events(vec![
-                            IncomingEvent::Error(payload),
-                            IncomingEvent::Turn {
-                                id: turn,
-                                state: TurnState::Failed,
-                            },
-                        ])),
-                        TurnStartFailure::Late => Ok(IngressDisposition::DuplicateTerminal),
-                    }
-                }
-                _ => {
-                    record_unprojected("thread/status/changed");
-                    Ok(IngressDisposition::IgnoredLate)
-                }
-            }
-        }
+        "thread/status/changed" => thread_status(adapter, params),
         "thread/goal/cleared" => {
-            adapter
-                .expect_thread(text(params, "threadId", 512)?)
-                .map_err(identity)?;
+            expect_thread(adapter, params)?;
             adapter.goal_cleared();
             Ok(IngressDisposition::IgnoredLate)
         }
         "mcpServer/oauthLogin/completed" => notices::mcp_oauth_completed(adapter, params),
-        "mcpServer/startupStatus/updated" => {
-            let (Ok(name), Ok(thread)) = (text(params, "name", 512), text(params, "threadId", 512))
-            else {
-                record_unprojected("mcpServer/startupStatus/updated");
-                return Ok(IngressDisposition::IgnoredLate);
-            };
-            match text(params, "status", 32).ok() {
-                Some("starting" | "ready" | "cancelled") => {}
-                Some("failed")
-                    if name != "sage-browser"
-                        || params.text("failureReason")
-                            == Some(notices::REAUTHENTICATION_REQUIRED) =>
-                {
-                    return notices::mcp_startup_failed(adapter, params, name, thread);
-                }
-                Some("failed") if name == "sage-browser" => {
-                    if !adapter.has_bound_thread() {
-                        adapter.buffer_browser_mcp_failure(thread);
-                        return Ok(IngressDisposition::IgnoredLate);
-                    }
-                    adapter.expect_thread(thread).map_err(identity)?;
-                    if !adapter.has_active_turn() {
-                        adapter.buffer_browser_mcp_failure(thread);
-                        return Ok(IngressDisposition::IgnoredLate);
-                    }
-                    if !adapter.mark_browser_mcp_failure_reported() {
-                        return Ok(IngressDisposition::IgnoredLate);
-                    }
-                    return Ok(super::browser_mcp_unavailable()?.into());
-                }
-                _ => {
-                    record_unprojected("mcpServer/startupStatus/updated");
-                    return Ok(IngressDisposition::IgnoredLate);
-                }
-            }
-            Ok(IngressDisposition::IgnoredLate)
-        }
-        "turn/started" => {
-            let thread = text(params, "threadId", 512)?;
-            if let Err(error) = adapter.expect_thread(thread) {
-                return Err(turn_started_rejection(adapter, error));
-            }
-            let turn = params.object("turn").ok_or(IngressError::Malformed)?;
-            let turn_id = started_turn_id(turn, |root| adapter.root_names_turn(root))?;
-            match adapter.announce_native_turn(turn_id) {
-                Ok(Some(session)) => return Ok(IngressDisposition::HarnessTurnStarted(session)),
-                Ok(None) => {}
-                Err(error) => return Err(turn_started_rejection(adapter, error)),
-            }
-            let (id, binding) = match adapter.observe_turn_started(turn_id) {
-                Ok(value) => value,
-                Err(error) => return Err(turn_started_rejection(adapter, error)),
-            };
-            if binding == super::super::state::TurnBinding::PreviousTerminal {
-                return Ok(IngressDisposition::IgnoredLate);
-            }
-            if binding == super::super::state::TurnBinding::Provisional {
-                return Ok(IngressDisposition::IgnoredLate);
-            }
-            let mut events = vec![IncomingEvent::Turn {
-                id,
-                state: TurnState::Running,
-            }];
-            if adapter.take_browser_mcp_failure_for_thread(thread) {
-                events.push(super::browser_mcp_unavailable()?);
-            }
-            if adapter.take_refused_edits() {
-                events.push(IncomingEvent::Session {
-                    id: adapter.thread_session_id(thread).map_err(identity)?,
-                    event: notices::notice(
-                        SessionNoticeLevel::Warning,
-                        "codex sandbox",
-                        sage_acp_core::CODEX_REFUSES_EDITS.into(),
-                    )?,
-                });
-            }
-            Ok(IngressDisposition::Events(events))
-        }
+        "mcpServer/startupStatus/updated" => mcp_startup_status(adapter, params),
+        "turn/started" => turn_started(adapter, params),
         "turn/completed" => turn_completed(adapter, params),
         "item/started" => item_event(
             adapter,
@@ -239,57 +112,58 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         "item/reasoning/summaryPartAdded" => summary_part_added(adapter, params),
         "item/plan/delta" => delta_event(adapter, params, DeltaKind::Plan, None),
         "turn/plan/updated" => structured_plan(adapter, params),
-        "thread/name/updated" => session::thread_name_updated(adapter, params),
-        "thread/goal/updated" => {
-            adapter
-                .expect_thread(text(params, "threadId", 512)?)
-                .map_err(identity)?;
-            if adapter.goal_supported() {
-                adapter.goal_updated(params.get("goal").unwrap_or(&Value::Null));
-            } else {
-                record_unprojected(method);
+        "thread/name/updated" => {
+            let Ok(thread) = text(params, "threadId", 512) else {
+                return unprojected(method);
+            };
+            if adapter.has_bound_thread() {
+                adapter.expect_thread(thread)?;
             }
+            // W56-P3-7: Sage owns chat titles from the first user message via one shared TitleScheduler;
+            // ignore unsolicited harness thread-name pushes so Codex never overwrites Sage's title.
+            match params.get("threadName") {
+                None | Some(Value::Null | Value::String(_)) => Ok(IngressDisposition::IgnoredLate),
+                Some(_) => unprojected(method),
+            }
+        }
+        "thread/goal/updated" => {
+            expect_thread(adapter, params)?;
+            if !adapter.goal_supported() {
+                return unprojected(method);
+            }
+            adapter.goal_updated(params.get("goal").unwrap_or(&Value::Null));
             Ok(IngressDisposition::IgnoredLate)
         }
         "serverRequest/resolved" => server_request_resolved(adapter, params),
         "thread/tokenUsage/updated" => {
-            let thread = text(params, "threadId", 512)?;
-            adapter.expect_thread(thread).map_err(identity)?;
+            expect_thread(adapter, params)?;
             let turn = text(params, "turnId", 512)?;
-            if adapter.expect_turn(turn).is_err() {
-                if !adapter.has_active_turn() {
-                    return Ok(IngressDisposition::IgnoredLate);
-                }
-                return Err(IngressError::Identity);
-            }
-            let Ok(payload) = parse_usage(params) else {
-                record_unprojected("thread/tokenUsage/updated");
+            if !adapter.has_active_turn() && adapter.expect_turn(turn).is_err() {
                 return Ok(IngressDisposition::IgnoredLate);
+            }
+            let turn_id = adapter.scoped_turn(turn)?;
+            let Some(payload) = parse_usage(params) else {
+                return unprojected(method);
             };
-            let turn_id = adapter.scoped_turn(turn).map_err(identity)?;
             let mut events = vec![IncomingEvent::Usage {
                 turn_id: turn_id.clone(),
                 payload,
             }];
-            if let Some(spend) = parse_turn_spend(adapter, turn, params) {
-                events.push(IncomingEvent::TurnSpend { turn_id, spend });
-            }
+            events.extend(
+                adapter
+                    .turn_spend(turn, params)
+                    .map(|spend| IncomingEvent::TurnSpend { turn_id, spend }),
+            );
             Ok(IngressDisposition::Events(events))
         }
         "error" => {
             let turn = expect_thread_and_turn(adapter, params)?;
             let will_retry = params.flag("willRetry").ok_or(IngressError::Malformed)?;
             let error = params.object("error").ok_or(IngressError::Malformed)?;
-            let message = text(
-                error,
-                "message",
-                sage_core::limits::LIMITS.wire.error_bytes as usize,
-            )?;
+            let message = text(error, "message", LIMITS.wire.error_bytes as usize)?;
             let payload = error_payload("codex", message, will_retry)?;
             if !will_retry {
-                adapter
-                    .remember_unretried_error(turn, message)
-                    .map_err(identity)?;
+                adapter.remember_unretried_error(turn, message)?;
             }
             Ok(IncomingEvent::Error(payload).into())
         }
@@ -328,11 +202,119 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         | "item/fileChange/patchUpdated"
         | "item/autoApprovalReview/started"
         | "autoApprovalReview/strictReviewRequired" => Ok(IngressDisposition::IgnoredLate),
-        other => {
-            record_unprojected(other);
+        other => unprojected(other),
+    }
+}
+
+fn thread_status(
+    adapter: &mut CodexAdapter,
+    params: &Map<String, Value>,
+) -> Result<IngressDisposition, IngressError> {
+    let status = params.object("status");
+    let valid_flag = |flag: &Value| {
+        flag.as_str()
+            .is_some_and(|flag| (1..=64).contains(&flag.len()))
+    };
+    match status.and_then(|status| status.text("type")) {
+        Some("idle" | "notLoaded") => Ok(IngressDisposition::IgnoredLate),
+        Some("active")
+            if status
+                .and_then(|status| status.list("activeFlags"))
+                .is_some_and(|flags| flags.len() <= 32 && flags.iter().all(valid_flag)) =>
+        {
             Ok(IngressDisposition::IgnoredLate)
         }
+        Some("systemError") => {
+            expect_thread(adapter, params)?;
+            if adapter.has_active_turn() {
+                return Ok(IngressDisposition::IgnoredLate);
+            }
+            let payload = error_payload(
+                "codex",
+                "Codex reported a system error while starting the turn. Check the selected model or harness connection, then retry.",
+                false,
+            )?;
+            Ok(match adapter.fail_pending_turn_start()? {
+                TurnStartFailure::Failed(turn) => failed_turn(payload, turn),
+                TurnStartFailure::Late => IngressDisposition::DuplicateTerminal,
+            })
+        }
+        _ => unprojected("thread/status/changed"),
     }
+}
+
+fn mcp_startup_status(
+    adapter: &mut CodexAdapter,
+    params: &Map<String, Value>,
+) -> Result<IngressDisposition, IngressError> {
+    const METHOD: &str = "mcpServer/startupStatus/updated";
+    let (Ok(name), Ok(thread)) = (text(params, "name", 512), text(params, "threadId", 512)) else {
+        return unprojected(METHOD);
+    };
+    match params.text("status") {
+        Some("starting" | "ready" | "cancelled") => return Ok(IngressDisposition::IgnoredLate),
+        Some("failed") => {}
+        _ => return unprojected(METHOD),
+    }
+    if name != "sage-browser"
+        || params.text("failureReason") == Some(notices::REAUTHENTICATION_REQUIRED)
+    {
+        return notices::mcp_startup_failed(adapter, params, name, thread);
+    }
+    if adapter.has_bound_thread() {
+        adapter.expect_thread(thread)?;
+    }
+    if !adapter.has_bound_thread() || !adapter.has_active_turn() {
+        adapter.buffer_browser_mcp_failure(thread);
+    } else if adapter.mark_browser_mcp_failure_reported() {
+        return Ok(super::browser_mcp_unavailable()?.into());
+    }
+    Ok(IngressDisposition::IgnoredLate)
+}
+
+fn turn_started(
+    adapter: &mut CodexAdapter,
+    params: &Map<String, Value>,
+) -> Result<IngressDisposition, IngressError> {
+    let thread = text(params, "threadId", 512)?;
+    adapter
+        .expect_thread(thread)
+        .map_err(|error| turn_started_rejection(adapter, error))?;
+    let turn = params.object("turn").ok_or(IngressError::Malformed)?;
+    let turn_id = started_turn_id(turn, |root| adapter.root_names_turn(root))?;
+    if let Some(session) = adapter
+        .announce_native_turn(turn_id)
+        .map_err(|error| turn_started_rejection(adapter, error))?
+    {
+        return Ok(IngressDisposition::HarnessTurnStarted(session));
+    }
+    let (id, binding) = adapter
+        .observe_turn_started(turn_id)
+        .map_err(|error| turn_started_rejection(adapter, error))?;
+    if matches!(
+        binding,
+        TurnBinding::PreviousTerminal | TurnBinding::Provisional
+    ) {
+        return Ok(IngressDisposition::IgnoredLate);
+    }
+    let mut events = vec![IncomingEvent::Turn {
+        id,
+        state: TurnState::Running,
+    }];
+    if adapter.take_browser_mcp_failure_for_thread(thread) {
+        events.push(super::browser_mcp_unavailable()?);
+    }
+    if adapter.take_refused_edits() {
+        events.push(IncomingEvent::Session {
+            id: adapter.thread_session_id(thread)?,
+            event: notices::notice(
+                SessionNoticeLevel::Warning,
+                "codex sandbox",
+                sage_acp_core::CODEX_REFUSES_EDITS.into(),
+            )?,
+        });
+    }
+    Ok(IngressDisposition::Events(events))
 }
 
 fn server_request_resolved(
@@ -341,21 +323,18 @@ fn server_request_resolved(
 ) -> Result<IngressDisposition, IngressError> {
     let thread = text(params, "threadId", 512)?;
     if !adapter.ignore_unbound_thread_notification(thread) {
-        adapter.expect_thread(thread).map_err(identity)?;
+        adapter.expect_thread(thread)?;
     }
     let request_id = request_id_text(params.get("requestId").ok_or(IngressError::Malformed)?)?;
-    match adapter
-        .resolve_external_permission(&request_id)
-        .map_err(identity)?
-    {
-        Some((turn_id, external_request)) => Ok(IncomingEvent::PermissionResolved {
+    Ok(match adapter.resolve_external_permission(&request_id)? {
+        Some((turn_id, external_request)) => IncomingEvent::PermissionResolved {
             turn_id,
             external_request,
             state: ServerRequestState::Cancelled,
         }
-        .into()),
-        None => Ok(IngressDisposition::IgnoredLate),
-    }
+        .into(),
+        None => IngressDisposition::IgnoredLate,
+    })
 }
 
 fn turn_started_rejection(adapter: &CodexAdapter, error: AdapterError) -> IngressError {
@@ -371,6 +350,6 @@ fn turn_started_rejection(adapter: &CodexAdapter, error: AdapterError) -> Ingres
     }
     match error {
         AdapterError::Ingress(IngressError::TurnAccessRefused) => IngressError::TurnAccessRefused,
-        error => identity(error),
+        error => error.into(),
     }
 }

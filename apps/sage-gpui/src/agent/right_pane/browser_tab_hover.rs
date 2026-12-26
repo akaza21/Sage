@@ -5,14 +5,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ImageId, ImageSource, InteractiveElement as _,
-    IntoElement as _, ObjectFit, ParentElement as _, RenderImage, Styled as _, StyledImage as _,
-    Task, Window, div, img, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, ImageId, ImageSource, InteractiveElement as _, IntoElement as _,
+    ObjectFit, ParentElement as _, RenderImage, Styled as _, StyledImage as _, Task, Window, div,
+    img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{StyledExt as _, v_flex};
 
 use crate::browser::{BrowserPane, downscale_render_image, format_display_url};
 use crate::editor::image_tab::drop_render_image;
+use crate::later::load;
 use crate::popover::{
     BoundsCell, PopoverPlacement, anchor_from_button_bounds, bounds_tracker, clamp_popover_rect,
 };
@@ -87,25 +88,20 @@ impl AgentRightPane {
             return;
         }
         let svg = cx.svg_renderer();
-        let task = cx.spawn(async move |this, cx| {
-            let scaled = cx.background_spawn(async move {
-                downscale_render_image(&frame, THUMB_MAX_W, THUMB_MAX_H, svg)
-            });
-            let scaled = scaled.await;
-            let _ = this.update(cx, |pane, cx| {
-                pane.browser_hover.thumb_tasks.remove(&id);
-                let Some(image) = scaled else {
-                    return;
-                };
-                if pane.state.read(cx).browser_tab_meta(id).is_none() {
-                    return drop_render_image(image, cx);
-                }
-                let thumbnails = &mut pane.browser_hover.thumbnails;
-                if let Some((_, old)) = thumbnails.insert(id, (frame_id, image)) {
-                    drop_render_image(old, cx);
-                }
-                cx.notify();
-            });
+        let scale = move || downscale_render_image(&frame, THUMB_MAX_W, THUMB_MAX_H, svg);
+        let task = load(cx, scale, move |pane, scaled, cx| {
+            pane.browser_hover.thumb_tasks.remove(&id);
+            let Some(image) = scaled else {
+                return;
+            };
+            if pane.state.read(cx).browser_tab_meta(id).is_none() {
+                return drop_render_image(image, cx);
+            }
+            let thumbnails = &mut pane.browser_hover.thumbnails;
+            if let Some((_, old)) = thumbnails.insert(id, (frame_id, image)) {
+                drop_render_image(old, cx);
+            }
+            cx.notify();
         });
         self.browser_hover.thumb_tasks.insert(id, task);
     }

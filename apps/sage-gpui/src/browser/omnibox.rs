@@ -1,13 +1,14 @@
 //! Interactive omnibox input handlers and anchored history suggestions popover (`BP-2`).
 
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
+    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 use gpui_component::input::InputEvent;
 
+use crate::later;
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
@@ -218,11 +219,10 @@ impl BrowserPane {
         self.omnibox.seq = self.omnibox.seq.wrapping_add(1);
         let seq = self.omnibox.seq;
         let history = self.state.read(cx).runtime.browsing_history();
-        self.omnibox.task = Some(cx.spawn(async move |this, cx| {
-            let hits = cx
-                .background_spawn(async move { query_history_suggestions(&history, &query) })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
+        self.omnibox.task = Some(later::load(
+            cx,
+            move || query_history_suggestions(&history, &query),
+            move |pane, hits, cx| {
                 let still_focused = if for_ntp {
                     pane.omnibox.ntp_focused
                 } else {
@@ -237,8 +237,8 @@ impl BrowserPane {
                 pane.omnibox.open = !for_ntp && any;
                 pane.omnibox.ntp_open = for_ntp && any;
                 cx.notify();
-            });
-        }));
+            },
+        ));
     }
 
     pub(super) fn sync_unfocused_url_display(

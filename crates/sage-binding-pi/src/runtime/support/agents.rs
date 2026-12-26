@@ -103,17 +103,13 @@ impl PiRuntime {
             .name("sage-pi-agent-tool".into())
             .spawn(move || {
                 let payload = match capability.call(&tool, args) {
-                    Ok(result) => {
-                        let text = serde_json::to_string(&result).unwrap_or_else(|_| "{}".into());
-                        serde_json::to_string(&json!({ "ok": true, "text": text }))
-                            .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"encode failed\"}".into())
-                    }
-                    Err(err) => serde_json::to_string(&json!({
-                        "ok": false,
-                        "error": err.message(),
-                    }))
-                    .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"agent call failed\"}".into()),
-                };
+                    Ok(result) => json!({
+                        "ok": true,
+                        "text": serde_json::to_string(&result).unwrap_or_else(|_| "{}".into()),
+                    }),
+                    Err(error) => json!({ "ok": false, "error": error.message() }),
+                }
+                .to_string();
                 let _ = tx.send((reply_id, tool_call_id, payload));
             })
             .is_err()

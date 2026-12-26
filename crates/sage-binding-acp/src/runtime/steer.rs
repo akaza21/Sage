@@ -1,12 +1,12 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError, GoalAction,
-    GoalCommand, NativeRpcReply, OrAdapterError, valid_objective,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, GoalAction, GoalCommand,
+    NativeRpcReply, OrAdapterError, valid_objective,
 };
 use sage_acp_protocol::contract::RequiredText;
 
-use super::{PendingRequest, StandardAcpRuntime};
+use super::{PendingRequest, StandardAcpRuntime, ingress::with_closing, map_translation};
 
 impl StandardAcpRuntime {
     pub(super) fn steer(
@@ -14,13 +14,7 @@ impl StandardAcpRuntime {
         prompt: sage_acp_core::Prompt,
         _client_message_id: RequiredText<512>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.active_turn_steer)
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
+        self.require(|offers| offers.active_turn_steer)?;
         if prompt.as_str().trim_start().starts_with('/')
             || prompt.display_text().trim_start().starts_with('/')
             || prompt.command_revision.is_some()
@@ -44,20 +38,8 @@ impl StandardAcpRuntime {
         }
         let blocks = sage_acp_core::prompt_blocks(&prompt, self.capabilities.as_ref())
             .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
-        let id = self.next_request_id.saturating_add(1);
-        let session_id = active.external_id.clone();
-        self.reserve(
-            PendingRequest::Steer,
-            json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "session/prompt",
-                "params": {
-                    "sessionId": session_id.as_str(),
-                    "prompt": blocks,
-                }
-            }),
-        )
+        let params = json!({"sessionId": active.external_id.as_str(), "prompt": blocks});
+        self.request(PendingRequest::Steer, "session/prompt", params)
     }
 
     pub(super) fn steer_response(
@@ -65,40 +47,23 @@ impl StandardAcpRuntime {
         value: Value,
         request_id: u64,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let accepted = if value.get("error").is_some() {
-            false
-        } else if value.get("result").is_some_and(Value::is_object) {
-            true
-        } else {
+        let accepted = value.get("error").is_none();
+        if accepted && !value.get("result").is_some_and(Value::is_object) {
             return Err(AdapterRuntimeError::Frame);
-        };
+        }
         let mut events = Vec::new();
         if accepted && let Some(active) = self.active.as_mut() {
-            let mut pre_steer = active.coalescer.drain();
+            let drained = active.coalescer.drain();
             let closed = active
                 .translator
                 .advance_message_block()
-                .map_err(super::map_translation)?;
-            pre_steer.retain(|ev| {
-                let super::super::translator::AdapterEvent::Item { external_key, .. } = ev else {
-                    return true;
-                };
-                !closed.iter().any(|item| {
-                    matches!(
-                        item,
-                        super::super::translator::AdapterEvent::Item {
-                            external_key: closed_key,
-                            ..
-                        } if closed_key == external_key
-                    )
-                })
-            });
-            pre_steer.extend(closed);
-            if !pre_steer.is_empty() {
-                events.extend(self.translate(pre_steer)?.into_parts().0);
+                .map_err(map_translation)?;
+            let ended = with_closing(drained, closed);
+            if !ended.is_empty() {
+                events.extend(self.translate(ended)?.into_parts().0);
             }
         }
-        events.push(SharedEvent::SteerResponse {
+        events.push(AdapterEvent::SteerResponse {
             request_id,
             accepted,
         });

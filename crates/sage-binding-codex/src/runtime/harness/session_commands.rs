@@ -1,5 +1,8 @@
 use super::super::CodexRuntime;
-use crate::state::CodexAdapter;
+use crate::{
+    request::{NativeProjectRoot, OutgoingRequest},
+    state::{AdapterError, CodexAdapter},
+};
 use sage_acp_core::{AdapterEgress, AdapterRuntimeError, MessageFields, OrAdapterError};
 use sage_acp_protocol::intent::ExternalId;
 
@@ -33,24 +36,23 @@ impl CodexRuntime {
         build: impl FnOnce(
             &mut CodexAdapter,
             u64,
-            crate::request::NativeProjectRoot,
-        )
-            -> Result<crate::request::OutgoingRequest, crate::state::AdapterError>,
+            NativeProjectRoot,
+        ) -> Result<OutgoingRequest, AdapterError>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let config = self.mcp.codex_config().or_launch_unavailable()?;
-        let mut map = match config {
+        let mut config = match self.mcp.codex_config().or_launch_unavailable()? {
             Some(serde_json::Value::Object(map)) => map,
             _ => serde_json::Map::new(),
         };
         // L-S4: explicitly enable Codex's `update_plan` tool in real chat sessions
         // (isolated title requests disable it separately in `title_request/isolation.rs`).
-        map.entry("tools.update_plan.enabled".to_owned())
+        config
+            .entry("tools.update_plan.enabled".to_owned())
             .or_insert_with(|| serde_json::json!(true));
-        if map
+        if config
             .object("mcp_servers")
             .is_some_and(|servers| servers.contains_key("sage-browser"))
         {
-            map.insert(
+            config.insert(
                 "features".into(),
                 serde_json::json!({
                     "browser_use": false,
@@ -62,14 +64,10 @@ impl CodexRuntime {
                 }),
             );
         }
-        let config = Some(serde_json::Value::Object(map));
         self.request(|adapter, id| {
             let root = adapter.project_root(native_root)?;
             let request = build(adapter, id, root)?;
-            match config {
-                Some(config) => request.with_config(config).map_err(Into::into),
-                None => Ok(request),
-            }
+            Ok(request.with_config(serde_json::Value::Object(config))?)
         })
     }
 }

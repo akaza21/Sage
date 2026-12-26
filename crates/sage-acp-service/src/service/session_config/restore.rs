@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_config::{
-        ConfigIntent, ConfigMutation, SessionConfig, SessionConfigOverlay, reported::current_value,
+        ConfigId, ConfigIntent, ConfigMutation, SessionConfig, SessionConfigOverlay,
+        reported::current_value,
     },
 };
 use sage_acp_runtime::HostError;
@@ -12,7 +13,7 @@ use sage_acp_store::{
 };
 use sage_core::limits::LIMITS;
 
-use super::AcpService;
+use super::{AcpService, remember::remember};
 use crate::service::{registry::access::governs_session_modes, session_control::needs_recovery};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,17 +52,17 @@ fn step(config: &SessionConfig, stored: &ConfigMutation) -> Step {
     }
 }
 
+pub(super) fn category<'a>(config: &'a SessionConfig, id: &ConfigId) -> Option<&'a str> {
+    let options = config.config_options.as_slice();
+    let option = options.iter().find(|option| &option.id == id)?;
+    Some(option.category.as_ref()?.as_str())
+}
+
 fn priority(config: &SessionConfig, choice: &ConfigMutation) -> u8 {
     let ConfigMutation::Option { config_id, .. } = choice else {
         return 0;
     };
-    let category = config
-        .config_options
-        .as_slice()
-        .iter()
-        .find(|option| &option.id == config_id)
-        .and_then(|option| option.category.as_ref());
-    match category.map(|category| category.as_str()) {
+    match category(config, config_id) {
         Some("mode") => 0,
         Some("model") => 1,
         _ => 2,
@@ -84,7 +85,7 @@ fn send_deadline() -> Instant {
 
 impl AcpService {
     pub(crate) fn restore_session_config(&self, owner: &RuntimeOwner) -> Result<(), HostError> {
-        let budget = Instant::now() + Duration::from_millis(LIMITS.deadlines_ms.ordinary_rpc);
+        let budget = send_deadline();
         if let Some(lane) = self.lane_for(owner)
             && load_session_config_choices(&self.database, &owner.session_id)
                 .is_ok_and(|stored| !stored.is_empty())
@@ -137,10 +138,8 @@ impl AcpService {
                 .any(|choice| matches!(choice, ConfigMutation::Mode(_)))
             && let Some(modes) = &overlay.config.modes
         {
-            self.remember_config_choice(
-                owner,
-                &ConfigMutation::Mode(modes.current_mode_id.clone()),
-            );
+            let mode = ConfigMutation::Mode(modes.current_mode_id.clone());
+            remember(&self.database, owner, &mode);
         }
         stored.sort_by_key(|choice| priority(&overlay.config, choice));
         let mut held_back = false;

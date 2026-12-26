@@ -1,8 +1,8 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Deserializer, Serialize, de};
 
-use sage_acp_protocol::contract::{
-    BoundedVec, ContractError, RequiredText, has_unsafe_display_character,
-};
+use sage_acp_protocol::contract::{BoundedVec, RequiredText, has_unsafe_display_character};
 use sage_acp_protocol::file_diff::{DiffRef, SnapshotReadError, wire_counter};
 use sage_core::limits::{ATTACHED_CONTEXT_LIMIT, ATTACHED_CONTEXT_NOTE_BYTES};
 
@@ -10,6 +10,38 @@ use sage_browser::BrowserElement;
 use sage_images::attachment::ImageAttachedContext;
 
 pub(crate) use super::attached_context_artifact::ArtifactAnnotationContext;
+
+macro_rules! checked_on_read {
+    ($context:ident) => {
+        impl serde::Serialize for $context {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                Self::serialize(self, serializer)
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $context {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let context = Self::deserialize(deserializer)?;
+                context.check().map_err(serde::de::Error::custom)?;
+                Ok(context)
+            }
+        }
+    };
+}
+pub(crate) use checked_on_read;
+
+pub(crate) fn trimmed<'de, D: Deserializer<'de>, const MAX: usize, const LINES: bool>(
+    deserializer: D,
+) -> Result<RequiredText<MAX>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text
+        .chars()
+        .any(|ch| !(LINES && ch == '\n') && has_unsafe_display_character(ch))
+    {
+        return Err(de::Error::custom(AttachedContextError::NoteContent));
+    }
+    RequiredText::new("attachedContextNote", text.trim()).map_err(de::Error::custom)
+}
 
 pub type AttachedContexts = BoundedVec<AttachedContext, ATTACHED_CONTEXT_LIMIT>;
 
@@ -36,8 +68,8 @@ pub enum BrowserPageKind {
     BrowserPage,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, remote = "Self")]
 pub struct BrowserPageContext {
     pub kind: BrowserPageKind,
     pub tab_id: String,
@@ -46,58 +78,33 @@ pub struct BrowserPageContext {
     pub text: String,
 }
 
-impl<'de> Deserialize<'de> for BrowserPageContext {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Wire {
-            kind: BrowserPageKind,
-            tab_id: String,
-            url: String,
-            title: String,
-            text: String,
+impl BrowserPageContext {
+    fn check(&self) -> Result<(), &'static str> {
+        let tab = self.tab_id.strip_prefix("browser-").unwrap_or_default();
+        if tab.is_empty() || tab.starts_with('0') || !tab.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("invalid browser tab");
         }
-        let value = Wire::deserialize(deserializer)?;
-        let number = value
-            .tab_id
-            .strip_prefix("browser-")
-            .ok_or_else(|| de::Error::custom("invalid browser tab"))?;
-        if number.is_empty()
-            || number.starts_with('0')
-            || !number.bytes().all(|byte| byte.is_ascii_digit())
+        let is_page = |url: url::Url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.username().is_empty()
+                && url.password().is_none()
+        };
+        if self.url.len() > 2048 || !url::Url::parse(&self.url).is_ok_and(is_page) {
+            return Err("invalid browser page URL");
+        }
+        let unsafe_line = |text: &str| text.chars().any(has_unsafe_display_character);
+        if self.title.len() > 256
+            || unsafe_line(&self.title)
+            || self.text.len() > 4096
+            || self.text.split('\n').any(unsafe_line)
         {
-            return Err(de::Error::custom("invalid browser tab"));
+            return Err("invalid browser page text");
         }
-        let url = url::Url::parse(&value.url).map_err(de::Error::custom)?;
-        if !matches!(url.scheme(), "http" | "https")
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || value.url.len() > 2048
-        {
-            return Err(de::Error::custom("invalid browser page URL"));
-        }
-        if value.title.len() > 256
-            || value.title.chars().any(has_unsafe_display_character)
-            || value.text.len() > 4096
-            || value
-                .text
-                .chars()
-                .any(|ch| ch != '\n' && has_unsafe_display_character(ch))
-        {
-            return Err(de::Error::custom("invalid browser page text"));
-        }
-        Ok(Self {
-            kind: value.kind,
-            tab_id: value.tab_id,
-            url: value.url,
-            title: value.title,
-            text: value.text,
-        })
+        Ok(())
     }
 }
+
+checked_on_read!(BrowserPageContext);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,8 +113,8 @@ pub enum DiffLineSide {
     New,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, remote = "Self")]
 pub struct DiffLineCommentContext {
     pub kind: DiffLineCommentKind,
     pub diff_ref: DiffRef,
@@ -116,6 +123,7 @@ pub struct DiffLineCommentContext {
     pub start_line: u64,
     #[serde(with = "wire_counter")]
     pub end_line: u64,
+    #[serde(deserialize_with = "trimmed::<_, ATTACHED_CONTEXT_NOTE_BYTES, false>")]
     pub note: RequiredText<ATTACHED_CONTEXT_NOTE_BYTES>,
 }
 
@@ -126,40 +134,21 @@ pub enum DiffLineCommentKind {
 }
 
 impl DiffLineCommentContext {
-    fn new(
-        kind: DiffLineCommentKind,
-        diff_ref: DiffRef,
-        side: DiffLineSide,
-        start_line: u64,
-        end_line: u64,
-        note: String,
-    ) -> Result<Self, AttachedContextError> {
-        diff_ref
+    fn check(&self) -> Result<(), AttachedContextError> {
+        self.diff_ref
             .validate()
             .map_err(AttachedContextError::Snapshot)?;
-        if start_line == 0 || end_line < start_line || end_line > i64::MAX as u64 {
+        if self.start_line == 0
+            || self.end_line < self.start_line
+            || self.end_line > i64::MAX as u64
+        {
             return Err(AttachedContextError::LineRange);
         }
-        if diff_ref
-            .relative_path
-            .chars()
-            .any(has_unsafe_display_character)
-        {
+        let mut path = self.diff_ref.relative_path.chars();
+        if path.any(has_unsafe_display_character) {
             return Err(AttachedContextError::PathContent);
         }
-        if note.chars().any(has_unsafe_display_character) {
-            return Err(AttachedContextError::NoteContent);
-        }
-        let note = note.trim().to_owned();
-        Ok(Self {
-            kind,
-            diff_ref,
-            side,
-            start_line,
-            end_line,
-            note: RequiredText::new("attachedContextNote", note)
-                .map_err(AttachedContextError::Contract)?,
-        })
+        Ok(())
     }
 
     pub fn label(&self) -> String {
@@ -174,40 +163,10 @@ impl DiffLineCommentContext {
     }
 }
 
-impl<'de> Deserialize<'de> for DiffLineCommentContext {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct WireContext {
-            kind: DiffLineCommentKind,
-            diff_ref: DiffRef,
-            side: DiffLineSide,
-            #[serde(with = "wire_counter")]
-            start_line: u64,
-            #[serde(with = "wire_counter")]
-            end_line: u64,
-            note: String,
-        }
-        let value = WireContext::deserialize(deserializer)?;
-        Self::new(
-            value.kind,
-            value.diff_ref,
-            value.side,
-            value.start_line,
-            value.end_line,
-            value.note,
-        )
-        .map_err(de::Error::custom)
-    }
-}
+checked_on_read!(DiffLineCommentContext);
 
 #[derive(Debug, thiserror::Error)]
 pub enum AttachedContextError {
-    #[error("attached context violates its bounded contract")]
-    Contract(ContractError),
     #[error("attached context line range is invalid")]
     LineRange,
     #[error("attached context note contains forbidden display characters")]
@@ -236,8 +195,19 @@ impl BrowserElementRefusal {
 }
 
 pub fn admit_browser_elements(contexts: &AttachedContexts) -> Result<(), BrowserElementRefusal> {
-    let elements = browser_elements(contexts);
-    if repeated_number(&elements) {
+    let elements: Vec<_> = contexts
+        .as_slice()
+        .iter()
+        .filter_map(|context| match context {
+            AttachedContext::BrowserElement(element) => Some(element),
+            _ => None,
+        })
+        .collect();
+    let mut ordinals = HashSet::new();
+    if !elements
+        .iter()
+        .all(|element| ordinals.insert(element.ordinal))
+    {
         return Err(BrowserElementRefusal::RepeatedNumber);
     }
     if elements
@@ -247,23 +217,4 @@ pub fn admit_browser_elements(contexts: &AttachedContexts) -> Result<(), Browser
         return Err(BrowserElementRefusal::Unredacted);
     }
     Ok(())
-}
-
-fn browser_elements(contexts: &AttachedContexts) -> Vec<&BrowserElement> {
-    contexts
-        .as_slice()
-        .iter()
-        .filter_map(|context| match context {
-            AttachedContext::BrowserElement(element) => Some(element),
-            _ => None,
-        })
-        .collect()
-}
-
-fn repeated_number(elements: &[&BrowserElement]) -> bool {
-    (1..elements.len()).any(|index| {
-        elements[..index]
-            .iter()
-            .any(|earlier| earlier.ordinal == elements[index].ordinal)
-    })
 }

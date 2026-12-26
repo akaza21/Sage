@@ -42,7 +42,7 @@ impl CodexBindingRegistration {
                     CodexAdmissionUnavailable::IndependentAdmission
                         | CodexAdmissionUnavailable::Drift
                 ),
-                Ok(binding) => binding.is_observed() && !binding.is_same_installation(&candidate),
+                Ok(binding) => !binding.is_same_installation(&candidate),
             };
             replaced.then(|| Ok(Arc::new(candidate)))
         })

@@ -1,10 +1,13 @@
 use serde_json::json;
 
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, OrAdapterError};
-use sage_acp_protocol::contract::RequiredText;
+use sage_acp_core::{
+    AdapterBatch, AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError,
+};
+use sage_acp_protocol::{access_mode::SessionAccessMode, contract::RequiredText};
 
 use super::{
-    DeferredPrompt, PendingRequest, StandardAcpRuntime, TurnIntent, map_translation, outbound,
+    DeferredPrompt, PendingRequest, StandardAcpRuntime, TurnIntent, config::mode_change,
+    map_translation, outbound, sending,
 };
 
 impl StandardAcpRuntime {
@@ -12,7 +15,7 @@ impl StandardAcpRuntime {
         &mut self,
         prompt: sage_acp_core::Prompt,
         client_message_id: RequiredText<512>,
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+        access_mode: SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         if let Some(revision) = prompt.command_revision {
             self.active
@@ -21,12 +24,8 @@ impl StandardAcpRuntime {
                 .commands
                 .validate(revision, prompt.as_str())?;
         }
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.prompt)
-            || self.delivery_unknown.is_some()
-        {
+        self.require(|offers| offers.prompt)?;
+        if self.delivery_unknown.is_some() {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         }
         let is_slash_command = is_leading_slash_for_session(
@@ -44,7 +43,7 @@ impl StandardAcpRuntime {
         if self.close_pending {
             return Err(AdapterRuntimeError::Operation);
         }
-        let id = self.next_request_id.saturating_add(1);
+        let id = self.next_id();
         let external_id = self.turn_external_id("prompt", id).or_operation()?;
         let active = self.active.as_mut().or_operation()?;
         if active.turn.is_some() {
@@ -65,44 +64,24 @@ impl StandardAcpRuntime {
             tool_paths: Default::default(),
             plan_file: None,
         });
-        let session_id = active.external_id.clone();
-        match self.reserve(
-            PendingRequest::Prompt,
-            json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "session/prompt",
-                "params": {
-                    "sessionId": session_id.as_str(),
-                    "prompt": blocks
-                }
-            }),
-        ) {
-            Ok(egress) => Ok(egress),
-            Err(error) => {
-                let active = self.active.as_mut().or_operation()?;
-                active
-                    .translator
-                    .reject_prompt(&id.to_string())
-                    .map_err(map_translation)?;
-                active.turn = None;
-                Err(error)
-            }
+        let params = json!({"sessionId": active.external_id.as_str(), "prompt": blocks});
+        let egress = self.request(PendingRequest::Prompt, "session/prompt", params);
+        if egress.is_err() {
+            self.rollback_prompt(id)?;
         }
+        egress
     }
 
     pub(super) fn prompt_with_mode(
         &mut self,
         prompt: sage_acp_core::Prompt,
         client_message_id: RequiredText<512>,
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+        access_mode: SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.config_hydrating = false;
         let target_mode = if self.profile.mode_governed_access {
             if self.profile.full_access_arg.is_some()
-                && self.full_access
-                    != (access_mode
-                        == sage_acp_protocol::access_mode::SessionAccessMode::FullAccess)
+                && self.full_access != (access_mode == SessionAccessMode::FullAccess)
             {
                 return Err(AdapterRuntimeError::UnsupportedCommand);
             }
@@ -110,12 +89,11 @@ impl StandardAcpRuntime {
                 .ok_or(AdapterRuntimeError::UnsupportedCommand)?;
             Some(mode)
         } else {
-            if matches!(
+            if !matches!(
                 access_mode,
-                sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
-                    | sage_acp_protocol::access_mode::SessionAccessMode::Plan
-                    | sage_acp_protocol::access_mode::SessionAccessMode::Auto
-                    | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess
+                SessionAccessMode::ReadOnly
+                    | SessionAccessMode::Ask
+                    | SessionAccessMode::WorkspaceWrite
             ) {
                 return Err(AdapterRuntimeError::UnsupportedCommand);
             }
@@ -139,38 +117,18 @@ impl StandardAcpRuntime {
         if active.turn.is_some() || self.close_pending || self.config_pending {
             return Err(AdapterRuntimeError::Operation);
         }
-        let mode_id = mode_id.to_owned();
-        let id = self.next_request_id.saturating_add(1);
-        let frame = if self.profile.capability_ceiling.dynamic_config
-            && let Some(opt_id) = self
-                .session_config
-                .as_ref()
-                .and_then(|c| super::config::mode_only_option_id(c, &mode_id))
-        {
-            json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "session/set_config_option",
-                "params": {
-                    "sessionId": active.external_id.as_str(),
-                    "configId": opt_id,
-                    "value": mode_id,
-                }
-            })
-        } else {
-            json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "session/set_mode",
-                "params": {"sessionId": active.external_id.as_str(), "modeId": mode_id}
-            })
-        };
-        let egress = self.reserve(PendingRequest::SetMode, frame)?;
+        let config = self
+            .session_config
+            .as_ref()
+            .filter(|_| self.profile.capability_ceiling.dynamic_config);
+        let (method, params) = mode_change(active.external_id.as_str(), config, mode_id);
+        let request_id = self.next_id();
+        let egress = self.request(PendingRequest::SetMode, method, params)?;
         self.pending_prompt = Some(DeferredPrompt {
             prompt,
             client_message_id,
-            mode_id,
-            request_id: id,
+            mode_id: mode_id.to_owned(),
+            request_id,
             cancelled: false,
             access_mode,
         });
@@ -178,13 +136,7 @@ impl StandardAcpRuntime {
     }
 
     pub(super) fn cancel(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.cancel)
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
+        self.require(|offers| offers.cancel)?;
         let active = self.active.as_ref().or_operation()?;
         if active.turn.is_none() && self.pending_prompt.is_none() {
             return Err(AdapterRuntimeError::Operation);
@@ -199,32 +151,18 @@ impl StandardAcpRuntime {
         }))?;
         Ok(AdapterEgress::new(
             frame,
-            sage_acp_core::EgressToken::cancel_notification(),
+            EgressToken::cancel_notification(),
         ))
     }
 
     pub(super) fn close_session(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.close_session)
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
+        self.require(|offers| offers.close_session)?;
         if self.close_pending {
             return Err(AdapterRuntimeError::Operation);
         }
-        let session_id = self.active.as_ref().or_operation()?.external_id.clone();
-        let id = self.next_request_id.saturating_add(1);
-        let egress = self.reserve(
-            PendingRequest::CloseSession,
-            json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "session/close",
-                "params": {"sessionId": session_id.as_str()}
-            }),
-        )?;
+        let active = self.active.as_ref().or_operation()?;
+        let params = json!({"sessionId": active.external_id.as_str()});
+        let egress = self.request(PendingRequest::CloseSession, "session/close", params)?;
         if let Some(deferred) = self.pending_prompt.as_mut() {
             deferred.cancelled = true;
         }
@@ -237,35 +175,34 @@ impl StandardAcpRuntime {
             deferred.cancelled = true;
             return true;
         }
-        if let Some(turn) = self.active.as_mut().and_then(|active| active.turn.as_mut())
-            && !turn.prompt_written
-        {
-            turn.cancel_deferred = true;
-            return true;
-        }
-        false
+        let unsent = self.turn_mut().filter(|turn| !turn.prompt_written);
+        unsent.map(|turn| turn.cancel_deferred = true).is_some()
     }
 
     pub(super) fn flush_deferred_cancel(
         &mut self,
-    ) -> Result<Option<sage_acp_core::AdapterBatch>, AdapterRuntimeError> {
-        let should_cancel = self
-            .active
-            .as_mut()
-            .and_then(|active| active.turn.as_mut())
-            .is_some_and(|turn| {
-                if turn.prompt_written && turn.cancel_deferred {
-                    turn.cancel_deferred = false;
-                    true
-                } else {
-                    false
-                }
-            });
-        if !should_cancel {
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        let Some(turn) = self
+            .turn_mut()
+            .filter(|turn| turn.prompt_written && turn.cancel_deferred)
+        else {
             return Ok(None);
+        };
+        turn.cancel_deferred = false;
+        sending(self.cancel()?).map(Some)
+    }
+
+    pub(super) fn rollback_prompt(&mut self, request_id: u64) -> Result<(), AdapterRuntimeError> {
+        let active = self.active.as_mut().or_egress_intent()?;
+        if active.turn.as_ref().map(|turn| turn.request_id) != Some(request_id) {
+            return Err(AdapterRuntimeError::EgressIntent);
         }
-        let egress = self.cancel()?;
-        sage_acp_core::AdapterBatch::new(Vec::new(), vec![egress]).map(Some)
+        active
+            .translator
+            .reject_prompt(&request_id.to_string())
+            .map_err(map_translation)?;
+        active.turn = None;
+        Ok(())
     }
 }
 

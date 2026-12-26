@@ -1,8 +1,8 @@
 use sage_acp_core::Prompt;
 use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError};
 
-use super::super::{PiRuntime, RequestKind};
-use crate::Operation;
+use super::super::PiRuntime;
+use crate::Request;
 
 #[derive(Default)]
 pub(in crate::runtime) struct Steering {
@@ -18,15 +18,9 @@ impl PiRuntime {
         if self.active_turn.is_none() || self.steering.pending.is_some() {
             return Err(AdapterRuntimeError::Operation);
         }
-        let egress = self.begin_one(
-            Operation::Steer {
-                message: prompt.resources.inline(prompt.as_str()),
-                images: super::commands::prompt_images(prompt)?,
-            },
-            RequestKind::Steer,
-        )?;
+        let egress = self.send(Request::Steer, super::commands::prompt_fields(prompt)?)?;
         let request_id = egress.token().request_id().or_operation()?;
-        let command_id = self.reservations[&request_id].command_id.clone();
+        let command_id = self.command_id(&egress)?;
         self.steering = Steering {
             pending: Some((command_id, request_id)),
             sent: true,
@@ -48,23 +42,15 @@ impl PiRuntime {
     }
 
     pub(super) fn rollback_steer(&mut self, request_id: u64) {
-        if self
-            .steering
+        self.steering
             .pending
-            .as_ref()
-            .is_some_and(|(_, pending)| *pending == request_id)
-        {
-            self.steering.pending = None;
-        }
+            .take_if(|(_, pending)| *pending == request_id);
     }
 
     pub(super) fn finish_steering(&mut self) -> Option<AdapterEgress> {
         std::mem::take(&mut self.steering)
             .sent
-            .then(|| {
-                self.begin_one(Operation::ClearQueue, RequestKind::ClearQueue)
-                    .ok()
-            })
+            .then(|| self.ask(Request::ClearQueue).ok())
             .flatten()
     }
 }

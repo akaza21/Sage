@@ -8,7 +8,7 @@ use sage_acp_protocol::{
 };
 
 use super::{
-    super::{DenyIntent, DenyStage, PiRuntime},
+    super::{DenyIntent, PiRuntime},
     identity::external,
     tool_output::tool_start_payload,
 };
@@ -21,7 +21,7 @@ impl PiRuntime {
         resources: &dyn ResourceMapper,
     ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
         let id = external("piItemId", external_id)?;
-        let mut payload = tool_start_payload(tool, None, None, None, resources)?;
+        let mut payload = tool_start_payload(tool, None, None, resources)?;
         if let NormalizedPayload::ToolCall { output_summary, .. } = &mut payload {
             *output_summary = Some(
                 SafeText::new(
@@ -31,12 +31,7 @@ impl PiRuntime {
                 .or_frame()?,
             );
         }
-        self.deny = Some(DenyIntent {
-            request_id: id.clone(),
-            command_id: String::new(),
-            stage: DenyStage::Prepared,
-            releases: false,
-        });
+        self.deny = Some(DenyIntent::new(id.clone(), false));
         let event = self.item(
             id,
             ItemLifecycle::Cancelled,

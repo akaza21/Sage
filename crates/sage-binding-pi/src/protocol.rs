@@ -1,102 +1,23 @@
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Operation {
-    RefreshConfiguration,
-    RefreshModels,
-    Initialize,
-    GetModels,
-    SetModel {
-        provider: String,
-        id: String,
-    },
-    GetThinkingLevels,
-    GetCommands,
-    SetThinkingLevel {
-        level: String,
-    },
-    SetAutoCompaction {
-        enabled: bool,
-    },
-    NewSession,
-    Prompt {
-        turn_key: String,
-        message: String,
+use sage_acp_protocol::lifecycle::{ToolState, TurnState};
 
-        images: Vec<serde_json::Value>,
-    },
-    Compact {
-        turn_key: String,
-        instructions: Option<String>,
-    },
-    Steer {
-        message: String,
-        images: Vec<serde_json::Value>,
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Request {
+    Configuration,
+    ConfigurationModels,
+    State,
+    Models,
+    SetModel,
+    ThinkingLevels,
+    Commands,
+    SetThinkingLevel(String),
+    SetAutoCompaction(bool),
+    NewSession,
+    Resume(String),
+    Prompt,
+    Compact,
+    Steer,
     ClearQueue,
     Abort,
-    GetState,
-    Resume {
-        session_id: String,
-        path: String,
-    },
-
-    Native(NativeRequest),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NativeRequest {
-    SessionStats,
-
-    SessionName { name: String },
-
-    AbortRetry,
-
-    Clone,
-    ForkMessages,
-    Fork { entry_id: String },
-
-    ForkState,
-
-    ReturnToSession { path: String },
-}
-
-impl NativeRequest {
-    pub(crate) const fn command(&self) -> NativeCommand {
-        match self {
-            Self::SessionStats => NativeCommand::SessionStats,
-            Self::SessionName { .. } => NativeCommand::SessionName,
-            Self::AbortRetry => NativeCommand::AbortRetry,
-            Self::Clone => NativeCommand::Clone,
-            Self::ForkMessages => NativeCommand::ForkMessages,
-            Self::Fork { .. } => NativeCommand::Fork,
-            Self::ForkState => NativeCommand::ForkState,
-            Self::ReturnToSession { .. } => NativeCommand::ReturnToSession,
-        }
-    }
-
-    pub(crate) fn into_fields(self) -> serde_json::Map<String, serde_json::Value> {
-        let mut fields = serde_json::Map::new();
-        match self {
-            Self::SessionStats
-            | Self::AbortRetry
-            | Self::Clone
-            | Self::ForkState
-            | Self::ForkMessages => {}
-            Self::Fork { entry_id } => {
-                fields.insert("entryId".into(), serde_json::Value::String(entry_id));
-            }
-            Self::ReturnToSession { path } => {
-                fields.insert("sessionPath".into(), serde_json::Value::String(path));
-            }
-            Self::SessionName { name } => {
-                fields.insert("name".into(), serde_json::Value::String(name));
-            }
-        }
-        fields
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NativeCommand {
     SessionStats,
     SessionName,
     AbortRetry,
@@ -107,25 +28,77 @@ pub(crate) enum NativeCommand {
     ReturnToSession,
 }
 
-impl NativeCommand {
-    pub(crate) const fn wire(self) -> &'static str {
+impl Request {
+    pub(crate) fn command(&self) -> &'static str {
         match self {
+            Self::Configuration | Self::State | Self::NewSession | Self::ForkState => "get_state",
+            Self::ConfigurationModels | Self::Models => "get_available_models",
+            Self::SetModel => "set_model",
+            Self::ThinkingLevels => "get_available_thinking_levels",
+            Self::Commands => "get_commands",
+            Self::SetThinkingLevel(_) => "set_thinking_level",
+            Self::SetAutoCompaction(_) => "set_auto_compaction",
+            Self::Resume(_) | Self::ReturnToSession => "switch_session",
+            Self::Prompt => "prompt",
+            Self::Compact => "compact",
+            Self::Steer => "steer",
+            Self::ClearQueue => "clear_queue",
+            Self::Abort => "abort",
             Self::SessionStats => "get_session_stats",
             Self::SessionName => "set_session_name",
             Self::AbortRetry => "abort_retry",
             Self::Clone => "clone",
             Self::ForkMessages => "get_fork_messages",
             Self::Fork => "fork",
-            Self::ForkState => "get_state",
-            Self::ReturnToSession => "switch_session",
         }
+    }
+
+    pub(crate) fn is_native(&self) -> bool {
+        matches!(
+            self,
+            Self::SessionStats
+                | Self::SessionName
+                | Self::AbortRetry
+                | Self::Clone
+                | Self::ForkMessages
+                | Self::Fork
+                | Self::ForkState
+                | Self::ReturnToSession
+        )
+    }
+
+    pub(crate) fn starts_turn(&self) -> bool {
+        matches!(self, Self::Prompt | Self::Compact)
+    }
+
+    pub(crate) fn is_setting(&self) -> bool {
+        matches!(
+            self,
+            Self::SetModel | Self::SetThinkingLevel(_) | Self::SetAutoCompaction(_)
+        )
+    }
+
+    pub(crate) fn is_config(&self) -> bool {
+        self.is_setting() || matches!(self, Self::State | Self::ThinkingLevels)
+    }
+
+    pub(crate) fn reads_config(&self) -> bool {
+        matches!(
+            self,
+            Self::Configuration
+                | Self::ConfigurationModels
+                | Self::State
+                | Self::Models
+                | Self::ThinkingLevels
+        )
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Outbound {
+pub(crate) struct Outbound {
     pub command_id: String,
     pub line: String,
+    pub request: Request,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,8 +107,30 @@ pub(crate) struct ModelSummary {
     pub id: String,
     pub name: String,
     pub context_window: Option<u32>,
-    pub reasoning: bool,
     pub effort_levels: Option<Vec<String>>,
+}
+
+impl ModelSummary {
+    pub(crate) fn key(&self) -> Option<String> {
+        let key = if self.provider.is_empty() {
+            self.id.clone()
+        } else {
+            format!("{}:{}", self.provider, self.id)
+        };
+        (!key.is_empty() && key.len() <= 512).then_some(key)
+    }
+
+    pub(crate) fn is(&self, key: &str) -> bool {
+        self.key().as_deref() == Some(key)
+    }
+
+    pub(crate) fn label(&self, limit: usize) -> &str {
+        if self.name.len() <= limit {
+            &self.name
+        } else {
+            &self.id
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +139,6 @@ pub(crate) struct StateSnapshot {
     pub thinking_level: Option<String>,
     pub session_id: Option<String>,
     pub session_file: Option<String>,
-    pub is_streaming: bool,
     pub auto_compaction: Option<bool>,
 }
 
@@ -173,38 +167,12 @@ pub(crate) fn is_session_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerminalOutcome {
-    Completed,
-
-    Cancelled,
-
-    Interrupted,
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ToolOutcome {
-    Completed,
-    Failed,
-    Declined,
-    Cancelled,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct CompactionSummary {
-    pub reason: Option<String>,
-    pub tokens_before: Option<u64>,
-    pub estimated_tokens_after: Option<u64>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdapterOutput {
     Message(sage_acp_protocol::intent::NormalizedPayload),
 
     ConfigurationChanged,
     Configuration(StateSnapshot),
-    InitializationProgress,
     Initialized,
     CommandAccepted {
         command: &'static str,
@@ -222,7 +190,7 @@ pub(crate) enum AdapterOutput {
     },
     TurnTerminal {
         turn_key: String,
-        outcome: TerminalOutcome,
+        outcome: TurnState,
     },
     FailureDetail {
         message: Option<String>,
@@ -250,22 +218,20 @@ pub(crate) enum AdapterOutput {
     },
     ThoughtStarted,
     ThoughtCompleted {
-        outcome: TerminalOutcome,
+        outcome: TurnState,
     },
     TextCompleted {
         external_id: Option<String>,
-        outcome: TerminalOutcome,
+        outcome: TurnState,
     },
     CompactionStarted,
-    CompactionCompleted(CompactionSummary),
-    CompactionInterrupted,
-    CompactionFailed,
+    CompactionEnded(TurnState),
+    Compacted(String),
     ToolStarted {
         external_id: String,
         name: String,
         path: Option<String>,
-        command: Option<String>,
-        detail: Option<String>,
+        input: Option<String>,
     },
     ToolUpdated {
         external_id: String,
@@ -273,7 +239,7 @@ pub(crate) enum AdapterOutput {
     },
     ToolTerminal {
         external_id: String,
-        outcome: ToolOutcome,
+        outcome: ToolState,
         output: Option<String>,
 
         exit_code: Option<i32>,
@@ -298,14 +264,8 @@ pub(crate) enum AdapterOutput {
         level: sage_acp_protocol::intent::session_event::SessionNoticeLevel,
         source: &'static str,
         text: String,
+        diagnostic: bool,
     },
-    DiagnosticNotice {
-        level: sage_acp_protocol::intent::session_event::SessionNoticeLevel,
-        source: &'static str,
-        text: String,
-    },
-    Title(String),
-
     Chrome(super::chrome::ChromeUpdate),
     DialogCancelled {
         external_id: String,
@@ -334,7 +294,7 @@ pub(crate) enum AdapterOutput {
 
     NativeReply {
         command_id: String,
-        command: NativeCommand,
+        command: Request,
         data: Option<serde_json::Value>,
     },
     DuplicateIgnored,
@@ -343,7 +303,7 @@ pub(crate) enum AdapterOutput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AdapterError {
+pub(crate) enum AdapterError {
     #[error("Pi rejected the session configuration mutation")]
     ConfigMutationRejected,
     #[error("Pi prompting is unavailable until the curated artifact graph is admitted")]

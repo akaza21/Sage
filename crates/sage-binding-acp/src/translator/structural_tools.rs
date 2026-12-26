@@ -1,132 +1,87 @@
-use std::collections::BTreeSet;
+use serde_json::Value;
 
-use serde_json::{Map, Value};
-
+use sage_acp_core::{MessageFields, normalized_label_text};
 use sage_acp_protocol::{
-    contract::{BoundedVec, SafeText},
+    contract::SafeText,
     intent::{
         ExternalId, FileChangeOperation, MAX_PLAN_ENTRIES, NormalizedPayload, NormalizedPlanEntry,
         NormalizedPlanState, SafeResourceLocation, ToolCategory,
     },
     lifecycle::ItemLifecycle,
 };
-use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
-use super::collaboration::CollaborationState;
+use super::decode::{Locations, filled, first_field, plan_entries, plan_state};
+use super::diff_content::ToolFrame;
 use super::diff_records::DiffObservation;
 use super::tool_mcp::tool_name_candidates;
 use super::{
-    AdapterEvent, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, TranslationError,
+    AdapterEvent, Fields, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, Translated,
+    TranslationError,
 };
-use sage_acp_core::{MessageFields, normalized_label_text};
 
-#[derive(Debug, Default)]
-pub(super) struct StructuralToolState {
-    plan_tools: BTreeSet<String>,
-    last_plan: Option<NormalizedPayload>,
-    pub(super) collaborations: CollaborationState,
-}
-
-impl StructuralToolState {
-    pub(super) fn collaboration_count(&self) -> usize {
-        self.collaborations.count()
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.plan_tools.clear();
-        self.last_plan = None;
-        self.collaborations.clear();
-    }
-}
-
-pub(super) fn verified_write_file(
-    update: &Map<String, Value>,
-    resources: &impl ResourceMapper,
-) -> bool {
-    if update.text("kind") != Some("write") {
-        return false;
-    }
-    let mapped_location = update
-        .list("locations")
-        .filter(|locations| locations.len() == 1)
-        .and_then(|locations| locations[0].get("path"))
-        .and_then(Value::as_str)
-        .is_some_and(|path| resources.map_existing(path).is_ok());
-    let mapped_diff = update
-        .list("content")
-        .filter(|content| content.len() == 1)
-        .and_then(|content| content[0].as_object())
-        .filter(|content| content.text("type") == Some("diff"))
-        .and_then(|content| content.get("path"))
-        .and_then(Value::as_str)
-        .is_some_and(|path| resources.map_existing(path).is_ok());
-    mapped_location || mapped_diff
+pub(super) fn verified_write_file(update: &Fields, resources: &impl ResourceMapper) -> bool {
+    let only = |key| match update.list(key)?.as_slice() {
+        [entry] => Some(entry),
+        _ => None,
+    };
+    let is_known = |entry: &Value| {
+        let path = entry.text("path");
+        path.is_some_and(|path| resources.map_existing(path).is_ok())
+    };
+    update.text("kind") == Some("write")
+        && (only("locations").is_some_and(is_known)
+            || only("content")
+                .is_some_and(|entry| entry.text("type") == Some("diff") && is_known(entry)))
 }
 
 pub(super) fn file_action_label(
-    update: &Map<String, Value>,
+    frame: &ToolFrame<'_, impl ResourceMapper>,
     category: ToolCategory,
-    locations: &BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
+    locations: &Locations,
     observed: &[(String, DiffObservation)],
-    resources: &impl ResourceMapper,
 ) -> Result<Option<SafeText<512>>, TranslationError> {
     if category == ToolCategory::Execute {
         return Ok(None);
     }
-    let (operation, location) = if observed.len() == 1 {
-        let facts = &observed[0].1.facts;
-        let location = match resources.map_existing(&facts.native_path) {
-            Ok(resource) => SafeResourceLocation::Resource { resource },
-            Err(reason) => SafeResourceLocation::unavailable(reason),
-        };
-        (facts.operation, location)
-    } else if observed.is_empty() && locations.as_slice().len() == 1 {
-        if category == ToolCategory::Read {
-            return match read_location_label(&locations.as_slice()[0], update) {
-                Some(label) => Ok(Some(SafeText::new("toolLabel", label)?)),
-                None => Ok(None),
+    let kind = frame.update.text("kind");
+    let label = match (observed, locations.as_slice()) {
+        ([(_, seen)], _) => {
+            let location = match frame.resources.map_existing(&seen.facts.native_path) {
+                Ok(resource) => SafeResourceLocation::Resource { resource },
+                Err(reason) => SafeResourceLocation::unavailable(reason),
             };
+            Some(seen.facts.operation.describe(&location))
         }
-        let operation = match update.text("kind") {
-            Some("write") => FileChangeOperation::Created,
-            _ if category == ToolCategory::Create => FileChangeOperation::Created,
-            Some("edit") if category == ToolCategory::Edit => FileChangeOperation::Updated,
-            _ => return Ok(None),
-        };
-        (operation, locations.as_slice()[0].clone())
-    } else if category == ToolCategory::Read
-        && update.text("title").is_some_and(contains_native_path)
-    {
-        return Ok(Some(SafeText::new("toolLabel", "Read file")?));
-    } else {
-        return Ok(None);
+        ([], [location]) if category == ToolCategory::Read => {
+            read_location_label(location, frame.update)
+        }
+        ([], [location]) if kind == Some("write") || category == ToolCategory::Create => {
+            Some(FileChangeOperation::Created.describe(location))
+        }
+        ([], [location]) if kind == Some("edit") && category == ToolCategory::Edit => {
+            Some(FileChangeOperation::Updated.describe(location))
+        }
+        ([], [_]) => None,
+        _ if category == ToolCategory::Read => hidden_path_label(frame.update),
+        _ => None,
     };
-    Ok(Some(SafeText::new(
-        "toolLabel",
-        operation.describe(&location),
-    )?))
+    Ok(label
+        .map(|label| SafeText::new("toolLabel", label))
+        .transpose()?)
 }
 
-fn read_location_label(
-    location: &SafeResourceLocation,
-    update: &Map<String, Value>,
-) -> Option<String> {
-    let resource = match location {
-        SafeResourceLocation::Resource { resource } => Some(resource),
-        SafeResourceLocation::Unavailable {
-            display_resource, ..
-        } => display_resource.as_ref(),
-    };
-    if let Some(display) = resource
+fn read_location_label(location: &SafeResourceLocation, update: &Fields) -> Option<String> {
+    location
+        .named()
         .map(|resource| resource.relative_path.as_str())
         .filter(|path| path.len() <= 480 && !path.chars().any(char::is_control))
-    {
-        return Some(format!("Read {display}"));
-    }
-    update
-        .text("title")
-        .is_some_and(contains_native_path)
-        .then(|| "Read file".to_owned())
+        .map(|path| format!("Read {path}"))
+        .or_else(|| hidden_path_label(update))
+}
+
+fn hidden_path_label(update: &Fields) -> Option<String> {
+    let names_path = update.text("title").is_some_and(contains_native_path);
+    names_path.then(|| "Read file".to_owned())
 }
 
 fn contains_native_path(text: &str) -> bool {
@@ -135,154 +90,104 @@ fn contains_native_path(text: &str) -> bool {
         return true;
     }
     let bytes = text.as_bytes();
-    for i in 0..bytes.len() {
-        if bytes[i].is_ascii_alphabetic()
-            && bytes.get(i + 1) == Some(&b':')
-            && matches!(bytes.get(i + 2), Some(b'\\' | b'/'))
-        {
-            return true;
-        }
-        if bytes[i] == b'/' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
-            let rest = &lower[i..];
-            if [
-                "/users/",
-                "/home/",
-                "/tmp/",
-                "/var/",
-                "/etc/",
-                "/opt/",
-                "/root/",
-                "/private/",
-                "/mnt/",
-                "/srv/",
-            ]
-            .iter()
-            .any(|prefix| rest.starts_with(prefix))
-            {
-                return true;
-            }
-        }
-    }
-    false
+    let drive = bytes.windows(3).any(|window| {
+        window[0].is_ascii_alphabetic() && window[1] == b':' && matches!(window[2], b'\\' | b'/')
+    });
+    drive
+        || lower.match_indices('/').any(|(at, _)| {
+            (at == 0 || bytes[at - 1].is_ascii_whitespace())
+                && [
+                    "/users/",
+                    "/home/",
+                    "/tmp/",
+                    "/var/",
+                    "/etc/",
+                    "/opt/",
+                    "/root/",
+                    "/private/",
+                    "/mnt/",
+                    "/srv/",
+                ]
+                .iter()
+                .any(|prefix| lower[at..].starts_with(prefix))
+        })
 }
 
 impl StandardAcpTranslator {
-    pub(super) fn try_step_plan_call(
+    pub(super) fn try_step_plan(
         &mut self,
         id: &ExternalId,
-        update: &Map<String, Value>,
+        update: &Fields,
+        opening: bool,
     ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
+        if !opening && !self.turn.plan_tools.contains(id.as_str()) {
+            return Ok(None);
+        }
         let payload = step_checklist_plan(update)?;
-        if payload.is_none() && !is_step_plan_tool(update) {
-            return Ok(None);
-        }
-        if self.structural.plan_tools.len() >= MAX_TRACKED_TOOLS {
-            return Err(TranslationError::ToolLimit);
-        }
-        self.structural.plan_tools.insert(id.as_str().to_owned());
-        let Some(payload) = payload else {
-            return Ok(Some(vec![AdapterEvent::Absorbed]));
-        };
-        let external_key = self.external_key(update, "plan")?;
-        self.admit_open_item(external_key.as_str())?;
-        if self.structural.last_plan.as_ref() == Some(&payload) {
-            return Ok(Some(vec![AdapterEvent::Absorbed]));
-        }
-        self.structural.last_plan = Some(payload.clone());
-        Ok(Some(vec![AdapterEvent::Item {
-            external_key,
-            lifecycle: ItemLifecycle::Streaming,
-            tool_state: None,
-            payload,
-        }]))
-    }
-
-    pub(super) fn try_step_plan_update(
-        &mut self,
-        id: &ExternalId,
-        update: &Map<String, Value>,
-    ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
-        if !self.structural.plan_tools.contains(id.as_str()) {
-            return Ok(None);
-        }
-        if let Some(payload) = step_checklist_plan(update)? {
-            if self.structural.last_plan.as_ref() == Some(&payload) {
-                return Ok(Some(vec![AdapterEvent::Absorbed]));
+        if opening {
+            if payload.is_none() && !is_step_plan_tool(update) {
+                return Ok(None);
             }
-            let external_key = self.external_key(update, "plan")?;
-            self.admit_open_item(external_key.as_str())?;
-            self.structural.last_plan = Some(payload.clone());
-            return Ok(Some(vec![AdapterEvent::Item {
-                external_key,
-                lifecycle: ItemLifecycle::Streaming,
-                tool_state: None,
-                payload,
-            }]));
+            if self.turn.plan_tools.len() >= MAX_TRACKED_TOOLS {
+                return Err(TranslationError::ToolLimit);
+            }
+            self.turn.plan_tools.insert(id.as_str().to_owned());
         }
-        Ok(Some(vec![AdapterEvent::Absorbed]))
+        match payload.filter(|payload| self.turn.last_plan.as_ref() != Some(payload)) {
+            Some(payload) => self.show_plan(update, payload).map(Some),
+            None => Ok(Some(vec![AdapterEvent::Absorbed])),
+        }
+    }
+
+    fn show_plan(&mut self, update: &Fields, payload: NormalizedPayload) -> Translated {
+        let external_key = self.external_key(update, "plan")?;
+        self.admit_item(self.turn.replies.is_open(external_key.as_str()))?;
+        self.turn.last_plan = Some(payload.clone());
+        Ok(vec![AdapterEvent::item(
+            external_key,
+            ItemLifecycle::Streaming,
+            payload,
+        )])
     }
 }
 
-fn is_step_plan_tool(update: &Map<String, Value>) -> bool {
+fn may_be_plan(update: &Fields) -> bool {
     matches!(update.text("kind"), None | Some("other"))
-        && (tool_name_candidates(update).any(|n| matches!(n.trim(), "update_steps" | "todowrite"))
-            || update
-                .text("title")
-                .is_some_and(|t| matches!(t.trim(), "todowrite" | "update_steps")))
 }
 
-fn step_checklist_plan(
-    update: &Map<String, Value>,
-) -> Result<Option<NormalizedPayload>, TranslationError> {
-    if !matches!(update.text("kind"), None | Some("other")) {
-        return Ok(None);
-    }
-    let Some(steps) = update
+fn is_step_plan_tool(update: &Fields) -> bool {
+    may_be_plan(update)
+        && tool_name_candidates(update)
+            .chain(update.text("title"))
+            .any(|name| matches!(name.trim(), "update_steps" | "todowrite"))
+}
+
+fn step_checklist_plan(update: &Fields) -> Result<Option<NormalizedPayload>, TranslationError> {
+    let stated = update
         .object("rawInput")
-        .and_then(|input| input.get("steps").or_else(|| input.get("todos")))
-        .or_else(|| {
-            update
-                .get("rawOutput")
-                .and_then(|v| v.pointer("/metadata/todos"))
-        })
-        .and_then(Value::as_array)
-    else {
+        .and_then(|input| first_field(input, &["steps", "todos"]))
+        .or_else(|| update.get("rawOutput")?.pointer("/metadata/todos"))
+        .and_then(Value::as_array);
+    let Some(steps) = stated.filter(|_| may_be_plan(update)) else {
         return Ok(None);
     };
-    if steps.is_empty() {
-        if !is_step_plan_tool(update) {
-            return Ok(None);
-        }
-        return Ok(Some(NormalizedPayload::PlanEntries {
-            entries: BoundedVec::new("planEntries", Vec::new())?,
-        }));
+    if steps.is_empty() && !is_step_plan_tool(update) {
+        return Ok(None);
     }
-    let cap = steps.len().min(MAX_PLAN_ENTRIES);
-    let mut normalized = Vec::with_capacity(cap);
-    for entry in steps.iter().take(cap) {
-        let Some(text) = entry
-            .get("title")
-            .or_else(|| entry.get("content"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-        else {
+    let mut entries = Vec::with_capacity(steps.len().min(MAX_PLAN_ENTRIES));
+    for step in steps.iter().take(MAX_PLAN_ENTRIES) {
+        let title = step.get("title").or_else(|| step.get("content"));
+        let Some(title) = title.and_then(Value::as_str).and_then(filled) else {
             return Ok(None);
         };
-        let state = match entry.text("status").unwrap_or("pending") {
-            "pending" => NormalizedPlanState::Pending,
-            "in_progress" | "inProgress" => NormalizedPlanState::InProgress,
-            "done" | "completed" => NormalizedPlanState::Completed,
-            "failed" => NormalizedPlanState::Failed,
-            "skipped" | "cancelled" | "canceled" => NormalizedPlanState::Skipped,
-            _ => NormalizedPlanState::Pending,
-        };
-        normalized.push(NormalizedPlanEntry {
-            label: normalized_label_text::<512>("planEntry", text)?,
-            state,
+        entries.push(NormalizedPlanEntry {
+            label: normalized_label_text("planEntry", title)?,
+            state: match step.text("status").unwrap_or("pending") {
+                "done" => NormalizedPlanState::Completed,
+                "canceled" => NormalizedPlanState::Skipped,
+                status => plan_state(status).unwrap_or(NormalizedPlanState::Pending),
+            },
         });
     }
-    Ok(Some(NormalizedPayload::PlanEntries {
-        entries: BoundedVec::new("planEntries", normalized)?,
-    }))
+    plan_entries(entries).map(Some)
 }

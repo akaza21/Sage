@@ -140,7 +140,8 @@ pub fn ready(runtime: &mut PiRuntime) {
     assert!(batch.egress().is_empty());
     let levels = runtime
         .begin_thinking_discovery()
-        .expect("post-activation thinking discovery");
+        .expect("post-activation thinking discovery")
+        .expect("thinking levels request");
     let levels = deliver(runtime, levels);
     assert_eq!(levels["type"], "get_available_thinking_levels");
     let batch = runtime

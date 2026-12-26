@@ -1,7 +1,14 @@
-use super::super::state::{AdapterError, McpListAnswer, unbounded_mcp_list};
+use serde_json::{Value, json};
+
 use super::*;
-use sage_acp_core::{Frame, MessageFields, OrAdapterError, request_payload_digest};
-use sage_acp_core::{RefusalDetail, ResourceMapper};
+use crate::{
+    child_transcript::{ChildTranscriptError, normalize_sessions_page, normalize_turns_page},
+    incoming,
+    state::{AdapterError, McpListAnswer, fork_reply, unbounded_mcp_list},
+};
+use sage_acp_core::{
+    Frame, MessageFields, NativeRead, RefusalDetail, ResourceMapper, request_payload_digest,
+};
 use sage_acp_protocol::intent::ExternalId;
 
 impl CodexRuntime {
@@ -29,7 +36,7 @@ impl CodexRuntime {
                 })?;
         let artifact_snapshot = self.snapshot_artifact_stream_frame(&value);
         let request_digest = sage_acp_core::request_value_digest(&value);
-        let disposition = super::super::incoming::ingest_dense_value(
+        let disposition = incoming::ingest_dense_value(
             &mut self.inner,
             value,
             frame.len(),
@@ -37,7 +44,7 @@ impl CodexRuntime {
             &self.declared_test_commands,
         )
         .map_err(|err| {
-            self.last_rejection_note = Some(super::super::incoming::ingress_error_note(err));
+            self.last_rejection_note = Some(incoming::ingress_error_note(err));
             map_adapter(AdapterError::Ingress(err))
         })?;
         if let Some(snapshot) = artifact_snapshot.as_ref() {
@@ -53,7 +60,7 @@ impl CodexRuntime {
         self.last_rejection_note = None;
         let id = sage_acp_core::response_id_for_discard(frame).or_frame()?;
         if self.reject_title_response(id) {
-            return super::support::one(AdapterEvent::Absorbed);
+            return one(AdapterEvent::Absorbed);
         }
         match self.inner.take_mcp_list_answer(id) {
             Some(McpListAnswer::Awaited) => {
@@ -61,17 +68,17 @@ impl CodexRuntime {
             }
             Some(McpListAnswer::RefreshAwaited) => {
                 let reply = unbounded_mcp_list(frame.as_bytes());
-                let updated = matches!(reply, sage_acp_core::NativeRpcReply::McpServers(_));
-                let egress = self
-                    .finish_mcp_refresh_egress(updated)?
-                    .into_iter()
-                    .collect();
-                return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], egress);
+                let updated = matches!(reply, NativeRpcReply::McpServers(_));
+                let egress = self.finish_mcp_refresh(updated)?;
+                return AdapterBatch::new(
+                    vec![AdapterEvent::IgnoredLate],
+                    egress.into_iter().collect(),
+                );
             }
-            Some(McpListAnswer::Abandoned | McpListAnswer::RefreshAbandoned) => {}
+            Some(McpListAnswer::Abandoned) => {}
             None => return self.discard_invalid_model_page(id),
         }
-        super::support::one(AdapterEvent::IgnoredLate)
+        one(AdapterEvent::IgnoredLate)
     }
 
     pub(super) fn ingest_frame(
@@ -83,116 +90,13 @@ impl CodexRuntime {
         if self.poisoned {
             return Err(AdapterRuntimeError::Operation);
         }
-        let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
+        let value: Value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
         if self.title_ingress(&value) {
             return one(AdapterEvent::Absorbed);
         }
-        if let Some(result) = value.get("result")
-            && result.pointer("/thread/id").is_some()
-        {
-            tracing::info!(
-                has_provider = result["modelProvider"].is_string(),
-                has_cwd = result["cwd"].is_string(),
-                "Codex thread authority received"
-            );
-        }
-        if let Some(result) = value.get("result")
-            && result
-                .pointer("/thread/id")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-            && result["modelProvider"].is_string()
-            && result["cwd"].is_string()
-        {
-            self.title_settings = Some(
-                serde_json::json!({"model":result["model"],"modelProvider":result["modelProvider"],"cwd":result["cwd"]}),
-            );
-        }
-        if let Some(pending) = self.inner.fork_pending() {
-            let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
-            if value.number("id") == Some(pending) && value.get("method").is_none() {
-                let reply = super::super::state::fork_reply(&value, self.inner.bound_thread_id());
-                self.inner.complete_fork(pending).map_err(map_adapter)?;
-                if let sage_acp_core::NativeRpcReply::Forked(thread) = &reply {
-                    self.inner.remember_fork(thread.clone());
-                }
-                self.native_rpc_reply = Some(reply);
-                return one(AdapterEvent::IgnoredLate);
-            }
-        }
-        if let Some((pending, _)) = self.inner.fork_release_pending() {
-            let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
-            if value.number("id") == Some(pending) && value.get("method").is_none() {
-                let released = value.get("result").is_some() && value.get("error").is_none();
-                let release = self
-                    .inner
-                    .complete_fork_release(pending, released)
-                    .map_err(map_adapter)?;
-                if release.archived {
-                    let id = self.next_id()?;
-                    let request = self
-                        .inner
-                        .unarchive_fork(id, release.background)
-                        .map_err(map_adapter)?;
-                    let unarchive = AdapterEgress::new(
-                        OutboundFrame::new(request.bytes).or_frame()?,
-                        EgressToken::native_rpc_continuation(id),
-                    );
-                    return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![unarchive]);
-                }
-                if !release.background {
-                    self.native_rpc_reply = Some(if released {
-                        sage_acp_core::NativeRpcReply::Released
-                    } else {
-                        sage_acp_core::NativeRpcReply::Rejected
-                    });
-                }
-                return one(AdapterEvent::IgnoredLate);
-            }
-        }
-        if self.inner.child_read_pending() || self.inner.is_child_read_tombstone_id_active() {
-            let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
-            if let Some(id) = value.number("id") {
-                let response = value.get("method").is_none()
-                    && (value.get("result").is_some() || value.get("error").is_some());
-                if response
-                    && (self.inner.is_child_read_tombstone(id)
-                        || self.inner.take_abandoned_read(id))
-                {
-                    return one(AdapterEvent::IgnoredLate);
-                }
-                if let Some((pending, read)) = self.inner.read_scope()
-                    && id == pending
-                {
-                    use super::super::child_transcript::{
-                        ChildTranscriptError, normalize_sessions_page, normalize_turns_page,
-                    };
-                    use sage_acp_core::{NativeRead, NativeRpcReply};
-                    let wire = frame.as_bytes();
-                    let reply = if matches!(read, NativeRead::ImportableSessions { .. }) {
-                        normalize_sessions_page(wire, id).map(|page| {
-                            self.inner.remember_listed(
-                                page.sessions
-                                    .iter()
-                                    .map(|session| session.thread_id.clone()),
-                            );
-                            NativeRpcReply::SessionsPage(page)
-                        })
-                    } else {
-                        normalize_turns_page(wire, id, resources).map(NativeRpcReply::TurnsPage)
-                    };
-                    let reply = match reply {
-                        Ok(reply) => reply,
-                        Err(ChildTranscriptError::Capacity) => NativeRpcReply::TooLarge,
-                        Err(ChildTranscriptError::Rejected | ChildTranscriptError::Malformed) => {
-                            NativeRpcReply::Rejected
-                        }
-                    };
-                    self.inner.complete_native_read(id).map_err(map_adapter)?;
-                    self.native_rpc_reply = Some(reply);
-                    return one(AdapterEvent::IgnoredLate);
-                }
-            }
+        self.note_thread_settings(&value);
+        if let Some(batch) = self.read_answer(&value, frame.as_bytes(), resources)? {
+            return Ok(batch);
         }
         let disposition = ingest_disposition(
             &mut self.inner,
@@ -202,8 +106,7 @@ impl CodexRuntime {
         )
         .map_err(|err| {
             if let AdapterError::Ingress(ingress_err) = &err {
-                self.last_rejection_note =
-                    Some(super::super::incoming::ingress_error_note(*ingress_err));
+                self.last_rejection_note = Some(incoming::ingress_error_note(*ingress_err));
             }
             map_adapter(err)
         })?;
@@ -217,11 +120,10 @@ impl CodexRuntime {
                 lost.message.as_ref().map(|message| message.as_str()),
                 lost.remediation,
             );
-            self.snapshots.clear();
-            self.artifact_stream.clear();
+            self.forget_streams();
             return Err(AdapterRuntimeError::SignInRequired);
         }
-        self.record_browser_failure_diagnostic(&disposition, frame.as_bytes());
+        self.record_browser_failure_diagnostic(&disposition, &value);
         self.observe_artifact_stream_frame(&disposition, &value);
         let request_digest = request_payload_digest(frame).or_frame()?;
         let batch = self.translate(disposition, request_digest)?;
@@ -231,6 +133,95 @@ impl CodexRuntime {
         let (events, mut egress) = batch.into_parts();
         egress.push(self.request_with_control(CodexAdapter::cancel, true)?);
         AdapterBatch::new(events, egress)
+    }
+
+    fn note_thread_settings(&mut self, value: &Value) {
+        let Some(result) = value.get("result") else {
+            return;
+        };
+        let Some(id) = result.pointer("/thread/id") else {
+            return;
+        };
+        let has_provider = result["modelProvider"].is_string();
+        let has_cwd = result["cwd"].is_string();
+        tracing::info!(has_provider, has_cwd, "Codex thread authority received");
+        if id.is_string() && has_provider && has_cwd {
+            self.title_settings = Some(json!({
+                "model": result["model"],
+                "modelProvider": result["modelProvider"],
+                "cwd": result["cwd"]
+            }));
+        }
+    }
+
+    fn read_answer(
+        &mut self,
+        value: &Value,
+        wire: &[u8],
+        resources: &dyn ResourceMapper,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        let Some(id) = value.number("id").filter(|_| value.get("method").is_none()) else {
+            return Ok(None);
+        };
+        if self.inner.fork_pending() == Some(id) {
+            let reply = fork_reply(value, self.inner.bound_thread_id());
+            self.inner.complete_fork(id).map_err(map_adapter)?;
+            if let NativeRpcReply::Forked(thread) = &reply {
+                self.inner.remember_fork(thread.clone());
+            }
+            return self.control_answered(reply).map(Some);
+        }
+        let released = value.get("result").is_some() && value.get("error").is_none();
+        if (self.inner.fork_release_pending()).is_some_and(|(pending, _)| pending == id) {
+            let release = (self.inner.complete_fork_release(id, released)).map_err(map_adapter)?;
+            if release.archived {
+                let id = self.next_id()?;
+                let request =
+                    (self.inner.unarchive_fork(id, release.background)).map_err(map_adapter)?;
+                let unarchive = self.continuation(id, request.bytes)?;
+                return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![unarchive])
+                    .map(Some);
+            }
+            return if release.background {
+                one(AdapterEvent::IgnoredLate)
+            } else if released {
+                self.control_answered(NativeRpcReply::Released)
+            } else {
+                self.control_answered(NativeRpcReply::Rejected)
+            }
+            .map(Some);
+        }
+        let answered = value.get("result").is_some() || value.get("error").is_some();
+        if answered
+            && (self.inner.is_child_read_tombstone(id) || self.inner.take_abandoned_read(id))
+        {
+            return one(AdapterEvent::IgnoredLate).map(Some);
+        }
+        let Some((_, read)) = self
+            .inner
+            .read_scope()
+            .filter(|(pending, _)| *pending == id)
+        else {
+            return Ok(None);
+        };
+        let reply = if matches!(read, NativeRead::ImportableSessions { .. }) {
+            normalize_sessions_page(wire, id).map(|page| {
+                let listed = page.sessions.iter();
+                self.inner
+                    .remember_listed(listed.map(|session| session.thread_id.clone()));
+                NativeRpcReply::SessionsPage(page)
+            })
+        } else {
+            normalize_turns_page(wire, id, resources).map(NativeRpcReply::TurnsPage)
+        };
+        self.inner.complete_native_read(id).map_err(map_adapter)?;
+        self.control_answered(reply.unwrap_or_else(|error| match error {
+            ChildTranscriptError::Capacity => NativeRpcReply::TooLarge,
+            ChildTranscriptError::Rejected | ChildTranscriptError::Malformed => {
+                NativeRpcReply::Rejected
+            }
+        }))
+        .map(Some)
     }
 
     pub(super) fn ingests_as_duplicate_terminals(
@@ -248,7 +239,7 @@ impl CodexRuntime {
             return false;
         }
         let mut probe = self.inner.clone();
-        super::super::incoming::trial_read(|| {
+        incoming::trial_read(|| {
             frames.iter().all(|frame| {
                 is_turn_terminal(frame)
                     && matches!(
@@ -268,7 +259,7 @@ impl CodexRuntime {
 }
 
 fn is_turn_terminal(frame: &Frame) -> bool {
-    serde_json::from_slice::<serde_json::Value>(frame.as_bytes())
+    serde_json::from_slice::<Value>(frame.as_bytes())
         .ok()
         .and_then(|value| value.get("method")?.as_str().map(|m| m == "turn/completed"))
         .unwrap_or(false)
@@ -326,7 +317,7 @@ impl CodexRuntime {
         &mut self,
         control: &sage_acp_protocol::session_control::SessionControl,
     ) -> bool {
-        use sage_acp_core::NativeRpcReply;
+        use NativeRpcReply;
         use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
         self.native_rpc_reply = Some(match control {
             SessionControl::UndoTurn { turn_id } if self.inner.reverted(turn_id.as_str()) => {
@@ -360,7 +351,7 @@ impl CodexRuntime {
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         self.native_rpc_reply = None;
         if self.inner.queue_fork_release(fork.as_str(), !committed) {
-            self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::Released);
+            self.native_rpc_reply = Some(NativeRpcReply::Released);
             return Ok(None);
         }
         self.request(|adapter, id| adapter.release_fork(id, fork.as_str(), !committed))
@@ -374,7 +365,7 @@ impl CodexRuntime {
     ) -> bool {
         let deferred = self.inner.defer_fork_release(fork.as_str(), !committed);
         if deferred {
-            self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::Released);
+            self.native_rpc_reply = Some(NativeRpcReply::Released);
         }
         deferred
     }

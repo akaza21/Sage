@@ -1,22 +1,25 @@
-use crate::{Operation, Outbound};
-use sage_acp_core::{
-    AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError, OutboundFrame,
-};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, OutboundFrame};
 use sage_core::limits::LIMITS;
+use serde_json::Value;
 
-use super::super::{DeliveryPhase, PiRuntime, RequestKind, RequestReservation};
+use super::super::{PiRuntime, Reservation};
+use crate::{Outbound, Request};
 
 impl PiRuntime {
-    pub(in crate::runtime) fn begin_one(
+    pub(in crate::runtime) fn ask(
         &mut self,
-        operation: Operation,
-        kind: RequestKind,
+        request: Request,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let mut values = self.translator.begin(operation).map_err(super::map_pi)?;
-        if values.len() != 1 {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        self.reserve(values.remove(0), kind)
+        self.send(request, Value::Null)
+    }
+
+    pub(in crate::runtime) fn send(
+        &mut self,
+        request: Request,
+        fields: Value,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let outbound = self.translator.begin(request, fields)?;
+        self.reserve(outbound)
     }
 
     pub(in crate::runtime) fn begin_initialize(
@@ -25,86 +28,68 @@ impl PiRuntime {
         if self.initialized || self.staged_initialize.is_some() {
             return Err(AdapterRuntimeError::Operation);
         }
-        let mut values = self
-            .translator
-            .begin(Operation::Initialize)
-            .map_err(super::map_pi)?;
-        if values.len() != 2 {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        let second = values.pop().or_operation()?;
-        let first = values.pop().or_operation()?;
-        let egress = self.reserve(first, RequestKind::InitializeFirst)?;
-        self.staged_initialize = Some(second);
+        let [state, models] = self.translator.begin_initialize()?;
+        let egress = self.reserve(state)?;
+        self.staged_initialize = Some(models);
         Ok(egress)
     }
 
     pub(in crate::runtime) fn reserve(
         &mut self,
         outbound: Outbound,
-        kind: RequestKind,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if self.fork.is_some() && kind != RequestKind::Native {
-            self.translator
-                .reject_before_write(&outbound.command_id)
-                .map_err(super::map_pi)?;
+        let command_id = outbound.command_id.clone();
+        match self.frame(outbound) {
+            Ok(egress) => Ok(egress),
+            Err(error) => {
+                self.translator.reject_before_write(&command_id)?;
+                Err(error)
+            }
+        }
+    }
+
+    fn frame(&mut self, outbound: Outbound) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let Outbound {
+            command_id,
+            line,
+            request,
+        } = outbound;
+        if self.fork.is_some() && !request.is_native() {
             return Err(AdapterRuntimeError::Operation);
         }
         if self.reservations.len() >= LIMITS.queues.outstanding_rpc_per_session as usize {
-            self.translator
-                .reject_before_write(&outbound.command_id)
-                .map_err(super::map_pi)?;
             return Err(AdapterRuntimeError::BatchCount);
         }
-        let bytes = outbound.line.into_bytes();
-        let frame = match if kind == RequestKind::Prompt {
-            OutboundFrame::new_prompt(bytes)
+        let frame = if request.starts_turn() {
+            OutboundFrame::new_prompt(line.into_bytes())
         } else {
-            OutboundFrame::new(bytes)
-        } {
-            Ok(frame) => frame,
-            Err(_) => {
-                self.translator
-                    .reject_before_write(&outbound.command_id)
-                    .map_err(super::map_pi)?;
-                return Err(AdapterRuntimeError::Frame);
-            }
-        };
-        let next_egress = match self
-            .next_egress
-            .checked_add(1)
-            .filter(|value| *value <= i64::MAX as u64)
-        {
-            Some(value) => value,
-            None => {
-                self.translator
-                    .reject_before_write(&outbound.command_id)
-                    .map_err(super::map_pi)?;
-                return Err(AdapterRuntimeError::Operation);
-            }
-        };
-        self.next_egress = next_egress;
-        self.reservations.insert(
-            self.next_egress,
-            RequestReservation {
-                command_id: outbound.command_id,
-                kind,
-                phase: DeliveryPhase::Reserved,
-            },
-        );
-        let token = if kind == RequestKind::Cancel {
-            EgressToken::cancel_request(self.next_egress)
-        } else if kind == RequestKind::Native && self.fork.is_some() {
-            EgressToken::native_rpc_continuation(self.next_egress)
-        } else if matches!(
-            kind,
-            RequestKind::RefreshState | RequestKind::ThinkingLevels
-        ) || (self.initialized && kind == RequestKind::Models)
-        {
-            EgressToken::config_hydration(self.next_egress)
+            OutboundFrame::new(line.into_bytes())
+        }
+        .map_err(|_| AdapterRuntimeError::Frame)?;
+        let id = self.next_egress + 1;
+        if id > i64::MAX as u64 {
+            return Err(AdapterRuntimeError::Operation);
+        }
+        self.next_egress = id;
+        let hydrates = self.initialized && request.reads_config();
+        let token = if request == Request::Abort {
+            EgressToken::cancel_request(id)
+        } else if self.fork.is_some() {
+            EgressToken::native_rpc_continuation(id)
+        } else if hydrates {
+            EgressToken::config_hydration(id)
         } else {
-            EgressToken::request(self.next_egress)
+            EgressToken::request(id)
         };
+        let reservation = Reservation {
+            command_id,
+            queued: hydrates
+                || request.is_native()
+                || request.is_setting()
+                || request == Request::Commands,
+            request,
+        };
+        self.reservations.insert(id, reservation);
         Ok(AdapterEgress::new(frame, token))
     }
 }

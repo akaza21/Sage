@@ -1,15 +1,16 @@
+use std::fmt::Display;
 use std::path::Path;
 
-use ndarray::{Array1, Array2, Array3, ArrayD, IxDyn};
+use ndarray::{Array2, Array3, ArrayD, Axis, IxDyn, array, s};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
-use ort::value::Tensor;
+use ort::value::{Tensor, Value};
 
 use crate::error::VoiceError;
-use crate::manifest::PARAKEET_TDT_V3_MODEL_ID;
 
-const TDT_DURATIONS: [usize; 5] = [0, 1, 2, 3, 4];
+/// The decoder scores steps of 0 to 4 frames.
+const TDT_DURATIONS: usize = 5;
 const MAX_SYMBOLS_PER_STEP: usize = 10;
 const PRED_LSTM_LAYERS: usize = 2;
 const PRED_LSTM_HIDDEN: usize = 640;
@@ -59,10 +60,6 @@ impl ParakeetEngine {
         })
     }
 
-    pub(crate) fn model_id(&self) -> &'static str {
-        PARAKEET_TDT_V3_MODEL_ID
-    }
-
     pub(crate) fn transcribe(&mut self, samples: &[f32]) -> Result<String, VoiceError> {
         if samples.len() < 400 {
             return Ok(String::new());
@@ -73,34 +70,24 @@ impl ParakeetEngine {
             return Ok(String::new());
         }
         let (encoded, encoded_len) = self.run_encoder(features, feature_len)?;
-        if encoded_len == 0 {
-            return Ok(String::new());
-        }
         let token_ids = self.decode_tdt(&encoded, encoded_len)?;
         Ok(detokenize(&token_ids, &self.vocab, self.blank_id))
     }
 
     fn run_preprocessor(&mut self, samples: &[f32]) -> Result<(ArrayD<f32>, i64), VoiceError> {
-        let n = samples.len();
-        let waveforms = Array2::from_shape_vec((1, n), samples.to_vec())
-            .map_err(|err| inference_err("waveform shape", err))?;
-        let lengths = Array1::from_vec(vec![n as i64]);
-        let w_tensor =
-            Tensor::from_array(waveforms).map_err(|err| inference_err("waveform tensor", err))?;
+        let waveforms = Array2::from_shape_vec((1, samples.len()), samples.to_vec())
+            .map_err(at("waveform shape"))?;
+        let w_tensor = Tensor::from_array(waveforms).map_err(at("waveform tensor"))?;
         let l_tensor =
-            Tensor::from_array(lengths).map_err(|err| inference_err("length tensor", err))?;
-
+            Tensor::from_array(array![samples.len() as i64]).map_err(at("length tensor"))?;
         let outputs = self
             .preprocessor
             .run(ort::inputs![w_tensor, l_tensor])
-            .map_err(|err| inference_err("preprocessor inference", err))?;
-
-        let features = outputs[0]
-            .try_extract_array::<f32>()
-            .map_err(|err| inference_err("extract features", err))?
-            .to_owned();
-        let feat_len = extract_scalar_i64(&outputs[1])?;
-        Ok((features, feat_len))
+            .map_err(at("preprocessor inference"))?;
+        Ok((
+            extract(&outputs[0], "extract features")?,
+            extract_scalar_i64(&outputs[1])?,
+        ))
     }
 
     fn run_encoder(
@@ -108,10 +95,9 @@ impl ParakeetEngine {
         features: ArrayD<f32>,
         feature_len: i64,
     ) -> Result<(Array3<f32>, usize), VoiceError> {
-        let f_tensor = Tensor::from_array(features)
-            .map_err(|err| inference_err("encoder features tensor", err))?;
-        let l_tensor = Tensor::from_array(Array1::from_vec(vec![feature_len]))
-            .map_err(|err| inference_err("encoder length tensor", err))?;
+        let f_tensor = Tensor::from_array(features).map_err(at("encoder features tensor"))?;
+        let l_tensor =
+            Tensor::from_array(array![feature_len]).map_err(at("encoder length tensor"))?;
 
         let outputs = self
             .encoder
@@ -119,21 +105,16 @@ impl ParakeetEngine {
                 "audio_signal" => f_tensor,
                 "length" => l_tensor,
             ])
-            .map_err(|err| inference_err("encoder inference", err))?;
+            .map_err(at("encoder inference"))?;
 
-        let enc_dyn = outputs["outputs"]
-            .try_extract_array::<f32>()
-            .map_err(|err| inference_err("extract encoder outputs", err))?;
-        let shape = enc_dyn.shape();
-        if shape.len() != 3 {
-            return Err(VoiceError::UnexpectedEncoderRank(shape.len()));
-        }
-        let encoded = enc_dyn
-            .to_owned()
+        let encoded = extract(&outputs["outputs"], "extract encoder outputs")?;
+        let rank = encoded.ndim();
+        let encoded = encoded
             .into_dimensionality::<ndarray::Ix3>()
-            .map_err(|err| inference_err("encoder 3D view", err))?;
+            .map_err(|_| VoiceError::UnexpectedEncoderRank(rank))?;
         let enc_len = extract_scalar_i64(&outputs["encoded_lengths"])?.max(0) as usize;
-        Ok((encoded, enc_len.min(shape[2])))
+        let enc_len = enc_len.min(encoded.len_of(Axis(2)));
+        Ok((encoded, enc_len))
     }
 
     fn decode_tdt(
@@ -141,36 +122,25 @@ impl ParakeetEngine {
         encoded: &Array3<f32>,
         encoded_len: usize,
     ) -> Result<Vec<usize>, VoiceError> {
-        let enc_dim = encoded.shape()[1];
         let mut state_1 = ArrayD::<f32>::zeros(IxDyn(&[PRED_LSTM_LAYERS, 1, PRED_LSTM_HIDDEN]));
-        let mut state_2 = ArrayD::<f32>::zeros(IxDyn(&[PRED_LSTM_LAYERS, 1, PRED_LSTM_HIDDEN]));
+        let mut state_2 = state_1.clone();
         let mut last_token: i32 = self.blank_id as i32;
         let mut tokens = Vec::new();
         let mut t = 0usize;
 
         while t < encoded_len {
-            let mut frame = vec![0.0f32; enc_dim];
-            for d in 0..enc_dim {
-                frame[d] = encoded[[0, d, t]];
-            }
-            let frame_arr = Array3::from_shape_vec((1, enc_dim, 1), frame)
-                .map_err(|err| inference_err("encoder frame shape", err))?;
-
+            let frame = encoded.slice(s![.., .., t..t + 1]).to_owned();
             let mut emitted_at_step = 0usize;
             loop {
-                let enc_tensor = Tensor::from_array(frame_arr.clone())
-                    .map_err(|err| inference_err("frame tensor", err))?;
-                let tgt_tensor = Tensor::from_array(
-                    Array2::from_shape_vec((1, 1), vec![last_token])
-                        .map_err(|err| inference_err("targets shape", err))?,
-                )
-                .map_err(|err| inference_err("targets tensor", err))?;
-                let len_tensor = Tensor::from_array(Array1::from_vec(vec![1i32]))
-                    .map_err(|err| inference_err("target_length tensor", err))?;
-                let s1_tensor = Tensor::from_array(state_1.clone())
-                    .map_err(|err| inference_err("state_1 tensor", err))?;
-                let s2_tensor = Tensor::from_array(state_2.clone())
-                    .map_err(|err| inference_err("state_2 tensor", err))?;
+                let enc_tensor = Tensor::from_array(frame.clone()).map_err(at("frame tensor"))?;
+                let tgt_tensor =
+                    Tensor::from_array(array![[last_token]]).map_err(at("targets tensor"))?;
+                let len_tensor =
+                    Tensor::from_array(array![1i32]).map_err(at("target_length tensor"))?;
+                let s1_tensor =
+                    Tensor::from_array(state_1.clone()).map_err(at("state_1 tensor"))?;
+                let s2_tensor =
+                    Tensor::from_array(state_2.clone()).map_err(at("state_2 tensor"))?;
 
                 let outputs = self
                     .decoder_joint
@@ -181,34 +151,28 @@ impl ParakeetEngine {
                         "input_states_1" => s1_tensor,
                         "input_states_2" => s2_tensor,
                     ])
-                    .map_err(|err| inference_err("decoder_joint inference", err))?;
+                    .map_err(at("decoder_joint inference"))?;
 
                 let (_, logits) = outputs["outputs"]
                     .try_extract_tensor::<f32>()
-                    .map_err(|err| inference_err("extract decoder logits", err))?;
+                    .map_err(at("extract decoder logits"))?;
 
                 let vocab_size = self.blank_id + 1;
-                if logits.len() < vocab_size + TDT_DURATIONS.len() {
+                let required = vocab_size + TDT_DURATIONS;
+                if logits.len() < required {
                     return Err(VoiceError::UnexpectedDecoderLogitLength {
                         actual: logits.len(),
-                        required: vocab_size + TDT_DURATIONS.len(),
+                        required,
                     });
                 }
                 let token_id = argmax(&logits[..vocab_size]);
-                let dur_idx = argmax(&logits[vocab_size..vocab_size + TDT_DURATIONS.len()]);
-                let step = TDT_DURATIONS[dur_idx];
+                let step = argmax(&logits[vocab_size..required]);
 
                 if token_id != self.blank_id {
                     tokens.push(token_id);
                     last_token = token_id as i32;
-                    state_1 = outputs["output_states_1"]
-                        .try_extract_array::<f32>()
-                        .map_err(|err| inference_err("extract output_states_1", err))?
-                        .to_owned();
-                    state_2 = outputs["output_states_2"]
-                        .try_extract_array::<f32>()
-                        .map_err(|err| inference_err("extract output_states_2", err))?
-                        .to_owned();
+                    state_1 = extract(&outputs["output_states_1"], "extract output_states_1")?;
+                    state_2 = extract(&outputs["output_states_2"], "extract output_states_2")?;
                     emitted_at_step += 1;
                 }
 
@@ -226,11 +190,18 @@ impl ParakeetEngine {
     }
 }
 
-fn inference_err(stage: &'static str, err: impl std::fmt::Display) -> VoiceError {
-    VoiceError::Inference {
+fn at<E: Display>(stage: &'static str) -> impl FnOnce(E) -> VoiceError {
+    move |err| VoiceError::Inference {
         stage,
         detail: err.to_string(),
     }
+}
+
+fn extract(value: &Value, stage: &'static str) -> Result<ArrayD<f32>, VoiceError> {
+    Ok(value
+        .try_extract_array::<f32>()
+        .map_err(at(stage))?
+        .to_owned())
 }
 
 fn build_session(
@@ -254,30 +225,22 @@ fn build_session(
         })
 }
 
-fn extract_scalar_i64(value: &ort::value::Value) -> Result<i64, VoiceError> {
-    if let Ok((_, slice)) = value.try_extract_tensor::<i64>()
-        && let Some(&first) = slice.first()
-    {
-        return Ok(first);
-    }
-    if let Ok((_, slice)) = value.try_extract_tensor::<i32>()
-        && let Some(&first) = slice.first()
-    {
-        return Ok(i64::from(first));
-    }
-    Err(VoiceError::InvalidScalarLengthTensor)
+fn extract_scalar_i64(value: &Value) -> Result<i64, VoiceError> {
+    let long = value.try_extract_tensor::<i64>().ok();
+    let short = value.try_extract_tensor::<i32>().ok();
+    long.and_then(|(_, lengths)| lengths.first().copied())
+        .or_else(|| short.and_then(|(_, lengths)| lengths.first().copied().map(i64::from)))
+        .ok_or(VoiceError::InvalidScalarLengthTensor)
 }
 
 fn argmax(slice: &[f32]) -> usize {
-    let mut best_idx = 0usize;
-    let mut best_val = f32::NEG_INFINITY;
+    let mut best = (0, f32::NEG_INFINITY);
     for (idx, &val) in slice.iter().enumerate() {
-        if val > best_val {
-            best_val = val;
-            best_idx = idx;
+        if val > best.1 {
+            best = (idx, val);
         }
     }
-    best_idx
+    best.0
 }
 
 pub(crate) fn parse_vocab(vocab_text: &str) -> Result<(Vec<String>, usize), VoiceError> {
@@ -313,20 +276,13 @@ pub(crate) fn parse_vocab(vocab_text: &str) -> Result<(Vec<String>, usize), Voic
 }
 
 pub(crate) fn detokenize(token_ids: &[usize], vocab: &[String], blank_id: usize) -> String {
-    let mut raw = String::new();
-    for &id in token_ids {
-        if id == blank_id || id >= vocab.len() {
-            continue;
-        }
-        let piece = vocab[id].as_str();
-        if piece.is_empty()
-            || (piece.starts_with('<') && piece.ends_with('>'))
-            || (piece.starts_with("<|") && piece.ends_with("|>"))
-        {
-            continue;
-        }
-        raw.push_str(piece);
-    }
+    let raw: String = token_ids
+        .iter()
+        .filter(|&&id| id != blank_id)
+        .filter_map(|&id| vocab.get(id))
+        .filter(|piece| !(piece.starts_with('<') && piece.ends_with('>')))
+        .map(String::as_str)
+        .collect();
     raw.replace('\u{2581}', " ").trim().to_owned()
 }
 

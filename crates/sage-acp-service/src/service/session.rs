@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use sage_acp_core::{ActivationMode, ChatRuntimeRelease};
 use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
     contract::SafeText,
     intent::{ExternalId, ModelId},
     scheduler::RuntimeOwner,
@@ -9,7 +12,10 @@ use sage_acp_store::{
     ActivateSessionCommand, DurableSessionRow, SessionMutation, StartSessionCommand,
 };
 
-use super::{AcpService, CodexSessionError};
+use super::{
+    AcpService, CodexSessionError,
+    registry::{AdmittedBindingRecord, BindingProjectRoot},
+};
 
 pub(super) struct PreparedActivation {
     pub(super) owner: RuntimeOwner,
@@ -20,15 +26,13 @@ pub(super) struct PreparedActivation {
     pub(super) browser_mcp_guard: Option<super::host::McpListenerGuard>,
     pub(super) agents_mcp_guard: Option<super::host::McpListenerGuard>,
     pub(super) artifacts_mcp_guard: Option<super::host::McpListenerGuard>,
-    #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    pub(super) harness_version: String,
 }
 
 impl AcpService {
     fn admit_session_start(
         &self,
-        admitted: &crate::service::registry::AdmittedBindingRecord<'_>,
-        project_root: &crate::service::registry::BindingProjectRoot,
+        admitted: &AdmittedBindingRecord<'_>,
+        project_root: &BindingProjectRoot,
         command: &mut StartSessionCommand,
     ) -> Result<(), CodexSessionError> {
         let identity = admitted.identity();
@@ -44,49 +48,38 @@ impl AcpService {
             .transpose()
             .map_err(|_| CodexSessionError::Intent)?;
         let model = command.model_id.as_ref();
-        if !admitted
-            .has_model_discovery()
-            .map_err(CodexSessionError::Binding)?
-        {
+        if !admitted.has_model_discovery() {
             let offered = model.is_none_or(|model| admitted.accepts_launch_model(model.as_str()));
             return offered.then_some(()).ok_or(CodexSessionError::ModelGone);
         }
         self.codex_discovery.validate_session_model(
-            project_root
-                .codex_project_root()
-                .map_err(|_| CodexSessionError::Intent)?,
-            &command.binding_id,
-            admitted.identity().binding_digest,
+            &project_root.primary,
+            admitted.binding_id(),
+            identity.binding_digest,
             model,
         )
     }
 
     pub async fn start_session(
         &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
-        project_root: &crate::service::registry::BindingProjectRoot,
+        admitted: AdmittedBindingRecord<'_>,
+        project_root: &BindingProjectRoot,
         mut command: StartSessionCommand,
     ) -> Result<SessionMutation, CodexSessionError> {
         self.admit_session_start(&admitted, project_root, &mut command)?;
-        self.session_starts
-            .start_session(command)
-            .await
-            .map_err(Into::into)
+        Ok(self.session_starts.start_session(command).await?)
     }
 
     pub fn launch_model(
         &self,
-        admitted: &crate::service::registry::AdmittedBindingRecord<'_>,
-        project_root: &crate::service::registry::BindingProjectRoot,
-        model: Option<&sage_acp_protocol::intent::ModelId>,
+        admitted: &AdmittedBindingRecord<'_>,
+        project_root: &BindingProjectRoot,
+        model: Option<&ModelId>,
     ) -> Option<sage_domain::harness::ModelOption> {
-        if admitted.has_model_discovery().ok()? {
-            let binding_id =
-                sage_acp_protocol::intent::BindingId::new("bindingId", admitted.binding_id())
-                    .ok()?;
+        if admitted.has_model_discovery() {
             return self.codex_discovery.launch_model(
-                project_root.codex_project_root().ok()?,
-                &binding_id,
+                &project_root.primary,
+                admitted.binding_id(),
                 admitted.identity().binding_digest,
                 model,
             );
@@ -99,9 +92,9 @@ impl AcpService {
     #[cfg(test)]
     pub(crate) fn prepare_session_activation_override_args_for_test(
         &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
+        admitted: AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
-        project_root: crate::service::registry::BindingProjectRoot,
+        project_root: BindingProjectRoot,
         full_access_override: Option<bool>,
     ) -> Result<(bool, Vec<String>), CodexSessionError> {
         let (_, mut prepared) = self.prepare_session_activation_with_full_access(
@@ -125,36 +118,11 @@ impl AcpService {
 
     pub(super) fn prepare_session_activation_with_full_access(
         &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
+        admitted: AdmittedBindingRecord<'_>,
         mut command: ActivateSessionCommand,
-        project_root: crate::service::registry::BindingProjectRoot,
+        project_root: BindingProjectRoot,
         full_access_override: Option<bool>,
     ) -> Result<(ActivateSessionCommand, PreparedActivation), CodexSessionError> {
-        self.prepare_session_activation_inner(
-            admitted,
-            &mut command,
-            project_root,
-            full_access_override,
-            #[cfg(windows)]
-            |owner| self.prepare_browser_mcp(owner),
-        )
-        .map(|prepared| (command, prepared))
-    }
-
-    fn prepare_session_activation_inner(
-        &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
-        command: &mut ActivateSessionCommand,
-        project_root: crate::service::registry::BindingProjectRoot,
-        full_access_override: Option<bool>,
-        #[cfg(windows)] prepare_browser: impl FnOnce(
-            &RuntimeOwner,
-        ) -> (
-            sage_acp_core::McpAdmission,
-            Option<super::host::McpListenerGuard>,
-        ),
-    ) -> Result<PreparedActivation, CodexSessionError> {
-        let registered_binding_id = admitted.binding_id();
         let identity = admitted.identity();
         if !project_root.project_matches(&command.owner.project_id) {
             return Err(CodexSessionError::Intent);
@@ -166,7 +134,7 @@ impl AcpService {
         let session = load_durable_session(&self.database, &owner)?;
         validate_session_identity(
             &session,
-            registered_binding_id,
+            admitted.binding_id(),
             identity.binding_digest_hex,
             identity.harness_version,
         )?;
@@ -193,59 +161,21 @@ impl AcpService {
             curated_ceiling: ceiling.clone(),
             sage_policy: ceiling,
         };
-        #[cfg(any(debug_assertions, feature = "diagnostics"))]
-        let harness_version = identity.harness_version.to_owned();
         #[cfg(windows)]
-        let (mut mcp, mut browser_mcp_guard) = prepare_browser(&owner);
-        #[cfg(windows)]
-        {
-            let browser_available = browser_mcp_guard.is_some() || self.browser_host().is_some();
-            if browser_available {
-                let notice = admitted.browser_mcp_version_notice().or_else(|| {
-                    browser_mcp_guard.is_none().then_some(
-                        "Browser tools are unavailable for this chat because the browser helper could not be prepared. You can continue chatting.",
-                    )
-                });
-                if let Some(notice) = notice {
-                    mcp = sage_acp_core::McpAdmission::without_browser_tools(notice);
-                    drop(browser_mcp_guard.take());
-                }
-            }
-        }
+        let (mut mcp, browser_mcp_guard) = self.admit_browser_mcp(&owner, &*admitted.agent);
         #[cfg(not(windows))]
         let mut mcp = sage_acp_core::McpAdmission::default();
-        let access_provider = self
-            .lanes()
-            .find_map(|lane| lane.runtime.harness_access.get());
-        let caller_access_mode = access_provider
-            .as_ref()
-            .and_then(|access| access(&owner))
-            .map_or(
-                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-                |(access_mode, ..)| access_mode,
-            );
-        let live_access_mode: std::sync::Arc<
-            dyn Fn() -> sage_acp_protocol::access_mode::SessionAccessMode + Send + Sync,
-        > = {
-            let owner_for_access = owner.clone();
-            std::sync::Arc::new(move || {
-                access_provider
-                    .as_ref()
-                    .and_then(|access| access(&owner_for_access))
-                    .map_or(caller_access_mode, |(access_mode, ..)| access_mode)
-            })
-        };
+        let live_access_mode = self.live_access_mode(&owner);
+        let wants_full_access = full_access_override
+            .unwrap_or_else(|| live_access_mode() == SessionAccessMode::FullAccess);
         let agents_mcp_guard = self.try_attach_agents_mcp(&owner, live_access_mode, &mut mcp);
         let artifacts_mcp_guard = self.attach_artifacts_mcp(&owner, &mut mcp);
-        let wants_full_access = full_access_override.unwrap_or(
-            caller_access_mode == sage_acp_protocol::access_mode::SessionAccessMode::FullAccess,
-        );
         let launched_full_access = wants_full_access && admitted.has_full_access_launch_arg();
         let runtime = admitted
-            .into_factory_with_full_access(project_root, mcp, launched_full_access)
+            .into_factory(project_root, mcp, launched_full_access)
             .construct(owner.runtime_epoch, owner.session_id.clone())
             .map_err(CodexSessionError::from_launch_preparation)?;
-        Ok(PreparedActivation {
+        let prepared = PreparedActivation {
             owner,
             runtime,
             intent,
@@ -254,9 +184,46 @@ impl AcpService {
             browser_mcp_guard,
             agents_mcp_guard,
             artifacts_mcp_guard,
-            #[cfg(any(debug_assertions, feature = "diagnostics"))]
-            harness_version,
-        })
+        };
+        Ok((command, prepared))
+    }
+
+    fn live_access_mode(
+        &self,
+        owner: &RuntimeOwner,
+    ) -> Arc<dyn Fn() -> SessionAccessMode + Send + Sync> {
+        let access = sage_core::sync::lock(&self.harness_access).clone();
+        let owner = owner.clone();
+        let current = move || Some(access.as_ref()?(&owner)?.0);
+        let at_start = current().unwrap_or(SessionAccessMode::ReadOnly);
+        Arc::new(move || current().unwrap_or(at_start))
+    }
+
+    #[cfg(windows)]
+    fn admit_browser_mcp(
+        &self,
+        owner: &RuntimeOwner,
+        agent: &dyn super::registry::AdmittedAgent,
+    ) -> (
+        sage_acp_core::McpAdmission,
+        Option<super::host::McpListenerGuard>,
+    ) {
+        let (mcp, guard) = self.prepare_browser_mcp(owner);
+        if guard.is_none() && self.browser_host().is_none() {
+            return (mcp, guard);
+        }
+        let notice = agent.browser_mcp_version_notice().or_else(|| {
+            guard.is_none().then_some(
+                "Browser tools are unavailable for this chat because the browser helper could not be prepared. You can continue chatting.",
+            )
+        });
+        match notice {
+            Some(notice) => (
+                sage_acp_core::McpAdmission::without_browser_tools(notice),
+                None,
+            ),
+            None => (mcp, guard),
+        }
     }
 }
 

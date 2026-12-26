@@ -30,7 +30,7 @@ pub(super) fn parse_session_config(
                 .map(|config| config.config_options.as_slice().to_vec())
                 .unwrap_or_default()
         });
-    if !options.iter().any(is_model_option)
+    if !options.iter().any(|option| is_kind(option, "model"))
         && options.len() < MAX_STANDARD_ACP_CONFIG_OPTIONS
         && let Some(synthetic) = parse_models_as_option(result.get("models"))
     {
@@ -64,109 +64,82 @@ pub(super) fn build_validated_config(
     }
 }
 
-pub(super) fn is_model_option(option: &ConfigOption) -> bool {
-    option
-        .category
-        .as_ref()
-        .is_some_and(|c| c.as_str() == "model")
-        || option.id.as_str() == "model"
+pub(super) fn is_kind(option: &ConfigOption, kind: &str) -> bool {
+    option.id.as_str() == kind
+        || option
+            .category
+            .as_ref()
+            .is_some_and(|category| category.as_str() == kind)
 }
 
-pub(super) fn is_effort_option(option: &ConfigOption) -> bool {
-    option
-        .category
-        .as_ref()
-        .is_some_and(|c| c.as_str() == "thought_level")
-        || option.id.as_str() == "thought_level"
+pub(super) fn find_option<'a>(options: &'a ConfigOptions, kind: &str) -> Option<&'a ConfigOption> {
+    options
+        .as_slice()
+        .iter()
+        .find(|option| is_kind(option, kind))
+}
+
+pub(super) fn selection(option: &ConfigOption) -> Option<(&ConfigId, &Choices)> {
+    match &option.kind {
+        ConfigKind::Select {
+            current_value,
+            options,
+        } => Some((current_value, options)),
+        _ => None,
+    }
 }
 
 pub(super) fn parse_config_options_array(value: &Value) -> Vec<ConfigOption> {
-    let Some(raw) = value.as_array() else {
-        return Vec::new();
-    };
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for entry in raw {
-        if out.len() >= MAX_STANDARD_ACP_CONFIG_OPTIONS {
-            break;
-        }
-        if let Some(option) = parse_config_option(entry)
-            && seen.insert(option.id.as_str().to_owned())
-        {
-            out.push(option);
-        }
-    }
-    out
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(parse_config_option)
+        .filter(|option| seen.insert(option.id.as_str().to_owned()))
+        .take(MAX_STANDARD_ACP_CONFIG_OPTIONS)
+        .collect()
 }
 
 pub(super) fn derive_confirmed_model(
     options: &ConfigOptions,
     models_value: Option<&Value>,
 ) -> Option<ConfirmedModel> {
-    if let Some(option) = options.as_slice().iter().find(|o| is_model_option(o))
-        && let ConfigKind::Select {
-            current_value,
-            options,
-        } = &option.kind
-    {
-        let name = all_choices(options)
-            .find(|c| c.value == *current_value)
-            .and_then(|c| RequiredText::new("confirmedModelName", c.name.as_str()).ok());
-        return RequiredText::new("confirmedModelId", current_value.as_str())
-            .ok()
-            .map(|id| ConfirmedModel { id, name });
-    }
-    let current = models_value?.text("currentModelId")?;
-    RequiredText::new("confirmedModelId", current)
-        .ok()
-        .map(|id| ConfirmedModel { id, name: None })
+    let (id, name) = match find_option(options, "model").and_then(selection) {
+        Some((current, choices)) => {
+            let chosen = all_choices(choices).find(|choice| choice.value == *current);
+            (current.as_str(), chosen.map(|choice| choice.name.as_str()))
+        }
+        None => (models_value?.text("currentModelId")?, None),
+    };
+    Some(ConfirmedModel {
+        id: RequiredText::new("confirmedModelId", id).ok()?,
+        name: name.and_then(|name| RequiredText::new("confirmedModelName", name).ok()),
+    })
 }
 
 pub(super) fn derive_confirmed_effort(options: &ConfigOptions) -> Option<RequiredText<512>> {
-    let option = options.as_slice().iter().find(|o| is_effort_option(o))?;
-    let ConfigKind::Select { current_value, .. } = &option.kind else {
-        return None;
-    };
-    RequiredText::new("confirmedEffort", current_value.as_str()).ok()
+    let (current, _) = find_option(options, "thought_level").and_then(selection)?;
+    RequiredText::new("confirmedEffort", current.as_str()).ok()
 }
 
 pub(super) fn extract_available_modes(config: &SessionConfig) -> Vec<String> {
     if let Some(modes) = &config.modes {
-        return modes
-            .available_modes
-            .as_slice()
-            .iter()
-            .map(|m| m.id.as_str().to_owned())
-            .collect();
+        let modes = modes.available_modes.as_slice().iter();
+        return modes.map(|mode| mode.id.as_str().to_owned()).collect();
     }
-    config
-        .config_options
-        .as_slice()
-        .iter()
-        .find(|o| {
-            o.category.as_ref().is_some_and(|c| c.as_str() == "mode") || o.id.as_str() == "mode"
-        })
-        .and_then(|o| match &o.kind {
-            ConfigKind::Select { options, .. } => Some(
-                all_choices(options)
-                    .map(|c| c.value.as_str().to_owned())
-                    .collect(),
-            ),
-            _ => None,
-        })
-        .unwrap_or_default()
+    find_option(&config.config_options, "mode")
+        .and_then(selection)
+        .into_iter()
+        .flat_map(|(_, choices)| all_choices(choices))
+        .map(|choice| choice.value.as_str().to_owned())
+        .collect()
 }
 
 pub(super) fn count_model_choices(config: &SessionConfig) -> usize {
-    config
-        .config_options
-        .as_slice()
-        .iter()
-        .find(|o| is_model_option(o))
-        .map_or(0, |o| match &o.kind {
-            ConfigKind::Select { options, .. } => all_choices(options).count(),
-            _ => 0,
-        })
+    find_option(&config.config_options, "model")
+        .and_then(selection)
+        .map_or(0, |(_, choices)| all_choices(choices).count())
 }
 
 pub(super) fn mode_escalation_disallowed(prev: &str, next: &str) -> bool {
@@ -206,7 +179,11 @@ fn parse_modes(value: Option<&Value>) -> Option<Modes> {
         .iter()
         .take(MAX_STANDARD_ACP_CHOICES)
         .filter_map(|entry| {
-            let (id, name, description) = parse_triple(entry, "id", "mode", &mut seen)?;
+            let Choice {
+                value: id,
+                name,
+                description,
+            } = parse_choice(entry, "id", "mode", &mut seen)?;
             Some(Mode {
                 id,
                 name,
@@ -214,19 +191,18 @@ fn parse_modes(value: Option<&Value>) -> Option<Modes> {
             })
         })
         .collect();
-    modes.iter().any(|m| m.id == current_mode_id).then(|| {
-        Some(Modes {
-            current_mode_id,
-            available_modes: BoundedVec::new("availableModes", modes).ok()?,
-        })
-    })?
+    modes.iter().find(|mode| mode.id == current_mode_id)?;
+    Some(Modes {
+        current_mode_id,
+        available_modes: BoundedVec::new("availableModes", modes).ok()?,
+    })
 }
 
 fn parse_config_option(entry: &Value) -> Option<ConfigOption> {
     let obj = entry.as_object()?;
     let id_str = obj.get("id")?.as_str()?;
     let id = ConfigId::new("configId", id_str).ok()?;
-    let name = bounded_label("configName", obj.text("name").unwrap_or(id_str)).ok()?;
+    let name = bounded_label("configName", obj.text("name").unwrap_or(id_str))?;
     let description = parse_description(obj.get("description"), "configDescription");
     let category = obj
         .text("category")
@@ -235,7 +211,7 @@ fn parse_config_option(entry: &Value) -> Option<ConfigOption> {
         Some("select") => {
             let current_value =
                 ConfigId::new("currentValue", obj.get("currentValue")?.as_str()?).ok()?;
-            let options = parse_choices(obj.get("options")?, Some(&current_value))?;
+            let options = parse_choices(obj.get("options")?, &current_value)?;
             if !all_choices(&options).any(|c| c.value == current_value) {
                 return None;
             }
@@ -259,115 +235,80 @@ fn parse_config_option(entry: &Value) -> Option<ConfigOption> {
     })
 }
 
-fn parse_choices(value: &Value, preferred: Option<&ConfigId>) -> Option<Choices> {
+fn parse_choices(value: &Value, preferred: &ConfigId) -> Option<Choices> {
     let array = value.as_array()?;
-    let mut seen_values = HashSet::new();
-    if array
-        .first()
-        .is_some_and(|first| first.get("group").is_some())
-    {
-        let mut seen_groups = HashSet::new();
-        let mut groups = Vec::new();
-        let mut total = 0usize;
-        for entry in array {
-            if total >= MAX_STANDARD_ACP_CHOICES {
-                break;
-            }
-            let Some((group, name, _)) =
-                parse_triple(entry, "group", "choiceGroup", &mut seen_groups)
-            else {
-                continue;
-            };
-            let Some(raw_opts) = entry.list("options") else {
-                continue;
-            };
-            let mut choices = Vec::new();
-            for opt in raw_opts {
-                if total >= MAX_STANDARD_ACP_CHOICES {
-                    break;
-                }
-                if let Some((value, name, description)) =
-                    parse_triple(opt, "value", "choice", &mut seen_values)
-                {
-                    choices.push(Choice {
-                        value,
-                        name,
-                        description,
-                    });
-                    total += 1;
-                }
-            }
-            if !choices.is_empty()
-                && let Ok(options) = BoundedVec::new("groupChoices", choices)
-            {
-                groups.push(ChoiceGroup {
-                    group,
-                    name,
-                    options,
-                });
-            }
-        }
-        (!groups.is_empty())
-            .then(|| {
-                BoundedVec::new("choices", groups)
-                    .ok()
-                    .map(Choices::Grouped)
-            })
-            .flatten()
-    } else {
-        let choices = collect_flat_choices(array, "value", "choice", preferred);
-        (!choices.is_empty())
-            .then(|| BoundedVec::new("choices", choices).ok().map(Choices::Flat))
-            .flatten()
+    if array.first()?.get("group").is_none() {
+        return flat_choices(array, "value", "choice", preferred);
     }
+    let (mut seen_groups, mut seen_values) = (HashSet::new(), HashSet::new());
+    let mut left = MAX_STANDARD_ACP_CHOICES;
+    let groups: Vec<ChoiceGroup> = array
+        .iter()
+        .filter_map(|entry| {
+            if left == 0 {
+                return None;
+            }
+            let group = parse_choice(entry, "group", "choiceGroup", &mut seen_groups)?;
+            let choices: Vec<Choice> = entry
+                .list("options")?
+                .iter()
+                .filter_map(|entry| parse_choice(entry, "value", "choice", &mut seen_values))
+                .take(left)
+                .collect();
+            left -= choices.len();
+            if choices.is_empty() {
+                return None;
+            }
+            Some(ChoiceGroup {
+                group: group.value,
+                name: group.name,
+                options: BoundedVec::new("groupChoices", choices).ok()?,
+            })
+        })
+        .collect();
+    if groups.is_empty() {
+        return None;
+    }
+    BoundedVec::new("choices", groups)
+        .ok()
+        .map(Choices::Grouped)
 }
 
-fn collect_flat_choices(
+fn flat_choices(
     raw: &[Value],
     id_key: &str,
     field: &'static str,
-    preferred: Option<&ConfigId>,
-) -> Vec<Choice> {
+    preferred: &ConfigId,
+) -> Option<Choices> {
     let mut seen = HashSet::new();
-    let mut choices: Vec<Choice> = Vec::new();
-    let mut preferred_choice: Option<Choice> = None;
-    for entry in raw {
-        let Some((value, name, description)) = parse_triple(entry, id_key, field, &mut seen) else {
-            continue;
-        };
-        let is_preferred = preferred.is_some_and(|target| target == &value);
-        let choice = Choice {
-            value,
-            name,
-            description,
-        };
-        if choices.len() < MAX_STANDARD_ACP_CHOICES {
-            choices.push(choice);
-        } else if is_preferred {
-            preferred_choice = Some(choice);
-            break;
-        }
-    }
-    if let Some(active) = preferred_choice
-        && !choices.iter().any(|c| c.value == active.value)
+    let mut parsed = raw
+        .iter()
+        .filter_map(|entry| parse_choice(entry, id_key, field, &mut seen));
+    let mut choices: Vec<Choice> = parsed.by_ref().take(MAX_STANDARD_ACP_CHOICES).collect();
+    let chosen = |choice: &Choice| choice.value == *preferred;
+    if !choices.iter().any(chosen)
+        && let Some(active) = parsed.find(chosen)
         && let Some(last) = choices.last_mut()
     {
         *last = active;
     }
-    choices
+    if choices.is_empty() {
+        return None;
+    }
+    BoundedVec::new("choices", choices).ok().map(Choices::Flat)
 }
 
 fn parse_models_as_option(models: Option<&Value>) -> Option<ConfigOption> {
     let obj = models?.as_object()?;
     let current_value =
         ConfigId::new("currentModelId", obj.get("currentModelId")?.as_str()?).ok()?;
-    let choices = collect_flat_choices(
+    let options = flat_choices(
         obj.get("availableModels")?.as_array()?,
         "modelId",
         "model",
-        Some(&current_value),
-    );
-    if !choices.iter().any(|c| c.value == current_value) {
+        &current_value,
+    )?;
+    if !all_choices(&options).any(|choice| choice.value == current_value) {
         return None;
     }
     Some(ConfigOption {
@@ -378,26 +319,26 @@ fn parse_models_as_option(models: Option<&Value>) -> Option<ConfigOption> {
         default_value: None,
         kind: ConfigKind::Select {
             current_value,
-            options: Choices::Flat(BoundedVec::new("modelChoices", choices).ok()?),
+            options,
         },
     })
 }
 
-fn parse_triple(
+fn parse_choice(
     entry: &Value,
     id_key: &str,
     field: &'static str,
     seen: &mut HashSet<String>,
-) -> Option<(ConfigId, Label, Option<SafeText<16384>>)> {
+) -> Option<Choice> {
     let id_str = entry.get(id_key)?.as_str()?;
     if !seen.insert(id_str.to_owned()) {
         return None;
     }
-    let id = ConfigId::new(field, id_str).ok()?;
-    let raw_name = entry.text("name").unwrap_or(id_str);
-    let name = bounded_label(field, raw_name).ok()?;
-    let description = parse_description(entry.get("description"), field);
-    Some((id, name, description))
+    Some(Choice {
+        value: ConfigId::new(field, id_str).ok()?,
+        name: bounded_label(field, entry.text("name").unwrap_or(id_str))?,
+        description: parse_description(entry.get("description"), field),
+    })
 }
 
 fn parse_description(value: Option<&Value>, field: &'static str) -> Option<SafeText<16384>> {
@@ -405,12 +346,9 @@ fn parse_description(value: Option<&Value>, field: &'static str) -> Option<SafeT
     SafeText::new(field, text.as_str()).ok()
 }
 
-fn bounded_label(field: &'static str, raw: &str) -> Result<Label, String> {
-    let clean = normalized_label_text::<MAX_STANDARD_ACP_LABEL_CHARS>(field, raw)
-        .map_err(|_| "invalid label".to_owned())?;
-    let trimmed = clean.as_str().trim();
-    if trimmed.is_empty() {
-        return Err("empty label".into());
-    }
-    Label::new(field, trimmed).map_err(|e| e.to_string())
+fn bounded_label(field: &'static str, raw: &str) -> Option<Label> {
+    let clean = normalized_label_text::<MAX_STANDARD_ACP_LABEL_CHARS>(field, raw).ok()?;
+    Some(clean.as_str().trim())
+        .filter(|label| !label.is_empty())
+        .and_then(|label| Label::new(field, label).ok())
 }

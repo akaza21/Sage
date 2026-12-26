@@ -1,19 +1,18 @@
 use sage_acp_protocol::{
-    contract::RequiredText, intent::ExternalId, permissions::PermissionDecision,
+    contract::{RequiredText, SageServerRequestId},
+    intent::ExternalId,
+    permissions::PermissionDecision,
 };
 
 use super::super::{
     CLAUDE_SDK_BINDING_ID,
-    bridge::{BridgeCommand, BridgeError},
-    runtime_translate::{
-        permissions::{DenialState, PermissionReply},
-        select_allow_always_id,
-    },
+    bridge::{ANSWER, BridgeCommand, BridgeError},
+    runtime_translate::permissions::{DenialRecord, DenialState, PermissionReply},
 };
-use super::{ActiveTurn, ClaudeSdkRuntime, InflightOutcome, SdkBridge, sdk_frame};
+use super::{ActiveTurn, ClaudeSdkRuntime, InflightOutcome};
+use crate::option_target_mode;
 use sage_acp_core::{
-    AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError,
-    resolve_later_permission, session_mode,
+    AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError, session_mode,
 };
 
 impl ClaudeSdkRuntime {
@@ -21,7 +20,7 @@ impl ClaudeSdkRuntime {
         &mut self,
         command: AdapterCommand,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if self.delivery_unknown.is_some() {
+        if self.delivery_unknown {
             return Err(AdapterRuntimeError::Operation);
         }
         match command {
@@ -55,14 +54,7 @@ impl ClaudeSdkRuntime {
                 if !self.has_open_turn() {
                     return Err(AdapterRuntimeError::Operation);
                 }
-                let sdk = self
-                    .bridge()?
-                    .outbound(BridgeCommand::Cancel)
-                    .or_operation()?;
-                let (sent, frame) = self.framed(&sdk)?;
-                let token = EgressToken::cancel_notification();
-                self.push_inflight(token.clone(), sent, InflightOutcome::Cancel);
-                Ok(AdapterEgress::new(frame, token))
+                self.cancel_egress()
             }
             AdapterCommand::ResolvePermission {
                 request_id,
@@ -89,11 +81,7 @@ impl ClaudeSdkRuntime {
         outcome: InflightOutcome,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let sdk = self.bridge()?.outbound(command).or_operation()?;
-        let (sent, frame) = self.framed(&sdk)?;
-        let id = self.reserve_request_id()?;
-        let token = EgressToken::request(id);
-        self.push_inflight(token.clone(), sent, outcome);
-        Ok(AdapterEgress::new(frame, token))
+        self.request(&sdk, outcome)
     }
 
     fn start_session(
@@ -122,106 +110,76 @@ impl ClaudeSdkRuntime {
         if active.turn.is_some() || !active.config.in_mode(native_mode) {
             return Err(AdapterRuntimeError::Operation);
         }
-        let seq = self.next_turn_seq.checked_add(1).or_operation()?;
-        let client_request_id = seq.to_string();
-        let external_turn_id =
-            ExternalId::new("externalTurnId", format!("prompt-{seq}")).or_operation()?;
-        let capabilities = self.capabilities.clone();
-        let sdk = self
-            .bridge
-            .as_mut()
-            .or_operation()?
+        let turn = self.next_turn(client_message_id, native_mode)?;
+        let bridge = self.bridge.as_mut().or_operation()?;
+        let sdk = bridge
             .outbound(BridgeCommand::Prompt {
-                client_request_id: client_request_id.clone(),
+                client_request_id: turn.client_request_id.clone(),
                 prompt: &prompt,
-                capabilities: capabilities.as_ref(),
-                message_id: Some(client_message_id.as_str()),
+                capabilities: self.capabilities.as_ref(),
+                message_id: Some(turn.client_message_id.as_str()),
             })
             .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
-        let (sent, frame) = self.framed(&sdk)?;
-        let id = match self.reserve_request_id() {
-            Ok(id) => id,
-            Err(error) => {
-                self.bridge()?.undo(&sent);
-                return Err(error);
-            }
-        };
-        self.next_turn_seq = seq;
-        self.translator.begin_prompt(&client_request_id);
         let prev_mode = self.selected_mode;
+        let egress = self.request(&sdk, InflightOutcome::Prompt { prev_mode })?;
         self.selected_mode = Some(native_mode);
         self.sanctioned_mode = None;
-        let active = self.active.as_mut().or_operation()?;
-        active.turn = Some(ActiveTurn {
-            client_request_id,
-            external_turn_id,
+        self.open_turn(turn)?;
+        Ok(egress)
+    }
+
+    pub(super) fn next_turn(
+        &self,
+        client_message_id: RequiredText<512>,
+        native_mode: &'static str,
+    ) -> Result<ActiveTurn, AdapterRuntimeError> {
+        let seq = self.next_turn_seq.checked_add(1).or_operation()?;
+        Ok(ActiveTurn {
+            client_request_id: seq.to_string(),
+            external_turn_id: ExternalId::new("externalTurnId", format!("prompt-{seq}"))
+                .or_operation()?,
             client_message_id,
-            cancel_written: false,
             native_mode,
-        });
-        let token = EgressToken::request(id);
-        self.push_inflight(token.clone(), sent, InflightOutcome::Prompt { prev_mode });
-        Ok(AdapterEgress::new(frame, token))
+        })
+    }
+
+    pub(super) fn open_turn(&mut self, turn: ActiveTurn) -> Result<(), AdapterRuntimeError> {
+        let active = self.active.as_mut().or_operation()?;
+        self.next_turn_seq += 1;
+        self.translator.start_over(Some(&turn.client_request_id));
+        active.turn = Some(turn);
+        Ok(())
     }
 
     fn resolve_permission(
         &mut self,
-        request_id: sage_acp_protocol::contract::SageServerRequestId,
+        request_id: SageServerRequestId,
         decision: PermissionDecision,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let (allow_once, allow_always_match) = {
-            let record = self
-                .denials
-                .get(request_id.as_str())
-                .or_later_permission_miss()?;
-            if record.state != DenialState::Pending {
-                return Err(AdapterRuntimeError::LaterPermissionMiss);
-            }
-            (
-                record.allow_once_option_id.clone(),
-                select_allow_always_id(record, &decision),
-            )
-        };
-        if matches!(decision, PermissionDecision::Ask) {
-            let _ = resolve_later_permission(&request_id, &decision, None)
-                .or_later_permission_miss()?;
-            return Err(AdapterRuntimeError::Operation);
-        }
-        let external =
-            ExternalId::new("permissionRequest", request_id.as_str()).or_later_permission_miss()?;
-        let (reply_kind, chosen, token) = match decision {
-            PermissionDecision::Ask => unreachable!(),
-            PermissionDecision::AllowOnce => {
-                let option_id = allow_once.or_operation()?;
-                (
-                    PermissionReply::AllowOnce,
-                    Some(option_id),
-                    EgressToken::permission_allow(external),
-                )
-            }
-            PermissionDecision::AllowAlways(_) => {
-                let option_id = allow_always_match.or_operation()?;
+        let record = self.pending_ask(&request_id).or_later_permission_miss()?;
+        let (reply, chosen) = match &decision {
+            PermissionDecision::Ask => return Err(AdapterRuntimeError::Operation),
+            PermissionDecision::AllowOnce => (PermissionReply::AllowOnce, Some(record.once)),
+            PermissionDecision::AllowAlways(scope) => {
+                let id = record.always_id(scope.as_ref().map(|scope| scope.as_str()));
                 (
                     PermissionReply::AllowAlways,
-                    Some(option_id),
-                    EgressToken::permission_allow(external),
+                    Some(id.or_operation()?.as_str()),
                 )
             }
-            PermissionDecision::Answer(_) => {
-                if allow_once.as_deref() != Some("answer") {
-                    return Err(AdapterRuntimeError::UnsupportedCommand);
-                }
-                (
-                    PermissionReply::AllowOnce,
-                    None,
-                    EgressToken::permission_allow(external),
-                )
+            PermissionDecision::Answer(_) if record.once == ANSWER => {
+                (PermissionReply::AllowOnce, None)
             }
-            PermissionDecision::Deny(_) => (
-                PermissionReply::Deny,
-                None,
-                EgressToken::mandatory_deny(external, false),
-            ),
+            PermissionDecision::Answer(_) => return Err(AdapterRuntimeError::UnsupportedCommand),
+            PermissionDecision::Deny(_) => (PermissionReply::Deny, None),
+        };
+        let sanctioned = chosen.and_then(option_target_mode);
+        let external =
+            ExternalId::new("permissionRequest", request_id.as_str()).or_later_permission_miss()?;
+        let token = if decision.resolves_allowed() {
+            EgressToken::permission_allow(external)
+        } else {
+            EgressToken::mandatory_deny(external, false)
         };
         let sdk = self
             .bridge()?
@@ -233,32 +191,29 @@ impl ClaudeSdkRuntime {
                 BridgeError::Unsupported => AdapterRuntimeError::UnsupportedCommand,
                 _ => AdapterRuntimeError::Frame,
             })?;
-        let (sent, frame) = self.framed(&sdk)?;
-        if let Some(record) = self.denials.get_mut(request_id.as_str()) {
-            record.reply = reply_kind;
+        let egress = self.egress(&sdk, token, InflightOutcome::Other)?;
+        if let Some(record) = self.translator.denials.get_mut(request_id.as_str()) {
+            record.reply = reply;
         }
-        if let Some(option_id) = chosen {
-            self.sanction_option(&option_id);
+        if self.has_open_turn() {
+            self.sanctioned_mode = sanctioned.or(self.sanctioned_mode);
         }
-        let egress = AdapterEgress::new(frame, token.clone());
-        let wrapped = resolve_later_permission(&request_id, &decision, Some(egress))
-            .or_later_permission_miss()?
-            .or_later_permission_miss()?;
-        self.push_inflight(token, sent, InflightOutcome::Other);
-        Ok(wrapped)
+        Ok(egress)
+    }
+
+    fn pending_ask(&self, request_id: &SageServerRequestId) -> Option<&DenialRecord> {
+        self.translator
+            .denials
+            .get(request_id.as_str())
+            .filter(|record| record.state == DenialState::Pending)
     }
 
     pub(super) fn cancel_permission_inner(
         &mut self,
-        request_id: &sage_acp_protocol::contract::SageServerRequestId,
+        request_id: &SageServerRequestId,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let pending = self
-            .denials
-            .get(request_id.as_str())
-            .is_some_and(|record| record.state == DenialState::Pending);
-        if !pending {
-            return Err(AdapterRuntimeError::PermissionIntent);
-        }
+        self.pending_ask(request_id)
+            .ok_or(AdapterRuntimeError::PermissionIntent)?;
         let external = ExternalId::new("permissionRequest", request_id.as_str())
             .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
         let sdk = self
@@ -267,16 +222,8 @@ impl ClaudeSdkRuntime {
                 wire_id: request_id.as_str(),
             })
             .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
-        let sent = SdkBridge::sent(&sdk).or_teardown()?;
-        let frame = match sdk_frame(&sdk) {
-            Ok(frame) => frame,
-            Err(_) => {
-                self.bridge()?.undo(&sent);
-                return Err(AdapterRuntimeError::MandatoryDenyTeardown);
-            }
-        };
         let token = EgressToken::permission_cancel(external);
-        self.push_inflight(token.clone(), sent, InflightOutcome::Other);
-        Ok(AdapterEgress::new(frame, token))
+        self.egress(&sdk, token, InflightOutcome::Other)
+            .or_teardown()
     }
 }

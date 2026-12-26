@@ -3,71 +3,50 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{AdmittedCodexBinding, CodexProjectRootAuthority, CodexRuntime};
+use crate::{AdmittedCodexBinding, CodexRuntime};
 use sage_acp_core::{
     AdapterRuntimeError, Frame, FrameWriteOutcome, LaunchFailure, OutboundFrame,
-    PlatformSupervisor, StdinEndpoint, TreeCapacityPool, TreeControl, TreeExit, end_tree_before,
+    PlatformSupervisor, StdinEndpoint, TreeCapacityPool, TreeControl, TreeExit, ZeroProcessToken,
+    end_tree_before,
 };
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
+use sage_project::ProjectRootAuthority;
 
 use super::{
-    CodexDiscoveryContent, CodexDiscoveryProtocol,
+    CodexDiscoveryContent,
     runner::{
-        CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoveryTransport, DiscoveryZeroProcess,
-        RevalidationCheckpoint, run_discovery_protocol,
+        CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoverySession, DiscoveryTransport,
     },
 };
 
 mod reader;
 use reader::{ReaderEvent, ReaderThread};
 
-const DISCOVERY_READER_SLOTS: usize = 4;
+struct Authorities {
+    binding: Arc<AdmittedCodexBinding>,
+    project_root: sage_project::ProjectRootAuthority,
+}
 
-pub struct ProcessLaunchPolicy {
-    pub session_kind: &'static str,
-    pub spawn_timeout: Duration,
-    pub cleanup_end: Instant,
-    pub reader_slots: usize,
+impl Authorities {
+    fn revalidate(&self) -> Result<(), CodexDiscoveryRunError> {
+        let drifted = self.binding.revalidate().is_err() || self.project_root.revalidate().is_err();
+        (!drifted)
+            .then_some(())
+            .ok_or(CodexDiscoveryRunError::Drift)
+    }
 }
 
 pub struct AdmittedDiscovery {
     pub content: CodexDiscoveryContent,
-    binding: Arc<AdmittedCodexBinding>,
-    project_root: sage_project::ProjectRootAuthority,
+    authorities: Authorities,
     runtime_epoch: RuntimeEpoch,
 }
 
 impl AdmittedDiscovery {
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn for_test(
-        binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
-        runtime_epoch: RuntimeEpoch,
-        content: CodexDiscoveryContent,
-    ) -> Self {
-        let project_root = sage_project::ProjectRootAuthority::for_test(
-            project_root.project_id().clone(),
-            project_root.project_generation(),
-            project_root.root_id().clone(),
-            project_root.as_path(),
-        )
-        .unwrap();
-        Self {
-            content,
-            binding,
-            project_root,
-            runtime_epoch,
-        }
-    }
-
     pub fn revalidate(&self) -> Result<(), CodexDiscoveryRunError> {
-        self.binding
-            .revalidate()
-            .map_err(|_| CodexDiscoveryRunError::Drift)?;
-        self.project_root
-            .revalidate()
-            .map_err(|_| CodexDiscoveryRunError::Drift)
+        self.authorities.revalidate()
     }
 
     pub fn runtime_epoch(&self) -> RuntimeEpoch {
@@ -77,62 +56,51 @@ impl AdmittedDiscovery {
 
 pub fn discover_admitted(
     binding: Arc<AdmittedCodexBinding>,
-    project_root: CodexProjectRootAuthority,
+    project_root: ProjectRootAuthority,
     runtime_epoch: RuntimeEpoch,
     deadline: CodexDiscoveryDeadline,
     on_launch: impl FnOnce(TreeControl) -> Result<(), CodexDiscoveryRunError>,
 ) -> Result<AdmittedDiscovery, CodexDiscoveryRunError> {
-    let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(&binding, runtime_epoch);
-    let spawn_timeout = deadline.operation_remaining(Duration::from_millis(
-        sage_core::limits::LIMITS.deadlines_ms.spawn,
-    ))?;
-    let mut transport = CodexProcessTransport::launch(
-        binding,
+    let mut transport = ProcessTransport::launch(
+        Arc::clone(&binding),
         project_root,
         runtime_epoch,
-        ProcessLaunchPolicy {
-            session_kind: "discovery",
-            spawn_timeout,
-            cleanup_end: deadline.cleanup_end(),
-            reader_slots: DISCOVERY_READER_SLOTS,
-        },
+        deadline,
         on_launch,
     )?;
-    let content =
-        run_discovery_protocol(&mut protocol, &mut transport, runtime_epoch.get(), deadline)?;
+    let mut session = DiscoverySession::new(&binding, runtime_epoch, &mut transport, deadline);
+    let content = session.discover();
+    let content = session.finish(content)?;
     deadline.ensure_total()?;
     transport.revalidate()?;
-    let (binding, project_root) = transport.into_authorities();
     Ok(AdmittedDiscovery {
         content,
-        binding,
-        project_root,
+        authorities: transport.authorities,
         runtime_epoch,
     })
 }
 
-pub struct CodexProcessTransport {
+struct ProcessTransport {
     stdin: StdinEndpoint,
     control: TreeControl,
-    binding: Arc<AdmittedCodexBinding>,
-    project_root: sage_project::ProjectRootAuthority,
+    authorities: Authorities,
     reader: ReaderThread,
+    runtime_epoch: RuntimeEpoch,
 }
 
-impl CodexProcessTransport {
-    pub fn launch(
+impl ProcessTransport {
+    fn launch(
         binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
+        project_root: ProjectRootAuthority,
         runtime_epoch: RuntimeEpoch,
-        policy: ProcessLaunchPolicy,
+        deadline: CodexDiscoveryDeadline,
         on_launch: impl FnOnce(TreeControl) -> Result<(), CodexDiscoveryRunError>,
     ) -> Result<Self, CodexDiscoveryRunError> {
-        let session = SageAgentSessionId::parse(format!(
-            "session-codex-{}-{}",
-            policy.session_kind,
-            runtime_epoch.get()
-        ))
-        .map_err(|_| CodexDiscoveryRunError::Transport)?;
+        let spawn_timeout =
+            deadline.operation_remaining(Duration::from_millis(LIMITS.deadlines_ms.spawn))?;
+        let session = format!("session-codex-discovery-{}", runtime_epoch.get());
+        let session =
+            SageAgentSessionId::parse(session).map_err(|_| CodexDiscoveryRunError::Transport)?;
         let mut runtime = CodexRuntime::from_admitted_binding(
             Arc::clone(&binding),
             project_root,
@@ -141,74 +109,54 @@ impl CodexProcessTransport {
         )
         .map_err(map_runtime)?;
         let mut spec = runtime.launch_spec().map_err(map_runtime)?;
-        spec.deadlines.spawn_ms = u64::try_from(
-            policy
-                .spawn_timeout
-                .min(Duration::from_millis(spec.deadlines.spawn_ms))
-                .as_millis(),
-        )
-        .unwrap_or(u64::MAX);
-        spec.absolute_cleanup_deadline = Some(policy.cleanup_end);
+        let spawn_ms = u64::try_from(spawn_timeout.as_millis()).unwrap_or(u64::MAX);
+        spec.deadlines.spawn_ms = spec.deadlines.spawn_ms.min(spawn_ms);
+        spec.absolute_cleanup_deadline = Some(deadline.cleanup_end());
         let lease = TreeCapacityPool::single()
             .try_acquire(spec.limits.descendants)
             .map_err(map_launch)?;
         let tree = PlatformSupervisor::launch(&spec, lease)
-            .map_err(|failure| settle_launch_failure(failure, runtime_epoch.get()))?;
-        let project_root = spec.project_root;
+            .map_err(|failure| settle_launch_failure(failure, runtime_epoch))?;
         let (mut stdin, stdout, control) = tree.into_parts();
-        if policy.spawn_timeout.is_zero() {
-            stdin.close();
-            return match control.terminate_zero_before(TreeExit::Deadline, policy.cleanup_end) {
-                Ok((_, zero)) if zero.runtime_epoch() == runtime_epoch.get() => {
-                    Err(CodexDiscoveryRunError::Timeout)
-                }
-                _ => Err(CodexDiscoveryRunError::Cleanup),
-            };
-        }
-        if let Err(error) = on_launch(control.clone()) {
-            stdin.close();
-            return match control.terminate_zero_before(TreeExit::ParentShutdown, policy.cleanup_end)
-            {
-                Ok((_, zero)) if zero.runtime_epoch() == runtime_epoch.get() => Err(error),
-                _ => Err(CodexDiscoveryRunError::Cleanup),
-            };
-        }
-        let reader = match ReaderThread::spawn(
-            stdout,
-            policy.reader_slots,
-            policy.session_kind,
-            policy.cleanup_end,
-        ) {
-            Ok(reader) => reader,
-            Err(error) => {
+        let started = on_launch(control.clone())
+            .map_err(|error| (TreeExit::ParentShutdown, error))
+            .and_then(|()| {
+                ReaderThread::spawn(stdout, deadline.cleanup_end())
+                    .map_err(|error| (TreeExit::ProtocolFailure, error))
+            });
+        match started {
+            Ok(reader) => Ok(Self {
+                stdin,
+                control,
+                authorities: Authorities {
+                    binding,
+                    project_root: spec.project_root,
+                },
+                reader,
+                runtime_epoch,
+            }),
+            Err((exit, error)) => {
                 stdin.close();
-                return match control
-                    .terminate_zero_before(TreeExit::ProtocolFailure, policy.cleanup_end)
-                {
-                    Ok((_, zero)) if zero.runtime_epoch() == runtime_epoch.get() => Err(error),
-                    _ => Err(CodexDiscoveryRunError::Cleanup),
-                };
+                let ended = control.terminate_zero_before(exit, deadline.cleanup_end());
+                ended_epoch(ended, runtime_epoch)?;
+                Err(error)
             }
-        };
-        Ok(Self {
-            stdin,
-            control,
-            binding,
-            project_root,
-            reader,
-        })
+        }
     }
+}
 
-    pub(crate) fn into_authorities(
-        self,
-    ) -> (
-        Arc<AdmittedCodexBinding>,
-        sage_project::ProjectRootAuthority,
-    ) {
-        (self.binding, self.project_root)
-    }
+fn ended_epoch(
+    ended: Result<(TreeExit, ZeroProcessToken), LaunchError>,
+    runtime_epoch: RuntimeEpoch,
+) -> Result<(), CodexDiscoveryRunError> {
+    ended
+        .is_ok_and(|(_, zero)| zero.runtime_epoch() == runtime_epoch.get())
+        .then_some(())
+        .ok_or(CodexDiscoveryRunError::Cleanup)
+}
 
-    pub fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
+impl DiscoveryTransport for ProcessTransport {
+    fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
         let outcome = self.stdin.write_frame(frame);
         if !matches!(outcome, FrameWriteOutcome::Complete) {
             tracing::warn!(
@@ -219,10 +167,7 @@ impl CodexProcessTransport {
         outcome
     }
 
-    pub fn read_frame(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<Option<Frame>, CodexDiscoveryRunError> {
+    fn read_frame(&mut self, timeout: Duration) -> Result<Option<Frame>, CodexDiscoveryRunError> {
         if self.reader.overflowed() {
             return Err(CodexDiscoveryRunError::Overflow);
         }
@@ -250,84 +195,49 @@ impl CodexProcessTransport {
         }
     }
 
-    pub fn revalidate(&self) -> Result<(), CodexDiscoveryRunError> {
+    fn revalidate(&self) -> Result<(), CodexDiscoveryRunError> {
         if self.reader.overflowed() {
             return Err(CodexDiscoveryRunError::Overflow);
         }
-        self.binding
-            .revalidate()
-            .map_err(|_| CodexDiscoveryRunError::Drift)?;
-        self.project_root
-            .revalidate()
-            .map_err(|_| CodexDiscoveryRunError::Drift)
-    }
-
-    pub fn close_stdin(&mut self) {
-        self.stdin.close();
-    }
-
-    pub fn terminate_zero_before(
-        &mut self,
-        failed: bool,
-        cleanup_end: Instant,
-    ) -> Result<DiscoveryZeroProcess, CodexDiscoveryRunError> {
-        let ended = if failed {
-            self.control
-                .terminate_zero_before(TreeExit::ProtocolFailure, cleanup_end)
-        } else {
-            self.reader.discard_output();
-            end_tree_before(&self.control, TreeExit::ParentShutdown, cleanup_end)
-        };
-        let (_, zero) = ended.map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-        self.reader.finish_before(cleanup_end)?;
-        Ok(DiscoveryZeroProcess::from_supervisor(zero))
-    }
-}
-
-impl DiscoveryTransport for CodexProcessTransport {
-    fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
-        self.write(frame)
-    }
-
-    fn read_frame(&mut self, timeout: Duration) -> Result<Option<Frame>, CodexDiscoveryRunError> {
-        self.read_frame(timeout)
-    }
-
-    fn revalidate(&self, _: RevalidationCheckpoint) -> Result<(), CodexDiscoveryRunError> {
-        self.revalidate()
+        self.authorities.revalidate()
     }
 
     fn close_stdin(&mut self) {
-        self.close_stdin();
+        self.stdin.close();
     }
 
     fn terminate_zero(
         &mut self,
-        protocol_failure: bool,
-        deadline: CodexDiscoveryDeadline,
-    ) -> Result<DiscoveryZeroProcess, CodexDiscoveryRunError> {
-        self.terminate_zero_before(protocol_failure, deadline.cleanup_end())
+        failed: bool,
+        cleanup_end: Instant,
+    ) -> Result<(), CodexDiscoveryRunError> {
+        let ended = if failed {
+            (self.control).terminate_zero_before(TreeExit::ProtocolFailure, cleanup_end)
+        } else {
+            self.reader.discard_output();
+            end_tree_before(&self.control, TreeExit::ParentShutdown, cleanup_end)
+        };
+        ended_epoch(ended, self.runtime_epoch)?;
+        self.reader.finish_before(cleanup_end)
     }
 }
 
-fn settle_launch_failure(failure: LaunchFailure, runtime_epoch: u64) -> CodexDiscoveryRunError {
+fn settle_launch_failure(
+    failure: LaunchFailure,
+    runtime_epoch: RuntimeEpoch,
+) -> CodexDiscoveryRunError {
     let launch_error = failure.error();
     tracing::warn!(
         ?launch_error,
-        runtime_epoch,
+        runtime_epoch = runtime_epoch.get(),
         "Codex discovery process launch failed"
     );
-    let token = match failure.into_zero_process() {
-        Ok(token) => Ok(token),
-        Err(failure) => match failure.into_recovery() {
-            Ok((_, recovery)) => recovery
-                .retry_zero()
-                .map_err(|_| CodexDiscoveryRunError::Cleanup),
-            Err(_) => Err(CodexDiscoveryRunError::Cleanup),
-        },
-    };
+    let token = failure.into_zero_process().or_else(|failure| {
+        let (_, recovery) = failure.into_recovery().map_err(drop)?;
+        recovery.retry_zero().map_err(drop)
+    });
     match token {
-        Ok(token) if token.runtime_epoch() == runtime_epoch => map_launch(launch_error),
+        Ok(token) if token.runtime_epoch() == runtime_epoch.get() => map_launch(launch_error),
         _ => CodexDiscoveryRunError::Cleanup,
     }
 }

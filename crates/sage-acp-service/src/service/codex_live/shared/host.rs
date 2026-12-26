@@ -1,7 +1,7 @@
 use sage_core::sync::lock;
 use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -18,17 +18,9 @@ use sage_binding_codex as codex;
 use sage_binding_codex::CodexScope;
 use sage_process::error::LaunchError;
 
-use super::types::{HostPoolRemoval, SharedHostKey};
+use super::lease::LeasePipes;
 
 const MAX_LEASE_QUEUE: usize = 2048;
-
-pub(super) struct AdmittedLease {
-    pub(super) slot: LeaseSlot,
-    pub(super) lease_epoch: u64,
-    pub(super) host: Arc<CodexSharedHost>,
-    pub(super) tx: SyncSender<Vec<u8>>,
-    pub(super) rx: Receiver<Vec<u8>>,
-}
 
 pub(super) struct LeaseChannel {
     pub(super) tx: Option<SyncSender<Vec<u8>>>,
@@ -56,10 +48,10 @@ pub(super) struct HostInner {
     pub(super) os_zero_result: Option<Result<TreeExit, LaunchError>>,
 }
 
+type EvictFromPool = Box<dyn Fn(&CodexSharedHost) + Send + Sync>;
+
 pub(super) struct CodexSharedHost {
-    pub(super) host_id: u64,
-    pub(super) key: SharedHostKey,
-    pub(super) pool: Weak<dyn HostPoolRemoval>,
+    pub(super) evict: EvictFromPool,
     pub(super) os_control: TreeControl,
     pub(super) stdin: Mutex<Option<StdinEndpoint>>,
     pub(super) inner: Mutex<HostInner>,
@@ -76,18 +68,14 @@ pub(super) fn json_line(value: &Value) -> Option<Vec<u8>> {
 
 impl CodexSharedHost {
     pub(super) fn spawn(
-        host_id: u64,
-        key: SharedHostKey,
-        pool: Weak<dyn HostPoolRemoval>,
+        evict: EvictFromPool,
         stdin: StdinEndpoint,
         stdout: StdoutEndpoint,
         os_control: TreeControl,
         cleanup_deadline: Instant,
     ) -> Result<Arc<Self>, Option<ZeroProcessToken>> {
         let host = Arc::new(Self {
-            host_id,
-            key,
-            pool,
+            evict,
             os_control,
             stdin: Mutex::new(Some(stdin)),
             inner: Mutex::new(HostInner {
@@ -137,19 +125,11 @@ impl CodexSharedHost {
             .map(|(_, token)| token)
     }
 
-    pub(super) fn id(&self) -> u64 {
-        self.host_id
-    }
-
-    pub(super) fn os_control(&self) -> &TreeControl {
-        &self.os_control
-    }
-
     pub(super) fn perform_handshake_and_admit_first(
         self: &Arc<Self>,
         lease_epoch: u64,
         deadline: Instant,
-    ) -> Option<(AdmittedLease, bool)> {
+    ) -> Option<(LeasePipes, bool)> {
         let host_req_id = lock(&self.inner).router.host_request_id().ok()?;
         let init_frame = OutboundFrame::new(codex::host_initialize_frame(host_req_id)?).ok()?;
         if matches!(self.write_raw(&init_frame), FrameWriteOutcome::Complete) {
@@ -179,9 +159,7 @@ impl CodexSharedHost {
         let mut inner = lock(&self.inner);
         if matches!(inner.handshake, HandshakeState::Ready) {
             drop(inner);
-            if let Some(done_bytes) = codex::host_initialized_frame()
-                && let Ok(done_frame) = OutboundFrame::new(done_bytes)
-            {
+            if let Ok(done_frame) = OutboundFrame::new(codex::host_initialized_frame()) {
                 let _ = self.write_raw(&done_frame);
             }
             inner = lock(&self.inner);
@@ -198,7 +176,7 @@ impl CodexSharedHost {
         Some((lease, inner.poolable))
     }
 
-    pub(super) fn try_admit(self: &Arc<Self>, lease_epoch: u64) -> Option<AdmittedLease> {
+    pub(super) fn try_admit(self: &Arc<Self>, lease_epoch: u64) -> Option<LeasePipes> {
         let mut inner = lock(&self.inner);
         if !inner.poolable || inner.dead || inner.tearing_down_os {
             return None;
@@ -211,23 +189,19 @@ impl CodexSharedHost {
         inner: &mut HostInner,
         lease_epoch: u64,
         live: bool,
-    ) -> Option<AdmittedLease> {
+    ) -> Option<LeasePipes> {
         let slot = inner.router.admit().ok()?;
         let (tx, rx) = mpsc::sync_channel(MAX_LEASE_QUEUE);
+        let attached = live.then(|| tx.clone());
         inner.leases.insert(
             slot,
             LeaseChannel {
-                tx: live.then(|| tx.clone()),
+                tx: attached,
                 exited: None,
             },
         );
-        Some(AdmittedLease {
-            slot,
-            lease_epoch,
-            host: Arc::clone(self),
-            tx,
-            rx,
-        })
+        let host = Arc::clone(self);
+        Some(LeasePipes::new(slot, lease_epoch, host, (tx, rx)))
     }
 
     pub(super) fn write_lease_frame(
@@ -237,18 +211,17 @@ impl CodexSharedHost {
         class: OutboundFrameClass,
         inbound_tx: &SyncSender<Vec<u8>>,
     ) -> FrameWriteOutcome {
-        let is_init = value.get("method").and_then(Value::as_str) == Some("initialize");
-        let req_id = value.get("id").cloned();
         let outbound = {
             let mut inner = lock(&self.inner);
-            if is_init && let HandshakeState::Error(err) = &inner.handshake {
-                let err_val = err.clone();
+            let starts = value.get("method").and_then(Value::as_str) == Some("initialize");
+            if starts && let HandshakeState::Error(error) = &inner.handshake {
+                let refusal = value
+                    .get("id")
+                    .and_then(|id| json_line(&json!({"id": id, "error": error})));
                 inner.handshake = HandshakeState::Failed;
                 drop(inner);
-                if let Some(id) = req_id
-                    && let Some(bytes) = json_line(&json!({"id": id, "error": err_val}))
-                {
-                    let _ = inbound_tx.try_send(bytes);
+                if let Some(refusal) = refusal {
+                    let _ = inbound_tx.try_send(refusal);
                 }
                 return FrameWriteOutcome::Complete;
             }
@@ -278,8 +251,7 @@ impl CodexSharedHost {
     }
 
     pub(super) fn detach_lease_input(&self, slot: LeaseSlot) {
-        let mut inner = lock(&self.inner);
-        if let Some(lease) = inner.leases.get_mut(&slot) {
+        if let Some(lease) = lock(&self.inner).leases.get_mut(&slot) {
             lease.tx = None;
         }
     }

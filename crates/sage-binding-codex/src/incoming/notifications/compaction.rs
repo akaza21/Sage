@@ -1,15 +1,14 @@
 use serde_json::{Map, Value};
 
-use crate::state::ExternalKind;
 use sage_acp_protocol::{
     intent::NormalizedPayload,
     lifecycle::{ItemLifecycle, TerminalUpdate, ToolState},
 };
 
 use super::super::{
-    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ItemUpdateMode,
-    support::{expect_thread_and_turn, identity},
+    CodexAdapter, IngressDisposition, IngressError, support::expect_thread_and_turn,
 };
+use super::items::current_item;
 
 pub(super) fn thread_compacted(
     adapter: &mut CodexAdapter,
@@ -41,21 +40,8 @@ pub(super) fn completed_item(
     payload: NormalizedPayload,
 ) -> Result<IngressDisposition, IngressError> {
     let lifecycle = ItemLifecycle::Completed;
-    if adapter
-        .accept_item_terminal(turn, external, lifecycle)
-        .map_err(identity)?
-        != TerminalUpdate::Apply
-    {
+    if adapter.accept_item_terminal(turn, external, lifecycle)? != TerminalUpdate::Apply {
         return Ok(IngressDisposition::DuplicateTerminal);
     }
-    Ok(IncomingEvent::Item {
-        id: adapter
-            .scoped_in_turn(ExternalKind::Item, turn, external)
-            .map_err(identity)?,
-        lifecycle,
-        tool_state,
-        payload,
-        update_mode: ItemUpdateMode::Replace,
-    }
-    .into())
+    Ok(current_item(adapter, turn, external, lifecycle, tool_state, payload)?.into())
 }

@@ -1,59 +1,38 @@
+use serde_json::Value;
+
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::request::OutgoingRequest;
 
-const MAX_ABANDONED_READS: usize = 4;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct AbandonedReads {
-    ids: Vec<u64>,
-    blocking: bool,
+fn is_rate_limits(kind: RequestKind) -> bool {
+    kind == RequestKind::RateLimitsRead
 }
 
 impl CodexAdapter {
     pub(crate) fn rate_limits_read(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
-        if self.negotiated.is_none() {
-            return Err(AdapterError::CapabilityUnavailable);
-        }
-        let abandoned = &self.rate_limits_abandoned;
+        self.require_method(|_| true)?;
+        let unanswered = self.abandoned(is_rate_limits) > 0;
         if self.rate_limits_read_pending()
-            || abandoned.blocking
-            || abandoned.ids.len() >= MAX_ABANDONED_READS
+            || (self.rate_limits_blocked && unanswered)
+            || self.abandoned_too_many(is_rate_limits)
         {
             return Err(AdapterError::TurnIntentConflict);
         }
-        self.reserve(OutgoingRequest::rate_limits_read(id)?)
+        self.reserve(OutgoingRequest::build(
+            id,
+            RequestKind::RateLimitsRead,
+            Value::Null,
+        )?)
     }
 
     pub(crate) fn rate_limits_read_pending(&self) -> bool {
-        self.rate_limits_read_id().is_some()
+        self.awaits(RequestKind::RateLimitsRead)
     }
 
     pub(crate) fn abandon_rate_limits_read(&mut self) {
-        if let Some(id) = self.rate_limits_read_id() {
-            self.take_pending(id);
-            self.rate_limits_abandoned.ids.push(id);
-            self.rate_limits_abandoned.blocking = true;
-        }
+        self.rate_limits_blocked |= self.abandon(is_rate_limits);
     }
 
     pub(crate) fn rate_limits_pushed(&mut self) {
-        self.rate_limits_abandoned.blocking = false;
-    }
-
-    pub(crate) fn take_rate_limits_tombstone(&mut self, id: u64) -> bool {
-        let abandoned = &mut self.rate_limits_abandoned;
-        let Some(index) = abandoned.ids.iter().position(|abandoned| *abandoned == id) else {
-            return false;
-        };
-        abandoned.ids.swap_remove(index);
-        abandoned.blocking &= !abandoned.ids.is_empty();
-        true
-    }
-
-    fn rate_limits_read_id(&self) -> Option<u64> {
-        self.pending
-            .iter()
-            .find(|(_, kind)| *kind == RequestKind::RateLimitsRead)
-            .map(|(id, _)| *id)
+        self.rate_limits_blocked = false;
     }
 }

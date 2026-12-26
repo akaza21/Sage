@@ -1,10 +1,8 @@
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 use sage_acp_store::{ChatStatus, TurnStatus};
-use serde::Serialize;
 
 /// Presentation status badge for a chat row in the Agent navigation rail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RailSessionStatus {
     Idle,
     Working,
@@ -15,8 +13,7 @@ pub enum RailSessionStatus {
 }
 
 /// Actionable attention indicator for a chat row waiting on the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RailAttention {
     Approval,
     Input,
@@ -24,11 +21,9 @@ pub enum RailAttention {
 }
 
 /// Deterministic, GPUI-ready rail badge/attention projection owned by Rust.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChatRailStatusViewModel {
     pub status: RailSessionStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub attention: Option<RailAttention>,
     pub label: &'static str,
     pub live: bool,
@@ -55,10 +50,8 @@ impl ChatRailStatusViewModel {
 }
 
 /// Wire envelope combining durable `ChatStatus` with its Rust-projected rail view model.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct ChatStatusView {
-    #[serde(flatten)]
     pub status: ChatStatus,
     pub rail: ChatRailStatusViewModel,
 }

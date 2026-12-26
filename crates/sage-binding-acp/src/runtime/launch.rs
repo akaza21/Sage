@@ -3,7 +3,7 @@ use sage_acp_core::{
 };
 
 use super::{
-    super::{AcpLaunchAuthority, environment::launch_environment},
+    super::{environment::launch_environment, launch::launch_spec},
     StandardAcpRuntime,
 };
 
@@ -44,12 +44,12 @@ impl LaunchableRuntime for StandardAcpRuntime {
                 profile_args.push(path_str.to_owned());
             }
         }
-        AcpLaunchAuthority::from_admitted_binding_with_args(
+        launch_spec(
             &binding,
             self.runtime_epoch.get(),
             BoundedEnvironment::new(entries).or_launch_unavailable()?,
-            profile_args,
-        )?
-        .into_launch_spec(project_root)
+            &profile_args,
+            project_root,
+        )
     }
 }

@@ -8,8 +8,6 @@ use crate::{
     ActivationProcessDriver, BlockingStdout, BoundedThread, HostError, ProjectIntentAuthority,
     RunnerControl, RunnerProcessControl, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
 };
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
-use sage_acp_core::TreeControl;
 use sage_acp_core::TreeExit;
 
 use super::{RetainedRunnerRecovery, RunOutcome, cleanup_budget, run};
@@ -54,11 +52,6 @@ impl LiveRunnerHandle {
 
     pub(crate) fn mailbox(&self) -> Arc<DriverMailbox> {
         Arc::clone(&self.mailbox)
-    }
-
-    #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    pub fn control(&self) -> Option<TreeControl> {
-        self.control.real_tree_control()
     }
 
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]

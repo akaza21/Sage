@@ -9,7 +9,7 @@ use sage_acp_protocol::{
     contract::RequiredText, intent::ExternalId, lifecycle::ServerRequestState,
 };
 
-use super::super::state::CodexAdapter;
+use super::super::{request::RequestKind, state::CodexAdapter};
 
 impl HarnessAdapter for CodexRuntime {
     fn command_catalog_path(&self, frame: &Frame) -> sage_acp_core::CommandWirePath {
@@ -99,10 +99,10 @@ impl HarnessAdapter for CodexRuntime {
         Ok(self.request_model_config())
     }
     fn finish_model_config_hydration(&mut self) {
-        self.model_catalog_idle_only = true;
+        self.models.idle_only = true;
     }
     fn session_config(&self) -> Option<sage_acp_protocol::session_config::SessionConfig> {
-        self.session_config.clone()
+        self.models.config.clone()
     }
     fn config_hydrating(&self) -> bool {
         self.catalogue_pending()
@@ -273,20 +273,9 @@ impl HarnessAdapter for CodexRuntime {
         if self.poisoned {
             return Err(AdapterRuntimeError::Operation);
         }
-        let method = command_method(&command);
         let result = match command {
             AdapterCommand::Initialize => self.request(CodexAdapter::initialize),
-            AdapterCommand::ModelPage { cursor } => {
-                if self.model_catalog_idle_only
-                    || self.model_pages_seen >= sage_core::limits::LIMITS.codex.model_catalog_pages
-                {
-                    return Err(AdapterRuntimeError::Operation);
-                }
-                let egress = self.request(|adapter, id| adapter.models(id, cursor.as_ref()))?;
-                self.model_list_requested = true;
-                self.next_model_cursor = None;
-                Ok(egress)
-            }
+            AdapterCommand::ModelPage { cursor } => self.model_page_command(cursor.as_ref()),
             AdapterCommand::NewSession { native_root, model } => {
                 self.start_session_command(native_root, model)
             }
@@ -322,9 +311,11 @@ impl HarnessAdapter for CodexRuntime {
             } => self.resolve_later_permission(&request_id, &decision),
         };
         if let Ok(egress) = result.as_ref() {
+            let id = egress.token().request_id();
+            let kind = id.and_then(|id| self.inner.pending_kind(id));
             tracing::info!(
-                jsonrpc_method = method,
-                jsonrpc_request_id = ?egress.token().request_id(),
+                jsonrpc_method = kind.map_or("requestPermission", RequestKind::method),
+                jsonrpc_request_id = ?id,
                 "Codex ACP outbound request queued"
             );
         }
@@ -406,9 +397,7 @@ impl HarnessAdapter for CodexRuntime {
 }
 
 mod browser_failure;
-mod command_method;
 mod native_turn;
 mod permission_egress;
 mod request_egress;
 mod session_commands;
-use command_method::command_method;

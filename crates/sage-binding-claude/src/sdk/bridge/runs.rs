@@ -1,7 +1,7 @@
-use sage_acp_core::MessageFields;
+use sage_acp_core::{ErrorCategory, MessageFields, format_provider_error};
 use serde_json::{Value, json};
 
-use super::usage::context_window;
+use super::usage::{context_window, result_tokens};
 use super::{BridgeError, BridgeEvent, Inbound, Pending, SdkBridge, TurnOutcome};
 
 impl SdkBridge {
@@ -88,116 +88,97 @@ impl SdkBridge {
     }
 
     pub(super) fn finish_auth_failure(&mut self, detail: &str, inbound: &mut Inbound) {
-        let Some(id) = self.prompt.take() else {
+        let Some(id) = self.close_turn(inbound) else {
             return;
         };
-        self.end_steers(inbound);
-        inbound.events.extend(self.unfinished_tools());
-        self.withdraw_open(inbound);
-        self.end_retry(inbound);
-        self.end_children(inbound);
-        self.interrupted = false;
         self.auth_error = None;
-        self.streamed.clear();
-        inbound.events.push(BridgeEvent::TurnEnd {
-            client_request_id: id,
-            outcome: TurnOutcome::AuthRequired {
-                detail: detail.to_owned(),
-            },
-        });
+        let detail = detail.to_owned();
+        self.end_turn(id, TurnOutcome::AuthRequired { detail }, inbound);
     }
 
     pub(super) fn result(&mut self, sdk: &Value, inbound: &mut Inbound) {
         let Some(sdk) = self.turn_end(sdk) else {
             return;
         };
-        let Some(id) = self.prompt.take() else {
+        let Some(id) = self.close_turn(inbound) else {
             return;
         };
+        self.context_size = context_window(&sdk).or(self.context_size);
+        if let Some(used) = self
+            .context_tokens
+            .or_else(|| result_tokens(&sdk["usage"]))
+            .filter(|used| *used > 0)
+        {
+            self.report_context(used, inbound);
+        }
+        if let Some(spend) = self.spend_high_water.turn_spend(&sdk) {
+            inbound.push(BridgeEvent::TurnSpend(spend));
+        }
+        let outcome = turn_outcome(&sdk, self.interrupted, self.auth_error.take());
+        self.end_turn(id, outcome, inbound);
+    }
+
+    fn close_turn(&mut self, inbound: &mut Inbound) -> Option<String> {
+        let id = self.prompt.take()?;
         self.end_steers(inbound);
         inbound.events.extend(self.unfinished_tools());
         self.withdraw_open(inbound);
         self.end_retry(inbound);
         self.end_children(inbound);
-        self.context_size = context_window(&sdk).or(self.context_size);
-        if let Some(used) = self
-            .context_tokens
-            .or_else(|| super::usage::result_tokens(&sdk["usage"]))
-            .filter(|used| *used > 0)
-        {
-            self.report_context(used, inbound);
-        }
-        if let Some(spend) = super::usage::turn_spend(&sdk, &mut self.spend_high_water) {
-            inbound.events.push(BridgeEvent::TurnSpend(spend));
-        }
-        let outcome = turn_outcome(&sdk, self.interrupted, self.auth_error.take());
+        Some(id)
+    }
+
+    fn end_turn(&mut self, id: String, outcome: TurnOutcome, inbound: &mut Inbound) {
         self.interrupted = false;
         self.streamed.clear();
-        inbound.events.push(BridgeEvent::TurnEnd {
+        inbound.push(BridgeEvent::TurnEnd {
             client_request_id: id,
             outcome,
         });
     }
 }
 
-fn turn_outcome(
-    sdk: &Value,
-    interrupted: bool,
-    auth_error: Option<super::AuthFailureKind>,
-) -> TurnOutcome {
+fn turn_outcome(sdk: &Value, interrupted: bool, auth_error: Option<String>) -> TurnOutcome {
     if interrupted {
         return TurnOutcome::Cancelled;
     }
+    let failure = failure_text(sdk);
     if let Some(auth) = auth_error {
-        let detail = failure_text(sdk).unwrap_or_else(|| auth.default_message().to_owned());
-        return TurnOutcome::AuthRequired { detail };
+        return TurnOutcome::AuthRequired {
+            detail: failure.unwrap_or(auth),
+        };
     }
-    let subtype = sdk.text("subtype");
-    let stop_reason = sdk.text("stop_reason");
-    let failed = sdk.flag("is_error") == Some(true);
-    match subtype {
-        Some("error_max_turns") => TurnOutcome::MaxTurns {
-            detail: failure_text(sdk).unwrap_or_else(|| max_turns_detail(sdk)),
+    let told = |default: &str| failure.clone().unwrap_or_else(|| default.to_owned());
+    match (sdk.text("subtype"), sdk.text("stop_reason")) {
+        (Some("error_max_turns"), _) => TurnOutcome::MaxTurns {
+            detail: told(&max_turns_detail(sdk)),
         },
-        Some("error_max_budget_usd") => TurnOutcome::Failed {
-            detail: failure_text(sdk)
-                .unwrap_or_else(|| "Claude reached the configured budget limit.".to_owned()),
+        (Some("error_max_budget_usd"), _) => TurnOutcome::Failed {
+            detail: told("Claude reached the configured budget limit."),
         },
-        Some("error_max_structured_output_retries") => TurnOutcome::Failed {
-            detail: failure_text(sdk).unwrap_or_else(|| {
-                "Claude exceeded the maximum structured output retries.".to_owned()
-            }),
+        (Some("error_max_structured_output_retries"), _) => TurnOutcome::Failed {
+            detail: told("Claude exceeded the maximum structured output retries."),
         },
-        _ => match stop_reason {
-            Some("max_tokens") => TurnOutcome::MaxTokens {
-                detail: failure_text(sdk).unwrap_or_else(|| {
-                    "Claude hit its maximum output limit before finishing this response.".to_owned()
-                }),
-            },
-            Some("refusal") => TurnOutcome::Refusal {
-                detail: failure_text(sdk).unwrap_or_else(|| {
-                    "Claude declined to continue generating this response.".to_owned()
-                }),
-            },
-            _ if failed => {
-                let raw = failure_text(sdk).or_else(|| terminal_reason_detail(sdk));
-                if let Some(text) = raw {
-                    let formatted = sage_acp_core::format_provider_error(&text);
-                    if formatted.category == sage_acp_core::ErrorCategory::AuthRequired {
-                        TurnOutcome::AuthRequired {
-                            detail: formatted.headline,
-                        }
-                    } else {
-                        TurnOutcome::Failed { detail: text }
-                    }
-                } else {
-                    TurnOutcome::Failed {
-                        detail: "Claude Code stopped with an error.".to_owned(),
-                    }
+        (_, Some("max_tokens")) => TurnOutcome::MaxTokens {
+            detail: told("Claude hit its maximum output limit before finishing this response."),
+        },
+        (_, Some("refusal")) => TurnOutcome::Refusal {
+            detail: told("Claude declined to continue generating this response."),
+        },
+        _ if sdk.flag("is_error") != Some(true) => TurnOutcome::Completed,
+        _ => {
+            let detail = failure
+                .or_else(|| terminal_reason_detail(sdk))
+                .unwrap_or_else(|| "Claude Code stopped with an error.".to_owned());
+            let formatted = format_provider_error(&detail);
+            if formatted.category == ErrorCategory::AuthRequired {
+                TurnOutcome::AuthRequired {
+                    detail: formatted.headline,
                 }
+            } else {
+                TurnOutcome::Failed { detail }
             }
-            _ => TurnOutcome::Completed,
-        },
+        }
     }
 }
 
@@ -211,36 +192,26 @@ fn max_turns_detail(sdk: &Value) -> String {
 }
 
 fn terminal_reason_detail(sdk: &Value) -> Option<String> {
-    let reason = sdk
-        .text("terminal_reason")
-        .map(str::trim)
-        .filter(|reason| !reason.is_empty())?;
-    let shown = match reason {
+    let shown = match sdk.text("terminal_reason")?.trim() {
+        "" => return None,
         "max_turns" => "Claude reached the maximum turn limit before completing this task.",
         "prompt_too_long" => "The prompt exceeded Claude's maximum context length.",
         "image_error" => "Claude could not process an attached image.",
         "model_error" => "Claude encountered a model error while generating a response.",
         "api_error" => "Claude encountered an API error while generating a response.",
         "aborted_tools" => "Claude stopped because tool execution was aborted.",
-        _ => return Some(format!("Claude stopped ({reason}).")),
+        reason => return Some(format!("Claude stopped ({reason}).")),
     };
     Some(shown.to_owned())
 }
 
 fn failure_text(sdk: &Value) -> Option<String> {
+    let told = |text: &str| (!text.is_empty()).then(|| text.to_owned());
     sdk.text("result")
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
+        .and_then(|text| told(text.trim()))
         .or_else(|| {
-            let errors = sdk.get("errors")?.as_array()?;
-            let joined = errors
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
-            (!joined.is_empty()).then_some(joined)
+            let errors = sdk.list("errors")?.iter().filter_map(Value::as_str);
+            let errors = errors.map(str::trim).filter(|text| !text.is_empty());
+            told(&errors.collect::<Vec<_>>().join("\n"))
         })
 }

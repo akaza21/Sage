@@ -268,7 +268,6 @@ impl BackendRuntime {
         self.inner
             .acp
             .resolve_permission_decision(intent)
-            .map(|_| ())
             .map_err(|e| AppError::InvalidRequest(format!("permission failed: {e:?}")))
     }
 

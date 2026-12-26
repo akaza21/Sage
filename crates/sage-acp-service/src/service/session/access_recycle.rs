@@ -10,24 +10,30 @@ use sage_acp_protocol::{
 };
 use sage_acp_runtime::HostPromptIntent;
 use sage_acp_store::{ActivateSessionCommand, CloseSessionCommand, StartSessionCommand};
+use sage_core::time::now_millis;
 use sage_db::database::Database;
 use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 use sage_workbench_store::ProjectRegistryStore;
 
 use crate::service::{
-    AcpService, CodexSessionError, SessionDispatchError, explicit_close_deadline,
+    AcpService, CodexSessionError, SessionDispatchError,
     project_roots::ProjectRoots,
     registry::{AdmittedBindingRecord, BindingProjectRoot},
 };
 
-struct DatabaseProjectRoots<'a> {
-    project_id: &'a SageProjectId,
+const STOP_FIRST: &str = "Stop the running turn before changing access mode.";
+
+struct Recycle<'a> {
+    service: &'a AcpService,
+    binding_id: &'a BindingId,
+    owner: RuntimeOwner,
     generation: ProjectGeneration,
+    full_access: bool,
 }
 
-impl ProjectRoots for DatabaseProjectRoots<'_> {
+impl ProjectRoots for Recycle<'_> {
     fn project_id(&self) -> &SageProjectId {
-        self.project_id
+        &self.owner.project_id
     }
 
     fn root_authority(
@@ -35,7 +41,120 @@ impl ProjectRoots for DatabaseProjectRoots<'_> {
         database: &Database,
         root_id: &SageRootId,
     ) -> Result<ProjectRootAuthority, ProjectRootAcquisitionError> {
-        database.project_root_authority_for(self.project_id, self.generation, root_id)
+        database.project_root_authority_for(self.project_id(), self.generation, root_id)
+    }
+}
+
+impl<'a> Recycle<'a> {
+    async fn resumable(
+        self,
+        project_root: Option<BindingProjectRoot>,
+    ) -> Result<RuntimeOwner, SessionDispatchError> {
+        let (project, chat) = (&self.owner.project_id, &self.owner.chat_id);
+        self.service
+            .release_chat_runtime_until(
+                project,
+                chat,
+                sage_acp_runtime::RuntimeHost::close_deadline(),
+                || true,
+            )
+            .await
+            .map_err(|release| super::release_refusal(release, STOP_FIRST))?;
+        let (admitted, project_root) = self.admit(project_root)?;
+        let revision = self.revision()?;
+        self.activate(
+            admitted,
+            self.owner.session_id.clone(),
+            revision,
+            project_root,
+        )
+        .await
+    }
+
+    async fn unstarted(
+        self,
+        project_root: Option<BindingProjectRoot>,
+    ) -> Result<RuntimeOwner, SessionDispatchError> {
+        let model = super::load_durable_session(&self.service.database, &self.owner)
+            .ok()
+            .and_then(|row| ModelId::new("modelId", row.model_id?).ok());
+        let close = CloseSessionCommand {
+            owner: self.owner.clone(),
+            expected_projection_revision: self.revision()?,
+            client_intent_id: ClientIntentId::new(),
+            now_millis: now_millis(),
+        };
+        sage_core::blocking::in_place(|| self.service.close_session(close))?;
+        let (admitted, project_root) = self.admit(project_root)?;
+        let start = StartSessionCommand {
+            project_id: self.owner.project_id.clone(),
+            chat_id: self.owner.chat_id.clone(),
+            expected_projection_revision: self.revision()?,
+            client_intent_id: ClientIntentId::new(),
+            binding_id: BindingId::new("bindingId", admitted.binding_id())
+                .map_err(|_| CodexSessionError::Intent)?,
+            binding_digest: String::new(),
+            harness_version: None,
+            model_id: model.filter(|model| admitted.accepts_launch_model(model.as_str())),
+            now_millis: now_millis(),
+        };
+        let started = self
+            .service
+            .start_session(admitted, &project_root, start)
+            .await?;
+        self.activate(
+            self.service.admit_dispatch(self.binding_id)?,
+            started.session_id,
+            started.projection_revision,
+            project_root,
+        )
+        .await
+    }
+
+    fn admit(
+        &self,
+        project_root: Option<BindingProjectRoot>,
+    ) -> Result<(AdmittedBindingRecord<'a>, BindingProjectRoot), SessionDispatchError> {
+        let admitted = self.service.admit_dispatch(self.binding_id)?;
+        let project_root = project_root
+            .map_or_else(|| admitted.project_root(&self.service.database, self), Ok)
+            .map_err(|_| CodexSessionError::Intent)?;
+        Ok((admitted, project_root))
+    }
+
+    async fn activate(
+        &self,
+        admitted: AdmittedBindingRecord<'_>,
+        session_id: sage_acp_protocol::contract::SageAgentSessionId,
+        expected_projection_revision: ProjectionRevision,
+        project_root: BindingProjectRoot,
+    ) -> Result<RuntimeOwner, SessionDispatchError> {
+        let activate = ActivateSessionCommand {
+            owner: RuntimeOwner {
+                runtime_epoch: super::next_runtime_epoch(&self.service.database, &session_id)?,
+                session_id,
+                ..self.owner.clone()
+            },
+            expected_projection_revision,
+            client_intent_id: ClientIntentId::new(),
+            artifact_digest: admitted.identity().artifact_digest.to_owned(),
+            now_millis: now_millis(),
+        };
+        let activated = self
+            .service
+            .activate_head_session_with_full_access(
+                admitted,
+                activate,
+                project_root,
+                Some(self.full_access),
+            )
+            .await?;
+        Ok(activated)
+    }
+
+    fn revision(&self) -> Result<ProjectionRevision, CodexSessionError> {
+        self.service
+            .projection_revision(&self.owner.project_id, &self.owner.chat_id)
     }
 }
 
@@ -47,212 +166,50 @@ impl AcpService {
         &self,
         binding_id: &BindingId,
         owner: RuntimeOwner,
-        project_generation: ProjectGeneration,
+        generation: ProjectGeneration,
         access_mode: SessionAccessMode,
         project_root: Option<BindingProjectRoot>,
     ) -> Result<RuntimeOwner, SessionDispatchError> {
-        let admitted = self
-            .resolve_session_binding(binding_id)
-            .map_err(|_| SessionDispatchError::Binding)?;
+        let admitted = self.admit_dispatch(binding_id)?;
         if !admitted.has_full_access_launch_arg() {
             return Ok(owner);
         }
-        let want_full_access = access_mode == SessionAccessMode::FullAccess;
+        let full_access = access_mode == SessionAccessMode::FullAccess;
         {
-            let Some(lane) = self.lane_for(&owner) else {
+            let Some(lane) = self
+                .lane_for(&owner)
+                .filter(|lane| lane.runtime.launched_full_access() != full_access)
+            else {
                 return Ok(owner);
             };
-            if lane.runtime.launched_full_access() == want_full_access {
-                return Ok(owner);
-            }
             if lane
                 .scheduler
                 .active()
                 .is_some_and(|active| active.tree == owner && active.turn_reserved)
             {
-                return Err(SessionDispatchError::Operation(
-                    CodexSessionError::PromptRefused(
-                        "Stop the running turn before changing access mode.",
-                    ),
-                ));
+                return Err(CodexSessionError::PromptRefused(STOP_FIRST).into());
             }
         }
-        let has_completed_turn = sage_acp_store::session_runtime_has_completed_turn(
-            &self.database,
-            owner.session_id.as_str(),
-            owner.runtime_epoch.get() as i64,
-        )
-        .unwrap_or(false);
+        let has_completed_turn = self.runtime_has_completed_turn(&owner);
         tracing::info!(
             session_id = owner.session_id.as_str(),
-            from_full_access = !want_full_access,
-            to_full_access = want_full_access,
+            from_full_access = !full_access,
+            to_full_access = full_access,
             has_completed_turn,
             "recycling live ACP runtime for access mode launch-flag transition"
         );
-        if has_completed_turn {
-            self.recycle_resumable_session(
-                binding_id,
-                owner,
-                project_generation,
-                want_full_access,
-                project_root,
-            )
-            .await
-        } else {
-            self.recycle_idle_zero_turn_session(
-                binding_id,
-                owner,
-                project_generation,
-                want_full_access,
-                project_root,
-            )
-            .await
-        }
-    }
-
-    async fn recycle_resumable_session(
-        &self,
-        binding_id: &BindingId,
-        owner: RuntimeOwner,
-        project_generation: ProjectGeneration,
-        want_full_access: bool,
-        project_root: Option<BindingProjectRoot>,
-    ) -> Result<RuntimeOwner, SessionDispatchError> {
-        if let Err(release) = self
-            .release_chat_runtime_until(
-                &owner.project_id,
-                &owner.chat_id,
-                explicit_close_deadline(),
-                || true,
-            )
-            .await
-        {
-            let error = super::release_refusal(
-                release,
-                "Stop the running turn before changing access mode.",
-            );
-            return Err(SessionDispatchError::Operation(error));
-        }
-        let (admitted, project_root) =
-            self.admit_for_access(binding_id, &owner, project_generation, project_root)?;
-        let pre_rev = fresh_projection_revision(&self.database, &owner.project_id, &owner.chat_id)?;
-        self.activate_with_access(admitted, owner, pre_rev, project_root, want_full_access)
-            .await
-    }
-
-    fn admit_for_access(
-        &self,
-        binding_id: &BindingId,
-        owner: &RuntimeOwner,
-        generation: ProjectGeneration,
-        project_root: Option<BindingProjectRoot>,
-    ) -> Result<(AdmittedBindingRecord<'_>, BindingProjectRoot), SessionDispatchError> {
-        let admitted = self
-            .resolve_session_binding(binding_id)
-            .map_err(|_| SessionDispatchError::Binding)?;
-        let roots = DatabaseProjectRoots {
-            project_id: &owner.project_id,
+        let recycle = Recycle {
+            service: self,
+            binding_id,
+            owner,
             generation,
+            full_access,
         };
-        let project_root = project_root
-            .map_or_else(|| admitted.project_root(&self.database, &roots), Ok)
-            .map_err(|_| SessionDispatchError::Operation(CodexSessionError::Intent))?;
-        Ok((admitted, project_root))
-    }
-
-    async fn activate_with_access(
-        &self,
-        admitted: AdmittedBindingRecord<'_>,
-        owner: RuntimeOwner,
-        expected_projection_revision: ProjectionRevision,
-        project_root: BindingProjectRoot,
-        want_full_access: bool,
-    ) -> Result<RuntimeOwner, SessionDispatchError> {
-        let runtime_epoch = super::next_runtime_epoch(&self.database, &owner.session_id)
-            .map_err(SessionDispatchError::Operation)?;
-        let activate = ActivateSessionCommand {
-            owner: RuntimeOwner {
-                runtime_epoch,
-                ..owner
-            },
-            expected_projection_revision,
-            client_intent_id: ClientIntentId::new(),
-            artifact_digest: admitted.identity().artifact_digest.to_owned(),
-            now_millis: sage_core::time::now_millis(),
-        };
-        self.activate_head_session_with_full_access(
-            admitted,
-            activate,
-            project_root,
-            Some(want_full_access),
-        )
-        .await
-        .map_err(SessionDispatchError::Operation)
-    }
-
-    async fn recycle_idle_zero_turn_session(
-        &self,
-        binding_id: &BindingId,
-        owner: RuntimeOwner,
-        project_generation: ProjectGeneration,
-        want_full_access: bool,
-        project_root: Option<BindingProjectRoot>,
-    ) -> Result<RuntimeOwner, SessionDispatchError> {
-        let prior_model_id = super::load_durable_session(&self.database, &owner)
-            .ok()
-            .and_then(|row| row.model_id)
-            .and_then(|model| ModelId::new("modelId", model).ok());
-        let close_rev =
-            fresh_projection_revision(&self.database, &owner.project_id, &owner.chat_id)?;
-        let close_cmd = CloseSessionCommand {
-            owner: owner.clone(),
-            expected_projection_revision: close_rev,
-            client_intent_id: ClientIntentId::new(),
-            now_millis: sage_core::time::now_millis(),
-        };
-        sage_core::blocking::in_place(|| self.close_session(close_cmd))
-            .map_err(SessionDispatchError::Operation)?;
-        let (admitted_start, project_root) =
-            self.admit_for_access(binding_id, &owner, project_generation, project_root)?;
-        let model_id =
-            prior_model_id.filter(|model| admitted_start.accepts_launch_model(model.as_str()));
-        let canonical_binding = BindingId::new("bindingId", admitted_start.binding_id())
-            .map_err(|_| SessionDispatchError::Operation(CodexSessionError::Intent))?;
-        let start_rev =
-            fresh_projection_revision(&self.database, &owner.project_id, &owner.chat_id)?;
-        let started = self
-            .start_session(
-                admitted_start,
-                &project_root,
-                StartSessionCommand {
-                    project_id: owner.project_id.clone(),
-                    chat_id: owner.chat_id.clone(),
-                    expected_projection_revision: start_rev,
-                    client_intent_id: ClientIntentId::new(),
-                    binding_id: canonical_binding,
-                    binding_digest: String::new(),
-                    harness_version: None,
-                    model_id,
-                    now_millis: sage_core::time::now_millis(),
-                },
-            )
-            .await
-            .map_err(SessionDispatchError::Operation)?;
-        let admitted_act = self
-            .resolve_session_binding(binding_id)
-            .map_err(|_| SessionDispatchError::Binding)?;
-        self.activate_with_access(
-            admitted_act,
-            RuntimeOwner {
-                session_id: started.session_id,
-                ..owner
-            },
-            started.projection_revision,
-            project_root,
-            want_full_access,
-        )
-        .await
+        if has_completed_turn {
+            recycle.resumable(project_root).await
+        } else {
+            recycle.unstarted(project_root).await
+        }
     }
 
     pub(crate) fn recycle_for_access_mode_if_needed(
@@ -270,28 +227,37 @@ impl AcpService {
         ))
         .map_err(PromptSendError::not_started)?;
         if next != owner {
-            let post_rev =
-                fresh_projection_revision(&self.database, &next.project_id, &next.chat_id)
-                    .map_err(PromptSendError::not_started)?;
+            intent.command.expected_projection_revision = self
+                .projection_revision(&next.project_id, &next.chat_id)
+                .map_err(|error| PromptSendError::not_started(error.into()))?;
             intent.command.owner.session_id = next.session_id;
             intent.command.owner.runtime_epoch = next.runtime_epoch;
-            intent.command.expected_projection_revision = post_rev;
         }
         Ok(intent)
     }
-}
 
-fn fresh_projection_revision(
-    database: &Database,
-    project_id: &SageProjectId,
-    chat_id: &SageChatId,
-) -> Result<ProjectionRevision, SessionDispatchError> {
-    let raw =
-        sage_acp_store::chat_projection_revision(database, project_id.as_str(), chat_id.as_str())
-            .map_err(|_| SessionDispatchError::Operation(CodexSessionError::Recovery))?
-            .ok_or(SessionDispatchError::Operation(CodexSessionError::Intent))?;
-    ProjectionRevision::new(raw.max(0) as u64)
-        .map_err(|_| SessionDispatchError::Operation(CodexSessionError::Intent))
+    pub(in crate::service) fn admit_dispatch(
+        &self,
+        binding_id: &BindingId,
+    ) -> Result<AdmittedBindingRecord<'_>, SessionDispatchError> {
+        self.resolve_session_binding(binding_id)
+            .map_err(|_| SessionDispatchError::Binding)
+    }
+
+    pub(super) fn projection_revision(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+    ) -> Result<ProjectionRevision, CodexSessionError> {
+        let revision = sage_acp_store::chat_projection_revision(
+            &self.database,
+            project.as_str(),
+            chat.as_str(),
+        )
+        .map_err(|_| CodexSessionError::Recovery)?
+        .ok_or(CodexSessionError::Intent)?;
+        ProjectionRevision::new(revision.max(0) as u64).map_err(|_| CodexSessionError::Intent)
+    }
 }
 
 pub(in crate::service) fn run_async_in_place<F>(future: F) -> F::Output
@@ -307,7 +273,7 @@ where
             scope
                 .spawn(|| sage_core::rt::block_on(future))
                 .join()
-                .expect("access mode recycle worker panicked")
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         }),
         Err(_) => sage_core::rt::block_on(future),
     }

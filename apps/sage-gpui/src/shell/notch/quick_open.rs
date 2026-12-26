@@ -14,6 +14,7 @@ use gpui::{
     Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
+use sage_core::error::AppResult;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workspace::search::SearchControl;
 
@@ -21,6 +22,7 @@ use self::branches::BranchList;
 use self::entries::{Entry, MAX_ROWS, Rails, Run};
 use crate::editor::symbols::document_symbols;
 use crate::editor::{ActiveCode, EditorView};
+use crate::later::{after_in, load_in};
 use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
 use crate::shell::commands::CommandPlaces;
@@ -245,18 +247,14 @@ impl QuickOpen {
             return;
         };
         self.is_listing = true;
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let found = cx
-                .background_spawn(async move {
-                    let symbols = document_symbols(&code.text.to_string(), &code.path);
-                    Entry::symbols(symbols, &query)
-                })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.entries = found;
-                this.pick(0, cx);
-                this.finish_listing(window, cx);
-            });
+        let read = move || {
+            let symbols = document_symbols(&code.text.to_string(), &code.path);
+            Entry::symbols(symbols, &query)
+        };
+        self.task = Some(load_in(window, cx, read, |this, found, window, cx| {
+            this.entries = found;
+            this.pick(0, cx);
+            this.finish_listing(window, cx);
         }));
     }
 
@@ -272,30 +270,34 @@ impl QuickOpen {
         self.is_listing = true;
         let control = SearchControl::default();
         self.text_search = control.clone();
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(TYPING_PAUSE).await;
-            let found = cx
-                .background_spawn(async move {
-                    let options = Default::default();
-                    let found = runtime.search_workspace(&project, &query, &options, &control);
-                    found.map(|(hits, cut)| (Entry::text_matches(hits, &query), cut))
-                })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                (this.entries, this.note) = match found {
-                    Ok((entries, cut)) => {
-                        let cut = cut || entries.len() >= MAX_ROWS;
-                        (entries, cut.then_some(MORE_ROWS))
-                    }
-                    Err(_) => (
-                        Vec::new(),
-                        Some("The files of this project could not be searched."),
-                    ),
-                };
-                this.pick(0, cx);
-                this.finish_listing(window, cx);
-            });
+        let search = move || {
+            let options = Default::default();
+            let found = runtime.search_workspace(&project, &query, &options, &control);
+            found.map(|(hits, cut)| (Entry::text_matches(hits, &query), cut))
+        };
+        self.task = Some(after_in(TYPING_PAUSE, window, cx, |this, window, cx| {
+            this.task = Some(load_in(window, cx, search, Self::show_text_matches));
         }));
+    }
+
+    fn show_text_matches(
+        &mut self,
+        found: AppResult<(Vec<Entry>, bool)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        (self.entries, self.note) = match found {
+            Ok((entries, cut)) => {
+                let cut = cut || entries.len() >= MAX_ROWS;
+                (entries, cut.then_some(MORE_ROWS))
+            }
+            Err(_) => (
+                Vec::new(),
+                Some("The files of this project could not be searched."),
+            ),
+        };
+        self.pick(0, cx);
+        self.finish_listing(window, cx);
     }
 
     fn finish_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,4 +1,8 @@
 use super::*;
+use crate::{
+    AdapterOutput,
+    decode::{self, Record},
+};
 use sage_acp_core::{MessageFields, OrAdapterError};
 
 impl PiRuntime {
@@ -10,31 +14,21 @@ impl PiRuntime {
         if self.poisoned {
             return Err(AdapterRuntimeError::Operation);
         }
-        let record =
-            crate::decode::decode_record_with_optional_request(frame.as_bytes(), |command| {
-                let id = self
-                    .translator
-                    .sole_optional_discovery_request_id(command)?;
-                (command != "get_available_thinking_levels"
-                    || self.thinking_request_command.as_deref() == Some(id))
-                .then_some(id)
-            });
-        if let Ok(crate::decode::Record::Event { kind, value }) = &record
+        let record = decode::decode_record_with_optional_request(frame.as_bytes(), |command| {
+            self.optional_request(command)
+        });
+        if let Ok(Record::Event { kind, value }) = &record
             && kind == "extension_ui_request"
-            && value.text("method") == Some("setStatus")
-            && let Some(key) = value
-                .text("statusKey")
-                .filter(|key| key.starts_with("sage.pi."))
         {
-            return self.bridge_status(key, value);
-        }
-        if let Ok(crate::decode::Record::Event { kind, value }) = &record
-            && kind == "extension_ui_request"
-            && value
-                .text("title")
-                .is_some_and(|title| title.starts_with("sage.pi."))
-        {
-            return self.ingest_bridge(value, frame);
+            let ours = |text: &&str| text.starts_with("sage.pi.");
+            if value.text("method") == Some("setStatus")
+                && let Some(key) = value.text("statusKey").filter(ours)
+            {
+                return self.bridge_status(key, value);
+            }
+            if value.text("title").filter(ours).is_some() {
+                return self.ingest_bridge(value, frame);
+            }
         }
         let request_digest = request_payload_digest(frame).or_frame()?;
         self.ingest_decoded_record(record, request_digest, resources)
@@ -49,26 +43,34 @@ impl PiRuntime {
             return Err(AdapterRuntimeError::Operation);
         }
         let request_digest = sage_acp_core::request_value_digest(&value);
-        let record = crate::decode::decode_value_with_optional_request(value, |command| {
-            let id = self
-                .translator
-                .sole_optional_discovery_request_id(command)?;
-            (command != "get_available_thinking_levels"
-                || self.thinking_request_command.as_deref() == Some(id))
-            .then_some(id)
+        let record = decode::decode_value_with_optional_request(value, |command| {
+            self.optional_request(command)
         });
         self.ingest_decoded_record(record, request_digest, resources)
     }
 
+    fn optional_request(&self, command: &str) -> Option<&str> {
+        let id = self
+            .translator
+            .sole_optional_discovery_request_id(command)?;
+        (command != "get_available_thinking_levels" || self.is_thinking_request(id)).then_some(id)
+    }
+
+    fn is_thinking_request(&self, id: &str) -> bool {
+        self.thinking_request
+            .as_ref()
+            .is_some_and(|asked| asked.command_id == id)
+    }
+
     fn ingest_decoded_record(
         &mut self,
-        record: Result<crate::decode::Record, AdapterError>,
+        record: Result<Record, AdapterError>,
         request_digest: [u8; 32],
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let thinking_reply = matches!(&record, Ok(crate::decode::Record::Response(response))
-            if Some(&response.id) == self.thinking_request_command.as_ref() && response.command == "get_available_thinking_levels");
-        if matches!(&record, Ok(crate::decode::Record::Response(response))
+        let thinking_reply = matches!(&record, Ok(Record::Response(response))
+            if self.is_thinking_request(&response.id) && response.command == "get_available_thinking_levels");
+        if matches!(&record, Ok(Record::Response(response))
             if !response.success && response.command == "get_commands" && self.translator.sole_optional_discovery_request_id("get_commands") == Some(response.id.as_str()))
         {
             self.commands_pending = false;
@@ -78,86 +80,66 @@ impl PiRuntime {
             Ok(outputs) => outputs,
             Err(error) => {
                 if matches!(error, AdapterError::ConfigMutationRejected) {
-                    return Err(support::map_pi(error));
+                    return Err(error.into());
                 }
                 if self.refresh_thinking_after_model {
                     self.current_thinking = None;
                     self.available_thinking.clear();
                 }
                 if thinking_reply {
-                    let stale = self.thinking_request_session.as_ref()
-                        != self.external_session.as_ref()
-                        || self.thinking_request_owner.as_ref()
-                            != Some(&(self.session_id.clone(), self.runtime_epoch));
-                    self.clear_thinking_request();
-                    self.refresh_thinking_after_model = false;
-                    self.thinking_hydration_failed = !stale;
-                    self.available_thinking.clear();
-                    return AdapterBatch::new(
-                        vec![if stale || self.active_turn.is_some() {
-                            sage_acp_core::AdapterEvent::IgnoredLate
-                        } else {
-                            sage_acp_core::AdapterEvent::IgnoredDuplicate
-                        }],
-                        Vec::new(),
-                    );
+                    let stale = !self.take_thinking_request();
+                    return self.thinking_failed(stale);
                 }
                 if self.staged_initialize.take().is_some() {
                     self.poisoned = true;
                 }
-                return Err(support::map_pi(error));
+                return Err(error.into());
             }
         };
-        if thinking_reply
-            && outputs
-                .iter()
-                .any(|output| matches!(output, crate::AdapterOutput::LateIgnored))
-        {
-            self.clear_thinking_request();
+        let has = |wanted: fn(&AdapterOutput) -> bool| outputs.iter().any(wanted);
+        let failed = has(|output| matches!(output, AdapterOutput::Error { .. }));
+        let state = has(|output| matches!(output, AdapterOutput::State(_)));
+        let models = has(|output| matches!(output, AdapterOutput::Models(_)));
+        if thinking_reply && has(|output| matches!(output, AdapterOutput::LateIgnored)) {
+            self.thinking_request = None;
         }
-        let hidden_models = self.staged_initialize.is_some()
-            && outputs
-                .iter()
-                .any(|value| matches!(value, crate::AdapterOutput::Models(_)));
-        if hidden_models {
+        if self.staged_initialize.is_some() && models {
             self.staged_initialize = None;
             self.poisoned = true;
             return Err(AdapterRuntimeError::Frame);
         }
         self.apply_artifact_stream_event(artifact_stream_event, &outputs);
-        let advance = self.staged_initialize.is_some()
-            && outputs
-                .iter()
-                .any(|value| matches!(value, crate::AdapterOutput::State(_)));
-        let failed = outputs
-            .iter()
-            .any(|value| matches!(value, crate::AdapterOutput::Error { .. }));
+        let advance = self.staged_initialize.is_some() && state;
         if failed && self.refresh_thinking_after_model {
             self.current_thinking = None;
             self.available_thinking.clear();
         }
         if thinking_reply && failed {
-            self.clear_thinking_request();
-            self.refresh_thinking_after_model = false;
-            self.thinking_hydration_failed = true;
-            self.available_thinking.clear();
-            let ev = if self.active_turn.is_none() {
-                sage_acp_core::AdapterEvent::IgnoredDuplicate
-            } else {
-                sage_acp_core::AdapterEvent::IgnoredLate
-            };
-            return AdapterBatch::new(vec![ev], Vec::new());
+            self.thinking_request = None;
+            return self.thinking_failed(false);
         }
-        if failed && self.staged_initialize.is_some() {
+        if failed {
             self.staged_initialize = None;
         }
         let staged = if advance {
             self.require_bridge_ready()?;
             let outbound = self.staged_initialize.take().or_operation()?;
-            Some(self.reserve(outbound, RequestKind::InitializeSecond)?)
+            Some(self.reserve(outbound)?)
         } else {
             None
         };
         self.translate_outputs(outputs, staged, request_digest, resources)
+    }
+
+    fn thinking_failed(&mut self, stale: bool) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.refresh_thinking_after_model = false;
+        self.thinking_hydration_failed = !stale;
+        self.available_thinking.clear();
+        let event = if stale || self.active_turn.is_some() {
+            AdapterEvent::IgnoredLate
+        } else {
+            AdapterEvent::IgnoredDuplicate
+        };
+        AdapterBatch::new(vec![event], Vec::new())
     }
 }

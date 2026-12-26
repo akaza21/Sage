@@ -21,49 +21,42 @@ pub(crate) const MAX_INPUT_DEVICES: usize = 32;
 pub fn capture_stream_error(err: &cpal::Error) -> Option<VoiceError> {
     match err.kind() {
         ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => None,
-        _ => Some(match capture_device_error(err) {
-            VoiceError::OpenStream(detail) => VoiceError::CaptureStream(detail),
-            mapped => mapped,
-        }),
+        _ => Some(capture_device_error(err, VoiceError::CaptureStream)),
     }
 }
 
-/// Maps a cpal device/stream error to an actionable [`VoiceError`].
-fn capture_device_error(err: &cpal::Error) -> VoiceError {
+/// Maps a cpal device/stream error to an actionable [`VoiceError`], or to `other`.
+fn capture_device_error(err: &cpal::Error, other: fn(String) -> VoiceError) -> VoiceError {
     match err.kind() {
         ErrorKind::PermissionDenied => VoiceError::MicrophonePermissionDenied,
         ErrorKind::DeviceBusy => VoiceError::MicrophoneBusy,
         ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated => {
             VoiceError::MicrophoneDisconnected
         }
-        _ => VoiceError::OpenStream(err.to_string()),
+        _ => other(err.to_string()),
     }
 }
 
 pub fn list_input_devices() -> Result<Vec<VoiceInputDevice>, VoiceError> {
-    let host = cpal::default_host();
-    let default_id = host
+    let default_id = cpal::default_host()
         .default_input_device()
-        .and_then(|dev| device_identity(&dev));
-    let devices = host
-        .input_devices()
-        .map_err(|err| VoiceError::EnumerateMicrophones(err.to_string()))?;
-    let mut out = Vec::new();
-    for device in devices {
-        if out.len() >= MAX_INPUT_DEVICES {
-            break;
-        }
-        let Some((id, name)) = device_identity(&device) else {
-            continue;
-        };
-        let is_default = default_id.as_ref().is_some_and(|(def_id, _)| def_id == &id);
-        out.push(VoiceInputDevice {
+        .and_then(|device| device_identity(&device))
+        .map(|(id, _)| id);
+    Ok(input_devices()?
+        .filter_map(|device| device_identity(&device))
+        .take(MAX_INPUT_DEVICES)
+        .map(|(id, name)| VoiceInputDevice {
+            is_default: default_id.as_ref() == Some(&id),
             id,
             name,
-            is_default,
-        });
-    }
-    Ok(out)
+        })
+        .collect())
+}
+
+fn input_devices() -> Result<impl Iterator<Item = cpal::Device>, VoiceError> {
+    cpal::default_host()
+        .input_devices()
+        .map_err(|err| VoiceError::EnumerateMicrophones(err.to_string()))
 }
 
 fn device_identity(device: &cpal::Device) -> Option<(String, String)> {
@@ -80,20 +73,16 @@ fn device_identity(device: &cpal::Device) -> Option<(String, String)> {
 }
 
 fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, VoiceError> {
-    let host = cpal::default_host();
-    if let Some(target) = requested_id.filter(|id| !id.is_empty() && *id != "default") {
-        let devices = host
-            .input_devices()
-            .map_err(|err| VoiceError::EnumerateMicrophones(err.to_string()))?;
-        for device in devices {
-            if let Some((id, name)) = device_identity(&device)
-                && (id == target || name == target)
-            {
-                return Ok(device);
-            }
-        }
+    if let Some(target) = requested_id.filter(|id| !id.is_empty() && *id != "default")
+        && let Some(device) = input_devices()?.find(|device| {
+            device_identity(device).is_some_and(|(id, name)| id == target || name == target)
+        })
+    {
+        return Ok(device);
     }
-    host.default_input_device().ok_or(VoiceError::NoMicrophone)
+    cpal::default_host()
+        .default_input_device()
+        .ok_or(VoiceError::NoMicrophone)
 }
 
 fn select_input_config(device: &cpal::Device) -> Result<SupportedStreamConfig, VoiceError> {
@@ -153,18 +142,29 @@ pub(crate) fn open_microphone(
     let stream = build_stream(&device, supported.into(), format, feed)?;
     stream
         .play()
-        .map_err(|err| match capture_device_error(&err) {
-            VoiceError::OpenStream(detail) => VoiceError::StartCapture(detail),
-            mapped => mapped,
-        })?;
+        .map_err(|err| capture_device_error(&err, VoiceError::StartCapture))?;
     Ok(Box::new(MicrophoneStream(stream)))
+}
+
+#[derive(Default)]
+struct CaptureState {
+    rms_bits: AtomicU32,
+    peak_rms_bits: AtomicU32,
+    fatal_error: OnceLock<String>,
+}
+
+impl CaptureState {
+    fn record_rms(&self, rms: f32) {
+        let bits = if rms.is_finite() { rms } else { 0.0 }.to_bits();
+        self.rms_bits.store(bits, Ordering::Relaxed);
+        // Bit patterns of non-negative floats order like the floats themselves.
+        self.peak_rms_bits.fetch_max(bits, Ordering::Relaxed);
+    }
 }
 
 pub struct CaptureFeed {
     producer: AudioRingProducer,
-    rms_bits: Arc<AtomicU32>,
-    peak_rms_bits: Arc<AtomicU32>,
-    fatal_error: Arc<OnceLock<String>>,
+    state: Arc<CaptureState>,
 }
 
 impl CaptureFeed {
@@ -176,26 +176,18 @@ impl CaptureFeed {
         impl FnMut(&[f32]) + Send + 'static,
         impl FnMut(cpal::Error) + Send + 'static,
     ) {
-        let Self {
-            producer,
-            rms_bits,
-            peak_rms_bits,
-            fatal_error,
-        } = self;
+        let Self { producer, state } = self;
+        let errors = Arc::clone(&state);
         let mut resampler = StreamResampler::new(sample_rate, channels);
         let mut out_buf: Vec<f32> = Vec::with_capacity(2048);
         let on_samples = move |samples: &[f32]| {
-            update_rms_meters(
-                &rms_bits,
-                &peak_rms_bits,
-                resampler.process_f32(samples, &mut out_buf),
-            );
+            state.record_rms(resampler.process_f32(samples, &mut out_buf));
             producer.push_slice(&out_buf);
         };
         let on_error = move |err: cpal::Error| {
             if let Some(fatal) = capture_stream_error(&err) {
                 tracing::warn!(?err, "microphone input stream error");
-                let _ = fatal_error.set(fatal.to_string());
+                let _ = errors.fatal_error.set(fatal.to_string());
             } else {
                 tracing::debug!(?err, "recoverable microphone stream glitch");
             }
@@ -207,9 +199,7 @@ impl CaptureFeed {
 pub(crate) struct AudioCapture {
     source: Option<SoundSource>,
     consumer: AudioRingConsumer,
-    rms_bits: Arc<AtomicU32>,
-    peak_rms_bits: Arc<AtomicU32>,
-    fatal_error: Arc<OnceLock<String>>,
+    state: Arc<CaptureState>,
 }
 
 impl AudioCapture {
@@ -218,32 +208,20 @@ impl AudioCapture {
         device_id: Option<&str>,
     ) -> Result<Self, VoiceError> {
         let (producer, consumer) = audio_ring(MAX_AUDIO_RING_SAMPLES);
-        let rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
-        let peak_rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
-        let fatal_error = Arc::new(OnceLock::new());
-        let source = open(
-            device_id,
-            CaptureFeed {
-                producer,
-                rms_bits: Arc::clone(&rms_bits),
-                peak_rms_bits: Arc::clone(&peak_rms_bits),
-                fatal_error: Arc::clone(&fatal_error),
-            },
-        )?;
+        let state = Arc::<CaptureState>::default();
+        let feed = CaptureFeed {
+            producer,
+            state: Arc::clone(&state),
+        };
         Ok(Self {
-            source: Some(source),
+            source: Some(open(device_id, feed)?),
             consumer,
-            rms_bits,
-            peak_rms_bits,
-            fatal_error,
+            state,
         })
     }
 
     pub(crate) fn stop(&mut self) {
         self.source = None;
-        self.rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
-        self.peak_rms_bits
-            .store(0.0f32.to_bits(), Ordering::Relaxed);
     }
 
     pub(crate) fn drain(&self, out: &mut [f32]) -> usize {
@@ -253,48 +231,15 @@ impl AudioCapture {
     /// Returns the peak RMS observed since the previous call (falling back to the latest RMS
     /// if no new callback fired in the current 33 ms window) so syllable peaks never drop out.
     pub(crate) fn take_peak_rms(&self) -> f32 {
-        let peak = f32::from_bits(self.peak_rms_bits.swap(0.0f32.to_bits(), Ordering::Relaxed));
-        if peak > 0.0 {
-            peak
-        } else {
-            f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
-        }
+        f32::from_bits(match self.state.peak_rms_bits.swap(0, Ordering::Relaxed) {
+            0 => self.state.rms_bits.load(Ordering::Relaxed),
+            peak => peak,
+        })
     }
 
     /// Returns the actionable message of the first fatal stream error, if capture has stopped.
     pub(crate) fn fatal_error(&self) -> Option<&str> {
-        self.fatal_error.get().map(String::as_str)
-    }
-}
-
-impl Drop for AudioCapture {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-fn update_rms_meters(rms_bits: &AtomicU32, peak_rms_bits: &AtomicU32, rms: f32) {
-    let clamped = if rms.is_finite() {
-        rms.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    rms_bits.store(clamped.to_bits(), Ordering::Relaxed);
-    let mut cur_bits = peak_rms_bits.load(Ordering::Relaxed);
-    loop {
-        let cur = f32::from_bits(cur_bits);
-        if clamped <= cur {
-            break;
-        }
-        match peak_rms_bits.compare_exchange_weak(
-            cur_bits,
-            clamped.to_bits(),
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        ) {
-            Ok(_) => break,
-            Err(next) => cur_bits = next,
-        }
+        self.state.fatal_error.get().map(String::as_str)
     }
 }
 
@@ -320,7 +265,7 @@ fn build_stream(
         }),
         other => return Err(VoiceError::UnsupportedSampleFormat(format!("{other:?}"))),
     };
-    stream.map_err(|err| capture_device_error(&err))
+    stream.map_err(|err| capture_device_error(&err, VoiceError::OpenStream))
 }
 
 fn open_mapped<T: cpal::SizedSample + 'static>(

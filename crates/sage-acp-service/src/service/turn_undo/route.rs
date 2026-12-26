@@ -1,11 +1,7 @@
-use super::{AcpService, SessionControlError, TurnUndo, file_rewind};
-use sage_acp_core::NativeRpcReply;
-use sage_acp_protocol::{
-    contract::{SafeText, SageTurnId},
-    scheduler::RuntimeOwner,
-    session_control::{ConversationTarget, SessionControl},
-};
-use sage_acp_store::{StoreError, TurnUndoneCommand};
+use super::{AcpService, SessionControlError, TurnRewind, file_rewind};
+use crate::service::session_control::controlled;
+use sage_acp_protocol::session_control::ConversationTarget;
+use sage_acp_store::StoreError;
 
 pub(super) const FILES_STAY: &str = "Last turn removed; files stay as they are.";
 pub(super) const FILES_NOT_RESTORED: &str = "This turn can't be undone without restoring its files, which Sage can't check. Files were not restored.";
@@ -16,68 +12,53 @@ pub(super) enum Rewind {
     Conversation { files: bool },
 }
 
-type Staged = (TurnUndoneCommand, Option<SafeText<512>>, bool);
-
 impl AcpService {
-    pub(super) async fn rewind_turn<E: std::fmt::Display>(
+    pub(super) async fn rewind_turn(
         &self,
-        owner: &RuntimeOwner,
-        turn_id: &SageTurnId,
-        undo: TurnUndo,
+        rewind: TurnRewind<'_, impl FnOnce() -> Result<Option<String>, SessionControlError>>,
         mode: Rewind,
         control: file_rewind::Control<'_>,
-        resolve_cut: impl FnOnce() -> Result<Option<String>, E>,
-    ) -> Result<Staged, SessionControlError> {
+    ) -> Result<file_rewind::StagedRewind, SessionControlError> {
+        let owner = rewind.owner;
         let checked = file_rewind::offers_file_rewind(self.session_rewind(owner)?);
-        let conversation_only = match mode {
+        let conversation_only = matches!(mode, Rewind::Conversation { .. });
+        let files = match mode {
             Rewind::Conversation { files: true } | Rewind::Undo { keep_files: true }
                 if !checked =>
             {
                 return Err(SessionControlError::Unavailable);
             }
-            Rewind::Conversation { files: false } => true,
-            Rewind::Undo { .. } if !checked => false,
             Rewind::Conversation { files: true } => {
-                let target = self.rewind_target(owner, turn_id)?;
-                return self
-                    .checked(owner, turn_id, undo, true, &target, control, resolve_cut)
-                    .await;
+                Some(self.rewind_target(owner, rewind.turn_id)?)
             }
-            Rewind::Undo { keep_files } => {
-                return match self.undo_target(owner, turn_id)? {
-                    Some(target) if !keep_files => {
-                        self.checked(owner, turn_id, undo, false, &target, control, resolve_cut)
-                            .await
-                    }
-                    _ => self.undo_keeping_files(owner, turn_id, undo, resolve_cut),
-                };
+            Rewind::Undo { keep_files } if checked => {
+                let target = self.undo_target(&rewind)?.filter(|_| !keep_files);
+                if target.is_none() {
+                    return self.undo_keeping_files(rewind);
+                }
+                target
             }
+            _ => None,
         };
-        let (command, native) =
-            self.prepare_rewind(owner, turn_id.clone(), undo, conversation_only, resolve_cut)?;
-        match control(native) {
-            Ok(NativeRpcReply::Controlled(summary)) => Ok((command, summary, false)),
-            Ok(_) => Err(self.abandon_staged(
-                owner,
-                &command,
-                SessionControlError::RecoveryRequired(None),
-            )),
+        if let Some(target) = files {
+            return self
+                .rewind_files_then_cut(owner, target, control, || {
+                    Ok(self.prepare_rewind(rewind, conversation_only)?.0)
+                })
+                .await;
+        }
+        let (command, native) = self.prepare_rewind(rewind, conversation_only)?;
+        match controlled(control(native)) {
+            Ok(summary) => Ok((command, summary, false)),
             Err(error) => Err(self.abandon_staged(owner, &command, error)),
         }
     }
 
-    fn undo_target(
+    fn undo_target<C>(
         &self,
-        owner: &RuntimeOwner,
-        turn_id: &SageTurnId,
+        rewind: &TurnRewind<'_, C>,
     ) -> Result<Option<ConversationTarget>, SessionControlError> {
-        match sage_acp_store::load_rewind_target(
-            &self.database,
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            turn_id.as_str(),
-        ) {
+        match self.load_rewind_target(rewind.owner, rewind.turn_id) {
             Ok(target) => Ok(Some(target)),
             Err(StoreError::RewindUnavailable { .. } | StoreError::Conflict("rewindTarget")) => {
                 Ok(None)
@@ -86,45 +67,14 @@ impl AcpService {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "distinct required inputs; a parameter struct would only rename them"
-    )]
-    async fn checked<E: std::fmt::Display>(
+    fn undo_keeping_files(
         &self,
-        owner: &RuntimeOwner,
-        turn_id: &SageTurnId,
-        undo: TurnUndo,
-        conversation_only: bool,
-        target: &ConversationTarget,
-        control: file_rewind::Control<'_>,
-        resolve_cut: impl FnOnce() -> Result<Option<String>, E>,
-    ) -> Result<Staged, SessionControlError> {
-        let cut = SessionControl::RewindConversation {
-            before: target.clone(),
-        };
-        self.rewind_files_then_cut(owner, target, control, || {
-            self.prepare_rewind(owner, turn_id.clone(), undo, conversation_only, resolve_cut)
-                .map(|(command, _)| (command, cut))
-        })
-        .await
-    }
-
-    fn undo_keeping_files<E: std::fmt::Display>(
-        &self,
-        owner: &RuntimeOwner,
-        turn_id: &SageTurnId,
-        undo: TurnUndo,
-        resolve_cut: impl FnOnce() -> Result<Option<String>, E>,
-    ) -> Result<Staged, SessionControlError> {
-        if undo.reverts_thread {
+        rewind: TurnRewind<'_, impl FnOnce() -> Result<Option<String>, SessionControlError>>,
+    ) -> Result<file_rewind::StagedRewind, SessionControlError> {
+        if rewind.undo.reverts_thread {
             return Err(file_rewind::refusal(FILES_NOT_RESTORED));
         }
-        let (command, _) = self.prepare_rewind(owner, turn_id.clone(), undo, false, resolve_cut)?;
-        Ok((
-            command,
-            SafeText::new("controlSummary", FILES_STAY).ok(),
-            false,
-        ))
+        let (command, _) = self.prepare_rewind(rewind, false)?;
+        Ok((command, file_rewind::summary(FILES_STAY), false))
     }
 }

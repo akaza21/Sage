@@ -1,71 +1,61 @@
-use serde_json::{Map, Value};
+use std::path::Path;
 
-use super::{ResourceMapper, StandardAcpTranslator};
+use serde_json::Value;
+
 use sage_acp_core::{MessageFields, sanitize_command_summary_with_roots};
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{SafeResourceLocation, ToolCategory, UnavailableResourceReason},
 };
 use sage_core::limits::LIMITS;
-use sage_core::text::clip_utf8;
+
+use super::decode::{filled, first_field};
+use super::events::block_text;
+use super::tool_snapshots::unwrap_command_envelope;
+use super::{Fields, ResourceMapper};
+
+const COMMAND_KEYS: [&str; 3] = ["command", "CommandLine", "cmd"];
 
 pub(super) fn command_input_patch(
     category: ToolCategory,
-    update: &Map<String, Value>,
+    update: &Fields,
     has_existing_input: bool,
     resources: &impl ResourceMapper,
 ) -> Option<Option<SafeText<65536>>> {
+    let roots = resources.lexical_roots();
+    let shown = |command| sanitized_tool_input(command, &roots);
     if category == ToolCategory::WebSearch {
-        return web_search_query(update).map(|q| sanitized_command_input(q, resources));
+        return web_search_query(update).map(shown);
     }
     if category != ToolCategory::Execute {
         return None;
     }
-    if let Some(raw_input) = update.get("rawInput") {
-        let input = raw_input.as_object()?;
-        let command = input
-            .get("command")
-            .or_else(|| input.get("CommandLine"))
-            .or_else(|| input.get("cmd"))?;
-        return Some(
-            command
-                .as_str()
-                .and_then(|cmd| sanitized_command_input(cmd, resources)),
-        );
+    if let Some(input) = update.get("rawInput") {
+        let command = first_field(input.as_object()?, &COMMAND_KEYS)?;
+        return Some(command.as_str().and_then(shown));
     }
-    if has_existing_input {
-        return None;
-    }
-    let title = update.get("title")?.as_str()?.trim();
-    if title.is_empty() || is_generic_execute_title(title) {
-        return None;
-    }
-    sanitized_command_input(title, resources).map(Some)
+    let title = filled(update.text("title")?)
+        .filter(|title| !has_existing_input && !is_generic_execute_title(title))?;
+    shown(title).map(Some)
 }
 
 pub(super) fn command_cwd(
-    update: &Map<String, Value>,
+    update: &Fields,
     resources: &impl ResourceMapper,
 ) -> Option<SafeResourceLocation> {
-    let input = update.get("rawInput")?.as_object()?;
-    let path = input
-        .get("cwd")
-        .or_else(|| input.get("Cwd"))
-        .or_else(|| input.get("workdir"))
-        .or_else(|| input.get("WorkingDirectory"))
-        .and_then(Value::as_str)
+    let keys = ["cwd", "Cwd", "workdir", "WorkingDirectory"];
+    let path = first_field(update.object("rawInput")?, &keys)?
+        .as_str()
         .filter(|path| {
             !path.is_empty()
                 && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
                 && !path.contains('\0')
         })?;
-    match resources.map_existing(path) {
-        Ok(resource) => Some(SafeResourceLocation::Resource { resource }),
-        Err(UnavailableResourceReason::Missing) => resources
-            .map_missing_display(path)
-            .map(|resource| SafeResourceLocation::Resource { resource }),
-        Err(_) => None,
-    }
+    let resource = match resources.map_existing(path) {
+        Err(UnavailableResourceReason::Missing) => resources.map_missing_display(path),
+        mapped => mapped.ok(),
+    }?;
+    Some(SafeResourceLocation::Resource { resource })
 }
 
 fn is_generic_execute_title(title: &str) -> bool {
@@ -75,142 +65,43 @@ fn is_generic_execute_title(title: &str) -> bool {
     )
 }
 
-pub(super) fn command_exit_code(update: &Map<String, Value>) -> Option<i32> {
-    if let Some(output) = update.object("rawOutput") {
-        let meta = output.object("metadata");
-        if let Some(code) = output
-            .get("exitCode")
-            .or_else(|| output.get("exit_code"))
+pub(super) fn command_exit_code(update: &Fields) -> Option<i32> {
+    let output = update.get("rawOutput");
+    let stated = output.and_then(Value::as_object).and_then(|output| {
+        first_field(output, &["exitCode", "exit_code"])
             .or_else(|| {
-                meta.and_then(|m| {
-                    m.get("exit")
-                        .or_else(|| m.get("exitCode"))
-                        .or_else(|| m.get("exit_code"))
-                })
-            })
-            .and_then(Value::as_i64)
-            .and_then(|code| i32::try_from(code).ok())
-        {
-            return Some(code);
-        }
-        if let Some(raw) = output.text("output")
-            && let (Some(code), _) = super::tool_snapshots::unwrap_command_envelope(raw)
-        {
-            return Some(code);
-        }
-    }
-    if let Some(raw) = update.text("rawOutput")
-        && let (Some(code), _) = super::tool_snapshots::unwrap_command_envelope(raw)
-    {
-        return Some(code);
-    }
-    if let Some(content) = update.list("content") {
-        for entry in content {
-            if let Some(text) = entry
-                .get("output")
-                .or_else(|| entry.get("text"))
-                .or_else(|| entry.pointer("/content/text"))
-                .and_then(Value::as_str)
-                && let (Some(code), _) = super::tool_snapshots::unwrap_command_envelope(text)
-            {
-                return Some(code);
-            }
-        }
-    }
-    None
+                let meta = output.object("metadata")?;
+                first_field(meta, &["exit", "exitCode", "exit_code"])
+            })?
+            .as_i64()?
+            .try_into()
+            .ok()
+    });
+    let entry_text = |entry| entry_output(entry)?.as_str();
+    let content = update.list("content").into_iter().flatten();
+    stated.or_else(|| {
+        output
+            .and_then(|output| output.as_str().or_else(|| output.text("output")))
+            .into_iter()
+            .chain(content.filter_map(entry_text))
+            .find_map(|text| unwrap_command_envelope(text).0)
+    })
 }
 
-pub(super) fn web_search_query(update: &Map<String, Value>) -> Option<&str> {
-    let input = update.get("rawInput")?.as_object()?;
-    if input.contains_key("url") || input.contains_key("Url") {
+fn entry_output(entry: &Value) -> Option<&Value> {
+    entry.get("output").or_else(|| block_text(entry))
+}
+
+pub(super) fn web_search_query(update: &Fields) -> Option<&str> {
+    let input = update.object("rawInput")?;
+    if first_field(input, &["url", "Url"]).is_some() {
         return None;
     }
-    input
-        .get("query")
-        .or_else(|| input.get("Query"))?
-        .as_str()
-        .filter(|query| !query.trim().is_empty())
+    let query = first_field(input, &["query", "Query"])?.as_str()?;
+    (!query.trim().is_empty()).then_some(query)
 }
 
-impl StandardAcpTranslator {
-    pub(super) fn set_command_input(&mut self, id: &str, input: Option<SafeText<65536>>) {
-        match input {
-            Some(input) => self.tool_inputs.insert(id.to_owned(), input),
-            None => self.tool_inputs.remove(id),
-        };
-    }
-}
-
-fn sanitized_command_input(
-    command: &str,
-    resources: &impl ResourceMapper,
-) -> Option<SafeText<65536>> {
-    let roots = resources.lexical_roots();
-    let shown = sanitize_command_summary_with_roots(command, &roots).ok()?;
-    let text = shown.as_str().trim();
-    if text.is_empty() {
-        return None;
-    }
-    SafeText::new("toolInput", text).ok()
-}
-
-pub(super) fn extract_raw_output_text(value: &Value) -> Option<String> {
-    let max_bytes = LIMITS.wire.frame_bytes as usize;
-    match value {
-        Value::Null => None,
-        Value::String(s) => (!s.trim().is_empty()).then(|| s.clone()),
-        Value::Array(items) => {
-            let joined = super::tool_snapshots::join_bounded_blocks(
-                items
-                    .iter()
-                    .filter_map(super::tool_snapshots::content_block_text),
-                max_bytes,
-            );
-            if !joined.trim().is_empty() {
-                return Some(joined);
-            }
-            (!items.is_empty()).then(|| bounded_json(value, max_bytes))?
-        }
-        Value::Object(obj) => {
-            if let Some(arr) = obj.list("content") {
-                let joined = super::tool_snapshots::join_bounded_blocks(
-                    arr.iter()
-                        .filter_map(super::tool_snapshots::content_block_text),
-                    max_bytes,
-                );
-                if !joined.trim().is_empty() {
-                    return Some(joined);
-                }
-            }
-            if let Some(err) = obj.get("error")
-                && let Some(msg) = err
-                    .as_str()
-                    .or_else(|| err.text("message"))
-                    .filter(|s| !s.trim().is_empty())
-            {
-                return Some(msg.to_owned());
-            }
-            for key in [
-                "output", "result", "text", "message", "summary", "stderr", "stdout",
-            ] {
-                if let Some(text) = obj.text(key).filter(|s| !s.trim().is_empty()) {
-                    return Some(text.to_owned());
-                }
-            }
-            if let Some(structured) = obj.get("structuredContent").filter(|v| !v.is_null()) {
-                return bounded_json(structured, max_bytes);
-            }
-            (!obj.is_empty()).then(|| bounded_json(value, max_bytes))?
-        }
-        other => bounded_json(other, max_bytes),
-    }
-}
-
-fn bounded_json(value: &Value, max_bytes: usize) -> Option<String> {
-    let raw = serde_json::to_string(value).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
-        return None;
-    }
-    Some(clip_utf8(trimmed, max_bytes).to_owned())
+fn sanitized_tool_input(text: &str, roots: &[&Path]) -> Option<SafeText<65536>> {
+    let shown = sanitize_command_summary_with_roots(text, roots).ok()?;
+    SafeText::new("toolInput", filled(shown.as_str())?).ok()
 }

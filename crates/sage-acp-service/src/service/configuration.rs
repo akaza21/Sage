@@ -21,6 +21,8 @@ pub(super) struct ServiceConfiguration {
     pub(super) host_config: ServiceHostConfig,
 }
 
+use crate::delegation::supervisor_handle::DelegationSupervisor;
+
 impl AcpService {
     #[cfg(any(test, feature = "test-support"))]
     pub fn new(database: Database) -> Result<Self, StoreError> {
@@ -33,12 +35,8 @@ impl AcpService {
         registry: Arc<BindingRegistry>,
         host_config: ServiceHostConfig,
     ) -> Result<Self, StoreError> {
-        let (supervisor, delegation) =
-            crate::delegation::supervisor_handle::DelegationSupervisor::new(
-                database.clone(),
-                None,
-                None,
-            );
+        let supervisor = DelegationSupervisor::new(database.clone(), None);
+        let delegation = supervisor.handle();
         sage_core::rt::spawn(supervisor.run());
         let observed = Arc::new(crate::delegation::observer::DelegationObserver::new(
             sink,
@@ -86,12 +84,7 @@ impl AcpService {
         registry: Arc<BindingRegistry>,
         publisher: Arc<dyn sage_acp_runtime::ProjectionPublisher>,
     ) -> Result<Self, StoreError> {
-        let (_supervisor, delegation) =
-            crate::delegation::supervisor_handle::DelegationSupervisor::new(
-                database.clone(),
-                None,
-                None,
-            );
+        let delegation = DelegationSupervisor::new(database.clone(), None).handle();
         Self::build(
             database,
             publisher,

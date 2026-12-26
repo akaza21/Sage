@@ -1,6 +1,6 @@
 use super::StandardAcpRuntime;
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError};
-use serde_json::{Value, json};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, MessageFields, OrAdapterError};
+use serde_json::Value;
 use std::time::{Duration, Instant};
 
 pub(super) struct TitleRead {
@@ -61,10 +61,9 @@ impl StandardAcpRuntime {
         {
             return Err(AdapterRuntimeError::Operation);
         }
-        let previous = self.title_read.take();
-        let attempts = previous.as_ref().map_or(1, |read| read.attempts + 1);
-        let mut retired_ids = Vec::with_capacity(8);
-        if let Some(previous) = previous {
+        let (mut retired_ids, mut attempts) = (Vec::new(), 1);
+        if let Some(previous) = self.title_read.take() {
+            attempts += previous.attempts;
             retired_ids = previous.retired_ids;
             retired_ids.extend(previous.ids);
         }
@@ -75,7 +74,7 @@ impl StandardAcpRuntime {
         };
         self.title_read = Some(TitleRead {
             session: active.external_id.as_str().to_owned(),
-            ids: Vec::with_capacity(max_reads),
+            ids: Vec::new(),
             retired_ids,
             attempts,
             waiting: None,
@@ -90,48 +89,28 @@ impl StandardAcpRuntime {
     }
 
     pub(super) fn poll_title_read(&mut self) -> Option<AdapterEgress> {
+        let due = |read: &TitleRead| {
+            !read.finished && read.waiting.is_none() && Instant::now() >= read.read_at
+        };
+        self.title_read.as_ref().filter(|read| due(read))?;
+        let (id, egress) = self.list_sessions(None)?;
         let read = self.title_read.as_mut()?;
-        if read.finished || read.waiting.is_some() || Instant::now() < read.read_at {
-            return None;
-        }
-        let id = self
-            .next_request_id
-            .checked_add(1)
-            .filter(|id| *id <= i64::MAX as u64)?;
-        let cwd_path = sage_core::win32_path::simplified(&self.workspace_root);
-        let cwd = cwd_path.to_str()?;
-        let frame = super::outbound(
-            json!({"jsonrpc":"2.0","id":id,"method":"session/list","params":{"cwd":cwd}}),
-        )
-        .ok()?;
-        self.next_request_id = id;
         read.ids.push(id);
         read.waiting = Some(id);
-        Some(AdapterEgress::new(
-            frame,
-            EgressToken::native_rpc_continuation(id),
-        ))
+        Some(egress)
     }
 
     pub(super) fn read_title_response(&mut self, value: &Value, bytes: usize) -> bool {
         let Some(read) = &mut self.title_read else {
             return false;
         };
-        if value.get("method").is_none()
-            && value["id"]
-                .as_u64()
-                .is_some_and(|id| read.retired_ids.contains(&id))
-        {
-            return true;
-        }
-        if value.get("method").is_some()
-            || !value["id"]
-                .as_u64()
-                .is_some_and(|id| read.ids.contains(&id))
-        {
+        let Some(id) = value.number("id").filter(|_| value.get("method").is_none()) else {
             return false;
+        };
+        if !read.ids.contains(&id) {
+            return read.retired_ids.contains(&id);
         }
-        if read.finished || value["id"].as_u64() != read.waiting {
+        if read.finished || read.waiting != Some(id) {
             return true;
         }
         read.waiting = None;

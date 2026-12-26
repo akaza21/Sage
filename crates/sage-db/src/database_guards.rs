@@ -33,6 +33,15 @@ impl Drop for WriteConnection<'_> {
 
 pub struct ReadConnection<'a>(pub(crate) ReadConnectionInner<'a>);
 
+impl<'a> ReadConnection<'a> {
+    pub(crate) fn pooled(pool: &'a ReadPool, connection: Connection) -> Self {
+        Self(ReadConnectionInner::Pooled {
+            pool,
+            connection: Some(connection),
+        })
+    }
+}
+
 pub(crate) enum ReadConnectionInner<'a> {
     Pooled {
         pool: &'a ReadPool,

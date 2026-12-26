@@ -3,22 +3,22 @@ use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
     command_output::retain_command_output,
-    contract::{BoundedVec, SafeText},
-    declared_test::CommandActivity,
-    intent::{NormalizedPayload, TextPhase, ToolCategory, ToolExecution},
+    contract::SafeText,
+    intent::{
+        NormalizedPayload, SafeResourceLocation, TextPhase, ToolCategory, ToolDetail, ToolExecution,
+    },
     lifecycle::{ItemLifecycle, ToolState},
 };
-use sage_core::limits::LIMITS;
 use sage_images::admit::{ImageAdmitError, admit_image_data_url};
 
-use super::super::state::MaterializedCommandItem;
 use super::{
     IngressError, ResourceMapper,
     support::{
-        command_cwd, command_exit_code, content, safe_text, sanitize,
+        command_exit_code, is_path, mapped_path, safe_text, sanitize,
         sanitized_command_line_with_roots, sanitized_command_output, text,
     },
 };
+use crate::state::{CommandSnapshot, command_explore};
 
 type ItemNormalization = (NormalizedPayload, Option<ToolState>, Option<ItemLifecycle>);
 
@@ -26,44 +26,42 @@ mod file_change;
 mod presentation;
 mod runtime_rows;
 
-pub(super) use file_change::{
-    normalize as normalize_file_change, normalize_all as normalize_file_changes,
-};
+pub(super) use file_change::normalize_all as normalize_file_changes;
 mod tool_kinds;
 
 use tool_kinds::{dynamic_tool, explore_presentation, mcp_tool, read_path, web_search};
 
+pub(crate) use presentation::parse_tool_state;
 use presentation::{
-    ToolPresentationInput, bounded_command_summary, bounded_label, bounded_summary,
-    context_compaction, declared_tool_state, execute_detail, lenient_tool_state,
-    normalize_image_data_url, rejected_image, terminal_lifecycle, tool_with_summary_status,
+    ToolRow, bounded_command_summary, bounded_label, bounded_summary, declared_tool_state,
+    lenient_tool_state, normalize_image_data_url, one_location, rejected_image, terminal_lifecycle,
 };
 
-pub(super) fn normalize_materialized_command(
-    command: &MaterializedCommandItem,
+pub(super) fn command_row(
+    command: &CommandSnapshot,
+    tool_state: ToolState,
+    output_summary: Option<String>,
 ) -> Result<ItemNormalization, IngressError> {
-    let (category, label) = explore_presentation(
-        command.explore.as_ref(),
-        command.activity,
-        command.command.as_deref(),
-        &command.locations,
-    );
-    let detail = execute_detail(
-        category,
-        command.command.as_deref(),
-        command.display_command.as_deref(),
-    );
-    let (payload, tool_state, terminal) = tool_with_summary_status(ToolPresentationInput {
-        category,
-        label: &label,
-        tool_state: command.status.to_tool_state(),
-        input_summary: command
-            .command
-            .as_deref()
-            .filter(|_| category != ToolCategory::Read || read_path(&command.locations).is_none())
+    let locations = one_location(command.location.clone())?;
+    let raw = command.command.as_deref();
+    let (category, label) =
+        explore_presentation(command.explore.as_ref(), command.activity, raw, &locations);
+    let detail = command
+        .display_command
+        .as_deref()
+        .filter(|shown| category == ToolCategory::Execute && raw != Some(*shown))
+        .and_then(|shown| SafeText::new("displayCommand", shown).ok())
+        .map(|shown| {
+            Box::new(ToolDetail::Execute {
+                display_command: Some(shown),
+            })
+        });
+    ToolRow {
+        input_summary: raw
+            .filter(|_| category != ToolCategory::Read || read_path(&locations).is_none())
             .map(bounded_command_summary),
-        output_summary: command.output.clone(),
-        locations: command.locations.clone(),
+        output_summary,
+        locations,
         command_activity: command.activity,
         execution: ToolExecution {
             cwd: command.cwd.clone(),
@@ -71,8 +69,13 @@ pub(super) fn normalize_materialized_command(
             detail,
             ..Default::default()
         },
-    })?;
-    Ok((payload, tool_state, terminal))
+        ..ToolRow::new(category, &label, tool_state)
+    }
+    .build()
+}
+
+fn plain(payload: NormalizedPayload) -> Result<Option<ItemNormalization>, IngressError> {
+    Ok(Some((payload, None, None)))
 }
 
 pub(super) fn normalize_item<M: ResourceMapper + ?Sized>(
@@ -93,31 +96,27 @@ pub(super) fn normalize_item<M: ResourceMapper + ?Sized>(
                 Some("final_answer" | "finalAnswer") => Some(TextPhase::FinalAnswer),
                 _ => None,
             };
-            Ok(Some((
-                NormalizedPayload::Text {
-                    text: safe_text(val.as_ref().or_else(|| item.get("text")), 262_144, "text")?,
-                    phase,
-                },
-                None,
-                None,
-            )))
+            plain(NormalizedPayload::Text {
+                text: safe_text(val.as_ref().or_else(|| item.get("text")), 262_144, "text")?,
+                phase,
+            })
         }
-        "plan" => Ok(Some((
-            NormalizedPayload::Plan {
-                summary: safe_text(item.get("text"), 262_144, "plan")?,
-            },
-            None,
-            None,
-        ))),
+        "plan" => plain(NormalizedPayload::Plan {
+            summary: safe_text(item.get("text"), 262_144, "plan")?,
+        }),
         "reasoning" => reasoning(item),
         "commandExecution" => command_execution(item, lifecycle, mapper).map(Some),
         "mcpToolCall" => mcp_tool(item, lifecycle).map(Some),
-        "contextCompaction" => context_compaction(item, lifecycle).map(Some),
+        "contextCompaction" => Ok(Some((
+            NormalizedPayload::CompactionNotice,
+            None,
+            Some(ItemLifecycle::Completed),
+        ))),
         "dynamicToolCall" => dynamic_tool(item, lifecycle).map(Some),
         "webSearch" => web_search(item, lifecycle).map(Some),
         "collabAgentToolCall" | "subAgentActivity" => presentation::collaboration(item).map(Some),
         "fileChange" if !lifecycle.is_terminal() => Ok(None),
-        "fileChange" => normalize_file_change(item, mapper, false).map(|(item, _)| Some(item)),
+        "fileChange" => file_change::normalize(item, mapper).map(Some),
         "imageGeneration" => image_generation(item, mapper, lifecycle),
         "imageView" => image_view(item, mapper, lifecycle).map(Some),
         "enteredReviewMode" => runtime_rows::entered_review(item, lifecycle).map(Some),
@@ -134,24 +133,15 @@ fn image_view<M: ResourceMapper + ?Sized>(
     mapper: &M,
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
-    let locations = item
-        .text("path")
-        .filter(|path| is_well_formed_read_path(path))
-        .map(|absolute| mapped_location(absolute, mapper))
-        .map(|location| BoundedVec::new("imageViewLocations", vec![location]))
-        .transpose()
-        .map_err(content)?
-        .unwrap_or_default();
-    tool_with_summary_status(ToolPresentationInput {
-        category: ToolCategory::ImageView,
-        label: "Viewed an image",
-        tool_state: lenient_tool_state(item, lifecycle),
-        input_summary: None,
-        output_summary: None,
-        locations,
-        command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution::default(),
-    })
+    ToolRow {
+        locations: one_location(mapped_path(item.text("path"), mapper))?,
+        ..ToolRow::new(
+            ToolCategory::ImageView,
+            "Viewed an image",
+            lenient_tool_state(item, lifecycle),
+        )
+    }
+    .build()
 }
 
 fn other_item(
@@ -163,19 +153,19 @@ fn other_item(
         .into_iter()
         .find_map(|field| item.text(field))
         .map(sanitize);
-    tool_with_summary_status(ToolPresentationInput {
-        category: ToolCategory::Other,
-        label: &bounded_label(title.as_deref(), &sanitize(kind)),
-        tool_state: lenient_tool_state(item, lifecycle),
+    let label = bounded_label(title.as_deref(), &sanitize(kind));
+    ToolRow {
         input_summary: serde_json::to_string(item)
             .ok()
             .as_deref()
             .and_then(bounded_summary),
-        output_summary: None,
-        locations: BoundedVec::default(),
-        command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution::default(),
-    })
+        ..ToolRow::new(
+            ToolCategory::Other,
+            &label,
+            lenient_tool_state(item, lifecycle),
+        )
+    }
+    .build()
 }
 
 fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, IngressError> {
@@ -196,15 +186,11 @@ fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, Ing
     if joined.len() > 262_144 {
         return Err(IngressError::Content);
     }
-    Ok(Some((
-        NormalizedPayload::ThoughtSummary {
-            summary: SafeText::new("summary", sanitize(&joined)).map_err(content)?,
-            duration_ms,
-            estimated_tokens: None,
-        },
-        None,
-        None,
-    )))
+    plain(NormalizedPayload::ThoughtSummary {
+        summary: SafeText::new("summary", sanitize(&joined))?,
+        duration_ms,
+        estimated_tokens: None,
+    })
 }
 
 fn command_execution<M: ResourceMapper + ?Sized>(
@@ -229,63 +215,22 @@ fn command_execution<M: ResourceMapper + ?Sized>(
             })
         })
         .transpose()?;
-    let locations = item
+    let actions = item.get("commandActions");
+    let read = item
         .list("commandActions")
         .filter(|actions| actions.len() == 1)
         .and_then(|actions| actions[0].as_object())
-        .filter(|action| action.text("type") == Some("read"))
-        .and_then(|action| action.text("path"))
-        .filter(|path| is_well_formed_read_path(path))
-        .map(|absolute| mapped_location(absolute, mapper))
-        .map(|location| BoundedVec::new("commandLocations", vec![location]))
-        .transpose()
-        .map_err(content)?
-        .unwrap_or_default();
-    let explore = item
-        .get("commandActions")
-        .and_then(crate::state::command_explore::classify);
-    let display_command = crate::state::command_explore::shown_command(item, &roots);
-    let (category, label) = explore_presentation(
-        explore.as_ref(),
-        CommandActivity::Ordinary,
-        command.as_deref(),
-        &locations,
-    );
-    let detail = execute_detail(category, command.as_deref(), display_command.as_deref());
-    tool_with_summary_status(ToolPresentationInput {
-        category,
-        label: &label,
-        tool_state: declared_tool_state(item, lifecycle),
-        input_summary: command
-            .as_deref()
-            .filter(|_| category != ToolCategory::Read || read_path(&locations).is_none())
-            .map(bounded_command_summary),
-        output_summary: output,
-        locations,
-        command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution {
-            cwd: command_cwd(item, mapper),
-            exit_code: command_exit_code(item),
-            detail,
-            ..Default::default()
-        },
-    })
-}
-
-fn is_well_formed_read_path(path: &str) -> bool {
-    !path.is_empty()
-        && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
-        && !path.contains('\0')
-}
-
-fn mapped_location<M: ResourceMapper + ?Sized>(
-    absolute: &str,
-    mapper: &M,
-) -> sage_acp_protocol::intent::SafeResourceLocation {
-    match mapper.map_existing(absolute) {
-        Ok(resource) => sage_acp_protocol::intent::SafeResourceLocation::Resource { resource },
-        Err(reason) => sage_acp_protocol::intent::SafeResourceLocation::unavailable(reason),
-    }
+        .filter(|action| action.text("type") == Some("read"));
+    let snapshot = CommandSnapshot {
+        location: mapped_path(read.and_then(|action| action.text("path")), mapper),
+        explore: actions.and_then(command_explore::classify),
+        display_command: command_explore::shown_command(item, &roots),
+        cwd: mapped_path(item.text("cwd"), mapper),
+        exit_code: command_exit_code(item),
+        command,
+        ..Default::default()
+    };
+    command_row(&snapshot, declared_tool_state(item, lifecycle), output)
 }
 
 fn image_generation<M: ResourceMapper + ?Sized>(
@@ -293,88 +238,44 @@ fn image_generation<M: ResourceMapper + ?Sized>(
     mapper: &M,
     lifecycle: ItemLifecycle,
 ) -> Result<Option<ItemNormalization>, IngressError> {
-    let has_failure = item.get("failure").is_some_and(|v| !v.is_null());
-    let mapped_saved = item
-        .text("savedPath")
-        .filter(|path| is_well_formed_read_path(path))
-        .map(|absolute| mapped_location(absolute, mapper));
-    let has_usable_saved = matches!(
-        mapped_saved,
-        Some(sage_acp_protocol::intent::SafeResourceLocation::Resource { .. })
-    );
-    if !has_failure
-        && !has_usable_saved
-        && let Some(result) = item.get("result")
-    {
-        match result {
-            Value::String(raw) if !raw.trim().is_empty() => {
-                return match admit_image_data_url(&normalize_image_data_url(raw)) {
-                    Ok(payload) => Ok(Some((
-                        payload,
-                        None,
-                        lifecycle.is_terminal().then_some(ItemLifecycle::Completed),
-                    ))),
-                    Err(_) if !lifecycle.is_terminal() => Ok(None),
-                    Err(reason) => rejected_image("imageGeneration", reason),
-                };
-            }
-            Value::Null | Value::String(_) if !lifecycle.is_terminal() => return Ok(None),
-            Value::Null | Value::String(_) => {
-                if mapped_saved.is_none() {
-                    return rejected_image("imageGeneration", ImageAdmitError::MissingBytes);
+    let failure = item.get("failure").filter(|failure| !failure.is_null());
+    let saved = mapped_path(item.text("savedPath"), mapper);
+    if failure.is_none() && !matches!(saved, Some(SafeResourceLocation::Resource { .. })) {
+        let refused = match item.get("result") {
+            Some(Value::String(raw)) if !raw.trim().is_empty() => {
+                match admit_image_data_url(&normalize_image_data_url(raw)) {
+                    Ok(payload) => {
+                        let done = lifecycle.is_terminal().then_some(ItemLifecycle::Completed);
+                        return Ok(Some((payload, None, done)));
+                    }
+                    Err(reason) => Some(reason),
                 }
             }
-            _ if !lifecycle.is_terminal() => return Ok(None),
-            _ => {
-                if mapped_saved.is_none() {
-                    return rejected_image("imageGeneration", ImageAdmitError::InvalidBase64);
-                }
-            }
+            None if saved.is_some() => None,
+            Some(_) if saved.is_some() && lifecycle.is_terminal() => None,
+            None | Some(Value::Null | Value::String(_)) => Some(ImageAdmitError::MissingBytes),
+            Some(_) => Some(ImageAdmitError::InvalidBase64),
+        };
+        match refused {
+            Some(_) if !lifecycle.is_terminal() => return Ok(None),
+            Some(reason) => return rejected_image(reason),
+            None => {}
         }
     }
-    if mapped_saved.is_none() && !has_failure {
-        return if !lifecycle.is_terminal() {
-            Ok(None)
-        } else {
-            rejected_image("imageGeneration", ImageAdmitError::MissingBytes)
-        };
-    }
-    let tool_state = if has_failure {
-        ToolState::Failed
-    } else {
-        lenient_tool_state(item, lifecycle)
+    let (label, tool_state) = match (failure, lenient_tool_state(item, lifecycle)) {
+        (Some(_), _) | (None, ToolState::Failed) => ("Image generation failed", ToolState::Failed),
+        (None, state) if lifecycle.is_terminal() => ("Generated an image", state),
+        (None, state) => ("Generating an image", state),
     };
-    let locations = mapped_saved
-        .map(|location| BoundedVec::new("imageGenLocations", vec![location]))
-        .transpose()
-        .map_err(content)?
-        .unwrap_or_default();
-    let input_summary = item
-        .text("revisedPrompt")
-        .map(sanitize)
-        .as_deref()
-        .and_then(bounded_summary);
-    let output_summary = item
-        .get("failure")
-        .and_then(|failure| failure.as_str().or_else(|| failure.text("message")))
-        .map(sanitize)
-        .as_deref()
-        .and_then(bounded_summary);
-    tool_with_summary_status(ToolPresentationInput {
-        category: ToolCategory::ImageView,
-        label: if tool_state == ToolState::Failed {
-            "Image generation failed"
-        } else if lifecycle.is_terminal() {
-            "Generated an image"
-        } else {
-            "Generating an image"
-        },
-        tool_state,
-        input_summary,
-        output_summary,
-        locations,
-        command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution::default(),
-    })
+    let summary = |text: &str| bounded_summary(&sanitize(text));
+    ToolRow {
+        input_summary: item.text("revisedPrompt").and_then(summary),
+        output_summary: failure
+            .and_then(|failure| failure.as_str().or_else(|| failure.text("message")))
+            .and_then(summary),
+        locations: one_location(saved)?,
+        ..ToolRow::new(ToolCategory::ImageView, label, tool_state)
+    }
+    .build()
     .map(Some)
 }

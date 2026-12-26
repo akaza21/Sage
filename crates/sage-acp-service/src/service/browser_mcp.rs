@@ -1,5 +1,3 @@
-use super::host::McpListenerGuard;
-use sage_acp_core::McpAdmission;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_browser::BrowserMcpSessionState;
 
@@ -29,16 +27,19 @@ pub fn session_state(
     }
 }
 
+#[cfg(windows)]
 impl super::AcpService {
     pub(super) fn prepare_browser_mcp(
         &self,
         owner: &RuntimeOwner,
-    ) -> (McpAdmission, Option<McpListenerGuard>) {
+    ) -> (
+        sage_acp_core::McpAdmission,
+        Option<super::host::McpListenerGuard>,
+    ) {
         self.browser_host()
             .and_then(|host| host.prepare_browser_mcp(&self.database, owner))
-            .map_or_else(
-                || (McpAdmission::default(), None),
-                |(admission, guard)| (admission, Some(guard)),
-            )
+            .map_or_else(Default::default, |(admission, guard)| {
+                (admission, Some(guard))
+            })
     }
 }

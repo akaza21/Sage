@@ -129,17 +129,17 @@ impl SafeResourceLocation {
         {
             return Self::unavailable(reason);
         }
-        let Self::Unavailable { label, .. } = Self::unavailable(reason) else {
-            unreachable!()
-        };
-        Self::Unavailable {
-            reason,
-            label,
-            display_resource: Some(display_resource),
-        }
+        Self::unavailable_named(reason, Some(display_resource))
     }
 
     pub fn unavailable(reason: UnavailableResourceReason) -> Self {
+        Self::unavailable_named(reason, None)
+    }
+
+    fn unavailable_named(
+        reason: UnavailableResourceReason,
+        display_resource: Option<SafeResourceRef>,
+    ) -> Self {
         let label = match reason {
             UnavailableResourceReason::AmbiguousRoot => "Path belongs to multiple project roots",
             UnavailableResourceReason::Foreign => "Path is outside the active project roots",
@@ -151,7 +151,7 @@ impl SafeResourceLocation {
             reason,
             label: SafeText::new("resourceUnavailable", label)
                 .expect("fixed unavailable-resource label is bounded"),
-            display_resource: None,
+            display_resource,
         }
     }
 }
@@ -184,12 +184,8 @@ impl ImageMediaType {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "image/png" => Some(Self::Png),
-            "image/jpeg" => Some(Self::Jpeg),
-            "image/webp" => Some(Self::Webp),
-            _ => None,
-        }
+        let mut types = [Self::Png, Self::Jpeg, Self::Webp].into_iter();
+        types.find(|media_type| media_type.as_str() == value)
     }
 }
 

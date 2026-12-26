@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 
 use super::BrowserPane;
 use super::worker::WorkerCommand;
+use crate::later;
 use crate::popover::popover_surface;
 use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::theme::SagePalette;
@@ -60,18 +61,16 @@ impl BrowserPane {
         }
         self.autofill_probe_origin = Some(probe_key.clone());
         self.autofill_has_saved = false;
-        self.autofill_probe_task = Some(cx.spawn(async move |this, cx| {
-            // P2-2: check local vault or configured external provider (never invokes external CLI).
-            let has = cx
-                .background_spawn(async move { runtime.has_autofill_source_for_origin(&origin) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.autofill_probe_task = Some(later::load(
+            cx,
+            move || runtime.has_autofill_source_for_origin(&origin),
+            move |this, has, cx| {
                 if this.autofill_probe_origin.as_deref() == Some(probe_key.as_str()) {
                     this.autofill_has_saved = has;
                     cx.notify();
                 }
-            });
-        }));
+            },
+        ));
     }
 
     pub(super) fn toggle_autofill_popover(
@@ -110,11 +109,10 @@ impl BrowserPane {
             .start(cx, |pane| &mut pane.autofill_delay);
         cx.notify();
 
-        self.autofill_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_spawn(async move { runtime.list_credentials_for_origin(&url) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.autofill_task = Some(later::load(
+            cx,
+            move || runtime.list_credentials_for_origin(&url),
+            move |this, res, cx| {
                 this.autofill_loading = false;
                 this.autofill_task = None;
                 this.autofill_delay.reset();
@@ -123,8 +121,8 @@ impl BrowserPane {
                     Err(err) => (Vec::new(), Some(err)),
                 };
                 cx.notify();
-            });
-        }));
+            },
+        ));
     }
 
     fn trigger_autofill(&mut self, cred: OriginCredential, cx: &mut Context<Self>) {

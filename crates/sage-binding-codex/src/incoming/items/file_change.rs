@@ -3,7 +3,6 @@ use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
-    declared_test::CommandActivity,
     file_diff::{PairAdmission, admit_pair},
     intent::{
         FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
@@ -14,8 +13,8 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::{
-    IngressError, ItemNormalization, ResourceMapper, ToolPresentationInput, content,
-    lenient_tool_state, terminal_lifecycle, text, tool_with_summary_status,
+    IngressError, ItemNormalization, ResourceMapper, ToolRow, is_path, lenient_tool_state,
+    one_location, terminal_lifecycle, text,
 };
 
 mod patch;
@@ -28,7 +27,6 @@ pub(in crate::incoming) struct FilePair {
 }
 
 type FileChangeNormalization = (ItemNormalization, Option<FilePair>);
-type DescribedChange<'a> = (&'a Map<String, Value>, FileChangeFacts);
 
 pub(in crate::incoming) struct NormalizedFileEntry {
     pub edit_tool: Option<ItemNormalization>,
@@ -49,7 +47,7 @@ pub(in crate::incoming) fn normalize_all<M: ResourceMapper + ?Sized>(
     let mut entries = Vec::with_capacity(changes.len().min(MAX_FILES_PER_CHANGE));
     for raw in changes.iter().take(MAX_FILES_PER_CHANGE) {
         let change = raw.as_object().ok_or(IngressError::Malformed)?;
-        let (_, facts) = describe_one(change, mapper)?;
+        let facts = describe_one(change, mapper)?;
         let (diff, pair) = normalize_one(item, change, facts, mapper, retain_pair)?;
         let edit_tool = match tool_state {
             ToolState::Completed | ToolState::InProgress => {
@@ -66,11 +64,10 @@ pub(in crate::incoming) fn normalize_all<M: ResourceMapper + ?Sized>(
     Ok(entries)
 }
 
-pub(in crate::incoming) fn normalize<M: ResourceMapper + ?Sized>(
+pub(super) fn normalize<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     mapper: &M,
-    retain_pair: bool,
-) -> Result<FileChangeNormalization, IngressError> {
+) -> Result<ItemNormalization, IngressError> {
     let changes = item.list("changes").ok_or(IngressError::Malformed)?;
     if changes.len() > 1 {
         // One Edit row naming every file, never an Unsupported pill (`H5`).
@@ -79,24 +76,20 @@ pub(in crate::incoming) fn normalize<M: ResourceMapper + ?Sized>(
             .take(MAX_FILES_PER_CHANGE)
             .map(|raw| {
                 let change = raw.as_object().ok_or(IngressError::Malformed)?;
-                Ok(describe_one(change, mapper)?.1.resource)
+                Ok(describe_one(change, mapper)?.resource)
             })
             .collect::<Result<Vec<_>, IngressError>>()?;
-        let tool = tool_with_summary_status(ToolPresentationInput {
-            category: ToolCategory::Edit,
-            label: &format!("Edited {} files", changes.len()),
-            tool_state: lenient_tool_state(item, ItemLifecycle::Completed),
-            input_summary: None,
-            output_summary: None,
-            locations: BoundedVec::new("editLocations", locations).map_err(content)?,
-            command_activity: CommandActivity::Ordinary,
-            execution: ToolExecution::default(),
-        })?;
-        return Ok((tool, None));
+        return ToolRow {
+            locations: BoundedVec::new("editLocations", locations)?,
+            ..ToolRow::new(
+                ToolCategory::Edit,
+                &format!("Edited {} files", changes.len()),
+                lenient_tool_state(item, ItemLifecycle::Completed),
+            )
+        }
+        .build();
     }
-    let mut entries = normalize_all(item, mapper, retain_pair)?;
-    let first = entries.remove(0);
-    Ok((first.diff, first.pair))
+    Ok(normalize_all(item, mapper, false)?.remove(0).diff)
 }
 
 fn build_edit_tool(
@@ -126,19 +119,15 @@ fn build_edit_tool(
         preview_hunk: None,
         original_resources: BoundedVec::default(),
     }));
-    tool_with_summary_status(ToolPresentationInput {
-        category,
-        label: summary.as_str(),
-        tool_state,
-        input_summary: None,
-        output_summary: None,
-        locations: BoundedVec::new("editLocations", vec![resource.clone()]).map_err(content)?,
-        command_activity: CommandActivity::Ordinary,
+    ToolRow {
+        locations: one_location(Some(resource.clone()))?,
         execution: ToolExecution {
             detail,
             ..Default::default()
         },
-    })
+        ..ToolRow::new(category, summary.as_str(), tool_state)
+    }
+    .build()
 }
 
 fn normalize_one<M: ResourceMapper + ?Sized>(
@@ -149,9 +138,9 @@ fn normalize_one<M: ResourceMapper + ?Sized>(
     retain_pair: bool,
 ) -> Result<FileChangeNormalization, IngressError> {
     let decoded = change.text("diff").map(|diff| match facts.operation {
-        sage_acp_protocol::intent::FileChangeOperation::Created => patch::raw_content(diff, true),
-        sage_acp_protocol::intent::FileChangeOperation::Deleted => patch::raw_content(diff, false),
-        sage_acp_protocol::intent::FileChangeOperation::Updated => patch::decode(diff),
+        FileChangeOperation::Created => patch::raw_content(diff, true),
+        FileChangeOperation::Deleted => patch::raw_content(diff, false),
+        FileChangeOperation::Updated => patch::decode(diff),
     });
     let mut pair = None;
     let mut admitted = None;
@@ -192,37 +181,24 @@ fn normalize_one<M: ResourceMapper + ?Sized>(
         }
         None => NormalizedPayload::file_summary_only(facts, truncated),
     };
-    Ok(((payload, None, refused_lifecycle(item)), pair))
+    let refused = terminal_lifecycle(lenient_tool_state(item, ItemLifecycle::Started))
+        .filter(|lifecycle| *lifecycle != ItemLifecycle::Completed);
+    Ok(((payload, None, refused), pair))
 }
 
-fn refused_lifecycle(item: &Map<String, Value>) -> Option<ItemLifecycle> {
-    match lenient_tool_state(item, ItemLifecycle::Started) {
-        state @ (ToolState::Declined | ToolState::Failed) => terminal_lifecycle(state),
-        _ => None,
-    }
-}
-
-fn describe_one<'a, M: ResourceMapper + ?Sized>(
-    change: &'a Map<String, Value>,
+fn describe_one<M: ResourceMapper + ?Sized>(
+    change: &Map<String, Value>,
     mapper: &M,
-) -> Result<DescribedChange<'a>, IngressError> {
+) -> Result<FileChangeFacts, IngressError> {
     let kind_obj = change.object("kind");
-    let operation = match kind_obj
-        .and_then(|kind| kind.get("type"))
-        .and_then(Value::as_str)
-    {
-        Some("add") => sage_acp_protocol::intent::FileChangeOperation::Created,
-        Some("delete") => sage_acp_protocol::intent::FileChangeOperation::Deleted,
-        _ => sage_acp_protocol::intent::FileChangeOperation::Updated,
+    let operation = match kind_obj.and_then(|kind| kind.text("type")) {
+        Some("add") => FileChangeOperation::Created,
+        Some("delete") => FileChangeOperation::Deleted,
+        _ => FileChangeOperation::Updated,
     };
     let target_path = kind_obj
-        .and_then(|kind| kind.get("move_path"))
-        .and_then(Value::as_str)
-        .filter(|path| {
-            !path.is_empty()
-                && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
-                && !path.contains('\0')
-        });
+        .and_then(|kind| kind.text("move_path"))
+        .filter(|path| is_path(path));
     let absolute = match target_path {
         Some(moved) => moved,
         None => text(
@@ -241,15 +217,12 @@ fn describe_one<'a, M: ResourceMapper + ?Sized>(
         }
         Err(reason) => SafeResourceLocation::unavailable(reason),
     };
-    let summary = SafeText::new("fileSummary", operation.describe(&resource)).map_err(content)?;
-    Ok((
-        change,
-        FileChangeFacts {
-            resource,
-            summary,
-            additions: None,
-            deletions: None,
-            operation,
-        },
-    ))
+    let summary = SafeText::new("fileSummary", operation.describe(&resource))?;
+    Ok(FileChangeFacts {
+        resource,
+        summary,
+        additions: None,
+        deletions: None,
+        operation,
+    })
 }

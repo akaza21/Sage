@@ -5,7 +5,7 @@ use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     session_config::{
         Choice, Choices, ConfigId, ConfigKind, ConfigOption, ConfigOptions, Label, Mode, Modes,
-        SessionConfig,
+        SessionConfig, SessionConfigError,
     },
 };
 
@@ -23,45 +23,52 @@ pub(super) struct SessionSettings {
     pub(super) effort: String,
 }
 
+fn is_mode(mode: &str) -> bool {
+    MODES.iter().any(|native| native.session_mode == mode)
+}
+
+pub(super) fn is_default(model: &Value) -> bool {
+    let named = |name: &str| name.eq_ignore_ascii_case("Default (recommended)");
+    model.text("value") == Some(DEFAULT) || model.text("displayName").is_some_and(named)
+}
+
+pub(super) fn efforts(model: &Value) -> impl Iterator<Item = &str> {
+    let levels = model.list("supportedEffortLevels");
+    levels
+        .filter(|_| model.flag("supportsEffort") == Some(true))
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
 impl SessionSettings {
     pub(super) fn from_initialize(reply: &Value, launch_model: Option<&str>) -> Option<Self> {
         let mut models = reply.list("models").cloned().unwrap_or_default();
-        models.retain(|entry| {
-            let value = entry.text("value");
-            let name = entry.text("displayName");
-            value != Some(DEFAULT)
-                && !name.is_some_and(|n| n.eq_ignore_ascii_case("Default (recommended)"))
-        });
-        let first_concrete = models
-            .iter()
-            .find_map(|entry| entry.text("value"))
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned);
+        models.retain(|entry| !is_default(entry));
+        let first_concrete = models.iter().find_map(|entry| entry.text("value"));
         let model = launch_model
             .filter(|value| !value.eq_ignore_ascii_case(DEFAULT))
-            .map(str::to_owned)
-            .or(first_concrete)
-            .unwrap_or_else(|| DEFAULT.to_owned());
+            .or(first_concrete.filter(|value| !value.is_empty()))
+            .unwrap_or(DEFAULT)
+            .to_owned();
         if !models
             .iter()
-            .any(|entry| entry.text("value") == Some(model.as_str()))
+            .any(|entry| entry.text("value") == Some(&model))
         {
             models.push(json!({"value": &model, "displayName": capitalized(&model)}));
         }
         let mode = reply.text("current_permission_mode").unwrap_or(DEFAULT);
-        let startup_allowed =
-            mode != "bypassPermissions" && MODES.iter().any(|native| native.session_mode == mode);
-        let effort = DEFAULT.to_owned();
-        startup_allowed.then(move || Self {
+        let startup_allowed = mode != "bypassPermissions" && is_mode(mode);
+        startup_allowed.then(|| Self {
             models,
             mode: mode.to_owned(),
             model,
-            effort,
+            effort: DEFAULT.to_owned(),
         })
     }
 
     pub(super) fn has_mode(&self, mode: &str) -> bool {
-        MODES.iter().any(|native| native.session_mode == mode)
+        is_mode(mode)
     }
 
     pub(super) fn has_model(&self, model: &str) -> bool {
@@ -87,25 +94,20 @@ impl SessionSettings {
         }
     }
 
-    pub(super) fn session_config(&self) -> Result<SessionConfig, String> {
+    pub(super) fn session_config(&self) -> Result<SessionConfig, SessionConfigError> {
         let available_modes = MODES
             .iter()
             .map(|native| {
                 Ok(Mode {
-                    id: ConfigId::new("modeId", native.session_mode).map_err(|e| e.to_string())?,
-                    name: Label::new("modeName", native.id.label()).map_err(|e| e.to_string())?,
-                    description: Some(
-                        SafeText::new("modeDescription", native.description)
-                            .map_err(|e| e.to_string())?,
-                    ),
+                    id: ConfigId::new("modeId", native.session_mode)?,
+                    name: Label::new("modeName", native.id.label())?,
+                    description: Some(SafeText::new("modeDescription", native.description)?),
                 })
             })
-            .collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, SessionConfigError>>()?;
         let modes = Modes {
-            current_mode_id: ConfigId::new("currentModeId", &self.mode)
-                .map_err(|e| e.to_string())?,
-            available_modes: BoundedVec::new("availableModes", available_modes)
-                .map_err(|e| e.to_string())?,
+            current_mode_id: ConfigId::new("currentModeId", &self.mode)?,
+            available_modes: BoundedVec::new("availableModes", available_modes)?,
         };
         let config = SessionConfig {
             modes: Some(modes),
@@ -114,11 +116,11 @@ impl SessionSettings {
             confirmed_effort: None,
             unreported: Default::default(),
         };
-        config.validate().map_err(|e| e.to_string())?;
+        config.validate()?;
         Ok(config)
     }
 
-    pub(super) fn config_options(&self) -> Result<ConfigOptions, String> {
+    pub(super) fn config_options(&self) -> Result<ConfigOptions, SessionConfigError> {
         let mode_choices = MODES
             .iter()
             .map(|native| {
@@ -128,7 +130,7 @@ impl SessionSettings {
                     Some(native.description),
                 )
             })
-            .collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, SessionConfigError>>()?;
         let model_choices = self
             .models
             .iter()
@@ -138,7 +140,7 @@ impl SessionSettings {
                 let description = model.text("description").unwrap_or_default();
                 Some(choice(value, name, Some(description)))
             })
-            .collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, SessionConfigError>>()?;
         let mut options = vec![
             select_option(
                 MODE_ID,
@@ -160,7 +162,7 @@ impl SessionSettings {
         if self.effort_levels().next().is_some() {
             options.push(effort_option(self.effort_levels(), &self.effort)?);
         }
-        ConfigOptions::new("configOptions", options).map_err(|e| e.to_string())
+        Ok(ConfigOptions::new("configOptions", options)?)
     }
 
     fn model_entry(&self, model: &str) -> Option<&Value> {
@@ -169,28 +171,19 @@ impl SessionSettings {
             .find(|entry| entry.text("value") == Some(model))
     }
 
-    pub(super) fn effort_levels(&self) -> impl Iterator<Item = &str> {
-        self.model_entry(&self.model)
-            .filter(|entry| entry.flag("supportsEffort") == Some(true))
-            .and_then(|entry| entry.get("supportedEffortLevels"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
+    fn effort_levels(&self) -> impl Iterator<Item = &str> {
+        self.model_entry(&self.model).into_iter().flat_map(efforts)
     }
 }
 
 pub(super) fn effort_option<'a>(
     levels: impl Iterator<Item = &'a str>,
     current: &str,
-) -> Result<ConfigOption, String> {
+) -> Result<ConfigOption, SessionConfigError> {
     let efforts = std::iter::once(DEFAULT)
         .chain(levels)
-        .map(|level| {
-            let title = capitalized(level);
-            choice(level, &title, None)
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+        .map(|level| choice(level, &capitalized(level), None))
+        .collect::<Result<Vec<_>, SessionConfigError>>()?;
     select_option(
         EFFORT_ID,
         "Effort",
@@ -201,12 +194,16 @@ pub(super) fn effort_option<'a>(
     )
 }
 
-fn choice(value: &str, name: &str, description: Option<&str>) -> Result<Choice, String> {
+fn choice(
+    value: &str,
+    name: &str,
+    description: Option<&str>,
+) -> Result<Choice, SessionConfigError> {
     Ok(Choice {
-        value: ConfigId::new("configValue", value).map_err(|e| e.to_string())?,
-        name: Label::new("configChoiceName", name).map_err(|e| e.to_string())?,
+        value: ConfigId::new("configValue", value)?,
+        name: Label::new("configChoiceName", name)?,
         description: description
-            .map(|text| SafeText::new("configDescription", text).map_err(|e| e.to_string()))
+            .map(|text| SafeText::new("configDescription", text))
             .transpose()?,
     })
 }
@@ -218,20 +215,16 @@ fn select_option(
     category: &str,
     current: &str,
     choices: Vec<Choice>,
-) -> Result<ConfigOption, String> {
+) -> Result<ConfigOption, SessionConfigError> {
     Ok(ConfigOption {
-        id: ConfigId::new("configId", id).map_err(|e| e.to_string())?,
-        name: Label::new("configName", name).map_err(|e| e.to_string())?,
-        description: Some(
-            SafeText::new("configDescription", description).map_err(|e| e.to_string())?,
-        ),
-        category: Some(ConfigId::new("configCategory", category).map_err(|e| e.to_string())?),
+        id: ConfigId::new("configId", id)?,
+        name: Label::new("configName", name)?,
+        description: Some(SafeText::new("configDescription", description)?),
+        category: Some(ConfigId::new("configCategory", category)?),
         default_value: None,
         kind: ConfigKind::Select {
-            current_value: ConfigId::new("currentValue", current).map_err(|e| e.to_string())?,
-            options: Choices::Flat(
-                BoundedVec::new("configChoices", choices).map_err(|e| e.to_string())?,
-            ),
+            current_value: ConfigId::new("currentValue", current)?,
+            options: Choices::Flat(BoundedVec::new("configChoices", choices)?),
         },
     })
 }

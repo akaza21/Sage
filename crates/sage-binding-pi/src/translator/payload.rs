@@ -1,8 +1,11 @@
 use sage_acp_core::MessageFields;
 use serde_json::Value;
 
+use super::THINKING_LEVELS;
 use crate::{
-    decode::{MODEL_BYTES, MODEL_ENTRIES, MODEL_NAME_BYTES, bounded_string, opaque_id},
+    decode::{
+        MODEL_BYTES, MODEL_ENTRIES, MODEL_NAME_BYTES, bounded_string, first_field, opaque_id,
+    },
     protocol::{AdapterError, ModelSummary, StateSnapshot},
 };
 
@@ -13,15 +16,11 @@ pub(crate) fn parse_models(value: &Value) -> Result<Vec<ModelSummary>, AdapterEr
     let mut total = 0_usize;
     for model in models.iter().take(MODEL_ENTRIES) {
         let parsed = parse_model(model)?;
-        let entry_bytes = parsed
-            .provider
-            .len()
-            .saturating_add(parsed.id.len())
-            .saturating_add(parsed.name.len());
-        if total.saturating_add(entry_bytes) > MODEL_BYTES {
+        let entry_bytes = parsed.provider.len() + parsed.id.len() + parsed.name.len();
+        total += entry_bytes;
+        if total > MODEL_BYTES {
             break;
         }
-        total = total.saturating_add(entry_bytes);
         admitted.push(parsed);
     }
     Ok(admitted)
@@ -29,8 +28,8 @@ pub(crate) fn parse_models(value: &Value) -> Result<Vec<ModelSummary>, AdapterEr
 
 pub(super) fn parse_model(model: &Value) -> Result<ModelSummary, AdapterError> {
     let provider = opaque_id(model.get("provider"), 512)?.unwrap_or_default();
-    let id = opaque_id(model.get("id").or_else(|| model.get("modelId")), 512)?
-        .ok_or(AdapterError::Malformed)?;
+    let id =
+        opaque_id(first_field(model, &["id", "modelId"]), 512)?.ok_or(AdapterError::Malformed)?;
     let name = bounded_string(model.get("name"), MODEL_NAME_BYTES)?.unwrap_or_else(|| id.clone());
     let context_window = model
         .number("contextWindow")
@@ -43,7 +42,6 @@ pub(super) fn parse_model(model: &Value) -> Result<ModelSummary, AdapterError> {
         id,
         name,
         context_window,
-        reasoning,
         effort_levels,
     })
 }
@@ -57,19 +55,11 @@ fn supported_thinking_levels(reasoning: bool, map: Option<&Value>) -> Option<Vec
     if !reasoning {
         return None;
     }
-    const EXTENDED: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-    let map_obj = map.and_then(Value::as_object);
-    let levels: Vec<String> = EXTENDED
+    let levels: Vec<String> = THINKING_LEVELS
         .into_iter()
-        .filter(|level| {
-            let mapped = map_obj.and_then(|m| m.get(*level));
-            if matches!(mapped, Some(Value::Null)) {
-                return false;
-            }
-            if matches!(*level, "xhigh" | "max") {
-                return mapped.is_some();
-            }
-            true
+        .filter(|level| match map.and_then(|map| map.get(*level)) {
+            Some(mapped) => !mapped.is_null(),
+            None => !matches!(*level, "xhigh" | "max"),
         })
         .map(str::to_owned)
         .collect();
@@ -101,9 +91,7 @@ pub(crate) fn parse_state(value: &Value) -> Result<StateSnapshot, AdapterError> 
     Ok(StateSnapshot {
         model,
         thinking_level: bounded_string(
-            value
-                .get("thinkingLevel")
-                .or_else(|| value.get("thinking_level")),
+            first_field(value, &["thinkingLevel", "thinking_level"]),
             128,
         )?,
         session_id: opaque_id(value.get("sessionId"), 128)?,
@@ -118,11 +106,6 @@ pub(crate) fn parse_state(value: &Value) -> Result<StateSnapshot, AdapterError> 
                     && !file.contains('\0')
             })
             .map(str::to_owned),
-        is_streaming: value
-            .get("isStreaming")
-            .or_else(|| value.get("is_streaming"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
         auto_compaction: value.flag("autoCompactionEnabled"),
     })
 }

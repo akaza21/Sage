@@ -1,277 +1,221 @@
 use serde_json::Value;
 
-use sage_acp_core::{MessageFields, ToolInsertOutcome, ToolLookup};
-use sage_core::text::clip_utf8;
-
+use super::{Outputs, only};
 use crate::{
-    decode::{bounded_string, external_id},
-    protocol::{AdapterError, AdapterOutput, ToolOutcome},
+    decode::{bounded_string, external_id, first_field},
+    protocol::{AdapterError, AdapterOutput},
     translator::PiTranslator,
 };
+use sage_acp_core::{MessageFields, ToolInsertOutcome, ToolLookup};
+use sage_acp_protocol::lifecycle::ToolState;
+use sage_core::{limits::LIMITS, text::clip_utf8};
 
 const MAX_TOOL_OUTPUT_BYTES: usize = 65_536;
+const IMAGES_PER_TOOL: usize = 4;
+
+const TOOL_NAME: [&str; 2] = ["toolName", "tool_name"];
 
 impl PiTranslator {
-    pub(super) fn tool_start(&mut self, value: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let id = required_tool_id(value)?;
-        let name = bounded_string(
-            value.get("toolName").or_else(|| value.get("tool_name")),
-            128,
-        )?
-        .ok_or(AdapterError::Malformed)?;
+    pub(super) fn tool_start(&mut self, value: &Value) -> Outputs {
+        let external_id = required_tool_id(value)?;
+        let name =
+            bounded_string(first_field(value, &TOOL_NAME), 128)?.ok_or(AdapterError::Malformed)?;
         if name != "read" && !self.bridge_tools {
             self.live_turn()?.authority_denied = true;
-            return Ok(vec![AdapterOutput::AuthorityBlocked {
-                external_id: id,
+            return only(AdapterOutput::AuthorityBlocked {
+                external_id,
                 tool: name,
-            }]);
+            });
         }
-        let path = value
-            .get("args")
-            .filter(|_| {
-                matches!(
-                    name.as_str(),
-                    "read" | "write" | "edit" | "grep" | "find" | "ls"
-                )
-            })
-            .and_then(|args| args.get("path"))
-            .and_then(Value::as_str)
-            .filter(|path| {
-                path.len()
-                    <= sage_core::limits::LIMITS
-                        .wire
-                        .absolute_path_bytes_native_only as usize
-                    && !path.contains('\0')
-            })
-            .map(str::to_owned);
-        let command = shell_command(&name, value.get("args"));
-        let detail = tool_detail(&name, value.get("args"));
-        let turn = self.live_turn()?;
-        match turn.tools.lookup(&id) {
-            ToolLookup::Present(_) => return Ok(vec![AdapterOutput::DuplicateIgnored]),
-            ToolLookup::Tombstoned => return Ok(vec![AdapterOutput::LateIgnored]),
+        let args = &value["args"];
+        let names_a_file = matches!(
+            name.as_str(),
+            "read" | "write" | "edit" | "grep" | "find" | "ls"
+        );
+        let path = args.text("path").filter(|path| {
+            names_a_file
+                && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
+                && !path.contains('\0')
+        });
+        let input = tool_input(&name, args);
+        let tools = &mut self.live_turn()?.tools.0;
+        match tools.lookup(&external_id) {
+            ToolLookup::Present(_) => return only(AdapterOutput::DuplicateIgnored),
+            ToolLookup::Tombstoned => return only(AdapterOutput::LateIgnored),
             ToolLookup::Unknown => {}
         }
         if matches!(
-            turn.tools.insert(id.clone(), None),
+            tools.insert(external_id.clone(), None),
             ToolInsertOutcome::ActiveCapReached
         ) {
-            return Ok(vec![AdapterOutput::LateIgnored]);
+            return only(AdapterOutput::LateIgnored);
         }
-        Ok(vec![AdapterOutput::ToolStarted {
-            external_id: id,
+        only(AdapterOutput::ToolStarted {
+            external_id,
+            path: path.map(str::to_owned),
+            input,
             name,
-            path,
-            command,
-            detail,
-        }])
+        })
     }
 
-    pub(super) fn tool_update(
-        &mut self,
-        value: &Value,
-    ) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let id = required_tool_id(value)?;
-        let state = match self.live_turn()?.tools.lookup(&id) {
-            ToolLookup::Present(state) => state,
-            ToolLookup::Tombstoned => return Ok(vec![AdapterOutput::LateIgnored]),
+    pub(super) fn tool_update(&mut self, value: &Value) -> Outputs {
+        let external_id = required_tool_id(value)?;
+        match self.live_turn()?.tools.0.lookup(&external_id) {
+            ToolLookup::Present(None) => {}
+            ToolLookup::Present(_) | ToolLookup::Tombstoned => {
+                return only(AdapterOutput::LateIgnored);
+            }
             ToolLookup::Unknown => return Err(AdapterError::Correlation),
-        };
-        if state.is_some() {
-            return Ok(vec![AdapterOutput::LateIgnored]);
         }
-        let output = tool_text(
-            value
-                .get("partialResult")
-                .or_else(|| value.get("partial_result")),
-        )?;
-        Ok(vec![AdapterOutput::ToolUpdated {
-            external_id: id,
+        let output = tool_text(first_field(value, &["partialResult", "partial_result"]))?;
+        only(AdapterOutput::ToolUpdated {
+            external_id,
             output,
-        }])
+        })
     }
 
-    pub(super) fn tool_end(&mut self, value: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let id = required_tool_id(value)?;
-        let failed = value
-            .get("isError")
-            .or_else(|| value.get("is_error"))
+    pub(super) fn tool_end(&mut self, value: &Value) -> Outputs {
+        let external_id = required_tool_id(value)?;
+        let failed = first_field(value, &["isError", "is_error"])
             .and_then(Value::as_bool)
             .unwrap_or(false);
-
         let outcome = match (failed, self.live_turn()?.lifecycle.stopping()) {
-            (false, _) => ToolOutcome::Completed,
-            (true, true) => ToolOutcome::Cancelled,
-            (true, false) => ToolOutcome::Failed,
+            (false, _) => ToolState::Completed,
+            (true, true) => ToolState::Cancelled,
+            (true, false) => ToolState::Failed,
         };
-        let output = tool_text(value.get("result"))?;
-        let bash = value
-            .get("toolName")
-            .or_else(|| value.get("tool_name"))
+        let result = value.get("result");
+        let output = tool_text(result)?;
+        let bash = first_field(value, &TOOL_NAME)
             .and_then(Value::as_str)
             .is_none_or(|name| name == "bash");
-        let exit_code = tool_exit_code(value.get("result")).or_else(|| {
-            (failed && bash)
-                .then_some(output.as_deref())
-                .flatten()
-                .and_then(bash_exit_trailer)
+        let exit_code = tool_exit_code(result).or_else(|| {
+            let shown = output.as_deref().filter(|_| failed && bash);
+            shown.and_then(bash_exit_trailer)
         });
-        let images = tool_images(value.get("result"))?;
-        let turn = self.live_turn()?;
-        let state = match turn.tools.lookup_mut(&id) {
+        let images = tool_images(result)?;
+        let tools = &mut self.live_turn()?.tools.0;
+        let state = match tools.lookup_mut(&external_id) {
             ToolLookup::Present(state) => state,
-            ToolLookup::Tombstoned => return Ok(vec![AdapterOutput::LateIgnored]),
+            ToolLookup::Tombstoned => return only(AdapterOutput::LateIgnored),
             ToolLookup::Unknown => return Err(AdapterError::Correlation),
         };
-        match state {
-            Some(current)
-                if (*current == ToolOutcome::Completed) == (outcome == ToolOutcome::Completed) =>
-            {
-                Ok(vec![AdapterOutput::DuplicateIgnored])
-            }
-            Some(_) => Err(AdapterError::TerminalConflict),
-            slot @ None => {
-                *slot = Some(outcome);
-                turn.tools.mark_terminal(&id);
-                let mut outputs = vec![AdapterOutput::ToolTerminal {
-                    external_id: id,
-                    outcome,
-                    output,
-                    exit_code,
-                }];
-                outputs.extend(images);
-                Ok(outputs)
-            }
+        if let Some(settled) = *state {
+            return if (settled == ToolState::Completed) == (outcome == ToolState::Completed) {
+                only(AdapterOutput::DuplicateIgnored)
+            } else {
+                Err(AdapterError::TerminalConflict)
+            };
         }
+        *state = Some(outcome);
+        tools.mark_terminal(&external_id);
+        let ended = AdapterOutput::ToolTerminal {
+            external_id,
+            outcome,
+            output,
+            exit_code,
+        };
+        Ok(std::iter::once(ended).chain(images).collect())
     }
 }
 
 fn required_tool_id(value: &Value) -> Result<String, AdapterError> {
-    let field = value
-        .get("toolCallId")
-        .or_else(|| value.get("tool_call_id"))
-        .or_else(|| value.get("id"));
-    external_id(field)?.ok_or(AdapterError::Malformed)
+    external_id(first_field(value, &["toolCallId", "tool_call_id", "id"]))?
+        .ok_or(AdapterError::Malformed)
 }
 
-pub(super) fn tool_text(result: Option<&Value>) -> Result<Option<String>, AdapterError> {
-    let Some(result) = result else {
-        return Ok(None);
-    };
-    let content = result.list("content").ok_or(AdapterError::Malformed)?;
-    let max_raw = sage_core::limits::LIMITS.wire.frame_bytes as usize;
+fn blocks<'a>(
+    result: Option<&'a Value>,
+    kind: &'static str,
+) -> Result<impl Iterator<Item = &'a Value>, AdapterError> {
+    let content = result.map(|result| result.list("content").ok_or(AdapterError::Malformed));
+    let content = content.transpose()?.map(Vec::as_slice).unwrap_or_default();
+    Ok(content
+        .iter()
+        .filter(move |block| block.text("type") == Some(kind)))
+}
+
+fn tool_text(result: Option<&Value>) -> Result<Option<String>, AdapterError> {
     let mut text = String::new();
-    for block in content {
-        if block.text("type") != Some("text") {
-            continue;
-        }
+    for block in blocks(result, "text")? {
         let part = block.text("text").ok_or(AdapterError::Malformed)?;
-        let remaining = max_raw.saturating_sub(text.len());
-        if remaining == 0 {
-            break;
-        }
-        if part.len() <= remaining {
-            text.push_str(part);
-        } else {
-            text.push_str(clip_utf8(part, remaining));
+        let room = (LIMITS.wire.frame_bytes as usize).saturating_sub(text.len());
+        let kept = clip_utf8(part, room);
+        text.push_str(kept);
+        if kept.len() < part.len() {
             break;
         }
     }
-    if text.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(sage_acp_core::bounded_redacted_output(
-        &text,
-        MAX_TOOL_OUTPUT_BYTES,
-    )))
+    Ok((!text.is_empty())
+        .then(|| sage_acp_core::bounded_redacted_output(&text, MAX_TOOL_OUTPUT_BYTES)))
 }
 
-pub(super) fn tool_images(result: Option<&Value>) -> Result<Vec<AdapterOutput>, AdapterError> {
-    let Some(result) = result else {
-        return Ok(Vec::new());
-    };
-    let content = result.list("content").ok_or(AdapterError::Malformed)?;
-    let mut images = Vec::new();
-    for block in content {
-        if block.text("type") != Some("image") {
-            continue;
-        }
-        if images.len() >= 4 {
-            break;
-        }
-        let media_type = block.text("mimeType").ok_or(AdapterError::Malformed)?;
-        let data = block.text("data").ok_or(AdapterError::Malformed)?;
-        if media_type.len() > 64 || data.len() > sage_acp_protocol::intent::IMAGE_BASE64_MAX {
-            images.push(AdapterOutput::Unsupported {
-                kind: "pi_image_oversize".into(),
-            });
-            continue;
-        }
-        images.push(AdapterOutput::Image {
-            media_type: media_type.to_owned(),
-            data: data.to_owned(),
-        });
-    }
-    Ok(images)
-}
-
-pub(super) fn shell_command(name: &str, args: Option<&Value>) -> Option<String> {
-    if !matches!(name, "bash" | "powershell") {
-        return None;
-    }
-    args?
-        .get("command")?
-        .as_str()
-        .filter(|command| {
-            !command.trim().is_empty() && command.len() <= crate::bridge::files::MAX_COMMAND_BYTES
+fn tool_images(result: Option<&Value>) -> Result<Vec<AdapterOutput>, AdapterError> {
+    blocks(result, "image")?
+        .take(IMAGES_PER_TOOL)
+        .map(|block| {
+            let media_type = block.text("mimeType").ok_or(AdapterError::Malformed)?;
+            let data = block.text("data").ok_or(AdapterError::Malformed)?;
+            Ok(
+                if media_type.len() > 64 || data.len() > sage_acp_protocol::intent::IMAGE_BASE64_MAX
+                {
+                    AdapterOutput::Unsupported {
+                        kind: "pi_image_oversize".into(),
+                    }
+                } else {
+                    AdapterOutput::Image {
+                        media_type: media_type.to_owned(),
+                        data: data.to_owned(),
+                    }
+                },
+            )
         })
-        .map(str::to_owned)
+        .collect()
 }
 
-pub(super) fn tool_detail(name: &str, args: Option<&Value>) -> Option<String> {
-    let obj = args?.as_object()?;
-    let pick_str = |key: &str| {
-        obj.text(key)
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains('\0'))
-    };
+fn tool_input(name: &str, args: &Value) -> Option<String> {
+    let shown = |text: &str| !text.is_empty() && !text.contains('\0');
+    let named = |key: &str| args.text(key).map(str::trim).filter(|text| shown(text));
     let raw = match name {
-        "grep" | "find" => pick_str("pattern")
-            .or_else(|| pick_str("query"))
-            .map(str::to_owned),
-        "tool_search" => pick_str("query").map(str::to_owned),
-        "codemode" => pick_str("code").map(str::to_owned),
-        "ask_question" => pick_str("question")
-            .or_else(|| {
-                obj.list("questions")
-                    .and_then(|arr| arr.first())
-                    .and_then(|q| q.get("question").or_else(|| q.get("prompt")).or(Some(q)))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-            })
-            .map(str::to_owned),
-        _ if name.starts_with("mcp__") || name.starts_with("mcp_") => {
-            if obj.is_empty() {
-                None
-            } else {
-                serde_json::to_string(obj).ok()
-            }
+        "bash" | "powershell" => {
+            return args
+                .text("command")
+                .filter(|command| {
+                    !command.trim().is_empty()
+                        && command.len() <= crate::bridge::files::MAX_COMMAND_BYTES
+                })
+                .map(str::to_owned);
+        }
+        "grep" | "find" => named("pattern").or_else(|| named("query")),
+        "tool_search" => named("query"),
+        "codemode" => named("code"),
+        "ask_question" => named("question").or_else(|| {
+            let first = args.list("questions")?.first()?;
+            let asked = first_field(first, &["question", "prompt"]).unwrap_or(first);
+            asked
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+        }),
+        _ if name.starts_with("mcp__") => {
+            let given = args.as_object().filter(|given| !given.is_empty())?;
+            return sage_acp_core::compact_text(&serde_json::to_string(given).ok()?);
         }
         _ => None,
     }?;
-    sage_acp_core::compact_text(&raw)
+    sage_acp_core::compact_text(raw)
 }
 
-pub(super) fn tool_exit_code(result: Option<&Value>) -> Option<i32> {
-    let result = result?;
-    result
-        .pointer("/structuredContent/exit_code")
-        .or_else(|| result.pointer("/structuredContent/exitCode"))
-        .or_else(|| result.pointer("/details/exitCode"))
-        .or_else(|| result.pointer("/details/exit_code"))
-        .and_then(Value::as_i64)
-        .and_then(|code| i32::try_from(code).ok())
+fn tool_exit_code(result: Option<&Value>) -> Option<i32> {
+    let code = [
+        "/structuredContent/exit_code",
+        "/structuredContent/exitCode",
+        "/details/exitCode",
+        "/details/exit_code",
+    ]
+    .iter()
+    .find_map(|place| result?.pointer(place))?;
+    i32::try_from(code.as_i64()?).ok()
 }
 
 /// Pi's bash reports a non-zero exit only as its text's last line, `Command exited with code N`.

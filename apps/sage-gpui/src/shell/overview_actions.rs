@@ -4,6 +4,7 @@ use gpui::{App, AppContext as _, Entity};
 use sage_acp_core::TerminalAction;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
+use crate::later;
 use crate::state::WorkbenchState;
 
 #[derive(Clone, PartialEq)]
@@ -29,21 +30,17 @@ pub(crate) fn refresh_overview_terminals(state: &Entity<WorkbenchState>, cx: &mu
         };
         let runtime = state.runtime.clone();
         let chat_id = owner.chat_id.as_str().to_owned();
-        cx.spawn(async move |this, cx| {
-            let list = cx.background_spawn(async move {
-                runtime
-                    .background_terminals(owner, TerminalAction::List)
-                    .unwrap_or_default()
-            });
-            let list = list.await;
-            this.update(cx, |state, cx| {
+        later::load(
+            cx,
+            move || runtime.background_terminals(owner, TerminalAction::List),
+            move |state, list, cx| {
                 if state.active_chat_id.as_ref() == Some(&chat_id) {
-                    state.overview_terminals = list;
+                    state.overview_terminals = list.unwrap_or_default();
                     state.overview_terminals_chat_id = Some(chat_id);
                     cx.notify();
                 }
-            })
-        })
+            },
+        )
         .detach();
     });
 }

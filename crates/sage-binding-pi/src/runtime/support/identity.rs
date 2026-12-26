@@ -4,14 +4,12 @@ use sage_acp_core::{
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload, ToolCategory, session_event::SessionScopedEvent},
-    lifecycle::{ItemLifecycle, ToolState},
+    lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
 use sage_core::limits::LIMITS;
 
 use super::super::PiRuntime;
-use super::stream::{append_snapshot, closed_snapshot};
 use crate::ModelSummary;
-use sage_acp_core::ReplyStream;
 
 impl PiRuntime {
     pub(super) fn identity(
@@ -40,18 +38,26 @@ impl PiRuntime {
         }
     }
 
-    pub(super) fn current_context_window(&self) -> Option<u32> {
-        let current = self.current_model.as_deref()?;
-        self.available_models
-            .iter()
-            .find(|model| model_key(model).is_ok_and(|key| key == current))?
-            .context_window
+    pub(super) fn listed_model(&self, key: &str) -> Option<&ModelSummary> {
+        self.available_models.iter().find(|model| model.is(key))
+    }
+
+    pub(super) fn current_model(&self) -> Option<&ModelSummary> {
+        self.listed_model(self.current_model.as_deref()?)
     }
 
     pub(super) fn turn_identity(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
         let turn = self.active_turn.as_ref().or_operation()?;
+        self.item_identity(turn.external_id.clone())
+    }
+
+    pub(super) fn item_identity(
+        &self,
+        id: ExternalId,
+    ) -> Result<AdapterIdentity, AdapterRuntimeError> {
+        let turn = self.active_turn.as_ref().or_operation()?;
         Ok(self.identity(
-            turn.external_id.clone(),
+            id,
             Some(turn.external_id.clone()),
             Some(turn.client_message_id.clone()),
         ))
@@ -64,13 +70,8 @@ impl PiRuntime {
         tool_state: Option<ToolState>,
         payload: NormalizedPayload,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        let turn = self.active_turn.as_ref().or_operation()?;
         Ok(AdapterEvent::Item {
-            id: self.identity(
-                id,
-                Some(turn.external_id.clone()),
-                Some(turn.client_message_id.clone()),
-            ),
+            id: self.item_identity(id)?,
             lifecycle,
             tool_state,
             payload,
@@ -93,11 +94,18 @@ impl PiRuntime {
         )
     }
 
-    pub(super) fn require_turn(&self, turn_key: &str) -> Result<(), AdapterRuntimeError> {
-        match self.active_turn.as_ref() {
-            Some(turn) if turn.external_id.as_str() == turn_key => Ok(()),
-            _ => Err(AdapterRuntimeError::Operation),
-        }
+    pub(super) fn turn_event(
+        &self,
+        turn_key: &str,
+        state: TurnState,
+    ) -> Result<AdapterEvent, AdapterRuntimeError> {
+        let turn = self.active_turn.as_ref();
+        turn.filter(|turn| turn.external_id.as_str() == turn_key)
+            .or_operation()?;
+        Ok(AdapterEvent::Turn {
+            id: self.turn_identity()?,
+            state,
+        })
     }
 
     pub(super) fn next_local_item(
@@ -116,91 +124,15 @@ impl PiRuntime {
         )
     }
 
-    pub(super) fn start_text(
-        &mut self,
-        value: Option<String>,
-    ) -> Result<Option<(ExternalId, String)>, AdapterRuntimeError> {
-        let id = match value {
-            Some(value) => external("piItemId", value)?,
-            None => self.next_local_item("text")?,
-        };
-        let turn = self.active_turn.as_mut().or_operation()?;
-        let closed = if let Some(prev_id) = turn.text_id.take() {
-            let snapshot = closed_snapshot(&mut turn.text_snapshot)?;
-            Some((prev_id, snapshot))
-        } else {
-            None
-        };
-        turn.text_id = Some(id);
-        turn.text_snapshot = Some(ReplyStream::default());
-        Ok(closed)
-    }
-
-    pub(super) fn append_text(
-        &mut self,
-        delta: &str,
-    ) -> Result<(ExternalId, String), AdapterRuntimeError> {
-        let turn = self.active_turn.as_mut().or_operation()?;
-        let id = turn.text_id.clone().or_operation()?;
-        let snapshot = append_snapshot(&mut turn.text_snapshot, delta).inspect_err(|_| {
-            self.poisoned = true;
-        })?;
-        Ok((id, snapshot))
-    }
-
-    pub(super) fn complete_text(
-        &mut self,
-        value: Option<String>,
-    ) -> Result<(ExternalId, String), AdapterRuntimeError> {
-        let turn = self.active_turn.as_mut().or_operation()?;
-        let active = turn.text_id.clone().or_operation()?;
-        if let Some(value) = value
-            && external("piItemId", value)? != active
-        {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        let snapshot = closed_snapshot(&mut turn.text_snapshot)?;
-        turn.text_id = None;
-        Ok((active, snapshot))
-    }
-
-    pub(super) fn append_thought(
-        &mut self,
-        delta: &str,
-    ) -> Result<(ExternalId, String), AdapterRuntimeError> {
-        if self
-            .active_turn
-            .as_ref()
-            .or_operation()?
-            .thought_id
-            .is_none()
-        {
-            let id = self.next_local_item("thought")?;
-            let turn = self.active_turn.as_mut().or_operation()?;
-            turn.thought_id = Some(id);
-            turn.thought_snapshot = Some(ReplyStream::default());
-        }
-        let turn = self.active_turn.as_mut().or_operation()?;
-        let id = turn.thought_id.clone().or_operation()?;
-        let snapshot = append_snapshot(&mut turn.thought_snapshot, delta).inspect_err(|_| {
-            self.poisoned = true;
-        })?;
-        Ok((id, snapshot))
-    }
-
     pub(super) fn is_edit_tool(&self, external_id: &str) -> bool {
-        self.active_turn
-            .as_ref()
-            .and_then(|turn| turn.tools.get(external_id))
-            .is_some_and(|payload| {
-                matches!(
-                    payload,
-                    NormalizedPayload::ToolCall {
-                        category: ToolCategory::Edit,
-                        ..
-                    }
-                )
+        let turn = self.active_turn.as_ref();
+        matches!(
+            turn.and_then(|turn| turn.tools.get(external_id)),
+            Some(NormalizedPayload::ToolCall {
+                category: ToolCategory::Edit,
+                ..
             })
+        )
     }
 
     pub(super) fn update_tool(
@@ -209,14 +141,8 @@ impl PiRuntime {
         output: Option<String>,
         terminal: bool,
     ) -> Result<NormalizedPayload, AdapterRuntimeError> {
-        let mut payload = self
-            .active_turn
-            .as_ref()
-            .or_operation()?
-            .tools
-            .get(external_id)
-            .cloned()
-            .or_operation()?;
+        let turn = self.active_turn.as_ref().or_operation()?;
+        let mut payload = turn.tools.get(external_id).cloned().or_operation()?;
         if let NormalizedPayload::ToolCall { output_summary, .. } = &mut payload {
             *output_summary = output
                 .map(|output| {
@@ -231,46 +157,27 @@ impl PiRuntime {
 }
 
 pub(super) fn model_event(
-    models: Vec<ModelSummary>,
+    models: &[ModelSummary],
     current: Option<&str>,
 ) -> Result<AdapterEvent, AdapterRuntimeError> {
     if models.len() > LIMITS.wire.models_or_config_entries as usize {
         return Err(AdapterRuntimeError::BatchCount);
     }
-    let mut bytes = 0_usize;
-    for (index, model) in models.iter().enumerate() {
-        let id = model_key(model)?;
-        let name = if model.name.len() <= 512 {
-            &model.name
-        } else {
-            &model.id
-        };
-        bytes = bytes
-            .checked_add(id.len())
-            .and_then(|value| value.checked_add(name.len()))
-            .or_batch_bytes()?;
+    let mut bytes = 0;
+    let mut output: Vec<AdapterModel> = Vec::with_capacity(models.len());
+    for model in models {
+        let id = model.key().or_frame()?;
+        let name = model.label(512);
+        bytes += id.len() + name.len();
         if bytes > LIMITS.wire.models_or_config_bytes as usize
-            || models[..index]
-                .iter()
-                .any(|other| model_key(other).ok().as_deref() == Some(&id))
+            || output.iter().any(|other| other.id.as_str() == id)
         {
             return Err(AdapterRuntimeError::BatchBytes);
         }
-    }
-    let mut output = Vec::new();
-    output.try_reserve_exact(models.len()).or_batch_bytes()?;
-    for model in models {
-        let id = model_key(&model)?;
-        let is_default = current == Some(id.as_str());
-        let name = if model.name.len() <= 512 {
-            model.name
-        } else {
-            model.id.clone()
-        };
         output.push(AdapterModel {
+            is_default: current == Some(id.as_str()),
             id: RequiredText::new("modelId", id).or_frame()?,
             name: RequiredText::new("modelName", name).or_frame()?,
-            is_default,
         });
     }
     Ok(AdapterEvent::Models {
@@ -284,13 +191,6 @@ pub(super) fn external(
     value: String,
 ) -> Result<ExternalId, AdapterRuntimeError> {
     ExternalId::new(field, value).or_frame()
-}
-
-pub(super) fn text_payload(value: impl Into<String>) -> NormalizedPayload {
-    NormalizedPayload::Text {
-        text: SafeText::new("text", value).expect("Pi translator enforces text bound"),
-        phase: None,
-    }
 }
 
 pub(in crate::runtime) fn unsupported(
@@ -314,16 +214,4 @@ pub(super) fn parse_mcp_tool(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix("mcp__")?;
     let (server, tool) = rest.split_once("__")?;
     (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
-}
-
-pub(super) fn model_key(model: &ModelSummary) -> Result<String, AdapterRuntimeError> {
-    let key = if model.provider.is_empty() {
-        model.id.clone()
-    } else {
-        format!("{}:{}", model.provider, model.id)
-    };
-    if key.is_empty() || key.len() > 512 {
-        return Err(AdapterRuntimeError::Frame);
-    }
-    Ok(key)
 }

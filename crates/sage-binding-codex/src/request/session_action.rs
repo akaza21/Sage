@@ -1,36 +1,28 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use sage_acp_core::{ReviewTarget, SessionAction};
-use sage_acp_protocol::contract::RequiredText;
+use sage_acp_protocol::intent::ExternalId;
 
 use super::{OutgoingRequest, RequestError, RequestKind};
 
 impl OutgoingRequest {
     pub fn session_action(
         id: u64,
-        thread_id: &RequiredText<512>,
+        thread_id: &ExternalId,
         action: &SessionAction,
     ) -> Result<Self, RequestError> {
-        match action {
-            SessionAction::Compact {} => Self::build(
-                id,
-                RequestKind::Compact,
-                json!({"threadId": thread_id.as_str()}),
-            ),
-            SessionAction::Review { target } => Self::build(
-                id,
+        let (kind, params) = match action {
+            SessionAction::Compact {} => (RequestKind::Compact, json!({})),
+            SessionAction::Review { target } => (
                 RequestKind::Review,
-                json!({
-                    "threadId": thread_id.as_str(),
-                    "target": review_target(target),
-                    "delivery": "inline"
-                }),
+                json!({"target": review_target(target), "delivery": "inline"}),
             ),
-        }
+        };
+        Self::on_thread(id, kind, thread_id, params)
     }
 }
 
-fn review_target(target: &ReviewTarget) -> serde_json::Value {
+fn review_target(target: &ReviewTarget) -> Value {
     match target {
         ReviewTarget::UncommittedChanges {} => json!({"type": "uncommittedChanges"}),
         ReviewTarget::BaseBranch { branch } => {

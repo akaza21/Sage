@@ -1,78 +1,60 @@
-use sage_core::sync::lock;
 use std::{
     sync::{Arc, Condvar, Mutex},
     time::Instant,
 };
 
-use crate::ipc::CodexDiscoveryResponse;
-use sage_acp_protocol::{
-    contract::{SageProjectId, SageRootId},
-    intent::BindingId,
-};
+use sage_acp_protocol::intent::BindingId;
 use sage_binding_codex::CodexDiscoveryRunError;
+use sage_core::sync::lock;
 
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct DiscoveryFlightKey {
-    pub(super) refresh: bool,
-    pub(super) project_id: SageProjectId,
-    pub(super) root_id: SageRootId,
-    pub(super) root_identity: [u8; 24],
-    pub(super) binding_id: BindingId,
-}
+use super::cache::CacheScope;
+use crate::ipc::CodexDiscoveryResponse;
+
+type Outcome = Result<CodexDiscoveryResponse, CodexDiscoveryRunError>;
 
 pub(super) struct DiscoveryFlight {
-    key: DiscoveryFlightKey,
-    result: Mutex<Option<Result<CodexDiscoveryResponse, CodexDiscoveryRunError>>>,
+    refresh: bool,
+    scope: CacheScope,
+    binding_id: BindingId,
+    result: Mutex<Option<Outcome>>,
     changed: Condvar,
 }
 
 impl DiscoveryFlight {
-    pub(super) fn new(key: DiscoveryFlightKey) -> Arc<Self> {
+    pub(super) fn new(refresh: bool, scope: CacheScope, binding_id: BindingId) -> Arc<Self> {
         Arc::new(Self {
-            key,
+            refresh,
+            scope,
+            binding_id,
             result: Mutex::new(None),
             changed: Condvar::new(),
         })
     }
 
-    pub(super) fn matches_active(&self, key: &DiscoveryFlightKey) -> bool {
-        self.key == *key && !self.is_complete()
+    pub(super) fn is_active(&self) -> bool {
+        lock(&self.result).is_none()
     }
 
-    pub(super) fn complete(&self, result: Result<CodexDiscoveryResponse, CodexDiscoveryRunError>) {
-        *lock(&self.result) = Some(result);
+    pub(super) fn answers(&self, other: &Self) -> bool {
+        self.refresh == other.refresh
+            && self.scope.same_root(&other.scope)
+            && self.binding_id == other.binding_id
+            && self.is_active()
+    }
+
+    pub(super) fn complete(&self, outcome: Outcome) {
+        lock(&self.result).get_or_insert(outcome);
         self.changed.notify_all();
     }
 
-    fn is_complete(&self) -> bool {
-        lock(&self.result).is_some()
-    }
-
-    pub(super) fn wait_until(
-        &self,
-        deadline: Instant,
-    ) -> Result<CodexDiscoveryResponse, CodexDiscoveryRunError> {
-        let mut result = self
-            .result
-            .lock()
+    pub(super) fn wait_until(&self, deadline: Instant) -> Outcome {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let (result, _) = self
+            .changed
+            .wait_timeout_while(lock(&self.result), remaining, |result| result.is_none())
             .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-        while result.is_none() {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(CodexDiscoveryRunError::Timeout);
-            }
-            let (next, wait) = self
-                .changed
-                .wait_timeout(result, remaining)
-                .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-            result = next;
-            if wait.timed_out() && result.is_none() {
-                return Err(CodexDiscoveryRunError::Timeout);
-            }
-        }
         result
-            .as_ref()
-            .expect("completed discovery flight has a result")
             .clone()
+            .unwrap_or(Err(CodexDiscoveryRunError::Timeout))
     }
 }

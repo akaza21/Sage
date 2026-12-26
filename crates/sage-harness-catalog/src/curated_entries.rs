@@ -4,20 +4,59 @@ use crate::{
     simulator_admission, simulator_in_catalog, version_details,
 };
 use sage_acp_core::known_harness_spec;
-use sage_acp_service::ModelProvider;
 use sage_acp_store::SIMULATOR_ID;
-use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
+use sage_domain::harness::{HarnessDefinition, HarnessSignIn, HarnessUnavailableReason};
+
+const CURATED: [(&str, &str, &str); 8] = [
+    (
+        "codex",
+        "Codex",
+        "Launches the discovered local CLI through curated ACP integration.",
+    ),
+    (
+        "pi",
+        "Pi",
+        "Launches the discovered local Pi CLI over its RPC mode with read-only tools.",
+    ),
+    (
+        "gemini-cli",
+        "Gemini CLI",
+        "Discovers the local experimental ACP CLI; launch integration remains pending.",
+    ),
+    (
+        "opencode",
+        "OpenCode",
+        "Launches the discovered local OpenCode CLI over its native ACP transport.",
+    ),
+    (
+        "cursor-agent",
+        "Cursor Agent",
+        "Discovers the local CLI; its Sage transport has not been characterised.",
+    ),
+    (
+        "claude-code",
+        "Claude Code",
+        "Launches the discovered local Claude Code CLI over its Agent SDK protocol.",
+    ),
+    (
+        "antigravity",
+        "Antigravity",
+        "Launches the discovered local Antigravity CLI over its native ACP transport.",
+    ),
+    (
+        "oh-my-pi",
+        "Oh My Pi",
+        "Local CLI discovery; launch integration remains pending.",
+    ),
+];
 
 impl HarnessCatalog {
     fn registered_protocol(&self, harness_id: &str) -> CuratedProtocol<'_> {
         match self.registry.for_harness(harness_id) {
-            Some(record) => match record.model_provider {
-                ModelProvider::CodexAccount => CuratedProtocol::account_models(record.binding_id()),
-                ModelProvider::ClaudeAdapter
-                | ModelProvider::CuratedCliProbe
-                | ModelProvider::NoAccountModels => CuratedProtocol::acp(Some(record.binding_id())),
-            },
-            None => CuratedProtocol::acp(None),
+            Some(record) if record.lists_account_models() => {
+                CuratedProtocol::account_models(record.binding_id())
+            }
+            record => CuratedProtocol::acp(record.map(|record| record.binding_id())),
         }
     }
 
@@ -35,79 +74,21 @@ impl HarnessCatalog {
             if let Some((installed, source)) = self.discovered_with_source(&definition.id) {
                 definition.resolved_path =
                     Some(sage_acp_core::clean_display_path(&installed.executable));
-                definition.binary_source = source.map(Into::into);
+                definition.binary_source = Some(source.into());
             }
         }
         definitions
     }
 
     pub(crate) fn definitions_for(&self, simulator_in_catalog: bool) -> Vec<HarnessDefinition> {
-        let mut definitions = vec![
-            definition(
-                "codex",
-                "Codex",
-                "Launches the discovered local CLI through curated ACP integration.",
-                self.codex_install_state().as_str(),
-                "builtIn",
-                self.registered_protocol("codex"),
-            ),
-            definition(
-                "pi",
-                "Pi",
-                "Launches the discovered local Pi CLI over its RPC mode with read-only tools.",
-                self.install_state("pi").as_str(),
-                "builtIn",
-                self.registered_protocol("pi"),
-            ),
-            definition(
-                "gemini-cli",
-                "Gemini CLI",
-                "Discovers the local experimental ACP CLI; launch integration remains pending.",
-                self.install_state("gemini-cli").as_str(),
-                "builtIn",
-                CuratedProtocol::acp(None),
-            ),
-            definition(
-                "opencode",
-                "OpenCode",
-                "Launches the discovered local OpenCode CLI over its native ACP transport.",
-                self.install_state("opencode").as_str(),
-                "builtIn",
-                self.registered_protocol("opencode"),
-            ),
-            definition(
-                "cursor-agent",
-                "Cursor Agent",
-                "Discovers the local CLI; its Sage transport has not been characterised.",
-                self.install_state("cursor-agent").as_str(),
-                "builtIn",
-                CuratedProtocol::acp(None),
-            ),
-            definition(
-                "claude-code",
-                "Claude Code",
-                "Launches the discovered local Claude Code CLI over its Agent SDK protocol.",
-                self.install_state("claude-code").as_str(),
-                "builtIn",
-                self.registered_protocol("claude-code"),
-            ),
-            definition(
-                "antigravity",
-                "Antigravity",
-                "Launches the discovered local Antigravity CLI over its native ACP transport.",
-                self.install_state("antigravity").as_str(),
-                "builtIn",
-                self.registered_protocol("antigravity"),
-            ),
-            definition(
-                "oh-my-pi",
-                "Oh My Pi",
-                "Local CLI discovery; launch integration remains pending.",
-                self.install_state("oh-my-pi").as_str(),
-                "builtIn",
-                CuratedProtocol::acp(None),
-            ),
-        ];
+        let mut definitions: Vec<_> = CURATED
+            .iter()
+            .map(|(id, name, description)| {
+                let state = self.install_state(id);
+                let protocol = self.registered_protocol(id);
+                definition(id, name, description, state.as_str(), "builtIn", protocol)
+            })
+            .collect();
         definitions.extend(self.custom_acp_definitions());
         if let Some(install_state) = simulator_admission(simulator_in_catalog) {
             definitions.push(definition(
@@ -129,14 +110,14 @@ impl HarnessCatalog {
         for definition in &mut definitions {
             let spec = known_harness_spec(&definition.id);
             definition.brand = spec.and_then(|spec| spec.brand);
-            definition.sign_in = spec.and_then(|spec| spec.sign_in).map(|sign_in| {
-                sage_domain::harness::HarnessSignIn {
+            definition.sign_in = spec
+                .and_then(|spec| spec.sign_in)
+                .map(|sign_in| HarnessSignIn {
                     command: sign_in.command.into(),
                     hint: sign_in.hint.into(),
                     status_check: sign_in.status_check,
                     offered_methods: None,
-                }
-            });
+                });
             if let Some(discovered) = self.discovered(&definition.id) {
                 definition.version = discovered.version.as_deref().and_then(safe_display_version);
             }
@@ -154,13 +135,8 @@ impl HarnessCatalog {
                 }
                 continue;
             };
-            if definition.id == "codex"
-                && matches!(record.auth_provider, sage_acp_service::AuthProvider::None)
-            {
-                definition.sign_in = None;
-            }
-            catalog_definition::annotate_binding(definition, record);
-            self.annotate_standard_acp_sign_in(definition, record);
+            catalog_definition::annotate_binding(definition, &**record);
+            self.annotate_standard_acp_sign_in(definition, &**record);
         }
         definitions
     }
@@ -168,28 +144,21 @@ impl HarnessCatalog {
     fn annotate_standard_acp_sign_in(
         &self,
         definition: &mut HarnessDefinition,
-        record: &sage_acp_service::BindingRecord,
+        record: &dyn sage_acp_service::AgentBinding,
     ) {
         let (notice, methods) = record.recorded_sign_in();
         if notice.is_none() && methods.is_empty() {
             return;
         }
-        let offered = (!methods.is_empty()).then_some(methods);
-        match &mut definition.sign_in {
-            Some(sign_in) => {
-                if let Some(notice) = notice {
-                    sign_in.hint = notice;
-                }
-                sign_in.offered_methods = offered;
-            }
-            None => {
-                definition.sign_in = Some(sage_domain::harness::HarnessSignIn {
-                    command: String::new(),
-                    hint: notice.unwrap_or_default(),
-                    status_check: None,
-                    offered_methods: offered,
-                });
-            }
+        let sign_in = definition.sign_in.get_or_insert_with(|| HarnessSignIn {
+            command: String::new(),
+            hint: String::new(),
+            status_check: None,
+            offered_methods: None,
+        });
+        if let Some(notice) = notice {
+            sign_in.hint = notice;
         }
+        sign_in.offered_methods = (!methods.is_empty()).then_some(methods);
     }
 }

@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use super::{
-    CodexRuntime, ItemSnapshots, RuntimeLaunchAuthority, authority::CodexProjectRootAuthority,
-};
+use super::{CodexRuntime, ItemSnapshots, RuntimeLaunchAuthority};
 use crate::admission::AdmittedCodexBinding;
 use sage_acp_core::declared_test_commands_for_project;
 use sage_acp_core::{AdapterRuntimeError, HeldOutput};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+use sage_project::ProjectRootAuthority;
 
 impl CodexRuntime {
     #[cfg(any(test, feature = "test-support"))]
@@ -35,7 +34,7 @@ impl CodexRuntime {
 
     pub fn from_admitted_binding(
         binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
+        project_root: ProjectRootAuthority,
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Result<Self, AdapterRuntimeError> {
@@ -50,7 +49,7 @@ impl CodexRuntime {
 
     pub fn from_admitted_binding_with_mcp(
         binding: Arc<AdmittedCodexBinding>,
-        project_root: CodexProjectRootAuthority,
+        project_root: ProjectRootAuthority,
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
         mcp: sage_acp_core::McpAdmission,
@@ -89,19 +88,8 @@ impl CodexRuntime {
             title_settings: None,
             title_model_override: None,
             refusal_detail: None,
-            selected_model_id: None,
-            reported_model_id: None,
-            selected_model: None,
-            selected_effort: None,
-            launch_effort: Default::default(),
-            model_catalog: Default::default(),
-            model_list_requested: false,
-            model_catalog_idle_only: false,
-            model_catalog_entries: 0,
-            model_catalog_bytes: 0,
-            next_model_cursor: None,
-            model_pages_seen: 0,
-            session_config: None,
+            launch_effort: None,
+            models: Default::default(),
             last_rejection_note: None,
         }
     }

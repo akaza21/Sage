@@ -1,7 +1,6 @@
 use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
-use crate::state::ExternalKind;
 use sage_acp_protocol::{
     contract::SafeText,
     intent::TOOL_PROGRESS_BYTES,
@@ -10,10 +9,11 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::super::{
-    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ItemUpdateMode,
-    record_unprojected,
-    support::{content, expect_thread_and_turn, identity, text},
+    CodexAdapter, IngressDisposition, IngressError,
+    support::{expect_thread_and_turn, text},
+    unprojected,
 };
+use super::items::current_item;
 use super::status_line::status_line;
 
 pub(super) fn mcp_tool_progress(
@@ -26,28 +26,18 @@ pub(super) fn mcp_tool_progress(
         .text("message")
         .filter(|value| value.len() <= LIMITS.wire.frame_bytes as usize && !value.contains('\0'))
     else {
-        record_unprojected("item/mcpToolCall/progress");
-        return Ok(IngressDisposition::IgnoredLate);
+        return unprojected("item/mcpToolCall/progress");
     };
     if adapter.turn_is_terminal(turn) || adapter.item_is_terminal(turn, external) {
         return Ok(IngressDisposition::IgnoredLate);
     }
     let progress = status_line(message, TOOL_PROGRESS_BYTES)
         .map(|line| SafeText::new("mcpProgress", line))
-        .transpose()
-        .map_err(content)?;
+        .transpose()?;
     let Some(payload) = adapter.report_mcp_tool_progress(turn, external, progress) else {
         return Ok(IngressDisposition::IgnoredLate);
     };
-    let id = adapter
-        .scoped_in_turn(ExternalKind::Item, turn, external)
-        .map_err(identity)?;
-    Ok(IncomingEvent::Item {
-        id,
-        lifecycle: ItemLifecycle::Streaming,
-        tool_state: Some(ToolState::InProgress),
-        payload,
-        update_mode: ItemUpdateMode::Replace,
-    }
-    .into())
+    let state = Some(ToolState::InProgress);
+    let lifecycle = ItemLifecycle::Streaming;
+    Ok(current_item(adapter, turn, external, lifecycle, state, payload)?.into())
 }

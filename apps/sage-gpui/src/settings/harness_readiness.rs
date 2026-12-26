@@ -315,9 +315,6 @@ pub fn format_unavailable_reason(reason: HarnessUnavailableReason) -> &'static s
         HarnessUnavailableReason::CandidateInvalid => {
             "Executable path failed local security validation."
         }
-        HarnessUnavailableReason::CapabilityProjectionUnavailable => {
-            "Could not load protocol capabilities for this harness."
-        }
         HarnessUnavailableReason::NoNativeAcpEndpoint => {
             "This CLI does not expose a compatible native ACP endpoint."
         }

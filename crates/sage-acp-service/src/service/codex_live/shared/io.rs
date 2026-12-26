@@ -4,8 +4,8 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    EnvelopeId, EnvelopeKind, FrameError, FrameWriteOutcome, IncrementalFrameDecoder,
-    OutboundFrame, StdoutEndpoint, TreeExit, ZeroProcessToken,
+    EnvelopeKind, FrameError, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame,
+    ScannedEnvelope, StdoutEndpoint, TreeExit, ZeroProcessToken,
 };
 use sage_acp_runtime::shared_host::LeaseSlot;
 use sage_core::limits::LIMITS;
@@ -28,60 +28,31 @@ impl CodexSharedHost {
             let mut step = decoder.push_chunk(&buf[..n]);
             loop {
                 match step {
-                    Ok(Some(frame)) => {
-                        let Ok(value) = serde_json::from_slice::<Value>(frame.as_bytes()) else {
-                            tracing::warn!(
-                                bytes = frame.len(),
-                                "Shared Codex host skipped malformed non-JSON stdout line"
-                            );
-                            if !decoder.has_pending_input() {
-                                break;
-                            }
-                            step = decoder.drain_pending();
-                            continue;
-                        };
-                        self.handle_inbound_value(value);
-                    }
+                    Ok(Some(frame)) => match serde_json::from_slice(frame.as_bytes()) {
+                        Ok(value) => self.handle_inbound_value(value),
+                        Err(_) => tracing::warn!(
+                            bytes = frame.len(),
+                            "Shared Codex host skipped malformed non-JSON stdout line"
+                        ),
+                    },
                     Ok(None) => {
                         if let Some(envelope) = decoder.take_unadmittable() {
-                            match envelope.kind {
-                                EnvelopeKind::Response => {
-                                    if let Some(oversize_id) =
-                                        envelope.id.as_ref().and_then(EnvelopeId::as_u64)
-                                    {
-                                        self.handle_oversize_reply(oversize_id);
-                                    }
-                                }
-                                EnvelopeKind::Request => {
-                                    if let Some(id_val) =
-                                        envelope.id.as_ref().and_then(EnvelopeId::to_json_value)
-                                    {
-                                        self.write_values(vec![json!({
-                                            "jsonrpc": "2.0",
-                                            "id": id_val,
-                                            "error": {
-                                                "code": -32000,
-                                                "message": "Request exceeded frame size limit"
-                                            }
-                                        })]);
-                                    }
-                                }
-                                EnvelopeKind::Notification | EnvelopeKind::Malformed => {}
-                            }
+                            self.answer_unadmittable(&envelope);
                         }
                     }
-                    Err(err @ (FrameError::Nul | FrameError::UnexpectedDelimiter)) => {
+                    Err(
+                        error @ (FrameError::Nul
+                        | FrameError::UnexpectedDelimiter
+                        | FrameError::InvalidUtf8
+                        | FrameError::Oversize),
+                    ) => {
                         tracing::warn!(
-                            error = ?err,
-                            "Shared Codex host discarded corrupt line fragment while preserving buffered sibling frames"
-                        );
-                        decoder.discard_current_line();
-                    }
-                    Err(err @ (FrameError::InvalidUtf8 | FrameError::Oversize)) => {
-                        tracing::warn!(
-                            error = ?err,
+                            ?error,
                             "Shared Codex host skipped corrupt stdout line while preserving buffered sibling frames"
                         );
+                        if matches!(error, FrameError::Nul | FrameError::UnexpectedDelimiter) {
+                            decoder.discard_current_line();
+                        }
                     }
                     Err(_) => {
                         self.mark_stream_failed();
@@ -98,78 +69,87 @@ impl CodexSharedHost {
         self.mark_stream_failed();
     }
 
+    fn answer_unadmittable(&self, envelope: &ScannedEnvelope) {
+        let Some(id) = &envelope.id else {
+            return;
+        };
+        match envelope.kind {
+            EnvelopeKind::Response => {
+                if let Some(id) = id.as_u64() {
+                    self.handle_oversize_reply(id);
+                }
+            }
+            EnvelopeKind::Request => {
+                if let Some(id) = id.to_json_value() {
+                    self.write_value(&json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": {
+                            "code": -32000,
+                            "message": "Request exceeded frame size limit"
+                        }
+                    }));
+                }
+            }
+            EnvelopeKind::Notification | EnvelopeKind::Malformed => {}
+        }
+    }
+
     fn handle_inbound_value(&self, value: Value) {
-        let mut to_send: Vec<(LeaseSlot, Vec<u8>, bool)> = Vec::new();
-        let replies;
-        let fault;
-        {
+        let routed = {
             let mut inner = lock(&self.inner);
-            let Ok(routed) = inner.router.inbound(value) else {
+            let Ok(mut routed) = inner.router.inbound(value) else {
                 return;
             };
-            if let Some(host_reply) = routed.host
+            if let Some(mut reply) = routed.host.take()
                 && matches!(inner.handshake, HandshakeState::Pending)
             {
-                if let Some(result) = host_reply.get("result").cloned() {
+                if let Some(result) = reply.get_mut("result").map(Value::take) {
                     inner.router.set_handshake(result);
                     inner.handshake = HandshakeState::Ready;
-                } else if let Some(err) = host_reply.get("error").cloned() {
-                    inner.handshake = HandshakeState::Error(err);
+                } else if let Some(error) = reply.get_mut("error").map(Value::take) {
+                    inner.handshake = HandshakeState::Error(error);
                 }
                 self.cv.notify_all();
             }
-            for (slot, val) in routed.deliveries {
-                let droppable = matches!(
-                    val.get("method").and_then(Value::as_str),
-                    Some(
-                        "item/commandExecution/outputDelta"
-                            | "item/fileChange/outputDelta"
-                            | "item/mcpToolCall/progress"
-                    )
-                );
-                if let Some(bytes) = json_line(&val) {
-                    to_send.push((slot, bytes, droppable));
-                }
-            }
-            replies = routed.replies;
-            fault = routed.fault;
+            routed
+        };
+        let deliveries = routed.deliveries.iter().filter_map(|(slot, value)| {
+            let droppable = matches!(
+                value.get("method").and_then(Value::as_str),
+                Some(
+                    "item/commandExecution/outputDelta"
+                        | "item/fileChange/outputDelta"
+                        | "item/mcpToolCall/progress"
+                )
+            );
+            Some((*slot, json_line(value)?, droppable))
+        });
+        self.deliver_to_leases(deliveries.collect());
+        for reply in &routed.replies {
+            self.write_value(reply);
         }
-        self.deliver_to_leases(to_send);
-        self.write_values(replies);
-        if let Some((fault_slot, err)) = fault {
+        if let Some((slot, error)) = routed.fault {
             tracing::warn!(
-                error = ?err,
+                ?error,
                 "Shared Codex host isolated lease fault during thread routing"
             );
-            let (cleanup, _, _) =
-                self.release_slot_inner(fault_slot, Some(TreeExit::ProtocolFailure));
-            self.write_values(cleanup);
+            self.release_slot(slot, TreeExit::ProtocolFailure);
         }
     }
 
     fn handle_oversize_reply(&self, host_id: u64) {
-        let mut to_send = Vec::new();
-        let pad_len = (LIMITS.wire.frame_bytes as usize).saturating_add(64);
-        {
-            let mut inner = lock(&self.inner);
-            let Ok(routed) = inner.router.inbound(json!({"id": host_id, "result": {}})) else {
-                return;
-            };
-            for (slot, val) in routed.deliveries {
-                if let Some(orig_id) = val.get("id")
-                    && let Ok(id_json) = serde_json::to_string(orig_id)
-                {
-                    let mut bytes = Vec::with_capacity(pad_len + 64);
-                    bytes.extend_from_slice(b"{\"id\":");
-                    bytes.extend_from_slice(id_json.as_bytes());
-                    bytes.extend_from_slice(b",\"result\":{\"_oversize\":\"");
-                    bytes.resize(bytes.len() + pad_len, b'x');
-                    bytes.extend_from_slice(b"\"}}\n");
-                    to_send.push((slot, bytes, false));
-                }
-            }
-        }
-        self.deliver_to_leases(to_send);
+        let answer = json!({"id": host_id, "result": {}});
+        let Ok(routed) = lock(&self.inner).router.inbound(answer) else {
+            return;
+        };
+        let filler = "x".repeat((LIMITS.wire.frame_bytes as usize).saturating_add(64));
+        let deliveries = routed.deliveries.iter().filter_map(|(slot, value)| {
+            let id = value.get("id")?;
+            let line = format!("{{\"id\":{id},\"result\":{{\"_oversize\":\"{filler}\"}}}}\n");
+            Some((*slot, line.into_bytes(), false))
+        });
+        self.deliver_to_leases(deliveries.collect());
     }
 
     fn deliver_to_leases(&self, items: Vec<(LeaseSlot, Vec<u8>, bool)>) {
@@ -209,8 +189,7 @@ impl CodexSharedHost {
             }
         }
         for slot in overflowed {
-            let (cleanup, _, _) = self.release_slot_inner(slot, Some(TreeExit::ProtocolFailure));
-            self.write_values(cleanup);
+            self.release_slot(slot, TreeExit::ProtocolFailure);
         }
     }
 
@@ -227,7 +206,7 @@ impl CodexSharedHost {
     }
 
     fn mark_dead(&self, also: impl FnOnce(&mut HostInner)) {
-        self.evict_from_pool();
+        (self.evict)(self);
         let mut inner = lock(&self.inner);
         inner.dead = true;
         inner.poolable = false;
@@ -239,7 +218,7 @@ impl CodexSharedHost {
     }
 
     pub(super) fn force_shutdown(&self, deadline: Instant) {
-        self.evict_from_pool();
+        (self.evict)(self);
         self.close_stdin();
         let _ = self
             .os_control
@@ -252,19 +231,16 @@ impl CodexSharedHost {
         let _ = self.claim_os_zero(deadline);
     }
 
-    pub(super) fn write_values(&self, values: Vec<Value>) {
-        for value in values {
-            if let Ok(bytes) = serde_json::to_vec(&value)
-                && let Ok(frame) = OutboundFrame::new(bytes)
-            {
-                let _ = self.write_raw(&frame);
-            }
+    pub(super) fn write_value(&self, value: &Value) {
+        if let Ok(bytes) = serde_json::to_vec(value)
+            && let Ok(frame) = OutboundFrame::new(bytes)
+        {
+            let _ = self.write_raw(&frame);
         }
     }
 
     pub(super) fn write_raw(&self, frame: &OutboundFrame) -> FrameWriteOutcome {
-        let mut guard = lock(&self.stdin);
-        guard
+        lock(&self.stdin)
             .as_mut()
             .map_or(FrameWriteOutcome::ZeroByteFailure, |stdin| {
                 stdin.write_frame(frame)
@@ -274,12 +250,6 @@ impl CodexSharedHost {
     pub(super) fn close_stdin(&self) {
         if let Some(mut stdin) = lock(&self.stdin).take() {
             stdin.close();
-        }
-    }
-
-    pub(super) fn evict_from_pool(&self) {
-        if let Some(pool) = self.pool.upgrade() {
-            pool.remove_host(&self.key, self.host_id);
         }
     }
 

@@ -9,12 +9,14 @@ use std::{
 use serde_json::{Value, json};
 
 use sage_acp_core::{LineProbe, ProbeCache, exchange_lines, known_or_probe};
+use sage_acp_protocol::session_config::{ConfigOption, SessionConfig};
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
 use super::{
     ModelSummary,
     native_admission::AdmittedPiBinding,
+    runtime::thinking_select,
     translator::payload::{parse_models, parse_state},
 };
 
@@ -83,55 +85,26 @@ pub(crate) fn remember_live_models(
 }
 
 /// Validates and builds the `pi.thinking` launch effort `ConfigOption` for a new Pi session.
-pub fn launch_effort_option(
-    model: &ModelOption,
-    effort: &str,
-) -> Option<sage_acp_protocol::session_config::ConfigOption> {
+pub fn launch_effort_option(model: &ModelOption, effort: &str) -> Option<ConfigOption> {
     let levels = model.effort_levels.as_ref()?;
     if !model.lists_effort(effort) || !super::translator::valid_thinking_level(effort) {
         return None;
     }
-    let options: Vec<Value> = levels
-        .iter()
-        .map(|level| json!({ "value": level, "name": level }))
-        .collect();
-    let cfg = sage_acp_protocol::session_config::SessionConfig::from_wire(
-        &json!({
-            "configOptions": [{
-                "id": "pi.thinking",
-                "name": "Thinking",
-                "category": "effort",
-                "type": "select",
-                "currentValue": effort,
-                "options": options
-            }]
-        }),
-        true,
-    )
-    .ok()?;
-    cfg.config_options.as_slice().first().cloned()
-}
-
-fn format_model_key(model: &ModelSummary) -> Option<String> {
-    let key = if model.provider.is_empty() {
-        model.id.clone()
-    } else {
-        format!("{}:{}", model.provider, model.id)
-    };
-    (!key.is_empty() && key.len() <= 512).then_some(key)
+    let options = json!({"configOptions": [thinking_select(levels, effort)]});
+    let config = SessionConfig::from_wire(&options, true).ok()?;
+    config.config_options.as_slice().first().cloned()
 }
 
 fn build_options(
     models: impl IntoIterator<Item = ModelSummary>,
     current_model: Option<&str>,
 ) -> Vec<ModelOption> {
-    let list: Vec<ModelOption> = models
+    let mut list: Vec<ModelOption> = models
         .into_iter()
         .take(LIMITS.wire.models_or_config_entries as usize)
         .filter_map(|model| {
-            let id = format_model_key(&model)?;
             Some(ModelOption {
-                id,
+                id: model.key()?,
                 name: model.name,
                 description: (!model.provider.is_empty()).then_some(model.provider),
                 is_default: Some(false),
@@ -140,19 +113,12 @@ fn build_options(
             })
         })
         .collect();
-    if list.is_empty() {
-        return list;
+    let chosen = |option: &ModelOption| Some(option.id.as_str()) == current_model;
+    let default = list.iter().position(chosen).unwrap_or(0);
+    if let Some(option) = list.get_mut(default) {
+        option.is_default = Some(true);
     }
-    let default = current_model
-        .and_then(|current| list.iter().position(|option| option.id == current))
-        .unwrap_or(0);
-    list.into_iter()
-        .enumerate()
-        .map(|(index, option)| ModelOption {
-            is_default: Some(index == default),
-            ..option
-        })
-        .collect()
+    list
 }
 
 fn model_options(state: Option<&Value>, available: &Value) -> Vec<ModelOption> {
@@ -162,7 +128,7 @@ fn model_options(state: Option<&Value>, available: &Value) -> Vec<ModelOption> {
     let current = state
         .and_then(|value| parse_state(value).ok())
         .and_then(|snapshot| snapshot.model)
-        .and_then(|model| format_model_key(&model));
+        .and_then(|model| model.key());
     build_options(models, current.as_deref())
 }
 
@@ -182,9 +148,8 @@ fn run(
     entrypoint_path: &Path,
     environment: &[(OsString, OsString)],
 ) -> Option<(Option<Value>, Value)> {
-    let entry_arg = entrypoint_path.as_os_str().to_os_string();
     let (program, entry_args) =
-        sage_core::win32_path::ordinary_invocation(node_path, std::slice::from_ref(&entry_arg));
+        sage_core::win32_path::ordinary_invocation(node_path, &[entrypoint_path.into()]);
     let mut command = Command::new(&program);
     command.args(&entry_args).args(PROBE_ARGS);
     let requests = [

@@ -3,13 +3,14 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Context, Entity, Task, Window};
+use gpui::{App, Context, Entity, Task, Window};
 
 use crate::browser::snapshot_cache::{
     CachedSnapshotFrame, SnapshotKey, decode_snapshot_record, lookup_shared_snapshot,
 };
 use crate::browser::{BrowserPane, BrowserTabState, normalize_pin_url};
 use crate::editor::image_tab::drop_render_image;
+use crate::later::{after, load};
 use crate::state::{BrowserTabMeta, HoveredRailPinnedApp};
 
 use super::super::AgentRightPane;
@@ -116,13 +117,8 @@ impl AgentRightPane {
     fn cancel_rail_hover_prewarm(&mut self, cx: &mut Context<Self>) {
         self.rail_hover_prewarm.active_app_id = None;
         self.rail_hover_prewarm.predecode_task = None;
-        self.rail_hover_prewarm.prethaw_task = None;
         self.rail_hover_prewarm.drop_predecoded(cx);
-        if let Some(prev_tid) = self.rail_hover_prewarm.prethawed_tab_id.take()
-            && let Some(action) = self.browser_lifecycle.on_hover_leave(prev_tid)
-        {
-            self.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
-        }
+        self.end_prethaw(cx);
     }
 
     pub(in crate::agent::right_pane) fn dismiss_rail_hover_once_mounted(
@@ -180,39 +176,40 @@ impl AgentRightPane {
         let svg = cx.svg_renderer();
         let app_id = target.app_id.clone();
         let origin = target.origin;
-        self.rail_hover_prewarm.predecode_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(RAIL_HOVER_PREDECODE_DELAY)
-                .await;
-            let is_hovered =
-                |pane: &Self| pane.rail_hover_prewarm.active_app_id.as_ref() == Some(&app_id);
-            if !this
-                .read_with(cx, |pane, _| is_hovered(pane))
-                .unwrap_or(false)
-            {
-                return;
-            }
-            let key = SnapshotKey::PinnedApp(app_id.clone());
-            let decoded = cx.background_spawn(async move {
-                let rec = lookup_shared_snapshot(&profile_dir, &key, &origin, dark_mode)?;
-                decode_snapshot_record(&rec, &svg)
-            });
-            let Some(frame) = decoded.await else {
-                return;
-            };
-            let _ = this.update(cx, |pane, cx| {
-                pane.rail_hover_prewarm.predecode_task = None;
-                let cur_dark = pane.state.read(cx).palette().is_dark;
-                if is_hovered(pane) && frame.dark_mode == cur_dark {
-                    let app_id = app_id.clone();
-                    pane.rail_hover_prewarm.drop_predecoded(cx);
-                    pane.rail_hover_prewarm.predecoded =
-                        Some(PredecodedHoverSnapshot { app_id, frame });
-                } else {
-                    drop_render_image(frame.image, cx);
+        self.rail_hover_prewarm.predecode_task =
+            Some(after(RAIL_HOVER_PREDECODE_DELAY, cx, move |pane, cx| {
+                if pane.rail_hover_prewarm.active_app_id.as_ref() != Some(&app_id) {
+                    return;
                 }
-            });
-        }));
+                let key = SnapshotKey::PinnedApp(app_id.clone());
+                let decode = move || {
+                    let record = lookup_shared_snapshot(&profile_dir, &key, &origin, dark_mode)?;
+                    decode_snapshot_record(&record, &svg)
+                };
+                pane.rail_hover_prewarm.predecode_task =
+                    Some(load(cx, decode, move |pane, frame, cx| {
+                        if let Some(frame) = frame {
+                            pane.keep_predecoded(app_id, frame, cx);
+                        }
+                    }));
+            }));
+    }
+
+    fn keep_predecoded(
+        &mut self,
+        app_id: String,
+        frame: CachedSnapshotFrame,
+        cx: &mut Context<Self>,
+    ) {
+        let dark_mode = self.state.read(cx).palette().is_dark;
+        let warm = &mut self.rail_hover_prewarm;
+        warm.predecode_task = None;
+        if warm.active_app_id.as_ref() == Some(&app_id) && frame.dark_mode == dark_mode {
+            warm.drop_predecoded(cx);
+            warm.predecoded = Some(PredecodedHoverSnapshot { app_id, frame });
+        } else {
+            drop_render_image(frame.image, cx);
+        }
     }
 
     fn spawn_rail_hover_prethaw(&mut self, target: &HoveredRailPinnedApp, cx: &mut Context<Self>) {
@@ -233,36 +230,28 @@ impl AgentRightPane {
         }
         let app_id = target.app_id.clone();
         let delay = self.browser_lifecycle.policy().hover_prethaw_delay;
-        self.rail_hover_prewarm.prethaw_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let prethawed = this
-                .update(cx, |pane, cx| {
-                    if pane.rail_hover_prewarm.active_app_id.as_deref() != Some(app_id.as_str()) {
-                        return false;
-                    }
-                    if let Some(action) = pane.browser_lifecycle.on_hover_rest(tid) {
-                        pane.rail_hover_prewarm.prethawed_tab_id = Some(tid);
-                        pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
-                        return true;
-                    }
-                    false
-                })
-                .unwrap_or(false);
-            if !prethawed {
+        self.rail_hover_prewarm.prethaw_task = Some(after(delay, cx, move |pane, cx| {
+            if pane.rail_hover_prewarm.active_app_id.as_ref() != Some(&app_id) {
                 return;
             }
-            cx.background_executor()
-                .timer(RAIL_HOVER_PRETHAW_MAX_DURATION)
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                pane.rail_hover_prewarm.prethaw_task = None;
-                if pane.rail_hover_prewarm.prethawed_tab_id == Some(tid) {
-                    pane.rail_hover_prewarm.prethawed_tab_id = None;
-                    if let Some(action) = pane.browser_lifecycle.on_hover_leave(tid) {
-                        pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
-                    }
-                }
-            });
+            if let Some(action) = pane.browser_lifecycle.on_hover_rest(tid) {
+                pane.rail_hover_prewarm.prethawed_tab_id = Some(tid);
+                pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
+                pane.rail_hover_prewarm.prethaw_task = Some(after(
+                    RAIL_HOVER_PRETHAW_MAX_DURATION,
+                    cx,
+                    Self::end_prethaw,
+                ));
+            }
         }));
+    }
+
+    fn end_prethaw(&mut self, cx: &mut Context<Self>) {
+        self.rail_hover_prewarm.prethaw_task = None;
+        if let Some(tab) = self.rail_hover_prewarm.prethawed_tab_id.take()
+            && let Some(action) = self.browser_lifecycle.on_hover_leave(tab)
+        {
+            self.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
+        }
     }
 }

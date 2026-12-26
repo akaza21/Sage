@@ -12,14 +12,12 @@ mod service;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 mod transcript_quote;
-mod turn_undo;
 
 pub use artifacts_mcp::{
-    ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange, ArtifactsMcpPort,
-    ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNotice, ArtifactsNoticeSink,
-    CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, SavedArtifact, StoreArtifactsPort,
-    UpdateArtifactArgs, artifacts_mcp_tools, run_artifacts_mcp_bridge_if_requested,
-    validate_artifact_payload,
+    ARTIFACTS_MCP_BRIDGE, ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange,
+    ArtifactsMcpServer, ArtifactsNotice, ArtifactsNoticeSink, CreateArtifactArgs,
+    PatchArtifactArgs, ReadArtifactArgs, SavedArtifact, StoreArtifactsPort, UpdateArtifactArgs,
+    artifacts_mcp_tools, validate_artifact_payload,
 };
 pub use attached_context::{
     AttachedContext, AttachedContextError, AttachedContexts, BrowserElementRefusal,
@@ -30,10 +28,9 @@ pub use attached_context_artifact::{ArtifactAnnotationContext, ArtifactAnnotatio
 pub use chat_queue::{
     ChatQueueStore, DurableQueuedPrompt, MAX_DURABLE_QUEUED_PROMPTS, QueuedPromptStatus,
 };
-pub use delegation::mcp::{AgentsMcpServer, AgentsOrchestrationPort, SERVER_INSTRUCTIONS};
-pub use delegation::mcp_transport::{
-    AgentsMcpStopHandle, AgentsMcpTcpHost, run_agents_mcp_bridge_if_requested,
-};
+pub use delegation::access_rank;
+pub use delegation::mcp::{AgentsMcpServer, SERVER_INSTRUCTIONS};
+pub use delegation::mcp_transport::AGENTS_MCP_BRIDGE;
 pub use delegation::observer::DelegationObserver;
 pub use delegation::port::ServiceAgentsPort;
 pub use delegation::runner::{
@@ -45,24 +42,16 @@ pub use delegation::schema::agents_mcp_tools;
 pub use delegation::supervisor_handle::{DelegationHandle, DelegationSupervisor};
 pub use delegation::supervisor_wait::WaitCancelToken;
 pub use delegation::wake::{
-    DeliveryOutcome, WAKE_BATCH_WINDOW, WakeNoticeItem, build_notice_items,
-    commit_pending_subagent_updates, execute_parent_delivery, format_attached_updates,
-    format_wake_notice, prepare_pending_subagent_updates,
+    DeliveryOutcome, WAKE_BATCH_WINDOW, execute_parent_delivery, format_wake_notice,
+    prepare_pending_subagent_updates,
 };
 pub use delegation::wire::{
-    AGENTS_PROTOCOL_VERSION, CallerInfo, CancelArgs, CancelResult, CapabilitiesResult,
-    DelegationError, DelegationErrorCode, DelegationLimitsView, DeliveryReceipt,
-    HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities, ListSubthreadsArgs,
-    ListSubthreadsResult, MessageArgs, MessageResult, ReadArgs, ReadReceiptView, ReadResult,
-    SPAWN_NEXT_GUIDANCE, SpawnArgs, SpawnResult, SubthreadDeliveryView, SubthreadIdentityView,
-    SubthreadView, WaitArgs, WaitResult, allowed_child_access_modes, summary_to_view,
+    AGENTS_PROTOCOL_VERSION, DelegationError, DelegationErrorCode, SubthreadDeliveryView,
+    SubthreadIdentityView, SubthreadView, WaitArgs, WaitResult, summary_to_view,
 };
-pub use delegation::{AGENTS_MCP_BRIDGE_ARG, access_rank, clamp_access_mode};
 pub use error::{BrowserAttachmentError, BrowserTabQueryError};
-pub use ipc::{
-    CodexAuthPhase, CodexAuthResponse, CodexAuthScope, CodexDiscoveryAccount,
-    CodexDiscoveryResponse, GetCodexDiscoveryRequest,
-};
+pub use ipc::{CodexDiscoveryAccount, CodexDiscoveryResponse, GetCodexDiscoveryRequest};
+pub use mcp_tcp::{LoopbackMcpListener, McpBridge, McpStopHandle, run_mcp_bridge_if_requested};
 pub use prompt_mentions::{MentionRoot, mention_tokens, resolve as resolve_mentions};
 pub use sage_binding_acp::configure_antigravity_models_cache_path;
 #[cfg(any(test, feature = "test-support"))]
@@ -74,27 +63,19 @@ pub use service::browser_attached::{
     AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext,
     with_pause as with_browser_pause, with_session_owner_guards,
 };
-#[cfg(windows)]
 pub use service::browser_mcp_session_state;
 pub use service::browser_permission::{
-    BrowserPermissionDecisionResponse, BrowserPermissionOwner, ServiceBrowserPermissionDecider,
-    is_browser_request_kind,
+    BrowserPermissionOwner, ServiceBrowserPermissionDecider, is_browser_request_kind,
 };
-pub use service::file_rewind::FileRewindPreview;
 pub use service::project_roots::ProjectRoots;
 pub use service::registry::access::{bound_access_modes, governs_session_modes, lists_mode};
 pub use service::registry::{
-    AdmittedBindingRecord, AuthProvider, BindingIdentity, BindingProjectRoot,
-    BindingProjectRootError, BindingRecord, BindingRegistry, BoundBuild, LaunchEffortChoice,
-    ModelProvider, RegistryUnavailable, StandardAcpProjectRoots, canonical_access_binding_key,
-    check_custom_acp_executable, known_commands, observe_codex_host_present,
-    pi_bridge_checkout_root, prepare_prompt_images, prompt_image_bounds,
-    requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png, use_pi_bridge_profile_copy,
-};
-#[cfg(all(any(test, feature = "test-support"), windows))]
-pub use service::registry::{
-    TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_factory_construction_for_test,
-    take_test_turn_dispatch_for_test,
+    AdmittedAgent, AdmittedBindingRecord, AgentBinding, BindingIdentity, BindingProjectRoot,
+    BindingProjectRootError, BindingRegistry, BoundBuild, LaunchEffortChoice, RegistryUnavailable,
+    canonical_access_binding_key, check_custom_acp_executable, known_commands,
+    observe_codex_host_present, pi_bridge_checkout_root, prepare_prompt_images,
+    prompt_image_bounds, requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png,
+    use_pi_bridge_profile_copy,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use service::standard_auth::terminal_args_for_test as standard_auth_terminal_args_for_test;
@@ -105,13 +86,11 @@ pub use service::standard_auth::{
 pub use service::usage_probe::{QuotaProbeTrigger, should_probe_harness_quota};
 pub use service::{
     AcpHost, AcpHostError, AcpService, ChatForkError, ChildTranscriptRead,
-    ChildTranscriptReadError, CodexAdmissionRefusal, CodexApiKey, CodexAuthAction,
-    CodexAuthManager, CodexAuthWindow, CodexDiscoveryManager, CodexDiscoveryWindow,
+    ChildTranscriptReadError, CodexAdmissionRefusal, CodexDiscoveryManager, CodexDiscoveryWindow,
     CodexLaunchSetupError, CodexRunError, CodexSessionError, CustomExecutableRefusal, HostFuture,
     ImportLister, ImportedHistory, LIVE_RUNTIME_LANES, ListedSessions, McpListenerGuard,
-    NativeReadError, PermissionDecisionIntent, PermissionDecisionResponse, PreparedCodexAuth,
-    PreparedCodexDiscovery, QueueError, ServiceHostConfig, SessionDispatchError,
-    explicit_close_deadline,
+    NativeReadError, PermissionDecisionIntent, PreparedCodexDiscovery, QueueError,
+    ServiceHostConfig, SessionDispatchError,
 };
 pub use transcript_quote::{QuoteKind, TranscriptQuoteContext};
 

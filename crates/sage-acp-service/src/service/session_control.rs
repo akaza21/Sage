@@ -11,10 +11,7 @@ impl AcpService {
         owner: RuntimeOwner,
         control: SessionControl,
     ) -> Result<Option<SafeText<512>>, SessionControlError> {
-        match self.session_control_reply(owner, control)? {
-            NativeRpcReply::Controlled(summary) => Ok(summary),
-            _ => Err(SessionControlError::RecoveryRequired(None)),
-        }
+        controlled(self.session_control_reply(owner, control))
     }
 
     /// Asks the running session that last started with this binding. `None` when there is none.
@@ -61,9 +58,18 @@ impl AcpService {
         })
         .inspect_err(|error| {
             if needs_recovery(error, abandons) {
-                self.retain_config_effect_recovery(owner.clone(), Arc::clone(host));
+                self.retain_config_effect_recovery(owner, host);
             }
         })
+    }
+}
+
+pub(super) fn controlled(
+    reply: Result<NativeRpcReply, SessionControlError>,
+) -> Result<Option<SafeText<512>>, SessionControlError> {
+    match reply? {
+        NativeRpcReply::Controlled(summary) => Ok(summary),
+        _ => Err(SessionControlError::RecoveryRequired(None)),
     }
 }
 

@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use sage_acp_core::{
     AdapterEgress, AdapterEvent, AdapterRuntimeError, AvailableCommand, CommandDispatch,
@@ -6,21 +6,23 @@ use sage_acp_core::{
     SessionAction, place_commands, wire_text,
 };
 
-use super::super::{PiRuntime, RequestKind};
-use crate::Operation;
+use super::super::PiRuntime;
+use crate::Request;
 
 const COMPACT: &str = "compact";
 const SESSION: &str = "session";
 
-pub(super) fn prompt_images(prompt: &Prompt) -> Result<Vec<Value>, AdapterRuntimeError> {
+pub(super) fn prompt_fields(prompt: &Prompt) -> Result<Value, AdapterRuntimeError> {
     let images = prompt.images.echoed();
     let images = images.map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
-    Ok(images
-        .into_iter()
-        .map(|(media_type, data)| {
-            serde_json::json!({"type": "image", "data": data, "mimeType": media_type})
-        })
-        .collect())
+    let mut fields = json!({"message": prompt.resources.inline(prompt.as_str())});
+    if !images.is_empty() {
+        fields["images"] = images
+            .into_iter()
+            .map(|(media_type, data)| json!({"type":"image","data":data,"mimeType":media_type}))
+            .collect();
+    }
+    Ok(fields)
 }
 
 fn command(value: &Value) -> Result<AvailableCommand, AdapterRuntimeError> {
@@ -87,12 +89,11 @@ fn with_builtins(value: &Value) -> Result<Vec<AvailableCommand>, AdapterRuntimeE
         )?,
     ];
     let listed = value.as_array().or_frame()?;
-    let commands = builtins
+    builtins
         .into_iter()
         .map(Ok)
         .chain(listed.iter().map(command))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(commands)
+        .collect()
 }
 
 impl PiRuntime {
@@ -147,30 +148,23 @@ impl PiRuntime {
         });
         let command_turn =
             prompt.action.is_none() && matches!(command, Some((CommandDispatch::CommandTurn, ..)));
-        let turn_key = turn_key.to_owned();
-        let operation = match (&prompt.action, command) {
-            (Some(SessionAction::Compact {}), _) => Operation::Compact {
-                turn_key,
-                instructions: None,
-            },
+        let (request, fields) = match (&prompt.action, command) {
+            (Some(SessionAction::Compact {}), _) => (Request::Compact, Value::Null),
             (Some(SessionAction::Review { .. }), _) => {
                 return Err(AdapterRuntimeError::UnsupportedCommand);
             }
-            (None, Some((CommandDispatch::Builtin, COMPACT, instructions))) => Operation::Compact {
-                turn_key,
-                instructions: (!instructions.is_empty()).then(|| instructions.to_owned()),
-            },
-            (None, _) => Operation::Prompt {
-                turn_key,
-                message: prompt.resources.inline(prompt.as_str()),
-                images: prompt_images(prompt)?,
-            },
+            (None, Some((CommandDispatch::Builtin, COMPACT, instructions))) => {
+                let given = !instructions.is_empty();
+                let fields = given.then(|| json!({"customInstructions": instructions}));
+                (Request::Compact, fields.unwrap_or_default())
+            }
+            (None, _) => (Request::Prompt, prompt_fields(prompt)?),
         };
-        let egress = self.begin_one(operation, RequestKind::Prompt)?;
-        if command_turn {
-            self.translator.mark_command_turn().map_err(super::map_pi)?;
-            self.configuration_dirty = true;
-        }
+        let command = command_turn || request == Request::Compact;
+        let outbound =
+            (self.translator).begin_turn(turn_key.to_owned(), request, fields, command)?;
+        let egress = self.reserve(outbound)?;
+        self.configuration_dirty |= command_turn;
         Ok(egress)
     }
 }

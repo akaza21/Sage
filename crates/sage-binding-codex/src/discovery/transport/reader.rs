@@ -13,6 +13,8 @@ use sage_core::limits::LIMITS;
 
 use super::super::runner::CodexDiscoveryRunError;
 
+const READER_SLOTS: usize = 4;
+
 pub(super) enum ReaderEvent {
     Frame(Frame),
     Eof,
@@ -36,22 +38,16 @@ pub(super) struct ReaderThread {
 impl ReaderThread {
     pub(super) fn spawn(
         mut stdout: StdoutEndpoint,
-        slots: usize,
-        session_kind: &str,
         deadline: Instant,
     ) -> Result<Self, CodexDiscoveryRunError> {
-        if !(1..=4).contains(&slots) {
-            return Err(CodexDiscoveryRunError::Transport);
-        }
-        let (send_event, events) = mpsc::sync_channel(slots);
+        let (send_event, events) = mpsc::sync_channel(READER_SLOTS);
         let (send_completion, completion) = mpsc::sync_channel(1);
         let overflowed = Arc::new(AtomicBool::new(false));
         let reader_overflowed = Arc::clone(&overflowed);
         let discard = Arc::new(AtomicBool::new(false));
         let reader_discard = Arc::clone(&discard);
-        let session_kind = session_kind.to_owned();
         let handle = thread::Builder::new()
-            .name(format!("sage-codex-{session_kind}-stdout"))
+            .name("sage-codex-discovery-stdout".into())
             .spawn(move || {
                 let completion = loop {
                     let event = match stdout.read_frame() {
@@ -60,7 +56,6 @@ impl ReaderThread {
                         Err(error) => {
                             tracing::warn!(
                                 ?error,
-                                session_kind,
                                 "Codex discovery stdout framing failed"
                             );
                             ReaderEvent::FramingFailed(error)
@@ -76,7 +71,6 @@ impl ReaderThread {
                     {
                         if completion == ReaderCompletion::Overflow {
                             tracing::warn!(
-                                session_kind,
                                 "Codex discovery stdout reader buffer stayed full until its deadline"
                             );
                         }

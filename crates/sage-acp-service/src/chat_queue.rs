@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attached_context::{AttachedContext, AttachedContexts};
 use sage_db::database::Database;
+use sage_images::attachment::ImageAttachedContext;
 use sage_workbench_store::verify_image_reference;
 use sage_workbench_store::{
     load_project_queued_prompts_store, replace_chat_queued_prompts_store,
@@ -14,15 +15,11 @@ use sage_workbench_store::{
 };
 
 pub const MAX_DURABLE_QUEUED_PROMPTS: usize = 8;
-const MAX_PROMPTS: usize = MAX_DURABLE_QUEUED_PROMPTS;
 const MAX_PROMPT_BYTES: usize = 16 * 1024;
 const MAX_QUEUE_BYTES: usize = 512 * 1024;
 const MAX_ID_BYTES: usize = 512;
 
-fn queue_write_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
+static QUEUE_WRITES: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -48,36 +45,66 @@ fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_ID_BYTES && !value.contains('\0')
 }
 
-fn admitted_prompts(prompts: &[DurableQueuedPrompt]) -> AppResult<String> {
-    if prompts.len() > MAX_PROMPTS {
-        return Err(AppError::ResourceLimit(
-            "Chat prompt queue exceeds eight items".into(),
-        ));
+fn owned_by(project_id: &str, chat_id: &str) -> AppResult<()> {
+    if valid_id(project_id) && valid_id(chat_id) {
+        return Ok(());
     }
-    let mut ids = std::collections::HashSet::new();
-    for prompt in prompts {
-        if !valid_id(&prompt.id)
-            || !valid_id(&prompt.binding_id)
-            || prompt
-                .model_id
-                .as_deref()
-                .is_some_and(|value| !valid_id(value))
-            || (prompt.text.trim().is_empty() && prompt.attached_context.as_slice().is_empty())
-            || prompt.text.len() > MAX_PROMPT_BYTES
-            || !ids.insert(prompt.id.as_str())
-        {
-            return Err(AppError::InvalidRequest(
-                "Queued Chat prompt is invalid".into(),
-            ));
-        }
+    Err(AppError::InvalidRequest(
+        "Queued Chat owner is invalid".into(),
+    ))
+}
+
+fn too_many() -> AppError {
+    AppError::ResourceLimit("Chat prompt queue exceeds eight items".into())
+}
+
+fn within_size(json: &str) -> AppResult<()> {
+    if json.len() <= MAX_QUEUE_BYTES {
+        return Ok(());
+    }
+    Err(AppError::ResourceLimit(
+        "Chat prompt queue exceeds 512 KiB".into(),
+    ))
+}
+
+fn stored(json: &str) -> AppResult<Vec<DurableQueuedPrompt>> {
+    within_size(json)?;
+    serde_json::from_str(json).map_err(|error| AppError::InvalidRequest(error.to_string()))
+}
+
+fn images(prompts: &[DurableQueuedPrompt]) -> impl Iterator<Item = (&str, &ImageAttachedContext)> {
+    prompts.iter().flat_map(|prompt| {
+        let contexts = prompt.attached_context.as_slice().iter();
+        contexts.filter_map(|context| match context {
+            AttachedContext::Image(image) => Some((prompt.id.as_str(), image)),
+            _ => None,
+        })
+    })
+}
+
+fn admitted_prompts(prompts: &[DurableQueuedPrompt]) -> AppResult<String> {
+    if prompts.len() > MAX_DURABLE_QUEUED_PROMPTS {
+        return Err(too_many());
+    }
+    let mut ids = HashSet::new();
+    let valid = |prompt: &DurableQueuedPrompt| {
+        valid_id(&prompt.id)
+            && valid_id(&prompt.binding_id)
+            && prompt.model_id.as_deref().is_none_or(valid_id)
+            && !(prompt.text.trim().is_empty() && prompt.attached_context.is_empty())
+            && prompt.text.len() <= MAX_PROMPT_BYTES
+    };
+    if !prompts
+        .iter()
+        .all(|prompt| valid(prompt) && ids.insert(prompt.id.as_str()))
+    {
+        return Err(AppError::InvalidRequest(
+            "Queued Chat prompt is invalid".into(),
+        ));
     }
     let json = serde_json::to_string(prompts)
         .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
-    if json.len() > MAX_QUEUE_BYTES {
-        return Err(AppError::ResourceLimit(
-            "Chat prompt queue exceeds 512 KiB".into(),
-        ));
-    }
+    within_size(&json)?;
     Ok(json)
 }
 
@@ -113,20 +140,9 @@ fn stored_prompts(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<Vec<DurableQueuedPrompt>> {
-    if !valid_id(project_id) || !valid_id(chat_id) {
-        return Err(AppError::InvalidRequest(
-            "Queued Chat owner is invalid".into(),
-        ));
-    }
-    let mut chats = load_project_queued_prompts_store(database, project_id, |_, _, json, _| {
-        if json.len() > MAX_QUEUE_BYTES {
-            return Err(AppError::ResourceLimit(
-                "Chat prompt queue exceeds 512 KiB".into(),
-            ));
-        }
-        serde_json::from_str::<Vec<DurableQueuedPrompt>>(json)
-            .map_err(|error| AppError::InvalidRequest(error.to_string()))
-    })?;
+    owned_by(project_id, chat_id)?;
+    let mut chats =
+        load_project_queued_prompts_store(database, project_id, |_, _, json, _| stored(json))?;
     Ok(chats.remove(chat_id).unwrap_or_default())
 }
 
@@ -136,24 +152,18 @@ fn write_chat_queued_prompts_locked(
     chat_id: &str,
     prompts: &[DurableQueuedPrompt],
 ) -> AppResult<()> {
-    if !valid_id(project_id) || !valid_id(chat_id) {
-        return Err(AppError::InvalidRequest(
-            "Queued Chat owner is invalid".into(),
-        ));
-    }
+    owned_by(project_id, chat_id)?;
     let json = admitted_prompts(prompts)?;
-    let mut images = HashMap::new();
-    for prompt in prompts {
-        for context in prompt.attached_context.as_slice() {
-            if let AttachedContext::Image(image) = context
-                && images
-                    .insert(image.artifact_id.clone(), (prompt.id.as_str(), image))
-                    .is_some()
-            {
-                return Err(AppError::InvalidRequest(
-                    "Image artifact occurs in multiple queued prompts".into(),
-                ));
-            }
+    let mut queued_images = HashMap::new();
+    for (prompt_id, image) in images(prompts) {
+        let queued = (prompt_id, image);
+        if queued_images
+            .insert(image.artifact_id.clone(), queued)
+            .is_some()
+        {
+            return Err(AppError::InvalidRequest(
+                "Image artifact occurs in multiple queued prompts".into(),
+            ));
         }
     }
     replace_chat_queued_prompts_store(
@@ -161,7 +171,7 @@ fn write_chat_queued_prompts_locked(
         project_id,
         chat_id,
         (!prompts.is_empty()).then_some(json.as_str()),
-        &images,
+        &queued_images,
         |stored| {
             for prompt in prompts {
                 let unchanged = stored.get(&prompt.id).is_some_and(|before| {
@@ -184,7 +194,7 @@ impl ChatQueueStore for Database {
         chat_id: &str,
         prompts: &[DurableQueuedPrompt],
     ) -> AppResult<()> {
-        let _guard = lock(queue_write_lock());
+        let _guard = lock(&QUEUE_WRITES);
         write_chat_queued_prompts_locked(self, project_id, chat_id, prompts)
     }
 
@@ -194,17 +204,11 @@ impl ChatQueueStore for Database {
         chat_id: &str,
         prompt: DurableQueuedPrompt,
     ) -> AppResult<usize> {
-        let _guard = lock(queue_write_lock());
+        let _guard = lock(&QUEUE_WRITES);
         let mut prompts = stored_prompts(self, project_id, chat_id)?;
-        if prompts.len() >= MAX_DURABLE_QUEUED_PROMPTS {
-            return Err(AppError::ResourceLimit(
-                "Chat prompt queue exceeds eight items".into(),
-            ));
-        }
         prompts.push(prompt);
-        let pos = prompts.len();
         write_chat_queued_prompts_locked(self, project_id, chat_id, &prompts)?;
-        Ok(pos)
+        Ok(prompts.len())
     }
 
     fn pop_next_chat_queued_prompt(
@@ -212,7 +216,7 @@ impl ChatQueueStore for Database {
         project_id: &str,
         chat_id: &str,
     ) -> AppResult<Option<DurableQueuedPrompt>> {
-        let _guard = lock(queue_write_lock());
+        let _guard = lock(&QUEUE_WRITES);
         let mut prompts = stored_prompts(self, project_id, chat_id)?;
         if prompts.is_empty() {
             return Ok(None);
@@ -235,36 +239,17 @@ impl ChatQueueStore for Database {
             self,
             project_id,
             |connection, chat_id, json, expected_images| {
-                if json.len() > MAX_QUEUE_BYTES {
-                    return Err(AppError::ResourceLimit(
-                        "Chat prompt queue exceeds 512 KiB".into(),
-                    ));
-                }
-                let mut prompts: Vec<DurableQueuedPrompt> = serde_json::from_str(json)
-                    .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
+                let mut prompts = stored(json)?;
                 admitted_prompts(&prompts)?;
-                for prompt in &prompts {
-                    for context in prompt.attached_context.as_slice() {
-                        if let AttachedContext::Image(image) = context {
-                            if !expected_images.insert(image.artifact_id.clone()) {
-                                return Err(AppError::InvalidRequest(
-                                    "Queued image artifact is duplicated".into(),
-                                ));
-                            }
-                            verify_image_reference(
-                                connection,
-                                self.image_artifact_root()?,
-                                project_id,
-                                chat_id,
-                                image,
-                            )?;
-                            verify_queued_image_identity(
-                                connection,
-                                &image.artifact_id,
-                                &prompt.id,
-                            )?;
-                        }
+                for (prompt_id, image) in images(&prompts) {
+                    if !expected_images.insert(image.artifact_id.clone()) {
+                        return Err(AppError::InvalidRequest(
+                            "Queued image artifact is duplicated".into(),
+                        ));
                     }
+                    let root = self.image_artifact_root()?;
+                    verify_image_reference(connection, root, project_id, chat_id, image)?;
+                    verify_queued_image_identity(connection, &image.artifact_id, prompt_id)?;
                 }
                 for prompt in &mut prompts {
                     if !matches!(prompt.status, QueuedPromptStatus::OutcomeUnknown) {

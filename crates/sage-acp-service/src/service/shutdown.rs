@@ -1,65 +1,40 @@
-use sage_core::sync::lock;
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
-use super::*;
+use sage_acp_runtime::{BoundedThread, HostError, RuntimeHost, ThreadWaitError};
+use sage_binding_codex::CodexDiscoveryRunError;
+use sage_core::sync::lock;
+
+use super::AcpService;
 
 impl AcpService {
-    pub fn shutdown_blocking(&self) -> Result<(), sage_acp_runtime::HostError> {
+    pub fn shutdown_blocking(&self) -> Result<(), HostError> {
         self.delegation.shutdown();
         self.idle_release.stop();
-        let started = Instant::now();
-        let budget = sage_acp_core::close_budget();
-        self.close_agent_tabs_for_shutdown(started + budget);
+        let deadline = RuntimeHost::close_deadline();
+        self.close_agent_tabs_for_shutdown(deadline);
         self.clear_lane_channels();
-        let mut failure = None;
-        if let Err(error) = self
-            .codex_discovery
-            .shutdown(budget.saturating_sub(started.elapsed()))
-        {
-            failure = Some(map_discovery_shutdown(error));
-        }
-        self.codex_auth.invalidate();
-        self.shutdown_codex_recovery(started + budget)?;
-        let mut runtime_failure = None;
-        let runtimes: Vec<_> = self
-            .lanes()
-            .filter_map(|lane| lane.runtime.begin_shutdown().map(|runtime| (lane, runtime)))
-            .collect();
-        let outcomes =
-            sage_acp_core::close_all(&runtimes, |(_, runtime)| runtime.shutdown(started + budget));
-        let mut slot_failure = None;
-        for ((lane, _), outcome) in runtimes.iter().zip(outcomes) {
-            if let Err(error) = outcome {
-                if lane.runtime.shutdown_failed().is_err() {
-                    slot_failure = Some(sage_acp_runtime::HostError::RecoveryRequired);
-                }
-                runtime_failure.get_or_insert(error);
-            }
-        }
-        if let Some(error) = slot_failure.or(runtime_failure) {
-            return Err(error);
-        }
-        let remaining = (started + budget).saturating_duration_since(Instant::now());
-        if let Err(error) = self.stop_notifier(remaining) {
-            failure.get_or_insert(error);
-        }
-        self.journal.close_when_drained();
-        if let Err(error) =
-            self.wait_journal((started + budget).saturating_duration_since(Instant::now()))
-        {
-            self.journal.shutdown();
-            failure.get_or_insert(error);
-        }
+        let discovery = self.stop_discovery(deadline);
+        self.shutdown_codex_recovery(deadline)?;
+        self.close_runtimes(deadline)?;
+        let notifier = self.stop_notifier(deadline);
+        let journal = self.close_journal(deadline);
         let unfinished = self
             .lanes()
             .filter(|lane| lane.runtime.finish_shutdown().is_err())
             .count();
-        if unfinished != 0 {
-            failure.get_or_insert(sage_acp_runtime::HostError::RecoveryRequired);
-        }
+        let lanes = match unfinished {
+            0 => Ok(()),
+            _ => Err(HostError::RecoveryRequired),
+        };
         self.codex_shared_hosts
-            .shutdown_all(Instant::now() + sage_acp_core::close_budget());
-        failure.map_or(Ok(()), Err)
+            .shutdown_all(RuntimeHost::close_deadline());
+        discovery.and(notifier).and(journal).and(lanes)
     }
 
     fn clear_lane_channels(&self) {
@@ -69,37 +44,67 @@ impl AcpService {
         }
     }
 
-    fn stop_notifier(&self, timeout: Duration) -> Result<(), sage_acp_runtime::HostError> {
-        let Some(notifier) = self.notifier.as_ref().map(Arc::clone) else {
+    fn stop_discovery(&self, deadline: Instant) -> Result<(), HostError> {
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        self.codex_discovery
+            .shutdown(timeout)
+            .map_err(|error| match error {
+                CodexDiscoveryRunError::Timeout => HostError::Deadline,
+                CodexDiscoveryRunError::Cleanup => HostError::RecoveryRequired,
+                _ => HostError::Unavailable,
+            })
+    }
+
+    fn close_runtimes(&self, deadline: Instant) -> Result<(), HostError> {
+        let runtimes: Vec<_> = self
+            .lanes()
+            .filter_map(|lane| Some((lane.runtime.begin_shutdown()?, lane)))
+            .collect();
+        let outcomes =
+            sage_acp_core::close_all(&runtimes, |(runtime, _)| runtime.shutdown(deadline));
+        let mut closed = Ok(());
+        for ((_, lane), outcome) in runtimes.iter().zip(outcomes) {
+            if outcome.is_err() {
+                let reopened = lane.runtime.shutdown_failed();
+                closed = closed
+                    .and(outcome)
+                    .and(reopened.map_err(|_| HostError::RecoveryRequired));
+            }
+        }
+        closed
+    }
+
+    fn stop_notifier(&self, deadline: Instant) -> Result<(), HostError> {
+        let Some(notifier) = self.notifier.clone() else {
             return Ok(());
         };
+        let timeout = deadline.saturating_duration_since(Instant::now());
         let clean = Arc::new(AtomicBool::new(false));
         let completed = Arc::clone(&clean);
-        let mut thread = BoundedThread::spawn("sage-acp-notifier-stop", move || {
+        BoundedThread::spawn("sage-acp-notifier-stop", move || {
             let stopped = sage_core::rt::block_on(notifier.shutdown_with_timeout(timeout));
             completed.store(stopped, Ordering::Release);
         })
-        .map_err(|_| sage_acp_runtime::HostError::Unavailable)?;
-        thread.wait(timeout).map_err(map_thread_wait)?;
-        if clean.load(Ordering::Acquire) {
-            Ok(())
-        } else {
-            Err(sage_acp_runtime::HostError::Deadline)
-        }
+        .map_err(|_| HostError::Unavailable)?
+        .wait(timeout)
+        .map_err(map_thread_wait)?;
+        clean
+            .load(Ordering::Acquire)
+            .then_some(())
+            .ok_or(HostError::Deadline)
     }
 
-    fn wait_journal(&self, timeout: Duration) -> Result<(), sage_acp_runtime::HostError> {
+    fn close_journal(&self, deadline: Instant) -> Result<(), HostError> {
+        self.journal.close_when_drained();
         let mut thread = lock(&self.journal_thread);
-        let Some(worker) = thread.as_mut() else {
-            return Ok(());
-        };
-        match worker.wait(timeout) {
-            Ok(()) => {
-                *thread = None;
-                Ok(())
-            }
-            Err(error) => Err(map_thread_wait(error)),
+        if let Some(worker) = thread.as_mut() {
+            worker
+                .wait(deadline.saturating_duration_since(Instant::now()))
+                .map_err(map_thread_wait)
+                .inspect_err(|_| self.journal.shutdown())?;
         }
+        *thread = None;
+        Ok(())
     }
 }
 
@@ -108,80 +113,29 @@ impl Drop for AcpService {
         self.delegation.shutdown();
         self.browser_attachments.retire_all();
         self.clear_lane_channels();
-        let started = Instant::now();
-        let budget = sage_acp_core::close_budget();
-        let recovery_deadline = started + budget;
-        let mut recovery_attempts = 0_u8;
-        while recovery_attempts < 2
-            && Instant::now() < recovery_deadline
-            && self.has_retained_recovery()
-            && self.shutdown_codex_recovery(recovery_deadline).is_err()
-        {
-            recovery_attempts += 1;
-        }
-        #[cfg(test)]
-        DROP_RECOVERY_ATTEMPTS.fetch_add(usize::from(recovery_attempts), Ordering::AcqRel);
-        let _ = self
-            .codex_discovery
-            .shutdown(budget.saturating_sub(started.elapsed()));
-        self.codex_auth.invalidate();
-        let mut runtime_stopped = vec![true; self.lanes.len()];
-        let runtimes: Vec<_> = self
-            .lanes()
-            .enumerate()
-            .filter_map(|(index, lane)| {
-                lane.runtime
-                    .begin_shutdown()
-                    .map(|runtime| (index, lane, runtime))
-            })
-            .collect();
-        let outcomes = sage_acp_core::close_all(&runtimes, |(_, _, runtime)| {
-            runtime.shutdown(started + budget)
-        });
-        for ((index, lane, _), outcome) in runtimes.iter().zip(outcomes) {
-            if outcome.is_err() {
-                let _ = lane.runtime.shutdown_failed();
-                runtime_stopped[*index] = false;
+        let deadline = RuntimeHost::close_deadline();
+        for _ in 0..2 {
+            if Instant::now() >= deadline
+                || !self.has_retained_recovery()
+                || self.shutdown_codex_recovery(deadline).is_ok()
+            {
+                break;
             }
         }
-        let _ = self.stop_notifier(budget.saturating_sub(started.elapsed()));
-        self.journal.close_when_drained();
-        if self
-            .wait_journal(budget.saturating_sub(started.elapsed()))
-            .is_err()
-        {
-            self.journal.shutdown();
+        let _ = self.stop_discovery(deadline);
+        let _ = self.close_runtimes(deadline);
+        let _ = self.stop_notifier(deadline);
+        let _ = self.close_journal(deadline);
+        for lane in self.lanes() {
+            let _ = lane.runtime.finish_shutdown();
         }
-        for (index, lane) in self.lanes().enumerate() {
-            if runtime_stopped[index] {
-                let _ = lane.runtime.finish_shutdown();
-            }
-        }
-        self.codex_shared_hosts.shutdown_all(started + budget);
+        self.codex_shared_hosts.shutdown_all(deadline);
     }
 }
 
-#[cfg(test)]
-pub(super) static DROP_RECOVERY_ATTEMPTS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-fn map_thread_wait(error: ThreadWaitError) -> sage_acp_runtime::HostError {
+fn map_thread_wait(error: ThreadWaitError) -> HostError {
     match error {
-        ThreadWaitError::Timeout => sage_acp_runtime::HostError::Deadline,
-        ThreadWaitError::Panicked => sage_acp_runtime::HostError::Unavailable,
-    }
-}
-
-fn map_discovery_shutdown(
-    error: sage_binding_codex::CodexDiscoveryRunError,
-) -> sage_acp_runtime::HostError {
-    match error {
-        sage_binding_codex::CodexDiscoveryRunError::Timeout => {
-            sage_acp_runtime::HostError::Deadline
-        }
-        sage_binding_codex::CodexDiscoveryRunError::Cleanup => {
-            sage_acp_runtime::HostError::RecoveryRequired
-        }
-        _ => sage_acp_runtime::HostError::Unavailable,
+        ThreadWaitError::Timeout => HostError::Deadline,
+        ThreadWaitError::Panicked => HostError::Unavailable,
     }
 }

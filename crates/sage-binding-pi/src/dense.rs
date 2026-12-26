@@ -1,7 +1,9 @@
 use serde_json::{Map, Value, json};
 
+use crate::runtime::ui_response;
 use sage_acp_core::{
-    DenseSchema, Frame, MessageFields, OrAdapterError, StructuralError, compact_dense_frame,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, DenseSchema, EgressToken,
+    Frame, HarnessReplyKind, MessageFields, StructuralError, compact_dense_frame,
 };
 
 pub(super) enum DensePiFrame {
@@ -10,114 +12,72 @@ pub(super) enum DensePiFrame {
     IgnoreNonCritical,
 }
 
-pub(super) fn cancel_ui_batch(
-    id: &str,
-) -> Result<sage_acp_core::AdapterBatch, sage_acp_core::AdapterRuntimeError> {
-    let bytes = serde_json::to_vec(&json!({
-        "type": "extension_ui_response",
-        "id": id,
-        "cancelled": true
-    }))
-    .or_frame()?;
-    let outbound = sage_acp_core::OutboundFrame::new(bytes).or_frame()?;
-    sage_acp_core::AdapterBatch::new(
-        vec![sage_acp_core::AdapterEvent::IgnoredLate],
-        vec![sage_acp_core::AdapterEgress::new(
-            outbound,
-            sage_acp_core::EgressToken::harness_reply(sage_acp_core::HarnessReplyKind::Rejected),
-        )],
-    )
+pub(super) fn cancel_ui_batch(id: &str) -> Result<AdapterBatch, AdapterRuntimeError> {
+    let token = EgressToken::harness_reply(HarnessReplyKind::Rejected);
+    let refusal = AdapterEgress::new(ui_response(id, "cancelled", true)?, token);
+    AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![refusal])
 }
 
 pub(super) fn try_compact_dense_event(
     frame: &Frame,
     error: StructuralError,
 ) -> Option<DensePiFrame> {
-    let (mut value, report) = compact_dense_frame(frame, error, &DenseSchema::PI)?;
+    let (mut value, _) = compact_dense_frame(frame, error, &DenseSchema::PI)?;
     let object = value.as_object_mut()?;
     let kind = object.text("type")?.trim().to_owned();
     if kind.is_empty() || kind.len() > 128 || kind.contains('\0') {
         return None;
     }
-
-    match kind.as_str() {
-        "response" | "extension_error" => None,
+    let (kept, did) = match kind.as_str() {
+        "response" | "extension_error" => return None,
         "extension_ui_request" => {
             let id = object
                 .text("id")
                 .filter(|id| !id.is_empty() && id.len() <= 512)?;
-            tracing::warn!(
-                structural_error = error.diagnostic_label(),
-                "Auto-cancelling structurally dense Pi extension_ui_request"
-            );
-            Some(DensePiFrame::CancelUiRequest(id.to_owned()))
+            (DensePiFrame::CancelUiRequest(id.to_owned()), "cancelled")
         }
         "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
-            normalize_tool_execution(object, &kind, report.previewed_subtrees);
-            Some(DensePiFrame::Compacted(value))
+            normalize_tool_execution(object);
+            (DensePiFrame::Compacted(value), "compacted")
         }
         "message_start" | "message_update" | "message_end" => {
-            normalize_message_event(object, &kind);
-            Some(DensePiFrame::Compacted(value))
+            if let Some(message) = object.get_mut("message").and_then(Value::as_object_mut) {
+                message.remove("details");
+                preview_to_blocks(message);
+            }
+            (DensePiFrame::Compacted(value), "compacted")
         }
         "agent_start" | "turn_start" | "turn_end" | "agent_end" | "agent_settled" => {
-            tracing::warn!(
-                pi_event_type = %kind,
-                structural_error = error.diagnostic_label(),
-                "Compacted structurally dense Pi turn lifecycle event"
-            );
-            Some(DensePiFrame::Compacted(value))
+            (DensePiFrame::Compacted(value), "compacted")
         }
-        other => {
-            tracing::warn!(
-                pi_event_type = %other,
-                structural_error = error.diagnostic_label(),
-                "Skipped structurally dense non-critical Pi event to preserve live turn"
-            );
-            Some(DensePiFrame::IgnoreNonCritical)
-        }
-    }
-}
-
-fn normalize_tool_execution(object: &mut Map<String, Value>, kind: &str, previewed: usize) {
+        _ => (DensePiFrame::IgnoreNonCritical, "skipped"),
+    };
     tracing::warn!(
         pi_event_type = %kind,
-        previewed_subtrees = previewed,
-        "Compacted structurally dense Pi tool execution event to preserve live turn"
+        structural_error = error.diagnostic_label(),
+        did,
+        "A structurally dense Pi event was cut down to preserve the live turn"
     );
-    if object.get("args").is_some_and(|val| !val.is_object()) {
-        object.insert("args".to_owned(), Value::Object(Map::new()));
+    Some(kept)
+}
+
+fn normalize_tool_execution(object: &mut Map<String, Value>) {
+    if let Some(args) = object.get_mut("args").filter(|args| !args.is_object()) {
+        *args = json!({});
     }
     for key in ["result", "partialResult"] {
-        if let Some(Value::String(preview)) = object.get(key).cloned() {
-            object.insert(
-                key.to_owned(),
-                json!({ "content": [{ "type": "text", "text": preview }] }),
-            );
-        } else if let Some(obj) = object.get_mut(key).and_then(Value::as_object_mut)
-            && let Some(Value::String(preview)) = obj.get("content").cloned()
-        {
-            obj.insert(
-                "content".to_owned(),
-                json!([{ "type": "text", "text": preview }]),
-            );
+        match object.get_mut(key) {
+            Some(result @ Value::String(_)) => {
+                *result = json!({"content": [{"type": "text", "text": result.take()}]});
+            }
+            Some(Value::Object(result)) => preview_to_blocks(result),
+            _ => {}
         }
     }
 }
 
-fn normalize_message_event(object: &mut Map<String, Value>, kind: &str) {
-    tracing::warn!(
-        pi_event_type = %kind,
-        "Compacted structurally dense Pi message event to preserve live turn"
-    );
-    let Some(message) = object.get_mut("message").and_then(Value::as_object_mut) else {
-        return;
-    };
-    message.remove("details");
-    if let Some(Value::String(preview)) = message.get("content").cloned() {
-        message.insert(
-            "content".to_owned(),
-            json!([{ "type": "text", "text": preview }]),
-        );
+fn preview_to_blocks(object: &mut Map<String, Value>) {
+    if let Some(content @ Value::String(_)) = object.get_mut("content") {
+        *content = json!([{"type": "text", "text": content.take()}]);
     }
 }

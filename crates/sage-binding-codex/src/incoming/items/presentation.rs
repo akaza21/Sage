@@ -1,10 +1,12 @@
+use std::borrow::Cow;
+
 use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     declared_test::CommandActivity,
-    intent::{NormalizedPayload, SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution},
+    intent::{NormalizedPayload, SafeResourceLocation, ToolCategory, ToolExecution},
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
@@ -12,7 +14,7 @@ use sage_core::text::clip_utf8;
 
 use super::super::{
     IngressError,
-    support::{content, sanitize, sanitize_tool_text, unsupported},
+    support::{sanitize, sanitize_tool_text, unsupported},
 };
 use super::ItemNormalization;
 use sage_images::admit::ImageAdmitError;
@@ -23,7 +25,7 @@ const ITEM_SUMMARY_BYTES: usize = 65_536;
 
 pub(super) type ToolLocations = BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>;
 
-pub(super) struct ToolPresentationInput<'a> {
+pub(super) struct ToolRow<'a> {
     pub category: ToolCategory,
     pub label: &'a str,
     pub tool_state: ToolState,
@@ -32,6 +34,53 @@ pub(super) struct ToolPresentationInput<'a> {
     pub locations: ToolLocations,
     pub command_activity: CommandActivity,
     pub execution: ToolExecution,
+}
+
+impl<'a> ToolRow<'a> {
+    pub(super) fn new(category: ToolCategory, label: &'a str, tool_state: ToolState) -> Self {
+        Self {
+            category,
+            label,
+            tool_state,
+            input_summary: None,
+            output_summary: None,
+            locations: BoundedVec::default(),
+            command_activity: CommandActivity::Ordinary,
+            execution: ToolExecution::default(),
+        }
+    }
+
+    pub(super) fn build(self) -> Result<ItemNormalization, IngressError> {
+        let payload = NormalizedPayload::ToolCall {
+            execution: self.execution,
+            category: self.category,
+            label: SafeText::new("toolLabel", self.label)?,
+            input_summary: self
+                .input_summary
+                .map(|value| SafeText::new("toolInput", value))
+                .transpose()?,
+            output_summary: self
+                .output_summary
+                .map(|value| SafeText::new("toolOutput", value))
+                .transpose()?,
+            locations: self.locations,
+            command_activity: self.command_activity,
+        };
+        Ok((
+            payload,
+            Some(self.tool_state),
+            terminal_lifecycle(self.tool_state),
+        ))
+    }
+}
+
+pub(super) fn one_location(
+    location: Option<SafeResourceLocation>,
+) -> Result<ToolLocations, IngressError> {
+    Ok(BoundedVec::new(
+        "toolLocations",
+        location.into_iter().collect(),
+    )?)
 }
 
 pub(super) fn bounded_label(value: Option<&str>, fallback: &str) -> String {
@@ -51,17 +100,6 @@ pub(super) fn bounded_label(value: Option<&str>, fallback: &str) -> String {
     label
 }
 
-pub(super) fn context_compaction(
-    _item: &Map<String, Value>,
-    _lifecycle: ItemLifecycle,
-) -> Result<ItemNormalization, IngressError> {
-    Ok((
-        NormalizedPayload::CompactionNotice,
-        None,
-        Some(ItemLifecycle::Completed),
-    ))
-}
-
 pub(super) fn bounded_summary(value: &str) -> Option<String> {
     bounded(value, sanitize)
 }
@@ -76,30 +114,11 @@ fn bounded(value: &str, redact: fn(&str) -> String) -> Option<String> {
         .filter(|value| !value.is_empty() && value.len() <= ITEM_SUMMARY_BYTES)
 }
 
-pub(super) fn execute_detail(
-    category: ToolCategory,
-    raw_command: Option<&str>,
-    display_command: Option<&str>,
-) -> Option<Box<ToolDetail>> {
-    (category == ToolCategory::Execute)
-        .then(|| {
-            display_command
-                .filter(|cmd| raw_command != Some(*cmd))
-                .and_then(|cmd| SafeText::<2048>::new("displayCommand", cmd).ok())
-                .map(|display_command| {
-                    Box::new(ToolDetail::Execute {
-                        display_command: Some(display_command),
-                    })
-                })
-        })
-        .flatten()
-}
-
 pub(super) fn bounded_command_summary(value: &str) -> String {
     clip_utf8(value, ITEM_SUMMARY_BYTES).to_owned()
 }
 
-pub(super) fn parse_tool_state(status: &str) -> Option<ToolState> {
+pub(crate) fn parse_tool_state(status: &str) -> Option<ToolState> {
     match status {
         "inProgress" => Some(ToolState::InProgress),
         "completed" => Some(ToolState::Completed),
@@ -138,27 +157,6 @@ pub(super) fn lenient_tool_state(item: &Map<String, Value>, lifecycle: ItemLifec
         })
 }
 
-pub(super) fn tool_with_summary(
-    item: &Map<String, Value>,
-    lifecycle: ItemLifecycle,
-    category: ToolCategory,
-    label: &str,
-    input_summary: Option<String>,
-    output_summary: Option<String>,
-    locations: ToolLocations,
-) -> Result<ItemNormalization, IngressError> {
-    tool_with_summary_status(ToolPresentationInput {
-        category,
-        label,
-        tool_state: declared_tool_state(item, lifecycle),
-        input_summary,
-        output_summary,
-        locations,
-        command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution::default(),
-    })
-}
-
 pub(super) fn terminal_lifecycle(tool_state: ToolState) -> Option<ItemLifecycle> {
     match tool_state {
         ToolState::Completed => Some(ItemLifecycle::Completed),
@@ -166,41 +164,6 @@ pub(super) fn terminal_lifecycle(tool_state: ToolState) -> Option<ItemLifecycle>
         ToolState::Declined => Some(ItemLifecycle::Cancelled),
         _ => None,
     }
-}
-
-pub(super) fn tool_with_summary_status(
-    input: ToolPresentationInput<'_>,
-) -> Result<ItemNormalization, IngressError> {
-    let ToolPresentationInput {
-        category,
-        label,
-        tool_state,
-        input_summary,
-        output_summary,
-        locations,
-        command_activity,
-        execution,
-    } = input;
-    let terminal = terminal_lifecycle(tool_state);
-    let label = SafeText::new("toolLabel", label).map_err(content)?;
-    let input_summary = input_summary
-        .map(|value| SafeText::new("toolInput", value))
-        .transpose()
-        .map_err(content)?;
-    let output_summary = output_summary
-        .map(|value| SafeText::new("toolOutput", value))
-        .transpose()
-        .map_err(content)?;
-    let payload = NormalizedPayload::ToolCall {
-        execution,
-        category,
-        label,
-        input_summary,
-        output_summary,
-        locations,
-        command_activity,
-    };
-    Ok((payload, Some(tool_state), terminal))
 }
 
 pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalization, IngressError> {
@@ -228,15 +191,11 @@ pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalizati
                 | "completed"
         )
     });
-    let agent_key = if is_call {
-        None
-    } else {
-        item.text("agentThreadId")
-    }
-    .filter(|value| !value.is_empty() && value.len() <= 512)
-    .map(|value| SafeText::new("agentKey", value))
-    .transpose()
-    .map_err(content)?;
+    let agent_key = item
+        .text("agentThreadId")
+        .filter(|value| !is_call && !value.is_empty() && value.len() <= 512)
+        .map(|value| SafeText::new("agentKey", value))
+        .transpose()?;
     let receiver_ids = item
         .list("receiverThreadIds")
         .into_iter()
@@ -245,8 +204,7 @@ pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalizati
         .filter_map(Value::as_str)
         .filter(|value| !value.is_empty() && value.len() <= 512)
         .map(|value| SafeText::new("agentKey", value))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(content)?;
+        .collect::<Result<Vec<_>, _>>()?;
     let states = item.object("agentsStates");
     let agent_states = receiver_ids
         .iter()
@@ -262,33 +220,27 @@ pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalizati
                     | "shutdown"
                     | "notFound"
             )
-            .then(|| {
-                SafeText::new("agentState", status)
-                    .ok()
-                    .map(|state| (id.clone(), state))
-            })
-            .flatten()
+            .then_some(())?;
+            Some((id.clone(), SafeText::new("agentState", status).ok()?))
         })
         .collect();
-    let display = subagent_display_label(item);
     let label = if is_call {
-        operation.unwrap_or("Subagent")
+        operation
     } else {
-        display
+        subagent_name(item)
     };
     let allow_spawn_meta = is_call || operation == Some("started");
     Ok((
         NormalizedPayload::Collaboration {
-            label: SafeText::new("activityLabel", label).map_err(content)?,
+            label: SafeText::new("activityLabel", label.unwrap_or("Subagent"))?,
             message: None,
             receiver_labels: BoundedVec::default(),
             operation: operation
                 .map(|value| SafeText::new("operation", value))
-                .transpose()
-                .map_err(content)?,
+                .transpose()?,
             agent_key,
-            agent_keys: BoundedVec::new("agentKeys", receiver_ids).map_err(content)?,
-            agent_states: BoundedVec::new("agentStates", agent_states).map_err(content)?,
+            agent_keys: BoundedVec::new("agentKeys", receiver_ids)?,
+            agent_states: BoundedVec::new("agentStates", agent_states)?,
             model: spawn_text(item, allow_spawn_meta, "model"),
             reasoning_effort: spawn_text(item, allow_spawn_meta, "reasoningEffort"),
         },
@@ -297,43 +249,28 @@ pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalizati
     ))
 }
 
-fn subagent_display_label(item: &Map<String, Value>) -> &str {
-    let Some(raw) = item.text("agentPath") else {
-        return "Subagent";
-    };
+fn subagent_name(item: &Map<String, Value>) -> Option<&str> {
+    let raw = item.text("agentPath")?;
     if raw.is_empty()
         || raw.len() > 512
         || raw
             .chars()
             .any(|ch| ch.is_control() || matches!(ch, '\\' | ':'))
     {
-        return "Subagent";
+        return None;
     }
     if !raw.contains('/') {
-        return raw;
+        return Some(raw);
     }
-    let Some(rest) = raw.strip_prefix("/root/") else {
-        return "Subagent";
-    };
-    if rest.is_empty() {
-        return "Subagent";
-    }
-    let mut leaf = None;
-    for segment in rest.split('/') {
-        if segment.is_empty()
-            || segment == "."
-            || segment == ".."
-            || !segment
+    let path = raw.strip_prefix("/root/")?;
+    let well_formed = path.split('/').all(|segment| {
+        !matches!(segment, "" | "." | "..")
+            && segment
                 .chars()
                 .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ' '))
-        {
-            return "Subagent";
-        }
-        leaf = Some(segment);
-    }
-    leaf.map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("Subagent")
+    });
+    let leaf = path.rsplit('/').next()?.trim();
+    (well_formed && !leaf.is_empty()).then_some(leaf)
 }
 
 fn spawn_text<const N: usize>(
@@ -351,10 +288,10 @@ fn spawn_text<const N: usize>(
         .and_then(|value| SafeText::new(field, value).ok())
 }
 
-pub(super) fn normalize_image_data_url(raw: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn normalize_image_data_url(raw: &str) -> Cow<'_, str> {
     let trimmed = raw.trim();
     if trimmed.starts_with("data:") {
-        return std::borrow::Cow::Borrowed(trimmed);
+        return Cow::Borrowed(trimmed);
     }
     let mime = if trimmed.starts_with("/9j/") {
         "image/jpeg"
@@ -363,15 +300,14 @@ pub(super) fn normalize_image_data_url(raw: &str) -> std::borrow::Cow<'_, str> {
     } else {
         "image/png"
     };
-    std::borrow::Cow::Owned(format!("data:{mime};base64,{trimmed}"))
+    Cow::Owned(format!("data:{mime};base64,{trimmed}"))
 }
 
 pub(super) fn rejected_image(
-    kind: &str,
     reason: ImageAdmitError,
 ) -> Result<Option<ItemNormalization>, IngressError> {
     Ok(Some((
-        unsupported(kind, reason.unsupported_summary())?,
+        unsupported("imageGeneration", reason.unsupported_summary())?,
         None,
         Some(ItemLifecycle::Unsupported),
     )))

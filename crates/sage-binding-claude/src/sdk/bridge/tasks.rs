@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 
 use serde_json::Value;
 
-use super::notices::{TASK_PREFIX, activity, activity_with_command, clip};
+use super::notices::{TASK_PREFIX, activity, clip};
 use super::{Inbound, SdkBridge};
 use sage_acp_protocol::intent::session_event::{
     SESSION_ACTIVITY_COMMAND_LINE_BYTES, SESSION_ACTIVITY_LABEL_BYTES, SessionActivityState,
@@ -127,7 +127,7 @@ impl SdkBridge {
                 sage_acp_core::OutputSource::File { path, identity },
             );
         }
-        activity_with_command(
+        activity(
             inbound,
             &id,
             kind,
@@ -150,7 +150,7 @@ impl SdkBridge {
         };
         let id = format!("run:{}", self.tasks.own_runs);
         let state = SessionActivityState::Completed;
-        activity(inbound, &id, "harnessRun", &label, state, None);
+        activity(inbound, &id, "harnessRun", &label, state, None, None);
     }
 }
 

@@ -65,7 +65,7 @@ impl AcpService {
             result,
             Err(HostError::DeliveryUnknown | HostError::RecoveryRequired)
         ) {
-            self.retain_config_effect_recovery(owner, host);
+            self.retain_config_effect_recovery(&owner, &host);
         }
         matches!(result, Ok(NativeRpcReply::Released))
     }

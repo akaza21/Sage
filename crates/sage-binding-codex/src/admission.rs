@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use sage_domain::harness::HarnessCharacterisation;
+use crate::degrade::ObservedBuild;
 
 pub const BINDING_ID: &str = "codex-app-server";
 
@@ -14,21 +14,15 @@ pub struct EntrypointIdentity {
 #[derive(Debug)]
 pub struct AdmittedCodexBinding {
     entrypoint: EntrypointIdentity,
-    observed: Option<ObservedEntrypoint>,
-    binding_digest: [u8; 32],
-    binding_digest_hex: String,
-    artifact_digest: String,
-    harness_version: String,
-    characterisation: HarnessCharacterisation,
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    _cleanup: Option<authenticate_tests::TestCleanup>,
-}
-
-#[derive(Debug)]
-struct ObservedEntrypoint {
     codex_home: Option<String>,
     #[cfg(windows)]
     npm: Option<NpmLaunch>,
+    binding_digest: [u8; 32],
+    binding_digest_hex: String,
+    artifact_digest: String,
+    build: ObservedBuild,
+    #[cfg(all(any(test, feature = "test-support"), windows))]
+    _cleanup: Option<authenticate_tests::TestCleanup>,
 }
 
 /// What a `.cmd` launcher starts with Node, and the package it belongs to.

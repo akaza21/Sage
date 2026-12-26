@@ -5,23 +5,12 @@ use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use sage_project::ProjectRootAuthority;
 
 use super::{
-    super::{AdmittedStandardAcpBinding, binding_environment, profile_directory},
+    super::{
+        AdmittedStandardAcpBinding, StandardAcpBindingSource, binding_environment,
+        profile_directory,
+    },
     StandardAcpRuntime,
 };
-
-pub trait StandardAcpBindingSource: Send + Sync {
-    fn refresh_binding(&self) -> Option<Arc<AdmittedStandardAcpBinding>>;
-
-    fn record_sign_in(&self, _notice: &str) {}
-
-    fn record_sign_in_methods(&self, _methods: Vec<sage_domain::harness::OfferedAuthMethod>) {}
-
-    fn session_ready(&self) {}
-
-    fn usage_cell(&self) -> Option<Arc<sage_acp_protocol::usage::UsageCell>> {
-        None
-    }
-}
 
 pub struct StandardAcpRuntimeFactory {
     source: Arc<dyn StandardAcpBindingSource>,

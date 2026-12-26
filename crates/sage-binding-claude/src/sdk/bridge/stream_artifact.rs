@@ -16,7 +16,7 @@ impl SdkBridge {
                     && self.streaming_artifact_tools.len() < 8
                 {
                     self.streaming_artifact_tools.insert(index, id.to_owned());
-                    inbound.events.push(BridgeEvent::ToolInputStart {
+                    inbound.push(BridgeEvent::ToolInputStart {
                         id: id.to_owned(),
                         name: name.to_owned(),
                     });
@@ -30,7 +30,7 @@ impl SdkBridge {
                     && !partial_json.is_empty()
                     && let Some(id) = self.streaming_artifact_tools.get(&index)
                 {
-                    inbound.events.push(BridgeEvent::ToolInputDelta {
+                    inbound.push(BridgeEvent::ToolInputDelta {
                         id: id.clone(),
                         partial_json: partial_json.to_owned(),
                     });
@@ -40,7 +40,7 @@ impl SdkBridge {
                 if let Some(index) = event.number("index")
                     && let Some(id) = self.streaming_artifact_tools.remove(&index)
                 {
-                    inbound.events.push(BridgeEvent::ToolInputStop { id });
+                    inbound.push(BridgeEvent::ToolInputStop { id });
                 }
             }
             _ => {}

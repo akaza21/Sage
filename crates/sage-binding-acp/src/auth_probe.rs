@@ -1,7 +1,7 @@
 use sage_acp_core::MessageFields;
 use std::{
-    ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
+    process::Stdio,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -12,8 +12,7 @@ use serde_json::{Value, json};
 use sage_domain::harness::OfferedAuthMethod;
 
 use super::{
-    AdmittedStandardAcpBinding, StandardAcpHandshake,
-    antigravity_probe::{binding_environment, profile_directory, spawn_contained},
+    AdmittedStandardAcpBinding, StandardAcpHandshake, antigravity_probe::ContainedChild,
     runtime::auth::parse_auth_methods,
 };
 
@@ -50,34 +49,18 @@ fn run_acp_auth_session(
     binding
         .revalidate()
         .map_err(|_| StandardAcpAuthError::LaunchUnavailable)?;
-    let environment = binding_environment(binding);
-    let cwd = profile_directory(&environment).ok_or(StandardAcpAuthError::LaunchUnavailable)?;
-    let mut args: Vec<OsString> = Vec::new();
-    args.extend(binding.profile().fixed_args.iter().map(OsString::from));
-    args.extend(binding.extension().args.iter().map(OsString::from));
     let mut handshake = StandardAcpHandshake::new(binding.profile());
     let init_request = handshake
         .initialize()
         .map_err(|_| StandardAcpAuthError::Protocol)?;
-
-    let mut spawned = spawn_contained(
-        &binding.candidate().runtime.path,
-        &args,
-        &environment,
-        &cwd,
-        true,
-        false,
-    )
-    .ok_or(StandardAcpAuthError::LaunchUnavailable)?;
-    let mut stdin = spawned
-        .child
+    let args = binding.launch_args(&[]);
+    let mut spawned = ContainedChild::spawn(binding, &args, Stdio::piped(), Stdio::null())
+        .ok_or(StandardAcpAuthError::LaunchUnavailable)?;
+    let child = &mut spawned.child;
+    let (mut stdin, stdout) = child
         .stdin
         .take()
-        .ok_or(StandardAcpAuthError::Protocol)?;
-    let stdout = spawned
-        .child
-        .stdout
-        .take()
+        .zip(child.stdout.take())
         .ok_or(StandardAcpAuthError::Protocol)?;
     let (tx, rx) = mpsc::sync_channel::<Value>(8);
     let reader = thread::spawn(move || {
@@ -95,11 +78,14 @@ fn run_acp_auth_session(
     });
 
     let deadline = Instant::now() + timeout;
-    let outcome = (|| -> Result<Option<Vec<OfferedAuthMethod>>, StandardAcpAuthError> {
-        writeln!(stdin, "{init_request}")
+    let mut ask = |id, request: Value| {
+        writeln!(stdin, "{request}")
             .and_then(|()| stdin.flush())
             .map_err(|_| StandardAcpAuthError::Protocol)?;
-        let init_reply = recv_response_id(&rx, 1, deadline)?;
+        recv_response_id(&rx, id, deadline)
+    };
+    let outcome = (|| {
+        let init_reply = ask(1, init_request)?;
         handshake
             .accept_initialize(&init_reply)
             .map_err(|_| StandardAcpAuthError::Protocol)?;
@@ -107,16 +93,13 @@ fn run_acp_auth_session(
         let Some(method_id) = method_id else {
             return Ok(Some(methods));
         };
-        let auth_req = json!({
+        let auth_request = json!({
             "jsonrpc": "2.0",
             "id": 2,
             "method": "authenticate",
             "params": { "methodId": method_id }
         });
-        writeln!(stdin, "{auth_req}")
-            .and_then(|()| stdin.flush())
-            .map_err(|_| StandardAcpAuthError::Protocol)?;
-        let auth_reply = recv_response_id(&rx, 2, deadline)?;
+        let auth_reply = ask(2, auth_request)?;
         if auth_reply.get("error").is_some() {
             return Err(StandardAcpAuthError::Rejected);
         }

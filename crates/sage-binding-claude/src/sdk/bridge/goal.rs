@@ -13,9 +13,8 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 impl SdkBridge {
     pub(in crate::sdk) fn goal_capabilities(&self) -> GoalCapabilities {
-        let supported = self.goals_enabled;
+        let supported = self.goal != GoalState::Unsupported;
         GoalCapabilities {
-            observes: false,
             set: supported,
             clear: supported,
             ..Default::default()
@@ -23,12 +22,12 @@ impl SdkBridge {
     }
 
     pub(super) fn goal_support(&mut self, commands: &[AvailableCommand]) {
-        self.goals_enabled = commands.iter().any(|command| {
+        let supported = commands.iter().any(|command| {
             command.name == GOAL_COMMAND && command.source == CommandSource::Builtin
         });
-        if !self.goals_enabled {
+        if !supported {
             self.goal = GoalState::Unsupported;
-        } else if matches!(self.goal, GoalState::Unsupported) {
+        } else if self.goal == GoalState::Unsupported {
             self.goal = GoalState::Unavailable;
         }
     }
@@ -42,10 +41,9 @@ impl SdkBridge {
     }
 
     pub(super) fn active_goal(&mut self, sdk: &Value) {
-        if !self.goals_enabled {
-            return;
-        }
-        if sdk.text("session_id") != Some(self.session_id.as_str()) {
+        if self.goal == GoalState::Unsupported
+            || sdk.text("session_id") != Some(self.session_id.as_str())
+        {
             return;
         }
         self.goal = match sdk.get("value") {

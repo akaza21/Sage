@@ -75,12 +75,13 @@ struct TurnSlot {
     turn_id: Option<SageTurnId>,
 }
 
+/// Dropping a lease or a reservation never frees its slot: only proven
+/// zero-process convergence, a durable terminal or explicit recovery does.
 #[derive(Debug)]
 pub struct TreeLease {
     inner: Arc<Mutex<State>>,
     token: u64,
     owner: RuntimeOwner,
-    converged: bool,
 }
 
 #[derive(Debug)]
@@ -88,7 +89,6 @@ pub struct TurnReservation {
     inner: Arc<Mutex<State>>,
     token: u64,
     tree_token: u64,
-    completed: bool,
 }
 
 #[derive(Debug)]
@@ -97,7 +97,48 @@ pub struct RunningTurnLease {
     token: u64,
     tree_token: u64,
     turn_id: SageTurnId,
-    terminal_committed: bool,
+}
+
+impl State {
+    fn leased_tree(&mut self, lease: &TreeLease) -> Result<&mut TreeSlot, SchedulerError> {
+        let tree = self.tree.as_mut().ok_or(SchedulerError::StaleToken)?;
+        if tree.token != lease.token || tree.owner != lease.owner {
+            return Err(SchedulerError::StaleOwner);
+        }
+        Ok(tree)
+    }
+
+    fn idle_tree(&mut self) -> Result<&mut TreeSlot, SchedulerError> {
+        if self.turn.is_some() {
+            return Err(SchedulerError::TurnStillActive);
+        }
+        self.tree.as_mut().ok_or(SchedulerError::StaleToken)
+    }
+
+    fn reserved_turn(
+        &mut self,
+        token: u64,
+        tree_token: u64,
+    ) -> Result<&mut TurnSlot, SchedulerError> {
+        self.turn
+            .as_mut()
+            .filter(|turn| turn.token == token && turn.tree_token == tree_token)
+            .ok_or(SchedulerError::StaleToken)
+    }
+
+    fn clear_turn(
+        &mut self,
+        token: u64,
+        tree_token: u64,
+        turn_id: Option<&SageTurnId>,
+    ) -> Result<(), SchedulerError> {
+        if self.reserved_turn(token, tree_token)?.turn_id.as_ref() != turn_id {
+            return Err(SchedulerError::StaleToken);
+        }
+        self.turn = None;
+        self.idle_since = Instant::now();
+        Ok(())
+    }
 }
 
 impl Default for Scheduler {
@@ -135,7 +176,6 @@ impl Scheduler {
             inner: Arc::clone(&self.inner),
             token,
             owner,
-            converged: false,
         })
     }
 
@@ -151,12 +191,7 @@ impl Scheduler {
 
     pub fn begin_idle_drain(&self, owner: &RuntimeOwner) -> Result<(), SchedulerError> {
         let mut state = self.lock();
-        if state.turn.is_some() {
-            return Err(SchedulerError::TurnStillActive);
-        }
-        let Some(tree) = state.tree.as_mut() else {
-            return Err(SchedulerError::StaleToken);
-        };
+        let tree = state.idle_tree()?;
         if &tree.owner != owner {
             return Err(SchedulerError::StaleOwner);
         }
@@ -169,12 +204,7 @@ impl Scheduler {
 
     pub fn cancel_idle_drain(&self, owner: &RuntimeOwner) -> Result<(), SchedulerError> {
         let mut state = self.lock();
-        if state.turn.is_some() {
-            return Err(SchedulerError::TurnStillActive);
-        }
-        let Some(tree) = state.tree.as_mut() else {
-            return Err(SchedulerError::StaleToken);
-        };
+        let tree = state.idle_tree()?;
         if &tree.owner != owner || !tree.draining {
             return Err(SchedulerError::StaleOwner);
         }
@@ -225,11 +255,7 @@ impl TreeLease {
 
     pub fn reserve_turn(&self) -> Result<TurnReservation, SchedulerError> {
         let mut state = lock(&self.inner);
-        let tree = state.tree.as_ref().ok_or(SchedulerError::StaleToken)?;
-        if tree.token != self.token || tree.owner != self.owner {
-            return Err(SchedulerError::StaleOwner);
-        }
-        if tree.draining {
+        if state.leased_tree(self)?.draining {
             return Err(SchedulerError::TreeCapacity);
         }
         if state.turn.is_some() {
@@ -246,7 +272,6 @@ impl TreeLease {
             inner: Arc::clone(&self.inner),
             token,
             tree_token: self.token,
-            completed: false,
         })
     }
 
@@ -254,158 +279,72 @@ impl TreeLease {
     /// committed. An already-owned Turn remains charged until its own durable
     /// terminal, allowing cancellation/teardown to converge in order.
     pub fn begin_draining(&self) -> Result<(), SchedulerError> {
-        let mut state = lock(&self.inner);
-        let tree = state.tree.as_mut().ok_or(SchedulerError::StaleToken)?;
-        if tree.token != self.token || tree.owner != self.owner {
-            return Err(SchedulerError::StaleOwner);
-        }
-        tree.draining = true;
+        lock(&self.inner).leased_tree(self)?.draining = true;
         Ok(())
     }
 
     pub fn zero_process_converged(self) -> Result<(), SchedulerError> {
-        match self.zero_process_converged_retained() {
-            Ok(()) => Ok(()),
-            Err((_lease, error)) => Err(error),
-        }
+        self.release()
     }
 
-    pub fn zero_process_converged_retained(mut self) -> Result<(), (Self, SchedulerError)> {
+    pub fn zero_process_converged_retained(self) -> Result<(), (Self, SchedulerError)> {
+        let released = self.release();
+        released.map_err(|error| (self, error))
+    }
+
+    fn release(&self) -> Result<(), SchedulerError> {
         let mut state = lock(&self.inner);
-        let Some(tree) = state.tree.as_ref() else {
-            drop(state);
-            return Err((self, SchedulerError::StaleToken));
-        };
-        if tree.token != self.token || tree.owner != self.owner {
-            drop(state);
-            return Err((self, SchedulerError::StaleOwner));
-        }
-        if state.turn.is_some() {
-            drop(state);
-            return Err((self, SchedulerError::TurnStillActive));
-        }
+        state.leased_tree(self)?;
+        state.idle_tree()?;
         state.tree = None;
-        self.converged = true;
         Ok(())
-    }
-}
-
-impl Drop for TreeLease {
-    fn drop(&mut self) {
-        // Unexpected loss of native ownership does not advertise capacity.
-        // Recovery/teardown must prove zero-process convergence explicitly.
-        let _ = self.converged;
     }
 }
 
 impl TurnReservation {
     #[cfg(any(test, feature = "test-support"))]
     pub fn bind(self, turn_id: SageTurnId) -> Result<RunningTurnLease, SchedulerError> {
-        match self.bind_retained(turn_id) {
-            Ok(lease) => Ok(lease),
-            Err((_reservation, error)) => Err(error),
-        }
+        self.bind_retained(turn_id).map_err(|(_, error)| error)
     }
 
     pub fn bind_retained(
-        mut self,
+        self,
         turn_id: SageTurnId,
     ) -> Result<RunningTurnLease, (Self, SchedulerError)> {
-        let mut state = lock(&self.inner);
-        let Some(turn) = state.turn.as_mut() else {
-            drop(state);
-            return Err((self, SchedulerError::StaleToken));
-        };
-        if turn.token != self.token || turn.tree_token != self.tree_token {
-            drop(state);
-            return Err((self, SchedulerError::StaleToken));
+        if let Err(error) = self.assign(&turn_id) {
+            return Err((self, error));
         }
-        if turn.turn_id.is_some() {
-            drop(state);
-            return Err((self, SchedulerError::TurnCapacity));
-        }
-        turn.turn_id = Some(turn_id.clone());
-        drop(state);
-        self.completed = true;
         Ok(RunningTurnLease {
-            inner: Arc::clone(&self.inner),
+            inner: self.inner,
             token: self.token,
             tree_token: self.tree_token,
             turn_id,
-            terminal_committed: false,
         })
     }
 
-    pub fn abort_before_durable_commit(mut self) -> Result<(), SchedulerError> {
-        clear_turn(&self.inner, self.token, self.tree_token, None)?;
-        self.completed = true;
+    fn assign(&self, turn_id: &SageTurnId) -> Result<(), SchedulerError> {
+        let mut state = lock(&self.inner);
+        let turn = state.reserved_turn(self.token, self.tree_token)?;
+        if turn.turn_id.is_some() {
+            return Err(SchedulerError::TurnCapacity);
+        }
+        turn.turn_id = Some(turn_id.clone());
         Ok(())
     }
-}
 
-impl Drop for TurnReservation {
-    fn drop(&mut self) {
-        // An unexplained drop may follow an unknown commit outcome, so the
-        // reservation remains charged until explicit recovery.
-        let _ = self.completed;
+    pub fn abort_before_durable_commit(self) -> Result<(), SchedulerError> {
+        lock(&self.inner).clear_turn(self.token, self.tree_token, None)
     }
 }
 
 impl RunningTurnLease {
-    pub fn terminal_committed(mut self) -> Result<(), SchedulerError> {
+    pub fn terminal_committed(self) -> Result<(), SchedulerError> {
         let mut state = lock(&self.inner);
-        let tree = state.tree.as_ref().ok_or(SchedulerError::StaleToken)?;
-        if tree.token != self.tree_token {
+        if state.tree.as_ref().map(|tree| tree.token) != Some(self.tree_token) {
             return Err(SchedulerError::StaleToken);
         }
-        clear_turn_in(
-            &mut state,
-            &self.inner,
-            self.token,
-            self.tree_token,
-            Some(&self.turn_id),
-        )?;
-        self.terminal_committed = true;
-        Ok(())
+        state.clear_turn(self.token, self.tree_token, Some(&self.turn_id))
     }
-}
-
-impl Drop for RunningTurnLease {
-    fn drop(&mut self) {
-        // Capacity remains charged unless a durable terminal was committed.
-        let _ = self.terminal_committed;
-    }
-}
-
-fn clear_turn(
-    inner: &Mutex<State>,
-    token: u64,
-    tree_token: u64,
-    turn_id: Option<&SageTurnId>,
-) -> Result<(), SchedulerError> {
-    let mut state = lock(inner);
-    clear_turn_in(&mut state, inner, token, tree_token, turn_id)
-}
-
-fn clear_turn_in(
-    state: &mut State,
-    _inner: &Mutex<State>,
-    token: u64,
-    tree_token: u64,
-    turn_id: Option<&SageTurnId>,
-) -> Result<(), SchedulerError> {
-    let turn = state.turn.as_ref().ok_or(SchedulerError::StaleToken)?;
-    if turn.token != token || turn.tree_token != tree_token {
-        return Err(SchedulerError::StaleToken);
-    }
-    match (&turn.turn_id, turn_id) {
-        (None, None) => {}
-        (Some(current), Some(expected)) if current == expected => {}
-        _ => return Err(SchedulerError::StaleToken),
-    }
-    state.turn = None;
-    state.idle_since = Instant::now();
-    Ok(())
 }
 
 fn take_token(state: &mut State) -> Result<u64, SchedulerError> {

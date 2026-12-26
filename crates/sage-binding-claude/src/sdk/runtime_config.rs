@@ -1,4 +1,4 @@
-use crate::{known_mode, manifest, mode_change_admitted, option_target_mode, wider_mode};
+use crate::{known_mode, manifest, mode_change_admitted, wider_mode};
 use sage_acp_core::panel;
 use sage_acp_core::{
     AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError, AvailableCommand,
@@ -10,14 +10,14 @@ use std::sync::Arc;
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{
-        ExternalId,
+        CapabilitySnapshotV1, ExternalId,
         session_event::{SessionNotice, SessionNoticeLevel, SessionScopedEvent},
     },
     session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigValue, SessionConfig},
 };
 
 use super::super::{bridge::BridgeCommand, config::SessionSettings};
-use super::{ClaudeSdkRuntime, SdkBridge, Sent, sdk_frame};
+use super::{ClaudeSdkRuntime, Sent};
 use sage_acp_core::CommandState;
 
 pub(in crate::sdk) struct ActiveSdkSession {
@@ -31,14 +31,7 @@ pub(in crate::sdk) struct ActiveTurn {
     pub(super) client_request_id: String,
     pub(super) external_turn_id: ExternalId,
     pub(super) client_message_id: RequiredText<512>,
-    pub(super) cancel_written: bool,
     pub(super) native_mode: &'static str,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::sdk) enum DeliveryUnknown {
-    Request(u64),
-    Notification,
 }
 
 pub(in crate::sdk) enum InflightOutcome {
@@ -46,7 +39,6 @@ pub(in crate::sdk) enum InflightOutcome {
     Session,
     Prompt { prev_mode: Option<&'static str> },
     Config { prev_mode: Option<&'static str> },
-    Cancel,
     Other,
 }
 
@@ -64,7 +56,7 @@ impl ClaudeSdkRuntime {
         if intent.owner.session_id != self.session_id
             || intent.owner.runtime_epoch != self.epoch
             || self.pending_config
-            || self.delivery_unknown.is_some()
+            || self.delivery_unknown
         {
             return Err(AdapterRuntimeError::Operation);
         }
@@ -72,115 +64,77 @@ impl ClaudeSdkRuntime {
         if active.turn.is_some() && active.config.changes_mode(&intent.mutation) {
             return Err(AdapterRuntimeError::Operation);
         }
-        let (cmd, prev_mode) = match &intent.mutation {
+        let (command, mode) = match &intent.mutation {
             ConfigMutation::Mode(mode) => {
                 active.config.validate_mode(mode.as_str()).or_operation()?;
-                let prev = self.selected_mode;
-                self.selected_mode = known_mode(mode.as_str());
                 self.sanctioned_mode = None;
-                (BridgeCommand::SetMode(mode.as_str()), prev)
+                let mode = mode.as_str();
+                (BridgeCommand::SetMode(mode), Some(known_mode(mode)))
             }
             ConfigMutation::Option { config_id, value } => {
-                active
-                    .config
-                    .validate_value(config_id.as_str(), value)
-                    .or_operation()?;
+                let id = config_id.as_str();
+                active.config.validate_value(id, value).or_operation()?;
                 let ConfigValue::Select { value } = value else {
                     return Err(AdapterRuntimeError::Operation);
                 };
-                (
-                    BridgeCommand::SetConfig {
-                        config_id: config_id.as_str(),
-                        value: value.as_str(),
-                    },
-                    None,
-                )
+                let command = BridgeCommand::SetConfig {
+                    config_id: id,
+                    value: value.as_str(),
+                };
+                (command, None)
             }
         };
-        let sdk = match self.bridge()?.outbound(cmd) {
-            Ok(sdk) => sdk,
-            Err(_) => {
-                if let Some(prev) = prev_mode {
-                    self.selected_mode = Some(prev);
-                }
-                return Err(AdapterRuntimeError::UnsupportedCommand);
-            }
-        };
-        let sent = SdkBridge::sent(&sdk).or_frame()?;
-        let frame = match sdk_frame(&sdk) {
-            Ok(frame) => frame,
-            Err(error) => {
-                if let Some(prev) = prev_mode {
-                    self.selected_mode = Some(prev);
-                }
-                self.bridge()?.undo(&sent);
-                return Err(error);
-            }
-        };
-        let id = self.reserve_request_id()?;
+        let sdk = self
+            .bridge()?
+            .outbound(command)
+            .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
+        let prev_mode = mode.and(self.selected_mode);
+        let egress = self.request(&sdk, InflightOutcome::Config { prev_mode })?;
         self.pending_config = true;
-        let token = EgressToken::request(id);
-        self.push_inflight(token.clone(), sent, InflightOutcome::Config { prev_mode });
-        Ok(Some(AdapterEgress::new(frame, token)))
+        self.selected_mode = mode.unwrap_or(self.selected_mode);
+        Ok(Some(egress))
     }
 
     pub(super) fn apply_mode_updated(
         &mut self,
-        mode: String,
-        batch: &mut AdapterBatchBuilder,
-    ) -> Result<bool, AdapterRuntimeError> {
-        let Some(active) = self.active.as_mut() else {
-            return Ok(false);
-        };
-        let prev = active.config.current_mode().map(str::to_owned);
-        let id = ConfigId::new("modeId", &mode).or_frame()?;
-        active.config.set_current_mode(id).or_frame()?;
-        let changed = prev.as_deref() != Some(mode.as_str());
-        self.pending_config = false;
-        self.recompute_command_placement()?;
-        if changed && !self.mode_change_allowed(&mode) {
-            self.push_mode_violation(&mode, batch)?;
-            return Ok(true);
-        }
-        Ok(false)
+        mode: &str,
+    ) -> Result<Option<String>, AdapterRuntimeError> {
+        self.config_changed(|config| {
+            let id = ConfigId::new("modeId", mode).or_frame()?;
+            config.set_current_mode(id).or_frame()
+        })
     }
 
     pub(super) fn apply_config_updated(
         &mut self,
-        settings: SessionSettings,
-        batch: &mut AdapterBatchBuilder,
-    ) -> Result<bool, AdapterRuntimeError> {
-        self.pending_config = false;
-        let Some(active) = self.active.as_mut() else {
-            return Ok(false);
-        };
-        let before = active.config.current_mode().map(str::to_owned);
-        let options = settings.config_options().or_frame()?;
-        let mut candidate = SessionConfig {
-            modes: active.config.modes.clone(),
-            config_options: options,
-            confirmed_model: active.config.confirmed_model.clone(),
-            confirmed_effort: active.config.confirmed_effort.clone(),
-            unreported: Default::default(),
-        };
-        candidate.validate().or_frame()?;
-        candidate.follow_mode_option();
-        active.config = candidate;
-        let after = active.config.current_mode().map(str::to_owned);
-        self.recompute_command_placement()?;
-        if let Some(next) = after.filter(|next| before.as_ref() != Some(next))
-            && !self.mode_change_allowed(&next)
-        {
-            self.push_mode_violation(&next, batch)?;
-            return Ok(true);
-        }
-        Ok(false)
+        settings: &SessionSettings,
+    ) -> Result<Option<String>, AdapterRuntimeError> {
+        self.config_changed(|config| {
+            let mut candidate = SessionConfig {
+                config_options: settings.config_options().or_frame()?,
+                unreported: Default::default(),
+                ..config.clone()
+            };
+            candidate.validate().or_frame()?;
+            candidate.follow_mode_option();
+            *config = candidate;
+            Ok(())
+        })
     }
 
-    pub(super) fn sanction_option(&mut self, option_id: &str) {
-        if self.has_open_turn() {
-            self.sanctioned_mode = option_target_mode(option_id).or(self.sanctioned_mode);
-        }
+    fn config_changed(
+        &mut self,
+        change: impl FnOnce(&mut SessionConfig) -> Result<(), AdapterRuntimeError>,
+    ) -> Result<Option<String>, AdapterRuntimeError> {
+        self.pending_config = false;
+        let Some(active) = self.active.as_mut() else {
+            return Ok(None);
+        };
+        let before = active.config.current_mode().map(str::to_owned);
+        change(&mut active.config)?;
+        let now = active.config.current_mode().map(str::to_owned);
+        self.recompute_command_placement()?;
+        Ok(now.filter(|now| before.as_ref() != Some(now) && !self.mode_change_allowed(now)))
     }
 
     pub(super) fn admitted_current_mode(&self) -> Option<&'static str> {
@@ -190,7 +144,7 @@ impl ClaudeSdkRuntime {
         (config.in_mode(current) && mode_change_admitted(widest, current)).then_some(current)
     }
 
-    pub(super) fn mode_change_allowed(&self, next: &str) -> bool {
+    fn mode_change_allowed(&self, next: &str) -> bool {
         let Some(turn) = self.active.as_ref().and_then(|active| active.turn.as_ref()) else {
             return true;
         };
@@ -230,16 +184,8 @@ impl ClaudeSdkRuntime {
             id: self.session_identity(external_id),
             event: SessionScopedEvent::Notice(notice),
         })?;
-        let sdk = self
-            .bridge()?
-            .outbound(BridgeCommand::Cancel)
-            .or_operation()?;
-        let sent = SdkBridge::sent(&sdk).or_frame()?;
-        let frame = sdk_frame(&sdk)?;
-        let token = EgressToken::cancel_notification();
-        self.push_inflight(token.clone(), sent, InflightOutcome::Cancel);
-        batch.push_egress(AdapterEgress::new(frame, token))?;
-        Ok(())
+        let cancel = self.cancel_egress()?;
+        batch.push_egress(cancel)
     }
 
     pub(super) fn apply_commands(
@@ -247,31 +193,23 @@ impl ClaudeSdkRuntime {
         commands: Vec<AvailableCommand>,
     ) -> Result<(), AdapterRuntimeError> {
         let active = self.active.as_ref().or_frame()?;
-        let first = panels();
-        let routed: Vec<_> = first
-            .iter()
-            .map(|own| {
-                let builtin = commands.iter().position(|harness| {
-                    harness.name == own.name && harness.source == CommandSource::Builtin
-                });
-                match builtin {
-                    Some(index) => AvailableCommand {
-                        dispatch: own.dispatch.clone(),
-                        input_hint: own.input_hint.clone(),
-                        ..commands[index].clone()
-                    },
-                    None => own.clone(),
-                }
-            })
-            .collect();
-        let remaining: Vec<_> = commands
-            .into_iter()
-            .filter(|harness| {
-                !(harness.source == CommandSource::Builtin
-                    && first.iter().any(|own| own.name == harness.name))
-            })
-            .collect();
-        let merged = routed.into_iter().chain(remaining).collect();
+        let own = panels();
+        let (replaced, others): (Vec<_>, Vec<_>) = commands.into_iter().partition(|harness| {
+            harness.source == CommandSource::Builtin
+                && own.iter().any(|own| own.name == harness.name)
+        });
+        let own = own.into_iter().map(|own| {
+            let harness = replaced.iter().find(|harness| harness.name == own.name);
+            match harness {
+                Some(harness) => AvailableCommand {
+                    dispatch: own.dispatch,
+                    input_hint: own.input_hint,
+                    ..harness.clone()
+                },
+                None => own,
+            }
+        });
+        let merged = own.chain(others).collect();
         let version = ReleaseVersion::parse(self.binding.harness_version());
         active.commands.replace(Ok(place_commands(
             merged,
@@ -304,53 +242,38 @@ impl ClaudeSdkRuntime {
         let Some(active) = self.active.as_ref() else {
             return false;
         };
+        let offers = |names: &[&str]| {
+            let mut options = active.config.config_options.as_slice().iter();
+            options.any(|option| {
+                let category = option.category.as_ref();
+                category.is_some_and(|category| names.contains(&category.as_str()))
+            })
+        };
+        let can = |ability: fn(&CapabilitySnapshotV1) -> bool| {
+            self.capabilities.as_ref().is_some_and(ability)
+        };
         match control {
             NativeControl::ReloadAddOns | NativeControl::McpPanel | NativeControl::UsagePanel => {
                 true
             }
-            NativeControl::Compact => self.capabilities.as_ref().is_some_and(|c| c.prompt),
-            NativeControl::NewChat => self.capabilities.as_ref().is_some_and(|c| c.new_session),
-            NativeControl::ModelPicker => active
-                .config
-                .config_options
-                .as_slice()
-                .iter()
-                .any(|o| o.category.as_ref().is_some_and(|c| c.as_str() == "model")),
-            NativeControl::EffortPicker => {
-                active.config.config_options.as_slice().iter().any(|o| {
-                    o.category
-                        .as_ref()
-                        .is_some_and(|c| matches!(c.as_str(), "effort" | "thought_level"))
-                })
-            }
-            NativeControl::AccessMenu => {
-                active.config.modes.is_some()
-                    || active
-                        .config
-                        .config_options
-                        .as_slice()
-                        .iter()
-                        .any(|o| o.category.as_ref().is_some_and(|c| c.as_str() == "mode"))
-            }
+            NativeControl::Compact => can(|abilities| abilities.prompt),
+            NativeControl::NewChat => can(|abilities| abilities.new_session),
+            NativeControl::ModelPicker => offers(&["model"]),
+            NativeControl::EffortPicker => offers(&["effort", "thought_level"]),
+            NativeControl::AccessMenu => active.config.modes.is_some() || offers(&["mode"]),
             _ => false,
         }
     }
 }
 
 fn panels() -> Vec<AvailableCommand> {
+    let status = "Show the session's model, access, context and usage";
+    let mcp = "Show MCP servers and reconnect them";
     [
-        panel(
-            "status",
-            "Show the session's model, access, context and usage",
-            CommandPanel::Status,
-        ),
-        panel(
-            "mcp",
-            "Show MCP servers and reconnect them",
-            CommandPanel::Mcp,
-        ),
+        panel("status", status, CommandPanel::Status),
+        panel("mcp", mcp, CommandPanel::Mcp),
     ]
     .into_iter()
-    .filter_map(Result::ok)
+    .flatten()
     .collect()
 }

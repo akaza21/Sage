@@ -1,29 +1,21 @@
-use std::collections::{BTreeMap, VecDeque};
-
-use serde_json::{Map, Value};
-
-use sage_acp_core::{normalized_label_text, normalized_text};
+use sage_acp_core::normalized_label_text;
 use sage_acp_protocol::{
-    codex_protocol::ChildTextRole,
     contract::{RequiredText, SafeText},
-    intent::{
-        NormalizedPayload,
-        session_event::{
-            SESSION_ACTIVITY_COMMAND_LINE_BYTES, SESSION_ACTIVITY_LABEL_BYTES,
-            SESSION_ACTIVITY_PROGRESS_BYTES, SessionActivityState,
-        },
+    intent::session_event::{
+        SESSION_ACTIVITY_COMMAND_LINE_BYTES, SESSION_ACTIVITY_LABEL_BYTES, SessionActivityState,
     },
-    lifecycle::ItemLifecycle,
+    lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
 
-use super::collaboration::{CollaborationTrack, child_key, collaboration_event};
+use super::collaboration::{child_result, child_status};
+use super::collaboration_parse::{CollaborationTrack, collaboration_event};
+use super::decode::first_text;
 use super::events::extract_collaboration_output;
 use super::focus::{
-    MAX_TRACKED_ASYNC, activity_event, clipped_required, clipped_safe, first_str, insert_fifo,
-    parse_activity_state, states_for_activity,
+    MAX_TRACKED_ASYNC, activity_event, clipped_required, clipped_safe, stated_state,
 };
-use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
-use crate::surface::SessionUpdateKind;
+use super::ordered::Ordered;
+use super::{AdapterEvent, Fields, StandardAcpTranslator, Translated, TranslationError};
 
 #[derive(Debug, Clone)]
 struct AsyncTaskRecord {
@@ -33,277 +25,183 @@ struct AsyncTaskRecord {
 
 #[derive(Debug, Default)]
 pub(super) struct AsyncActivityState {
-    tasks: BTreeMap<String, AsyncTaskRecord>,
-    task_order: VecDeque<String>,
-    pub(super) focus_tools: BTreeMap<String, String>,
-    pub(super) focus_order: VecDeque<String>,
-    subagent_aliases: BTreeMap<String, String>,
-    alias_order: VecDeque<String>,
-}
-
-impl AsyncActivityState {
-    pub(super) fn clear_turn(&mut self) {
-        self.focus_tools.clear();
-        self.focus_order.clear();
-    }
-
-    pub(super) fn remember_subagent_alias(&mut self, alias: String, track_id: String) {
-        insert_fifo(
-            &mut self.subagent_aliases,
-            &mut self.alias_order,
-            alias,
-            track_id,
-        );
-    }
+    tasks: Ordered<AsyncTaskRecord>,
+    subagent_aliases: Ordered<String>,
 }
 
 impl StandardAcpTranslator {
-    pub(super) fn translate_async_update(
-        &mut self,
-        kind: SessionUpdateKind,
-        update: &Map<String, Value>,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        match kind {
-            SessionUpdateKind::AsyncTaskSpawned | SessionUpdateKind::AsyncTaskProgress => {
-                self.translate_async_task_update(update, SessionActivityState::Running)
-            }
-            SessionUpdateKind::AsyncTaskStateUpdate => {
-                self.translate_async_task_update(update, SessionActivityState::Completed)
-            }
-            SessionUpdateKind::SubagentSpawned => {
-                self.translate_subagent_update(update, SessionActivityState::Running)
-            }
-            SessionUpdateKind::SubagentStateUpdate => {
-                self.translate_subagent_update(update, SessionActivityState::Completed)
-            }
-            _ => Ok(vec![AdapterEvent::Absorbed]),
-        }
+    pub(super) fn translate_async_update(&mut self, kind: &str, update: &Fields) -> Translated {
+        let default = match kind {
+            "async_task_state_update" | "subagent_state_update" => SessionActivityState::Completed,
+            _ => SessionActivityState::Running,
+        };
+        let state = stated_state(update, default);
+        let events = if kind.starts_with("subagent") {
+            self.subagent_update(update, state)?
+        } else {
+            self.async_task_update(update, state)?
+        };
+        Ok(events.unwrap_or_else(|| vec![AdapterEvent::Absorbed]))
     }
 
-    pub(super) fn translate_async_task_update(
+    fn async_task_update(
         &mut self,
-        update: &Map<String, Value>,
-        default_state: SessionActivityState,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        let Some(raw_id) = first_str(update, &["taskId", "task_id", "id", "callId", "toolCallId"])
-        else {
-            return Ok(vec![AdapterEvent::Absorbed]);
+        update: &Fields,
+        state: SessionActivityState,
+    ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
+        let ids = ["taskId", "task_id", "id", "callId", "toolCallId"];
+        let Some(raw_id) = first_text(update, &ids) else {
+            return Ok(None);
         };
-        let state = parse_activity_state(first_str(update, &["state", "status"]), default_state);
-        let raw_label = first_str(
+        let label = first_text(
             update,
             &["label", "title", "description", "summary", "name"],
         );
-        let raw_command = first_str(update, &["command", "commandLine", "command_line", "cmd"]);
-        let raw_progress = first_str(update, &["progress", "message", "output", "error"]);
+        let command = first_text(update, &["command", "commandLine", "command_line", "cmd"]);
+        let progress = first_text(update, &["progress", "message", "output", "error"]);
+        let label_of = |text| clipped_required("activityLabel", text);
 
-        let existing = self.async_activity.tasks.get(raw_id).cloned();
-        let label = raw_label
-            .and_then(|s| clipped_required::<SESSION_ACTIVITY_LABEL_BYTES>("activityLabel", s))
-            .or_else(|| existing.as_ref().map(|r| r.label.clone()))
-            .or_else(|| {
-                raw_command.and_then(|s| {
-                    clipped_required::<SESSION_ACTIVITY_LABEL_BYTES>("activityLabel", s)
-                })
-            })
-            .unwrap_or_else(|| {
-                RequiredText::new("activityLabel", "Background task").expect("valid")
-            });
-        let command_line = raw_command
-            .and_then(|s| clipped_safe::<SESSION_ACTIVITY_COMMAND_LINE_BYTES>("commandLine", s))
-            .or_else(|| existing.and_then(|r| r.command_line));
-        let progress = raw_progress.and_then(|s| {
-            clipped_required::<SESSION_ACTIVITY_PROGRESS_BYTES>("activityProgress", s)
-        });
-
-        if state.is_terminal() {
-            self.async_activity.tasks.remove(raw_id);
-            self.async_activity.task_order.retain(|k| k != raw_id);
-        } else {
-            insert_fifo(
-                &mut self.async_activity.tasks,
-                &mut self.async_activity.task_order,
-                raw_id.to_owned(),
-                AsyncTaskRecord {
-                    label: label.clone(),
-                    command_line: command_line.clone(),
-                },
-            );
-        }
-
-        let Some(activity_id) = clipped_required::<512>("activityId", &format!("async:{raw_id}"))
-        else {
-            return Ok(vec![AdapterEvent::Absorbed]);
+        let tasks = &mut self.async_activity.tasks;
+        let existing = tasks.get(raw_id);
+        let label = label
+            .and_then(label_of)
+            .or_else(|| existing.map(|task| task.label.clone()))
+            .or_else(|| command.and_then(label_of));
+        let task = AsyncTaskRecord {
+            label: match label {
+                Some(label) => label,
+                None => RequiredText::new("activityLabel", "Background task")?,
+            },
+            command_line: command
+                .and_then(|command| clipped_safe("commandLine", command))
+                .or_else(|| existing.and_then(|task| task.command_line.clone())),
         };
-        Ok(vec![activity_event(
-            activity_id,
-            "backgroundTask",
+        if state.is_terminal() {
+            tasks.retain(|id, _| id != raw_id);
+        } else {
+            tasks.insert_capped(raw_id, task.clone(), MAX_TRACKED_ASYNC);
+        }
+        let Some(id) = clipped_required("activityId", &format!("async:{raw_id}")) else {
+            return Ok(None);
+        };
+        let progress = progress.and_then(|text| clipped_required("activityProgress", text));
+        let AsyncTaskRecord {
             label,
-            state,
-            progress,
             command_line,
-        )?])
+        } = task;
+        let event = activity_event(id, "backgroundTask", label, state, progress, command_line)?;
+        Ok(Some(vec![event]))
     }
 
-    pub(super) fn translate_subagent_update(
-        &mut self,
-        update: &Map<String, Value>,
-        default_state: SessionActivityState,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        let Some(raw_id) = first_str(
-            update,
-            &[
-                "subagentId",
-                "subagent_id",
-                "conversationId",
-                "conversation_id",
-                "toolCallId",
-                "id",
-            ],
-        ) else {
-            return Ok(vec![AdapterEvent::Absorbed]);
-        };
-        let state = parse_activity_state(first_str(update, &["state", "status"]), default_state);
-        let raw_label = first_str(
-            update,
-            &["role", "Role", "label", "title", "name", "typeName"],
-        );
-        let raw_prompt = first_str(update, &["prompt", "Prompt", "message"]);
-        let raw_model = first_str(update, &["model", "Model"]);
-        let raw_progress = first_str(update, &["progress", "summary", "error"]);
+    fn subagent_track(&self, raw_id: &str) -> Option<String> {
+        let aliases = &self.async_activity.subagent_aliases;
+        let tracks = &self.turn.collaborations.tracks;
+        if let Some(track) = aliases.get(raw_id) {
+            return Some(track.clone());
+        }
+        if tracks.get(raw_id).is_some() {
+            return Some(raw_id.to_owned());
+        }
+        let mut unclaimed = tracks.iter().filter(|(id, track)| {
+            track.async_launched && !aliases.iter().any(|(_, mapped)| mapped == id)
+        });
+        let (first, _) = unclaimed.next()?;
+        unclaimed.next().is_none().then(|| first.clone())
+    }
 
-        let track_key = self
-            .async_activity
-            .subagent_aliases
-            .get(raw_id)
-            .cloned()
-            .or_else(|| {
-                self.structural
-                    .collaborations
-                    .tracks
-                    .contains_key(raw_id)
-                    .then(|| raw_id.to_owned())
-            })
-            .or_else(|| {
-                let mut unclaimed = self
-                    .structural
-                    .collaborations
-                    .tracks
-                    .iter()
-                    .filter(|(id, track)| {
-                        track.async_launched
-                            && !self
-                                .async_activity
-                                .subagent_aliases
-                                .values()
-                                .any(|mapped| mapped == *id)
-                    })
-                    .map(|(id, _)| id.clone());
-                let first = unclaimed.next()?;
-                unclaimed.next().is_none().then_some(first)
-            })
-            .unwrap_or_else(|| raw_id.to_owned());
+    fn subagent_update(
+        &mut self,
+        update: &Fields,
+        state: SessionActivityState,
+    ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
+        let ids = [
+            "subagentId",
+            "subagent_id",
+            "conversationId",
+            "conversation_id",
+            "toolCallId",
+            "id",
+        ];
+        let Some(raw_id) = first_text(update, &ids) else {
+            return Ok(None);
+        };
+        let known = self.subagent_track(raw_id);
+        let in_turn = self.terminal.is_none() && self.turn_scope().is_some();
+        let track_key = known.as_deref().unwrap_or(raw_id);
         if track_key == self.external_session_id.as_str() {
             tracing::warn!("Ignoring subagent update matching parent session id");
-            return Ok(vec![AdapterEvent::Absorbed]);
+            return Ok(None);
         }
-        let resolved_existing = track_key != raw_id
-            || self.async_activity.subagent_aliases.contains_key(raw_id)
-            || self
-                .structural
-                .collaborations
-                .tracks
-                .contains_key(&track_key);
-        if (self.terminal.is_some() || self.turn_scope().is_none()) && !resolved_existing {
-            return Ok(vec![AdapterEvent::Absorbed]);
+        if !in_turn && known.is_none() {
+            return Ok(None);
         }
-        self.async_activity
-            .remember_subagent_alias(raw_id.to_owned(), track_key.clone());
-
-        let Some(external_id) = clipped_required::<512>("externalItemId", &track_key) else {
-            return Ok(vec![AdapterEvent::Absorbed]);
-        };
-        let label = raw_label
-            .and_then(|s| normalized_label_text::<512>("label", s).ok())
-            .or_else(|| self.structural.collaborations.label(&track_key).cloned())
-            .unwrap_or_else(|| SafeText::new("label", "Subagent").expect("valid"));
-        let (next_tool_state, next_turn_state) = states_for_activity(state);
-        let message = raw_prompt.and_then(|s| normalized_label_text::<16384>("message", s).ok());
-        let model = raw_model.and_then(|s| normalized_label_text::<256>("model", s).ok());
-        let (track, evicted) = self.structural.collaborations.upsert_async_track(
-            track_key.clone(),
+        self.async_activity.subagent_aliases.insert_capped(
+            raw_id,
+            track_key.to_owned(),
             MAX_TRACKED_ASYNC,
-            || CollaborationTrack {
-                state: next_tool_state,
-                label: label.clone(),
-                message: message.clone(),
-                model: model.clone(),
-                async_launched: !state.is_terminal(),
-            },
         );
-        track.state = next_tool_state;
-        track.label = label.clone();
-        if let Some(m) = message {
-            track.message = Some(m);
+        let Some(external_id) = clipped_required("externalItemId", track_key) else {
+            return Ok(None);
+        };
+        let names = ["role", "Role", "label", "title", "name", "typeName"];
+        let prompt = first_text(update, &["prompt", "Prompt", "message"]);
+        let model = first_text(update, &["model", "Model"]);
+        let earlier = self.turn.collaborations.tracks.get(track_key).cloned();
+        let label = first_text(update, &names)
+            .and_then(|name| normalized_label_text("label", name).ok())
+            .or_else(|| earlier.as_ref().map(|track| track.label.clone()));
+        let (tool_state, turn_state) = match state {
+            SessionActivityState::Running => (ToolState::InProgress, TurnState::Running),
+            SessionActivityState::Completed => (ToolState::Completed, TurnState::Completed),
+            SessionActivityState::Failed => (ToolState::Failed, TurnState::Failed),
+            SessionActivityState::Cancelled => (ToolState::Cancelled, TurnState::Cancelled),
+        };
+        if earlier.is_none()
+            && let Some(evicted) = self.turn.collaborations.evict_if_full(MAX_TRACKED_ASYNC)
+        {
+            let aliases = &mut self.async_activity.subagent_aliases;
+            aliases.retain(|_, mapped| *mapped != evicted);
         }
-        if let Some(m) = model {
-            track.model = Some(m);
-        }
-        track.async_launched = !state.is_terminal();
-        let track = track.clone();
-        if let Some(evicted) = evicted {
-            self.async_activity
-                .subagent_aliases
-                .retain(|_, mapped| mapped != &evicted);
-            self.async_activity
-                .alias_order
-                .retain(|k| self.async_activity.subagent_aliases.contains_key(k));
-        }
-
+        let (earlier_message, earlier_model) = earlier
+            .map(|track| (track.message, track.model))
+            .unwrap_or_default();
+        let track = CollaborationTrack {
+            state: tool_state,
+            label: match label {
+                Some(label) => label,
+                None => SafeText::new("label", "Subagent")?,
+            },
+            message: prompt
+                .and_then(|prompt| normalized_label_text("message", prompt).ok())
+                .or(earlier_message),
+            model: model
+                .and_then(|model| normalized_label_text("model", model).ok())
+                .or(earlier_model),
+            async_launched: !state.is_terminal(),
+        };
         let mut events = Vec::new();
-        if self.turn_scope().is_some() && self.terminal.is_none() {
+        if in_turn {
             events.push(collaboration_event(&external_id, &track)?);
         }
-        let turn_id = child_key(&external_id, "turn")?;
-        if let Some(output) = extract_collaboration_output(update)
-            && let Ok(text) = normalized_text::<262_144>("text", &output)
-        {
-            events.push(AdapterEvent::ChildLiveItem {
-                child_thread_id: external_id.clone(),
-                child_turn_id: turn_id.clone(),
-                item_id: child_key(&external_id, "result")?,
-                role: Some(ChildTextRole::Assistant),
-                lifecycle: if state.is_terminal() {
-                    ItemLifecycle::Completed
-                } else {
-                    ItemLifecycle::Streaming
-                },
-                tool_state: None,
-                payload: NormalizedPayload::Text { text, phase: None },
-            });
+        if let Some(output) = extract_collaboration_output(update) {
+            let lifecycle = if state.is_terminal() {
+                ItemLifecycle::Completed
+            } else {
+                ItemLifecycle::Streaming
+            };
+            events.extend(child_result(&external_id, lifecycle, &output)?);
         }
-        events.push(AdapterEvent::ChildTurnStatus {
-            child_thread_id: external_id.clone(),
-            child_turn_id: turn_id,
-            status: next_turn_state,
-        });
-        if let Some(activity_id) =
-            clipped_required::<512>("activityId", &format!("subagent:{track_key}"))
-            && let Some(act_label) =
-                clipped_required::<SESSION_ACTIVITY_LABEL_BYTES>("activityLabel", label.as_str())
+        events.push(child_status(&external_id, turn_state)?);
+        if let Some(id) = clipped_required("activityId", &format!("subagent:{track_key}"))
+            && let Some(label) = clipped_required("activityLabel", track.label.as_str())
         {
-            let progress = raw_progress.and_then(|s| {
-                clipped_required::<SESSION_ACTIVITY_PROGRESS_BYTES>("activityProgress", s)
-            });
+            let progress = first_text(update, &["progress", "summary", "error"])
+                .and_then(|text| clipped_required("activityProgress", text));
             events.push(activity_event(
-                activity_id,
-                "subagent",
-                act_label,
-                state,
-                progress,
-                None,
+                id, "subagent", label, state, progress, None,
             )?);
         }
-        Ok(events)
+        self.turn.collaborations.tracks.insert(track_key, track);
+        Ok(Some(events))
     }
 }

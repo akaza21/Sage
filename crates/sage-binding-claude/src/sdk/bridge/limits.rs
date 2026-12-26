@@ -70,7 +70,7 @@ impl SdkBridge {
         if let Some(pct) = used_percent
             && window_minutes.is_some()
         {
-            inbound.events.push(BridgeEvent::RateLimitWindow {
+            inbound.push(BridgeEvent::RateLimitWindow {
                 limit_reached: level == SessionNoticeLevel::Error,
                 window: UsageWindow {
                     label: label.map(str::to_owned),

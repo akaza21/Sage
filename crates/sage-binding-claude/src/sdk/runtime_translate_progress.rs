@@ -2,16 +2,16 @@ use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{
         ExternalId, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
-        TOOL_PROGRESS_BYTES, ToolCategory, ToolDetail, UnavailableResourceReason, WebSource,
+        TOOL_PROGRESS_BYTES, ToolCategory, ToolDetail, WebSource,
     },
     lifecycle::ItemLifecycle,
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sha2::{Digest, Sha256};
 
-use super::diffs::DiffSummary;
-use super::{SdkTranslator, TrackedTool, TurnIds};
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper};
+use super::diffs::{DiffSummary, shown_resource};
+use super::{SdkTranslator, TrackedTool, Turn};
+use sage_acp_core::{AdapterRuntimeError, OrAdapterError, ResourceMapper};
 use sage_acp_core::{normalized_label_text, sanitized_command_output, sanitized_content_output};
 
 pub(super) fn apply_file_change_detail(tool: &mut TrackedTool, diff: DiffSummary, is_create: bool) {
@@ -38,21 +38,18 @@ pub(super) fn apply_web_sources_detail(tool: &mut TrackedTool, sources: Vec<WebS
     if tool.category != ToolCategory::WebSearch || sources.is_empty() {
         return;
     }
-    let Some(query) = (match tool.execution.detail.as_deref() {
-        Some(ToolDetail::WebSearch { query, .. }) => Some(query.clone()),
-        _ => tool
-            .input_summary
-            .as_ref()
-            .and_then(|q| normalized_label_text::<512>("webQuery", q.as_str()).ok())
-            .or_else(|| SafeText::new("webQuery", "").ok()),
-    }) else {
-        return;
+    let query = match tool.execution.detail.as_deref() {
+        Some(ToolDetail::WebSearch { query, .. }) => Ok(query.clone()),
+        _ => {
+            let input = tool
+                .input_summary
+                .as_ref()
+                .map_or("", |input| input.as_str());
+            normalized_label_text("webQuery", input)
+        }
     };
-    if let Ok(bounded) = BoundedVec::new("webSources", sources) {
-        tool.execution.detail = Some(Box::new(ToolDetail::WebSearch {
-            query,
-            sources: bounded,
-        }));
+    if let (Ok(query), Ok(sources)) = (query, BoundedVec::new("webSources", sources)) {
+        tool.execution.detail = Some(Box::new(ToolDetail::WebSearch { query, sources }));
     }
 }
 
@@ -100,97 +97,71 @@ impl SdkTranslator {
         id: &str,
         output: Option<String>,
         progress: Option<String>,
-        identity: &TurnIds<'_>,
-        out: &mut Vec<AdapterEvent>,
+        turn: &mut Turn<'_>,
     ) -> Result<(), AdapterRuntimeError> {
-        self.ensure_running(identity, out)?;
-        let Some(tool) = self.tools.get_mut(id) else {
+        self.ensure_running(turn)?;
+        let Some(tool) = self
+            .tools
+            .get_mut(id)
+            .filter(|tool| !tool.state.is_terminal())
+        else {
             return Ok(());
         };
-        if tool.state.is_terminal() {
+        let shown = output.and_then(|raw| {
+            let text = tool_output(tool.category, &raw)?;
+            let mut tail = text.len().saturating_sub(16_384)..=text.len();
+            let start = tail.find(|at| text.is_char_boundary(*at))?;
+            SafeText::new("toolOutputTail", &text[start..]).ok()
+        });
+        let step = progress.and_then(|raw| {
+            normalized_label_text::<TOOL_PROGRESS_BYTES>("toolProgress", &raw).ok()
+        });
+        if shown.is_none() && step.is_none() {
             return Ok(());
         }
-        let mut changed = false;
-        if let Some(raw) = output {
-            let formatted = if tool.category == ToolCategory::Execute {
-                sanitized_command_output(&raw).ok()
-            } else {
-                sanitized_content_output(&raw).ok()
-            };
-            if let Some(formatted) = formatted {
-                let tail = if formatted.len() > 16384 {
-                    let mut start = formatted.len() - 16384;
-                    while !formatted.is_char_boundary(start) {
-                        start += 1;
-                    }
-                    &formatted[start..]
-                } else {
-                    formatted.as_str()
-                };
-                if let Ok(safe) = SafeText::<16384>::new("toolOutputTail", tail) {
-                    tool.execution.output_tail = Some(safe);
-                    changed = true;
-                }
-            }
-        }
-        if let Some(raw) = progress
-            && let Ok(safe) = normalized_label_text::<TOOL_PROGRESS_BYTES>("toolProgress", &raw)
-        {
-            tool.execution.progress = Some(Box::new(safe));
-            changed = true;
-        }
-        if changed {
-            self.push_tool_event(id, ItemLifecycle::Streaming, identity, out)?;
-        }
-        Ok(())
+        tool.execution.output_tail = shown.or(tool.execution.output_tail.take());
+        tool.execution.progress = step.map(Box::new).or(tool.execution.progress.take());
+        self.push_tool_event(id, ItemLifecycle::Streaming, turn)
     }
 
     pub(in crate::sdk) fn translate_plan(
         &mut self,
         entries: Vec<sage_acp_protocol::intent::NormalizedPlanEntry>,
-        identity: &TurnIds<'_>,
-        out: &mut Vec<AdapterEvent>,
+        turn: &mut Turn<'_>,
     ) -> Result<(), AdapterRuntimeError> {
-        self.ensure_running(identity, out)?;
-        self.close_thought(identity, out)?;
-        let key = turn_scoped_key("plan", self.turn_scope.as_deref())?;
-        if !self.replies.is_open(key.as_str())
-            && self.tracked_item_count() >= sage_core::limits::LIMITS.wire.items_per_turn as usize
-        {
-            return Err(AdapterRuntimeError::BatchCount);
+        self.ensure_running(turn)?;
+        self.close_thought(turn)?;
+        let key = self.scoped("plan")?;
+        if !self.replies.is_open(key.as_str()) {
+            self.has_room_for_an_item()?;
         }
         let entries = BoundedVec::new("planEntries", entries).or_frame()?;
         let payload = NormalizedPayload::PlanEntries { entries };
         self.replies.remember(&key, &payload);
-        out.push(AdapterEvent::Item {
-            id: identity.item_id(&key)?,
-            lifecycle: ItemLifecycle::Streaming,
-            tool_state: None,
-            payload,
-        });
-        Ok(())
+        turn.item(&key, ItemLifecycle::Streaming, None, payload)
     }
 
     pub(in crate::sdk) fn translate_compaction(
         &mut self,
-        identity: &TurnIds<'_>,
-        out: &mut Vec<AdapterEvent>,
+        turn: &mut Turn<'_>,
     ) -> Result<(), AdapterRuntimeError> {
-        if identity.turn.is_none() {
+        if !turn.is_open() {
             return Ok(());
         }
-        self.ensure_running(identity, out)?;
-        self.close_thought(identity, out)?;
-        let idx = self.compaction_count;
-        self.compaction_count = self.compaction_count.saturating_add(1);
-        let key = turn_scoped_key(&format!("compact-{idx}"), self.turn_scope.as_deref())?;
-        out.push(AdapterEvent::Item {
-            id: identity.item_id(&key)?,
-            lifecycle: ItemLifecycle::Completed,
-            tool_state: None,
-            payload: NormalizedPayload::CompactionNotice,
-        });
-        Ok(())
+        self.ensure_running(turn)?;
+        self.close_thought(turn)?;
+        let key = self.scoped(&format!("compact-{}", self.compaction_count))?;
+        self.compaction_count += 1;
+        let notice = NormalizedPayload::CompactionNotice;
+        turn.item(&key, ItemLifecycle::Completed, None, notice)
+    }
+}
+
+pub(super) fn tool_output(category: ToolCategory, raw: &str) -> Option<String> {
+    if category == ToolCategory::Execute {
+        sanitized_command_output(raw).ok()
+    } else {
+        sanitized_content_output(raw).ok()
     }
 }
 
@@ -214,19 +185,12 @@ pub(super) fn map_locations(
     paths: &[String],
     resources: &dyn ResourceMapper,
 ) -> Result<BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>, AdapterRuntimeError> {
-    let mut locs = Vec::new();
+    let mut locations = Vec::new();
     for path in paths.iter().take(COMMAND_RESOURCE_LIMIT) {
-        let loc = match resources.map_existing(path) {
-            Ok(resource) => SafeResourceLocation::Resource { resource },
-            Err(UnavailableResourceReason::Missing) => match resources.map_missing_display(path) {
-                Some(resource) => SafeResourceLocation::Resource { resource },
-                None => SafeResourceLocation::unavailable(UnavailableResourceReason::Missing),
-            },
-            Err(reason) => SafeResourceLocation::unavailable(reason),
-        };
-        if !locs.contains(&loc) {
-            locs.push(loc);
+        let location = shown_resource(path, resources);
+        if !locations.contains(&location) {
+            locations.push(location);
         }
     }
-    BoundedVec::new("toolLocations", locs).or_frame()
+    BoundedVec::new("toolLocations", locations).or_frame()
 }

@@ -1,4 +1,4 @@
-use sage_acp_protocol::intent::{PermissionOptionKind, user_input::UserInputRequest};
+use sage_acp_protocol::intent::user_input::UserInputRequest;
 
 impl super::PiTranslator {
     pub(crate) fn question_now(&self) -> std::time::Instant {
@@ -13,23 +13,10 @@ impl super::PiTranslator {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PendingUiRequest {
     pub id: String,
-    pub method: String,
     pub form: Option<Box<UserInputRequest>>,
     pub received_at: std::time::Instant,
     pub timeout_ms: Option<u64>,
     pub digest: [u8; 32],
-}
-
-impl PendingUiRequest {
-    pub(crate) fn offered_option_kinds(&self) -> Vec<PermissionOptionKind> {
-        use PermissionOptionKind::{AllowOnce, RejectOnce};
-        let allows = matches!(self.method.as_str(), super::BRIDGE_WRITE_METHOD | "confirm");
-        if allows {
-            vec![AllowOnce, RejectOnce]
-        } else {
-            vec![RejectOnce]
-        }
-    }
 }
 
 impl PendingUiRequest {

@@ -4,6 +4,7 @@ use gpui::Context;
 
 use super::worker::WorkerCommand;
 use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
+use crate::later;
 
 impl BrowserPane {
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -236,15 +237,14 @@ impl BrowserPane {
         if !self.nav.has_pending_title() || self.history_flush_task.is_some() {
             return;
         }
-        self.history_flush_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(2))
-                .await;
-            let _ = this.update(cx, |pane, cx| {
+        self.history_flush_task = Some(later::after(
+            std::time::Duration::from_secs(2),
+            cx,
+            move |pane, cx| {
                 pane.history_flush_task = None;
                 pane.flush_pending_history_title(cx);
-            });
-        }));
+            },
+        ));
     }
 
     pub(super) fn apply_nav_meta(

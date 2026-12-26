@@ -11,6 +11,16 @@ use super::types::{
     WidgetSpec, WidgetSpecError, WidgetTab,
 };
 
+type Checked = Result<(), WidgetSpecError>;
+
+macro_rules! require {
+    ($holds:expr, $field:literal, $($message:tt)+) => {
+        if !$holds {
+            return Err(bounds($field, format!($($message)+)));
+        }
+    };
+}
+
 /// Parses and validates a widget artifact JSON payload under all structural, numeric,
 /// length, and security caps.
 pub fn parse_and_validate_widget(raw: &str) -> Result<WidgetSpec, WidgetSpecError> {
@@ -35,11 +45,7 @@ pub fn parse_and_validate_widget(raw: &str) -> Result<WidgetSpec, WidgetSpecErro
     Ok(spec)
 }
 
-fn validate_node(
-    node: &WidgetNode,
-    depth: usize,
-    nodes: &mut usize,
-) -> Result<(), WidgetSpecError> {
+fn validate_node(node: &WidgetNode, depth: usize, nodes: &mut usize) -> Checked {
     if depth > MAX_WIDGET_DEPTH {
         return Err(WidgetSpecError::DepthExceeded {
             limit: MAX_WIDGET_DEPTH,
@@ -61,9 +67,11 @@ fn validate_node(
             gap,
             children,
         } => {
-            if !(1..=4).contains(columns) {
-                return Err(bounds("grid.columns", "must be between 1 and 4"));
-            }
+            require!(
+                (1..=4).contains(columns),
+                "grid.columns",
+                "must be between 1 and 4"
+            );
             validate_gap(*gap)?;
             validate_children(children, depth + 1, nodes)
         }
@@ -97,12 +105,11 @@ fn validate_node(
             ..
         } => {
             validate_req_text("progress.label", label, MAX_SHORT_TEXT_CHARS)?;
-            if !value.is_finite() || !(0.0..=1.0).contains(value) {
-                return Err(bounds(
-                    "progress.value",
-                    "must be a finite number in 0.0..=1.0",
-                ));
-            }
+            require!(
+                (0.0..=1.0).contains(value),
+                "progress.value",
+                "must be a finite number in 0.0..=1.0"
+            );
             validate_opt_text("progress.detail", detail.as_deref(), MAX_SHORT_TEXT_CHARS)
         }
         WidgetNode::Badge { label, .. } => {
@@ -132,11 +139,7 @@ fn validate_node(
     }
 }
 
-fn validate_children(
-    children: &[WidgetNode],
-    child_depth: usize,
-    nodes: &mut usize,
-) -> Result<(), WidgetSpecError> {
+fn validate_children(children: &[WidgetNode], child_depth: usize, nodes: &mut usize) -> Checked {
     for child in children {
         validate_node(child, child_depth, nodes)?;
     }
@@ -148,19 +151,18 @@ fn validate_tabs(
     default_tab: usize,
     child_depth: usize,
     nodes: &mut usize,
-) -> Result<(), WidgetSpecError> {
-    if tabs.is_empty() || tabs.len() > MAX_TABS {
-        return Err(bounds(
-            "tabs.tabs",
-            format!("must contain between 1 and {MAX_TABS} tabs"),
-        ));
-    }
-    if default_tab >= tabs.len() {
-        return Err(bounds(
-            "tabs.default_tab",
-            format!("index {default_tab} out of bounds for {} tabs", tabs.len()),
-        ));
-    }
+) -> Checked {
+    require!(
+        (1..=MAX_TABS).contains(&tabs.len()),
+        "tabs.tabs",
+        "must contain between 1 and {MAX_TABS} tabs"
+    );
+    require!(
+        default_tab < tabs.len(),
+        "tabs.default_tab",
+        "index {default_tab} out of bounds for {} tabs",
+        tabs.len()
+    );
     for tab in tabs {
         validate_opt_text("tabs.id", tab.id.as_deref(), MAX_SHORT_TEXT_CHARS)?;
         validate_req_text("tabs.label", &tab.label, MAX_SHORT_TEXT_CHARS)?;
@@ -169,38 +171,29 @@ fn validate_tabs(
     Ok(())
 }
 
-fn validate_table(
-    columns: &[String],
-    rows: &[Vec<String>],
-    caption: Option<&str>,
-) -> Result<(), WidgetSpecError> {
+fn validate_table(columns: &[String], rows: &[Vec<String>], caption: Option<&str>) -> Checked {
     validate_opt_text("table.caption", caption, MAX_SHORT_TEXT_CHARS)?;
-    if columns.is_empty() || columns.len() > MAX_TABLE_COLS {
-        return Err(bounds(
-            "table.columns",
-            format!("must have between 1 and {MAX_TABLE_COLS} columns"),
-        ));
-    }
-    if rows.len() > MAX_TABLE_ROWS {
-        return Err(bounds(
-            "table.rows",
-            format!("exceeds maximum of {MAX_TABLE_ROWS} rows"),
-        ));
-    }
+    require!(
+        (1..=MAX_TABLE_COLS).contains(&columns.len()),
+        "table.columns",
+        "must have between 1 and {MAX_TABLE_COLS} columns"
+    );
+    require!(
+        rows.len() <= MAX_TABLE_ROWS,
+        "table.rows",
+        "exceeds maximum of {MAX_TABLE_ROWS} rows"
+    );
     for col in columns {
         validate_req_text("table.columns", col, MAX_SHORT_TEXT_CHARS)?;
     }
     for row in rows {
-        if row.len() != columns.len() {
-            return Err(bounds(
-                "table.rows",
-                format!(
-                    "row cell count {} does not match {} columns",
-                    row.len(),
-                    columns.len()
-                ),
-            ));
-        }
+        require!(
+            row.len() == columns.len(),
+            "table.rows",
+            "row cell count {} does not match {} columns",
+            row.len(),
+            columns.len()
+        );
         for cell in row {
             validate_text("table.cell", cell, MAX_BODY_TEXT_CHARS)?;
         }
@@ -213,66 +206,58 @@ fn validate_chart(
     title: Option<&str>,
     height: Option<u16>,
     series: &[ChartSeries],
-) -> Result<(), WidgetSpecError> {
+) -> Checked {
     validate_opt_text("chart.title", title, MAX_SHORT_TEXT_CHARS)?;
-    if let Some(h) = height
-        && !(MIN_CHART_HEIGHT_PX..=MAX_CHART_HEIGHT_PX).contains(&h)
-    {
-        return Err(bounds(
-            "chart.height",
-            format!("must be between {MIN_CHART_HEIGHT_PX} and {MAX_CHART_HEIGHT_PX}"),
-        ));
-    }
-    if chart_type == ChartKind::Pie && series.len() > 1 {
-        return Err(bounds(
-            "chart.series",
-            "pie chart supports at most 1 series",
-        ));
-    }
-    if series.len() > MAX_CHART_SERIES {
-        return Err(bounds(
-            "chart.series",
-            format!("exceeds maximum of {MAX_CHART_SERIES} series"),
-        ));
-    }
+    require!(
+        height.is_none_or(|px| (MIN_CHART_HEIGHT_PX..=MAX_CHART_HEIGHT_PX).contains(&px)),
+        "chart.height",
+        "must be between {MIN_CHART_HEIGHT_PX} and {MAX_CHART_HEIGHT_PX}"
+    );
+    require!(
+        chart_type != ChartKind::Pie || series.len() <= 1,
+        "chart.series",
+        "pie chart supports at most 1 series"
+    );
+    require!(
+        series.len() <= MAX_CHART_SERIES,
+        "chart.series",
+        "exceeds maximum of {MAX_CHART_SERIES} series"
+    );
     for s in series {
         validate_req_text("chart.series.name", &s.name, MAX_SHORT_TEXT_CHARS)?;
-        if s.data.len() > MAX_CHART_POINTS {
-            return Err(bounds(
-                "chart.series.data",
-                format!("exceeds maximum of {MAX_CHART_POINTS} data points"),
-            ));
-        }
+        require!(
+            s.data.len() <= MAX_CHART_POINTS,
+            "chart.series.data",
+            "exceeds maximum of {MAX_CHART_POINTS} data points"
+        );
         for pt in &s.data {
             validate_req_text("chart.point.label", &pt.label, MAX_SHORT_TEXT_CHARS)?;
-            if !pt.value.is_finite() {
-                return Err(bounds(
-                    "chart.point.value",
-                    "chart point value must be finite",
-                ));
-            }
+            require!(
+                pt.value.is_finite(),
+                "chart.point.value",
+                "chart point value must be finite"
+            );
         }
     }
     Ok(())
 }
 
-fn validate_checklist(title: Option<&str>, items: &[ChecklistItem]) -> Result<(), WidgetSpecError> {
+fn validate_checklist(title: Option<&str>, items: &[ChecklistItem]) -> Checked {
     validate_opt_text("checklist.title", title, MAX_SHORT_TEXT_CHARS)?;
-    if items.len() > MAX_CHECKLIST_ITEMS {
-        return Err(bounds(
-            "checklist.items",
-            format!("exceeds maximum of {MAX_CHECKLIST_ITEMS} items"),
-        ));
-    }
+    require!(
+        items.len() <= MAX_CHECKLIST_ITEMS,
+        "checklist.items",
+        "exceeds maximum of {MAX_CHECKLIST_ITEMS} items"
+    );
     let mut ids = HashSet::with_capacity(items.len());
     for item in items {
         validate_req_text("checklist.item.id", &item.id, MAX_SHORT_TEXT_CHARS)?;
-        if !ids.insert(item.id.as_str()) {
-            return Err(bounds(
-                "checklist.item.id",
-                format!("duplicate checklist item id '{}'", item.id),
-            ));
-        }
+        require!(
+            ids.insert(item.id.as_str()),
+            "checklist.item.id",
+            "duplicate checklist item id '{}'",
+            item.id
+        );
         validate_req_text("checklist.item.label", &item.label, MAX_BODY_TEXT_CHARS)?;
         validate_opt_text(
             "checklist.item.note",
@@ -283,42 +268,23 @@ fn validate_checklist(title: Option<&str>, items: &[ChecklistItem]) -> Result<()
     Ok(())
 }
 
-fn validate_gap(gap: Option<u8>) -> Result<(), WidgetSpecError> {
-    if let Some(g) = gap
-        && g > 32
-    {
-        return Err(bounds("gap", "must be <= 32 px"));
-    }
+fn validate_gap(gap: Option<u8>) -> Checked {
+    require!(gap.is_none_or(|px| px <= 32), "gap", "must be <= 32 px");
     Ok(())
 }
 
-fn validate_opt_text(
-    field: &'static str,
-    value: Option<&str>,
-    max_chars: usize,
-) -> Result<(), WidgetSpecError> {
-    match value {
-        Some(v) => validate_text(field, v, max_chars),
-        None => Ok(()),
-    }
+fn validate_opt_text(field: &'static str, value: Option<&str>, max_chars: usize) -> Checked {
+    value.map_or(Ok(()), |text| validate_text(field, text, max_chars))
 }
 
-fn validate_req_text(
-    field: &'static str,
-    value: &str,
-    max_chars: usize,
-) -> Result<(), WidgetSpecError> {
+fn validate_req_text(field: &'static str, value: &str, max_chars: usize) -> Checked {
     if value.trim().is_empty() {
         return Err(bounds(field, "must not be empty"));
     }
     validate_text(field, value, max_chars)
 }
 
-fn validate_text(
-    field: &'static str,
-    value: &str,
-    max_chars: usize,
-) -> Result<(), WidgetSpecError> {
+fn validate_text(field: &'static str, value: &str, max_chars: usize) -> Checked {
     if value.chars().count() > max_chars {
         return Err(bounds(field, format!("exceeds {max_chars} characters")));
     }

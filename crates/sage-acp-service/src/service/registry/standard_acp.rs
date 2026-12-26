@@ -1,112 +1,251 @@
 use std::sync::Arc;
 
-use crate::service::registry::AuthProvider;
-use sage_acp_core::RuntimeFactory;
+use sage_acp_core::{CustomAcpAgent, McpAdmission, RuntimeFactory, TitleCapability};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
-    intent::CapabilitySnapshotV1,
+    intent::{CapabilitySnapshotV1, GoalCapabilities, RewindCapability},
     session_config::{Choice, Choices, ConfigId, ConfigKind, ConfigOption, Label},
+    usage::{UsageProbeOutcome, UsageSnapshot},
 };
-use sage_binding_acp::{CustomAcpRegistration, StandardAcpRuntimeFactory};
-use sage_domain::harness::ModelOption;
+use sage_binding_acp::{
+    ANTIGRAVITY_BINDING_ID, AdmittedStandardAcpBinding, AntigravityAdmissionUnavailable,
+    AntigravityBindingRegistration, CUSTOM_ACP_POLICY_ID, CustomAcpRegistration,
+    OPENCODE_BINDING_ID, OpenCodeAdmissionUnavailable, OpenCodeBindingRegistration, SignIn,
+    StandardAcpBindingSource, StandardAcpRuntimeFactory,
+};
+use sage_db::database::Database;
+use sage_domain::harness::{
+    HarnessCharacterisation, HarnessUnavailableReason as Reason, ModelOption,
+};
+use sage_project::ProjectRootAcquisitionError;
 
 use super::{
-    Admission, AdmittedBinding, BindingProjectRoot, BindingRecord, BindingRegistry,
-    RegistryAdmissionUnavailable, RootPolicy,
+    AdmittedAgent, AgentBinding, BindingIdentity, BindingProjectRoot, BindingRegistry, BoundBuild,
+    agent::identity, roots,
 };
-use sage_acp_core::CustomAcpAgent;
+use crate::service::{CodexAdmissionRefusal, project_roots::ProjectRoots};
 
-fn launch_factory(
-    binding: AdmittedBinding,
-    root: BindingProjectRoot,
-    mcp: sage_acp_core::McpAdmission,
-) -> Box<dyn RuntimeFactory> {
-    launch_factory_with_full_access(binding, root, mcp, false)
+struct AdmittedAcp {
+    source: Arc<dyn StandardAcpBindingSource>,
+    binding: Arc<AdmittedStandardAcpBinding>,
 }
 
-pub(super) fn launch_factory_with_full_access(
-    binding: AdmittedBinding,
-    root: BindingProjectRoot,
-    mcp: sage_acp_core::McpAdmission,
-    full_access: bool,
-) -> Box<dyn RuntimeFactory> {
-    let (AdmittedBinding::StandardAcp { source, binding }, BindingProjectRoot::StandardAcp(roots)) =
-        (binding, root)
-    else {
-        unreachable!(
-            "a standard ACP record receives only standard ACP admission and root authority"
-        )
-    };
-    Box::new(
-        StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
-            source,
-            binding,
-            roots.primary,
-            roots.additional,
-            mcp,
-        )
-        .with_full_access(full_access),
-    )
+fn admitted<E>(
+    source: Arc<dyn StandardAcpBindingSource>,
+    binding: Result<Arc<AdmittedStandardAcpBinding>, E>,
+) -> Result<Box<dyn AdmittedAgent>, CodexAdmissionRefusal> {
+    let binding = binding.map_err(|_| CodexAdmissionRefusal::Drift)?;
+    Ok(Box::new(AdmittedAcp { source, binding }))
 }
 
-fn capabilities(
-    binding: &AdmittedBinding,
-) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable> {
-    let AdmittedBinding::StandardAcp { binding, .. } = binding else {
-        return Err(RegistryAdmissionUnavailable::Drift);
-    };
-    let ceiling = binding.profile().capability_ceiling;
-    Ok(CapabilitySnapshotV1 {
-        resume_session: ceiling.resume_session,
-        load_session: ceiling.load_session,
-        close_session: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: ceiling.native_session_compact,
-        native_session_import: ceiling.native_session_import,
-        goal: sage_acp_protocol::intent::GoalCapabilities {
-            set: ceiling.goal_set,
-            ..Default::default()
-        },
-        active_turn_steer: ceiling.active_turn_steer,
-        collaboration_event_projection: ceiling.collaboration_event_projection,
-        model_count: if ceiling.dynamic_config { 128 } else { 0 },
-        prompt_resources: true,
-        prompt_images: ceiling.prompt_images,
-        config_count: if ceiling.dynamic_config { 16 } else { 0 },
-        ..CapabilitySnapshotV1::new(
-            RequiredText::new("protocolVersion", "1")
-                .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
-        )
-    })
+fn bound(
+    binding: &AdmittedStandardAcpBinding,
+    characterise: fn(&str) -> HarnessCharacterisation,
+) -> BoundBuild {
+    let version = binding.harness_version();
+    BoundBuild::new(version, characterise(version))
 }
 
-pub(super) fn custom_record(registration: Arc<CustomAcpRegistration>) -> BindingRecord {
-    let profile = registration.profile();
-    BindingRecord {
-        auth_provider: AuthProvider::StandardAcp,
-        ..record(
-            profile.harness_id,
-            profile.binding_id,
-            Admission::CustomAcp(registration),
-        )
+impl AgentBinding for OpenCodeBindingRegistration {
+    fn harness_id(&self) -> &'static str {
+        "opencode"
+    }
+
+    fn binding_id(&self) -> &'static str {
+        OPENCODE_BINDING_ID
+    }
+
+    fn unavailable_reason(&self) -> Option<Reason> {
+        use OpenCodeAdmissionUnavailable as Unavailable;
+        self.unavailable().map(|reason| match reason {
+            Unavailable::DiscoveryPending => Reason::AdmissionIncomplete,
+            Unavailable::Absent | Unavailable::CandidateInvalid => Reason::CandidateInvalid,
+            Unavailable::Drift => Reason::DriftDetected,
+        })
+    }
+
+    fn bound_build(&self) -> Option<BoundBuild> {
+        Some(bound(
+            &*self.admitted()?,
+            sage_acp_core::opencode_characterisation,
+        ))
+    }
+
+    fn admit(self: Arc<Self>) -> Result<Box<dyn AdmittedAgent>, CodexAdmissionRefusal> {
+        let binding = self.refresh();
+        admitted(self, binding)
+    }
+
+    fn tested_title(&self) -> TitleCapability {
+        TitleCapability::ReadExisting
     }
 }
 
-pub(super) fn record(
-    harness_id: &'static str,
-    binding_id: &'static str,
-    admission: Admission,
-) -> BindingRecord {
-    BindingRecord::new(
-        (harness_id, binding_id),
-        RootPolicy::StandardAcp,
-        admission,
-        launch_factory,
-        capabilities,
-    )
+impl AgentBinding for AntigravityBindingRegistration {
+    fn harness_id(&self) -> &'static str {
+        "antigravity"
+    }
+
+    fn binding_id(&self) -> &'static str {
+        ANTIGRAVITY_BINDING_ID
+    }
+
+    fn unavailable_reason(&self) -> Option<Reason> {
+        use AntigravityAdmissionUnavailable as Unavailable;
+        self.unavailable().map(|reason| match reason {
+            Unavailable::DiscoveryPending => Reason::AdmissionIncomplete,
+            Unavailable::Absent
+            | Unavailable::VersionUnreadable
+            | Unavailable::CandidateInvalid => Reason::CandidateInvalid,
+            Unavailable::VersionUnsupported => Reason::VersionTooOld,
+            Unavailable::Drift => Reason::DriftDetected,
+        })
+    }
+
+    fn refused_below(&self) -> Option<&'static str> {
+        self.refused_below()
+    }
+
+    fn bound_build(&self) -> Option<BoundBuild> {
+        Some(bound(
+            &*self.admitted()?,
+            sage_acp_core::antigravity_characterisation,
+        ))
+    }
+
+    fn admit(self: Arc<Self>) -> Result<Box<dyn AdmittedAgent>, CodexAdmissionRefusal> {
+        let binding = self.refresh();
+        admitted(self, binding)
+    }
+
+    fn launch_models(&self, probe: bool) -> Option<Vec<ModelOption>> {
+        self.launch_models(probe)
+    }
+
+    fn launch_effort(&self, model: &ModelOption, effort: &str) -> Option<ConfigOption> {
+        launch_effort_option(model, effort)
+    }
+
+    fn known_probed_usage(&self) -> Option<UsageSnapshot> {
+        self.known_probed_usage()
+    }
+
+    fn probe_usage_outcome(&self) -> UsageProbeOutcome {
+        self.probe_usage_outcome()
+    }
+
+    fn sign_in(&self) -> Option<&SignIn> {
+        Some(&self.sign_in)
+    }
 }
 
-pub(super) fn launch_effort_option(model: &ModelOption, effort: &str) -> Option<ConfigOption> {
+impl AgentBinding for CustomAcpRegistration {
+    fn harness_id(&self) -> &'static str {
+        self.profile().harness_id
+    }
+
+    fn binding_id(&self) -> &'static str {
+        self.profile().binding_id
+    }
+
+    fn curated_harness_id(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn serves_harness(&self, id: &str) -> bool {
+        self.serves(id)
+    }
+
+    fn serves_binding(&self, id: &str) -> bool {
+        self.serves(id)
+    }
+
+    fn access_policy_binding_id(&self) -> &'static str {
+        CUSTOM_ACP_POLICY_ID
+    }
+
+    fn unavailable_reason(&self) -> Option<Reason> {
+        self.unavailable().map(|reason| reason.reason())
+    }
+
+    fn bound_build(&self) -> Option<BoundBuild> {
+        Some(bound(&*self.admitted()?, |_| {
+            HarnessCharacterisation::Uncharacterised
+        }))
+    }
+
+    fn admit(self: Arc<Self>) -> Result<Box<dyn AdmittedAgent>, CodexAdmissionRefusal> {
+        let binding = self.refresh();
+        admitted(self, binding)
+    }
+
+    fn sign_in(&self) -> Option<&SignIn> {
+        Some(&self.sign_in)
+    }
+}
+
+impl AdmittedAgent for AdmittedAcp {
+    fn identity(&self) -> BindingIdentity<'_> {
+        identity!(self.binding)
+    }
+
+    fn capabilities(&self) -> Result<CapabilitySnapshotV1, CodexAdmissionRefusal> {
+        let ceiling = self.binding.profile().capability_ceiling;
+        let version =
+            RequiredText::new("protocolVersion", "1").map_err(|_| CodexAdmissionRefusal::Drift)?;
+        Ok(CapabilitySnapshotV1 {
+            resume_session: ceiling.resume_session,
+            load_session: ceiling.load_session,
+            close_session: true,
+            rewind: RewindCapability::latest_fork(false),
+            native_session_compact: ceiling.native_session_compact,
+            native_session_import: ceiling.native_session_import,
+            goal: GoalCapabilities {
+                set: ceiling.goal_set,
+                ..Default::default()
+            },
+            active_turn_steer: ceiling.active_turn_steer,
+            collaboration_event_projection: ceiling.collaboration_event_projection,
+            model_count: if ceiling.dynamic_config { 128 } else { 0 },
+            prompt_resources: true,
+            prompt_images: ceiling.prompt_images,
+            config_count: if ceiling.dynamic_config { 16 } else { 0 },
+            ..CapabilitySnapshotV1::new(version)
+        })
+    }
+
+    fn into_factory(
+        self: Box<Self>,
+        root: BindingProjectRoot,
+        mcp: McpAdmission,
+        full_access: bool,
+    ) -> Box<dyn RuntimeFactory> {
+        Box::new(
+            StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
+                self.source,
+                self.binding,
+                root.primary,
+                root.additional,
+                mcp,
+            )
+            .with_full_access(full_access),
+        )
+    }
+
+    fn project_root(
+        &self,
+        database: &Database,
+        context: &dyn ProjectRoots,
+    ) -> Result<BindingProjectRoot, ProjectRootAcquisitionError> {
+        roots::several(database, context)
+    }
+
+    fn standard_acp(&self) -> Option<&AdmittedStandardAcpBinding> {
+        Some(&self.binding)
+    }
+}
+
+fn launch_effort_option(model: &ModelOption, effort: &str) -> Option<ConfigOption> {
     if !model.lists_effort(effort) {
         return None;
     }
@@ -151,23 +290,19 @@ pub(super) fn launch_effort_option(model: &ModelOption, effort: &str) -> Option<
 }
 
 impl BindingRegistry {
-    pub fn custom_acp_registrations(&self) -> impl Iterator<Item = &Arc<CustomAcpRegistration>> {
-        self.custom
-            .iter()
-            .filter_map(|record| match &record.admission {
-                Admission::CustomAcp(registration) => Some(registration),
-                _ => None,
-            })
+    pub fn custom_acp_registrations(&self) -> &[Arc<CustomAcpRegistration>] {
+        &self.custom
     }
 
     pub fn custom_acp(&self, id: &str) -> Option<&Arc<CustomAcpRegistration>> {
-        self.custom_acp_registrations()
+        self.custom
+            .iter()
             .find(|registration| registration.serves(id))
     }
 
     pub fn apply_custom_acp_agents(&self, agents: &[CustomAcpAgent]) {
         let mut placed = vec![false; agents.len()];
-        for registration in self.custom_acp_registrations() {
+        for registration in &self.custom {
             let held = registration
                 .agent_id()
                 .and_then(|id| agents.iter().position(|agent| agent.id == id));
@@ -178,7 +313,8 @@ impl BindingRegistry {
         }
         for (agent, _) in agents.iter().zip(&placed).filter(|(_, placed)| !**placed) {
             if let Some(registration) = self
-                .custom_acp_registrations()
+                .custom
+                .iter()
                 .find(|registration| registration.is_vacant())
             {
                 registration.apply(Some(agent));

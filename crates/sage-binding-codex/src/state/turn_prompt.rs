@@ -14,15 +14,9 @@ impl CodexAdapter {
         prompt: &Prompt,
         client_message_id: &RequiredText<512>,
     ) -> Result<OutgoingRequest, AdapterError> {
-        self.require_method(|methods| methods.snapshot.active_turn_steer)?;
-        let thread = self
-            .external_thread_id
-            .clone()
-            .ok_or(AdapterError::SessionUnavailable)?;
-        let turn = self
-            .active_turn_id
-            .clone()
-            .ok_or(AdapterError::TurnUnavailable)?;
+        self.require_method(|methods| methods.active_turn_steer)?;
+        let thread = self.thread()?;
+        let turn = self.active_turn_id()?;
         self.reserve(OutgoingRequest::steer(
             id,
             &thread,
@@ -73,12 +67,8 @@ impl CodexAdapter {
         access_mode: SessionAccessMode,
         settings: TurnSettings<'_>,
     ) -> Result<OutgoingRequest, AdapterError> {
-        self.require_method(|methods| methods.snapshot.prompt)?;
-        if self.turn_start_correlations.has_pending()
-            || self.active_turn_id.is_some()
-            || self.provisional_turn.is_some()
-            || self.has_announced_native_turn()
-        {
+        self.require_method(|methods| methods.prompt)?;
+        if self.turn_in_progress() || self.has_announced_native_turn() {
             return Err(AdapterError::TurnAlreadyActive);
         }
         if !sage_acp_core::codex_offers_asking()
@@ -89,23 +79,17 @@ impl CodexAdapter {
         {
             return Err(crate::request::RequestError::UnsupportedAccessMode.into());
         }
-        let thread = self
-            .external_thread_id
-            .clone()
-            .ok_or(AdapterError::SessionUnavailable)?;
-        let surface = TurnPolicySurface::from_identity(
-            self.observed_build_characterisation,
-            &self.runtime_version,
-        );
-        let access_mode = match (access_mode, surface) {
-            (SessionAccessMode::Plan, TurnPolicySurface::Unsupported) => {
+        let thread = self.thread()?;
+        let surface = TurnPolicySurface::of(&self.build);
+        let access_mode = match access_mode {
+            SessionAccessMode::Plan if surface == TurnPolicySurface::Unsupported => {
                 SessionAccessMode::ReadOnly
             }
-            (asked, _) => asked,
+            asked => asked,
         };
         let request = match &prompt.action {
             Some(action) => {
-                self.require_method(|methods| action.admitted_by(&methods.snapshot))?;
+                self.require_method(|methods| action.admitted_by(methods))?;
                 OutgoingRequest::session_action(id, &thread, action)?
             }
             None => OutgoingRequest::turn_start_with_access_mode(
@@ -131,8 +115,7 @@ impl CodexAdapter {
         };
         let request = self.reserve(request)?;
         self.ask_thread_access(id, access_mode);
-        self.turn_start_correlations
-            .register(id, client_message_id.clone());
+        self.turn_starts.register(id, client_message_id.clone());
         Ok(request)
     }
 }

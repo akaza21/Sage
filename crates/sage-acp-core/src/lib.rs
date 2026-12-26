@@ -252,7 +252,7 @@ pub use session_action::{
 };
 pub use session_title::{harness_title_cleared, harness_title_event};
 pub use shell_classify::shell_command_may_mutate;
-pub use system_browser::{BrowserError, available, open_https, open_local_file, reveal_local_path};
+pub use system_browser::{BrowserError, available, open_local_file, reveal_local_path};
 pub use terminal_detail::{
     auth_required, harness_exited_with_error, observed_exit, protocol_error, refused_version,
     remediation, runtime_lost, runtime_stopped, sage_closed,

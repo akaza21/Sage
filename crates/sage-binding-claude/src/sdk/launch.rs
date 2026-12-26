@@ -17,46 +17,35 @@ pub(crate) struct SessionLaunch {
 
 impl SessionLaunch {
     pub(super) fn from_mode(mode: &ActivationMode) -> Option<Self> {
-        let (session_id, resume, model, rewind_at) = match mode {
-            ActivationMode::New { model, .. } => {
-                (uuid::Uuid::new_v4().to_string(), false, model, None)
-            }
+        Some(match mode {
+            ActivationMode::New { model, .. } => Self {
+                session_id: uuid::Uuid::new_v4().to_string(),
+                resume: false,
+                model: model.as_ref().map(|model| model.as_str().to_owned()),
+                rewind_at: None,
+            },
             ActivationMode::Resume {
                 external_session_id,
                 model,
                 rewind_at,
                 ..
-            } => (
-                external_session_id.as_str().to_owned(),
-                true,
-                model,
-                rewind_at.clone(),
-            ),
+            } => Self {
+                session_id: external_session_id.as_str().to_owned(),
+                resume: true,
+                model: model.as_ref().map(|model| model.as_str().to_owned()),
+                rewind_at: rewind_at.clone(),
+            },
             ActivationMode::Load { .. } => return None,
-        };
-        Some(Self {
-            session_id,
-            resume,
-            model: model.as_ref().map(|model| model.as_str().to_owned()),
-            rewind_at,
         })
     }
 
     pub(super) fn args(&self, config: Option<&Path>) -> Result<Vec<OsString>, AdapterRuntimeError> {
         let mut args: Vec<OsString> = SDK_ARGS.iter().map(OsString::from).collect();
-        args.extend(self.session_args(config)?);
-        Ok(args)
-    }
-
-    pub(super) fn session_args(
-        &self,
-        config: Option<&Path>,
-    ) -> Result<Vec<OsString>, AdapterRuntimeError> {
-        let mut args: Vec<OsString> = if self.resume {
+        args.extend(if self.resume {
             self.resume_args(config)?
         } else {
             vec!["--session-id".into(), self.session_id.clone().into()]
-        };
+        });
         if let Some(model) = self.model.as_deref().filter(|model| *model != "default") {
             args.extend(["--model".into(), model.into()]);
         }
@@ -79,11 +68,9 @@ impl SessionLaunch {
         let Some(at) = &self.rewind_at else {
             return Ok(args);
         };
-        let path = written.or_else(|| {
-            fork.is_none()
-                .then_some(config)
-                .flatten()
-                .and_then(|config| transcript::transcript(config, session))
+        let path = written.or_else(|| match (&fork, config) {
+            (None, Some(config)) => transcript::transcript(config, session),
+            _ => None,
         });
         let path = path.ok_or(AdapterRuntimeError::RewindUnavailable)?;
         transcript::validate_cut(&path, at).map_err(|_| AdapterRuntimeError::RewindUnavailable)?;

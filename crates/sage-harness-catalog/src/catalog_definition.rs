@@ -18,7 +18,7 @@ fn apply_below_floor_notice(definition: &mut HarnessDefinition, reported: &str) 
 
 pub(crate) fn annotate_binding(
     definition: &mut HarnessDefinition,
-    record: &sage_acp_service::BindingRecord,
+    record: &dyn sage_acp_service::AgentBinding,
 ) {
     definition.requires_project_root = record.requires_project_root();
     match record.bound_build() {
@@ -134,31 +134,28 @@ pub(crate) fn definition(
 pub(crate) fn safe_display_version(version: &str) -> Option<String> {
     version.split_ascii_whitespace().find_map(|token| {
         let token = token.strip_prefix('v').unwrap_or(token);
-        let parts: Vec<_> = token.split('.').collect();
-        let numeric = token.len() <= 32
-            && (2..=4).contains(&parts.len())
-            && parts.iter().all(|part| {
-                !part.is_empty()
-                    && part.len() <= 8
-                    && part.bytes().all(|byte| byte.is_ascii_digit())
-            });
-        if numeric {
+        if token.len() <= 32 && (2..=4).contains(&numeric_parts(token)) {
             return Some(token.to_owned());
         }
         let (base, prerelease) = token.split_once('-')?;
-        let base_parts: Vec<_> = base.split('.').collect();
         (token.len() <= 96
-            && base_parts.len() == 3
-            && base_parts.iter().all(|part| {
-                !part.is_empty()
-                    && part.len() <= 8
-                    && part.bytes().all(|byte| byte.is_ascii_digit())
-            })
-            && !prerelease.is_empty()
-            && prerelease.len() <= 64
+            && numeric_parts(base) == 3
+            && (1..=64).contains(&prerelease.len())
             && prerelease
                 .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-'))
+                .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte)))
         .then(|| token.to_owned())
     })
+}
+
+/// How many dotted parts `version` has, or 0 when one is not a short number.
+fn numeric_parts(version: &str) -> usize {
+    let parts = version.split('.');
+    let is_number =
+        |part: &str| (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+    if parts.clone().all(is_number) {
+        parts.count()
+    } else {
+        0
+    }
 }

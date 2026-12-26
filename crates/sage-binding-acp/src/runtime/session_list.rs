@@ -1,4 +1,7 @@
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use serde_json::{Value, json};
 
@@ -7,6 +10,7 @@ use sage_acp_core::{
     NativeRpcReply, NativeSessionSummary, NativeSessionsPage, OrAdapterError,
 };
 
+use super::super::handshake::request_frame;
 use super::{StandardAcpRuntime, ingress::path_norm, outbound};
 use sage_acp_core::normalized_label_text;
 
@@ -31,34 +35,11 @@ impl StandardAcpRuntime {
         let NativeRead::ImportableSessions { cursor, excluded } = read else {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         };
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.native_session_import)
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
-        let cwd_path = sage_core::win32_path::simplified(&self.workspace_root);
-        let cwd = cwd_path.to_str().or_operation()?;
-        let id = self
-            .next_request_id
-            .checked_add(1)
-            .filter(|id| *id <= i64::MAX as u64)
-            .or_operation()?;
-        let mut params = json!({ "cwd": cwd });
-        if let Some(cursor) = cursor
+        self.require(|offers| offers.native_session_import)?;
+        let cursor = cursor
             .as_deref()
-            .filter(|c| !c.is_empty() && c.len() <= MAX_CURSOR_BYTES)
-        {
-            params["cursor"] = Value::String(cursor.to_owned());
-        }
-        let frame = outbound(json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "session/list",
-            "params": params
-        }))?;
-        self.next_request_id = id;
+            .filter(|cursor| !cursor.is_empty() && cursor.len() <= MAX_CURSOR_BYTES);
+        let (id, egress) = self.list_sessions(cursor).or_operation()?;
         self.pending_native_read = Some(PendingNativeRead {
             request_id: id,
             excluded: excluded
@@ -67,17 +48,26 @@ impl StandardAcpRuntime {
                 .cloned()
                 .collect(),
         });
-        Ok(AdapterEgress::new(
-            frame,
-            EgressToken::native_rpc_continuation(id),
-        ))
+        Ok(egress)
+    }
+
+    pub(super) fn list_sessions(&mut self, cursor: Option<&str>) -> Option<(u64, AdapterEgress)> {
+        let mut params = json!({"cwd": self.workspace_dir()?});
+        if let Some(cursor) = cursor {
+            params["cursor"] = json!(cursor);
+        }
+        let id = self
+            .next_request_id
+            .checked_add(1)
+            .filter(|id| *id <= i64::MAX as u64)?;
+        let frame = outbound(request_frame(id, "session/list", params)).ok()?;
+        self.next_request_id = id;
+        let token = EgressToken::native_rpc_continuation(id);
+        Some((id, AdapterEgress::new(frame, token)))
     }
 
     pub(super) fn native_read_write(&mut self, id: u64, resolution: EgressResolution) -> bool {
-        let Some(pending) = &self.pending_native_read else {
-            return false;
-        };
-        if pending.request_id != id {
+        if !(self.pending_native_read.as_ref()).is_some_and(|pending| pending.request_id == id) {
             return false;
         }
         if resolution.is_undelivered() {
@@ -90,28 +80,21 @@ impl StandardAcpRuntime {
     }
 
     pub(super) fn try_ingest_native_read_response(&mut self, value: &Value, bytes: usize) -> bool {
-        let Some(pending) = &self.pending_native_read else {
+        let Some(pending) = self.pending_native_read.take_if(|pending| {
+            value.get("method").is_none() && value.number("id") == Some(pending.request_id)
+        }) else {
             return false;
         };
-        if value.get("method").is_some() || value.number("id") != Some(pending.request_id) {
-            return false;
-        }
-        let pending = self
-            .pending_native_read
-            .take()
-            .expect("pending native read");
         let reply = if bytes > MAX_LIST_RESPONSE_BYTES {
             NativeRpcReply::TooLarge
         } else {
-            match parse_listed_sessions(
+            parse_listed_sessions(
                 value,
                 &self.workspace_root,
                 &self.additional_roots,
                 &pending.excluded,
-            ) {
-                Some(page) => NativeRpcReply::SessionsPage(page),
-                None => NativeRpcReply::Rejected,
-            }
+            )
+            .map_or(NativeRpcReply::Rejected, NativeRpcReply::SessionsPage)
         };
         self.native_rpc_reply = Some(reply);
         true
@@ -120,8 +103,8 @@ impl StandardAcpRuntime {
 
 pub(super) fn parse_listed_sessions(
     value: &Value,
-    workspace_root: &std::path::Path,
-    additional_roots: &[std::path::PathBuf],
+    workspace_root: &Path,
+    additional_roots: &[PathBuf],
     excluded: &HashSet<String>,
 ) -> Option<NativeSessionsPage> {
     if value.get("error").is_some() {
@@ -134,48 +117,37 @@ pub(super) fn parse_listed_sessions(
         .filter(|cursor| !cursor.is_empty() && cursor.len() <= MAX_CURSOR_BYTES)
         .map(str::to_owned);
 
+    let in_project = |cwd: &str| {
+        path_norm::normalize_acp_path(cwd).is_some_and(|cwd| {
+            std::iter::once(workspace_root)
+                .chain(additional_roots.iter().map(PathBuf::as_path))
+                .any(|root| path_norm::same_workspace_path(&cwd, root))
+        })
+    };
     let mut seen = HashSet::new();
-    let mut sessions = Vec::new();
-    for row in rows {
-        if sessions.len() >= MAX_LISTED_SESSIONS {
-            break;
-        }
-        let Some(row) = row.as_object() else {
-            continue;
-        };
-        let Some(thread_id) = row
-            .text("sessionId")
-            .filter(|id| !id.is_empty() && id.len() <= 512)
-        else {
-            continue;
-        };
-        if excluded.contains(thread_id) || !seen.insert(thread_id.to_owned()) {
-            continue;
-        }
-        let Some(raw_cwd) = row.text("cwd") else {
-            continue;
-        };
-        let Some(normalized) = path_norm::normalize_acp_path(raw_cwd) else {
-            continue;
-        };
-        let matches_root = path_norm::same_workspace_path(&normalized, workspace_root)
-            || additional_roots
-                .iter()
-                .any(|root| path_norm::same_workspace_path(&normalized, root));
-        if !matches_root {
-            continue;
-        }
-        let raw_title = row.text("title").unwrap_or("Imported session");
-        let title = normalized_label_text::<MAX_SESSION_TITLE_CHARS>("sessionTitle", raw_title)
-            .map(|safe| safe.as_str().to_owned())
-            .unwrap_or_else(|_| "Imported session".to_owned());
-        let updated_at = row.get("updatedAt").map(parse_updated_at).unwrap_or(0);
-        sessions.push(NativeSessionSummary {
-            thread_id: thread_id.to_owned(),
-            title,
-            updated_at,
-        });
-    }
+    let sessions = rows
+        .iter()
+        .filter_map(|row| {
+            let thread_id = row
+                .text("sessionId")
+                .filter(|id| !id.is_empty() && id.len() <= 512)?;
+            if excluded.contains(thread_id)
+                || !seen.insert(thread_id)
+                || !in_project(row.text("cwd")?)
+            {
+                return None;
+            }
+            let title = row.text("title").and_then(|title| {
+                normalized_label_text::<MAX_SESSION_TITLE_CHARS>("sessionTitle", title).ok()
+            });
+            Some(NativeSessionSummary {
+                thread_id: thread_id.to_owned(),
+                title: title.map_or("Imported session".to_owned(), |t| t.as_str().to_owned()),
+                updated_at: row.get("updatedAt").map_or(0, parse_updated_at),
+            })
+        })
+        .take(MAX_LISTED_SESSIONS)
+        .collect();
     Some(NativeSessionsPage {
         sessions,
         next_cursor,
@@ -192,20 +164,12 @@ fn parse_updated_at(value: &Value) -> i64 {
 
 pub(in super::super) fn parse_rfc3339_seconds(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
-    if bytes.len() < 19
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-    {
+    if bytes.len() < 19 || [bytes[4], bytes[7], bytes[13], bytes[16]] != *b"--::" {
         return None;
     }
-    let year: i64 = text.get(0..4)?.parse().ok()?;
-    let month: i64 = text.get(5..7)?.parse().ok()?;
-    let day: i64 = text.get(8..10)?.parse().ok()?;
-    let hour: i64 = text.get(11..13)?.parse().ok()?;
-    let min: i64 = text.get(14..16)?.parse().ok()?;
-    let sec: i64 = text.get(17..19)?.parse().ok()?;
+    let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, min, sec) = (number(11..13)?, number(14..16)?, number(17..19)?);
     if !(1..=12).contains(&month)
         || !(1..=31).contains(&day)
         || !(0..=23).contains(&hour)

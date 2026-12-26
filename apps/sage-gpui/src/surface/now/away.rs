@@ -11,6 +11,7 @@ use sage_core::time::now_millis;
 
 use super::NowPage;
 use super::model::{InboxItem, is_during};
+use crate::later;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::icon_button;
@@ -26,16 +27,14 @@ pub(super) struct Away {
 impl Away {
     pub(super) fn load(state: &Entity<WorkbenchState>, cx: &Context<NowPage>) -> Self {
         let runtime = state.read(cx).runtime.clone();
-        let task = cx.spawn(async move |page, cx| {
-            let last_seen = cx
-                .background_executor()
-                .spawn(async move { runtime.settings().last_seen() })
-                .await;
-            let _ = page.update(cx, |page, cx| match last_seen {
+        let task = later::load(
+            cx,
+            move || runtime.settings().last_seen(),
+            move |page, last_seen, cx| match last_seen {
                 Ok(last_seen) => page.came_back(last_seen, cx),
                 Err(error) => tracing::warn!(%error, "last visit could not be read"),
-            });
-        });
+            },
+        );
         Self {
             left_at: None,
             gone: None,

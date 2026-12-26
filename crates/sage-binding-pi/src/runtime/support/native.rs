@@ -1,6 +1,6 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::{NativeCommand, NativeRequest, Operation};
+use crate::Request;
 use sage_acp_core::{
     AdapterEgress, AdapterEvent, AdapterRuntimeError, MessageFields, NativeRpcReply, OrAdapterError,
 };
@@ -9,12 +9,13 @@ use sage_acp_protocol::{
     usage::{SessionSpend, UsageSnapshot},
 };
 
-use super::super::{PiRuntime, RequestKind};
+use super::super::PiRuntime;
 
 impl PiRuntime {
     pub(in crate::runtime) fn begin_native(
         &mut self,
-        request: NativeRequest,
+        request: Request,
+        fields: Value,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         if self.poisoned
             || self.external_session.is_none()
@@ -24,7 +25,7 @@ impl PiRuntime {
             return Err(AdapterRuntimeError::Operation);
         }
         self.native_rpc_reply = None;
-        let egress = self.begin_one(Operation::Native(request), RequestKind::Native)?;
+        let egress = self.send(request, fields)?;
         self.native_pending = Some(self.command_id(&egress)?);
         Ok(egress)
     }
@@ -43,12 +44,12 @@ impl PiRuntime {
         control: &SessionControl,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         match control {
-            SessionControl::ForkAt { target } => self.begin_fork_at(target.clone()),
-            SessionControl::SetTitle { title } => self.begin_native(NativeRequest::SessionName {
-                name: title.as_str().to_owned(),
-            }),
+            SessionControl::ForkAt { target } => self.begin_fork(Some(target.clone())),
+            SessionControl::SetTitle { title } => {
+                self.begin_native(Request::SessionName, json!({"name": title.as_str()}))
+            }
             SessionControl::StopActivity { activity_id } if self.is_current_retry(activity_id) => {
-                self.begin_native(NativeRequest::AbortRetry)
+                self.begin_native(Request::AbortRetry, Value::Null)
             }
             SessionControl::UndoTurn { .. }
             | SessionControl::RewindConversation { .. }
@@ -66,7 +67,7 @@ impl PiRuntime {
     pub(super) fn native_reply(
         &mut self,
         command_id: &str,
-        command: NativeCommand,
+        command: Request,
         data: Option<Value>,
     ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
         let awaited = self
@@ -78,7 +79,7 @@ impl PiRuntime {
             return Ok((Some(AdapterEvent::Absorbed), egress));
         }
         let reply = match (command, data) {
-            (NativeCommand::SessionStats, Some(data)) => match session_spend(&data) {
+            (Request::SessionStats, Some(data)) => match session_spend(&data) {
                 Some(session) => {
                     self.usage.replace(UsageSnapshot {
                         session: Some(session),
@@ -88,19 +89,10 @@ impl PiRuntime {
                 }
                 None => NativeRpcReply::Rejected,
             },
-            (NativeCommand::SessionName, Some(_)) => NativeRpcReply::Controlled(None),
-
-            (NativeCommand::AbortRetry, Some(_)) => NativeRpcReply::Controlled(None),
-
-            (
-                NativeCommand::Clone
-                | NativeCommand::Fork
-                | NativeCommand::ForkMessages
-                | NativeCommand::ForkState
-                | NativeCommand::ReturnToSession,
-                _,
-            )
-            | (_, None) => NativeRpcReply::Rejected,
+            (Request::SessionName | Request::AbortRetry, Some(_)) => {
+                NativeRpcReply::Controlled(None)
+            }
+            _ => NativeRpcReply::Rejected,
         };
         if !awaited {
             return Ok((Some(AdapterEvent::IgnoredLate), None));

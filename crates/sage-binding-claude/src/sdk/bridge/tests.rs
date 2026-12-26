@@ -153,7 +153,7 @@ fn an_approval_outlived_by_its_turn_takes_no_answer_and_a_new_one_opens_a_turn()
     assert!(after.started && after.replies.is_empty());
     assert!(matches!(
         &after.events[..],
-        [BridgeEvent::ToolStart { .. }, BridgeEvent::PermissionAsk(_)]
+        [BridgeEvent::ToolStart(_), BridgeEvent::PermissionAsk(_)]
     ));
 }
 
@@ -163,11 +163,7 @@ fn a_cli_that_starts_outside_the_picker_modes_fails_initialize() {
     let sdk = bridge.outbound(BridgeCommand::Initialize).unwrap();
     let mode = json!({"current_permission_mode":"bypassPermissions"});
     let inbound = bridge.recv(success(&sdk, mode));
-    assert!(matches!(
-        &inbound.events[..],
-        [BridgeEvent::PendingFailed { pending: FailedPending::Initialize, message }]
-            if message.contains("permission mode")
-    ));
+    assert_eq!(inbound.events, [BridgeEvent::StartRefused]);
 }
 
 #[test]
@@ -269,7 +265,7 @@ fn a_fork_answers_once_claude_code_replies_and_never_mid_turn() {
     let project = config.join("projects").join("-w");
     std::fs::create_dir_all(&project).unwrap();
     let mut bridge = initialized();
-    let sdk = bridge.fork(Some(config.to_path_buf())).unwrap();
+    let sdk = bridge.fork(Some(config.to_path_buf()), None).unwrap();
     assert_eq!(sdk["request"]["subtype"], "get_settings");
     assert!(bridge.controlling());
     std::fs::write(
@@ -283,14 +279,14 @@ fn a_fork_answers_once_claude_code_replies_and_never_mid_turn() {
     };
     let fork = crate::sdk::fork::Fork::parse(id.as_str()).unwrap();
     assert_eq!((fork.source.as_str(), fork.at.as_str()), (SESSION, REPLY));
-    let sdk = bridge.fork(None).unwrap();
+    let sdk = bridge.fork(None, None).unwrap();
     let reply = bridge.recv(success(&sdk, json!({})));
     assert_eq!(reply.native, Some(NativeRpcReply::Rejected));
-    let sdk = bridge.fork(Some(config.to_path_buf())).unwrap();
+    let sdk = bridge.fork(Some(config.to_path_buf()), None).unwrap();
     let reply = bridge.recv(refused(&sdk, "gone"));
     assert_eq!(reply.native, Some(NativeRpcReply::Rejected));
     prompt(&mut bridge, 3);
-    assert!(bridge.fork(None).is_err());
+    assert!(bridge.fork(None, None).is_err());
 }
 
 #[test]
@@ -351,8 +347,5 @@ fn a_command_catalog_in_an_unknown_shape_does_not_stop_the_start() {
     let sdk = bridge.outbound(BridgeCommand::Initialize).unwrap();
     let reply = json!({"commands":"unexpected","current_permission_mode":"default"});
     let init = bridge.recv(success(&sdk, reply));
-    assert!(matches!(
-        &init.events[..],
-        [BridgeEvent::Initialized { commands, .. }] if commands.is_empty()
-    ));
+    assert_eq!(init.events, [BridgeEvent::Initialized]);
 }

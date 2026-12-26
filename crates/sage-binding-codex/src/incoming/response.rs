@@ -1,6 +1,7 @@
 use super::*;
 use crate::state::{TurnBinding, TurnStartFailure};
-use sage_acp_core::MessageFields;
+use sage_acp_core::{CodexMcpPage, MessageFields};
+use serde::Deserialize;
 
 pub(crate) const INVALID_REQUEST: i64 = -32600;
 
@@ -10,250 +11,182 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
     mapper: &M,
 ) -> Result<IngressDisposition, IngressError> {
     let id = object.number("id").ok_or(IngressError::Malformed)?;
-    if adapter.take_rate_limits_tombstone(id)
-        || adapter.take_terminals_tombstone(id)
-        || adapter.take_mcp_tombstone(id)
-    {
+    if adapter.take_abandoned(id, |kind| kind != RequestKind::McpListRefresh) {
         return Ok(IngressDisposition::IgnoredLate);
     }
     let kind = adapter.pending_kind(id).ok_or(IngressError::Uncorrelated)?;
-    if kind == RequestKind::Models {
-        let removed = adapter.take_pending(id);
-        debug_assert_eq!(removed, Some(kind));
-        return Ok(
-            match object
-                .object("result")
-                .filter(|_| !object.contains_key("error"))
-                .and_then(|result| parse_models(result).ok())
-            {
+    let error = object.get("error");
+    let result = object.get("result").filter(|_| error.is_none());
+    let answer = result.and_then(Value::as_object);
+    match kind {
+        RequestKind::Models => {
+            adapter.take_pending(id);
+            Ok(match answer.and_then(|answer| parse_models(answer).ok()) {
                 Some((models, next_cursor)) => IncomingEvent::Models {
                     models,
                     next_cursor,
                 }
                 .into(),
                 None => IngressDisposition::IgnoredLate,
-            },
-        );
-    }
-    if kind == RequestKind::SkillsList {
-        adapter.take_pending(id);
-        let result = object.object("result");
-        adapter.skills_result(result.filter(|_| !object.contains_key("error")));
-        return Ok(IngressDisposition::IgnoredLate);
-    }
-    if matches!(
-        kind,
-        RequestKind::McpList | RequestKind::McpReload | RequestKind::McpSignIn
-    ) {
-        return Ok(IngressDisposition::Controlled(
-            adapter.complete_mcp(id, kind, object),
-        ));
-    }
-    if kind == RequestKind::McpListRefresh {
-        return Ok(IngressDisposition::Events(vec![
-            adapter.finish_mcp_refresh(id, object),
-        ]));
-    }
-    if kind == RequestKind::ThreadRevert {
-        let error = object.get("error");
-        return Ok(IngressDisposition::Controlled(
-            adapter.complete_revert(id, error),
-        ));
-    }
-    if kind == RequestKind::RateLimitsRead {
-        adapter.take_pending(id);
-        if let Some(error) = object.get("error") {
-            return Ok(
-                if error.get("code").and_then(Value::as_i64) == Some(INVALID_REQUEST) {
-                    IngressDisposition::UsageRefused
-                } else {
-                    IngressDisposition::UsageRead(None)
-                },
-            );
+            })
         }
-        return Ok(IngressDisposition::UsageRead(
-            object
-                .object("result")
-                .and_then(super::rate_limits::RateLimits::read),
-        ));
-    }
-    if kind.is_terminals() {
-        adapter.take_pending(id);
-        return Ok(IngressDisposition::Terminals(
-            object
-                .get("result")
-                .filter(|_| !object.contains_key("error"))
-                .and_then(|result| {
-                    super::background_terminals::reply(kind, result, mapper, adapter)
-                }),
-        ));
-    }
-    if let Some(error) = object.get("error") {
-        if matches!(
-            kind,
-            RequestKind::GoalGet | RequestKind::GoalPause | RequestKind::GoalClear
-        ) {
-            let _ = error;
-            if kind == RequestKind::GoalGet {
+        RequestKind::SkillsList => {
+            adapter.take_pending(id);
+            adapter.skills_result(answer);
+            Ok(IngressDisposition::IgnoredLate)
+        }
+        RequestKind::McpList | RequestKind::McpReload | RequestKind::McpSignIn => Ok(
+            IngressDisposition::Controlled(adapter.complete_mcp(id, kind, object)),
+        ),
+        RequestKind::McpListRefresh => {
+            adapter.take_pending(id);
+            let updated = result.is_some_and(|result| CodexMcpPage::deserialize(result).is_ok());
+            Ok(IncomingEvent::McpListRefreshed { updated }.into())
+        }
+        RequestKind::ThreadRevert => Ok(IngressDisposition::Controlled(
+            adapter.complete_revert(id, error),
+        )),
+        RequestKind::RateLimitsRead => {
+            adapter.take_pending(id);
+            Ok(match error {
+                Some(error) if error_code(error) == Some(INVALID_REQUEST) => {
+                    IngressDisposition::UsageRefused
+                }
+                _ => IngressDisposition::UsageRead(answer.and_then(RateLimits::read)),
+            })
+        }
+        RequestKind::GoalGet => {
+            if error.is_some() {
                 adapter.goal_get_failed(id);
             } else {
+                adapter.goal_get_result(id, answer.and_then(|answer| answer.get("goal")))?;
+            }
+            adapter.take_pending(id);
+            Ok(IngressDisposition::IgnoredLate)
+        }
+        RequestKind::GoalPause | RequestKind::GoalClear => {
+            let applied = error.is_none() && adapter.goal_mutation_result(id, kind, result);
+            if error.is_some() {
                 adapter.goal_mutation_failed(id);
             }
-            let removed = adapter.take_pending(id);
-            debug_assert_eq!(removed, Some(kind));
-            return Ok(if kind == RequestKind::GoalGet {
-                IngressDisposition::IgnoredLate
+            adapter.take_pending(id);
+            Ok(if applied {
+                IngressDisposition::GoalMutationApplied
             } else {
                 IngressDisposition::GoalMutationRejected
-            });
+            })
         }
-        let code = error.get("code").and_then(Value::as_i64);
-        let message = error.text("message").unwrap_or("Codex request failed");
-        if matches!(kind, RequestKind::Resume | RequestKind::Start) {
-            let lower = message.to_ascii_lowercase();
-            let auth_refusal = code == Some(-32000)
-                || lower.contains("not signed in")
-                || lower.contains("sign in")
-                || lower.contains("sign-in")
-                || lower.contains("login required")
-                || lower.contains("authentication required")
-                || lower.contains("unauthorized");
-            if auth_refusal {
-                adapter.take_pending(id);
-                return Err(IngressError::SignInRequired);
-            }
-            if kind == RequestKind::Resume
-                && matches!(code, Some(INVALID_REQUEST | -32002 | -32602))
-                && (lower.contains("no rollout")
-                    || lower.contains("not found")
-                    || lower.contains("unknown thread")
-                    || lower.contains("unknown session")
-                    || lower.contains("does not exist"))
-            {
-                adapter.take_pending(id);
-                return Err(IngressError::SessionNotFound);
-            }
+        kind if kind.is_terminals() => {
+            adapter.take_pending(id);
+            Ok(IngressDisposition::Terminals(result.and_then(|result| {
+                background_terminals::reply(kind, result, mapper, adapter)
+            })))
         }
-        let payload = error_payload("codexRpc", message, false)?;
-        if !kind.starts_turn() {
-            let removed = adapter.take_pending(id);
-            debug_assert_eq!(removed, Some(kind));
-        }
-        return match kind {
-            RequestKind::TurnStart | RequestKind::Review | RequestKind::Compact => {
-                match adapter.fail_turn_start(id).map_err(identity)? {
-                    TurnStartFailure::Failed(turn) => Ok(IngressDisposition::Events(vec![
-                        IncomingEvent::Error(payload),
-                        IncomingEvent::Turn {
-                            id: turn,
-                            state: TurnState::Failed,
-                        },
-                    ])),
-                    TurnStartFailure::Late => Ok(IngressDisposition::DuplicateTerminal),
-                }
-            }
-            RequestKind::Interrupt => {
-                let turn = adapter.fail_interrupt().map_err(identity)?;
-                Ok(IngressDisposition::Events(vec![
-                    IncomingEvent::Error(payload),
-                    IncomingEvent::Turn {
-                        id: turn,
-                        state: TurnState::Failed,
-                    },
-                ]))
-            }
-            RequestKind::Unsubscribe => Ok(IngressDisposition::Events(vec![
-                IncomingEvent::Error(payload),
-                IncomingEvent::Acknowledged {
-                    closes_session: false,
-                },
-            ])),
-            RequestKind::Steer => Ok(IngressDisposition::Events(vec![
-                IncomingEvent::SteerResponse {
-                    request_id: id,
-                    accepted: false,
-                },
-                IncomingEvent::Error(payload),
-            ])),
-            _ => Ok(IncomingEvent::Error(payload).into()),
-        };
+        _ => match error {
+            Some(error) => refused(adapter, id, kind, error),
+            None => accepted(adapter, id, kind, answer.ok_or(IngressError::Malformed)?),
+        },
     }
-    if kind == RequestKind::GoalGet {
-        let result = object.object("result");
-        adapter
-            .goal_get_result(id, result.and_then(|result| result.get("goal")))
-            .map_err(|_| IngressError::Malformed)?;
-        let removed = adapter.take_pending(id);
-        debug_assert_eq!(removed, Some(kind));
-        return Ok(IngressDisposition::IgnoredLate);
+}
+
+fn error_code(error: &Value) -> Option<i64> {
+    error.get("code")?.as_i64()
+}
+
+fn refused(
+    adapter: &mut CodexAdapter,
+    id: u64,
+    kind: RequestKind,
+    error: &Value,
+) -> Result<IngressDisposition, IngressError> {
+    let code = error_code(error);
+    let message = error.text("message").unwrap_or("Codex request failed");
+    if matches!(kind, RequestKind::Resume | RequestKind::Start) {
+        let lower = message.to_ascii_lowercase();
+        let says = |phrases: &[&str]| phrases.iter().any(|phrase| lower.contains(phrase));
+        if code == Some(-32000)
+            || says(&[
+                "not signed in",
+                "sign in",
+                "sign-in",
+                "login required",
+                "authentication required",
+                "unauthorized",
+            ])
+        {
+            adapter.take_pending(id);
+            return Err(IngressError::SignInRequired);
+        }
+        if kind == RequestKind::Resume
+            && matches!(code, Some(INVALID_REQUEST | -32002 | -32602))
+            && says(&[
+                "no rollout",
+                "not found",
+                "unknown thread",
+                "unknown session",
+                "does not exist",
+            ])
+        {
+            adapter.take_pending(id);
+            return Err(IngressError::SessionNotFound);
+        }
     }
-    if matches!(kind, RequestKind::GoalPause | RequestKind::GoalClear) {
-        let accepted = adapter.goal_mutation_result(id, kind, object.get("result"));
-        let removed = adapter.take_pending(id);
-        debug_assert_eq!(removed, Some(kind));
-        return Ok(if accepted {
-            IngressDisposition::GoalMutationApplied
-        } else {
-            IngressDisposition::GoalMutationRejected
+    let payload = error_payload("codexRpc", message, false)?;
+    if kind.starts_turn() {
+        return Ok(match adapter.fail_turn_start(id)? {
+            TurnStartFailure::Failed(turn) => failed_turn(payload, turn),
+            TurnStartFailure::Late => IngressDisposition::DuplicateTerminal,
         });
     }
-    let result = object.object("result").ok_or(IngressError::Malformed)?;
+    adapter.take_pending(id);
+    let error = IncomingEvent::Error(payload.clone());
+    Ok(match kind {
+        RequestKind::Interrupt => failed_turn(payload, adapter.fail_active_turn()?),
+        RequestKind::Unsubscribe => IngressDisposition::Events(vec![
+            error,
+            IncomingEvent::Acknowledged {
+                closes_session: false,
+            },
+        ]),
+        RequestKind::Steer => IngressDisposition::Events(vec![
+            IncomingEvent::SteerResponse {
+                request_id: id,
+                accepted: false,
+            },
+            error,
+        ]),
+        _ => error.into(),
+    })
+}
+
+fn accepted(
+    adapter: &mut CodexAdapter,
+    id: u64,
+    kind: RequestKind,
+    result: &Map<String, Value>,
+) -> Result<IngressDisposition, IngressError> {
     if !kind.starts_turn() {
-        let removed = adapter.take_pending(id);
-        debug_assert_eq!(removed, Some(kind));
+        adapter.take_pending(id);
     }
     let event = match kind {
         RequestKind::Initialize => IncomingEvent::Initialized {
             capabilities: adapter.accept_initialize(result).map_err(capability)?,
         },
-        RequestKind::Start | RequestKind::Resume => {
-            let thread = result.object("thread").ok_or(IngressError::Malformed)?;
-            let external = text(thread, "id", 512)?;
-            let id = adapter.bind_thread(external).map_err(identity)?;
-            adapter.adopt_thread_plans(
-                result
-                    .get("collaborationMode")
-                    .and_then(|collaboration| collaboration.get("mode"))
-                    .and_then(Value::as_str)
-                    == Some("plan"),
-            );
-            let current_model = result
-                .text("model")
-                .and_then(|value| RequiredText::new("model", value.to_owned()).ok());
-            let current_effort = result
-                .text("reasoningEffort")
-                .and_then(|value| RequiredText::new("reasoningEffort", value.to_owned()).ok());
-            IncomingEvent::SessionReady {
-                id,
-                current_model,
-                current_effort,
-            }
-        }
-        RequestKind::Read => {
-            let thread = result.object("thread").ok_or(IngressError::Malformed)?;
-            let external = text(thread, "id", 512)?;
-            let id = adapter.bind_thread(external).map_err(identity)?;
-            IncomingEvent::SessionLoaded { id }
+        RequestKind::Start | RequestKind::Resume | RequestKind::Read => {
+            return thread_opened(adapter, kind, result);
         }
         RequestKind::Compact => {
-            adapter.accept_compact_response(id).map_err(identity)?;
+            adapter.accept_compact_response(id)?;
             return Ok(IngressDisposition::IgnoredLate);
         }
         RequestKind::TurnStart | RequestKind::Review => {
             let turn = result.object("turn").ok_or(IngressError::Malformed)?;
             let external = text(turn, "id", 512)?;
             adapter.accept_thread_access(id);
-            let (id, binding) = adapter
-                .complete_turn_start(id, external)
-                .map_err(identity)?;
+            let (id, binding) = adapter.complete_turn_start(id, external)?;
             match binding {
-                TurnBinding::PreviousTerminal => {
-                    return Ok(IngressDisposition::DuplicateTerminal);
-                }
-                TurnBinding::Active => {
-                    return Ok(IngressDisposition::IgnoredLate);
-                }
-                TurnBinding::Provisional => {
+                TurnBinding::PreviousTerminal => return Ok(IngressDisposition::DuplicateTerminal),
+                TurnBinding::Active | TurnBinding::Provisional => {
                     return Ok(IngressDisposition::IgnoredLate);
                 }
                 TurnBinding::NewlyActive => {}
@@ -284,53 +217,43 @@ pub(super) fn response<M: ResourceMapper + ?Sized>(
                 closes_session: true,
             }
         }
-        RequestKind::Models
-        | RequestKind::GoalGet
-        | RequestKind::GoalPause
-        | RequestKind::GoalClear
-        | RequestKind::TurnsList
-        | RequestKind::SessionList
-        | RequestKind::Fork
-        | RequestKind::ForkArchive
-        | RequestKind::ForkUnarchive
-        | RequestKind::ForkDelete
-        | RequestKind::RateLimitsRead
-        | RequestKind::TerminalsList
-        | RequestKind::TerminalsStop
-        | RequestKind::TerminalsStopAll
-        | RequestKind::SkillsList
-        | RequestKind::ThreadRevert
-        | RequestKind::McpList
-        | RequestKind::McpListRefresh
-        | RequestKind::McpReload
-        | RequestKind::McpSignIn => {
-            unreachable!("handled above")
-        }
+        _ => unreachable!("answered before ingestion"),
     };
-    if matches!(
-        kind,
-        RequestKind::Start | RequestKind::Resume | RequestKind::Read
-    ) {
-        let external = result
-            .object("thread")
-            .and_then(|thread| thread.get("id"))
-            .and_then(Value::as_str)
-            .ok_or(IngressError::Malformed)?;
-        let mut events = vec![event];
-        if adapter.take_browser_mcp_failure_for_thread(external) {
-            events.push(browser_mcp_unavailable()?);
-        }
-        let notices = adapter.take_session_notices();
-        if !notices.is_empty() {
-            let session = adapter.thread_session_id(external).map_err(identity)?;
-            events.extend(notices.into_iter().map(|event| IncomingEvent::Session {
-                id: session.clone(),
-                event,
-            }));
-        }
-        return Ok(IngressDisposition::Events(events));
-    }
     Ok(event.into())
+}
+
+fn thread_opened(
+    adapter: &mut CodexAdapter,
+    kind: RequestKind,
+    result: &Map<String, Value>,
+) -> Result<IngressDisposition, IngressError> {
+    let thread = result.object("thread").ok_or(IngressError::Malformed)?;
+    let external = text(thread, "id", 512)?;
+    let id = adapter.bind_thread(external)?;
+    let mut events = vec![if kind == RequestKind::Read {
+        IncomingEvent::SessionLoaded { id }
+    } else {
+        let mode = result
+            .object("collaborationMode")
+            .and_then(|collaboration| collaboration.text("mode"));
+        adapter.adopt_thread_plans(mode == Some("plan"));
+        let named = |key| RequiredText::new(key, result.text(key)?).ok();
+        IncomingEvent::SessionReady {
+            id,
+            current_model: named("model"),
+            current_effort: named("reasoningEffort"),
+        }
+    }];
+    if adapter.take_browser_mcp_failure_for_thread(external) {
+        events.push(browser_mcp_unavailable()?);
+    }
+    let notices = adapter.take_session_notices();
+    let session = adapter.thread_session_id(external)?;
+    events.extend(notices.into_iter().map(|event| IncomingEvent::Session {
+        id: session.clone(),
+        event,
+    }));
+    Ok(IngressDisposition::Events(events))
 }
 
 pub(super) fn browser_mcp_unavailable() -> Result<IncomingEvent, IngressError> {

@@ -1,6 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
-
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use sage_acp_core::{MessageFields, neutralized};
 use sage_acp_protocol::{
@@ -13,77 +11,57 @@ use sage_acp_protocol::{
             SessionScopedEvent,
         },
     },
-    lifecycle::{ToolState, TurnState},
 };
 use sage_core::text::clip_utf8;
 
-use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
-use crate::surface::SessionUpdateKind;
+use super::decode::{filled, first_text};
+use super::{AdapterEvent, Fields, StandardAcpTranslator, Translated, TranslationError};
 
 const FOCUS_ACTIVITY_ID: &str = "acp:focus";
 pub(super) const MAX_TRACKED_ASYNC: usize = 64;
+
+fn stated_focus(update: &Fields) -> Option<&str> {
+    let input = update.object("rawInput")?;
+    first_text(input, &["focus", "summary", "status"])
+}
 
 impl StandardAcpTranslator {
     pub(super) fn try_focus_call(
         &mut self,
         id: &ExternalId,
-        update: &Map<String, Value>,
+        update: &Fields,
     ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
+        let meta = update.object("_meta");
         let is_focus = update.text("name") == Some("update_focus")
-            || update
-                .object("_meta")
-                .and_then(|m| m.get("toolName"))
-                .and_then(Value::as_str)
-                == Some("update_focus");
-        let focus = update
-            .object("rawInput")
-            .and_then(|input| first_str(input, &["focus", "summary", "status"]));
-        if !is_focus || focus.is_none() {
+            || meta.and_then(|meta| meta.text("toolName")) == Some("update_focus");
+        let Some(focus) = stated_focus(update).filter(|_| is_focus) else {
             return Ok(None);
-        }
-        let focus = focus.expect("checked");
-        insert_fifo(
-            &mut self.async_activity.focus_tools,
-            &mut self.async_activity.focus_order,
-            id.as_str().to_owned(),
-            focus.to_owned(),
-        );
-        Ok(Some(focus_activity_event(
-            focus,
-            SessionActivityState::Running,
-        )?))
+        };
+        let tools = &mut self.turn.focus_tools;
+        tools.insert_capped(id.as_str(), focus.to_owned(), MAX_TRACKED_ASYNC);
+        focus_activity_event(focus, SessionActivityState::Running).map(Some)
     }
 
     pub(super) fn try_focus_update(
         &mut self,
         id: &ExternalId,
-        update: &Map<String, Value>,
+        update: &Fields,
     ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
-        let Some(existing) = self.async_activity.focus_tools.get(id.as_str()).cloned() else {
+        let tools = &mut self.turn.focus_tools;
+        let Some(existing) = tools.get(id.as_str()) else {
             return Ok(None);
         };
-        let focus = update
-            .object("rawInput")
-            .and_then(|input| first_str(input, &["focus", "summary", "status"]))
-            .unwrap_or(&existing);
-        let state = parse_activity_state(
-            first_str(update, &["status", "state"]),
-            SessionActivityState::Completed,
-        );
+        let state = stated_state(update, SessionActivityState::Completed);
+        let events = focus_activity_event(stated_focus(update).unwrap_or(existing), state)?;
         if state.is_terminal() {
-            self.async_activity.focus_tools.remove(id.as_str());
-            self.async_activity.focus_order.retain(|k| k != id.as_str());
+            tools.retain(|tool, _| tool != id.as_str());
         }
-        Ok(Some(focus_activity_event(focus, state)?))
+        Ok(Some(events))
     }
 }
 
-pub(crate) fn focus_activity_event(
-    focus: &str,
-    state: SessionActivityState,
-) -> Result<Vec<AdapterEvent>, TranslationError> {
-    let Some(label) = clipped_required::<SESSION_ACTIVITY_LABEL_BYTES>("activityLabel", focus)
-    else {
+pub(crate) fn focus_activity_event(focus: &str, state: SessionActivityState) -> Translated {
+    let Some(label) = clipped_required("activityLabel", focus) else {
         return Ok(vec![AdapterEvent::Absorbed]);
     };
     Ok(vec![activity_event(
@@ -98,29 +76,23 @@ pub(crate) fn focus_activity_event(
 
 fn clipped_clean<const N: usize>(raw: &str) -> Option<String> {
     let clean = neutralized(raw.trim(), true);
-    let trimmed = clean.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(clip_utf8(trimmed, N).to_owned())
+    Some(clip_utf8(filled(&clean)?, N).to_owned())
 }
 
 pub(super) fn clipped_required<const N: usize>(
     field: &'static str,
     raw: &str,
 ) -> Option<RequiredText<N>> {
-    RequiredText::new(field, &clipped_clean::<N>(raw)?).ok()
+    RequiredText::new(field, clipped_clean::<N>(raw)?).ok()
 }
 
 pub(super) fn clipped_safe<const N: usize>(field: &'static str, raw: &str) -> Option<SafeText<N>> {
-    SafeText::new(field, &clipped_clean::<N>(raw)?).ok()
+    SafeText::new(field, clipped_clean::<N>(raw)?).ok()
 }
 
-pub(super) fn parse_activity_state(
-    raw: Option<&str>,
-    default: SessionActivityState,
-) -> SessionActivityState {
-    match raw.map(|s| s.to_ascii_lowercase()).as_deref() {
+pub(super) fn stated_state(update: &Fields, default: SessionActivityState) -> SessionActivityState {
+    let stated = first_text(update, &["state", "status"]);
+    match stated.map(str::to_ascii_lowercase).as_deref() {
         Some("running" | "in_progress" | "inprogress" | "pending" | "started" | "active") => {
             SessionActivityState::Running
         }
@@ -135,43 +107,6 @@ pub(super) fn parse_activity_state(
         }
         _ => default,
     }
-}
-
-pub(super) fn states_for_activity(state: SessionActivityState) -> (ToolState, TurnState) {
-    match state {
-        SessionActivityState::Running => (ToolState::InProgress, TurnState::Running),
-        SessionActivityState::Completed => (ToolState::Completed, TurnState::Completed),
-        SessionActivityState::Failed => (ToolState::Failed, TurnState::Failed),
-        SessionActivityState::Cancelled => (ToolState::Cancelled, TurnState::Cancelled),
-    }
-}
-
-pub(super) fn insert_fifo<V>(
-    map: &mut BTreeMap<String, V>,
-    order: &mut VecDeque<String>,
-    key: String,
-    value: V,
-) {
-    if !map.contains_key(&key) {
-        while map.len() >= MAX_TRACKED_ASYNC {
-            if let Some(old) = order.pop_front() {
-                map.remove(&old);
-            } else {
-                break;
-            }
-        }
-        order.push_back(key.clone());
-    }
-    map.insert(key, value);
-}
-
-pub(super) fn first_str<'a>(map: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|k| {
-        map.get(*k)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-    })
 }
 
 pub(super) fn activity_event(
@@ -196,19 +131,19 @@ pub(super) fn activity_event(
     )))
 }
 
+pub(super) fn is_async_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "async_task_spawned"
+            | "async_task_progress"
+            | "async_task_state_update"
+            | "subagent_spawned"
+            | "subagent_state_update"
+    )
+}
+
 pub(super) fn is_async_update(frame: &Value) -> bool {
+    let kind = frame.pointer("/params/update/sessionUpdate");
     frame.text("method") == Some("session/update")
-        && matches!(
-            frame
-                .pointer("/params/update/sessionUpdate")
-                .and_then(Value::as_str)
-                .and_then(SessionUpdateKind::parse),
-            Some(
-                SessionUpdateKind::AsyncTaskSpawned
-                    | SessionUpdateKind::AsyncTaskProgress
-                    | SessionUpdateKind::AsyncTaskStateUpdate
-                    | SessionUpdateKind::SubagentSpawned
-                    | SessionUpdateKind::SubagentStateUpdate
-            )
-        )
+        && kind.and_then(Value::as_str).is_some_and(is_async_kind)
 }

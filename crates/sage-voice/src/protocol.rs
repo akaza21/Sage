@@ -1,5 +1,6 @@
 //! Bounded length-prefixed stdin/stdout protocol between `sage` and `--voice-worker`.
 
+use std::error::Error;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
@@ -68,16 +69,11 @@ pub enum WorkerEvent {
 }
 
 pub fn write_frame<T: Serialize>(writer: &mut impl Write, message: &T) -> io::Result<()> {
-    let payload = serde_json::to_vec(message)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    let payload = serde_json::to_vec(message).map_err(invalid)?;
     if payload.len() > MAX_WORKER_FRAME_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "voice worker frame exceeded bound",
-        ));
+        return Err(invalid("voice worker frame exceeded bound"));
     }
-    let len = (payload.len() as u32).to_be_bytes();
-    writer.write_all(&len)?;
+    writer.write_all(&(payload.len() as u32).to_be_bytes())?;
     writer.write_all(&payload)?;
     writer.flush()
 }
@@ -91,16 +87,15 @@ pub fn read_frame<T: for<'de> Deserialize<'de>>(reader: &mut impl Read) -> io::R
     }
     let len = u32::from_be_bytes(len_buf) as usize;
     if len == 0 || len > MAX_WORKER_FRAME_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid voice worker frame length: {len}"),
-        ));
+        return Err(invalid(format!("invalid voice worker frame length: {len}")));
     }
     let mut payload = vec![0u8; len];
     reader.read_exact(&mut payload)?;
-    let parsed = serde_json::from_slice(&payload)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    Ok(Some(parsed))
+    serde_json::from_slice(&payload).map(Some).map_err(invalid)
+}
+
+fn invalid(reason: impl Into<Box<dyn Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 
 #[cfg(test)]

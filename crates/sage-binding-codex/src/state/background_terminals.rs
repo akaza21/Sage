@@ -1,8 +1,11 @@
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::request::OutgoingRequest;
-use sage_acp_core::TerminalAction;
+use sage_acp_core::{MAX_BACKGROUND_TERMINALS, TerminalAction};
+use serde_json::json;
 
-const MAX_ABANDONED_LISTS: usize = 4;
+fn is_list(kind: RequestKind) -> bool {
+    kind == RequestKind::TerminalsList
+}
 
 impl CodexAdapter {
     pub fn background_terminals(
@@ -10,44 +13,30 @@ impl CodexAdapter {
         id: u64,
         action: &TerminalAction,
     ) -> Result<OutgoingRequest, AdapterError> {
-        if !self
-            .negotiated
-            .as_ref()
-            .is_some_and(|methods| methods.snapshot.native_background_terminals)
-        {
-            return Err(AdapterError::CapabilityUnavailable);
-        }
-        let lists_held = matches!(action, TerminalAction::List)
-            && self.terminals_tombstones.len() >= MAX_ABANDONED_LISTS;
-        if self.terminals_pending() || lists_held {
+        self.require_method(|methods| methods.native_background_terminals)?;
+        let held = matches!(action, TerminalAction::List) && self.abandoned_too_many(is_list);
+        if self.terminals_pending() || held {
             return Err(AdapterError::TurnIntentConflict);
         }
-        let thread = self
-            .external_thread_id
-            .as_ref()
-            .ok_or(AdapterError::SessionUnavailable)?;
-        self.reserve(OutgoingRequest::background_terminals(id, thread, action)?)
+        let thread = self.thread()?;
+        let (kind, params) = match action {
+            TerminalAction::List => (
+                RequestKind::TerminalsList,
+                json!({"limit": MAX_BACKGROUND_TERMINALS}),
+            ),
+            TerminalAction::Stop(handle) => {
+                (RequestKind::TerminalsStop, json!({"processId": handle}))
+            }
+            TerminalAction::StopAll => (RequestKind::TerminalsStopAll, json!({})),
+        };
+        self.reserve(OutgoingRequest::on_thread(id, kind, &thread, params)?)
     }
 
     pub(crate) fn terminals_pending(&self) -> bool {
-        self.pending.iter().any(|(_, kind)| kind.is_terminals())
+        self.pending_id(RequestKind::is_terminals).is_some()
     }
 
     pub(crate) fn abandon_terminals_list(&mut self) {
-        if let Some(&(id, _)) = self
-            .pending
-            .iter()
-            .find(|(_, kind)| *kind == RequestKind::TerminalsList)
-        {
-            self.take_pending(id);
-            self.terminals_tombstones.push(id);
-        }
-    }
-
-    pub(crate) fn take_terminals_tombstone(&mut self, id: u64) -> bool {
-        let before = self.terminals_tombstones.len();
-        self.terminals_tombstones
-            .retain(|abandoned| *abandoned != id);
-        self.terminals_tombstones.len() != before
+        self.abandon(is_list);
     }
 }

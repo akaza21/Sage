@@ -9,11 +9,8 @@ pub struct StreamResampler {
     channels: usize,
     step: f64,
     phase: f64,
-    prev_raw_2: f32,
-    prev_raw_1: f32,
-    raw_seen: u8,
+    prev_raw: [Option<f32>; 2],
     last_filtered: f32,
-    has_last_filtered: bool,
     filtered_scratch: Vec<f32>,
 }
 
@@ -26,11 +23,8 @@ impl StreamResampler {
             channels,
             step: f64::from(source_rate) / f64::from(TARGET_SAMPLE_RATE),
             phase: 0.0,
-            prev_raw_2: 0.0,
-            prev_raw_1: 0.0,
-            raw_seen: 0,
+            prev_raw: [None; 2],
             last_filtered: 0.0,
-            has_last_filtered: false,
             filtered_scratch: Vec::with_capacity(4096),
         }
     }
@@ -46,86 +40,53 @@ impl StreamResampler {
         }
         let inv_ch = 1.0 / (ch as f32);
         let mut energy = 0.0f64;
-
-        let sample_at = |idx: usize| -> f32 {
-            let base = idx * ch;
-            let mut sum = 0.0f32;
-            for c in 0..ch {
-                sum += interleaved[base + c];
-            }
-            (sum * inv_ch).clamp(-1.0, 1.0)
-        };
+        let mono = interleaved.chunks_exact(ch).map(|frame| {
+            let sample = (frame.iter().sum::<f32>() * inv_ch).clamp(-1.0, 1.0);
+            energy += f64::from(sample) * f64::from(sample);
+            sample
+        });
 
         if self.source_rate == TARGET_SAMPLE_RATE {
-            out.reserve(frames);
-            for idx in 0..frames {
-                let s = sample_at(idx);
-                energy += f64::from(s) * f64::from(s);
-                out.push(s);
-                self.last_filtered = s;
-                self.has_last_filtered = true;
-            }
-            return (energy / (frames as f64)).sqrt().clamp(0.0, 1.0) as f32;
-        }
-
-        let apply_antialias = self.step > 1.5;
-        self.filtered_scratch.clear();
-        self.filtered_scratch.reserve(frames);
-        for idx in 0..frames {
-            let raw = sample_at(idx);
-            energy += f64::from(raw) * f64::from(raw);
-            let filtered = if apply_antialias {
-                let y = match self.raw_seen {
-                    0 => raw,
-                    1 => 0.5 * self.prev_raw_1 + 0.5 * raw,
-                    _ => 0.25 * self.prev_raw_2 + 0.5 * self.prev_raw_1 + 0.25 * raw,
+            out.extend(mono);
+        } else {
+            let antialias = self.step > 1.5;
+            self.filtered_scratch.clear();
+            self.filtered_scratch.extend(mono.map(|raw| {
+                if !antialias {
+                    return raw;
+                }
+                let filtered = match self.prev_raw {
+                    [_, None] => raw,
+                    [None, Some(last)] => 0.5 * last + 0.5 * raw,
+                    [Some(first), Some(last)] => 0.25 * first + 0.5 * last + 0.25 * raw,
                 };
-                self.prev_raw_2 = self.prev_raw_1;
-                self.prev_raw_1 = raw;
-                self.raw_seen = self.raw_seen.saturating_add(1).min(2);
-                y
-            } else {
-                raw
-            };
-            self.filtered_scratch.push(filtered);
+                self.prev_raw = [self.prev_raw[1], Some(raw)];
+                filtered
+            }));
+            self.interpolate(frames, out);
         }
-        let rms = (energy / (frames as f64)).sqrt().clamp(0.0, 1.0) as f32;
+        (energy / (frames as f64)).sqrt().clamp(0.0, 1.0) as f32
+    }
 
-        let estimated = ((frames as f64) / self.step).ceil() as usize + 2;
-        out.reserve(estimated);
-
+    fn interpolate(&mut self, frames: usize, out: &mut Vec<f32>) {
+        let filtered = &self.filtered_scratch;
+        out.reserve(((frames as f64) / self.step).ceil() as usize + 2);
         let mut pos = self.phase;
-        let frames_f = frames as f64;
         // Stop before `(frames - 1, frames)` so cross-chunk interpolation uses the exact next
         // chunk's first sample instead of repeating the boundary sample and introducing clicks.
-        let limit = frames_f - 1.0;
-        while pos <= limit {
-            let s = if pos < 0.0 {
-                let frac = (pos + 1.0) as f32;
-                let prev = if self.has_last_filtered {
-                    self.last_filtered
-                } else {
-                    self.filtered_scratch[0]
-                };
-                prev + (self.filtered_scratch[0] - prev) * frac
+        while pos <= frames as f64 - 1.0 {
+            let start = pos.floor();
+            let (from, to) = if pos < 0.0 {
+                (self.last_filtered, filtered[0])
             } else {
-                let i0 = pos.floor() as usize;
-                let frac = (pos - (i0 as f64)) as f32;
-                let s0 = self.filtered_scratch[i0];
-                let s1 = if i0 + 1 < frames {
-                    self.filtered_scratch[i0 + 1]
-                } else {
-                    s0
-                };
-                s0 + (s1 - s0) * frac
+                let at = start as usize;
+                (filtered[at], *filtered.get(at + 1).unwrap_or(&filtered[at]))
             };
-            out.push(s);
+            out.push(from + (to - from) * (pos - start) as f32);
             pos += self.step;
         }
-        self.phase = pos - frames_f;
-        self.last_filtered = self.filtered_scratch[frames - 1];
-        self.has_last_filtered = true;
-        rms
+        self.phase = pos - frames as f64;
+        self.last_filtered = filtered[frames - 1];
     }
 }
 

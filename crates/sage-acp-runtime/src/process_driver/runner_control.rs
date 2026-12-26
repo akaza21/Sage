@@ -23,10 +23,6 @@ pub trait RunnerProcessControl:
     fn stderr_diagnostic(&self) -> Result<SafeStderrDiagnostic, LaunchError>;
     fn native_exit_code_if_exited(&self) -> Result<Option<i32>, LaunchError>;
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError>;
-    #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    fn real_tree_control(&self) -> Option<TreeControl> {
-        None
-    }
 }
 
 impl RunnerProcessControl for TreeControl {
@@ -59,11 +55,6 @@ impl RunnerProcessControl for TreeControl {
 
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError> {
         TreeControl::exit_before_termination(self)
-    }
-
-    #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    fn real_tree_control(&self) -> Option<TreeControl> {
-        Some(self.clone())
     }
 }
 
@@ -156,10 +147,5 @@ impl RunnerProcessControl for RunnerControl {
 
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError> {
         self.0.exit_before_termination()
-    }
-
-    #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    fn real_tree_control(&self) -> Option<TreeControl> {
-        self.0.real_tree_control()
     }
 }

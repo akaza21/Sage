@@ -113,7 +113,7 @@ fn handshake_outcome(profile: &'static StandardAcpProfile, frames: &[Value]) -> 
         .accept_initialize(answer(1))
         .expect("initialize accepted");
     handshake.new_session(".").expect("session request");
-    match handshake.accept_new_session(answer(2)) {
+    match handshake.accept_session(answer(2), None) {
         Ok(_) => "session",
         Err(StandardAcpHandshakeError::SignInRequired) => "signInRequired",
         Err(_) => "sessionRejected",

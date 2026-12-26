@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::profile::StandardAcpProfile;
-use sage_acp_core::{McpAdmission, MessageFields};
+use sage_acp_core::{AdapterRuntimeError, McpAdmission, MessageFields};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -10,6 +10,10 @@ enum Stage {
     Ready,
     OpeningSession,
     Active,
+}
+
+pub(crate) fn request_frame(id: u64, method: &str, params: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 }
 
 pub struct StandardAcpHandshake {
@@ -60,16 +64,15 @@ impl StandardAcpHandshake {
             capabilities["terminal"] = Value::Bool(false);
             capabilities["elicitation"] = sage_acp_core::client_capability();
         }
-        Ok(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
+        Ok(request_frame(
+            1,
+            "initialize",
+            json!({
                 "protocolVersion": 1,
                 "clientCapabilities": capabilities,
                 "clientInfo": { "name": "Sage", "version": env!("CARGO_PKG_VERSION") }
-            }
-        }))
+            }),
+        ))
     }
 
     pub fn accept_initialize(&mut self, response: &Value) -> Result<(), StandardAcpHandshakeError> {
@@ -77,8 +80,7 @@ impl StandardAcpHandshake {
             || response.number("id") != Some(1)
             || response
                 .get("result")
-                .and_then(|result| result.get("protocolVersion"))
-                .and_then(Value::as_u64)
+                .and_then(|result| result.number("protocolVersion"))
                 != Some(1)
         {
             return Err(StandardAcpHandshakeError::Frame);
@@ -89,28 +91,7 @@ impl StandardAcpHandshake {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn new_session(&mut self, cwd: &str) -> Result<Value, StandardAcpHandshakeError> {
-        self.new_session_with_dirs(cwd, &[])
-    }
-
-    pub(crate) fn new_session_with_dirs(
-        &mut self,
-        cwd: &str,
-        additional_dirs: &[String],
-    ) -> Result<Value, StandardAcpHandshakeError> {
-        if self.stage != Stage::Ready || cwd.is_empty() {
-            return Err(StandardAcpHandshakeError::Operation);
-        }
-        self.stage = Stage::OpeningSession;
-        let mut params = json!({ "cwd": cwd, "mcpServers": self.mcp.wire() });
-        if !additional_dirs.is_empty() {
-            params["additionalDirectories"] = json!(additional_dirs);
-        }
-        Ok(json!({
-            "jsonrpc": "2.0",
-            "id": self.session_request_id,
-            "method": "session/new",
-            "params": params
-        }))
+        self.open_session("session/new", None, cwd, &[])
     }
 
     pub fn resume_session(
@@ -119,61 +100,33 @@ impl StandardAcpHandshake {
         cwd: &str,
         additional_dirs: &[String],
     ) -> Result<Value, StandardAcpHandshakeError> {
-        self.open_existing_session("session/resume", session_id, cwd, additional_dirs)
+        self.open_session("session/resume", Some(session_id), cwd, additional_dirs)
     }
 
-    pub fn load_session(
-        &mut self,
-        session_id: &str,
-        cwd: &str,
-        additional_dirs: &[String],
-    ) -> Result<Value, StandardAcpHandshakeError> {
-        self.open_existing_session("session/load", session_id, cwd, additional_dirs)
-    }
-
-    fn open_existing_session(
+    pub(crate) fn open_session(
         &mut self,
         method: &str,
-        session_id: &str,
+        session_id: Option<&str>,
         cwd: &str,
         additional_dirs: &[String],
     ) -> Result<Value, StandardAcpHandshakeError> {
-        if self.stage != Stage::Ready || session_id.is_empty() || cwd.is_empty() {
+        if self.stage != Stage::Ready || session_id == Some("") || cwd.is_empty() {
             return Err(StandardAcpHandshakeError::Operation);
         }
         self.stage = Stage::OpeningSession;
-        let mut params = json!({
-            "sessionId": session_id,
-            "cwd": cwd,
-            "mcpServers": self.mcp.wire(),
-        });
+        let mut params = json!({});
+        if let Some(session_id) = session_id {
+            params["sessionId"] = json!(session_id);
+        }
+        params["cwd"] = json!(cwd);
+        params["mcpServers"] = json!(self.mcp.wire());
         if !additional_dirs.is_empty() {
             params["additionalDirectories"] = json!(additional_dirs);
         }
-        Ok(json!({
-            "jsonrpc": "2.0",
-            "id": self.session_request_id,
-            "method": method,
-            "params": params
-        }))
+        Ok(request_frame(self.session_request_id, method, params))
     }
 
-    pub(crate) fn accept_new_session(
-        &mut self,
-        response: &Value,
-    ) -> Result<String, StandardAcpHandshakeError> {
-        self.accept_session_response(response, None)
-    }
-
-    pub(crate) fn accept_existing_session(
-        &mut self,
-        response: &Value,
-        expected_id: &str,
-    ) -> Result<String, StandardAcpHandshakeError> {
-        self.accept_session_response(response, Some(expected_id))
-    }
-
-    fn accept_session_response(
+    pub(crate) fn accept_session(
         &mut self,
         response: &Value,
         expected_id: Option<&str>,
@@ -198,16 +151,13 @@ impl StandardAcpHandshake {
             .get("result")
             .filter(|value| value.is_object())
             .ok_or(StandardAcpHandshakeError::Frame)?;
-        let session_id = match result
+        let session_id = result
             .text("sessionId")
-            .filter(|value| !value.is_empty() && value.len() <= 512)
-        {
-            Some(id) => id.to_owned(),
-            None => expected_id
-                .filter(|value| !value.is_empty() && value.len() <= 512)
-                .ok_or(StandardAcpHandshakeError::Frame)?
-                .to_owned(),
-        };
+            .into_iter()
+            .chain(expected_id)
+            .find(|id| !id.is_empty() && id.len() <= 512)
+            .ok_or(StandardAcpHandshakeError::Frame)?
+            .to_owned();
         self.stage = Stage::Active;
         Ok(session_id)
     }
@@ -222,20 +172,14 @@ impl StandardAcpHandshake {
 }
 
 fn auth_refusal(response: &Value) -> bool {
-    response
-        .get("error")
-        .filter(|error| error.get("code").and_then(Value::as_i64) == Some(-32000))
-        .and_then(|error| error.get("message"))
-        .and_then(Value::as_str)
-        .is_some_and(|message| {
-            message.len() <= 512
-                && message.split_ascii_whitespace().any(|word| {
-                    matches!(
-                        word.to_ascii_lowercase().as_str(),
-                        "auth" | "authentication" | "login" | "signin" | "sign-in"
-                    )
-                })
+    refusal(response, &[-32000]).is_some_and(|message| {
+        message.split_ascii_whitespace().any(|word| {
+            matches!(
+                word,
+                "auth" | "authentication" | "login" | "signin" | "sign-in"
+            )
         })
+    })
 }
 
 fn session_unread(response: &Value) -> bool {
@@ -245,23 +189,25 @@ fn session_unread(response: &Value) -> bool {
 }
 
 fn session_not_found(response: &Value) -> bool {
-    let Some(error) = response.get("error") else {
-        return false;
-    };
-    let code = error.get("code").and_then(Value::as_i64);
-    let Some(message) = error.text("message") else {
-        return false;
-    };
-    if message.len() > 512 || !matches!(code, Some(-32600 | -32002 | -32602)) {
-        return false;
-    }
-    let lower = message.to_ascii_lowercase();
-    lower.contains("not found")
-        || lower.contains("no rollout")
-        || lower.contains("unknown session")
-        || lower.contains("unknown thread")
-        || lower.contains("no such session")
-        || lower.contains("does not exist")
+    refusal(response, &[-32600, -32002, -32602]).is_some_and(|message| {
+        [
+            "not found",
+            "no rollout",
+            "unknown session",
+            "unknown thread",
+            "no such session",
+            "does not exist",
+        ]
+        .iter()
+        .any(|phrase| message.contains(phrase))
+    })
+}
+
+fn refusal(response: &Value, codes: &[i64]) -> Option<String> {
+    let error = response.get("error")?;
+    let message = error.text("message")?;
+    (codes.contains(&error.get("code")?.as_i64()?) && message.len() <= 512)
+        .then(|| message.to_ascii_lowercase())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -276,4 +222,16 @@ pub enum StandardAcpHandshakeError {
     SessionNotFound,
     #[error("standard ACP harness could not read the session")]
     SessionUnread,
+}
+
+impl From<StandardAcpHandshakeError> for AdapterRuntimeError {
+    fn from(error: StandardAcpHandshakeError) -> Self {
+        match error {
+            StandardAcpHandshakeError::SignInRequired => Self::SignInRequired,
+            StandardAcpHandshakeError::SessionNotFound => Self::SessionNotFound,
+            StandardAcpHandshakeError::Frame
+            | StandardAcpHandshakeError::Operation
+            | StandardAcpHandshakeError::SessionUnread => Self::Frame,
+        }
+    }
 }

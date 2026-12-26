@@ -63,8 +63,10 @@ impl CodexSessionError {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum SessionDispatchError {
+    #[error("the session binding is unavailable")]
     Binding,
-    Operation(CodexSessionError),
+    #[error(transparent)]
+    Operation(#[from] CodexSessionError),
 }

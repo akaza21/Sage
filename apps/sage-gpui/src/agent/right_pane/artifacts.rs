@@ -1,4 +1,4 @@
-use gpui::{AppContext as _, Context};
+use gpui::Context;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 use sage_acp_store::{ItemContent, TextRole, TurnProjection};
 use sage_repo_state::RefreshReason;
@@ -7,6 +7,7 @@ use crate::agent::chat_pane::annotations::{
     compose_annotations_feedback, stage_annotations_feedback_in_composer,
 };
 use crate::agent::chat_pane::plan_card::plan_markdown;
+use crate::later::load;
 use crate::mermaid::{MarkdownSegment, is_supported_mermaid_header, split_mermaid_blocks};
 
 use super::AgentRightPane;
@@ -260,39 +261,35 @@ impl AgentRightPane {
             return;
         };
         let rel_display = rel_path.clone();
-        self.artifact_editor.save_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_spawn(async move {
-                    let ws = runtime
-                        .primary_workspace(&project_id)
-                        .map_err(|e| e.to_string())?;
-                    let outcome = write_artifact_file(ws.root(), &rel_path, &content, overwrite)?;
-                    if outcome == SaveOutcome::Written {
-                        runtime
-                            .repo_state()
-                            .refresh(&project_id, RefreshReason::WorkspaceEdit);
-                    }
-                    Ok::<_, String>(outcome)
-                })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                let editor = &mut pane.artifact_editor;
-                editor.save_task = None;
-                match outcome {
-                    Ok(SaveOutcome::AlreadyExists) if editor.save_form_open => {
-                        editor.pending_overwrite_path = Some(rel_display);
-                    }
-                    Ok(SaveOutcome::AlreadyExists) => {}
-                    Ok(SaveOutcome::Written) => {
-                        editor.save_form_open = false;
-                        editor.pending_overwrite_path = None;
-                        let msg = format!("Saved artifact to {rel_display}");
-                        toast(&pane.state, msg, false, cx);
-                    }
-                    Err(err) => toast(&pane.state, format!("Save failed: {err}"), true, cx),
+        let save = move || {
+            let ws = runtime
+                .primary_workspace(&project_id)
+                .map_err(|e| e.to_string())?;
+            let outcome = write_artifact_file(ws.root(), &rel_path, &content, overwrite)?;
+            if outcome == SaveOutcome::Written {
+                runtime
+                    .repo_state()
+                    .refresh(&project_id, RefreshReason::WorkspaceEdit);
+            }
+            Ok::<_, String>(outcome)
+        };
+        self.artifact_editor.save_task = Some(load(cx, save, move |pane, outcome, cx| {
+            let editor = &mut pane.artifact_editor;
+            editor.save_task = None;
+            match outcome {
+                Ok(SaveOutcome::AlreadyExists) if editor.save_form_open => {
+                    editor.pending_overwrite_path = Some(rel_display);
                 }
-                cx.notify();
-            });
+                Ok(SaveOutcome::AlreadyExists) => {}
+                Ok(SaveOutcome::Written) => {
+                    editor.save_form_open = false;
+                    editor.pending_overwrite_path = None;
+                    let msg = format!("Saved artifact to {rel_display}");
+                    toast(&pane.state, msg, false, cx);
+                }
+                Err(err) => toast(&pane.state, format!("Save failed: {err}"), true, cx),
+            }
+            cx.notify();
         }));
     }
 

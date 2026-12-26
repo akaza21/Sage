@@ -183,15 +183,18 @@ impl NativeRpcIntent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GoalState {
+    #[default]
     Unsupported,
     Offline,
     Loading,
     Unavailable,
     NoGoal,
-    Goal { snapshot: GoalSnapshot },
+    Goal {
+        snapshot: GoalSnapshot,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
