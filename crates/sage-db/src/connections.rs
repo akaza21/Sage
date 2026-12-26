@@ -61,5 +61,6 @@ pub(crate) fn open_reader(
     reader.busy_timeout(busy_timeout).db()?;
     reader.pragma_update(None, "query_only", true).db()?;
     reader.pragma_update(None, "cache_size", -1024).db()?;
+    anchor.verify_path(path)?;
     Ok(reader)
 }
