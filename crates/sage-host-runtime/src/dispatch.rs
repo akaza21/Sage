@@ -99,12 +99,20 @@ impl LocalHostEngine {
             HostRequest::CreateProject { folder } => {
                 let path = expand_remote_path(folder.as_str())?;
                 let snap = self.create_project(&path).map_err(map_app_error)?;
+                if let Some(ref p) = snap.project {
+                    self.repo_state().watch_project(Some(&p.id));
+                    self.repo_state().refresh_if_changed(&p.id);
+                }
                 Ok(HostResponse::Bootstrap(Box::new(snap)))
             }
             HostRequest::SwitchProject { target_project_id } => {
                 let snap = self
                     .switch_project(&target_project_id)
                     .map_err(map_app_error)?;
+                if let Some(ref p) = snap.project {
+                    self.repo_state().watch_project(Some(&p.id));
+                    self.repo_state().refresh_if_changed(&p.id);
+                }
                 Ok(HostResponse::Bootstrap(Box::new(snap)))
             }
             HostRequest::AddProjectRoot { project_id, folder } => {
@@ -289,7 +297,13 @@ impl LocalHostEngine {
                 Ok(HostResponse::Ack)
             }
             HostRequest::WorkspaceOp(op) => {
-                Ok(HostResponse::WorkspaceOp(self.handle_workspace_op(op)?))
+                let engine = Arc::clone(self);
+                let resp = tokio::task::spawn_blocking(move || engine.handle_workspace_op(op))
+                    .await
+                    .map_err(|e| HostRpcError::InvalidRequest {
+                        message: format!("workspace task failed: {e}"),
+                    })??;
+                Ok(HostResponse::WorkspaceOp(resp))
             }
             HostRequest::GitOp(op) => {
                 let mut abort_guard = CloneAbortGuard::for_request(Arc::clone(self), &op);

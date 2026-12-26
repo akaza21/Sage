@@ -109,7 +109,15 @@ impl BackendRuntime {
                 .repo_state()
                 .refresh_if_changed(project_id);
         } else {
-            self.refresh_repo_state(host_id, project_id, RefreshReason::ProjectActivated);
+            let (rt, pid) = (self.clone(), project_id.to_owned());
+            self.tokio_handle().spawn(async move {
+                let _ = rt
+                    .call_host(
+                        host_id,
+                        HostRequest::GitOp(GitOpRequest::RefreshIfChanged { project_id: pid }),
+                    )
+                    .await;
+            });
         }
     }
 
@@ -123,8 +131,24 @@ impl BackendRuntime {
             let repo_state = self.inner.engine.repo_state();
             repo_state.refresh_git_on_file_changes(refresh_on_file_changes);
             repo_state.watch_project(project_id);
-        } else if let Some(pid) = project_id {
-            self.refresh_repo_state(host_id, pid, RefreshReason::ProjectActivated);
+        } else {
+            let (rt, pid) = (self.clone(), project_id.map(str::to_owned));
+            self.tokio_handle().spawn(async move {
+                let _ = rt
+                    .call_host(
+                        host_id,
+                        HostRequest::GitOp(GitOpRequest::WatchProject {
+                            project_id: pid,
+                            refresh_on_file_changes,
+                        }),
+                    )
+                    .await;
+            });
+            if let Some(pid) = project_id
+                && self.repo_state_snapshot(host_id, pid).is_none()
+            {
+                self.fetch_remote_repo_state_cached(host_id, pid);
+            }
         }
     }
 
@@ -166,7 +190,7 @@ impl BackendRuntime {
                 repo_state.set_window_focused(false);
             }
         } else if focused && let Some(pid) = project_id {
-            self.refresh_repo_state(host_id, pid, RefreshReason::Focus);
+            self.refresh_repo_state_if_changed(host_id, pid);
         }
     }
 
@@ -319,47 +343,6 @@ impl BackendRuntime {
                 .await?,
                 "ArchiveChat",
             ),
-        }
-    }
-
-    pub fn restore_chat_for_host(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-        chat_id: &str,
-    ) -> AppResult<()> {
-        match host_id {
-            HostId::Local => self.inner.engine.restore_chat(project_id, chat_id),
-            HostId::Remote(_) => self
-                .call_host_blocking(
-                    host_id,
-                    HostRequest::RestoreChat {
-                        project_id: project_id.to_owned(),
-                        chat_id: chat_id.to_owned(),
-                    },
-                )
-                .map(|_| ()),
-        }
-    }
-
-    pub async fn restore_chat_on_host(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-        chat_id: &str,
-    ) -> AppResult<()> {
-        match host_id {
-            HostId::Local => self.inner.engine.restore_chat(project_id, chat_id),
-            HostId::Remote(_) => self
-                .call_host(
-                    host_id,
-                    HostRequest::RestoreChat {
-                        project_id: project_id.to_owned(),
-                        chat_id: chat_id.to_owned(),
-                    },
-                )
-                .await
-                .map(|_| ()),
         }
     }
 

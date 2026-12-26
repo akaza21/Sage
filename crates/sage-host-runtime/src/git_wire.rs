@@ -69,6 +69,22 @@ pub(crate) fn handle_git_op(
                 })?;
             Ok(GitOpResponse::Status(status))
         }
+        GitOpRequest::WatchProject {
+            project_id,
+            refresh_on_file_changes,
+        } => {
+            let repo_state = engine.repo_state();
+            repo_state.refresh_git_on_file_changes(refresh_on_file_changes);
+            repo_state.watch_project(project_id.as_deref());
+            if let Some(pid) = project_id.as_deref() {
+                repo_state.refresh_if_changed(pid);
+            }
+            Ok(GitOpResponse::Ack)
+        }
+        GitOpRequest::RefreshIfChanged { project_id } => {
+            engine.repo_state().refresh_if_changed(&project_id);
+            Ok(GitOpResponse::Ack)
+        }
         GitOpRequest::Diff {
             project_id,
             resource,

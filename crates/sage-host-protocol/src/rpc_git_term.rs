@@ -10,6 +10,10 @@ fn default_origin() -> String {
     "origin".to_owned()
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WireGitDiffScope {
@@ -26,6 +30,14 @@ pub enum GitOpRequest {
         project_id: String,
         #[serde(default)]
         refresh: bool,
+    },
+    WatchProject {
+        project_id: Option<String>,
+        #[serde(default = "default_true")]
+        refresh_on_file_changes: bool,
+    },
+    RefreshIfChanged {
+        project_id: String,
     },
     Diff {
         project_id: String,

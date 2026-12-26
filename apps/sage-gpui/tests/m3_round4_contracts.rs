@@ -671,6 +671,113 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
         .block_on(local_rt.cancel_clone_on_host(remote, "nonexistent-clone".into()))
         .expect("cancel_clone_on_host");
 
+    // Round-6 contract (`5063327202`): opening a second remote folder B watches B and shows
+    // external Git edits on focus without manual refresh, while remaining idle afterward.
+    let repo_b = repo_parent.join("second-repo");
+    fs::create_dir_all(&repo_b).expect("create repo_b");
+    fs::write(repo_b.join("init.txt"), "one\n").expect("write init.txt");
+    run_git(&repo_b, &["init"]);
+    run_git(&repo_b, &["checkout", "-B", "main"]);
+    run_git(&repo_b, &["config", "user.email", "sage@example.com"]);
+    run_git(&repo_b, &["config", "user.name", "Sage Test"]);
+    run_git(&repo_b, &["add", "init.txt"]);
+    run_git(&repo_b, &["commit", "-m", "init b"]);
+    let repo_b_rp = RemotePath::new(repo_b.to_string_lossy().into_owned()).unwrap();
+    let boot_b = local_rt
+        .create_project_for_host(remote, repo_b_rp)
+        .expect("create second remote project");
+    let pid_b = boot_b.project.expect("second project").id;
+    let mut ev_rx_b = remote_engine.subscribe();
+    local_rt.watch_repo_project(remote, true, Some(&pid_b));
+    let _ = local_rt
+        .tokio_handle()
+        .block_on(local_rt.fetch_remote_repo_status(remote, &pid_b, false))
+        .expect("initial status B");
+    // Write a new file outside Sage, then focus window (no manual refresh).
+    fs::write(repo_b.join("outside.txt"), "external change\n").expect("write outside.txt");
+    local_rt.set_repo_window_focused(remote, true, Some(&pid_b));
+    let mut saw_outside = false;
+    local_rt.tokio_handle().block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, ev_rx_b.recv()).await {
+                Ok(Ok(seq))
+                    if matches!(
+                        seq.event,
+                        HostEvent::RepoStateChanged {
+                            project_id: Some(ref p)
+                        } if p == &pid_b
+                    ) =>
+                {
+                    if let Ok(st) = local_rt
+                        .fetch_remote_repo_status(remote, &pid_b, false)
+                        .await
+                        && st.roots.iter().any(|r| {
+                            r.changes
+                                .iter()
+                                .any(|c| c.resource.relative_path == "outside.txt")
+                        })
+                    {
+                        saw_outside = true;
+                        break;
+                    }
+                }
+                Ok(Ok(_)) => {}
+                _ => break,
+            }
+        }
+    });
+    assert!(
+        saw_outside,
+        "external file edit in second remote repo B must appear without manual refresh"
+    );
+    // Confirm idle repo B does not keep polling Status.
+    status_calls.store(0, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(350));
+    assert_eq!(
+        status_calls.load(Ordering::SeqCst),
+        0,
+        "idle second remote project must send zero Status RPCs"
+    );
+
+    // Round-6 contract (`5063327204`): WorkspaceOp runs in spawn_blocking so a 1-worker Tokio
+    // runtime can serve HostStatus concurrently with a workspace search.
+    let single_rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("1-worker runtime");
+    let eng_c = Arc::clone(&remote_engine);
+    let pid_c = pid.clone();
+    single_rt.block_on(async move {
+        let search = tokio::spawn({
+            let eng = Arc::clone(&eng_c);
+            async move {
+                eng.dispatch(
+                    "c1",
+                    HostRequest::WorkspaceOp(sage_host_protocol::rpc::WorkspaceOpRequest::Search {
+                        project_id: pid_c,
+                        query: "needle".into(),
+                        case_sensitive: false,
+                        regex: false,
+                        include_glob: None,
+                        exclude_glob: None,
+                        include_globs: Vec::new(),
+                        exclude_globs: Vec::new(),
+                    }),
+                )
+                .await
+            }
+        });
+        let status = eng_c.dispatch("c1", HostRequest::HostStatus).await;
+        assert!(matches!(status, Ok(HostResponse::HostStatus(_))));
+        assert!(search.await.expect("search join").is_ok());
+    });
+
     let _ = fs::remove_dir_all(&repo_parent);
 }
 

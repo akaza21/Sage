@@ -252,3 +252,46 @@ pub(super) fn search_chats_in_containers(
     rows.truncate(limit.min(60));
     rows
 }
+
+impl BackendRuntime {
+    pub fn restore_chat_for_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<()> {
+        match host_id {
+            HostId::Local => self.inner.engine.restore_chat(project_id, chat_id),
+            HostId::Remote(_) => self
+                .call_host_blocking(
+                    host_id,
+                    HostRequest::RestoreChat {
+                        project_id: project_id.to_owned(),
+                        chat_id: chat_id.to_owned(),
+                    },
+                )
+                .map(|_| ()),
+        }
+    }
+
+    pub async fn restore_chat_on_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<()> {
+        match host_id {
+            HostId::Local => self.inner.engine.restore_chat(project_id, chat_id),
+            HostId::Remote(_) => self
+                .call_host(
+                    host_id,
+                    HostRequest::RestoreChat {
+                        project_id: project_id.to_owned(),
+                        chat_id: chat_id.to_owned(),
+                    },
+                )
+                .await
+                .map(|_| ()),
+        }
+    }
+}
