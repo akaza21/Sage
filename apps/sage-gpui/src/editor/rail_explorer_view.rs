@@ -169,7 +169,21 @@ impl ExplorerState {
         } else if !has_user_project {
             render_no_folder_empty_state(rail.state.clone(), has_recent, palette)
         } else if is_empty {
-            notice_text("This folder is empty.".into(), palette.text_muted)
+            div()
+                .size_full()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        window.focus(&this.explorer.focus, cx);
+                        this.explorer.selected_resource = None;
+                        cx.notify();
+                    }),
+                )
+                .child(notice_text(
+                    "This folder is empty.".into(),
+                    palette.text_muted,
+                ))
+                .into_any_element()
         } else {
             let count = rows.len();
             let draw = cx.processor(move |rail, range: Range<usize>, _, cx| {
@@ -177,19 +191,26 @@ impl ExplorerState {
                 rows.map(|row| match row {
                     ExplorerRow::Folder(name) => line_of_text(name.clone(), palette)
                         .font_weight(FontWeight::SEMIBOLD)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .into_any_element(),
                     ExplorerRow::Entry(row) => {
                         let is_active = active_res.as_ref() == Some(&row.entry.resource);
                         let row = rail
                             .explorer
                             .render_tree_row(row, is_active, has_focus, palette, cx);
-                        div().w_full().px(px(4.0)).child(row).into_any_element()
+                        div()
+                            .w_full()
+                            .px(px(4.0))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(row)
+                            .into_any_element()
                     }
                     ExplorerRow::Limit => {
                         let limit =
                             format!("Only the first {MAX_EXPLORER_ENTRIES} entries are shown.");
                         line_of_text(limit, palette)
                             .debug_selector(|| "explorer-limit".to_owned())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .into_any_element()
                     }
                 })
@@ -198,7 +219,15 @@ impl ExplorerState {
             let list = uniform_list("rail-explorer-scroll", count, draw)
                 .size_full()
                 .py_1()
-                .track_scroll(&self.scroll);
+                .track_scroll(&self.scroll)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        window.focus(&this.explorer.focus, cx);
+                        this.explorer.selected_resource = None;
+                        cx.notify();
+                    }),
+                );
             div()
                 .relative()
                 .size_full()
@@ -311,6 +340,13 @@ impl ExplorerState {
                                 .min_h_0()
                                 .border_1()
                                 .border_color(gpui::transparent_black())
+                                .when(
+                                    has_focus
+                                        && has_user_project
+                                        && self.selected_resource.is_none()
+                                        && !lands_on_top,
+                                    |files| files.border_color(palette.accent.opacity(0.45)),
+                                )
                                 .when(lands_on_top, |files| files.border_color(palette.accent))
                                 .on_drag_move(cx.listener(|this, event, window, cx| {
                                     this.explorer.drag_over_files(event, window, cx);

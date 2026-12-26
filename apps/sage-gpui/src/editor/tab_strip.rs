@@ -49,6 +49,15 @@ fn thin_scrollbar(id: impl Into<ElementId>, scroll: &ScrollHandle) -> Scrollbar 
 }
 
 impl EditorView {
+    pub(crate) fn scroll_active_code_lines(
+        state: &crate::state::WorkbenchState,
+        state_id: gpui::EntityId,
+        lines_delta: i32,
+        cx: &mut App,
+    ) -> bool {
+        super::code_tab_keys::scroll_active_code_editor(state, state_id, lines_delta, cx)
+    }
+
     pub(super) fn render_tab_strip(
         &self,
         side: &ShownEditorSide,
@@ -57,6 +66,17 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if side.is_active {
+            let state_id = self.state.entity_id();
+            self.state
+                .update(cx, |s, cx| s.sync_mru_for(state_id, false, cx));
+            let entries = self
+                .code_tabs
+                .iter()
+                .map(|(tab, (view, _))| (tab.clone(), view.read(cx).editor.downgrade()))
+                .collect();
+            super::code_tab_keys::sync_code_editors(state_id, entries, cx);
+        }
         let active_index = side
             .tabs
             .iter()
@@ -257,9 +277,14 @@ impl EditorView {
                 }
                 cx.notify();
             }))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select_tab(at, selected.clone(), cx);
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.select_tab(at, selected.clone(), cx);
+                    this.state
+                        .update(cx, |s, cx| s.sync_mru_for(cx.entity_id(), true, cx));
+                }),
+            )
             .map(|element| self.draggable_tab(element, at, index, tab, palette, cx))
             .when(after_inactive, |this| {
                 this.child(
@@ -287,15 +312,22 @@ impl EditorView {
                         slot.child(div().size(px(8.0)).rounded_full().bg(palette.warning))
                     })
                     .when(is_hovered || is_active && !is_unsaved, |slot| {
-                        slot.child(
-                            ghost_icon_button(element_id("close"), IconName::Close, "Close tab")
+                        slot.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(
+                                ghost_icon_button(
+                                    element_id("close"),
+                                    IconName::Close,
+                                    "Close tab",
+                                )
                                 .with_size(px(20.0))
                                 .rounded(px(4.0))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.request_close_tabs(at, vec![closed.clone()], cx);
-                                })),
-                        )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.request_close_tabs(at, vec![closed.clone()], cx);
+                                    },
+                                )),
+                            )
                     }),
             )
             .into_any_element()
