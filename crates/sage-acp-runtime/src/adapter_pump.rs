@@ -29,6 +29,7 @@ mod error;
 mod events;
 pub use events::{DurableActivityItem, DurableAdapterEvent, SessionScope, TurnScope};
 pub(crate) mod ingress;
+use ingress::preamble::StdoutPreamble;
 mod normalize;
 mod payload;
 mod payload_degrade;
@@ -117,7 +118,7 @@ pub struct AdapterPump<A, J, R> {
     publisher: Arc<dyn ProjectionPublisher>,
     intent: PumpIntent,
     decoder: IncrementalFrameDecoder,
-    stdout_preamble: Option<StdoutPreambleWindow>,
+    stdout_preamble: StdoutPreamble,
     egress: ReservedQueue<AdapterEgress>,
     pending: PendingIngress,
     provisional_turn_deadline_millis: Option<i64>,
@@ -134,15 +135,6 @@ pub struct AdapterPump<A, J, R> {
     steer_response: Option<bool>,
     next_turn_started: bool,
     command_files: normalize::CommandFiles,
-}
-
-const STDOUT_PREAMBLE_MAX_LINES: u32 = 16;
-const STDOUT_PREAMBLE_MAX_BYTES: usize = 8_192;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct StdoutPreambleWindow {
-    lines: u32,
-    bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,7 +189,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             publisher,
             intent,
             decoder,
-            stdout_preamble: Some(StdoutPreambleWindow::default()),
+            stdout_preamble: StdoutPreamble::default(),
             egress: admission.egress,
             pending: PendingIngress::default(),
             provisional_turn_deadline_millis: None,

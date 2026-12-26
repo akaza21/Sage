@@ -25,6 +25,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             DecodedStep::Unadmittable(envelope) => {
                 route_unadmittable_envelope(&mut self.adapter, *envelope)?
             }
+            DecodedStep::Frame(frame) if self.stdout_preamble.skips(&frame) => None,
             DecodedStep::Frame(frame)
                 if self.is_ready_handoff_available_commands_update(&frame) =>
             {

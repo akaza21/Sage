@@ -1,44 +1,41 @@
-use sage_acp_core::{Frame, HarnessAdapter, ResourceMapper, sanitize_diagnostic_text};
+use sage_acp_core::{Frame, sanitize_diagnostic_text};
 
-use super::super::{
-    AdapterPump, STDOUT_PREAMBLE_MAX_BYTES, STDOUT_PREAMBLE_MAX_LINES,
-    batch_journal::AdapterBatchJournal,
-};
+const MAX_LINES: u32 = 16;
+const MAX_BYTES: usize = 8_192;
 
-fn opens_json_container(frame: &Frame) -> bool {
-    frame
-        .as_bytes()
-        .iter()
-        .copied()
-        .find(|byte| !byte.is_ascii_whitespace())
-        .is_some_and(|byte| matches!(byte, b'{' | b'['))
+#[derive(Default)]
+pub(crate) struct StdoutPreamble {
+    lines: u32,
+    bytes: usize,
+    is_over: bool,
 }
 
-impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
-    pub(super) fn skip_stdout_preamble(&mut self, frame: &Frame) -> bool {
-        let Some(mut window) = self.stdout_preamble else {
-            return false;
-        };
-        if opens_json_container(frame) {
-            self.stdout_preamble = None;
+impl StdoutPreamble {
+    pub(crate) fn skips(&mut self, frame: &Frame) -> bool {
+        if self.is_over {
             return false;
         }
-        window.lines += 1;
-        window.bytes = window.bytes.saturating_add(frame.len());
-        if window.lines > STDOUT_PREAMBLE_MAX_LINES || window.bytes > STDOUT_PREAMBLE_MAX_BYTES {
-            self.stdout_preamble = None;
-            return false;
+        self.lines += 1;
+        self.bytes = self.bytes.saturating_add(frame.len());
+        self.is_over =
+            opens_json_container(frame) || self.lines > MAX_LINES || self.bytes > MAX_BYTES;
+        if !self.is_over {
+            tracing::warn!(
+                activation_checkpoint = "stdout.preamble_skipped",
+                preamble_lines = self.lines,
+                preamble_bytes = self.bytes,
+                preamble_max_lines = MAX_LINES,
+                preamble_max_bytes = MAX_BYTES,
+                preamble_line = %sanitize_diagnostic_text(&String::from_utf8_lossy(frame.as_bytes())),
+                "skipped non-protocol stdout preamble before the first frame"
+            );
         }
-        self.stdout_preamble = Some(window);
-        tracing::warn!(
-            activation_checkpoint = "adapter_pump.stdout.preamble_skipped",
-            preamble_lines = window.lines,
-            preamble_bytes = window.bytes,
-            preamble_max_lines = STDOUT_PREAMBLE_MAX_LINES,
-            preamble_max_bytes = STDOUT_PREAMBLE_MAX_BYTES,
-            preamble_line = %sanitize_diagnostic_text(&String::from_utf8_lossy(frame.as_bytes())),
-            "ACP adapter pump skipped non-protocol stdout preamble before the first frame"
-        );
-        true
+        !self.is_over
     }
+}
+
+fn opens_json_container(frame: &Frame) -> bool {
+    let mut bytes = frame.as_bytes().iter();
+    let first = bytes.find(|byte| !byte.is_ascii_whitespace());
+    matches!(first, Some(b'{' | b'['))
 }

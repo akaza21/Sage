@@ -17,7 +17,7 @@ use super::{
 };
 
 mod harness_turn;
-mod preamble;
+pub(crate) mod preamble;
 mod request_deadlines;
 mod teardown;
 pub(crate) mod unadmittable;
@@ -109,7 +109,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             Err(failure) => return Err(self.fail_deferred(failure).await),
         };
         self.enforce_provisional_deadline(now_millis)?;
-        if self.skip_stdout_preamble(&frame) {
+        if self.stdout_preamble.skips(&frame) {
             return Ok(true);
         }
         match ingest_frame(&mut self.adapter, &frame, &self.resources) {
