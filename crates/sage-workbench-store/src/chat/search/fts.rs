@@ -24,6 +24,9 @@ const EDITED_ITEMS_SQL: &str =
      FROM items INDEXED BY idx_items_project_updated
      WHERE project_id=?1 AND rowid <= ?2 AND updated_at > ?3
        AND origin='primary' AND kind IN ('text', 'userPrompt')";
+const HAS_CREATED_ITEMS_SQL: &str = "SELECT EXISTS(SELECT 1 FROM items INDEXED BY idx_items_owner
+     WHERE project_id=?1 AND rowid > ?2
+       AND origin='primary' AND kind IN ('text', 'userPrompt'))";
 const CREATED_ITEMS_SQL: &str =
     "SELECT rowid, id, chat_id, session_id, turn_id, created_at, ordinal, payload_json, updated_at
      FROM items NOT INDEXED
@@ -109,9 +112,11 @@ fn sync_fts_index(
                 .db()?;
             pending.collect(index, rows, false, deadline)?;
         }
-        let mut created = connection.prepare(CREATED_ITEMS_SQL).db()?;
-        let rows = created.query(params![project_id, last_rowid]).db()?;
-        pending.collect(index, rows, true, deadline)?;
+        if connection.value(HAS_CREATED_ITEMS_SQL, params![project_id, last_rowid])? {
+            let mut created = connection.prepare(CREATED_ITEMS_SQL).db()?;
+            let rows = created.query(params![project_id, last_rowid]).db()?;
+            pending.collect(index, rows, true, deadline)?;
+        }
     }
     if !pending.batch.is_empty()
         || pending.max_rowid != last_rowid
