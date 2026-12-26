@@ -1,6 +1,9 @@
-use std::{marker::PhantomData, time::Instant};
+use std::{
+    marker::PhantomData,
+    time::{Duration, Instant},
+};
 
-use crate::{NonfatalRefusal, SessionTreeLease};
+use crate::{NonfatalRefusal, SessionCoordinatorError, SessionTreeLease, ZeroProcessProof};
 use sage_acp_core::{
     EgressTransport, HarnessAdapter, ResourceMapper, StdinEndpoint, TreeControl, TreeExit,
     ZeroProcessToken,
@@ -163,18 +166,20 @@ impl StdinTransport for StdinEndpoint {
     }
 }
 
+pub const EXIT_OBSERVED: &str = "acp.process_exit_watcher.attached";
+
 pub trait ProcessTreeControl {
     type ZeroProof: CoordinatorZeroToken;
 
     fn request_termination(&self, reason: TreeExit) -> Result<(), LaunchError>;
-    fn request_graceful_termination(&self, reason: TreeExit) -> Result<(), LaunchError> {
+    fn request_graceful_termination(
+        &self,
+        reason: TreeExit,
+        _grace: Duration,
+    ) -> Result<(), LaunchError> {
         self.request_termination(reason)
     }
-    fn wait_root_exit(&self) -> Result<TreeExit, LaunchError>;
-    fn log_wait_handle_observation(&self, _: &'static str) {}
-    fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
-        self.wait_root_exit()
-    }
+    fn observe_root_exit(&self) -> Result<TreeExit, LaunchError>;
     fn wait_zero(&self) -> Result<(TreeExit, Self::ZeroProof), LaunchError>;
     fn stderr_watermark(&self) -> Option<u64> {
         None
@@ -213,33 +218,28 @@ impl<
 pub(crate) type ZeroProofOf<H> = <<H as HarnessProcess>::Tree as ProcessTreeControl>::ZeroProof;
 
 pub trait CoordinatorZeroToken {
-    fn try_into_coordinator_proof(
-        self,
+    fn coordinator_proof(
+        &self,
         owner: RuntimeOwner,
-    ) -> Result<crate::ZeroProcessProof, (Self, DriverError)>
-    where
-        Self: Sized;
+    ) -> Result<ZeroProcessProof, SessionCoordinatorError>;
 }
 
 impl CoordinatorZeroToken for ZeroProcessToken {
-    fn try_into_coordinator_proof(
-        self,
+    fn coordinator_proof(
+        &self,
         owner: RuntimeOwner,
-    ) -> Result<crate::ZeroProcessProof, (Self, DriverError)> {
-        match crate::ZeroProcessProof::from_supervisor(owner, &self) {
-            Ok(proof) => Ok(proof),
-            Err(_) => Err((self, DriverError::IdentityMismatch)),
-        }
+    ) -> Result<ZeroProcessProof, SessionCoordinatorError> {
+        ZeroProcessProof::from_supervisor(owner, self)
     }
 }
 
 #[cfg(test)]
 impl CoordinatorZeroToken for () {
-    fn try_into_coordinator_proof(
-        self,
+    fn coordinator_proof(
+        &self,
         owner: RuntimeOwner,
-    ) -> Result<crate::ZeroProcessProof, (Self, DriverError)> {
-        Ok(crate::ZeroProcessProof::confirmed(owner))
+    ) -> Result<ZeroProcessProof, SessionCoordinatorError> {
+        Ok(ZeroProcessProof::confirmed(owner))
     }
 }
 
@@ -250,19 +250,16 @@ impl ProcessTreeControl for TreeControl {
         TreeControl::request_termination(self, reason)
     }
 
-    fn request_graceful_termination(&self, reason: TreeExit) -> Result<(), LaunchError> {
-        TreeControl::request_graceful_termination(self, reason, sage_acp_core::EXIT_GRACE)
-    }
-
-    fn wait_root_exit(&self) -> Result<TreeExit, LaunchError> {
-        TreeControl::wait_root_exit(self)
-    }
-
-    fn log_wait_handle_observation(&self, checkpoint: &'static str) {
-        TreeControl::log_wait_handle_observation(self, checkpoint);
+    fn request_graceful_termination(
+        &self,
+        reason: TreeExit,
+        grace: Duration,
+    ) -> Result<(), LaunchError> {
+        TreeControl::request_graceful_termination(self, reason, grace)
     }
 
     fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
+        self.log_wait_handle_observation(EXIT_OBSERVED);
         TreeControl::observe_root_exit(self)
     }
 

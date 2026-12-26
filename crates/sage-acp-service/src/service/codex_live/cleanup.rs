@@ -120,9 +120,9 @@ impl Lane<'_> {
         let command = start.abort.command();
         let aborted = start
             .lease
-            .abort_activation_after_zero_process_retained(command, proof)
+            .abort_activation_after_zero_process(command, &proof)
             .await;
-        aborted.map(drop).map_err(|(_, proof)| {
+        aborted.map(drop).map_err(|_| {
             let recovery = PendingCodexRecovery::Abort { start, proof };
             self.needs_recovery(&owner, recovery, "stopped start could not be recorded")
         })

@@ -52,6 +52,10 @@ impl<A, J, R> IdleActivationParts<A, J, R> {
     pub fn journal(&self) -> &J {
         &self.journal
     }
+
+    pub(crate) fn journal_mut(&mut self) -> &mut J {
+        &mut self.journal
+    }
 }
 
 impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {

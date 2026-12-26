@@ -17,9 +17,15 @@ use sage_acp_protocol::{
 };
 use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
 
-use super::{ControlMessage, DriverMailbox, MailboxError, WorkerZeroProof};
+use super::{ControlMessage, DriverMailbox, MailboxError};
 
 mod port;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorkerZeroProof {
+    pub(super) owner: RuntimeOwner,
+    pub(super) token: u64,
+}
 
 pub(crate) enum WorkerCommand {
     ConfigureSession {
@@ -166,7 +172,9 @@ impl WorkerCommand {
                 owner_bytes(owner) + cursor.turn_id().as_str().len() + 32
             }
             Self::BeginClose(command) => close_bytes(command),
-            Self::FinalizeClose { command, proof } => close_bytes(command) + proof.actual_bytes(),
+            Self::FinalizeClose { command, proof } => {
+                close_bytes(command) + owner_bytes(&proof.owner) + 16
+            }
             Self::AcceptLatestCompleted | Self::BeginPark | Self::Shutdown => 1,
         }
     }

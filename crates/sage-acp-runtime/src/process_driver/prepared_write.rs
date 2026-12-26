@@ -210,12 +210,12 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     }
 
     pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken) {
-        let Ok(proof) = token.try_into_coordinator_proof(self.turn.driver.owner.clone()) else {
+        let Ok(proof) = token.coordinator_proof(self.turn.driver.owner.clone()) else {
             return;
         };
         let Some(lease) = self.turn.driver.lease.as_mut() else {
             return;
         };
-        let _ = lease.park_after_shutdown(proof).await;
+        let _ = lease.park_after_shutdown(&proof).await;
     }
 }

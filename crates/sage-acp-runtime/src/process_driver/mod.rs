@@ -1,15 +1,12 @@
 mod activation;
 mod activation_parts;
-mod close;
 mod driver;
-mod idle_close;
 mod live_runner;
 mod live_worker;
 mod mailbox;
 mod prepare_turn;
 mod prepared_write;
 mod reader;
-mod reusable_close;
 mod reuse;
 mod runner_control;
 mod session_config;
@@ -19,13 +16,8 @@ mod types;
 mod worker_command;
 mod write_fence;
 
-pub use close::{
-    ActiveCloseBeginState, CloseError, CloseFailure, ClosingProcessWrite, WorkerZeroProof,
-    ZeroCloseState,
-};
 pub(crate) use driver::DriverStep;
 pub use driver::ProcessAdapterDriver;
-pub(super) use idle_close::{IdleCloseBeginState, IdleClosingState, IdleZeroState};
 pub use live_runner::{
     ActivationStartFailure, LiveRunnerExit, LiveRunnerHandle, RunnerStartSubstep,
 };
@@ -39,19 +31,19 @@ pub use prepare_turn::{PrepareTurnError, PrepareTurnFailure};
 pub use prepared_write::{PreparedProcessWrite, PreparedWriteError};
 pub(crate) use reader::ProcessExitWatcher;
 pub use reader::{BlockingStdout, BlockingStdoutReader};
-pub(super) use reusable_close::{ReusableCloseBeginState, ReusableClosingState, ReusableZeroState};
 pub(super) use reuse::CompletedDriverParts;
-pub use reuse::{PreparedDriverTurn, ZeroProcessHandoff};
+pub use reuse::PreparedDriverTurn;
 pub use runner_control::{RunnerControl, RunnerProcessControl};
 pub use types::{
-    CoordinatorZeroToken, DriverClock, DriverError, DriverProgress, HarnessProcess, ProcessOf,
-    ProcessTreeControl, StdinTransport, SystemDriverClock, TeardownCause, TreeLeaseOwner,
+    CoordinatorZeroToken, DriverClock, DriverError, DriverProgress, EXIT_OBSERVED, HarnessProcess,
+    ProcessOf, ProcessTreeControl, StdinTransport, SystemDriverClock, TeardownCause,
+    TreeLeaseOwner,
 };
 pub(crate) use types::{
     DispatchSource, FirstDeliveryUnknown, PendingExit, TeardownDetail, ZeroProofOf,
 };
 pub use worker_command::ProcessLivePort;
-pub(crate) use worker_command::{WorkerCommand, WorkerEnvelope, WorkerReply};
+pub(crate) use worker_command::{WorkerCommand, WorkerEnvelope, WorkerReply, WorkerZeroProof};
 use write_fence::WriteFence;
 pub use write_fence::WriteFenceError;
 

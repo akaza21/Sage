@@ -111,7 +111,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         };
         self.enforce_provisional_deadline(now_millis)?;
         if self.skip_stdout_preamble(&frame) {
-            return Ok(false);
+            return Ok(true);
         }
         match ingest_frame(&mut self.adapter, &frame, &self.resources) {
             Ok(Some(batch)) => {

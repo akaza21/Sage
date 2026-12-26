@@ -246,7 +246,7 @@ impl ProcessTreeControl for FakeControl {
         Ok(())
     }
 
-    fn wait_root_exit(&self) -> Result<TreeExit, LaunchError> {
+    fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
         Err(LaunchError::Deadline)
     }
 
@@ -379,6 +379,20 @@ fn fragmented_multi_frame_chunks_coalesce_and_flush_on_the_single_deadline_wake(
         let progress = driver.run_next(&mailbox).await.expect("deadline flush");
         assert_eq!(progress.deferred_flushes, 1);
         assert_eq!(shared.lock().durable.len(), 1);
+    });
+}
+
+#[test]
+fn start_up_noise_read_together_with_a_message_does_not_hold_the_message_back() {
+    runtime().block_on(async {
+        let (mut driver, shared, _, _) = build_driver([text("one"), text("two")], []);
+        let mailbox = mailbox(b"loading\nready\n{}\n");
+        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("next");
+
+        for _ in 0..2 {
+            driver.run_next(&mailbox).await.expect("chunk");
+        }
+        assert!(shared.lock().batches.is_empty());
     });
 }
 
@@ -1001,30 +1015,6 @@ fn one_live_adapter_and_tree_are_rebound_for_two_sequential_turns() {
             })
             .collect();
         assert_eq!(ended, [turn("one"), turn("two")]);
-    });
-}
-
-#[test]
-fn zero_process_handoff_never_releases_without_convergence_proof() {
-    runtime().block_on(async {
-        let (mut driver, _, _, control) = build_driver([], []);
-        let mailbox = mailbox(b"");
-        process_exits(&mailbox);
-        reader_ends(&mailbox);
-        drive_to_teardown(&mut driver, &mailbox).await;
-        assert!(matches!(
-            driver.take_zero_process_handoff(),
-            Err(DriverError::Tree)
-        ));
-        control.lock().expect("control").zero = true;
-        let handoff = driver
-            .take_zero_process_handoff()
-            .expect("exact zero proof");
-        assert_eq!(handoff.lease.runtime_owner(), &owner());
-        assert!(matches!(
-            driver.take_zero_process_handoff(),
-            Err(DriverError::Tree)
-        ));
     });
 }
 

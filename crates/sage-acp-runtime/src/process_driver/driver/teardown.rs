@@ -143,7 +143,8 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
                 self.transport.close();
                 let reason = tree_exit(TeardownCause::HostTermination);
                 if graceful {
-                    self.control.request_graceful_termination(reason)
+                    self.control
+                        .request_graceful_termination(reason, sage_acp_core::EXIT_GRACE)
                 } else {
                     self.control.request_termination(reason)
                 }

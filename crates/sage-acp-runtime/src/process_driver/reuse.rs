@@ -6,13 +6,12 @@ use crate::{
     ActiveDispatch, AdapterBatchJournal, CompletedPumpParts, CoordinatorZeroToken, PrepareRecovery,
     ProjectIntentAuthority, SendCoordinator, SessionTreeLease, StdinTransport,
 };
-use sage_acp_core::{ActiveTurnIntent, HarnessAdapter, TreeExit};
+use sage_acp_core::{ActiveTurnIntent, HarnessAdapter};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_process::error::LaunchError;
 
 use super::{
-    DriverClock, DriverError, DriverMailbox, HarnessProcess, ProcessAdapterDriver,
-    ProcessTreeControl, TreeLeaseOwner, ZeroProofOf, driver::DriverState,
+    DriverClock, DriverError, DriverMailbox, HarnessProcess, ProcessAdapterDriver, TreeLeaseOwner,
+    driver::DriverState,
 };
 
 impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
@@ -50,26 +49,6 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
                 }))
             }
         }
-    }
-
-    pub fn take_zero_process_handoff(
-        &mut self,
-    ) -> Result<ZeroProcessHandoff<L, ZeroProofOf<H>>, DriverError> {
-        self.take_zero_process_handoff_after(ProcessTreeControl::wait_zero)
-    }
-
-    fn take_zero_process_handoff_after(
-        &mut self,
-        wait_zero: impl FnOnce(&H::Tree) -> Result<(TreeExit, ZeroProofOf<H>), LaunchError>,
-    ) -> Result<ZeroProcessHandoff<L, ZeroProofOf<H>>, DriverError> {
-        let cause = self.teardown_cause().ok_or(DriverError::Tree)?;
-        if self.lease.is_none() {
-            return Err(DriverError::Tree);
-        }
-        let (exit, proof) = wait_zero(&self.control).map_err(|_| DriverError::Tree)?;
-        let lease = self.lease.take().ok_or(DriverError::Tree)?;
-        let _ = (exit, cause);
-        Ok(ZeroProcessHandoff { lease, proof })
     }
 }
 
@@ -165,13 +144,13 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> CompletedDriv
 
 impl<H: HarnessProcess, J: AdapterBatchJournal> CompletedDriverParts<H, J> {
     pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken) {
-        let Ok(proof) = token.try_into_coordinator_proof(self.owner.clone()) else {
+        let Ok(proof) = token.coordinator_proof(self.owner.clone()) else {
             return;
         };
         let Some(lease) = self.lease.as_mut() else {
             return;
         };
-        let _ = lease.park_after_shutdown(proof).await;
+        let _ = lease.park_after_shutdown(&proof).await;
     }
 
     pub(crate) async fn prepare_and_bind<Auth: ProjectIntentAuthority>(
@@ -211,9 +190,4 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> CompletedDriverParts<H, J> {
             })),
         }
     }
-}
-
-pub struct ZeroProcessHandoff<L, P> {
-    pub lease: L,
-    pub proof: P,
 }

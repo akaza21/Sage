@@ -180,18 +180,18 @@ impl Lane<'_> {
                 lease,
                 proof,
                 host,
-            } => match self.settle_stopped_runtime(&owner, proof) {
-                Ok(proof) => {
+            } => {
+                if self.settle_stopped_runtime(&owner, &proof) {
                     drop(lease);
-                    self.release_runtime_slot(owner, proof)
+                    return self.release_runtime_slot(owner, proof);
                 }
-                Err(proof) => Err(PendingCodexRecovery::Projection {
+                Err(PendingCodexRecovery::Projection {
                     owner,
                     lease,
                     proof,
                     host,
-                }),
-            },
+                })
+            }
             PendingCodexRecovery::ProjectionToken {
                 owner,
                 lease,
@@ -228,17 +228,13 @@ impl Lane<'_> {
         }
     }
 
-    fn settle_stopped_runtime(
-        &self,
-        owner: &RuntimeOwner,
-        proof: ZeroProcessProof,
-    ) -> Result<ZeroProcessProof, ZeroProcessProof> {
+    fn settle_stopped_runtime(&self, owner: &RuntimeOwner, proof: &ZeroProcessProof) -> bool {
         self.sessions
-            .recover_runtime_after_zero_process_retained(owner.clone(), proof, runtime_stopped())
-            .map_err(|(error, proof)| {
+            .recover_runtime_after_zero_process(owner, proof, runtime_stopped())
+            .inspect_err(|error| {
                 tracing::warn!(?error, "Stopped agent session could not be settled");
-                proof
             })
+            .is_ok()
     }
 
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
@@ -247,9 +243,10 @@ impl Lane<'_> {
         owner: RuntimeOwner,
         proof: ZeroProcessProof,
     ) -> Result<(), PendingCodexRecovery> {
-        match self.settle_stopped_runtime(&owner, proof) {
-            Ok(proof) => self.release_runtime_slot(owner, proof),
-            Err(proof) => Err(PendingCodexRecovery::RuntimeProjection { owner, proof }),
+        if self.settle_stopped_runtime(&owner, &proof) {
+            self.release_runtime_slot(owner, proof)
+        } else {
+            Err(PendingCodexRecovery::RuntimeProjection { owner, proof })
         }
     }
 
@@ -286,7 +283,7 @@ impl Lane<'_> {
         let command = start.abort.command();
         match start
             .lease
-            .abort_activation_after_zero_process_blocking_retained(command, proof)
+            .abort_activation_after_zero_process_blocking(command, &proof)
         {
             Ok(_) => {
                 let AbortedStart { abort, lease } = start;
@@ -294,7 +291,7 @@ impl Lane<'_> {
                 self.release_activation_slot(&abort.owner)
                     .map_err(|_| PendingCodexRecovery::ActivationCommitted { owner: abort.owner })
             }
-            Err((_, proof)) => Err(PendingCodexRecovery::Abort { start, proof }),
+            Err(_) => Err(PendingCodexRecovery::Abort { start, proof }),
         }
     }
 }
