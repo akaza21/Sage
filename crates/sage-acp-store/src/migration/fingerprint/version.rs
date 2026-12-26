@@ -2,7 +2,7 @@ use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
-use super::super::schema_upgrade::LATEST_VERSION;
+use super::super::{limits::exists, schema_upgrade::LATEST_VERSION};
 use super::{MAX_COLUMNS, MAX_SCHEMA_OBJECTS, limit};
 
 /// Admit Sage's INTEGER rowid alias before MAX or the classifier's ordered
@@ -24,16 +24,11 @@ pub(super) fn reject_newer_history(connection: &Connection) -> AppResult<()> {
 }
 
 fn admit_history_index(connection: &Connection) -> AppResult<()> {
-    let ordinary_table: bool = connection
-        .query_row(
-            "SELECT EXISTS(
-           SELECT 1 FROM pragma_table_list
-           WHERE schema='main' AND name='schema_migrations' AND type='table' AND wr=0
-         )",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let ordinary_table = exists(
+        connection,
+        "SELECT 1 FROM pragma_table_list
+           WHERE schema='main' AND name='schema_migrations' AND type='table' AND wr=0",
+    )?;
     if !ordinary_table {
         return limit("migration history requires an ordinary rowid table");
     }

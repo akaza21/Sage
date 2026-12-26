@@ -1,15 +1,14 @@
-use std::{
-    io::Read,
-    ops::Deref,
-    path::{Path, PathBuf},
-};
+use std::{io::Read, ops::Deref, path::Path};
 
 use rusqlite::{Connection, OpenFlags};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 use sha2::{Digest, Sha256};
 
-use super::invalid;
+use super::{
+    invalid, limit,
+    paths::{file_name, with_suffix},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -20,48 +19,20 @@ pub(super) struct FileFingerprint {
 }
 
 pub(super) struct AnchoredConnection {
-    connection: Option<Connection>,
+    connection: Connection,
     _anchor: super::platform::SqlitePathAnchor,
-    _path: PathBuf,
 }
 
 impl Deref for AnchoredConnection {
     type Target = Connection;
 
     fn deref(&self) -> &Self::Target {
-        self.connection
-            .as_ref()
-            .expect("anchored connection is open")
+        &self.connection
     }
 }
 
 pub(super) fn file_fingerprint(path: &Path) -> AppResult<FileFingerprint> {
-    file_fingerprint_with_cap(path, None)
-}
-
-fn file_fingerprint_with_cap(
-    path: &Path,
-    maximum_bytes: Option<u64>,
-) -> AppResult<FileFingerprint> {
-    sage_core::files::reject_path_alias(path)?;
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(FileFingerprint {
-                present: false,
-                bytes: 0,
-                sha256: None,
-            });
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let cap = match maximum_bytes {
-        Some(value) => value,
-        None => artifact_cap(path)?,
-    };
-    if metadata.len() > cap {
-        return limit("migration artifact exceeds its physical byte limit");
-    }
+    let cap = artifact_cap(path)?;
     let mut file = match sage_core::files::open_read_no_follow(path) {
         Ok(file) => file,
         Err(AppError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -73,6 +44,9 @@ fn file_fingerprint_with_cap(
         }
         Err(error) => return Err(error),
     };
+    if file.metadata()?.len() > cap {
+        return limit("migration artifact exceeds its physical byte limit");
+    }
     let mut hash = Sha256::new();
     let mut bytes = 0_u64;
     let mut buffer = vec![0_u8; 1_048_576];
@@ -109,9 +83,8 @@ pub(super) fn open_read_only(path: &Path) -> AppResult<AnchoredConnection> {
     connection.pragma_update(None, "query_only", true).db()?;
     anchor.verify_path(path)?;
     Ok(AnchoredConnection {
-        connection: Some(connection),
+        connection,
         _anchor: anchor,
-        _path: path.to_path_buf(),
     })
 }
 
@@ -152,18 +125,10 @@ fn sqlite_uri_path(path: &str) -> String {
 }
 
 fn require_read_only_wal_state(path: &Path) -> AppResult<()> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| AppError::InvalidRequest("SQLite database filename is not UTF-8".into()))?;
-    let wal = path.with_file_name(format!("{name}-wal"));
-    let shm = path.with_file_name(format!("{name}-shm"));
+    let wal = with_suffix(path, "-wal")?;
     sage_core::files::reject_path_alias(&wal)?;
-    sage_core::files::reject_path_alias(&shm)?;
-    let wal_bytes = std::fs::metadata(&wal)
-        .map(|value| value.len())
-        .unwrap_or(0);
-    if wal_bytes > 0 {
+    sage_core::files::reject_path_alias(&with_suffix(path, "-shm")?)?;
+    if std::fs::metadata(&wal).is_ok_and(|wal| wal.len() > 0) {
         return invalid(
             "nonempty WAL requires an offline checkpoint before immutable schema migration",
         );
@@ -172,12 +137,7 @@ fn require_read_only_wal_state(path: &Path) -> AppResult<()> {
 }
 
 fn artifact_cap(path: &Path) -> AppResult<u64> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            AppError::InvalidRequest("migration artifact filename is not UTF-8".into())
-        })?;
+    let name = file_name(path)?;
     if matches!(
         name,
         "sage.v5.db.stage-journal"
@@ -204,8 +164,4 @@ fn artifact_cap(path: &Path) -> AppResult<u64> {
     } else {
         invalid("unrecognized migration artifact filename")
     }
-}
-
-fn limit<T>(message: &str) -> AppResult<T> {
-    Err(AppError::ResourceLimit(message.into()))
 }

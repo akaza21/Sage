@@ -2,7 +2,6 @@ mod chat_title;
 mod db;
 mod migration;
 mod persisted_limits;
-mod project_migration;
 mod project_seed;
 mod projection;
 mod recovery;

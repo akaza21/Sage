@@ -5,7 +5,11 @@ use sage_db::error::SqliteResultExt;
 
 use sage_core::error::{AppError, AppResult};
 
-use super::super::{limits, paths::MigrationPaths, probe};
+use super::super::{
+    limits::{self, exists},
+    paths::MigrationPaths,
+    probe,
+};
 use super::{
     open_read_only,
     version::{reject_newer_history, reject_version},
@@ -60,15 +64,10 @@ fn inspect_version(connection: &Connection) -> AppResult<()> {
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .db()?;
     reject_version(marker)?;
-    let tracked: bool = connection
-        .query_row(
-            "SELECT EXISTS(
-           SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations'
-         )",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let tracked = exists(
+        connection,
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations'",
+    )?;
     if tracked {
         reject_newer_history(connection)?;
     }

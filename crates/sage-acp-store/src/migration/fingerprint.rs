@@ -9,10 +9,10 @@ use expected::{expected_legacy_v10_session_events_fingerprint, expected_schema_f
 use version::reject_newer_history;
 
 pub(super) use preflight::reject_newer_live;
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
 pub(super) use super::file_artifact::{FileFingerprint, file_fingerprint, open_read_only};
-use super::{invalid, schema_upgrade::LATEST_VERSION};
+use super::{invalid, limit, limits::exists, schema_upgrade::LATEST_VERSION};
 
 pub(super) const V10_LEGACY_SESSION_EVENTS: &str = "CREATE TABLE session_events (\n  id TEXT PRIMARY KEY,\n  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,\n  sequence INTEGER NOT NULL,\n  kind TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  created_at INTEGER NOT NULL,\n  UNIQUE (session_id, sequence)\n) STRICT;\nCREATE INDEX idx_session_events_order\n  ON session_events(session_id, sequence);";
 const MAX_SCHEMA_OBJECTS: usize = 192;
@@ -99,15 +99,10 @@ pub(super) fn classify_connection(connection: &Connection) -> AppResult<SchemaCl
             |row| row.get(0),
         )
         .db()?;
-    let has_migrations: bool = connection
-        .query_row(
-            "SELECT EXISTS(
-           SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations'
-         )",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
+    let has_migrations = exists(
+        connection,
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations'",
+    )?;
     if !has_migrations {
         if marker == 0 && tables == 0 {
             return Ok(SchemaClass::Fresh);
@@ -284,8 +279,4 @@ fn update_value(hash: &mut Sha256, value: ValueRef<'_>) {
 fn update_bytes(hash: &mut Sha256, value: &[u8]) {
     hash.update((value.len() as u64).to_be_bytes());
     hash.update(value);
-}
-
-fn limit<T>(message: &str) -> AppResult<T> {
-    Err(AppError::ResourceLimit(message.into()))
 }

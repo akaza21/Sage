@@ -4,17 +4,14 @@ use rusqlite::{Connection, OpenFlags, backup::Backup};
 use sage_db::error::SqliteResultExt;
 use uuid::Uuid;
 
-use sage_core::{
-    error::{AppError, AppResult},
-    time::now_millis,
-};
+use sage_core::{error::AppResult, time::now_millis};
 
 use super::{
     fingerprint::{
         DatabaseFingerprint, FileFingerprint, SchemaClass, classify_connection,
         database_fingerprint, file_fingerprint, open_read_only,
     },
-    invalid,
+    invalid, limit,
     limits::{MIGRATION_FREE_BYTES, TEMP_SQLITE_BYTES, preflight_original_schema},
     manifest::{
         AppIdentity, BackupBuildIntent, BackupManifest, BackupSource, ManifestVersion, read,
@@ -205,9 +202,7 @@ pub(super) fn seal_stage(
     bound.stage.sync()?;
     drop(bound);
     if fs::metadata(stage)?.len() > TEMP_SQLITE_BYTES {
-        return Err(AppError::ResourceLimit(
-            "migration stage exceeds the 1 GiB limit".into(),
-        ));
+        return limit("migration stage exceeds the 1 GiB limit");
     }
     sync_file(stage)
 }

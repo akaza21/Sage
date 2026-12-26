@@ -192,3 +192,7 @@ pub(super) fn file_name(path: &Path) -> AppResult<&str> {
         .and_then(|name| name.to_str())
         .ok_or_else(|| AppError::InvalidRequest("migration artifact filename is not UTF-8".into()))
 }
+
+pub(super) fn with_suffix(path: &Path, suffix: &str) -> AppResult<PathBuf> {
+    Ok(path.with_file_name(format!("{}{suffix}", file_name(path)?)))
+}

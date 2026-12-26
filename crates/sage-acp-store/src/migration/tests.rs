@@ -8,7 +8,10 @@ use sha2::{Digest, Sha256};
 
 #[cfg(windows)]
 use super::manifest::{ReplacementManifest, write_stage};
-use super::*;
+use super::{
+    limits::{LEGACY_LIMITS, LegacyLimits},
+    *,
+};
 use crate::store::load_chat_page;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
@@ -568,42 +571,39 @@ fn legacy_row_limits_accept_the_exact_count_and_reject_one_more() {
             ["a".repeat(64)],
         )
         .unwrap();
-    let preflight =
-        |bounds| limits::preflight_with_bounds(&connection, &directory.database(), bounds);
-    let totals = preflight(limits::PRODUCTION_BOUNDS).unwrap();
-    type SetBound = fn(&mut limits::PreflightBounds, i64);
-    let bounds: [(&str, i64, SetBound); 11] = [
-        ("projects", 1, |bounds, limit| bounds.projects = limit),
-        ("roots", 1, |bounds, limit| bounds.roots = limit),
-        ("roots per project", 1, |bounds, limit| {
-            bounds.roots_per_project = limit
-        }),
-        ("tabs", 1, |bounds, limit| bounds.tabs = limit),
-        ("tabs per project", 1, |bounds, limit| {
-            bounds.tabs_per_project = limit
-        }),
-        ("buffers", 1, |bounds, limit| bounds.buffers = limit),
-        ("buffers per project", 1, |bounds, limit| {
-            bounds.buffers_per_project = limit
-        }),
-        ("events", 1, |bounds, limit| bounds.events = limit),
-        ("events per session", 1, |bounds, limit| {
-            bounds.events_per_session = limit
-        }),
+    let check = |limits: LegacyLimits| limits::preflight(&connection, &limits);
+    let (metadata, payload) = check(LEGACY_LIMITS).unwrap();
+    let mut cases: Vec<(String, i64, Box<dyn Fn(&mut LegacyLimits, i64)>)> = vec![
         (
-            "metadata",
-            totals.session_metadata_bytes,
-            |bounds, limit| bounds.session_metadata_bytes = limit,
+            "metadata".into(),
+            metadata,
+            Box::new(|limits, limit| limits.session_metadata_bytes = limit),
         ),
-        ("payload", totals.payload_bytes, |bounds, limit| {
-            bounds.payload_bytes = limit
-        }),
+        (
+            "payload".into(),
+            payload,
+            Box::new(|limits, limit| limits.payload_bytes = limit),
+        ),
     ];
-    for (name, exact, set) in bounds {
+    for (index, bound) in LEGACY_LIMITS.tables.iter().enumerate() {
+        cases.push((
+            bound.table.into(),
+            1,
+            Box::new(move |limits, limit| limits.tables[index].rows = limit),
+        ));
+        if index > 0 {
+            cases.push((
+                format!("{} of one owner", bound.table),
+                1,
+                Box::new(move |limits, limit| limits.tables[index].rows_per_owner = limit),
+            ));
+        }
+    }
+    for (name, exact, set) in cases {
         for (limit, accepted) in [(exact, true), (exact - 1, false)] {
-            let mut bounds = limits::PRODUCTION_BOUNDS;
-            set(&mut bounds, limit);
-            assert_eq!(preflight(bounds).is_ok(), accepted, "{name} <= {limit}");
+            let mut limits = LEGACY_LIMITS;
+            set(&mut limits, limit);
+            assert_eq!(check(limits).is_ok(), accepted, "{name} <= {limit}");
         }
     }
 }

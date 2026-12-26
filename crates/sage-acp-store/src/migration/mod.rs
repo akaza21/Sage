@@ -4,7 +4,6 @@ pub(crate) mod file_artifact;
 pub(crate) mod fingerprint;
 pub(crate) mod identity;
 pub(crate) mod legacy;
-pub(crate) mod legacy_events;
 pub(crate) mod legacy_project;
 pub(crate) mod limits;
 pub(crate) mod manifest;
@@ -13,6 +12,7 @@ pub(crate) mod paths;
 pub(crate) mod platform;
 pub(crate) mod platform_anchor;
 pub(crate) mod probe;
+pub(crate) mod project_migration;
 pub(crate) mod publish;
 pub(crate) mod schema_upgrade;
 pub(crate) mod stage_owner;
@@ -126,9 +126,7 @@ fn migrate_replacement(paths: &MigrationPaths) -> AppResult<OpenedDatabase> {
     build_intent::begin(paths, &verified_backup)?;
     build_intent::resume(paths)?;
     if !recover_or_publish(paths)? {
-        return Err(AppError::InvalidRequest(
-            "replacement publication did not converge".into(),
-        ));
+        return invalid("replacement publication did not converge");
     }
     let anchor = platform::anchor_existing_sqlite(&paths.live, true)?;
     let connection = Connection::open(&paths.live).db()?;
@@ -279,6 +277,10 @@ fn reject_partial_backup_publication(paths: &MigrationPaths) -> AppResult<Option
 
 pub(crate) fn invalid<T>(message: &str) -> AppResult<T> {
     Err(AppError::InvalidRequest(message.into()))
+}
+
+pub(crate) fn limit<T>(message: &str) -> AppResult<T> {
+    Err(AppError::ResourceLimit(message.into()))
 }
 
 #[cfg(test)]

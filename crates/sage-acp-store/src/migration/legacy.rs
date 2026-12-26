@@ -1,329 +1,238 @@
-use std::collections::HashMap;
-
 use rusqlite::{Transaction, params};
-use sage_db::error::SqliteResultExt;
-
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
+use sage_db::{error::SqliteResultExt, query::Query};
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use super::{
-    identity::legacy_binding_digest,
-    invalid,
-    legacy_events::{LegacySession, convert_session_events},
-    limits::{BYTES_PER_PAGE, ROWS_PER_PAGE},
+    identity::{hex_digest, legacy_binding_digest, legacy_turn_id},
+    limits::{BYTES_PER_TURN, ITEMS_PER_TURN},
 };
 
-const FINAL_SCHEMA: &str = include_str!("../../migrations/005_acp_session_foundation.sql");
 const LEGACY_CAPABILITIES: &str = "{\"schemaVersion\":1,\"protocolVersion\":\"legacy\",\"newSession\":false,\"resumeSession\":false,\"loadSession\":false,\"closeSession\":false,\"prompt\":false,\"cancel\":false,\"nativeSessionFork\":false,\"activeTurnSteer\":false,\"childConversationProjection\":false,\"childTranscriptRead\":false,\"collaborationEventProjection\":false,\"multiRootExtensionSchemaId\":null,\"modelCount\":0,\"configCount\":0}";
 
-#[derive(Debug)]
-struct LegacyTab {
+struct LegacySession {
     id: String,
     project_id: String,
-    title: String,
-    position: i64,
+    chat_id: String,
+    binding_id: String,
+    harness_version: Option<String>,
+}
+
+struct LegacyEvent {
+    id: String,
+    sequence: i64,
+    payload: String,
     created_at: i64,
-    updated_at: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "a message is only checked, never read")]
+struct LegacyMessage {
+    role: LegacyRole,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LegacyRole {
+    User,
+    Assistant,
+    System,
+}
+
+/// Version 5. The rows were admitted before the backup of this database was made.
 pub(super) fn convert(transaction: &Transaction<'_>) -> AppResult<()> {
-    transaction
-        .execute_batch(
-            "ALTER TABLE session_events RENAME TO legacy_session_events_v4;
+    transaction.script(
+        "ALTER TABLE session_events RENAME TO legacy_session_events_v4;
          ALTER TABLE agent_sessions RENAME TO legacy_agent_sessions_v4;",
-        )
-        .db()?;
-    transaction.execute_batch(FINAL_SCHEMA).db()?;
-    let tab_projects = convert_tabs(transaction)?;
-    convert_sessions(transaction, &tab_projects)?;
-    rebuild_and_verify_ledgers(transaction)?;
-    transaction
-        .execute_batch(
-            "DROP TABLE legacy_session_events_v4;
+    )?;
+    transaction.script(include_str!(
+        "../../migrations/005_acp_session_foundation.sql"
+    ))?;
+    transaction.script(
+        "INSERT INTO chats
+         (id, project_id, ordinal, title, projection_revision, created_at, updated_at)
+         SELECT id, project_id,
+                row_number() OVER (PARTITION BY project_id ORDER BY position, created_at, id) - 1,
+                title, 0, created_at, updated_at
+         FROM workbench_tabs WHERE kind='chat'
+         ORDER BY project_id, position, created_at, id;
+         INSERT INTO chat_tabs(project_id, chat_id, tab_id, attached_at)
+         SELECT project_id, id, id, updated_at FROM workbench_tabs WHERE kind='chat'
+         ORDER BY project_id, position, created_at, id;",
+    )?;
+    for session in transaction.rows(
+        "SELECT id, project_id, chat_tab_id, harness_id, harness_version
+         FROM legacy_agent_sessions_v4 ORDER BY chat_tab_id, created_at, id",
+        [],
+        |row| {
+            Ok(LegacySession {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                chat_id: row.get(2)?,
+                binding_id: row.get(3)?,
+                harness_version: row.get(4)?,
+            })
+        },
+    )? {
+        convert_session(transaction, &session)?;
+        convert_events(transaction, &session)?;
+    }
+    transaction.script(include_str!("ledger.sql"))?;
+    transaction.script(
+        "DROP TABLE legacy_session_events_v4;
          DROP TABLE legacy_agent_sessions_v4;",
-        )
-        .db()
+    )
 }
 
-fn convert_tabs(transaction: &Transaction<'_>) -> AppResult<HashMap<String, String>> {
-    let mut owners = HashMap::new();
-    let mut ordinals = HashMap::<String, i64>::new();
-    let mut cursor: Option<(String, i64, i64, String)> = None;
-    loop {
-        let page = tab_page(transaction, cursor.as_ref())?;
-        if page.is_empty() {
-            break;
-        }
-        for tab in page {
-            validate_text("legacy Chat id", &tab.id, 1, 512)?;
-            validate_text("legacy Chat title", &tab.title, 1, 1_024)?;
-            let ordinal = ordinals.entry(tab.project_id.clone()).or_default();
-            transaction
-                .execute(
-                    "INSERT INTO chats
-                 (id, project_id, ordinal, title, projection_revision, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
-                    params![
-                        tab.id,
-                        tab.project_id,
-                        *ordinal,
-                        tab.title,
-                        tab.created_at,
-                        tab.updated_at
-                    ],
-                )
-                .db()?;
-            transaction
-                .execute(
-                    "INSERT INTO chat_tabs(project_id, chat_id, tab_id, attached_at)
-                 VALUES (?1, ?2, ?2, ?3)",
-                    params![tab.project_id, tab.id, tab.updated_at],
-                )
-                .db()?;
-            *ordinal += 1;
-            cursor = Some((
-                tab.project_id.clone(),
-                tab.position,
-                tab.created_at,
-                tab.id.clone(),
-            ));
-            owners.insert(tab.id, tab.project_id);
-        }
-    }
-    Ok(owners)
-}
-
-fn tab_page(
-    transaction: &Transaction<'_>,
-    cursor: Option<&(String, i64, i64, String)>,
-) -> AppResult<Vec<LegacyTab>> {
-    let (project, position, created, id) = cursor
-        .cloned()
-        .unwrap_or_else(|| (String::new(), i64::MIN, i64::MIN, String::new()));
-    let mut statement = transaction
-        .prepare(
-            "SELECT id, project_id, title, position, created_at, updated_at
-         FROM workbench_tabs
-         WHERE kind='chat'
-           AND (project_id, position, created_at, id) > (?1, ?2, ?3, ?4)
-         ORDER BY project_id, position, created_at, id LIMIT ?5",
-        )
-        .db()?;
-    let mut rows = statement
-        .query(params![
-            project,
-            position,
-            created,
-            id,
-            ROWS_PER_PAGE as i64 + 1
-        ])
-        .db()?;
-    let mut page = Vec::with_capacity(ROWS_PER_PAGE);
-    let mut bytes = 0_usize;
-    while let Some(row) = rows.next().db()? {
-        if page.len() == ROWS_PER_PAGE {
-            break;
-        }
-        let tab = LegacyTab {
-            id: row.get(0).db()?,
-            project_id: row.get(1).db()?,
-            title: row.get(2).db()?,
-            position: row.get(3).db()?,
-            created_at: row.get(4).db()?,
-            updated_at: row.get(5).db()?,
-        };
-        let row_bytes = tab.id.len() + tab.project_id.len() + tab.title.len();
-        if !page.is_empty() && bytes.saturating_add(row_bytes) > BYTES_PER_PAGE {
-            break;
-        }
-        bytes = bytes.saturating_add(row_bytes);
-        page.push(tab);
-    }
-    Ok(page)
-}
-
-fn convert_sessions(
-    transaction: &Transaction<'_>,
-    tab_projects: &HashMap<String, String>,
-) -> AppResult<()> {
-    let mut ordinals = HashMap::<String, i64>::new();
-    let mut cursor: Option<(String, i64, String)> = None;
-    loop {
-        let page = session_page(transaction, cursor.as_ref())?;
-        if page.is_empty() {
-            break;
-        }
-        for session in page {
-            if tab_projects.get(&session.chat_tab_id) != Some(&session.project_id) {
-                return invalid("legacy session does not belong to its project Chat tab");
-            }
-            validate_session(&session)?;
-            let ordinal = ordinals.entry(session.chat_tab_id.clone()).or_default();
-            insert_session(transaction, &session, *ordinal)?;
-            convert_session_events(transaction, &session)?;
-            *ordinal += 1;
-            cursor = Some((
-                session.chat_tab_id.clone(),
-                session.created_at,
-                session.id.clone(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn session_page(
-    transaction: &Transaction<'_>,
-    cursor: Option<&(String, i64, String)>,
-) -> AppResult<Vec<LegacySession>> {
-    let (chat, created, id) = cursor
-        .cloned()
-        .unwrap_or_else(|| (String::new(), i64::MIN, String::new()));
-    let mut statement = transaction
-        .prepare(
-            "SELECT id, project_id, chat_tab_id, harness_id, harness_version,
-                model_id, external_session_id, last_committed_sequence,
-                created_at, updated_at
-         FROM legacy_agent_sessions_v4
-         WHERE (chat_tab_id, created_at, id) > (?1, ?2, ?3)
-         ORDER BY chat_tab_id, created_at, id LIMIT ?4",
-        )
-        .db()?;
-    let mut rows = statement
-        .query(params![chat, created, id, ROWS_PER_PAGE as i64 + 1])
-        .db()?;
-    let mut page = Vec::with_capacity(ROWS_PER_PAGE);
-    let mut bytes = 0_usize;
-    while let Some(row) = rows.next().db()? {
-        if page.len() == ROWS_PER_PAGE {
-            break;
-        }
-        let session = LegacySession {
-            id: row.get(0).db()?,
-            project_id: row.get(1).db()?,
-            chat_tab_id: row.get(2).db()?,
-            binding_id: row.get(3).db()?,
-            harness_version: row.get(4).db()?,
-            model_id: row.get(5).db()?,
-            external_session_id: row.get(6).db()?,
-            last_sequence: row.get(7).db()?,
-            created_at: row.get(8).db()?,
-            updated_at: row.get(9).db()?,
-        };
-        let row_bytes = session_metadata_bytes(&session);
-        if !page.is_empty() && bytes.saturating_add(row_bytes) > BYTES_PER_PAGE {
-            break;
-        }
-        bytes = bytes.saturating_add(row_bytes);
-        page.push(session);
-    }
-    Ok(page)
-}
-
-fn insert_session(
-    transaction: &Transaction<'_>,
-    session: &LegacySession,
-    ordinal: i64,
-) -> AppResult<()> {
-    let binding_digest = legacy_binding_digest(&session.binding_id, &session.harness_version);
-    transaction
-        .execute(
-            "INSERT INTO agent_sessions (
+fn convert_session(transaction: &Transaction<'_>, session: &LegacySession) -> AppResult<()> {
+    transaction.run(
+        "INSERT INTO agent_sessions (
            id, project_id, chat_id, ordinal, binding_id, binding_digest,
            harness_version, model_id, external_session_id, capabilities_json,
            state, residency, legacy, revision, projection_revision,
            created_at, updated_at, terminal_at
-         ) VALUES (
-           ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-           'closed', 'cold', 1, 0, 0, ?11, ?12, ?12
-         )",
-            params![
-                session.id,
-                session.project_id,
-                session.chat_tab_id,
-                ordinal,
-                session.binding_id,
-                binding_digest,
-                session.harness_version,
-                session.model_id,
-                session.external_session_id,
-                LEGACY_CAPABILITIES,
-                session.created_at,
-                session.updated_at
-            ],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "INSERT INTO session_runtime_epochs (
+         )
+         SELECT id, project_id, chat_tab_id,
+                (SELECT COUNT(*) FROM legacy_agent_sessions_v4 e
+                 WHERE e.chat_tab_id=s.chat_tab_id
+                   AND (e.created_at, e.id) < (s.created_at, s.id)),
+                harness_id, ?2, harness_version, model_id, external_session_id, ?3,
+                'closed', 'cold', 1, 0, 0, created_at, updated_at, updated_at
+         FROM legacy_agent_sessions_v4 s WHERE id=?1",
+        params![
+            session.id,
+            legacy_binding_digest(&session.binding_id, &session.harness_version),
+            LEGACY_CAPABILITIES
+        ],
+    )?;
+    transaction.run(
+        "INSERT INTO session_runtime_epochs (
            project_id, chat_id, session_id, runtime_epoch, state,
            artifact_digest, started_at, terminal_at, exit_kind
-         ) VALUES (?1, ?2, ?3, 0, 'legacy', NULL, ?4, ?5, 'legacyMigration')",
-            params![
-                session.project_id,
-                session.chat_tab_id,
-                session.id,
-                session.created_at,
-                session.updated_at
-            ],
+         )
+         SELECT project_id, chat_tab_id, id, 0, 'legacy', NULL,
+                created_at, updated_at, 'legacyMigration'
+         FROM legacy_agent_sessions_v4 WHERE id=?1",
+        [&session.id],
+    )?;
+    Ok(())
+}
+
+fn convert_events(transaction: &Transaction<'_>, session: &LegacySession) -> AppResult<()> {
+    let mut statement = transaction
+        .prepare(
+            "SELECT id, sequence, payload_json, created_at FROM legacy_session_events_v4
+             WHERE session_id=?1 ORDER BY sequence",
         )
         .db()?;
-    Ok(())
-}
-
-fn rebuild_and_verify_ledgers(transaction: &Transaction<'_>) -> AppResult<()> {
-    transaction.execute_batch(include_str!("ledger.sql")).db()?;
-    let mismatch: bool = transaction.query_row(
-        "SELECT EXISTS(
-           SELECT 1 FROM acp_session_usage u
-           WHERE u.turn_count <> (SELECT COUNT(*) FROM turns t WHERE t.session_id=u.session_id)
-              OR u.item_count <> (SELECT COUNT(*) FROM items i WHERE i.session_id=u.session_id)
-              OR u.fact_count <> (SELECT COUNT(*) FROM session_facts f WHERE f.session_id=u.session_id)
-              OR u.item_bytes <> COALESCE((SELECT SUM(payload_bytes) FROM items i WHERE i.session_id=u.session_id),0)
-              OR u.fact_bytes <> COALESCE((SELECT SUM(payload_bytes) FROM session_facts f WHERE f.session_id=u.session_id),0)
-           LIMIT 1
-         )",
-        [],
-        |row| row.get(0),
-    ).db()?;
-    if mismatch {
-        return invalid("ACP migration ledger verification failed");
-    }
-    Ok(())
-}
-
-fn validate_session(session: &LegacySession) -> AppResult<()> {
-    validate_text("legacy session id", &session.id, 1, 512)?;
-    validate_text("legacy binding id", &session.binding_id, 1, 512)?;
-    for (label, value) in [
-        ("legacy harness version", session.harness_version.as_deref()),
-        ("legacy model id", session.model_id.as_deref()),
-        (
-            "legacy external session id",
-            session.external_session_id.as_deref(),
-        ),
-    ] {
-        if let Some(value) = value {
-            validate_text(label, value, 1, 512)?;
+    let mut rows = statement.query([&session.id]).db()?;
+    let mut ordinal = 0;
+    let mut turn = Vec::with_capacity(ITEMS_PER_TURN);
+    let mut turn_bytes = 0;
+    while let Some(row) = rows.next().db()? {
+        let event = LegacyEvent {
+            id: row.get(0).db()?,
+            sequence: row.get(1).db()?,
+            payload: row.get(2).db()?,
+            created_at: row.get(3).db()?,
+        };
+        serde_json::from_str::<LegacyMessage>(&event.payload)
+            .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
+        if turn.len() == ITEMS_PER_TURN || turn_bytes + event.payload.len() > BYTES_PER_TURN {
+            write_turn(transaction, session, ordinal, &turn)?;
+            ordinal += 1;
+            turn.clear();
+            turn_bytes = 0;
         }
+        turn_bytes += event.payload.len();
+        turn.push(event);
     }
-    Ok(())
+    write_turn(transaction, session, ordinal, &turn)
 }
 
-fn validate_text(label: &str, value: &str, min: usize, max: usize) -> AppResult<()> {
-    if !(min..=max).contains(&value.len()) {
-        return invalid(&format!(
-            "{label} violates its {min}..={max} UTF-8 byte contract"
-        ));
+fn write_turn(
+    transaction: &Transaction<'_>,
+    session: &LegacySession,
+    ordinal: i64,
+    events: &[LegacyEvent],
+) -> AppResult<()> {
+    let (Some(first), Some(last)) = (events.first(), events.last()) else {
+        return Ok(());
+    };
+    let turn_id = legacy_turn_id(&session.id, first.sequence, last.sequence);
+    transaction.run(
+        "INSERT INTO turns (
+           id, project_id, chat_id, session_id, runtime_epoch, ordinal,
+           client_intent_id, state, delivery_state, revision,
+           created_at, updated_at, terminal_at
+         ) VALUES (?1,?2,?3,?4,0,?5,?6,'completed','correlated',0,?7,?8,?8)",
+        params![
+            turn_id,
+            session.project_id,
+            session.chat_id,
+            session.id,
+            ordinal,
+            format!("legacy-{ordinal}"),
+            first.created_at,
+            last.created_at
+        ],
+    )?;
+    let mut aggregate = Sha256::new();
+    for event in events {
+        let digest = hex_digest(event.payload.as_bytes());
+        aggregate.update(digest.as_bytes());
+        transaction.run(
+            "INSERT INTO items (
+               id, project_id, chat_id, session_id, turn_id, runtime_epoch,
+               ordinal, origin, activity_id, kind, lifecycle, tool_state,
+               external_item_id, payload_json, payload_bytes, payload_digest,
+               revision, created_at, updated_at, terminal_at
+             ) VALUES (
+               ?1,?2,?3,?4,?5,0,?6,'primary',NULL,'text','completed',NULL,
+               NULL,?7,?8,?9,0,?10,?10,?10
+             )",
+            params![
+                event.id,
+                session.project_id,
+                session.chat_id,
+                session.id,
+                turn_id,
+                event.sequence,
+                event.payload,
+                event.payload.len() as i64,
+                digest,
+                event.created_at
+            ],
+        )?;
     }
+    let fact = json!({
+        "firstSequence": first.sequence,
+        "lastSequence": last.sequence,
+        "itemCount": events.len(),
+        "aggregateDigest": format!("{:x}", aggregate.finalize())
+    })
+    .to_string();
+    transaction.run(
+        "INSERT INTO session_facts (
+           project_id, chat_id, session_id, sequence, turn_id, kind,
+           payload_json, payload_bytes, payload_digest,
+           projection_revision, created_at
+         ) VALUES (?1,?2,?3,?4,?5,'legacyTurnRange',?6,?7,?8,?4,?9)",
+        params![
+            session.project_id,
+            session.chat_id,
+            session.id,
+            ordinal + 1,
+            turn_id,
+            fact,
+            fact.len() as i64,
+            hex_digest(fact.as_bytes()),
+            last.created_at
+        ],
+    )?;
     Ok(())
-}
-
-fn session_metadata_bytes(session: &LegacySession) -> usize {
-    session.id.len()
-        + session.project_id.len()
-        + session.chat_tab_id.len()
-        + session.binding_id.len()
-        + session.harness_version.as_ref().map_or(0, String::len)
-        + session.model_id.as_ref().map_or(0, String::len)
-        + session.external_session_id.as_ref().map_or(0, String::len)
 }

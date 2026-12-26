@@ -4,9 +4,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use sage_core::{error::AppResult, time::now_millis};
 use sage_db::error::SqliteResultExt;
 
-use crate::project_migration;
-
-use super::{fingerprint::classify_connection, invalid, legacy, tool_result_fold};
+use super::{
+    fingerprint::classify_connection, invalid, legacy, project_migration, tool_result_fold,
+};
 
 mod item_kind;
 
@@ -124,7 +124,14 @@ pub(super) fn replay(connection: &mut Connection, versions: RangeInclusive<u32>)
 fn apply_early_version(connection: &mut Connection, version: u32) -> AppResult<()> {
     match PROJECTS_WITHOUT_LIFECYCLE.get(version as usize - 1) {
         Some(sql) => connection.execute_batch(sql).db(),
-        None => project_migration::migrate(connection),
+        None => {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .db()?;
+            project_migration::apply(&transaction)?;
+            verify_foreign_keys(&transaction)?;
+            transaction.commit().db()
+        }
     }
 }
 
