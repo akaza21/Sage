@@ -42,7 +42,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             "runtimeItemId",
             format!(
                 "sage-runtime-{}-{}",
-                self.intent.runtime_epoch.get(),
+                self.intent.owner.runtime_epoch.get(),
                 self.next_synthetic_item
             ),
         )
@@ -382,15 +382,5 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             payload_bytes,
             exact_payload_bytes,
         }))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn latch_frame<T>(
-        &mut self,
-        failure: sage_acp_core::FrameFailure,
-    ) -> Result<T, AdapterPumpError> {
-        self.pending.clear();
-        self.teardown = true;
-        Err(AdapterPumpError::Frame(failure))
     }
 }

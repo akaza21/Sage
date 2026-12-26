@@ -1,59 +1,30 @@
-//! Bounded sliding-window transcript pagination (`S-61`):
-//! Loads older SQLite turn pages automatically on scroll-up without refusing past a fixed page
-//! count, keeping memory bounded by unloading newer offscreen pages and reloading them on
-//! scroll-down (or one-click Jump to latest).
-
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, Window};
+use gpui::{Context, Pixels, Task, Window, px};
 use sage_acp_protocol::intent::PageCursor;
 use sage_acp_store::{AcpChatPage, TurnProjection};
 use sage_ui_model::{ChatViewModel, TurnViewModel};
 
 use super::ChatPane;
+use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use crate::state::LoadedChat;
 
-/// Maximum number of earlier pages retained simultaneously in the sliding transcript window.
 pub const MAX_EARLIER_WINDOW_PAGES: usize = 6;
-/// Maximum number of unloaded newer page cursors retained for seamless scroll-down reload.
 pub const MAX_UNLOADED_NEWER_CURSORS: usize = 256;
-/// Backoff duration before auto-retrying a failed pagination fetch on scroll (`S-85`).
 pub const LOAD_ERROR_BACKOFF_SECS: u64 = 5;
-pub(super) const SCROLL_TOP_LOAD_THRESHOLD_PX: f32 = 160.0;
-pub(super) const SCROLL_BOTTOM_RELOAD_THRESHOLD_PX: f32 = 160.0;
 
-/// Computes the compensated scroll `offset.y` (in GPUI's `[-new_max_y, 0.0]` coordinate space)
-/// after content is prepended above (`new_max_y > prev_max_y`) or evicted above
-/// (`new_max_y < prev_max_y`) so the viewport remains locked to the same transcript turn (`S-84`).
-pub fn compute_scroll_offset_after_top_change(
+/// The offset that keeps the same turn in view after the content above it grew or shrank.
+pub(super) fn compute_scroll_offset_after_top_change(
     prev_max_y: f32,
     new_max_y: f32,
     prev_offset_y: f32,
 ) -> f32 {
-    let delta = new_max_y - prev_max_y;
-    (prev_offset_y - delta).clamp(-new_max_y.max(0.0), 0.0)
+    (prev_offset_y - (new_max_y - prev_max_y)).clamp(-new_max_y.max(0.0), 0.0)
 }
 
-/// Applies top-prepend / top-evict height compensation while preserving any in-flight user
-/// wheel delta that arrived between queueing the restore and the post-layout frame (`V1`).
-fn compensated_top_change_offset(
-    prev_max_y: f32,
-    new_max_y: f32,
-    prev_offset_y: f32,
-    cur_y: f32,
-) -> f32 {
-    let expected_before_delta = prev_offset_y.clamp(-new_max_y.max(0.0), 0.0);
-    let in_flight_user_delta = cur_y - expected_before_delta;
-    compute_scroll_offset_after_top_change(
-        prev_max_y,
-        new_max_y,
-        prev_offset_y + in_flight_user_delta,
-    )
-}
-
-/// Returns true when live chat activity (a newly sent prompt or newly started streaming turn)
-/// should re-attach the transcript to the live newest page (`S-85`).
+/// Whether a prompt just sent or an answer just started brings a pane that shows old turns back
+/// to the newest ones.
 pub fn should_reattach_live_for_activity(
     has_newer_unloaded: bool,
     prev_had_pending: bool,
@@ -62,77 +33,64 @@ pub fn should_reattach_live_for_activity(
     cur_live_turn_id: Option<&str>,
     cur_has_live_work: bool,
 ) -> bool {
-    if !has_newer_unloaded {
-        return false;
-    }
-    if !prev_had_pending && has_pending {
-        return true;
-    }
-    cur_has_live_work && cur_live_turn_id.is_some() && cur_live_turn_id != prev_live_turn_id
+    let has_new_answer =
+        cur_has_live_work && cur_live_turn_id.is_some() && cur_live_turn_id != prev_live_turn_id;
+    has_newer_unloaded && ((has_pending && !prev_had_pending) || has_new_answer)
 }
 
-/// Two-phase scroll compensation state for top-prepend and bottom-append + top-evict (`S-84`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PendingScrollRestore {
-    AfterTopPrepend {
-        prev_max_y: f32,
-        prev_offset_y: f32,
-        trim_bottom: bool,
-    },
-    AfterBottomAppendTrimTop {
-        keep_live_slot: bool,
-    },
-    AfterTopEvict {
-        prev_max_y: f32,
-        prev_offset_y: f32,
-    },
+pub(super) enum WindowChange {
+    AddedAbove { max_y: Pixels, offset_y: Pixels },
+    AddedBelow,
 }
 
-/// One loaded earlier transcript page together with the cursor that fetched it.
 pub struct EarlierPageEntry {
-    pub request_cursor: PageCursor,
-    pub page: AcpChatPage,
-    pub view: ChatViewModel,
+    request_cursor: PageCursor,
+    pub(super) page: AcpChatPage,
+    view: ChatViewModel,
 }
 
-/// Disposable per-pane sliding-window state for loaded older transcript pages.
-/// Strictly bounded to `MAX_EARLIER_WINDOW_PAGES` in memory while supporting arbitrary history
-/// depth by unloading the opposite end of the window.
+/// Loading in one direction, and why it last failed.
+#[derive(Default)]
+pub struct PageLoad {
+    pub(super) is_running: bool,
+    pub(super) error: Option<(&'static str, Instant)>,
+    pub(super) task: Option<Task<()>>,
+}
+
+impl PageLoad {
+    pub fn fail(&mut self, error: &'static str, now: Instant) {
+        let retry_at = now + Duration::from_secs(LOAD_ERROR_BACKOFF_SECS);
+        self.error = Some((error, retry_at));
+    }
+
+    pub fn may_start(&self, now: Instant) -> bool {
+        !self.is_running && self.error.is_none_or(|(_, retry_at)| now >= retry_at)
+    }
+}
+
+/// The older pages a pane shows. It holds `MAX_EARLIER_WINDOW_PAGES`, and reading on unloads the
+/// other end.
 #[derive(Default)]
 pub struct EarlierTurnsState {
     pub pages: VecDeque<EarlierPageEntry>,
-    pub next_cursor: Option<PageCursor>,
+    next_cursor: Option<PageCursor>,
     pub unloaded_newer_cursors: Vec<PageCursor>,
-    pub jump_autoload_attempts: u8,
     pub newest_unloaded: bool,
     pub newer_history_truncated: bool,
-    pub has_loaded_any: bool,
-    pub loading: bool,
-    pub loading_newer: bool,
-    pub load_error: Option<String>,
-    pub load_error_retry_at: Option<Instant>,
-    pub load_newer_error: Option<String>,
-    pub load_newer_retry_at: Option<Instant>,
-    pub revision: u64,
-    pub pending_scroll_restore: Option<PendingScrollRestore>,
+    has_loaded_any: bool,
+    pub older: PageLoad,
+    pub newer: PageLoad,
+    pub(super) revision: u64,
+    pub(super) change: Option<WindowChange>,
+    pub(super) jump_load: Option<(String, Task<()>)>,
 }
 
 impl EarlierTurnsState {
     pub fn clear(&mut self) {
-        self.pages.clear();
-        self.next_cursor = None;
-        self.unloaded_newer_cursors.clear();
-        self.newest_unloaded = false;
-        self.newer_history_truncated = false;
-        self.has_loaded_any = false;
-        self.loading = false;
-        self.loading_newer = false;
-        self.load_error = None;
-        self.load_error_retry_at = None;
-        self.load_newer_error = None;
-        self.load_newer_retry_at = None;
-        self.revision = self.revision.wrapping_add(1);
-        self.pending_scroll_restore = None;
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            ..Self::default()
+        };
     }
 
     pub fn effective_next_cursor(&self, newest_page: &AcpChatPage) -> Option<PageCursor> {
@@ -144,8 +102,8 @@ impl EarlierTurnsState {
     }
 
     pub fn has_load_button(&self, newest_page: &AcpChatPage) -> bool {
-        self.loading
-            || self.load_error.is_some()
+        self.older.is_running
+            || self.older.error.is_some()
             || self.effective_next_cursor(newest_page).is_some()
     }
 
@@ -155,43 +113,6 @@ impl EarlierTurnsState {
             || !self.unloaded_newer_cursors.is_empty()
     }
 
-    pub fn can_auto_load_older(&self, now: Instant) -> bool {
-        !self.loading
-            && self
-                .load_error_retry_at
-                .is_none_or(|retry_at| now >= retry_at)
-    }
-
-    pub fn can_auto_load_newer(&self, now: Instant) -> bool {
-        !self.loading_newer
-            && !self.newer_history_truncated
-            && self
-                .load_newer_retry_at
-                .is_none_or(|retry_at| now >= retry_at)
-    }
-
-    pub fn record_load_older_error(&mut self, msg: String, now: Instant) {
-        self.load_error = Some(msg);
-        self.load_error_retry_at = Some(now + Duration::from_secs(LOAD_ERROR_BACKOFF_SECS));
-    }
-
-    pub fn clear_load_older_error(&mut self) {
-        self.load_error = None;
-        self.load_error_retry_at = None;
-    }
-
-    pub fn record_load_newer_error(&mut self, msg: String, now: Instant) {
-        self.load_newer_error = Some(msg);
-        self.load_newer_retry_at = Some(now + Duration::from_secs(LOAD_ERROR_BACKOFF_SECS));
-    }
-
-    pub fn clear_load_newer_error(&mut self) {
-        self.load_newer_error = None;
-        self.load_newer_retry_at = None;
-    }
-
-    /// Appends a newly fetched older page (moving upward into history) and trims the newer end
-    /// when `trim_immediately` is true so `pages.len()` never exceeds `MAX_EARLIER_WINDOW_PAGES`.
     pub fn push_older_page(
         &mut self,
         request_cursor: PageCursor,
@@ -199,9 +120,9 @@ impl EarlierTurnsState {
         view: ChatViewModel,
         trim_immediately: bool,
     ) {
-        self.clear_load_older_error();
+        self.older.error = None;
         self.has_loaded_any = true;
-        self.next_cursor = page.next_cursor.clone();
+        self.next_cursor.clone_from(&page.next_cursor);
         if page.turns.as_slice().is_empty() {
             return;
         }
@@ -211,220 +132,129 @@ impl EarlierTurnsState {
             view,
         });
         if trim_immediately {
-            self.trim_newer_to_window_cap();
+            self.trim_newer();
         }
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Trims excess newer pages from the bottom of the sliding window to enforce
-    /// `MAX_EARLIER_WINDOW_PAGES`, recording their cursors for scroll-down reload without
-    /// silently dropping cursors past `MAX_UNLOADED_NEWER_CURSORS` (`S-85`).
-    pub fn trim_newer_to_window_cap(&mut self) -> bool {
-        let mut trimmed = false;
-        if self.pages.len() > MAX_EARLIER_WINDOW_PAGES && !self.newest_unloaded {
-            self.newest_unloaded = true;
-            trimmed = true;
+    fn trim_newer(&mut self) -> bool {
+        let excess = self.pages.len().saturating_sub(MAX_EARLIER_WINDOW_PAGES);
+        if excess == 0 {
+            return false;
         }
-        while self.pages.len() > MAX_EARLIER_WINDOW_PAGES {
-            if let Some(evicted) = self.pages.pop_front() {
-                if self.newer_history_truncated
-                    || self.unloaded_newer_cursors.len() >= MAX_UNLOADED_NEWER_CURSORS
-                {
-                    self.newer_history_truncated = true;
-                    self.unloaded_newer_cursors.clear();
-                } else {
-                    self.unloaded_newer_cursors.push(evicted.request_cursor);
-                }
-                trimmed = true;
+        self.newest_unloaded = true;
+        self.revision = self.revision.wrapping_add(1);
+        for gone in self.pages.drain(..excess) {
+            self.newer_history_truncated |=
+                self.unloaded_newer_cursors.len() >= MAX_UNLOADED_NEWER_CURSORS;
+            if self.newer_history_truncated {
+                self.unloaded_newer_cursors.clear();
+            } else {
+                self.unloaded_newer_cursors.push(gone.request_cursor);
             }
         }
-        if trimmed {
-            self.revision = self.revision.wrapping_add(1);
-        }
-        trimmed
+        true
     }
 
-    /// Trims excess older pages from the top of the sliding window after appending newer turns
-    /// at the bottom, preserving `next_cursor` so scrolling back up seamlessly reloads them.
-    pub fn trim_older_to_window_cap(&mut self, keep_live_slot: bool) -> bool {
-        let max_pages = if keep_live_slot {
-            MAX_EARLIER_WINDOW_PAGES.saturating_sub(1)
-        } else {
-            MAX_EARLIER_WINDOW_PAGES
+    fn trim_older(&mut self) -> bool {
+        let max_pages = MAX_EARLIER_WINDOW_PAGES - usize::from(!self.newest_unloaded);
+        let Some(first_gone) = self.pages.get(max_pages) else {
+            return false;
         };
-        let mut trimmed = false;
-        while self.pages.len() > max_pages {
-            if let Some(evicted_old) = self.pages.pop_back() {
-                self.next_cursor = Some(evicted_old.request_cursor);
-                trimmed = true;
-            }
-        }
-        if trimmed {
-            self.revision = self.revision.wrapping_add(1);
-        }
-        trimmed
+        self.next_cursor = Some(first_gone.request_cursor.clone());
+        self.pages.truncate(max_pages);
+        self.revision = self.revision.wrapping_add(1);
+        true
     }
 
-    /// Re-attaches a reloaded newer page (moving downward back toward live turns). When
-    /// `trim_immediately` is false, defers top-eviction to `flush_scroll_restore` so scroll
-    /// offset is compensated without jumping (`S-84`).
-    pub fn push_reloaded_newer_page(
+    pub(super) fn push_reloaded_newer_page(
         &mut self,
         request_cursor: PageCursor,
         page: AcpChatPage,
         view: ChatViewModel,
-        trim_immediately: bool,
     ) {
-        self.clear_load_newer_error();
+        self.newer.error = None;
         if !page.turns.as_slice().is_empty() {
             self.pages.push_front(EarlierPageEntry {
                 request_cursor,
                 page,
                 view,
             });
-            if trim_immediately {
-                self.trim_older_to_window_cap(false);
-            }
             self.revision = self.revision.wrapping_add(1);
         }
     }
 
-    /// Re-attaches the live newest page (`LoadedChat`) once intermediate unloaded pages restore.
-    /// If cursor history exceeded `MAX_UNLOADED_NEWER_CURSORS`, clears stale older pages instead
-    /// of creating a silent gap.
-    pub fn reattach_live_newest(&mut self, trim_immediately: bool) {
+    /// Shows the newest page again. Without the cursors of all pages before it, the older ones go,
+    /// so that no gap can stay unseen.
+    pub fn reattach_live_newest(&mut self) {
         if self.newer_history_truncated {
             self.clear();
-            return;
-        }
-        if self.newest_unloaded {
-            self.clear_load_newer_error();
+        } else if self.newest_unloaded {
+            self.newer.error = None;
             self.newest_unloaded = false;
-            if trim_immediately {
-                self.trim_older_to_window_cap(true);
-            }
             self.revision = self.revision.wrapping_add(1);
         }
     }
 
-    /// Returns all currently mounted window turns in chronological (oldest-first) order.
+    /// The turns of all shown pages, the oldest first, each with whether it is on the newest page.
     pub fn chronological_turns<'a>(
         &'a self,
         newest: &'a LoadedChat,
     ) -> Vec<(&'a TurnViewModel, &'a TurnProjection, bool)> {
-        let mut seen: HashSet<&'a str> = HashSet::new();
-        let mut newest_first: Vec<(&'a TurnViewModel, &'a TurnProjection, bool)> = Vec::new();
-        if !self.newest_unloaded {
-            for (vm, proj) in newest
-                .view
-                .turns
-                .iter()
-                .zip(newest.page.turns.as_slice().iter())
-            {
-                if seen.insert(proj.id.as_str()) {
-                    newest_first.push((vm, proj, true));
-                }
-            }
-        }
-        for entry in &self.pages {
-            for (vm, proj) in entry
-                .view
-                .turns
-                .iter()
-                .zip(entry.page.turns.as_slice().iter())
-            {
-                if seen.insert(proj.id.as_str()) {
-                    newest_first.push((vm, proj, false));
-                }
-            }
-        }
-        newest_first.reverse();
-        newest_first
+        let newest = (!self.newest_unloaded).then_some((&newest.view, &newest.page, true));
+        let older = (self.pages.iter()).map(|entry| (&entry.view, &entry.page, false));
+        let mut seen = HashSet::new();
+        let mut turns: Vec<_> = newest
+            .into_iter()
+            .chain(older)
+            .flat_map(|(view, page, is_newest)| {
+                let turns = view.turns.iter().zip(page.turns.as_slice());
+                turns.map(move |(vm, turn)| (vm, turn, is_newest))
+            })
+            .filter(|(_, turn, _)| seen.insert(turn.id.as_str()))
+            .collect();
+        turns.reverse();
+        turns
     }
+}
 
-    /// Compensates scroll offset after top-prepend or bottom-append + top-eviction (`S-84`, `S1`).
-    pub(super) fn flush_scroll_restore(
-        &mut self,
-        scroll_handle: &gpui::ScrollHandle,
-        pane: &Entity<ChatPane>,
-        window: &mut Window,
-    ) {
-        let Some(restore) = self.pending_scroll_restore.take() else {
+impl ChatPane {
+    /// Keeps what you read in place after pages were added, and then unloads the other end.
+    pub(super) fn follow_window_change(&mut self, window: &mut Window, cx: &Context<Self>) {
+        let Some(change) = self.earlier_turns.change.take() else {
             return;
         };
-        let handle = scroll_handle.clone();
-        let trim_pane = pane.clone();
-        window.on_next_frame(move |_, cx| {
-            let scope = super::selectable_md::SelectionScope::ChatPane(
-                super::selectable_md::ChatScopeSlot::from_tag(trim_pane.read(cx).slot.tag()),
+        cx.on_next_frame(window, move |pane, _, cx| {
+            let offset_y = pane.scroll_handle.offset().y;
+            let (next_y, has_trimmed) = match change {
+                WindowChange::AddedAbove {
+                    max_y,
+                    offset_y: before,
+                } => {
+                    let new_max_y = pane.scroll_handle.max_offset().y;
+                    let scrolled_since = offset_y - before.clamp(-new_max_y, px(0.0));
+                    let next_y = compute_scroll_offset_after_top_change(
+                        f32::from(max_y),
+                        f32::from(new_max_y),
+                        f32::from(before + scrolled_since),
+                    );
+                    (px(next_y), pane.earlier_turns.trim_newer())
+                }
+                WindowChange::AddedBelow if pane.earlier_turns.trim_older() => {
+                    let gone = pane.height_above_oldest_turn(cx).unwrap_or_default();
+                    (offset_y + gone, true)
+                }
+                WindowChange::AddedBelow => return,
+            };
+            TranscriptScrollOwner::apply_offset(
+                pane.scope(),
+                &pane.scroll_handle,
+                ScrollWriteKind::WindowingCompensate,
+                next_y,
+                cx,
             );
-            match restore {
-                PendingScrollRestore::AfterTopPrepend {
-                    prev_max_y,
-                    prev_offset_y,
-                    trim_bottom,
-                } => {
-                    let new_max_y = f32::from(handle.max_offset().y).abs();
-                    if (new_max_y - prev_max_y).abs() > 0.5 {
-                        let cur_y = f32::from(handle.offset().y);
-                        let next_y = compensated_top_change_offset(
-                            prev_max_y,
-                            new_max_y,
-                            prev_offset_y,
-                            cur_y,
-                        );
-                        super::scroll_owner::TranscriptScrollOwner::apply_offset(
-                            scope,
-                            &handle,
-                            super::scroll_owner::ScrollWriteKind::WindowingCompensate,
-                            next_y,
-                            cx,
-                        );
-                    }
-                    if trim_bottom {
-                        trim_pane.update(cx, |this, cx| {
-                            if this.earlier_turns.trim_newer_to_window_cap() {
-                                cx.notify();
-                            }
-                        });
-                    }
-                }
-                PendingScrollRestore::AfterBottomAppendTrimTop { keep_live_slot } => {
-                    let prev_max_y = f32::from(handle.max_offset().y).abs();
-                    let prev_offset_y = f32::from(handle.offset().y);
-                    trim_pane.update(cx, |this, cx| {
-                        if this.earlier_turns.trim_older_to_window_cap(keep_live_slot) {
-                            this.earlier_turns.pending_scroll_restore =
-                                Some(PendingScrollRestore::AfterTopEvict {
-                                    prev_max_y,
-                                    prev_offset_y,
-                                });
-                            cx.notify();
-                        }
-                    });
-                }
-                PendingScrollRestore::AfterTopEvict {
-                    prev_max_y,
-                    prev_offset_y,
-                } => {
-                    let new_max_y = f32::from(handle.max_offset().y).abs();
-                    if (new_max_y - prev_max_y).abs() > 0.5 {
-                        let cur_y = f32::from(handle.offset().y);
-                        let next_y = compensated_top_change_offset(
-                            prev_max_y,
-                            new_max_y,
-                            prev_offset_y,
-                            cur_y,
-                        );
-                        super::scroll_owner::TranscriptScrollOwner::apply_offset(
-                            scope,
-                            &handle,
-                            super::scroll_owner::ScrollWriteKind::WindowingCompensate,
-                            next_y,
-                            cx,
-                        );
-                    }
-                }
+            if has_trimmed {
+                cx.notify();
             }
         });
     }

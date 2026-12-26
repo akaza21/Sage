@@ -1,6 +1,6 @@
 use sage_acp_core::{
-    AdapterRuntimeError, LaunchSpec, MAX_TITLE_INPUT_BYTES, TITLE_DEADLINE, TitleExchange,
-    TitleOutcome, TitleProcess, TitleReply, TitleStdout,
+    AdapterRuntimeError, LaunchSpec, MAX_TITLE_INPUT_BYTES, OrAdapterError, TITLE_DEADLINE,
+    TitleExchange, TitleOutcome, TitleProcess, TitleReply, TitleStdout,
 };
 use std::{ffi::OsString, path::PathBuf, process::Command, time::Instant};
 use tokio::{io::AsyncReadExt, sync::Semaphore};
@@ -71,9 +71,7 @@ impl ClaudeTitleLaunch {
         binding: &AdmittedClaudeSdkBinding,
         model_override: Option<&str>,
     ) -> Result<Command, AdapterRuntimeError> {
-        binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        binding.revalidate().or_launch_unavailable()?;
         let model = validated_model(model_override).unwrap_or(DEFAULT_CLAUDE_TITLE_MODEL);
         let mut command = Command::new(&self.executable);
         command
@@ -125,10 +123,7 @@ impl ClaudeTitleState {
         if self.request.is_some() || input.len() > MAX_TITLE_INPUT_BYTES {
             return Err(AdapterRuntimeError::Operation);
         }
-        let launch = self
-            .launch
-            .as_ref()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
+        let launch = self.launch.as_ref().or_launch_unavailable()?;
         self.request = Some(start_request(
             binding,
             launch,
@@ -191,39 +186,21 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn validates_title_model_override_and_rejects_flag_injection() {
-        assert_eq!(validated_model(None), None);
-        assert_eq!(validated_model(Some("")), None);
-        assert_eq!(validated_model(Some("   ")), None);
-        assert_eq!(validated_model(Some("--dangerously-skip")), None);
-        assert_eq!(validated_model(Some("haiku;rm")), None);
-        assert_eq!(validated_model(Some("haiku")), Some("haiku"));
-        assert_eq!(
-            validated_model(Some("claude-haiku-4-5-20251001")),
-            Some("claude-haiku-4-5-20251001")
-        );
+    fn a_title_model_that_could_be_a_flag_or_a_command_is_ignored() {
+        for refused in ["", "   ", "--dangerously-skip", "haiku;rm"] {
+            assert_eq!(validated_model(Some(refused)), None, "{refused}");
+        }
+        let model = Some("claude-haiku-4-5-20251001");
+        assert_eq!(validated_model(model), model);
     }
 
     #[test]
-    fn rejects_empty_or_oversized_title_inputs() {
-        let mut cmd = Command::new("nonexistent");
-        cmd.arg("--version");
-        assert!(
-            start_command(
-                Command::new("nonexistent"),
-                "",
-                Instant::now() + Duration::from_secs(1),
-            )
-            .is_err()
-        );
-        assert!(
-            start_command(
-                cmd,
-                &"x".repeat(MAX_TITLE_INPUT_BYTES + 1),
-                Instant::now() + Duration::from_secs(1),
-            )
-            .is_err()
-        );
+    fn an_empty_or_oversized_title_input_starts_nothing() {
+        for input in [String::new(), "x".repeat(MAX_TITLE_INPUT_BYTES + 1)] {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let started = start_command(Command::new("node"), &input, deadline);
+            assert!(started.is_err(), "{} bytes", input.len());
+        }
     }
 
     #[test]

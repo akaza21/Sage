@@ -1,16 +1,15 @@
-mod delta;
+mod signature;
 
 use std::collections::HashMap;
 
 use sage_acp_protocol::contract::{
-    BoundedVec, EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageItemId,
-    SageProjectId, SageTurnId,
+    EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageItemId, SageProjectId,
+    SageTurnId,
 };
-use sage_acp_store::{AcpChatPage, ItemContent, ItemProjection, ProjectionDeltaV1};
+use sage_acp_store::{AcpChatPage, ItemContent, ItemProjection};
 use serde::Serialize;
 
-pub use self::delta::DeltaMismatch;
-use self::delta::{apply_delta_items, turn_items_signature};
+use self::signature::turn_items_signature;
 use crate::chat_turn_projection::{chat_action_flags, is_editing_files, project_turn};
 
 pub const MAX_CHAT_VIEW_TURNS: usize = 20;
@@ -187,88 +186,6 @@ impl ChatViewModelCache {
         self.turn_cache = next_cache;
         self.current = Some(build_chat_view_model(page, turns));
         self.current.as_ref().expect("current view model was set")
-    }
-
-    /// Applies a streaming `ProjectionDeltaV1` atomically and re-projects ONLY the mutated turn.
-    pub fn apply_delta(
-        &mut self,
-        page: &mut AcpChatPage,
-        delta: &ProjectionDeltaV1,
-    ) -> Result<&ChatViewModel, DeltaMismatch> {
-        if page.project_id != delta.project_id
-            || page.chat_id != delta.chat_id
-            || page.current_session_id.as_ref() != Some(&delta.session_id)
-        {
-            return Err(DeltaMismatch::OwnerMismatch);
-        }
-        if delta.items.iter().any(|item| {
-            item.project_id != delta.project_id
-                || item.chat_id != delta.chat_id
-                || item.session_id != delta.session_id
-                || item.turn_id != delta.turn_id
-        }) {
-            return Err(DeltaMismatch::OwnerMismatch);
-        }
-        let turn_count = page.turns.as_slice().len().min(MAX_CHAT_VIEW_TURNS);
-        let Some(turn_index) = page.turns.as_slice()[..turn_count]
-            .iter()
-            .position(|turn| turn.id == delta.turn_id && turn.session_id == delta.session_id)
-        else {
-            return Err(DeltaMismatch::TurnNotFound);
-        };
-        let target = &page.turns.as_slice()[turn_index];
-        if let Some(rev) = delta.turn_revision
-            && rev < target.revision
-        {
-            return Err(DeltaMismatch::RevisionRegression);
-        }
-        let next_items = apply_delta_items(target.items.as_slice(), delta)?;
-        let bounded_items =
-            BoundedVec::new("items", next_items).map_err(|_| DeltaMismatch::ItemLimitExceeded)?;
-        let turn_mut = &mut page.turns.as_mut_slice()[turn_index];
-        turn_mut.items = bounded_items;
-        if let Some(rev) = delta.turn_revision {
-            turn_mut.revision = rev;
-        }
-        page.projection_revision = delta.projection_revision;
-
-        let can_patch_single = self.current.as_ref().is_some_and(|cur| {
-            cur.project_id == page.project_id
-                && cur.chat_id == page.chat_id
-                && cur.turns.len() == turn_count
-                && cur
-                    .turns
-                    .get(turn_index)
-                    .is_some_and(|t| t.id == delta.turn_id)
-        });
-        if !can_patch_single {
-            return Ok(self.apply_page(page));
-        }
-
-        let updated_turn = &page.turns.as_slice()[turn_index];
-        let is_latest = turn_index == 0;
-        let editing_files = is_editing_files(page, updated_turn);
-        let items_sig = turn_items_signature(updated_turn);
-        let updated_view = project_turn(updated_turn, editing_files, is_latest);
-        self.turn_cache.insert(
-            updated_turn.id.clone(),
-            CachedTurn {
-                revision: updated_turn.revision,
-                items_sig,
-                is_latest,
-                editing_files,
-                view: updated_view.clone(),
-            },
-        );
-        let (cancellable_turn_id, compact_available, review_available) = chat_action_flags(page);
-        let current = self.current.as_mut().expect("checked above");
-        current.projection_revision = page.projection_revision;
-        current.current_session_id = page.current_session_id.clone();
-        current.cancellable_turn_id = cancellable_turn_id;
-        current.compact_available = compact_available;
-        current.review_available = review_available;
-        current.turns[turn_index] = updated_view;
-        Ok(self.current.as_ref().expect("current view model present"))
     }
 }
 

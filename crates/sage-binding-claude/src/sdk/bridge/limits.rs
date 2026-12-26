@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::Value;
 
 use super::{BridgeEvent, Inbound, SdkBridge};
@@ -12,6 +13,7 @@ use sage_acp_protocol::{
 const FIVE_HOURS: u32 = 5 * 60;
 const WEEK: u32 = 7 * 24 * 60;
 const LAST_SECOND: i64 = 253_402_300_799;
+const ROUNDING_ERROR: f64 = 1e-6;
 
 fn window(kind: &str) -> (Option<&'static str>, Option<u32>, &'static str) {
     match kind {
@@ -27,13 +29,13 @@ fn window(kind: &str) -> (Option<&'static str>, Option<u32>, &'static str) {
 impl SdkBridge {
     pub(super) fn rate_limit(sdk: &Value, inbound: &mut Inbound) {
         let info = &sdk["rate_limit_info"];
-        let raw_level = match info.get("status").and_then(Value::as_str) {
+        let raw_level = match info.text("status") {
             Some("allowed") => SessionNoticeLevel::Info,
             Some("allowed_warning") => SessionNoticeLevel::Warning,
             Some("rejected") => SessionNoticeLevel::Error,
             _ => return,
         };
-        let kind = info.get("rateLimitType").and_then(Value::as_str);
+        let kind = info.text("rateLimitType");
         if raw_level == SessionNoticeLevel::Info && kind.is_none() {
             return;
         }
@@ -43,7 +45,7 @@ impl SdkBridge {
             .get("utilization")
             .and_then(Value::as_f64)
             .filter(|used| used.is_finite())
-            .map(|used| (used * 100.0).round().clamp(0.0, 100.0) as u8);
+            .map(|used| (used * 100.0 + ROUNDING_ERROR).floor().clamp(0.0, 100.0) as u8);
         let level = if raw_level == SessionNoticeLevel::Warning
             && used_percent.is_some_and(|pct| pct < 80)
         {

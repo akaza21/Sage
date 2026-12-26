@@ -55,6 +55,7 @@ impl WorkbenchState {
                     let moved = row.map_or_else(|| vec![thread_id], |row| row.chat_ids.clone());
                     for chat_id in &moved {
                         state.clear_project_split_if_contains(&from, chat_id);
+                        state.move_browser_tabs(chat_id, chat_id, &to);
                     }
                     let active = state.active_chat_id.clone();
                     let active = active.filter(|chat_id| moved.contains(chat_id));
@@ -134,6 +135,11 @@ impl WorkbenchState {
         from_draft: bool,
         cx: &mut Context<Self>,
     ) {
+        let draft_tabs = if from_draft {
+            self.browser_tabs_of_draft()
+        } else {
+            Vec::new()
+        };
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = async {
@@ -156,7 +162,7 @@ impl WorkbenchState {
                         if let (HostId::Remote(iid), Some(snap)) = (host_id, snap) {
                             s.apply_remote_resync_snapshot(iid, snap, cx);
                         }
-                        s.finish_created_chat(from_draft, chat_id, cx);
+                        s.finish_created_chat(from_draft, draft_tabs, chat_id, cx);
                     }
                     Err(err) => s.push_toast(format!("Could not create chat: {err}"), true),
                 }

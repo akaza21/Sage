@@ -200,7 +200,7 @@ impl LocalHostEngine {
                 project_id,
                 subthread_id,
             } => {
-                let (_, parent_chat_id) = sage_acp_store::delegated_subthread_lineage(
+                let parent_chat_id = sage_workbench_store::get_delegated_subthread(
                     self.database(),
                     &project_id,
                     &subthread_id,
@@ -210,7 +210,8 @@ impl LocalHostEngine {
                 })?
                 .ok_or_else(|| HostRpcError::NotFound {
                     message: "delegated subthread not found".into(),
-                })?;
+                })?
+                .parent_chat_id;
                 self.approve_delegated_spawn_async(project_id, parent_chat_id, subthread_id, false);
                 Ok(HostResponse::Ack)
             }
@@ -218,7 +219,7 @@ impl LocalHostEngine {
                 project_id,
                 subthread_id,
             } => {
-                let (_, parent_chat_id) = sage_acp_store::delegated_subthread_lineage(
+                let parent_chat_id = sage_workbench_store::get_delegated_subthread(
                     self.database(),
                     &project_id,
                     &subthread_id,
@@ -228,7 +229,8 @@ impl LocalHostEngine {
                 })?
                 .ok_or_else(|| HostRpcError::NotFound {
                     message: "delegated subthread not found".into(),
-                })?;
+                })?
+                .parent_chat_id;
                 self.decline_delegated_spawn_async(project_id, parent_chat_id, subthread_id);
                 Ok(HostResponse::Ack)
             }
@@ -236,7 +238,7 @@ impl LocalHostEngine {
                 project_id,
                 subthread_id,
             } => {
-                let (_, parent_chat_id) = sage_acp_store::delegated_subthread_lineage(
+                let parent_chat_id = sage_workbench_store::get_delegated_subthread(
                     self.database(),
                     &project_id,
                     &subthread_id,
@@ -246,7 +248,8 @@ impl LocalHostEngine {
                 })?
                 .ok_or_else(|| HostRpcError::NotFound {
                     message: "delegated subthread not found".into(),
-                })?;
+                })?
+                .parent_chat_id;
                 self.cancel_delegated_subthread_async(project_id, parent_chat_id, subthread_id);
                 Ok(HostResponse::Ack)
             }

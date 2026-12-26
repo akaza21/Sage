@@ -2,8 +2,7 @@
 //! image keeps its original bytes; otherwise it is decoded, area-averaged down
 //! to the long edge with premultiplied alpha, turned upright from its EXIF
 //! orientation, and re-encoded as PNG, or as a JPEG when that is what fits.
-//! The store applies `STORED` for every harness; an ACP image prompt applies
-//! the tighter `PROMPT` bounds when it is sent.
+//! An ACP image prompt applies the `PROMPT` bounds when it is sent.
 use std::io::Cursor;
 
 use sage_core::error::{AppError, AppResult};
@@ -12,7 +11,7 @@ use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::{
     IMAGE_PREVIEW_BYTES, IMAGE_PREVIEW_EDGE_PX, IMAGE_UPLOAD_BYTES, IMAGE_UPLOAD_EDGE_PX,
     IMAGE_UPLOAD_PIXELS, PNG_DECODER_ROW_BYTES, PROMPT_IMAGE_EDGE_PX, PROMPT_IMAGE_JPEG_QUALITY,
-    PROMPT_IMAGE_PNG_BYTES, PROMPT_IMAGE_TOTAL_BYTES, STORED_IMAGE_BYTES, STORED_IMAGE_EDGE_PX,
+    PROMPT_IMAGE_PNG_BYTES, PROMPT_IMAGE_TOTAL_BYTES,
 };
 
 /// Where a normalised image goes: its long edge, its byte bound, and the size
@@ -27,13 +26,6 @@ pub struct Bounds {
     pub upright: bool,
 }
 
-/// What the image store keeps for every harness.
-pub(crate) const STORED: Bounds = Bounds {
-    edge: STORED_IMAGE_EDGE_PX,
-    bytes: STORED_IMAGE_BYTES,
-    png_bytes: STORED_IMAGE_BYTES,
-    upright: false,
-};
 /// What an ACP image prompt sends.
 pub const PROMPT: Bounds = Bounds {
     edge: PROMPT_IMAGE_EDGE_PX,
@@ -400,7 +392,7 @@ pub(super) fn orient(raster: Raster, orientation: u8) -> Raster {
 
 pub(super) fn encode_png(raster: &Raster, opaque: bool) -> AppResult<Vec<u8>> {
     let rgb;
-    let (color, data) = if opaque {
+    let (color, pixels) = if opaque {
         rgb = raster
             .pixels
             .chunks_exact(4)
@@ -410,18 +402,26 @@ pub(super) fn encode_png(raster: &Raster, opaque: bool) -> AppResult<Vec<u8>> {
     } else {
         (png::ColorType::Rgba, raster.pixels.as_slice())
     };
+    let size = (raster.width, raster.height);
+    png_bytes(size, color, pixels, png::Compression::Best)
+}
+
+pub(super) fn png_bytes(
+    (width, height): (u32, u32),
+    color: png::ColorType,
+    pixels: &[u8],
+    compression: png::Compression,
+) -> AppResult<Vec<u8>> {
     let mut output = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut output, raster.width, raster.height);
-        encoder.set_color(color);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Best);
-        encoder.set_adaptive_filter(png::AdaptiveFilterType::Adaptive);
-        encoder
-            .write_header()
-            .and_then(|mut writer| writer.write_image_data(data))
-            .map_err(|_| invalid("image could not be re-encoded"))?;
-    }
+    let mut encoder = png::Encoder::new(&mut output, width, height);
+    encoder.set_color(color);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(compression);
+    encoder.set_adaptive_filter(png::AdaptiveFilterType::Adaptive);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(pixels))
+        .map_err(|_| invalid("image could not be re-encoded"))?;
     // The encoder grows its output by doubling, so a PNG can end with twice
     // its length allocated; a prompt is charged what it holds.
     output.shrink_to_fit();

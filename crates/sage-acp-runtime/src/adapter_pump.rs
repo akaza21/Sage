@@ -1,19 +1,21 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+};
 
 use crate::ProjectionPublisher;
 use sage_acp_core::{
     AdapterEgress, HarnessAdapter, IncrementalFrameDecoder, ReservedQueue, ResourceMapper,
 };
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId},
+    contract::{RuntimeEpoch, SageServerRequestId},
     intent::ExternalId,
     lifecycle::{ServerRequestState, TurnState},
     permissions::PermissionIntent,
+    scheduler::RuntimeOwner,
 };
 use sage_acp_store::AdapterTurnCursor;
-use sage_core::limits::LIMITS;
 
-mod auto_resolution;
 mod batch_journal;
 mod cancel;
 mod coalescer;
@@ -22,10 +24,12 @@ mod completion;
 mod egress;
 use egress::queue;
 pub(super) use egress::write_idle_egress;
+pub(super) use egress::{ReplyRefused, nothing_queued, queue_reply, with_reply_lane};
 mod error;
 mod events;
 pub use events::{DurableActivityItem, DurableAdapterEvent, SessionScope, TurnScope};
 pub(crate) mod ingress;
+use ingress::preamble::StdoutPreamble;
 mod normalize;
 mod payload;
 mod payload_degrade;
@@ -46,18 +50,15 @@ use sage_acp_core::PumpIntent;
 use sage_acp_core::{ActiveTurnIntent, EgressTransport};
 use steer::SteeredItems;
 
-#[cfg(any(test, feature = "fixture"))]
-pub use payload::normalized_payload_bytes;
-
 pub struct CompletedPumpParts<A, J, R> {
-    pub(super) adapter: A,
+    pub(crate) adapter: A,
     pub(super) journal: J,
     resources: R,
     publisher: Arc<dyn ProjectionPublisher>,
     session_intent: SessionPumpIntent,
     terminal_cursor: AdapterTurnCursor,
     next_synthetic_item: u64,
-    pub(super) idle_decoder: IncrementalFrameDecoder,
+    pub(crate) idle_decoder: IncrementalFrameDecoder,
     pub(super) turn_started: bool,
     started_child_turns: HashSet<ExternalId>,
 }
@@ -69,41 +70,27 @@ type PumpHandoff<T, P> = Result<T, Box<(P, AdapterPumpError)>>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPumpIntent {
     pub binding_digest: [u8; 32],
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub external_session_id: ExternalId,
-    pub runtime_epoch: RuntimeEpoch,
 }
 
 impl SessionPumpIntent {
     pub(crate) fn session_scope(&self) -> SessionScope {
         SessionScope {
-            project_id: self.project_id.clone(),
-            chat_id: self.chat_id.clone(),
-            session_id: self.session_id.clone(),
-            runtime_epoch: self.runtime_epoch,
+            owner: self.owner.clone(),
             binding_digest: hex(&self.binding_digest),
         }
     }
 
     pub(crate) fn owns(&self, id: &sage_acp_core::AdapterIdentity) -> bool {
-        id.is_exact_session(
-            &self.binding_digest,
-            self.runtime_epoch,
-            &self.session_id,
-            &self.external_session_id,
-        )
+        id.is_exact_session(&self.binding_digest, &self.owner, &self.external_session_id)
     }
 
     pub fn bind_turn(self, active_turn: ActiveTurnIntent) -> PumpIntent {
         PumpIntent {
             binding_digest: self.binding_digest,
-            project_id: self.project_id,
-            chat_id: self.chat_id,
-            session_id: self.session_id,
+            owner: self.owner,
             external_session_id: self.external_session_id,
-            runtime_epoch: self.runtime_epoch,
             active_turn,
         }
     }
@@ -125,14 +112,13 @@ pub enum FlushDisposition {
 
 pub struct AdapterPump<A, J, R> {
     foreground: Option<sage_acp_core::ForegroundLease>,
-    adapter: A,
+    pub(crate) adapter: A,
     journal: J,
     resources: R,
     publisher: Arc<dyn ProjectionPublisher>,
     intent: PumpIntent,
     decoder: IncrementalFrameDecoder,
-    decoder_frame_aligned: bool,
-    stdout_preamble: Option<StdoutPreambleWindow>,
+    stdout_preamble: StdoutPreamble,
     egress: ReservedQueue<AdapterEgress>,
     pending: PendingIngress,
     provisional_turn_deadline_millis: Option<i64>,
@@ -142,22 +128,13 @@ pub struct AdapterPump<A, J, R> {
     teardown: bool,
     projection_recovery_required: bool,
     pending_permissions: Vec<PendingPermission>,
-    withdrawn_permissions: std::collections::VecDeque<SageServerRequestId>,
+    withdrawn_permissions: VecDeque<SageServerRequestId>,
     pending_steer_request: Option<u64>,
     pending_steer_items: Option<SteeredItems>,
     waiting_steers: Vec<(u64, SteeredItems)>,
     steer_response: Option<bool>,
     next_turn_started: bool,
     command_files: normalize::CommandFiles,
-}
-
-const STDOUT_PREAMBLE_MAX_LINES: u32 = 16;
-const STDOUT_PREAMBLE_MAX_BYTES: usize = 8_192;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct StdoutPreambleWindow {
-    lines: u32,
-    bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,7 +147,6 @@ struct PendingPermission {
 
 pub(crate) struct AdapterPumpAdmission {
     egress: ReservedQueue<AdapterEgress>,
-    pending_permissions: Vec<PendingPermission>,
 }
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
@@ -189,13 +165,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     }
 
     pub(crate) fn admit(intent: &PumpIntent) -> Result<AdapterPumpAdmission, AdapterPumpError> {
-        if intent.runtime_epoch == RuntimeEpoch::ZERO || intent.binding_digest == [0; 32] {
+        if intent.owner.runtime_epoch == RuntimeEpoch::ZERO || intent.binding_digest == [0; 32] {
             return Err(AdapterPumpError::Intent);
         }
-        Ok(AdapterPumpAdmission {
-            egress: queue()?,
-            pending_permissions: pending_permission_slots()?,
-        })
+        Ok(AdapterPumpAdmission { egress: queue()? })
     }
 
     pub(crate) fn from_admission(
@@ -216,18 +189,17 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             publisher,
             intent,
             decoder,
-            decoder_frame_aligned: true,
-            stdout_preamble: Some(StdoutPreambleWindow::default()),
+            stdout_preamble: StdoutPreamble::default(),
             egress: admission.egress,
-            pending: PendingIngress::new(),
+            pending: PendingIngress::default(),
             provisional_turn_deadline_millis: None,
             next_synthetic_item: 0,
             terminal: None,
             durable_turn_cursor: None,
             teardown: false,
             projection_recovery_required: false,
-            pending_permissions: admission.pending_permissions,
-            withdrawn_permissions: std::collections::VecDeque::new(),
+            pending_permissions: Vec::new(),
+            withdrawn_permissions: VecDeque::new(),
             pending_steer_request: None,
             pending_steer_items: None,
             waiting_steers: Vec::new(),
@@ -251,51 +223,41 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     }
 
     pub(crate) fn next_deferred_flush_deadline_millis(&self) -> Option<i64> {
-        match (
+        [
             self.pending.deadline_millis(),
             self.provisional_turn_deadline_millis,
-        ) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, None) | (None, a) => a,
-        }
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn exact_session(&self, id: &sage_acp_core::AdapterIdentity) -> bool {
         id.is_exact_session(
             &self.intent.binding_digest,
-            self.intent.runtime_epoch,
-            &self.intent.session_id,
+            &self.intent.owner,
             &self.intent.external_session_id,
         )
     }
 
     fn exact_turn(&mut self, id: &sage_acp_core::AdapterIdentity) -> bool {
         let exact_scope = id.binding_digest == self.intent.binding_digest
-            && id.runtime_epoch == self.intent.runtime_epoch
-            && id.session_id == self.intent.session_id
+            && id.runtime_epoch == self.intent.owner.runtime_epoch
+            && id.session_id == self.intent.owner.session_id
             && id.turn_client_message_id.as_ref()
                 == Some(&self.intent.active_turn.client_message_id);
-        if !exact_scope {
-            return false;
-        }
-        let Some(external_turn_id) = id.turn_id.as_ref() else {
-            return false;
-        };
-        match self.intent.active_turn.external_turn_id.as_ref() {
-            Some(expected) => expected == external_turn_id,
-            None => {
-                self.intent.active_turn.external_turn_id = Some(external_turn_id.clone());
-                true
+        match &id.turn_id {
+            Some(turn_id) if exact_scope => {
+                let active = &mut self.intent.active_turn.external_turn_id;
+                active.get_or_insert_with(|| turn_id.clone()) == turn_id
             }
+            _ => false,
         }
     }
 
     fn scope(&self) -> TurnScope {
         TurnScope {
-            project_id: self.intent.project_id.clone(),
-            chat_id: self.intent.chat_id.clone(),
-            session_id: self.intent.session_id.clone(),
-            runtime_epoch: self.intent.runtime_epoch,
+            owner: self.intent.owner.clone(),
             turn_id: self.intent.active_turn.turn_id.clone(),
             binding_digest: hex(&self.intent.binding_digest),
         }
@@ -303,10 +265,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     fn session_scope(&self) -> SessionScope {
         SessionScope {
-            project_id: self.intent.project_id.clone(),
-            chat_id: self.intent.chat_id.clone(),
-            session_id: self.intent.session_id.clone(),
-            runtime_epoch: self.intent.runtime_epoch,
+            owner: self.intent.owner.clone(),
             binding_digest: hex(&self.intent.binding_digest),
         }
     }
@@ -316,21 +275,31 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             || self
                 .pending_permissions
                 .iter()
-                .any(|permission| permission.written)
+                .any(|pending| pending.written)
         {
-            Err(AdapterPumpError::TeardownRequired(
+            return Err(AdapterPumpError::TeardownRequired(
                 TeardownReason::AlreadyTearingDown,
-            ))
-        } else {
-            Ok(())
+            ));
+        }
+        Ok(())
+    }
+
+    fn fail(&mut self, error: impl Into<AdapterPumpError>) -> AdapterPumpError {
+        self.pending.clear();
+        self.teardown = true;
+        error.into()
+    }
+
+    fn tear_down(&mut self, reason: TeardownReason) -> AdapterPumpError {
+        self.fail(AdapterPumpError::TeardownRequired(reason))
+    }
+
+    fn fail_journal(&mut self, error: PumpJournalError) -> AdapterPumpError {
+        match error {
+            PumpJournalError::Rejected(reason) => {
+                self.tear_down(TeardownReason::JournalRejected(reason))
+            }
+            PumpJournalError::CommitUnknown => self.fail(error),
         }
     }
-}
-
-fn pending_permission_slots() -> Result<Vec<PendingPermission>, AdapterPumpError> {
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(LIMITS.queues.server_requests_per_session as usize)
-        .map_err(|_| AdapterPumpError::BatchCapacity)?;
-    Ok(values)
 }

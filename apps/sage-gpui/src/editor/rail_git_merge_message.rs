@@ -1,14 +1,13 @@
 //! The message Git prepares for a merge. It is read again at each change of the repository and by
 //! Commit, because the merge may be another one by then.
 
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{AppContext as _, Context, Window};
 
-use crate::state::WorkbenchState;
 use crate::ui::toast;
 
 use super::git_rules::Transport;
 use super::rail::{EditorRail, project_and_runtime};
-use super::rail_git::{GitRailState, GitWorkMeta};
+use super::rail_git::repository;
 
 const WRITE_A_MESSAGE: &str = "Write a commit message first.";
 
@@ -55,64 +54,41 @@ impl EditorRail {
             .update(cx, |state, _| state.set_merge_message(root_id, message));
         cx.notify();
     }
-}
 
-impl GitRailState {
     pub(super) fn start_commit(
         &mut self,
-        state: &Entity<WorkbenchState>,
         root_id: &str,
         then: Option<Transport>,
         window: &mut Window,
-        cx: &mut Context<EditorRail>,
+        cx: &mut Context<Self>,
     ) {
-        let shown = self.message(root_id, cx);
-        if self.shows_merge_message(state, root_id, &shown, cx) {
-            self.commit_merge_with_its_message(state, root_id.to_owned(), shown, then, cx);
+        let shown = self.git.message(root_id, cx);
+        let state = self.state.read(cx);
+        let is_merging = repository(state, root_id).is_some_and(|root| root.merge_in_progress);
+        if is_merging && state.merge_message(root_id) == shown {
+            self.commit_merge_with_its_message(root_id.to_owned(), shown, then, cx);
         } else if !shown.is_empty() {
-            self.commit_root(state, root_id.to_owned(), shown, then, false, cx);
-        } else if let Some(commit_box) = self.commit_boxes.get(root_id) {
+            self.commit_root(root_id.to_owned(), shown, then, false, cx);
+        } else if let Some(commit_box) = self.git.commit_boxes.get(root_id) {
             commit_box
                 .message
                 .update(cx, |message, cx| message.focus(window, cx));
-            toast(state, WRITE_A_MESSAGE, true, cx);
+            toast(&self.state, WRITE_A_MESSAGE, true, cx);
         }
-    }
-
-    fn shows_merge_message(
-        &self,
-        state: &Entity<WorkbenchState>,
-        root_id: &str,
-        shown: &str,
-        cx: &Context<EditorRail>,
-    ) -> bool {
-        let state = state.read(cx);
-        let mut roots = state.repositories.roots.iter();
-        roots.any(|root| root.root_id == root_id && root.merge_in_progress)
-            && state.merge_message(root_id) == shown
     }
 
     fn commit_merge_with_its_message(
         &mut self,
-        state: &Entity<WorkbenchState>,
         root_id: String,
         shown: String,
         then: Option<Transport>,
-        cx: &mut Context<EditorRail>,
+        cx: &mut Context<Self>,
     ) {
-        let Some((project_id, runtime)) = project_and_runtime(state, cx).filter(|_| !self.busy)
-        else {
-            return;
-        };
         let read_root = root_id.clone();
-        let meta = GitWorkMeta {
-            success_toast: None,
-            err_prefix: "Commit failed",
-        };
-        self.spawn_git_work_then(
-            meta,
-            move || {
-                let message = runtime.git_merge_message(&project_id, &read_root);
+        self.run_git(
+            "Commit failed",
+            move |runtime, project_id| {
+                let message = runtime.git_merge_message(project_id, &read_root);
                 Ok(message.unwrap_or_default())
             },
             move |rail, message, cx| {
@@ -125,8 +101,7 @@ impl GitRailState {
                     return;
                 }
                 rail.offer_merge_message(&root_id, message.clone(), cx);
-                rail.git
-                    .commit_root(&rail.state, root_id, message, then, false, cx);
+                rail.commit_root(root_id, message, then, false, cx);
             },
             cx,
         );

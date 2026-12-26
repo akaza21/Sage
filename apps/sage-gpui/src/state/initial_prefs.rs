@@ -8,7 +8,7 @@ use crate::state::WorkbenchState;
 pub(in crate::state) struct InitialPrefs {
     pub dark_preset: crate::theme::DarkThemePreset,
     pub appearance: sage_workbench_store::UiAppearance,
-    pub provider_usage: Option<sage_acp_service::ProviderUsageSummaryDto>,
+    pub provider_usage: Option<sage_db::provider_usage::ProviderUsageSummary>,
     pub device_prefs: sage_workbench_store::DevicePreferences,
     pub sidebar_enrichment: sage_workbench_store::SidebarEnrichment,
     pub done_chat_ids: HashSet<String>,
@@ -34,9 +34,7 @@ impl InitialPrefs {
         let dark_preset =
             crate::theme::DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
         let planning = settings.planning_chat_ids().unwrap_or_default();
-        let (.., sidebar_show_branches) = settings
-            .sidebar_inbox_prefs()
-            .unwrap_or(sage_workbench_store::SidebarEnrichment::DEFAULT_INBOX_PREFS);
+        let sidebar_show_branches = settings.show_branches().unwrap_or(true);
         let (starred_models, harness_models_cache) = WorkbenchState::load_persisted_models(runtime);
         let browser_prefs = settings.browser_preferences().unwrap_or_default();
         crate::browser::sync_download_preferences(&browser_prefs);

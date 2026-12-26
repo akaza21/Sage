@@ -8,6 +8,7 @@ use sage_domain::resource::ResourceRef;
 use crate::platform::TargetPlatform;
 use crate::state::{EditorSideAt, EditorTab, TabLanding};
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 use super::EditorView;
 use super::tab_strip::STRIP_HEIGHT;
@@ -50,7 +51,7 @@ impl DraggedTitle {
 
 impl Render for DraggedTitle {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let label = div()
+        let label = words(13.0, self.palette.text_primary, self.title.clone())
             .max_w(px(240.0))
             .px(px(10.0))
             .py(px(6.0))
@@ -58,10 +59,7 @@ impl Render for DraggedTitle {
             .border_1()
             .border_color(self.palette.hairline_strong)
             .bg(self.palette.popover)
-            .text_size(px(13.0))
-            .text_color(self.palette.text_primary)
-            .truncate()
-            .child(self.title.clone());
+            .truncate();
         div()
             .pl(self.grabbed_at.x + px(BESIDE_POINTER_PX))
             .pt(self.grabbed_at.y + px(BESIDE_POINTER_PX))

@@ -1,43 +1,23 @@
 use crate::ActivationJournal;
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
-use sage_core::limits::LIMITS;
+use crate::{ProcessTreeControl, StdinTransport};
+use sage_acp_core::TreeExit;
 
 use super::{ActivationDriverError, ActivationProcessDriver, State};
-use crate::process_driver::{PendingExit, ProcessTreeControl, StdinTransport, TeardownCause};
+use crate::process_driver::{HarnessProcess, PendingExit, TeardownCause};
 
-impl<A, J, R, T, C> ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + crate::ActivationTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
     pub(super) fn record_exit(&mut self, exit: TreeExit, now_millis: i64) {
-        if let Some(pending) = self.pending_exit.as_mut() {
-            if pending.exit.is_some() {
-                return;
-            }
-            self.transport.close();
-            pending.exit = Some(exit);
-            pending.deadline_millis = now_millis;
-            pending.termination_requested = self.control.request_termination(exit).is_ok();
-            return;
-        }
-        self.transport.close();
-        self.pending_exit = Some(PendingExit {
-            exit: Some(exit),
-            deadline_millis: exit_deadline(now_millis),
-            termination_requested: self.control.request_termination(exit).is_ok(),
-        });
+        PendingExit::record_exit(
+            &mut self.pending_exit,
+            exit,
+            now_millis,
+            &mut self.transport,
+            &self.control,
+        );
     }
 
     pub(super) fn record_reader_eof(&mut self, now_millis: i64) {
-        self.pending_exit = Some(PendingExit {
-            exit: None,
-            deadline_millis: exit_deadline(now_millis),
-            termination_requested: false,
-        });
+        self.pending_exit = Some(PendingExit::after_reader_eof(now_millis));
     }
 
     pub(super) fn pending_exit_deadline_millis(&self) -> Option<i64> {
@@ -68,22 +48,12 @@ where
             self.transport.close();
             self.state = State::Teardown(TeardownCause::ProcessExit);
         }
-        if pending.termination_requested {
-            return Some(ActivationDriverError::TeardownRequired(
-                TeardownCause::ProcessExit,
-            ));
-        }
-        self.control
-            .request_termination(exit)
-            .map_or(Some(ActivationDriverError::Tree), |_| {
-                Some(ActivationDriverError::TeardownRequired(
-                    TeardownCause::ProcessExit,
-                ))
-            })
+        let stopping =
+            pending.termination_requested || self.control.request_termination(exit).is_ok();
+        Some(if stopping {
+            ActivationDriverError::TeardownRequired(TeardownCause::ProcessExit)
+        } else {
+            ActivationDriverError::Tree
+        })
     }
-}
-
-fn exit_deadline(now_millis: i64) -> i64 {
-    i64::try_from(LIMITS.deadlines_ms.tree_termination)
-        .map_or(i64::MAX, |budget| now_millis.saturating_add(budget))
 }

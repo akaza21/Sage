@@ -4,16 +4,17 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 
-use crate::popover::{popover_menu_row_shell, popover_surface, render_anchored_popover};
-use crate::runtime::MAX_GIT_CHANGES;
-use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
-use crate::theme::SagePalette;
+use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::AgentRightPane;
-use super::header_model::ChangeScope;
-use crate::ui::{MenuRow, ghost_icon_button, menu_caption, menu_separator, switch_track};
+use super::artifact_model::{ArtifactComment, CommentSide};
+use super::header_model::{ChangeScope, collect_changes};
+use crate::ui::{
+    MenuRow, ghost_icon_button, menu_caption, menu_separator, switch_track, tinted_icon, words,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RightPopover {
@@ -35,151 +36,100 @@ pub(super) fn render_popover(
     p: &SagePalette,
     cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
-    let (counts, expanded) = {
-        let s = pane.state.read(cx);
-        (
-            scope_counts(s, pane.scope, active_count),
-            s.right_pane_expanded,
-        )
-    };
+    let place = div().absolute().top(px(82.0));
     let (card, anchor) = match kind {
         RightPopover::Scope => (
-            render_scope_popover(pane, &counts, p, cx),
-            div().absolute().top(px(82.0)).left(px(8.0)),
+            render_scope_popover(pane, active_count, p, cx),
+            place.left(px(8.0)),
         ),
-        RightPopover::ViewOpts => (
-            render_view_opts_popover(pane, expanded, p, cx),
-            div().absolute().top(px(82.0)).right(px(8.0)),
-        ),
+        RightPopover::ViewOpts => (render_view_opts_popover(pane, p, cx), place.right(px(8.0))),
     };
-    let dismiss_ent = cx.entity();
     render_anchored_popover(
         right_popover_id(kind),
         anchor,
         card,
-        move |cx| {
-            dismiss_ent.update(cx, |t, cx| {
-                if t.open_popover.take().is_some() {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
-        },
+        closing(&cx.entity(), |pane| pane.open_popover.take().is_some()),
         cx,
     )
 }
 
 fn render_scope_popover(
     pane: &AgentRightPane,
-    counts: &[(ChangeScope, usize); 4],
+    active_count: usize,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let mut menu = popover_surface(p).w(px(200.0)).p(px(4.0));
-    for &(scope, count) in counts {
+    let state = pane.state.read(cx);
+    let rows = ChangeScope::ALL.map(|scope| {
         let on = pane.scope == scope;
-        let ent = cx.entity();
-        menu = menu.child(
-            popover_menu_row_shell(SharedString::from(format!("rp-scope-{scope:?}")), p)
-                .when(on, |d| d.bg(p.fill_soft))
-                .on_click(move |_, _, cx| {
-                    ent.update(cx, |t, cx| {
-                        t.state
-                            .update(cx, |st, _| st.right_pane_diff_turn_id = None);
-                        t.scope = scope;
-                        t.selected_change_idx = 0;
-                        t.reveal_change(None);
-                        t.clear_diff_cache();
-                        t.diff_surface.reset_interaction();
-                        t.open_popover = None;
-                        let needs_git =
-                            matches!(scope, ChangeScope::Unstaged | ChangeScope::Staged)
-                                && t.state.read(cx).repositories.roots.is_empty();
-                        if needs_git {
-                            t.refresh_changes(cx);
-                        } else {
-                            cx.notify();
-                        }
-                    });
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(p.text_body)
-                        .child(scope.label()),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(p.text_muted)
-                        .child(count.to_string()),
-                )
-                .child(div().w(px(14.0)).flex().items_center().when(on, |d| {
-                    d.child(
-                        Icon::new(IconName::Check)
-                            .size(px(13.0))
-                            .text_color(p.accent),
-                    )
-                })),
-        );
+        let count = if on {
+            active_count
+        } else {
+            collect_changes(state, scope).len()
+        };
+        let check = on.then(|| tinted_icon(IconName::Check, 13.0, p.accent));
+        popover_menu_row_shell(SharedString::from(format!("rp-scope-{scope:?}")), p)
+            .when(on, |d| d.bg(p.fill_soft))
+            .on_click(cx.listener(move |pane, _, _, cx| pane.choose_scope(scope, cx)))
+            .child(words(12.5, p.text_body, scope.label()).flex_1())
+            .child(words(12.0, p.text_muted, count.to_string()))
+            .child(h_flex().w(px(14.0)).children(check))
+    });
+    popover_surface(p)
+        .w(px(200.0))
+        .p(px(4.0))
+        .children(rows)
+        .into_any_element()
+}
+
+impl AgentRightPane {
+    fn choose_scope(&mut self, scope: ChangeScope, cx: &mut Context<Self>) {
+        self.state
+            .update(cx, |state, _| state.right_pane_diff_turn_id = None);
+        self.scope = scope;
+        self.selected_change_idx = 0;
+        self.reveal_change(None);
+        self.clear_diff_cache();
+        self.diff_surface.reset_interaction();
+        self.open_popover = None;
+        let reads_git = matches!(scope, ChangeScope::Unstaged | ChangeScope::Staged);
+        if reads_git && self.state.read(cx).repositories.roots.is_empty() {
+            self.refresh_changes(cx);
+        }
+        cx.notify();
     }
-    menu.into_any_element()
 }
 
 fn render_view_opts_popover(
     pane: &AgentRightPane,
-    expanded: bool,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let split = pane.effective_split(expanded);
-    let e_uni = cx.entity();
-    let e_spl = cx.entity();
-    let e_lst = cx.entity();
-    let e_ref = cx.entity();
+    let split = pane.effective_split(pane.state.read(cx).right_pane_expanded);
+    let view = cx.entity();
+    let style = |id, label, is_split: bool| {
+        MenuRow::new(id, label)
+            .checked(split == is_split)
+            .on_pick(p, &view, move |t, _, cx| {
+                t.split_diff_override = Some(is_split);
+                t.diff_surface.reset_interaction();
+                t.open_popover = None;
+                cx.notify();
+            })
+    };
     popover_surface(p)
         .w(px(210.0))
         .p(px(4.0))
         .child(menu_caption("Diff style", p))
-        .child(
-            MenuRow::new("rp-vo-unified", "Unified")
-                .checked(!split)
-                .build(p)
-                .on_click(move |_, _, cx| {
-                    e_uni.update(cx, |t, cx| {
-                        t.split_diff_override = Some(false);
-                        t.diff_surface.reset_interaction();
-                        t.open_popover = None;
-                        cx.notify();
-                    });
-                }),
-        )
-        .child(
-            MenuRow::new("rp-vo-split", "Split")
-                .checked(split)
-                .build(p)
-                .on_click(move |_, _, cx| {
-                    e_spl.update(cx, |t, cx| {
-                        t.split_diff_override = Some(true);
-                        t.diff_surface.reset_interaction();
-                        t.open_popover = None;
-                        cx.notify();
-                    });
-                }),
-        )
+        .child(style("rp-vo-unified", "Unified", false))
+        .child(style("rp-vo-split", "Split", true))
         .child(menu_separator(p))
         .child(
             MenuRow::new("rp-vo-file-list", "Show file list")
-                .build(p)
-                .on_click(move |_, _, cx| {
-                    e_lst.update(cx, |t, cx| {
-                        t.show_file_list = !t.show_file_list;
-                        t.reveal_change(None);
-                        cx.notify();
-                    });
+                .on_pick(p, &view, |t, _, cx| {
+                    t.show_file_list = !t.show_file_list;
+                    t.reveal_change(None);
+                    cx.notify();
                 })
                 .child(switch_track(
                     "rp-vo-file-list-switch",
@@ -190,117 +140,70 @@ fn render_view_opts_popover(
         .child(
             MenuRow::new("rp-vo-refresh", "Refresh changes")
                 .icon(IconName::RefreshCw)
-                .build(p)
-                .on_click(move |_, _, cx| e_ref.update(cx, |t, cx| t.refresh_changes(cx))),
+                .on_pick(p, &view, |t, _, cx| t.refresh_changes(cx)),
         )
         .into_any_element()
 }
 
-fn scope_counts(
-    s: &WorkbenchState,
-    active_scope: ChangeScope,
-    active_count: usize,
-) -> [(ChangeScope, usize); 4] {
-    let mut unstaged = 0usize;
-    let mut staged = 0usize;
-    for change in s.repositories.roots.iter().flat_map(|r| r.changes.iter()) {
-        if git_status_is_unstaged(&change.worktree_status) {
-            unstaged += 1;
-        }
-        if git_status_is_staged(&change.index_status) {
-            staged += 1;
-        }
-    }
-    let this_turn = if active_scope == ChangeScope::ThisTurn {
-        active_count
-    } else {
-        s.right_pane_this_turn().1.len().min(MAX_GIT_CHANGES)
-    };
-    let this_chat = if active_scope == ChangeScope::ThisChat {
-        active_count
-    } else {
-        s.active_chat_edited_files(false).len().min(MAX_GIT_CHANGES)
-    };
-    [
-        (ChangeScope::ThisTurn, this_turn),
-        (ChangeScope::ThisChat, this_chat),
-        (ChangeScope::Unstaged, unstaged.min(MAX_GIT_CHANGES)),
-        (ChangeScope::Staged, staged.min(MAX_GIT_CHANGES)),
-    ]
-}
-
 pub(super) fn pill_badge(label: String, p: &SagePalette) -> Div {
-    div()
+    words(10.0, p.accent_text, label)
         .px(px(5.0))
         .py(px(1.0))
         .rounded(px(4.0))
         .bg(p.accent_surface)
-        .text_size(px(10.0))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.accent_text)
         .flex_shrink_0()
-        .child(label)
 }
 
 pub(super) fn render_comment_refs(
-    comments: &[&super::artifact_model::ArtifactComment],
+    comments: &[&ArtifactComment],
     id_prefix: &'static str,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let mut stack = v_flex().w_full().gap(px(5.0));
-    for c in comments {
-        let cid = c.id;
-        let badge =
-            super::artifact_model::comment_badge_label(c.side, c.line, !c.quote.is_empty(), false);
+    let rows = comments.iter().map(|comment| {
+        let id = comment.id;
+        let badge = match comment.side {
+            CommentSide::Old => format!("-L{}", comment.line),
+            CommentSide::New => format!("L{}", comment.line),
+        };
+        let quote = (!comment.quote.is_empty()).then(|| {
+            words(10.5, p.text_dim, comment.quote.clone())
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_family(MONO_FONT_FAMILY)
+        });
         let meta = h_flex()
             .flex_1()
             .min_w_0()
             .gap(px(6.0))
-            .items_center()
             .child(pill_badge(badge, p))
-            .when(!c.quote.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_family(crate::theme::MONO_FONT_FAMILY)
-                        .text_size(px(10.5))
-                        .text_color(p.text_dim)
-                        .child(c.quote.clone()),
-                )
-            });
-        let rm = ghost_icon_button(
-            gpui::SharedString::from(format!("rp-art-rm-{id_prefix}-{cid}")),
-            IconName::Close,
-            "Remove comment",
-        )
-        .on_click(cx.listener(move |t, _, _, cx| t.remove_artifact_comment(cid, cx)));
-        stack = stack.child(
-            v_flex()
-                .w_full()
-                .p(px(8.0))
-                .gap(px(4.0))
-                .rounded(px(7.0))
-                .bg(p.subcard)
-                .border_1()
-                .border_color(p.hairline_strong)
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(6.0))
-                        .child(meta)
-                        .child(rm),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.text_primary)
-                        .child(c.body.clone()),
-                ),
-        );
-    }
-    stack.into_any_element()
+            .children(quote);
+        let remove_id = SharedString::from(format!("rp-art-rm-{id_prefix}-{id}"));
+        let remove = ghost_icon_button(remove_id, IconName::Close, "Remove comment")
+            .on_click(cx.listener(move |pane, _, _, cx| pane.remove_artifact_comment(id, cx)));
+        let body = div().text_xs().text_color(p.text_primary);
+        v_flex()
+            .w_full()
+            .p(px(8.0))
+            .gap(px(4.0))
+            .rounded(px(7.0))
+            .bg(p.subcard)
+            .border_1()
+            .border_color(p.hairline_strong)
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(meta)
+                    .child(remove),
+            )
+            .child(body.child(comment.body.clone()))
+    });
+    v_flex()
+        .w_full()
+        .gap(px(5.0))
+        .children(rows)
+        .into_any_element()
 }

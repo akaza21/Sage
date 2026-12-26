@@ -117,18 +117,14 @@ impl HeldOutput {
             return Ok(None);
         }
         let mut batch = AdapterBatchBuilder::new();
-        while let Some(held) = self.0.front() {
-            let fits = match held {
-                Held::Event(event) => batch.fits_event(event)?,
-                Held::Egress(egress) => batch.fits_egress(egress),
-            };
-            if !fits {
-                break;
-            }
-            match self.0.pop_front() {
-                Some(Held::Event(event)) => batch.push_event(*event)?,
-                Some(Held::Egress(egress)) => batch.push_egress(egress)?,
-                None => break,
+        while let Some(held) = self.0.pop_front() {
+            match held {
+                Held::Event(event) if batch.fits_event(&event)? => batch.push_event(*event)?,
+                Held::Egress(egress) if batch.fits_egress(&egress) => batch.push_egress(egress)?,
+                held => {
+                    self.0.push_front(held);
+                    break;
+                }
             }
         }
         if batch.is_empty() {
@@ -141,9 +137,6 @@ impl HeldOutput {
         if self.0.len() >= MAX_HELD_ITEMS {
             return Err(AdapterRuntimeError::BatchCount);
         }
-        self.0
-            .try_reserve(1)
-            .map_err(|_| AdapterRuntimeError::BatchBytes)?;
         self.0.push_back(held);
         Ok(())
     }

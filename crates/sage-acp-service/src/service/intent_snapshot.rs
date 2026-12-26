@@ -1,9 +1,9 @@
-use crate::ipc::IntentSnapshot;
+use sage_acp_core::IntentSnapshot;
 use sage_acp_protocol::contract::{
-    EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
-    SageChatId, SageProjectId, SageTurnId,
+    ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId,
+    SageProjectId, SageTurnId,
 };
-use sage_acp_store::{StoreError, chat_intent_snapshot_row, parse_turn_state};
+use sage_acp_store::{StoreError, chat_intent_snapshot_row};
 use sage_db::database::Database;
 
 pub(super) fn load_intent_snapshot(
@@ -13,7 +13,7 @@ pub(super) fn load_intent_snapshot(
     chat_id: SageChatId,
 ) -> Result<IntentSnapshot, StoreError> {
     let row = chat_intent_snapshot_row(database, project_id.as_str(), chat_id.as_str())?
-        .ok_or(StoreError::Conflict { resource: "chat" })?;
+        .ok_or(StoreError::Conflict("chat"))?;
     Ok(IntentSnapshot {
         project_id,
         project_generation,
@@ -37,14 +37,6 @@ pub(super) fn load_intent_snapshot(
             .map(SageTurnId::parse)
             .transpose()
             .map_err(|_| StoreError::Corrupt("turn id"))?,
-        turn_state: row.5.as_deref().map(parse_turn_state).transpose()?,
-        turn_revision: row
-            .6
-            .map(|value| {
-                EntityRevision::new(checked(value, "turn revision")?)
-                    .map_err(|_| StoreError::Corrupt("turn revision"))
-            })
-            .transpose()?,
     })
 }
 

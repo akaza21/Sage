@@ -1,17 +1,18 @@
 use rusqlite::params;
 use sage_acp_core::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, chat_display_title};
 use sage_acp_protocol::{contract::SageChatId, intent::ExternalId};
-use sage_acp_store::MAX_RESTORED_TABS;
 use sage_acp_store::{ForkSource, install_fork};
+use sage_core::text::clip_utf8;
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     time::now_millis,
 };
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, query::Query};
 use sage_domain::chat::ProjectLayoutRequest;
 
 use crate::{
-    chat::lifecycle::insert_new_chat, chat_rows::validate_chat_identifier,
+    chat::lifecycle::insert_new_chat,
+    chat_rows::{chat_title, validate_chat_identifier},
     workbench::persistence::persist_layout_in,
 };
 
@@ -26,11 +27,10 @@ pub(crate) fn fork_title<'a>(
     let parent = chat_display_title(parent_title);
     for number in 2..=MAX_FORK_NUMBER {
         let suffix = format!(" ({number})");
-        let mut end = parent.len().min(MAX_CHAT_TITLE_BYTES - suffix.len());
-        while !parent.is_char_boundary(end) {
-            end -= 1;
-        }
-        let title = format!("{CHAT_TITLE_PREFIX}{}{suffix}", parent[..end].trim_end());
+        let title = format!(
+            "{CHAT_TITLE_PREFIX}{}{suffix}",
+            clip_utf8(parent, MAX_CHAT_TITLE_BYTES - suffix.len()).trim_end()
+        );
         if !taken.clone().any(|existing| existing == title) {
             return title;
         }
@@ -53,33 +53,24 @@ impl std::fmt::Display for ForkChatError {
     }
 }
 
-pub trait ChatForkStore {
-    fn create_fork_chat(
-        &self,
-        current_layout: &ProjectLayoutRequest,
-        source: &ForkSource,
-        external_session_id: &ExternalId,
-    ) -> Result<String, ForkChatError>;
-}
-
-impl ChatForkStore for Database {
-    fn create_fork_chat(
-        &self,
-        current_layout: &ProjectLayoutRequest,
-        source: &ForkSource,
-        external_session_id: &ExternalId,
-    ) -> Result<String, ForkChatError> {
-        let mut connection = self.write_connection().map_err(ForkChatError::Refused)?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| ForkChatError::Refused(sage_db::error::app_error(error)))?;
-        let chat_id = stage_fork_chat(&transaction, current_layout, source, external_session_id)
-            .map_err(ForkChatError::Refused)?;
-        transaction
-            .commit()
-            .map_err(|error| ForkChatError::CommitUnknown(sage_db::error::app_error(error)))?;
-        Ok(chat_id)
-    }
+pub fn create_fork_chat(
+    database: &Database,
+    current_layout: &ProjectLayoutRequest,
+    source: &ForkSource,
+    external_session_id: &ExternalId,
+) -> Result<String, ForkChatError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(ForkChatError::Refused)?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| ForkChatError::Refused(sage_db::error::app_error(error)))?;
+    let chat_id = stage_fork_chat(&transaction, current_layout, source, external_session_id)
+        .map_err(ForkChatError::Refused)?;
+    transaction
+        .commit()
+        .map_err(|error| ForkChatError::CommitUnknown(sage_db::error::app_error(error)))?;
+    Ok(chat_id)
 }
 
 fn stage_fork_chat(
@@ -88,58 +79,47 @@ fn stage_fork_chat(
     source: &ForkSource,
     external_session_id: &ExternalId,
 ) -> AppResult<String> {
-    let project = source.project_id.as_str();
+    let project = source.owner.project_id.as_str();
     validate_chat_identifier("Project ID", project)?;
     if current_layout.project_id != project
         || !current_layout
             .tabs
             .iter()
-            .any(|tab| tab.kind == "chat" && tab.id == source.chat_id.as_str())
+            .any(|tab| tab.kind == "chat" && tab.id == source.owner.chat_id.as_str())
     {
-        return Err(AppError::InvalidRequest(
-            "The forked Chat is not in the current Project layout".into(),
-        ));
+        return refuse("The forked Chat is not in the current Project layout");
     }
     let chat_id = insert_layout_chat(
         transaction,
         current_layout,
         "Fork a Chat from its own active Project",
     )?;
-    let titles = {
-        let mut statement = transaction
-            .prepare("SELECT title FROM chats WHERE project_id=?1 ORDER BY ordinal LIMIT 4097")
-            .db()?;
-        statement
-            .query_map([project], |row| row.get::<_, String>(0))
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?
-    };
-    let parent_title: String = transaction
-        .query_row(
-            "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
-            params![project, source.chat_id.as_str()],
-            |row| row.get(0),
-        )
-        .db()?;
+    let titles = transaction.values::<String>(
+        "SELECT title FROM chats WHERE project_id=?1 ORDER BY ordinal LIMIT 4097",
+        [project],
+    )?;
+    let parent_title = chat_title(
+        transaction,
+        project,
+        source.owner.chat_id.as_str(),
+        "The forked Chat no longer exists",
+    )?;
     let title = fork_title(&parent_title, titles.iter().map(String::as_str));
     let now = now_millis();
-    transaction
-        .execute(
-            "UPDATE chats SET title=?3,title_source=?4 WHERE project_id=?1 AND id=?2",
-            params![
-                project,
-                chat_id,
-                title,
-                sage_acp_core::ChatTitleSource::Fork.as_str()
-            ],
-        )
-        .db()?;
+    transaction.run(
+        "UPDATE chats SET title=?3,title_source=?4 WHERE project_id=?1 AND id=?2",
+        params![
+            project,
+            chat_id,
+            title,
+            sage_acp_core::ChatTitleSource::Fork.as_str()
+        ],
+    )?;
     place_above_parent(
         transaction,
         project,
         &chat_id,
-        source.chat_id.as_str(),
+        source.owner.chat_id.as_str(),
         &title,
     )?;
     let child = SageChatId::parse(chat_id.clone())
@@ -155,20 +135,9 @@ pub(crate) fn insert_layout_chat(
     inactive: &str,
 ) -> AppResult<String> {
     let project = current_layout.project_id.as_str();
-    if current_layout.tabs.len() >= MAX_RESTORED_TABS {
-        return Err(AppError::ResourceLimit(format!(
-            "project layout has reached its {MAX_RESTORED_TABS}-tab limit"
-        )));
-    }
-    let active: Option<String> = transaction
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton=1",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
-    if active.as_deref() != Some(project) {
-        return Err(AppError::InvalidRequest(inactive.into()));
+    crate::chat_rows::require_tab_room(current_layout.tabs.len())?;
+    if !crate::project_registry::is_active_project(transaction, project)? {
+        return refuse(inactive);
     }
     persist_layout_in(transaction, current_layout)?;
     insert_new_chat(transaction, project, true, None)
@@ -181,31 +150,22 @@ fn place_above_parent(
     parent: &str,
     title: &str,
 ) -> AppResult<()> {
-    let parent_position: i64 = transaction
-        .query_row(
-            "SELECT position FROM workbench_tabs WHERE project_id=?1 AND id=?2",
-            params![project, parent],
-            |row| row.get(0),
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE workbench_tabs SET position=-position-1
+    let parent_position: i64 = transaction.value(
+        "SELECT position FROM workbench_tabs WHERE project_id=?1 AND id=?2",
+        params![project, parent],
+    )?;
+    transaction.run(
+        "UPDATE workbench_tabs SET position=-position-1
          WHERE project_id=?1 AND position>=?2 AND id<>?3",
-            params![project, parent_position, child],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE workbench_tabs SET position=?3,title=?4 WHERE project_id=?1 AND id=?2",
-            params![project, child, parent_position, title],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE workbench_tabs SET position=-position WHERE project_id=?1 AND position<0",
-            [project],
-        )
-        .db()?;
+        params![project, parent_position, child],
+    )?;
+    transaction.run(
+        "UPDATE workbench_tabs SET position=?3,title=?4 WHERE project_id=?1 AND id=?2",
+        params![project, child, parent_position, title],
+    )?;
+    transaction.run(
+        "UPDATE workbench_tabs SET position=-position WHERE project_id=?1 AND position<0",
+        [project],
+    )?;
     Ok(())
 }

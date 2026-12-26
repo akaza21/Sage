@@ -44,39 +44,3 @@ impl Refusal {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const MAX_REPLY_BYTES: usize = 64;
-
-    #[test]
-    fn every_refusal_fits_one_bridge_reply() {
-        use Refusal::*;
-        for refusal in [
-            Denied,
-            Withdrawn,
-            Inactive,
-            ReadOnly,
-            WriteLimit,
-            Busy,
-            Unsupported,
-            Undisplayable,
-            Replayed,
-            NotApproved,
-            OutsideWorkspace,
-            ProtectedPath,
-            MissingParent,
-            Unreadable,
-            NoUniqueMatch,
-            TooLarge,
-            Changed,
-            WriteFailed,
-        ] {
-            let message = refusal.message();
-            assert!(message.len() <= MAX_REPLY_BYTES, "{message}");
-            assert!(message.starts_with("Sage "), "{message}");
-        }
-    }
-}

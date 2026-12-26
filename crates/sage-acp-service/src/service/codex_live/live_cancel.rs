@@ -1,61 +1,13 @@
-use std::time::Instant;
-
 use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_core::sync::lock;
 
 use super::{
     helpers::{map_slot_error, recovery_required},
-    types::{LiveHostRecovery, LiveHostRecoveryPhase, PendingCodexRecovery},
+    types::{LiveHostRecoveryPhase, PendingCodexRecovery},
 };
 
 impl Lane<'_> {
-    pub(crate) fn dispose_temporary_runtime(
-        &self,
-        project: &sage_acp_protocol::contract::SageProjectId,
-        chat: &sage_acp_protocol::contract::SageChatId,
-    ) -> Result<(), CodexSessionError> {
-        if !sage_acp_store::chat_is_temporary(&self.database, chat.as_str())
-            .map_err(|_| CodexSessionError::Recovery)?
-        {
-            return Err(CodexSessionError::Intent);
-        }
-        self.revoke_browser_chat(project, chat);
-        let Some(allocation) = self.scheduler.active() else {
-            return Ok(());
-        };
-        let owner = allocation.tree;
-        if &owner.project_id != project || &owner.chat_id != chat {
-            return Ok(());
-        }
-        let deadline = Instant::now() + sage_acp_core::close_budget();
-        if self.has_runtime_recovery_for(&owner) {
-            return self
-                .shutdown_codex_recovery(deadline)
-                .map(|_| ())
-                .map_err(|_| CodexSessionError::Recovery);
-        }
-        let host = match self.runtime.for_owner(&owner) {
-            Ok(host) => host,
-            Err(crate::service::runtime_slot::RuntimeSlotError::Recovery) => {
-                return self
-                    .shutdown_codex_recovery(deadline)
-                    .map(|_| ())
-                    .map_err(|_| CodexSessionError::Recovery);
-            }
-            Err(error) => return Err(map_slot_error(error)),
-        };
-        if !host.has_shutdown_recovery() {
-            return Err(CodexSessionError::Recovery);
-        }
-        self.runtime.mark_recovery(&owner).map_err(map_slot_error)?;
-        self.retain_codex_recovery(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-            owner: owner.clone(),
-            host,
-            phase: LiveHostRecoveryPhase::NativeEnd,
-        }));
-        self.end_session_natively(owner)
-    }
-
     pub(crate) fn park_idle_runtime_for_replacement(
         &self,
         deadline: std::time::Instant,
@@ -83,10 +35,7 @@ impl Lane<'_> {
         if !host.has_shutdown_recovery() {
             return Ok(false);
         }
-        let evicting = self
-            .eviction
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        let evicting = lock(&self.eviction)
             .take()
             .filter(|claim| claim.is_for(&host));
         let Some(claim) = evicting.or_else(|| host.claim_idle_park()) else {
@@ -107,11 +56,11 @@ impl Lane<'_> {
         {
             return Ok(true);
         }
-        self.retain_codex_recovery(PendingCodexRecovery::LiveHost(LiveHostRecovery {
-            owner,
-            host,
-            phase: LiveHostRecoveryPhase::ReplacementPark,
-        }));
+        self.retain_codex_recovery(PendingCodexRecovery::live_host(
+            &owner,
+            &host,
+            LiveHostRecoveryPhase::ReplacementPark,
+        ));
         Err(recovery_required("an idle runtime could not be parked"))
     }
 
@@ -141,79 +90,33 @@ impl Lane<'_> {
     ) -> Result<(), CodexSessionError> {
         let exit_kind = sage_acp_protocol::contract::RequiredText::new("exitKind", "hostCancel")
             .map_err(|_| CodexSessionError::Recovery)?;
-        #[cfg(all(test, windows))]
-        self.record_cancel_stage("park-store");
         sage_acp_store::park_session_after_zero_process(
             &self.database,
             sage_acp_store::ParkSessionCommand {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
+                owner: owner.clone(),
                 exit_kind,
                 now_millis: sage_core::time::now_millis(),
             },
         )
-        .map_err(|_error| {
-            #[cfg(all(test, windows))]
-            self.record_cancel_stage(match _error {
-                sage_acp_store::StoreError::Conflict { .. } => "park-store-conflict",
-                sage_acp_store::StoreError::InvalidTransition { .. } => {
-                    "park-store-invalid-transition"
-                }
-                sage_acp_store::StoreError::TerminalConflict { .. } => {
-                    "park-store-terminal-conflict"
-                }
-                sage_acp_store::StoreError::Database(_) => "park-store-database",
-                _ => "park-store-other",
-            });
-            CodexSessionError::Recovery
-        })?;
-        #[cfg(all(test, windows))]
-        self.record_cancel_stage("park-scheduler");
+        .map_err(|_| CodexSessionError::Recovery)?;
         self.scheduler
             .recover_owner_after_zero_process(owner)
             .map_err(|_| CodexSessionError::Recovery)?;
-        #[cfg(all(test, windows))]
-        self.record_cancel_stage("park-forget");
         self.forget_stale_owner_recovery(owner);
         Ok(())
     }
 
     pub(crate) fn forget_stale_owner_recovery(&self, owner: &RuntimeOwner) {
-        let mut retained = self
-            .codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match retained.take() {
-            Some(PendingCodexRecovery::Runner {
-                owner: current,
-                runner,
-            }) if &current != owner => {
-                *retained = Some(PendingCodexRecovery::Runner {
-                    owner: current,
-                    runner,
-                });
+        let mut retained = self.recovery_slot();
+        let stale = match retained.as_ref() {
+            Some(PendingCodexRecovery::Runner { owner: current, .. }) => current == owner,
+            Some(PendingCodexRecovery::LiveHost(recovery)) => {
+                &recovery.owner == owner && !recovery.phase.keeps_host()
             }
-            Some(PendingCodexRecovery::LiveHost(recovery))
-                if &recovery.owner != owner
-                    || matches!(
-                        recovery.phase,
-                        LiveHostRecoveryPhase::ReplacementPark
-                            | LiveHostRecoveryPhase::NativeEnd
-                            | LiveHostRecoveryPhase::NativeEndInFlight
-                    ) =>
-            {
-                *retained = Some(PendingCodexRecovery::LiveHost(recovery));
-            }
-            Some(
-                recovery
-                @ (PendingCodexRecovery::Runner { .. } | PendingCodexRecovery::LiveHost(_)),
-            ) => {
-                drop(recovery);
-            }
-            Some(other) => *retained = Some(other),
-            None => {}
+            _ => false,
+        };
+        if stale {
+            retained.take();
         }
     }
 

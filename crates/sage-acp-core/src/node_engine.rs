@@ -1,4 +1,7 @@
-use std::ops::Bound::{self, Excluded, Included, Unbounded};
+use std::ops::{
+    Bound::{self, Excluded, Included, Unbounded},
+    RangeBounds as _,
+};
 
 #[path = "node_engine_range.rs"]
 mod range;
@@ -53,17 +56,7 @@ impl Interval {
     };
 
     fn contains(&self, version: NodeVersion) -> bool {
-        let above = match self.low {
-            Included(low) => version >= low,
-            Excluded(low) => version > low,
-            Unbounded => true,
-        };
-        let below = match self.high {
-            Included(high) => version <= high,
-            Excluded(high) => version < high,
-            Unbounded => true,
-        };
-        above && below
+        (self.low, self.high).contains(&version)
     }
 }
 

@@ -8,7 +8,9 @@ use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 
 use crate::runtime::{BackendRuntime, ThreadSummarySource};
 use crate::state::changes::edited_files_in_turns;
-use crate::state::citation_format::{MAX_CITATION_LABEL_BYTES, sanitize_single_line_bounded};
+use crate::state::citation_format::{
+    CONTEXT_START, MAX_CITATION_LABEL_BYTES, sanitize_single_line_bounded,
+};
 use crate::state::draft_ops::is_default_harness_eligible;
 use crate::state::threads::{latest_result_text, latest_result_text_in_page};
 use crate::state::{
@@ -16,6 +18,7 @@ use crate::state::{
 };
 
 const CARRIED_PREFIX: &str = "carried:";
+const SUMMARY: &str = " · Summary";
 const YOURS: &str = " · Your summary";
 const MAX_PROMPT_BYTES: usize = 2_048;
 const MAX_ANSWER_BYTES: usize = 4_096;
@@ -247,6 +250,28 @@ fn carried_key(chat_id: &str) -> String {
     format!("{CARRIED_PREFIX}{chat_id}")
 }
 
+pub(in crate::state) fn without_carried_summary(prompt: &str) -> &str {
+    let mut start = 0;
+    for line in prompt.split_inclusive('\n') {
+        if is_carried_heading(line.trim_end()) {
+            return &prompt[..start];
+        }
+        start += line.len();
+    }
+    prompt
+}
+
+fn is_carried_heading(line: &str) -> bool {
+    let label = line
+        .strip_prefix(CONTEXT_START)
+        .and_then(|line| line.strip_suffix(']'));
+    label.is_some_and(|label| {
+        label.ends_with(SUMMARY)
+            || label.ends_with(YOURS)
+            || label.contains(&format!("{SUMMARY} + "))
+    })
+}
+
 fn write_summary(
     runtime: &BackendRuntime,
     host_id: HostId,
@@ -331,7 +356,7 @@ fn write_summary(
         files => format!(" + {} files", files.len()),
     };
     Ok(CarriedSummary {
-        label: format!("{title} · Summary{carried_files}"),
+        label: format!("{title}{SUMMARY}{carried_files}"),
         text,
     })
 }

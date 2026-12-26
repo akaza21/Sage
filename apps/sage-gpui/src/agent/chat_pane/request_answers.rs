@@ -1,4 +1,4 @@
-use gpui::{App, Context, Entity, KeyDownEvent, Task, Window};
+use gpui::{App, Context, Entity, KeyDownEvent, ScrollHandle, Task, Window};
 use gpui_component::input::InputState;
 use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
 use sage_acp_protocol::permissions::PermissionDecision;
@@ -6,8 +6,8 @@ use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
 use super::approval::{
-    build_approval_options_for_request, default_selection_for_item, deny_and_send_alternative,
-    hides_part, latest_pending_permission_item, resolve_permission,
+    build_approval_options_for_request, deny_and_send_alternative, hides_part,
+    is_plan_approval_card, latest_pending_permission_item, resolve_permission,
 };
 use super::summary_box::SummaryBox;
 use crate::agent::resolve_slot_chat_id;
@@ -21,6 +21,7 @@ pub(super) struct Answering {
     pub(super) selected: Option<(usize, bool)>,
     pub(super) picked: Option<Task<()>>,
     pub(super) summary: SummaryBox,
+    pub(super) scroll: ScrollHandle,
     pub(super) missing_answer_message: Option<u64>,
 }
 
@@ -59,25 +60,30 @@ impl Offer {
         let asked = user_input
             .as_deref()
             .filter(|input| !input.is_confirmation());
+        let options = build_approval_options_for_request(
+            offered_option_kinds.as_ref().map(|kinds| kinds.as_slice()),
+            always_allow_scopes.as_slice(),
+            *is_plan_approval,
+        );
+        let hidden = hides_part(summary.as_str(), *category);
+        let is_plan = is_plan_approval_card(*is_plan_approval, summary.as_str());
+        let suggested = if hidden && !is_plan {
+            options.len() - 1
+        } else {
+            0
+        };
         let choices = match asked {
             Some(input) => one_step_question(input)
                 .map(|question| question_choices(input, question))
                 .unwrap_or_default(),
-            None => build_approval_options_for_request(
-                offered_option_kinds.as_ref().map(|kinds| kinds.as_slice()),
-                always_allow_scopes.as_slice(),
-                *is_plan_approval,
-            )
-            .into_iter()
-            .map(RequestChoice::from)
-            .collect(),
+            None => options.into_iter().map(RequestChoice::from).collect(),
         };
         Some(Self {
             target: PermissionTarget::from_item(item)?,
             choices,
             asks_question: asked.is_some(),
-            hidden: hides_part(summary.as_str(), *category),
-            suggested: default_selection_for_item(item),
+            hidden,
+            suggested,
         })
     }
 

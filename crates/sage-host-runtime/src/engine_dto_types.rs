@@ -9,7 +9,6 @@ use sage_acp_protocol::contract::{
 };
 use sage_acp_protocol::intent::{BindingId, ImageMediaType};
 use sage_acp_service::{AdmittedBindingRecord, ProjectRoots};
-use sage_core::error::AppError;
 use sage_db::database::Database;
 use sage_domain::resource::ResourceRef;
 use sage_git::worktrees::Worktree;
@@ -44,16 +43,6 @@ pub struct SteerTurnRequest {
     pub plans_under: Option<SessionAccessMode>,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct ChildTranscriptRequest<'a> {
-    pub project_id: &'a str,
-    pub chat_id: &'a str,
-    pub session_id: &'a str,
-    pub runtime_epoch: RuntimeEpoch,
-    pub item_id: &'a str,
-    pub child_thread_id: &'a str,
-}
-
 pub(crate) struct HeldSends {
     pub(crate) chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
     pub(crate) chat_id: String,
@@ -86,11 +75,6 @@ impl ProjectRoots for DirectProjectRoots {
     ) -> Result<ProjectRootAuthority, ProjectRootAcquisitionError> {
         database.project_root_authority_for(&self.project_id, self.generation, root_id)
     }
-}
-
-pub(crate) enum ColdActivateError {
-    Setup(AppError),
-    Session(sage_acp_service::CodexSessionError),
 }
 
 pub(crate) struct ColdActivateRequest<'a> {

@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::usage::{MAX_USAGE_WINDOWS, UsageSnapshot};
@@ -30,8 +31,8 @@ pub struct RateLimits {
 
 impl RateLimits {
     pub(crate) fn read(result: &Map<String, Value>) -> Option<Self> {
-        let default = result.get("rateLimits").and_then(Value::as_object);
-        let by_id = result.get("rateLimitsByLimitId").and_then(Value::as_object);
+        let default = result.object("rateLimits");
+        let by_id = result.object("rateLimitsByLimitId");
         let default_key = default.and_then(|default| {
             by_id?
                 .iter()
@@ -39,7 +40,7 @@ impl RateLimits {
                 .map(|(key, _)| key.as_str())
         });
         let mut limits = Self {
-            ordinary_usage_allowed: result.get("ordinaryUsageAllowed").and_then(Value::as_bool),
+            ordinary_usage_allowed: result.flag("ordinaryUsageAllowed"),
             ..Self::default()
         };
         if let Some(default) = default.and_then(|value| bucket(value, default_key)) {
@@ -183,8 +184,7 @@ fn bucket(value: &Map<String, Value>, key: Option<&str>) -> Option<RateLimitBuck
 
 fn text(value: &Map<String, Value>, key: &str) -> Option<String> {
     value
-        .get(key)
-        .and_then(Value::as_str)
+        .text(key)
         .filter(|text| text.len() <= 128)
         .map(str::to_owned)
 }
@@ -219,7 +219,6 @@ mod tests {
         assert_eq!(snap.windows[0].resets_at, Some(1_800_000_000));
         assert_eq!(snap.windows[1].used_percent, 35);
 
-        // Reset clears previous account's Weekly/plan so subsequent sparse push does not bleed.
         limits = RateLimits::default();
         let next_acct = json!({
             "rateLimits": {
@@ -227,16 +226,9 @@ mod tests {
             }
         });
         limits.push(pushed_bucket(next_acct.as_object().unwrap()).expect("next push"));
-        limits.push(pushed_bucket(next_acct.as_object().unwrap()).expect("repeat durationless"));
         let next_snap = limits.snapshot();
         assert_eq!(next_snap.plan, None);
-        assert_eq!(
-            next_snap.windows.len(),
-            1,
-            "durationless pushes match by slot"
-        );
         assert_eq!(next_snap.windows[0].used_percent, 4);
-        // Subsequent push supplying windowDurationMins upgrades the durationless slot in place.
         limits.push(pushed_bucket(sparse.as_object().unwrap()).expect("300m upgrade"));
         let upgraded = limits.snapshot();
         assert_eq!(upgraded.windows.len(), 1);

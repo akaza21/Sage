@@ -14,10 +14,12 @@ mod earlier_turns_ui;
 pub mod error_format;
 mod error_match;
 mod file_edits;
+mod find;
 mod find_cache;
 mod find_registry;
 mod finished_work;
 mod folded_attempts;
+mod folds;
 pub mod format;
 mod header;
 mod header_breadcrumb;
@@ -30,7 +32,8 @@ mod md_preprocess;
 mod md_style;
 mod md_view;
 mod message_as_answer;
-mod outline_rail;
+mod message_buttons;
+pub(crate) mod message_marks;
 mod pane_ops;
 mod pending_turn;
 mod pinned_request;
@@ -41,10 +44,9 @@ mod request_answers;
 mod request_frame;
 mod resize_anchor;
 mod resize_reveal;
-mod resize_target;
 mod retry_folding;
 mod return_banner;
-mod rollup;
+mod rewind_menu;
 mod scroll_owner;
 pub mod selectable_md;
 mod selection_overlay;
@@ -57,26 +59,31 @@ mod subagent_project;
 mod subagent_row;
 mod subagent_view;
 mod summary_box;
+pub(crate) mod text_drawing;
+mod thought;
 mod thread_links;
 mod tool_detail;
 mod tool_extra;
+mod tool_families;
 mod tool_groups;
 mod tool_net_rows;
 mod tool_rows;
 mod tool_wording;
+mod transcript;
 mod turn;
 pub(super) mod turn_actions;
+mod turn_ctx;
 mod turn_items;
+mod turn_window;
 mod user_bubble;
 mod user_bubble_body;
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Image, InteractiveElement, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, prelude::*,
+    AnyElement, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    Window, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -88,28 +95,25 @@ pub(crate) use self::draft::STARTER_PROMPTS;
 use self::draft::{ChatPaneRenderSnapshot, SnapshotCaptureArgs, make_overflow_toggle};
 pub use self::earlier_turns::{
     EarlierPageEntry, EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
-    MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore, compute_scroll_offset_after_top_change,
-    should_reattach_live_for_activity,
+    MAX_UNLOADED_NEWER_CURSORS, PageLoad, should_reattach_live_for_activity,
 };
 use self::find_cache::register_chat_find_invalidator;
-pub use self::find_cache::{
-    MAX_FIND_PARSE_CACHE, UnmountedFindParseCache, count_loaded_turns_find_matches,
-};
 pub use self::find_registry::RenderedFindRegistry;
 pub use self::header::FollowBottomState;
-use self::header::{FindMatch, render_find_bar, slot_owns_chat_controls, sync_find_bar_visibility};
 pub use self::header_breadcrumb::{MAX_INLINE_SUBAGENT_CRUMBS, compute_breadcrumb_crumbs};
 pub(crate) use self::image_cache::{decode_data_url_image, decode_workspace_image};
 pub use self::md_style::{
     CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
     CodeBlockCornerColors, chat_text_view_style, code_block_corner_colors,
 };
-use self::pending_turn::{handle_pane_focus_click, layout_with_overview};
+use self::pending_turn::handle_pane_focus_click;
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
     LoadedChatBodyProps, RenderLifecycleSync, render_loaded_chat_body, render_return_thread_banner,
     sync_render_lifecycle,
 };
+pub(crate) use self::scroll_owner::keep_text_in_place;
+pub(in crate::agent) use self::selection_overlay::add_citation;
 use self::shimmer::shimmer_phase_now;
 pub use self::subagent_project::{
     ProjectedChildTranscript, SUBAGENT_PAGE_TURNS, project_child_transcript_chunks,
@@ -117,36 +121,17 @@ pub use self::subagent_project::{
 pub(crate) use self::subagent_row::subagent_tooltip;
 use self::subagent_view::{render_right_pane_subagent, render_subagent_transcript_view};
 pub(crate) use self::summary_box::{Summary, SummaryBox};
-pub use self::tool_rows::{effective_shell_command_and_input, effective_shell_label};
-pub use self::user_bubble_body::{
-    UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
-};
+pub use self::user_bubble_body::{UserBubbleSegment, parse_user_bubble_segments};
 use super::composer::ComposerView;
-use super::composer::attachment_names::AttachmentNameCache;
 use super::{ChatSlot, resolve_slot_chat_id};
 use crate::state::WorkbenchState;
-
-type FindCacheKey = (Option<String>, u64, u64, u64, String);
 
 pub(crate) struct ChatPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) slot: ChatSlot,
     pub(crate) composer: Entity<ComposerView>,
     pub(super) scroll_handle: ScrollHandle,
-    pub(super) find_input: Entity<InputState>,
-    pub(super) find_debounced_query: String,
-    pub(super) find_debounce_task: Option<Task<()>>,
-    find_match_idx: usize,
-    pub(super) find_has_jumped: bool,
-    pub(super) find_pending_enter_jump: bool,
-    pub(super) find_jump_nonce: u64,
-    pub(super) find_temp_expanded_turn: Option<String>,
-    find_cache_key: Option<FindCacheKey>,
-    find_matches: Vec<FindMatch>,
-    find_match_items: HashSet<usize>,
-    find_parse_cache: UnmountedFindParseCache,
-    rendered_find_rev: u64,
-    pub(super) was_find_open: bool,
+    find: find::ChatFind,
     pub(super) approval_focus: FocusHandle,
     pub(super) approval_input: Entity<InputState>,
     answering: request_answers::Answering,
@@ -164,21 +149,19 @@ pub(crate) struct ChatPane {
     pub(super) tool_group_overrides: HashMap<String, bool>,
     pub(super) expanded_turns: HashSet<String>,
     pub(super) collapsed_image_strips: HashSet<String>,
-    pub(super) image_cache: HashMap<String, Option<Arc<Image>>>,
-    pub(super) image_cache_order: VecDeque<String>,
-    attachment_name_cache: AttachmentNameCache,
+    images: image_cache::ImageCache,
     earlier_turns: earlier_turns::EarlierTurnsState,
     last_live_turn_id: Option<String>,
     had_pending_send: bool,
-    scroll_turn_offset: usize,
+    turn_window: turn_window::TurnWindow,
+    transcript: Entity<transcript::Transcript>,
+    message_marks: Entity<message_marks::MessageMarks>,
     resize_anchor: resize_anchor::ResizeScrollTracker,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
     pub(super) chat_load_delay: crate::loading::DelayedLoadTracker,
     pub(super) crumb_overflow_open: bool,
-    pub(super) overview_docked_right: bool,
     pub(super) rewind_menu_turn_id: Option<String>,
-    pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
     subagent_ctx: subagent_row::SubagentRenderCtx,
     pub(super) artifact_card_cache: artifact_card::ArtifactCardCatalogCache,
     selection: selection_overlay::ChatSelectionState,
@@ -192,9 +175,8 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let pane = cx.weak_entity();
-        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, pane, window, cx));
-        let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat…"));
+        let (pane, weak_pane) = (cx.entity(), cx.weak_entity());
+        let composer = cx.new(|cx| ComposerView::new(state.clone(), slot, weak_pane, window, cx));
         let approval_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
         });
@@ -209,17 +191,10 @@ impl ChatPane {
                 this.pending_shimmer_task = None;
                 return;
             }
-            let cid = resolve_slot_chat_id(snap, this.slot);
-            let open =
-                snap.chat_find_open && slot_owns_chat_controls(snap, this.slot, cid.as_deref());
-            sync_find_bar_visibility(this, open, win, cx);
+            this.sync_find_open(this.find_is_shown(cx), win, cx);
             cx.notify();
         });
-        let find_sub = cx.subscribe(&find_input, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::Change => this.schedule_find_query_change(cx),
-            InputEvent::PressEnter { .. } => this.submit_find_enter(cx),
-            _ => {}
-        });
+        let focus_sub = cx.on_focus_lost(window, Self::keep_transcript_focus);
         let approval_sub = cx.subscribe_in(
             &approval_input,
             window,
@@ -231,24 +206,12 @@ impl ChatPane {
         );
 
         Self {
+            message_marks: message_marks::MessageMarks::beside(&pane, &state, slot, cx),
             state,
             slot,
             composer,
             scroll_handle: ScrollHandle::new(),
-            find_input,
-            find_debounced_query: String::new(),
-            find_debounce_task: None,
-            find_match_idx: 0,
-            find_has_jumped: false,
-            find_pending_enter_jump: false,
-            find_jump_nonce: 0,
-            find_temp_expanded_turn: None,
-            find_cache_key: None,
-            find_matches: Vec::new(),
-            find_match_items: HashSet::new(),
-            find_parse_cache: UnmountedFindParseCache::default(),
-            rendered_find_rev: 0,
-            was_find_open: false,
+            find: find::ChatFind::new(window, cx),
             approval_focus: cx.focus_handle(),
             approval_input,
             answering: Default::default(),
@@ -266,25 +229,22 @@ impl ChatPane {
             tool_group_overrides: HashMap::new(),
             expanded_turns: HashSet::new(),
             collapsed_image_strips: HashSet::new(),
-            image_cache: HashMap::new(),
-            image_cache_order: VecDeque::new(),
-            attachment_name_cache: AttachmentNameCache::default(),
+            images: Default::default(),
             earlier_turns: earlier_turns::EarlierTurnsState::default(),
             last_live_turn_id: None,
             had_pending_send: false,
-            scroll_turn_offset: 0,
+            turn_window: Default::default(),
+            transcript: cx.new(|cx| transcript::Transcript::new(&pane, cx)),
             resize_anchor: resize_anchor::ResizeScrollTracker::default(),
             shimmer_task: None,
             pending_shimmer_task: None,
             chat_load_delay: crate::loading::DelayedLoadTracker::default(),
             crumb_overflow_open: false,
-            overview_docked_right: false,
             rewind_menu_turn_id: None,
-            pending_jump_anchor: None,
             subagent_ctx: subagent_row::SubagentRenderCtx::default(),
             artifact_card_cache: Default::default(),
             selection: selection_overlay::ChatSelectionState::new(cx),
-            _subscriptions: vec![state_sub, find_sub, approval_sub],
+            _subscriptions: vec![state_sub, approval_sub, focus_sub],
         }
     }
 }
@@ -295,33 +255,25 @@ impl Render for ChatPane {
         if self.slot == ChatSlot::RightSubagent {
             return render_right_pane_subagent(self, &pane, window, cx);
         }
-        let (slot_tag, find_query) = (self.slot.tag(), self.find_debounced_query.clone());
-        let vp = window.viewport_size().map(f32::from);
-        let (chat_id, revision, is_split, pane_w, show_find, owns_overview) = {
+        let slot_tag = self.slot.tag();
+        let viewport_w = f32::from(window.viewport_size().width);
+        let (chat_id, revision, is_split, pane_w, show_find) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
-            let (split, pw) = pane_ops::slot_width(s, self.slot, vp.width);
-            let owns = slot_owns_chat_controls(s, self.slot, cid.as_deref());
-            let find_open = s.chat_find_open && owns;
-            (cid, s.projection_revision, split, pw, find_open, owns)
+            let (split, pw) = pane_ops::slot_width(s, self.slot, viewport_w);
+            let find = self.find_is_shown(cx);
+            (cid, s.projection_revision, split, pw, find)
         };
         sync_render_lifecycle(
             self,
             &RenderLifecycleSync {
                 chat_id: chat_id.as_deref(),
-                slot_tag,
                 revision,
                 show_find,
-                find_query: &find_query,
             },
-            &pane,
             window,
             cx,
         );
-        let active_find = self.find_matches.get(self.find_match_idx).copied();
-        let active_find_query =
-            (show_find && !find_query.is_empty()).then_some(find_query.as_str());
-
         let (has_live_turn, has_pending_send, has_messages) =
             pending_turn::pane_activity_flags(self.state.read(cx), self.slot, chat_id.as_deref());
         self.sync_shimmer_timer(has_live_turn, cx);
@@ -329,8 +281,6 @@ impl Render for ChatPane {
         let shimmer_phase = ((has_live_turn || has_pending_send) && !cx.reduce_motion())
             .then(shimmer_phase_now)
             .unwrap_or(0.0);
-        let effective_pane_w = self.resize_anchor.measured_width_px().unwrap_or(pane_w);
-        let overview = pending_turn::resolve_overview_dock(self, owns_overview, pane_w, cx);
         let snap = ChatPaneRenderSnapshot::capture(
             &self.state,
             SnapshotCaptureArgs {
@@ -338,7 +288,7 @@ impl Render for ChatPane {
                 slot_tag,
                 chat_id: chat_id.as_deref(),
                 is_split,
-                narrow: effective_pane_w <= 460.0,
+                narrow: (self.resize_anchor.measured_width()).unwrap_or(px(pane_w)) <= px(460.0),
                 overflow_open: self.crumb_overflow_open,
                 on_toggle_overflow: make_overflow_toggle(pane.clone()),
             },
@@ -354,14 +304,14 @@ impl Render for ChatPane {
         } else if has_messages || has_pending_send {
             self.chat_load_delay.reset();
             let props = LoadedChatBodyProps {
-                chat_id: chat_id.as_deref(),
+                chat_id: chat_id.clone(),
                 harness_brand: snap.harness_brand,
-                active_pid: snap.active_pid.as_deref(),
-                active_find,
-                find_query: active_find_query,
+                active_pid: snap.active_pid.clone(),
+                active_find: self.find.current(),
+                find_query: self.find.query().filter(|_| show_find),
                 shimmer_phase,
             };
-            render_loaded_chat_body(self, &props, &palette, &pane, window, cx)
+            render_loaded_chat_body(self, props, &palette, &pane, window, cx)
         } else {
             load_state::render_unloaded_chat_body(
                 self,
@@ -387,25 +337,16 @@ impl Render for ChatPane {
             .when_some(snap.return_pill, |this, o| {
                 this.child(render_return_thread_banner(o.title, &self.state, &palette))
             })
-            .when(show_find, |this| {
-                this.child(render_find_bar(
-                    &self.state,
-                    &self.find_input,
-                    self.find_match_idx,
-                    self.find_matches.len(),
-                    self.has_unloaded_history(cx),
-                    &palette,
-                    &pane,
-                ))
-            })
-            .child(layout_with_overview(
-                self,
-                &pane,
-                body,
-                (overview, vp.height),
-                palette,
-                cx,
-            ))
+            .children(show_find.then(|| self.render_find_bar(&palette, cx)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .overflow_hidden()
+                    .child(self.render_width_probe(cx))
+                    .child(body),
+            )
             .into_any_element()
     }
 }

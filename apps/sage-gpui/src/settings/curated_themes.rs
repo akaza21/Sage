@@ -2,17 +2,18 @@
 //! Each theme pairs a surface palette with a harmonious accent so every preset looks
 //! intentional out of the box without raw manual accent swatch tweaking.
 
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Context, Div, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
     px, rgb,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_workbench_store::UiTheme;
 
+use super::rows::{muted_text, row_title};
 use crate::theme::{DarkThemePreset, SagePalette};
+use crate::ui::KeyboardStop as _;
+use crate::ui::tinted_icon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CuratedTheme {
@@ -26,80 +27,63 @@ pub struct CuratedTheme {
     pub shell_rgb: u32,
     pub surface_rgb: u32,
     pub accent_rgb: u32,
-    pub is_split_preview: bool,
 }
 
+const CHARCOAL: CuratedTheme = CuratedTheme {
+    id: "linear-charcoal",
+    label: "Linear Charcoal",
+    caption: "Deep charcoal & blue",
+    ui_theme: UiTheme::Dark,
+    dark_preset: DarkThemePreset::Warm,
+    dark_accent_hex: "#4B8CE6",
+    light_accent_hex: "#2563EB",
+    shell_rgb: 0x09090A,
+    surface_rgb: 0x1A1A1B,
+    accent_rgb: 0x4B8CE6,
+};
+
 pub const CURATED_THEMES: &[CuratedTheme] = &[
-    CuratedTheme {
-        id: "linear-charcoal",
-        label: "Linear Charcoal",
-        caption: "Deep charcoal & blue",
-        ui_theme: UiTheme::Dark,
-        dark_preset: DarkThemePreset::Warm,
-        dark_accent_hex: "#4B8CE6",
-        light_accent_hex: "#2563EB",
-        shell_rgb: 0x09090A,
-        surface_rgb: 0x1A1A1B,
-        accent_rgb: 0x4B8CE6,
-        is_split_preview: false,
-    },
+    CHARCOAL,
     CuratedTheme {
         id: "obsidian",
         label: "Obsidian",
         caption: "Pitch black & violet",
-        ui_theme: UiTheme::Dark,
         dark_preset: DarkThemePreset::Original,
         dark_accent_hex: "#A78BFA",
         light_accent_hex: "#7C3AED",
         shell_rgb: 0x070708,
         surface_rgb: 0x131317,
         accent_rgb: 0xA78BFA,
-        is_split_preview: false,
+        ..CHARCOAL
     },
     CuratedTheme {
         id: "warm-slate",
         label: "Warm Slate",
         caption: "Warm stone & emerald",
-        ui_theme: UiTheme::Dark,
-        dark_preset: DarkThemePreset::Warm,
         dark_accent_hex: "#34D399",
         light_accent_hex: "#059669",
-        shell_rgb: 0x09090A,
-        surface_rgb: 0x1A1A1B,
         accent_rgb: 0x34D399,
-        is_split_preview: false,
+        ..CHARCOAL
     },
     CuratedTheme {
         id: "light",
         label: "Light",
         caption: "Crisp daylight paper",
         ui_theme: UiTheme::Light,
-        dark_preset: DarkThemePreset::Warm,
-        dark_accent_hex: "#4B8CE6",
-        light_accent_hex: "#2563EB",
         shell_rgb: 0xF4F4F5,
         surface_rgb: 0xFFFFFF,
         accent_rgb: 0x2563EB,
-        is_split_preview: false,
+        ..CHARCOAL
     },
     CuratedTheme {
         id: "system",
         label: "System",
         caption: "Match OS appearance",
         ui_theme: UiTheme::System,
-        dark_preset: DarkThemePreset::Warm,
-        dark_accent_hex: "#4B8CE6",
-        light_accent_hex: "#2563EB",
-        shell_rgb: 0x09090A,
         surface_rgb: 0xF4F4F5,
-        accent_rgb: 0x4B8CE6,
-        is_split_preview: true,
+        ..CHARCOAL
     },
 ];
-
-pub fn curated_theme_by_id(id: &str) -> Option<&'static CuratedTheme> {
-    CURATED_THEMES.iter().find(|t| t.id == id)
-}
 
 /// Resolves the active curated theme ID from persisted theme + dark preset + dark accent.
 pub fn active_curated_theme_id(
@@ -143,52 +127,102 @@ pub(crate) fn curated_theme_grid_cols(available_w: f32) -> u16 {
 /// Renders the 5 cohesive curated theme cards in a responsive equal-track grid (`3` / `2` / `1`
 /// columns) sized from the grid's actual laid-out width (not viewport chrome estimates).
 /// Calls `on_cols_change` on the next frame only when the column count changes (zero layout loop).
-pub(crate) fn render_curated_theme_grid(
+pub(super) fn render_curated_theme_grid<V: 'static>(
     id_prefix: &'static str,
     active_id: &str,
     cols: u16,
     palette: SagePalette,
-    on_cols_change: impl Fn(u16, &mut App) + 'static,
-    on_select: impl Fn(CuratedTheme, &mut Window, &mut App) + Clone + 'static,
-) -> AnyElement {
+    cx: &Context<V>,
+    set_cols: fn(&mut V, u16),
+    choose: fn(&mut V, CuratedTheme, &mut Window, &mut Context<V>),
+) -> Div {
     let cols = cols.clamp(1, 3);
-    let on_cols_change = Rc::new(on_cols_change);
+    let view = cx.weak_entity();
     let width_probe = canvas(
         move |bounds, _, cx| {
-            let cur_w = f32::from(bounds.size.width);
-            if cur_w <= 1.0 {
-                return;
-            }
-            let next = curated_theme_grid_cols(cur_w);
-            if next != cols {
-                let cb = Rc::clone(&on_cols_change);
-                cx.defer(move |cx| cb(next, cx));
+            let width = f32::from(bounds.size.width);
+            let fitting = curated_theme_grid_cols(width);
+            if width > 1.0 && fitting != cols {
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        set_cols(view, fitting);
+                        cx.notify();
+                    });
+                });
             }
         },
         |_, _, _, _| {},
     )
     .absolute()
     .inset_0();
+    let tiles = CURATED_THEMES.iter().map(|theme| {
+        let selected = active_id == theme.id;
+        render_theme_tile(id_prefix, *theme, selected, palette)
+            .on_click(cx.listener(move |view, _, window, cx| choose(view, *theme, window, cx)))
+    });
+    div().relative().w_full().child(width_probe).child(
+        div()
+            .grid()
+            .grid_cols(cols)
+            .w_full()
+            .gap(px(THEME_GRID_GAP))
+            .children(tiles),
+    )
+}
 
-    div()
-        .relative()
+fn render_preview(theme: CuratedTheme, palette: SagePalette) -> Div {
+    let bar = |height: f32, color: u32| div().h(px(height)).rounded_full().bg(rgb(color));
+    let frame = h_flex()
         .w_full()
-        .child(width_probe)
+        .h(px(46.0))
+        .rounded(px(6.0))
+        .overflow_hidden()
+        .border_1()
+        .border_color(palette.hairline);
+    let surface = |color| {
+        let surface = v_flex().h_full().bg(rgb(color)).p(px(6.0));
+        surface.justify_between()
+    };
+    if theme.ui_theme == UiTheme::System {
+        let half = |color, line, accent| {
+            surface(color)
+                .w_1_2()
+                .child(bar(4.0, line).w(px(22.0)))
+                .child(bar(5.0, accent).w(px(14.0)))
+        };
+        return frame
+            .child(half(theme.shell_rgb, 0x3F3F46, theme.accent_rgb))
+            .child(half(theme.surface_rgb, 0xD4D4D8, 0x2563EB));
+    }
+    let (line, muted_line) = match theme.ui_theme {
+        UiTheme::Light => (0xD4D4DA, 0xE6E6EA),
+        _ => (0x323236, 0x26262A),
+    };
+    frame
+        .bg(rgb(theme.shell_rgb))
         .child(
-            div()
-                .grid()
-                .grid_cols(cols)
-                .w_full()
-                .gap(px(THEME_GRID_GAP))
-                .children(CURATED_THEMES.iter().copied().map(|theme| {
-                    let selected = active_id == theme.id;
-                    let cb = on_select.clone();
-                    render_theme_tile(id_prefix, theme, selected, palette, move |win, cx| {
-                        cb(theme, win, cx);
-                    })
-                })),
+            v_flex()
+                .w(px(26.0))
+                .h_full()
+                .bg(rgb(theme.shell_rgb))
+                .border_r_1()
+                .border_color(rgb(muted_line))
+                .p(px(5.0))
+                .gap(px(4.0))
+                .child(bar(3.5, line).w_full())
+                .child(bar(3.5, muted_line).w(px(12.0))),
         )
-        .into_any_element()
+        .child(
+            surface(theme.surface_rgb)
+                .flex_1()
+                .child(
+                    h_flex()
+                        .gap(px(4.0))
+                        .child(bar(6.0, theme.accent_rgb).w(px(6.0)))
+                        .child(bar(4.0, line).w(px(28.0))),
+                )
+                .child(bar(4.0, muted_line).w(px(42.0))),
+        )
 }
 
 fn render_theme_tile(
@@ -196,122 +230,7 @@ fn render_theme_tile(
     theme: CuratedTheme,
     selected: bool,
     palette: SagePalette,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let preview = if theme.is_split_preview {
-        h_flex()
-            .w_full()
-            .h(px(46.0))
-            .rounded(px(6.0))
-            .overflow_hidden()
-            .border_1()
-            .border_color(palette.hairline)
-            .child(
-                v_flex()
-                    .w_1_2()
-                    .h_full()
-                    .bg(rgb(theme.shell_rgb))
-                    .p(px(6.0))
-                    .justify_between()
-                    .child(
-                        div()
-                            .h(px(4.0))
-                            .w(px(22.0))
-                            .rounded_full()
-                            .bg(rgb(0x3F3F46)),
-                    )
-                    .child(
-                        div()
-                            .h(px(5.0))
-                            .w(px(14.0))
-                            .rounded_full()
-                            .bg(rgb(theme.accent_rgb)),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .w_1_2()
-                    .h_full()
-                    .bg(rgb(theme.surface_rgb))
-                    .p(px(6.0))
-                    .justify_between()
-                    .child(
-                        div()
-                            .h(px(4.0))
-                            .w(px(22.0))
-                            .rounded_full()
-                            .bg(rgb(0xD4D4D8)),
-                    )
-                    .child(
-                        div()
-                            .h(px(5.0))
-                            .w(px(14.0))
-                            .rounded_full()
-                            .bg(rgb(0x2563EB)),
-                    ),
-            )
-            .into_any_element()
-    } else {
-        let is_light = theme.ui_theme == UiTheme::Light;
-        let line_color = if is_light { 0xD4D4DA } else { 0x323236 };
-        let muted_line = if is_light { 0xE6E6EA } else { 0x26262A };
-        h_flex()
-            .w_full()
-            .h(px(46.0))
-            .rounded(px(6.0))
-            .overflow_hidden()
-            .border_1()
-            .border_color(palette.hairline)
-            .bg(rgb(theme.shell_rgb))
-            .child(
-                v_flex()
-                    .w(px(26.0))
-                    .h_full()
-                    .bg(rgb(theme.shell_rgb))
-                    .border_r_1()
-                    .border_color(rgb(muted_line))
-                    .p(px(5.0))
-                    .gap(px(4.0))
-                    .child(div().h(px(3.5)).w_full().rounded_full().bg(rgb(line_color)))
-                    .child(
-                        div()
-                            .h(px(3.5))
-                            .w(px(12.0))
-                            .rounded_full()
-                            .bg(rgb(muted_line)),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .h_full()
-                    .bg(rgb(theme.surface_rgb))
-                    .p(px(6.0))
-                    .justify_between()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(div().size(px(6.0)).rounded_full().bg(rgb(theme.accent_rgb)))
-                            .child(
-                                div()
-                                    .h(px(4.0))
-                                    .w(px(28.0))
-                                    .rounded_full()
-                                    .bg(rgb(line_color)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h(px(4.0))
-                            .w(px(42.0))
-                            .rounded_full()
-                            .bg(rgb(muted_line)),
-                    ),
-            )
-            .into_any_element()
-    };
-
+) -> Stateful<Div> {
     let tile_id = SharedString::from(format!("{id_prefix}-{}", theme.id));
     let tile_sel = tile_id.clone();
     v_flex()
@@ -324,6 +243,7 @@ fn render_theme_tile(
         .rounded(px(9.0))
         .border_1()
         .cursor_pointer()
+        .choice_stop(theme.label, selected, &palette)
         .when(selected, |el| {
             el.bg(palette.row_selected)
                 .border_color(palette.hairline_strong)
@@ -336,11 +256,9 @@ fn render_theme_tile(
                         .border_color(palette.hairline_strong)
                 })
         })
-        .on_click(move |_, win, cx| on_click(win, cx))
-        .child(preview)
+        .child(render_preview(theme, palette))
         .child(
             h_flex()
-                .items_center()
                 .justify_between()
                 .gap(px(4.0))
                 .child(
@@ -349,20 +267,11 @@ fn render_theme_tile(
                         .min_w_0()
                         .gap(px(1.0))
                         .child(
-                            div()
+                            row_title(theme.label, palette)
                                 .text_size(px(12.0))
-                                .font_medium()
-                                .text_color(palette.text_primary)
-                                .truncate()
-                                .child(theme.label),
+                                .truncate(),
                         )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(palette.text_muted)
-                                .truncate()
-                                .child(theme.caption),
-                        ),
+                        .child(muted_text(px(10.5), theme.caption, palette).truncate()),
                 )
                 .when(selected, |row| {
                     row.child(
@@ -374,13 +283,8 @@ fn render_theme_tile(
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
-                            .child(
-                                Icon::new(IconName::Check)
-                                    .size(px(9.5))
-                                    .text_color(palette.text_inverse),
-                            ),
+                            .child(tinted_icon(IconName::Check, 9.5, palette.text_inverse)),
                     )
                 }),
         )
-        .into_any_element()
 }

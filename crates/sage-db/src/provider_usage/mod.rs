@@ -11,8 +11,10 @@ use std::{
 
 use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 
 use queries::{prune_quota_harnesses, prune_spend_rows};
 use schema::{configure_connection, reject_sidecar_aliases};
@@ -61,12 +63,6 @@ impl ProviderUsageStore {
         })
     }
 
-    pub fn shrink_memory(&self) {
-        if let Ok(conn) = self.connection.try_lock() {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
-    }
-
     pub fn record_harness_quota(&self, record: &HarnessQuotaRecord) -> AppResult<()> {
         let harness_id = truncate_utf8(&record.harness_id, 128);
         if harness_id.is_empty() {
@@ -82,7 +78,7 @@ impl ProviderUsageStore {
             .filter(|value| value.is_finite() && *value >= 0.0);
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
-        tx.execute(
+        tx.run(
             "INSERT INTO harness_quota_snapshots(harness_id, plan, limit_reached, remaining_credits, updated_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(harness_id) DO UPDATE SET
@@ -97,14 +93,12 @@ impl ProviderUsageStore {
                 remaining_credits,
                 record.updated_at_ms.max(0)
             ],
-        )
-        .db()?;
+        )?;
         if !record.windows.is_empty() {
-            tx.execute(
+            tx.run(
                 "DELETE FROM harness_quota_windows WHERE harness_id = ?1",
                 params![harness_id],
-            )
-            .db()?;
+            )?;
             for window in record.windows.iter().take(MAX_QUOTA_WINDOWS_PER_HARNESS) {
                 if window.window_minutes <= 0 {
                     continue;
@@ -114,7 +108,7 @@ impl ProviderUsageStore {
                     .as_deref()
                     .map(|value| truncate_utf8(value, 64))
                     .unwrap_or_default();
-                tx.execute(
+                tx.run(
                     "INSERT INTO harness_quota_windows(
                        harness_id, window_minutes, label, used_percent, resets_at_ms, updated_at_ms
                      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -130,13 +124,11 @@ impl ProviderUsageStore {
                         window.resets_at_ms.filter(|ts| *ts > 0),
                         record.updated_at_ms.max(0)
                     ],
-                )
-                .db()?;
+                )?;
             }
         }
         prune_quota_harnesses(&tx)?;
-        tx.commit().db()?;
-        Ok(())
+        tx.commit().db()
     }
 
     /// Clears persisted quota snapshot and windows for a harness (e.g. after explicit sign-out or API billing).
@@ -147,18 +139,15 @@ impl ProviderUsageStore {
         }
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
-        tx.execute(
+        tx.run(
             "DELETE FROM harness_quota_windows WHERE harness_id = ?1",
             params![harness_id],
-        )
-        .db()?;
-        tx.execute(
+        )?;
+        tx.run(
             "DELETE FROM harness_quota_snapshots WHERE harness_id = ?1",
             params![harness_id],
-        )
-        .db()?;
-        tx.commit().db()?;
-        Ok(())
+        )?;
+        tx.commit().db()
     }
 
     /// Merges a single live quota window into SQLite without removing or re-stamping sibling windows.
@@ -180,7 +169,7 @@ impl ProviderUsageStore {
         let ts = updated_at_ms.max(0);
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
-        tx.execute(
+        tx.run(
             "INSERT INTO harness_quota_snapshots(harness_id, plan, limit_reached, updated_at_ms)
              VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(harness_id) DO UPDATE SET
@@ -188,14 +177,13 @@ impl ProviderUsageStore {
                limit_reached = excluded.limit_reached,
                updated_at_ms = excluded.updated_at_ms",
             params![harness_id, plan, i64::from(limit_reached), ts],
-        )
-        .db()?;
+        )?;
         let label = window
             .label
             .as_deref()
             .map(|value| truncate_utf8(value, 64))
             .unwrap_or_default();
-        tx.execute(
+        tx.run(
             "INSERT INTO harness_quota_windows(
                harness_id, window_minutes, label, used_percent, resets_at_ms, updated_at_ms
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -211,9 +199,8 @@ impl ProviderUsageStore {
                 window.resets_at_ms.filter(|value| *value > 0),
                 ts
             ],
-        )
-        .db()?;
-        tx.execute(
+        )?;
+        tx.run(
             "DELETE FROM harness_quota_windows
              WHERE harness_id = ?1 AND rowid NOT IN (
                SELECT rowid FROM harness_quota_windows
@@ -222,11 +209,9 @@ impl ProviderUsageStore {
                LIMIT ?2
              )",
             params![harness_id, MAX_QUOTA_WINDOWS_PER_HARNESS as i64],
-        )
-        .db()?;
+        )?;
         prune_quota_harnesses(&tx)?;
-        tx.commit().db()?;
-        Ok(())
+        tx.commit().db()
     }
 
     pub fn record_turn_spend(&self, spend: &TurnSpendInput) -> AppResult<()> {
@@ -249,7 +234,7 @@ impl ProviderUsageStore {
         let recorded_at_ms = spend.recorded_at_ms.max(0);
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
-        tx.execute(
+        tx.run(
             "INSERT INTO provider_turn_spend(
                session_id, runtime_epoch, turn_id, harness_id, provider_id, model_id,
                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
@@ -310,11 +295,9 @@ impl ProviderUsageStore {
                 sanitize_usd(spend.cost_usd),
                 recorded_at_ms
             ],
-        )
-        .db()?;
+        )?;
         prune_spend_rows(&tx, recorded_at_ms)?;
-        tx.commit().db()?;
-        Ok(())
+        tx.commit().db()
     }
 
     pub(crate) fn backfill_from_sage_connection(
@@ -323,12 +306,11 @@ impl ProviderUsageStore {
         now_ms: i64,
     ) -> AppResult<usize> {
         {
-            let existing: i64 = self
-                .lock()
-                .query_row("SELECT COUNT(*) FROM provider_turn_spend", [], |row| {
-                    row.get(0)
-                })
-                .db()?;
+            let existing: i64 =
+                self.lock()
+                    .one("SELECT COUNT(*) FROM provider_turn_spend", [], |row| {
+                        row.get(0)
+                    })?;
             if existing > 0 {
                 return Ok(0);
             }
@@ -352,13 +334,12 @@ impl ProviderUsageStore {
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
         if daily_cap.is_none() && weekly_cap.is_none() {
-            tx.execute(
+            tx.run(
                 "DELETE FROM provider_spend_budgets WHERE provider_id = ?1",
                 params![provider_id],
-            )
-            .db()?;
+            )?;
         } else {
-            tx.execute(
+            tx.run(
                 "INSERT INTO provider_spend_budgets(
                    provider_id, daily_usd_cap, weekly_usd_cap, updated_at_ms
                  ) VALUES (?1, ?2, ?3, ?4)
@@ -372,9 +353,8 @@ impl ProviderUsageStore {
                     weekly_cap,
                     input.updated_at_ms.max(0)
                 ],
-            )
-            .db()?;
-            tx.execute(
+            )?;
+            tx.run(
                 "DELETE FROM provider_spend_budgets
                  WHERE provider_id NOT IN (
                    SELECT provider_id FROM provider_spend_budgets
@@ -382,11 +362,9 @@ impl ProviderUsageStore {
                    LIMIT ?1
                  )",
                 params![MAX_SPEND_BUDGETS as i64],
-            )
-            .db()?;
+            )?;
         }
-        tx.commit().db()?;
-        Ok(())
+        tx.commit().db()
     }
 
     pub fn query_summary(&self, now_ms: i64) -> AppResult<ProviderUsageSummary> {
@@ -395,8 +373,6 @@ impl ProviderUsageStore {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.connection)
     }
 }

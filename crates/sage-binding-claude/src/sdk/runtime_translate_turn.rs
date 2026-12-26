@@ -16,7 +16,9 @@ use super::progress::{
 use super::{SdkTranslator, TrackedTool, TurnIds};
 use crate::SIGN_IN_REMEDIATION;
 use sage_acp_core::redact_reply;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper};
+use sage_acp_core::{
+    AdapterEvent, AdapterRuntimeError, OrAdapterError, RefusalDetail, ResourceMapper,
+};
 use sage_acp_core::{
     normalized_label_text, sanitized_command_output, sanitized_content_output,
     sanitized_read_output,
@@ -47,7 +49,7 @@ impl SdkTranslator {
         } = start;
         self.ensure_running(identity, out)?;
         self.close_thought(identity, out)?;
-        self.flush_open_streams_before_tool(identity, out)?;
+        out.extend(identity.replies(self.replies.held_back())?);
         match self.tools.lookup(&id) {
             sage_acp_core::ToolLookup::Present(_) => {
                 if !self.can_enrich_tracked_tool(&id, &input) {
@@ -65,8 +67,7 @@ impl SdkTranslator {
         let (label, generic_label) = match diff_label {
             Some(l) => (l, false),
             None => (
-                normalized_label_text::<512>("toolLabel", &spec.label)
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+                normalized_label_text::<512>("toolLabel", &spec.label).or_frame()?,
                 spec.generic_label,
             ),
         };
@@ -244,111 +245,71 @@ impl SdkTranslator {
         }
         self.ensure_running(identity, out)?;
         let succeeded = matches!(outcome, TurnOutcome::Completed);
-        self.close_open_items(succeeded, identity, out)?;
+        out.extend(identity.replies(self.replies.close_all(succeeded))?);
         self.diffs
             .drain_remaining(succeeded, resources, &|k| identity.item_id(k), out)?;
-        match outcome {
+        let (detail, advice) = match outcome {
             TurnOutcome::Completed => {
-                out.push(AdapterEvent::Turn {
-                    id: identity.turn_id()?,
-                    state: TurnState::Completed,
-                });
+                return self.finish_turn(TurnState::Completed, identity, out);
             }
             TurnOutcome::Cancelled => {
-                out.push(AdapterEvent::Turn {
-                    id: identity.turn_id()?,
-                    state: TurnState::Cancelled,
-                });
+                return self.finish_turn(TurnState::Cancelled, identity, out);
             }
-            TurnOutcome::MaxTokens { detail } => {
-                let formatted = sage_acp_core::format_provider_error(&detail);
-                let msg = clean_terminal_message(&formatted.headline);
-                out.push(AdapterEvent::TerminalReason {
-                    id: identity.turn_id()?,
-                    reason: formatted.reason,
-                    message: msg,
-                    remediation: formatted.remediation.or(Some(
-                        "Output reached the model's token limit. Ask the agent to continue.",
-                    )),
-                    resets_at_ms: None,
-                });
-                out.push(AdapterEvent::Turn {
-                    id: identity.turn_id()?,
-                    state: TurnState::Failed,
-                });
-            }
-            TurnOutcome::MaxTurns { detail } => {
-                let formatted = sage_acp_core::format_provider_error(&detail);
-                let msg = clean_terminal_message(&formatted.headline);
-                out.push(AdapterEvent::TerminalReason {
-                    id: identity.turn_id()?,
-                    reason: formatted.reason,
-                    message: msg,
-                    remediation: formatted.remediation.or(Some(
-                        "Reached turn limit before finishing. Send another message to continue.",
-                    )),
-                    resets_at_ms: None,
-                });
-                out.push(AdapterEvent::Turn {
-                    id: identity.turn_id()?,
-                    state: TurnState::Failed,
-                });
-            }
-            TurnOutcome::Refusal { detail } => {
-                let formatted = sage_acp_core::format_provider_error(&detail);
-                let msg = clean_terminal_message(&formatted.headline);
-                out.push(AdapterEvent::TerminalReason {
-                    id: identity.turn_id()?,
-                    reason: formatted.reason,
-                    message: msg,
-                    remediation: formatted.remediation.or(Some(
-                        "The model declined this request. Rephrase your prompt or switch models.",
-                    )),
-                    resets_at_ms: None,
-                });
-                out.push(AdapterEvent::Turn {
-                    id: identity.turn_id()?,
-                    state: TurnState::Failed,
-                });
-            }
-            TurnOutcome::Failed { detail } => {
-                let formatted = sage_acp_core::format_provider_error(&detail);
-                let msg = clean_terminal_message(&formatted.headline);
-                if let Some(ref text) = msg {
-                    let err_key = ExternalId::new(
-                        "externalItemId",
-                        format!("error:{}", self.turn_scope.as_deref().unwrap_or("turn")),
-                    )
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
-                    out.push(AdapterEvent::Item {
-                        id: identity.item_id(&err_key)?,
-                        lifecycle: ItemLifecycle::Failed,
-                        tool_state: None,
-                        payload: NormalizedPayload::Error {
-                            kind: None,
-                            code: SafeText::new("errorCode", "claude_error")
-                                .map_err(|_| AdapterRuntimeError::Frame)?,
-                            message: SafeText::new("errorMessage", text.as_str())
-                                .map_err(|_| AdapterRuntimeError::Frame)?,
-                            retryable: false,
-                            reason: None,
-                        },
-                    });
-                }
-                out.push(AdapterEvent::TerminalReason {
-                    id: identity.turn_id()?,
-                    reason: formatted.reason,
-                    message: msg,
-                    remediation: formatted.remediation,
-                    resets_at_ms: None,
-                });
-                out.push(AdapterEvent::Turn {
-                    id: identity.turn_id()?,
-                    state: TurnState::Failed,
-                });
-            }
-            TurnOutcome::AuthRequired { .. } => unreachable!("handled above"),
+            TurnOutcome::MaxTokens { detail } => (
+                detail,
+                Some("Output reached the model's token limit. Ask the agent to continue."),
+            ),
+            TurnOutcome::MaxTurns { detail } => (
+                detail,
+                Some("Reached turn limit before finishing. Send another message to continue."),
+            ),
+            TurnOutcome::Refusal { detail } => (
+                detail,
+                Some("The model declined this request. Rephrase your prompt or switch models."),
+            ),
+            TurnOutcome::Failed { detail } | TurnOutcome::AuthRequired { detail } => (detail, None),
+        };
+        let formatted = sage_acp_core::format_provider_error(&detail);
+        let message = clean_terminal_message(&formatted.headline);
+        if let (Some(text), None) = (&message, advice) {
+            let err_key = ExternalId::new(
+                "externalItemId",
+                format!("error:{}", self.turn_scope.as_deref().unwrap_or("turn")),
+            )
+            .or_frame()?;
+            out.push(AdapterEvent::Item {
+                id: identity.item_id(&err_key)?,
+                lifecycle: ItemLifecycle::Failed,
+                tool_state: None,
+                payload: NormalizedPayload::Error {
+                    kind: None,
+                    code: SafeText::new("errorCode", "claude_error").or_frame()?,
+                    message: SafeText::new("errorMessage", text.as_str()).or_frame()?,
+                    retryable: false,
+                    reason: None,
+                },
+            });
         }
+        out.push(AdapterEvent::TerminalReason {
+            id: identity.turn_id()?,
+            reason: formatted.reason,
+            message,
+            remediation: formatted.remediation.or(advice),
+            resets_at_ms: None,
+        });
+        self.finish_turn(TurnState::Failed, identity, out)
+    }
+
+    fn finish_turn(
+        &mut self,
+        state: TurnState,
+        identity: &TurnIds<'_>,
+        out: &mut Vec<AdapterEvent>,
+    ) -> Result<Option<RefusalDetail>, AdapterRuntimeError> {
+        out.push(AdapterEvent::Turn {
+            id: identity.turn_id()?,
+            state,
+        });
         self.turn_scope = None;
         self.turn_running_emitted = false;
         self.clear_turn_items();

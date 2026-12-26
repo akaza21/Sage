@@ -12,9 +12,8 @@ use sage_domain::project::{BootstrapSnapshot, ProjectSummary, ProjectSwitchReque
 use sage_project::conservative_overlap_key;
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
-    ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore, ChatMoveStore,
-    ChatPinStore, ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
-    is_archived_chat,
+    ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore,
+    ProjectCreateStore, ProjectRegistryStore, WorkbenchStore, is_archived_chat,
 };
 
 use crate::git_worktrees::folder_key;
@@ -185,25 +184,32 @@ impl LocalHostEngine {
     pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
         let _saving = self.lock_layout();
         let layout = self.database().project_layout(project_id)?;
-        self.database().rename_chat(&RenameChatRequest {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            title: title.to_owned(),
-            current_layout: layout,
-        })
+        sage_workbench_store::rename_chat(
+            self.database(),
+            &RenameChatRequest {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+                title: title.to_owned(),
+                current_layout: layout,
+            },
+        )
     }
 
     pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
         let _saving = self.lock_layout();
-        self.database().pin_chat(&PinChatRequest {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-        })
+        sage_workbench_store::toggle_chat_pin(
+            self.database(),
+            &PinChatRequest {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+            },
+        )
     }
 
     pub fn ensure_chat_pinned(&self, project_id: &str, chat_id: &str) -> AppResult<bool> {
         let _saving = self.lock_layout();
-        self.database().set_chat_pinned(
+        sage_workbench_store::set_chat_pinned(
+            self.database(),
             &PinChatRequest {
                 project_id: project_id.to_owned(),
                 chat_id: chat_id.to_owned(),
@@ -232,7 +238,16 @@ impl LocalHostEngine {
         if let Err(error) = self.settings().remember_archived_thread(chat_id, &chats) {
             tracing::warn!(%error, "the chats of an archived thread are listed one by one");
         }
-        Ok(chats.into_iter().map(|chat| chat.chat_id).collect())
+        let chats: Vec<_> = chats.into_iter().map(|chat| chat.chat_id).collect();
+        let held: Vec<_> = chats.iter().map(|chat| self.hold_sends(chat)).collect();
+        let engine = self.clone();
+        self.inner.tokio.spawn_blocking(move || {
+            engine
+                .acp()
+                .release_idle_runtimes(std::time::Instant::now());
+            drop(held);
+        });
+        Ok(chats)
     }
 
     pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
@@ -302,12 +317,15 @@ impl LocalHostEngine {
     ) -> AppResult<()> {
         let saving = self.lock_layout();
         let layout = self.database().project_layout(source_project_id)?;
-        self.database().move_chat(&MoveChatRequest {
-            project_id: source_project_id.to_owned(),
-            target_project_id: target_project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            current_layout: layout,
-        })?;
+        sage_workbench_store::move_chat(
+            self.database(),
+            &MoveChatRequest {
+                project_id: source_project_id.to_owned(),
+                target_project_id: target_project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+                current_layout: layout,
+            },
+        )?;
         sage_workbench_store::cleanup_empty_private_chats(self.database());
         drop(saving);
         self.sync_active_project_to_acp();

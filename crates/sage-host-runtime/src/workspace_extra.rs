@@ -189,7 +189,7 @@ impl LocalHostEngine {
             rules: self.search_rules(project_id)?,
             ..options.clone()
         };
-        search_workspaces(project_id, workspaces, query, &options, control)
+        search_workspaces(&workspaces, query, &options, control)
     }
 
     pub(crate) fn search_rules(&self, project_id: &str) -> AppResult<SearchRules> {

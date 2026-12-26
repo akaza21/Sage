@@ -1,53 +1,58 @@
-use std::time::Instant;
+use sage_core::sync::lock;
+use std::{sync::MutexGuard, time::Instant};
 
-use crate::service::live_lanes::Lane;
+use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_core::{TreeExit, runtime_stopped};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::{CoordinatorShutdownHandoff, SessionTreeLease, ZeroProcessProof};
-use sage_acp_store::ActivationAbortCategory;
+use sage_acp_runtime::{HostError, ZeroProcessProof};
 
-use super::types::{ActivationAbortIntent, PendingCodexRecovery};
+use super::{
+    helpers::recovery_required,
+    types::{AbortedStart, PendingCodexRecovery},
+};
 
 impl Lane<'_> {
+    pub(super) fn recovery_slot(&self) -> MutexGuard<'_, Option<PendingCodexRecovery>> {
+        lock(&self.codex_recovery)
+    }
+
     pub(super) fn retain_codex_recovery(&self, recovery: PendingCodexRecovery) {
-        let mut retained = self
-            .codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut retained = self.recovery_slot();
         if retained.is_none() {
             *retained = Some(recovery);
         }
     }
 
-    pub(super) fn reclaim_zero_process_runner_capacity(
+    pub(super) fn needs_recovery(
         &self,
-        deadline: Instant,
-    ) -> Result<bool, sage_acp_runtime::HostError> {
-        let recovery = {
-            let mut retained = self
-                .codex_recovery
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !matches!(retained.as_ref(), Some(PendingCodexRecovery::Runner { .. })) {
-                return Ok(false);
+        owner: &RuntimeOwner,
+        recovery: PendingCodexRecovery,
+        reason: &'static str,
+    ) -> CodexSessionError {
+        let _ = self.runtime.mark_recovery(owner);
+        self.retain_codex_recovery(recovery);
+        recovery_required(reason)
+    }
+
+    fn reclaim_zero_process_runner_capacity(&self, deadline: Instant) -> Result<bool, HostError> {
+        let (owner, runner) = {
+            let mut retained = self.recovery_slot();
+            match retained.take() {
+                Some(PendingCodexRecovery::Runner { owner, runner }) => (owner, runner),
+                other => {
+                    *retained = other;
+                    return Ok(false);
+                }
             }
-            retained.take()
-        };
-        let Some(recovery) = recovery else {
-            return Ok(false);
-        };
-        let PendingCodexRecovery::Runner { owner, runner } = recovery else {
-            self.retain_codex_recovery(recovery);
-            return Ok(false);
         };
         match runner.reclaim_if_zero_before(deadline) {
-            Ok(token) => match self.shutdown_runtime_after_token(owner.clone(), token) {
-                Ok(()) => Ok(true),
-                Err(recovery) => {
+            Ok(token) => self
+                .shutdown_runtime_after_token(owner, token)
+                .map(|()| true)
+                .map_err(|recovery| {
                     self.retain_codex_recovery(recovery);
-                    Err(sage_acp_runtime::HostError::RecoveryRequired)
-                }
-            },
+                    HostError::RecoveryRequired
+                }),
             Err(error) => {
                 self.retain_codex_recovery(PendingCodexRecovery::Runner { owner, runner });
                 Err(error)
@@ -58,7 +63,7 @@ impl Lane<'_> {
     pub(in crate::service) fn reclaim_zero_process_capacity(
         &self,
         deadline: Instant,
-    ) -> Result<bool, sage_acp_runtime::HostError> {
+    ) -> Result<bool, HostError> {
         if self.reclaim_zero_process_runner_capacity(deadline)? {
             return Ok(true);
         }
@@ -68,21 +73,18 @@ impl Lane<'_> {
     pub(in crate::service) fn shutdown_codex_recovery(
         &self,
         deadline: Instant,
-    ) -> Result<bool, sage_acp_runtime::HostError> {
+    ) -> Result<bool, HostError> {
         if let Some(owner) = self.native_end_recovery_owner()? {
             return self
                 .end_session_natively(owner)
                 .map(|()| true)
-                .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired);
+                .map_err(|_| HostError::RecoveryRequired);
         }
         if let Some(reclaimed) = self.shutdown_retained_live_host_recovery(deadline)? {
             return Ok(reclaimed);
         }
         let recovery = {
-            let mut retained = self
-                .codex_recovery
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut retained = self.recovery_slot();
             if matches!(
                 retained.as_ref(),
                 Some(
@@ -90,160 +92,85 @@ impl Lane<'_> {
                         | PendingCodexRecovery::LiveHostInFlight { .. }
                 )
             ) {
-                return Err(sage_acp_runtime::HostError::RecoveryRequired);
+                return Err(HostError::RecoveryRequired);
             }
             retained.take()
         };
         let Some(recovery) = recovery else {
             return Ok(false);
         };
-        let retained = match recovery {
+        self.shutdown_pending(recovery, deadline)
+            .map(|()| true)
+            .map_err(|recovery| {
+                self.retain_codex_recovery(recovery);
+                HostError::RecoveryRequired
+            })
+    }
+
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    fn shutdown_pending(
+        &self,
+        recovery: PendingCodexRecovery,
+        deadline: Instant,
+    ) -> Result<(), PendingCodexRecovery> {
+        if let Some(host) = recovery.startup_host()
+            && host.abandon_startup().is_err()
+        {
+            return Err(recovery);
+        }
+        match recovery {
             PendingCodexRecovery::Activation { recovery } => recovery
                 .shutdown_before_process_launch()
-                .err()
-                .map(|recovery| PendingCodexRecovery::Activation { recovery }),
-            PendingCodexRecovery::Launch {
-                abort,
-                category,
-                lease,
-                recovery,
-            } => match recovery.retry_zero() {
-                Ok(token) => self
-                    .shutdown_activation_after_token(abort, category, lease, token)
-                    .err(),
-                Err(recovery) => Some(PendingCodexRecovery::Launch {
-                    abort,
-                    category,
-                    lease,
+                .map_err(|recovery| PendingCodexRecovery::Activation { recovery }),
+            PendingCodexRecovery::Launch { start, recovery } => match recovery.retry_zero() {
+                Ok(token) => self.shutdown_activation_after_token(start, token),
+                Err(recovery) => Err(PendingCodexRecovery::Launch {
+                    start,
                     recovery: *recovery,
                 }),
             },
-            PendingCodexRecovery::PreRunner {
-                abort,
-                category,
-                lease,
-                control,
-            } => match control.terminate_zero_before(TreeExit::ParentShutdown, deadline) {
-                Ok((_, token)) => self
-                    .shutdown_activation_after_token(abort, category, lease, token)
-                    .err(),
-                Err(_) => Some(PendingCodexRecovery::PreRunner {
-                    abort,
-                    category,
-                    lease,
-                    control,
-                }),
-            },
-            PendingCodexRecovery::ZeroToken {
-                abort,
-                category,
-                lease,
-                token,
-            } => self
-                .shutdown_activation_after_token(abort, category, lease, token)
-                .err(),
-            PendingCodexRecovery::Abort {
-                abort,
-                category,
-                mut lease,
-                proof,
-            } => match lease.abort_activation_after_zero_process_blocking_retained(
-                abort.command(category),
-                proof,
-            ) {
-                Ok(_) => self
-                    .release_activation_slot(&abort.owner)
-                    .err()
-                    .map(|_| PendingCodexRecovery::ActivationCommitted { owner: abort.owner }),
-                Err((_, proof)) => Some(PendingCodexRecovery::Abort {
-                    abort,
-                    category,
-                    lease,
-                    proof,
-                }),
-            },
-            PendingCodexRecovery::ActivationCommitted { owner } => self
-                .release_activation_slot(&owner)
-                .err()
-                .map(|_| PendingCodexRecovery::ActivationCommitted { owner }),
-            PendingCodexRecovery::Journal {
-                abort,
-                category,
-                journal,
-                proof,
-                host,
-            } => {
-                if let Some((host, claimed)) = host {
-                    if host.abandon_startup().is_err() {
-                        Some(PendingCodexRecovery::Journal {
-                            abort,
-                            category,
-                            journal,
-                            proof,
-                            host: Some((host, claimed)),
-                        })
-                    } else {
-                        self.shutdown_journal_after_startup_host(
-                            abort, category, journal, proof, claimed,
-                        )
-                        .err()
-                    }
-                } else {
-                    self.shutdown_journal_after_startup_host(abort, category, journal, proof, false)
-                        .err()
+            PendingCodexRecovery::PreRunner { start, control } => {
+                match control.terminate_zero_before(TreeExit::ParentShutdown, deadline) {
+                    Ok((_, token)) => self.shutdown_activation_after_token(start, token),
+                    Err(_) => Err(PendingCodexRecovery::PreRunner { start, control }),
                 }
             }
+            PendingCodexRecovery::ZeroToken { start, token } => {
+                self.shutdown_activation_after_token(start, token)
+            }
+            PendingCodexRecovery::Abort { start, proof } => self.abort_activation(start, proof),
+            PendingCodexRecovery::ActivationCommitted { owner } => self
+                .release_activation_slot(&owner)
+                .map_err(|_| PendingCodexRecovery::ActivationCommitted { owner }),
+            PendingCodexRecovery::Journal {
+                abort,
+                journal,
+                proof,
+                ..
+            } => self.shutdown_journal(abort, journal, proof),
             PendingCodexRecovery::StartupHost {
                 owner,
                 host,
                 claimed,
-            } => match host.abandon_startup() {
-                Ok(()) => self
-                    .release_startup_host(&owner, &host, claimed)
-                    .err()
-                    .map(|_| PendingCodexRecovery::StartupHost {
-                        owner,
-                        host,
-                        claimed,
-                    }),
-                Err(_) => Some(PendingCodexRecovery::StartupHost {
+            } => self
+                .release_startup_host(&owner, &host, claimed)
+                .map_err(|_| PendingCodexRecovery::StartupHost {
                     owner,
                     host,
                     claimed,
                 }),
-            },
             PendingCodexRecovery::LiveHost(_) | PendingCodexRecovery::LiveHostInFlight { .. } => {
-                unreachable!()
+                Err(recovery)
             }
-            PendingCodexRecovery::Driver {
-                abort,
-                category,
-                mut driver,
-            } => {
+            PendingCodexRecovery::Driver { abort, mut driver } => {
                 driver.fail_before_runner();
                 match driver.take_zero_process_handoff_before(deadline) {
                     Ok(handoff) => {
-                        let (pump, journal, _) = handoff.parts.into_parts();
-                        drop(pump);
-                        match journal.into_shutdown_handoff() {
-                            CoordinatorShutdownHandoff::Runtime(lease) => {
-                                drop(lease);
-                                self.shutdown_runtime_after_token(abort.owner, handoff.proof)
-                                    .err()
-                            }
-                            CoordinatorShutdownHandoff::Activation(lease) => self
-                                .shutdown_activation_after_token(
-                                    abort,
-                                    category,
-                                    lease,
-                                    handoff.proof,
-                                )
-                                .err(),
-                        }
+                        let journal = handoff.parts.journal;
+                        self.shutdown_journal(abort, journal, handoff.proof)
                     }
-                    Err(failure) => Some(PendingCodexRecovery::Driver {
+                    Err(failure) => Err(PendingCodexRecovery::Driver {
                         abort,
-                        category,
                         driver: failure.driver,
                     }),
                 }
@@ -253,89 +180,74 @@ impl Lane<'_> {
                 lease,
                 proof,
                 host,
-            } => match host.abandon_startup() {
-                Ok(()) => match self.sessions.recover_runtime_after_zero_process_retained(
-                    owner.clone(),
-                    proof,
-                    runtime_stopped(),
-                ) {
-                    Ok(proof) => {
-                        drop(lease);
-                        self.release_runtime_slot(owner, proof).err()
-                    }
-                    Err((_, proof)) => Some(PendingCodexRecovery::Projection {
-                        owner,
-                        lease,
-                        proof,
-                        host,
-                    }),
-                },
-                Err(_) => Some(PendingCodexRecovery::Projection {
+            } => {
+                if self.settle_stopped_runtime(&owner, &proof) {
+                    drop(lease);
+                    return self.release_runtime_slot(owner, proof);
+                }
+                Err(PendingCodexRecovery::Projection {
                     owner,
                     lease,
                     proof,
                     host,
-                }),
-            },
+                })
+            }
             PendingCodexRecovery::ProjectionToken {
                 owner,
                 lease,
                 token,
                 host,
-            } => match host.abandon_startup() {
-                Ok(()) => match ZeroProcessProof::from_supervisor(owner.clone(), &token) {
-                    Ok(proof) => Some(PendingCodexRecovery::Projection {
+            } => Err(
+                match ZeroProcessProof::from_supervisor(owner.clone(), &token) {
+                    Ok(proof) => PendingCodexRecovery::Projection {
                         owner,
                         lease,
                         proof,
                         host,
-                    }),
-                    Err(_) => Some(PendingCodexRecovery::ProjectionToken {
+                    },
+                    Err(_) => PendingCodexRecovery::ProjectionToken {
                         owner,
                         lease,
                         token,
                         host,
-                    }),
+                    },
                 },
-                Err(_) => Some(PendingCodexRecovery::ProjectionToken {
-                    owner,
-                    lease,
-                    token,
-                    host,
-                }),
-            },
+            ),
             PendingCodexRecovery::Runner { owner, runner } => {
                 match runner.shutdown_recovery_before(deadline) {
-                    Ok(token) => self.shutdown_runtime_after_token(owner, token).err(),
-                    Err(_) => Some(PendingCodexRecovery::Runner { owner, runner }),
+                    Ok(token) => self.shutdown_runtime_after_token(owner, token),
+                    Err(_) => Err(PendingCodexRecovery::Runner { owner, runner }),
                 }
             }
             PendingCodexRecovery::RuntimeZeroToken { owner, token } => {
-                self.shutdown_runtime_after_token(owner, token).err()
+                self.shutdown_runtime_after_token(owner, token)
             }
-            PendingCodexRecovery::RuntimeProjection { owner, proof } => self
-                .sessions
-                .recover_runtime_after_zero_process_retained(
-                    owner.clone(),
-                    proof,
-                    runtime_stopped(),
-                )
-                .map_err(|(_, proof)| proof)
-                .and_then(|proof| {
-                    self.release_runtime_slot(owner.clone(), proof)
-                        .map_err(|recovery| match recovery {
-                            PendingCodexRecovery::RuntimeProjection { proof, .. } => proof,
-                            _ => unreachable!(),
-                        })
-                })
-                .err()
-                .map(|proof| PendingCodexRecovery::RuntimeProjection { owner, proof }),
-        };
-        if let Some(recovery) = retained {
-            self.retain_codex_recovery(recovery);
-            return Err(sage_acp_runtime::HostError::RecoveryRequired);
+            PendingCodexRecovery::RuntimeProjection { owner, proof } => {
+                self.shutdown_stopped_runtime(owner, proof)
+            }
         }
-        Ok(true)
+    }
+
+    fn settle_stopped_runtime(&self, owner: &RuntimeOwner, proof: &ZeroProcessProof) -> bool {
+        self.sessions
+            .recover_runtime_after_zero_process(owner, proof, runtime_stopped())
+            .inspect_err(|error| {
+                tracing::warn!(?error, "Stopped agent session could not be settled");
+            })
+            .is_ok()
+    }
+
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    fn shutdown_stopped_runtime(
+        &self,
+        owner: RuntimeOwner,
+        proof: ZeroProcessProof,
+    ) -> Result<(), PendingCodexRecovery> {
+        if self.settle_stopped_runtime(&owner, &proof) {
+            self.release_runtime_slot(owner, proof)
+        } else {
+            Err(PendingCodexRecovery::RuntimeProjection { owner, proof })
+        }
     }
 
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
@@ -344,59 +256,42 @@ impl Lane<'_> {
         owner: RuntimeOwner,
         token: sage_acp_core::ZeroProcessToken,
     ) -> Result<(), PendingCodexRecovery> {
-        let proof = ZeroProcessProof::from_supervisor(owner.clone(), &token).map_err(|_| {
-            PendingCodexRecovery::RuntimeZeroToken {
-                owner: owner.clone(),
-                token,
-            }
-        })?;
-        let proof = self
-            .sessions
-            .recover_runtime_after_zero_process_retained(owner.clone(), proof, runtime_stopped())
-            .map_err(|(error, proof)| {
-                tracing::warn!(?error, "Stopped agent session could not be settled");
-                PendingCodexRecovery::RuntimeProjection {
-                    owner: owner.clone(),
-                    proof,
-                }
-            })?;
-        self.release_runtime_slot(owner, proof)
+        match ZeroProcessProof::from_supervisor(owner.clone(), &token) {
+            Ok(proof) => self.shutdown_stopped_runtime(owner, proof),
+            Err(_) => Err(PendingCodexRecovery::RuntimeZeroToken { owner, token }),
+        }
     }
 
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(super) fn shutdown_activation_after_token(
         &self,
-        abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
-        lease: SessionTreeLease,
+        start: AbortedStart,
         token: sage_acp_core::ZeroProcessToken,
     ) -> Result<(), PendingCodexRecovery> {
-        let proof = match ZeroProcessProof::from_supervisor(abort.owner.clone(), &token) {
-            Ok(proof) => proof,
-            Err(_) => {
-                return Err(PendingCodexRecovery::ZeroToken {
-                    abort,
-                    category,
-                    lease,
-                    token,
-                });
-            }
-        };
-        let mut lease = lease;
-        match lease
-            .abort_activation_after_zero_process_blocking_retained(abort.command(category), proof)
+        match ZeroProcessProof::from_supervisor(start.abort.owner.clone(), &token) {
+            Ok(proof) => self.abort_activation(start, proof),
+            Err(_) => Err(PendingCodexRecovery::ZeroToken { start, token }),
+        }
+    }
+
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    fn abort_activation(
+        &self,
+        mut start: AbortedStart,
+        proof: ZeroProcessProof,
+    ) -> Result<(), PendingCodexRecovery> {
+        let command = start.abort.command();
+        match start
+            .lease
+            .abort_activation_after_zero_process_blocking(command, &proof)
         {
             Ok(_) => {
+                let AbortedStart { abort, lease } = start;
                 drop(lease);
                 self.release_activation_slot(&abort.owner)
                     .map_err(|_| PendingCodexRecovery::ActivationCommitted { owner: abort.owner })
             }
-            Err((_, proof)) => Err(PendingCodexRecovery::Abort {
-                abort,
-                category,
-                lease,
-                proof,
-            }),
+            Err(_) => Err(PendingCodexRecovery::Abort { start, proof }),
         }
     }
 }

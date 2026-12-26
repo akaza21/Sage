@@ -1,32 +1,8 @@
 use super::*;
-use sage_acp_core::{
-    GoalAction, GoalNoticeSink, GoalState, NativeRpcIntent, NativeRpcReply, NativeRpcRequest,
-};
+use sage_acp_core::{GoalAction, GoalState, NativeRpcReply, NativeRpcRequest};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 impl AcpService {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn compose_goal_for_test(&self, page: &mut AcpChatPage) {
-        self.compose_goal(page);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn goal_channel_for_test(&self) -> std::sync::Arc<sage_acp_core::GoalChannel> {
-        std::sync::Arc::clone(&self.lane_at(0).runtime.goal)
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_goal_test_runtime(
-        &self,
-        owner: RuntimeOwner,
-        host: std::sync::Arc<sage_acp_runtime::RuntimeHost>,
-        goal: GoalState,
-    ) {
-        let lane = self.lane_at(0);
-        lane.runtime.reserve_start(owner.clone()).unwrap();
-        lane.runtime.goal.update(&owner, goal);
-        lane.runtime.finish_start(&owner, host).unwrap();
-        lane.runtime.publish_start(&owner).unwrap();
-    }
     pub fn mutate_goal(
         &self,
         owner: RuntimeOwner,
@@ -69,55 +45,25 @@ impl AcpService {
         if !admitted {
             return Err(sage_acp_runtime::HostError::Intent);
         }
-        let result = host.native_rpc(NativeRpcIntent {
-            owner: owner.clone(),
-            request: NativeRpcRequest::Goal(action),
-        });
-        if matches!(
-            result,
-            Err(sage_acp_runtime::HostError::Unavailable
-                | sage_acp_runtime::HostError::Closed
-                | sage_acp_runtime::HostError::Deadline
-                | sage_acp_runtime::HostError::DeliveryUnknown
-                | sage_acp_runtime::HostError::RecoveryRequired)
-        ) {
-            self.retain_config_effect_recovery(owner, host);
-        }
-        goal_reply(result)
+        goal_reply(self.native_rpc(&owner, &host, NativeRpcRequest::Goal(action), false))
     }
-    pub fn set_goal_notice_sink(&self, sink: GoalNoticeSink) {
+    pub fn set_goal_notice_sink(&self, sink: sage_acp_core::OwnerNoticeSink) {
         for lane in self.lanes() {
             lane.runtime.goal.set_sink(sink.clone());
         }
     }
 
-    pub fn goal_snapshot_for_owner(&self, owner: &RuntimeOwner) -> Option<GoalState> {
-        self.lane_for(owner)
-            .and_then(|lane| lane.runtime.goal.snapshot(owner))
-    }
-
     pub(super) fn compose_goal(&self, page: &mut AcpChatPage) {
         page.goal = GoalState::Unsupported;
-        let Some(session) = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|session| Some(&session.id) == page.current_session_id.as_ref())
-        else {
-            return;
-        };
-        if !session.capabilities.goal.supported() {
+        if !page
+            .current_session()
+            .is_some_and(|session| session.capabilities.goal.supported())
+        {
             return;
         }
-        let Some(runtime_epoch) = session.runtime_epoch else {
+        let Some(owner) = page.current_owner() else {
             page.goal = GoalState::Offline;
             return;
-        };
-        let owner = RuntimeOwner {
-            project_id: page.project_id.clone(),
-            chat_id: page.chat_id.clone(),
-            session_id: session.id.clone(),
-            runtime_epoch,
         };
         page.goal = match self.lane_for(&owner) {
             Some(lane) if lane.runtime.for_owner(&owner).is_ok() => lane
@@ -148,22 +94,7 @@ fn goal_reply(
     match result {
         Ok(NativeRpcReply::GoalApplied) => Ok(None),
         Ok(NativeRpcReply::GoalCommand(command)) => Ok(Some(command)),
-        Ok(
-            NativeRpcReply::TurnsPage(_)
-            | NativeRpcReply::SessionsPage(_)
-            | NativeRpcReply::TooLarge
-            | NativeRpcReply::Rejected
-            | NativeRpcReply::Forked(_)
-            | NativeRpcReply::Released
-            | NativeRpcReply::UsageRead
-            | NativeRpcReply::BackgroundTerminals(_)
-            | NativeRpcReply::TerminalsStopped
-            | NativeRpcReply::Controlled(_)
-            | NativeRpcReply::ControlRefused(_)
-            | NativeRpcReply::FileRewindPlan(_)
-            | NativeRpcReply::McpServers(_)
-            | NativeRpcReply::McpSignIn(_),
-        ) => Err(sage_acp_runtime::HostError::RecoveryRequired),
+        Ok(_) => Err(sage_acp_runtime::HostError::RecoveryRequired),
         Err(error) => Err(error),
     }
 }

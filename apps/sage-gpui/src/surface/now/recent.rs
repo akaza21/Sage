@@ -12,7 +12,6 @@ use sage_ui_model::SubagentUiState;
 use super::super::threads::filter::ThreadFilter;
 use super::model::SHORT_LIST;
 use crate::state::{MAX_THREADS_PER_CALL, ThreadSummary, WorkbenchState};
-use crate::ui::Status;
 
 pub(in crate::surface) fn threads_in_inbox(s: &WorkbenchState) -> Option<usize> {
     let threads = s.thread_list();
@@ -112,14 +111,4 @@ pub(super) fn subagent_state(subagent: &SubthreadView) -> SubagentUiState {
         subagent.state.as_str(),
         subagent.wait_reason.map(|reason| reason.as_str()),
     )
-}
-
-pub(super) fn subagent_status(state: SubagentUiState) -> Status {
-    match state {
-        SubagentUiState::WaitingSpawnApproval
-        | SubagentUiState::WaitingApproval
-        | SubagentUiState::WaitingInput => Status::NeedsInput,
-        SubagentUiState::Queued => Status::Waiting,
-        _ => Status::Running,
-    }
 }

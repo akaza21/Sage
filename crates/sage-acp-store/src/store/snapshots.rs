@@ -4,22 +4,19 @@
 use super::{EncodedItemPayload, ItemIngressCommand, MutationDisposition, StoreError};
 use rusqlite::Transaction;
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
+    contract::SageTurnId,
     file_diff::{PairAdmission, admit_pair},
-    intent::{ExternalId, NormalizedPayload},
+    intent::{ExternalId, FileChangeFacts, NormalizedPayload},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::DIFFS_PER_TURN;
 
-pub(crate) mod read;
 pub(crate) mod rows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePairCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub external_item_id: ExternalId,
     pub old_text: String,
     pub new_text: String,
@@ -60,17 +57,15 @@ pub(super) fn apply_pair_in(
     }
     let existing = rows::lookup(transaction, item)?;
     let mut command = item.clone();
-    let summary_only = NormalizedPayload::file_summary_only(
-        sage_acp_protocol::intent::FileChangeFacts {
-            resource: resource.clone(),
-            summary: summary.clone(),
-            additions: *additions,
-            deletions: *deletions,
-            operation: *operation,
-        },
-        true,
-    )
-    .found_by_command(*by_command);
+    let facts = || FileChangeFacts {
+        resource: resource.clone(),
+        summary: summary.clone(),
+        additions: *additions,
+        deletions: *deletions,
+        operation: *operation,
+    };
+    let summary_only =
+        NormalizedPayload::file_summary_only(facts(), true).found_by_command(*by_command);
     let PairAdmission::Admitted {
         old_bytes,
         new_bytes,
@@ -93,13 +88,7 @@ pub(super) fn apply_pair_in(
         None => rows::next_revision(transaction, existing.as_ref())?,
     };
     command.payload = NormalizedPayload::file_admitted(
-        sage_acp_protocol::intent::FileChangeFacts {
-            resource: resource.clone(),
-            summary: summary.clone(),
-            additions: *additions,
-            deletions: *deletions,
-            operation: *operation,
-        },
+        facts(),
         revision,
         (old_bytes as u64, new_bytes as u64),
         digest,
@@ -134,7 +123,11 @@ pub(super) fn apply_pair_in(
         // Reserve shared bytes before fact insertion so facts see the full
         // charge. Reservation, item, blob and publication share one transaction.
         if pair_bytes > 0 {
-            super::item_usage::update(transaction, &command, 0, pair_bytes)?;
+            super::usage::record(
+                transaction,
+                command.owner.session_id.as_str(),
+                super::usage::Growth::items(0, pair_bytes),
+            )?;
         }
         let mutation = super::item_ingress::apply_file_change_ingress_in(transaction, &command)?;
         if mutation.entity.disposition != MutationDisposition::Applied {
@@ -145,33 +138,21 @@ pub(super) fn apply_pair_in(
         }
         Ok(true)
     })();
-    match attempt {
-        Ok(true) => {
-            transaction.execute_batch("RELEASE acp_file_pair_admission")?;
-            Ok(true)
-        }
-        Ok(false) => {
-            // Roll back any pre-reserved `pair_bytes` when ingress was a no-op
-            // duplicate so no unreferenced snapshot or usage charge leaks.
-            transaction.execute_batch(
-                "ROLLBACK TO acp_file_pair_admission; RELEASE acp_file_pair_admission",
-            )?;
-            Ok(false)
-        }
-        Err(StoreError::Capacity { .. }) => {
-            transaction.execute_batch(
-                "ROLLBACK TO acp_file_pair_admission; RELEASE acp_file_pair_admission",
-            )?;
-            command.payload = summary_only;
-            persist_item(transaction, command)
-        }
-        Err(error) => {
-            let _ = transaction.execute_batch(
-                "ROLLBACK TO acp_file_pair_admission; RELEASE acp_file_pair_admission",
-            );
-            Err(error)
-        }
+    if matches!(attempt, Ok(true)) {
+        transaction.execute_batch("RELEASE acp_file_pair_admission")?;
+        return Ok(true);
     }
+    // A duplicate must not leave a charge or snapshot behind either.
+    let rolled_back = transaction
+        .execute_batch("ROLLBACK TO acp_file_pair_admission; RELEASE acp_file_pair_admission");
+    if let Err(StoreError::Capacity { .. }) = attempt {
+        rolled_back?;
+        command.payload = summary_only;
+        return persist_item(transaction, command);
+    }
+    let applied = attempt?;
+    rolled_back?;
+    Ok(applied)
 }
 
 pub(super) fn apply_summary_in(
@@ -187,12 +168,7 @@ pub(super) fn apply_summary_in(
     }
     rows::lookup(transaction, command)?;
     // Ordinary summary ingress retains its original digest validation.
-    Ok(
-        super::item_ingress::apply_file_change_ingress_in(transaction, command)?
-            .entity
-            .disposition
-            == MutationDisposition::Applied,
-    )
+    publish(transaction, command)
 }
 
 fn persist_item(
@@ -200,12 +176,15 @@ fn persist_item(
     mut command: ItemIngressCommand,
 ) -> Result<bool, StoreError> {
     set_digest(&mut command)?;
-    Ok(
-        super::item_ingress::apply_file_change_ingress_in(transaction, &command)?
-            .entity
-            .disposition
-            == MutationDisposition::Applied,
-    )
+    publish(transaction, &command)
+}
+
+fn publish(
+    transaction: &Transaction<'_>,
+    command: &ItemIngressCommand,
+) -> Result<bool, StoreError> {
+    let mutation = super::item_ingress::apply_file_change_ingress_in(transaction, command)?;
+    Ok(mutation.entity.disposition == MutationDisposition::Applied)
 }
 
 fn set_digest(command: &mut ItemIngressCommand) -> Result<(), StoreError> {

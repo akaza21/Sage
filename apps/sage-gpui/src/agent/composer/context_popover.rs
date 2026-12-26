@@ -1,16 +1,18 @@
 //! Context window (`% left`) usage model and `300px` breakdown popover.
 
 use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _,
+    AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _,
     px, relative,
 };
-use gpui_component::h_flex;
+use gpui_component::{StyledExt as _, h_flex};
+use sage_domain::harness::ModelOption;
 
 use crate::popover::popover_surface;
-use crate::state::{ComposerAttachment, ComposerContextChip, LoadedChat};
-use crate::theme::SagePalette;
+use crate::state::WorkbenchState;
+use crate::theme::{SagePalette, context_ring_fill_svg_path, context_ring_track_svg_path};
+use crate::ui::words;
 
-pub(super) struct ContextUsage {
+pub(crate) struct ContextUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub attached_tokens: u64,
@@ -18,26 +20,32 @@ pub(super) struct ContextUsage {
 }
 
 impl ContextUsage {
-    pub(super) fn used(&self) -> u64 {
+    pub(crate) fn used(&self) -> u64 {
         self.input_tokens
             .saturating_add(self.output_tokens)
             .saturating_add(self.attached_tokens)
     }
 
-    pub(super) fn pct(&self) -> Option<u32> {
+    pub(crate) fn pct(&self) -> Option<u32> {
         let cap = self.window_tokens.filter(|&w| w > 0)?;
         Some(((self.used().min(cap) * 100) / cap) as u32)
     }
 }
 
-pub(super) fn compute_context_usage(
-    loaded: Option<&LoadedChat>,
-    attachments: &[ComposerAttachment],
-    chips: &[ComposerContextChip],
-    fallback_window: Option<u32>,
-) -> ContextUsage {
+pub(crate) fn chat_context_usage(state: &WorkbenchState, chat_key: &str) -> ContextUsage {
+    let selection = state.selection_for_chat(chat_key);
+    let harness = selection.harness_id.as_deref();
+    let fallback_window = harness
+        .filter(|id| state.harnesses.iter().any(|harness| harness.id == *id))
+        .or_else(|| Some(state.selected_harness()?.id.as_str()))
+        .and_then(|id| {
+            let models = state.cached_models_for_harness(id);
+            ModelOption::launched(models, selection.model_id.as_deref())?.context_window
+        });
+    let attachments = state.attachments_for(chat_key);
+    let chips = state.context_chips_for(chat_key);
     // `turns` is newest-first; take the most recent turn with usage data.
-    let usage = loaded.and_then(|c| {
+    let usage = state.chat_pages.get(chat_key).and_then(|c| {
         c.page
             .turns
             .as_slice()
@@ -68,92 +76,57 @@ pub(super) fn render_context_popover(usage: &ContextUsage, palette: &SagePalette
             palette.text_secondary,
         ),
     ];
-    if let Some(cap) = usage.window_tokens.filter(|&w| w > 0) {
+    let window = usage.window_tokens.filter(|&tokens| tokens > 0);
+    if let Some(cap) = window {
         rows.push(("Free", cap.saturating_sub(used), palette.row_selected));
     }
-
-    let left_label = usage
-        .pct()
-        .map(|pct| format!("{}% left", 100u32.saturating_sub(pct)))
-        .unwrap_or_else(|| "Not reported".to_owned());
-    let used_caption = match usage.window_tokens.filter(|&w| w > 0) {
+    let left = usage.pct().map_or_else(
+        || "Not reported".to_owned(),
+        |pct| format!("{}% left", 100u32.saturating_sub(pct)),
+    );
+    let caption = match window {
         Some(cap) => format!("{} / {} tokens used", fmt_tokens(used), fmt_tokens(cap)),
         None => format!("{} tokens used", fmt_tokens(used)),
     };
-
-    let mut pop = popover_surface(palette)
+    let bar = match window {
+        Some(cap) => {
+            let whole = cap.max(used) as f32;
+            let parts = rows[..3].iter().filter(|(_, count, _)| *count > 0);
+            h_flex()
+                .h(px(7.0))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(palette.row_selected)
+                .my(px(8.0))
+                .children(parts.map(|(_, count, color)| {
+                    div().h_full().w(relative(*count as f32 / whole)).bg(*color)
+                }))
+        }
+        None => div().h(px(6.0)),
+    };
+    let heading = |color, text: String| words(13.0, color, text).font_semibold();
+    popover_surface(palette)
         .w(px(300.0))
         .p(px(12.0))
         .child(
             h_flex()
                 .justify_between()
                 .items_baseline()
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_primary)
-                        .child("Context window"),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.accent_text)
-                        .child(left_label),
-                ),
+                .child(heading(palette.text_primary, "Context window".to_owned()))
+                .child(heading(palette.accent_text, left)),
         )
-        .child(
-            div()
-                .pt(px(2.0))
-                .text_size(px(11.5))
-                .text_color(palette.text_muted)
-                .child(used_caption),
-        );
-
-    if let Some(cap) = usage.window_tokens.filter(|&w| w > 0) {
-        let denom = cap.max(used).max(1) as f32;
-        let mut bar = h_flex()
-            .h(px(7.0))
-            .rounded_full()
-            .overflow_hidden()
-            .bg(palette.row_selected)
-            .my(px(8.0));
-        for (_, count, color) in &rows[..3] {
-            if *count > 0 {
-                let frac = (*count as f32 / denom).clamp(0.0, 1.0);
-                bar = bar.child(div().h_full().w(relative(frac)).bg(*color));
-            }
-        }
-        pop = pop.child(bar);
-    } else {
-        pop = pop.child(div().h(px(6.0)));
-    }
-
-    for (label, count, color) in rows {
-        pop = pop.child(
+        .child(words(11.5, palette.text_muted, caption).pt(px(2.0)))
+        .child(bar)
+        .children(rows.into_iter().map(|(label, count, color)| {
             h_flex()
                 .h(px(22.0))
                 .gap(px(8.0))
                 .items_center()
                 .child(div().size(px(8.0)).rounded(px(2.0)).bg(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_body)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(fmt_tokens(count)),
-                ),
-        );
-    }
-
-    pop.into_any_element()
+                .child(words(12.0, palette.text_body, label).flex_1())
+                .child(words(12.0, palette.text_muted, fmt_tokens(count)))
+        }))
+        .into_any_element()
 }
 
 fn fmt_tokens(tokens: u64) -> String {
@@ -166,7 +139,7 @@ fn fmt_tokens(tokens: u64) -> String {
     }
 }
 
-pub(super) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoElement {
+pub(crate) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoElement {
     // GG3: keep the closed muted track clearly legible and hide sub-5% sliver arcs so a low-usage
     // context indicator never reads as a stuck loading spinner; hover popover still shows exact %.
     let track = if palette.is_dark {
@@ -183,6 +156,7 @@ pub(super) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoEle
     } else {
         palette.text_secondary
     };
+    let ring = |path: SharedString, color| gpui::svg().path(path).size(px(14.0)).text_color(color);
     // S-024: pair the static ring meter with a subtle percentage readout so it never reads as a
     // perpetual loading spinner.
     h_flex()
@@ -192,27 +166,15 @@ pub(super) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoEle
             div()
                 .relative()
                 .size(px(14.0))
-                .child(
-                    gpui::svg()
-                        .path(crate::theme::context_ring_track_svg_path())
-                        .size(px(14.0))
-                        .text_color(track),
-                )
-                .when(pct >= 5, |d| {
-                    d.child(
-                        div().absolute().inset_0().child(
-                            gpui::svg()
-                                .path(crate::theme::context_ring_fill_svg_path(pct))
-                                .size(px(14.0))
-                                .text_color(fill),
-                        ),
-                    )
+                .child(ring(context_ring_track_svg_path().into(), track))
+                .when(pct >= 5, |meter| {
+                    let used = ring(context_ring_fill_svg_path(pct), fill);
+                    meter.child(div().absolute().inset_0().child(used))
                 }),
         )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(if pct >= 65 { fill } else { palette.text_muted })
-                .child(format!("{pct}%")),
-        )
+        .child(words(
+            11.0,
+            if pct >= 65 { fill } else { palette.text_muted },
+            format!("{pct}%"),
+        ))
 }

@@ -1,6 +1,7 @@
 //! Consistent Chromium client-hint identity derived directly from Chromium's own
 //! `Browser.getVersion` + `navigator.userAgentData.getHighEntropyValues` (`Scope Cut 3`, `W50-P2-3`).
 
+use sage_core::sync::lock;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -153,47 +154,44 @@ fn build_identity_from_high_entropy(version_info: &Value, hev: &Value) -> Option
     if brands.is_empty() || full_list.is_empty() {
         return None;
     }
-    let platform = hev["platform"].as_str().unwrap_or("");
-    let mobile = hev["mobile"].as_bool().unwrap_or(false);
     let full_version = version_info["product"]
         .as_str()
         .and_then(|p| p.split('/').nth(1))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("");
+        .map_or("", str::trim);
     let mobile_ua = derive_mobile_ua(&ua);
-    let mobile_ua_override = json!({
-        "userAgent": mobile_ua,
-        "userAgentMetadata": {
-            "brands": brands,
-            "fullVersionList": full_list,
-            "fullVersion": full_version,
-            "platform": "Android",
-            "platformVersion": "14.0.0",
-            "architecture": "",
-            "model": "Pixel 7",
-            "mobile": true,
-            "bitness": "",
-            "wow64": false
-        }
-    });
+    let text = |key: &str| hev[key].as_str().unwrap_or("");
+    let flag = |key: &str| hev[key].as_bool().unwrap_or(false);
     Some(ClientIdentity {
+        mobile_ua_override: json!({
+            "userAgent": mobile_ua,
+            "userAgentMetadata": {
+                "brands": brands,
+                "fullVersionList": full_list,
+                "fullVersion": full_version,
+                "platform": "Android",
+                "platformVersion": "14.0.0",
+                "architecture": "",
+                "model": "Pixel 7",
+                "mobile": true,
+                "bitness": "",
+                "wow64": false
+            }
+        }),
         ua_override: json!({
             "userAgent": ua,
             "userAgentMetadata": {
                 "brands": brands,
                 "fullVersionList": full_list,
                 "fullVersion": full_version,
-                "platform": platform,
-                "platformVersion": hev["platformVersion"].as_str().unwrap_or(""),
-                "architecture": hev["architecture"].as_str().unwrap_or(""),
-                "model": hev["model"].as_str().unwrap_or(""),
-                "mobile": mobile,
-                "bitness": hev["bitness"].as_str().unwrap_or(""),
-                "wow64": hev["wow64"].as_bool().unwrap_or(false)
+                "platform": text("platform"),
+                "platformVersion": text("platformVersion"),
+                "architecture": text("architecture"),
+                "model": text("model"),
+                "mobile": flag("mobile"),
+                "bitness": text("bitness"),
+                "wow64": flag("wow64")
             }
         }),
-        mobile_ua_override,
     })
 }
 
@@ -277,7 +275,7 @@ pub(in crate::browser) fn probe_startup_identity(
 ) -> Result<ClientIdentity, String> {
     let key = cache_key(binary, version_info);
     if let Some(ref k) = key {
-        if let Some((d, ck, id)) = MEM_CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
+        if let Some((d, ck, id)) = lock(&MEM_CACHE).as_ref()
             && d.as_deref() == profile_dir
             && ck == k
         {
@@ -286,8 +284,7 @@ pub(in crate::browser) fn probe_startup_identity(
         if let Some(dir) = profile_dir
             && let Some(id) = load_disk_identity(dir, k)
         {
-            *MEM_CACHE.lock().unwrap_or_else(|p| p.into_inner()) =
-                Some((Some(dir.to_path_buf()), k.clone(), id.clone()));
+            *lock(&MEM_CACHE) = Some((Some(dir.to_path_buf()), k.clone(), id.clone()));
             return Ok(id);
         }
     }
@@ -297,8 +294,7 @@ pub(in crate::browser) fn probe_startup_identity(
         if let Some(dir) = profile_dir {
             save_disk_identity(dir, &k, &id);
         }
-        *MEM_CACHE.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some((profile_dir.map(Path::to_path_buf), k, id.clone()));
+        *lock(&MEM_CACHE) = Some((profile_dir.map(Path::to_path_buf), k, id.clone()));
     }
     Ok(id)
 }

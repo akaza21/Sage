@@ -1,5 +1,6 @@
 //! Live access-mode resolution and persistence for harness-started follow-up turns.
 
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -43,9 +44,7 @@ fn access_persist_lock() -> &'static Mutex<()> {
 }
 
 fn has_pending_access_write(key: usize, project_id: &str, chat_id: &str) -> bool {
-    let guard = access_orders()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = lock(access_orders());
     guard
         .get(&(key, project_id.to_owned(), chat_id.to_owned()))
         .is_some_and(|entry| entry.latest_seq > entry.persisted_seq)
@@ -56,9 +55,11 @@ pub(crate) fn install_harness_turn_access(inner: &Arc<EngineInner>) {
     inner.acp.set_harness_turn_access(Arc::new(move |owner| {
         let rt = weak.upgrade()?;
         let (access, native) = resolve_live_harness_turn_access(&rt, owner)?;
-        let key = Arc::as_ptr(&rt) as usize;
-        let chosen =
-            grants().chosen_since_message(key, owner.project_id.as_str(), owner.chat_id.as_str());
+        let chosen = grants().chosen_since_message(
+            rt.key(),
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+        );
         Some((access, native, chosen))
     }));
 }
@@ -68,9 +69,8 @@ pub(crate) fn record_turn_access(
     req: &SendPromptRequest,
     binding_id: &str,
 ) {
-    let key = Arc::as_ptr(&engine.inner) as usize;
     grants().record(
-        key,
+        engine.inner.key(),
         &req.project_id,
         &req.chat_id,
         binding_id,
@@ -80,8 +80,7 @@ pub(crate) fn record_turn_access(
 }
 
 pub(crate) fn record_delivery(engine: &LocalHostEngine, req: &SendPromptRequest) {
-    let key = Arc::as_ptr(&engine.inner) as usize;
-    grants().message_delivered(key, &req.project_id, &req.chat_id);
+    grants().message_delivered(engine.inner.key(), &req.project_id, &req.chat_id);
 }
 
 pub(crate) fn keep_chat_access_choice(
@@ -90,9 +89,7 @@ pub(crate) fn keep_chat_access_choice(
     binding_id: &str,
     sent: SessionAccessMode,
 ) {
-    let _persist_guard = access_persist_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _persist_guard = lock(access_persist_lock());
     let chat_id = owner.chat_id.as_str();
     let kept = saved_access(&engine.inner, owner.project_id.as_str(), chat_id).and_then(|saved| {
         let only_planning = sent == SessionAccessMode::Plan && plans_in_read_only(binding_id);
@@ -120,12 +117,8 @@ fn saved_access(
     )
 }
 
-fn live_access(
-    inner: &EngineInner,
-    key: usize,
-    project_id: &str,
-    chat_id: &str,
-) -> Option<SessionAccessMode> {
+fn live_access(inner: &EngineInner, project_id: &str, chat_id: &str) -> Option<SessionAccessMode> {
+    let key = inner.key();
     let granted = grants()
         .lookup(key, project_id, chat_id)
         .map(|(mode, _)| mode);
@@ -140,16 +133,15 @@ fn live_access(
 }
 
 pub(crate) fn resolve_live_harness_turn_access(
-    inner: &Arc<EngineInner>,
+    inner: &EngineInner,
     owner: &RuntimeOwner,
 ) -> Option<(SessionAccessMode, Option<&'static str>)> {
-    let key = Arc::as_ptr(inner) as usize;
     let project_id = owner.project_id.as_str();
     let chat_id = owner.chat_id.as_str();
-    let effective_mode = live_access(inner, key, project_id, chat_id)?;
+    let effective_mode = live_access(inner, project_id, chat_id)?;
 
     let binding_id = grants()
-        .lookup_binding(key, project_id, chat_id)
+        .lookup_binding(inner.key(), project_id, chat_id)
         .or_else(|| {
             let draft = inner.settings.chat_draft_access(chat_id).ok().flatten();
             draft.map(|d| d.binding_id)
@@ -198,18 +190,14 @@ impl LocalHostEngine {
     ) -> AppResult<SessionAccessMode> {
         let base = match requested {
             Some(mode) if !sage_acp_core::child_can_use(binding_id, mode) => {
-                return Err(sage_core::error::AppError::InvalidRequest(
-                    "A Codex child agent can't use this access mode.".into(),
+                return Err(invalid_request(
+                    "A Codex child agent can't use this access mode.",
                 ));
             }
             Some(mode) => mode,
-            None => live_access(
-                &self.inner,
-                Arc::as_ptr(&self.inner) as usize,
-                project_id,
-                chat_id,
-            )
-            .unwrap_or(SessionAccessMode::ReadOnly),
+            None => {
+                live_access(&self.inner, project_id, chat_id).unwrap_or(SessionAccessMode::ReadOnly)
+            }
         };
         let native_modes = sage_acp_core::native_access_modes(binding_id);
         if base == SessionAccessMode::Plan
@@ -244,11 +232,9 @@ impl LocalHostEngine {
         binding_id: Option<&str>,
         mode: SessionAccessMode,
     ) -> u64 {
-        let key = Arc::as_ptr(&self.inner) as usize;
+        let key = self.inner.key();
         let binding = binding_id.filter(|b| !b.trim().is_empty());
-        let mut orders = access_orders()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut orders = lock(access_orders());
         if orders.len() >= MAX_TRACKED_ACCESS_ORDERS {
             orders.retain(|_, entry| entry.latest_seq > entry.persisted_seq);
         }
@@ -269,15 +255,11 @@ impl LocalHostEngine {
         mode: SessionAccessMode,
         seq: u64,
     ) -> AppResult<bool> {
-        let _persist_guard = access_persist_lock()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let key = Arc::as_ptr(&self.inner) as usize;
+        let _persist_guard = lock(access_persist_lock());
+        let key = self.inner.key();
         let order_key = (key, project_id.to_owned(), chat_id.to_owned());
         {
-            let orders = access_orders()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let orders = lock(access_orders());
             if orders
                 .get(&order_key)
                 .is_none_or(|entry| entry.latest_seq != seq)
@@ -298,9 +280,7 @@ impl LocalHostEngine {
                 sage_core::time::now_millis(),
             )?;
         }
-        let mut orders = access_orders()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut orders = lock(access_orders());
         if let Some(entry) = orders.get_mut(&order_key)
             && entry.latest_seq == seq
         {

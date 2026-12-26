@@ -46,6 +46,10 @@ pub(crate) struct KeyFile {
     protector: Arc<dyn KeyProtector>,
 }
 
+fn denied(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, message)
+}
+
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -62,10 +66,9 @@ fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
 
 fn reject_if_symlink(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if is_symlink_or_reparse(&meta) => Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "vault key path must not be a symbolic link",
-        )),
+        Ok(meta) if is_symlink_or_reparse(&meta) => {
+            Err(denied("vault key path must not be a symbolic link"))
+        }
         Ok(_) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err),
@@ -89,17 +92,11 @@ fn configure_no_follow(options: &mut OpenOptions) {
 fn open_staging_new(staging: &Path) -> io::Result<fs::File> {
     match fs::symlink_metadata(staging) {
         Ok(meta) if is_symlink_or_reparse(&meta) => {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "vault key staging path must not be a symbolic link",
-            ));
+            return Err(denied("vault key staging path must not be a symbolic link"));
         }
         Ok(meta) if meta.is_file() => fs::remove_file(staging)?,
         Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "vault key staging path must be a regular file",
-            ));
+            return Err(denied("vault key staging path must be a regular file"));
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(err),
@@ -118,6 +115,13 @@ fn open_staging_new(staging: &Path) -> io::Result<fs::File> {
 impl KeyFile {
     pub(crate) fn new(path: PathBuf, protector: Arc<dyn KeyProtector>) -> Self {
         Self { path, protector }
+    }
+
+    fn reject_links(&self) -> io::Result<()> {
+        if let Some(parent) = self.path.parent() {
+            reject_if_symlink(parent)?;
+        }
+        reject_if_symlink(&self.path)
     }
 
     pub(crate) fn load(&self) -> VaultResult<Option<LoadedKey>> {
@@ -143,10 +147,7 @@ impl KeyFile {
     }
 
     fn open(&self) -> VaultResult<Option<fs::File>> {
-        if let Some(parent) = self.path.parent() {
-            reject_if_symlink(parent)?;
-        }
-        reject_if_symlink(&self.path)?;
+        self.reject_links()?;
         let mut options = OpenOptions::new();
         options.read(true);
         configure_no_follow(&mut options);
@@ -154,30 +155,21 @@ impl KeyFile {
             Ok(file) => {
                 let meta = file.metadata()?;
                 if is_symlink_or_reparse(&meta) || !meta.is_file() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "vault key path must be a regular file",
-                    )
-                    .into());
+                    return Err(denied("vault key path must be a regular file").into());
                 }
                 Ok(Some(file))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             #[cfg(unix)]
-            Err(error) if error.raw_os_error() == Some(libc::ELOOP) => Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "vault key path must not be a symbolic link",
-            )
-            .into()),
+            Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+                Err(denied("vault key path must not be a symbolic link").into())
+            }
             Err(error) => Err(error.into()),
         }
     }
 
     pub(crate) fn create(&self) -> VaultResult<LoadedKey> {
-        if let Some(parent) = self.path.parent() {
-            reject_if_symlink(parent)?;
-        }
-        reject_if_symlink(&self.path)?;
+        self.reject_links()?;
         let key = VaultKey::generate()?;
         let wrapped = self.protector.protect(key.as_bytes())?;
         let staging = self.path.with_extension("key-new");
@@ -192,10 +184,7 @@ impl KeyFile {
             file.sync_all()?;
             let identity = FileIdentity::of(&file)?;
             drop(file);
-            if let Some(parent) = self.path.parent() {
-                reject_if_symlink(parent)?;
-            }
-            reject_if_symlink(&self.path)?;
+            self.reject_links()?;
             reject_if_symlink(&staging)?;
             fs::rename(&staging, &self.path)?;
             Ok(identity)

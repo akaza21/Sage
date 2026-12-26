@@ -22,6 +22,7 @@ use sage_acp_protocol::{
         ActivityLifecycle, ItemLifecycle, Residency, ServerRequestState, SessionState, ToolState,
         TurnState, TurnTerminalReason,
     },
+    scheduler::RuntimeOwner,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,6 +228,17 @@ pub struct ItemProjection {
     pub content: ItemContent,
 }
 
+impl ItemProjection {
+    pub fn owner(&self) -> RuntimeOwner {
+        RuntimeOwner {
+            project_id: self.project_id.clone(),
+            chat_id: self.chat_id.clone(),
+            session_id: self.session_id.clone(),
+            runtime_epoch: self.runtime_epoch,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityProjection {
@@ -361,6 +373,33 @@ pub struct AcpChatPage {
     /// oldest first, from its durable session surface.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_notices: Vec<sage_acp_protocol::intent::session_event::SessionNotice>,
+}
+
+impl AcpChatPage {
+    pub fn session(&self, id: &SageAgentSessionId) -> Option<&SessionProjection> {
+        self.sessions.as_slice().iter().find(|s| &s.id == id)
+    }
+
+    pub fn current_session(&self) -> Option<&SessionProjection> {
+        self.session(self.current_session_id.as_ref()?)
+    }
+
+    pub fn current_or_last_session(&self) -> Option<&SessionProjection> {
+        self.current_session().or(self.sessions.as_slice().last())
+    }
+
+    pub fn session_owner(&self, id: &SageAgentSessionId) -> Option<RuntimeOwner> {
+        Some(RuntimeOwner {
+            project_id: self.project_id.clone(),
+            chat_id: self.chat_id.clone(),
+            session_id: id.clone(),
+            runtime_epoch: self.session(id)?.runtime_epoch?,
+        })
+    }
+
+    pub fn current_owner(&self) -> Option<RuntimeOwner> {
+        self.session_owner(self.current_session_id.as_ref()?)
+    }
 }
 
 fn is_zero(value: &u64) -> bool {

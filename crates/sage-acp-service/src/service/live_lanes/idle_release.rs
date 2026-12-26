@@ -1,7 +1,8 @@
+use sage_core::sync::lock;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        Mutex, PoisonError,
+        Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -9,7 +10,7 @@ use std::{
 
 use sage_acp_protocol::{contract::SageChatId, scheduler::RuntimeOwner};
 
-use super::{AcpService, ActivationClaim, explicit_close_deadline};
+use super::{AcpService, explicit_close_deadline};
 use crate::service::background_terminals::TerminalsError;
 
 const HIDDEN_IDLE: Duration = Duration::from_secs(2 * 60);
@@ -71,7 +72,7 @@ impl View {
 impl IdleRelease {
     pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
-        drop(self.sweep.lock().unwrap_or_else(PoisonError::into_inner));
+        drop(lock(&self.sweep));
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -80,19 +81,13 @@ impl IdleRelease {
 }
 
 impl AcpService {
-    pub const IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(15);
-
     pub fn set_shown_chats(&self, chats: impl IntoIterator<Item = SageChatId>) {
         let now = Instant::now();
         let shown: HashSet<SageChatId> = chats.into_iter().collect();
         sage_acp_core::visibility::set_shown_chat_ids(
             shown.iter().map(|id| id.as_str().to_owned()),
         );
-        let mut view = self
-            .idle_release
-            .view
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut view = lock(&self.idle_release.view);
         for left in view.shown.take().unwrap_or_default() {
             if !shown.contains(&left) {
                 view.hidden_since.entry(left).or_insert(now);
@@ -100,22 +95,6 @@ impl AcpService {
         }
         view.hidden_since.retain(|key, _| !shown.contains(key));
         view.shown = Some(shown);
-    }
-
-    pub fn has_active_lanes(&self) -> bool {
-        self.lanes
-            .iter()
-            .any(|lane| lane.scheduler.active().is_some())
-    }
-
-    pub fn has_running_turns(&self) -> bool {
-        self.lanes
-            .iter()
-            .any(|lane| lane.scheduler.active().is_some_and(|a| a.turn_reserved))
-    }
-
-    pub fn is_idle_release_stopped(&self) -> bool {
-        self.idle_release.is_stopped()
     }
 
     pub fn release_idle_runtimes(&self, now: Instant) -> Option<usize> {
@@ -128,7 +107,7 @@ impl AcpService {
         under_memory_pressure: bool,
     ) -> Option<usize> {
         let release = &self.idle_release;
-        let _sweep = release.sweep.lock().unwrap_or_else(PoisonError::into_inner);
+        let _sweep = lock(&release.sweep);
         if release.is_stopped() {
             return None;
         }
@@ -160,11 +139,7 @@ impl AcpService {
             .iter()
             .map(|lane| lane.scheduler.active())
             .collect();
-        let mut view = self
-            .idle_release
-            .view
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut view = lock(&self.idle_release.view);
         view.hidden_since.retain(|chat, _| {
             active
                 .iter()
@@ -177,8 +152,9 @@ impl AcpService {
             .filter_map(|(index, active)| {
                 let active = active?;
                 let idle_since = active.idle_since?;
-                view.due_with(&active.tree.chat_id, idle_since, now, limits)
-                    .then_some((index, active.tree, idle_since))
+                let is_due = view.due_with(&active.tree.chat_id, idle_since, now, limits)
+                    || self.is_archived(&active.tree);
+                is_due.then_some((index, active.tree, idle_since))
             })
             .collect()
     }
@@ -196,26 +172,18 @@ impl AcpService {
             return false;
         }
         let lane = &self.lanes[index];
-        if lane
-            .activating
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        let Some(_claim) = lane.claim() else {
             return false;
-        }
-        let _claim = ActivationClaim { lane };
+        };
         let unchanged = lane
             .scheduler
             .active()
             .is_some_and(|active| &active.tree == owner && active.idle_since == Some(idle_since));
         let still_due = || {
-            self.idle_release
-                .view
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .due_with(&owner.chat_id, idle_since, now, limits)
+            self.parks_resumably(index)
+                && lock(&self.idle_release.view).due_with(&owner.chat_id, idle_since, now, limits)
         };
-        if !unchanged || !still_due() || !self.parks_resumably(index) {
+        if !unchanged || !(self.is_archived(owner) || still_due()) {
             return false;
         }
         self.lane_at(index).park_or_reclaim(deadline);
@@ -228,6 +196,11 @@ impl AcpService {
             tracing::warn!("an idle Chat's runtime park did not settle");
         }
         released
+    }
+
+    fn is_archived(&self, owner: &RuntimeOwner) -> bool {
+        sage_workbench_store::is_in_archived_thread(&self.database, owner.chat_id.as_str())
+            .unwrap_or(false)
     }
 
     pub(super) fn runs_background_work(&self, owner: &RuntimeOwner) -> bool {

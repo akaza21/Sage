@@ -32,16 +32,6 @@ pub struct ResourceTrashIdentity {
     source: RootIdentity,
 }
 
-impl ResourceTrashIdentity {
-    pub fn component_bytes(self) -> ([u8; 24], [u8; 24], [u8; 24]) {
-        (
-            self.root.stable_bytes(),
-            self.parent.stable_bytes(),
-            self.source.stable_bytes(),
-        )
-    }
-}
-
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[derive(Debug, Clone, Copy)]
 struct TrashIdentityProof {
@@ -51,24 +41,6 @@ struct TrashIdentityProof {
     kind: TrashResourceKind,
 }
 
-#[cfg(windows)]
-#[derive(Debug)]
-pub(super) struct ResourceTrashAuthority {
-    proof: TrashIdentityProof,
-    source_path: std::path::PathBuf,
-}
-
-#[cfg(windows)]
-impl ResourceTrashAuthority {
-    fn identity(&self) -> ResourceTrashIdentity {
-        ResourceTrashIdentity {
-            root: self.proof.root,
-            parent: self.proof.parent,
-            source: self.proof.source,
-        }
-    }
-}
-
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[derive(Debug)]
 pub(super) struct ResourceTrashAuthority;
@@ -76,12 +48,19 @@ pub(super) struct ResourceTrashAuthority;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(super) use windows::{observe_identity, observe_recovery, recycle_one};
+use windows as system;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) use unix::{ResourceTrashAuthority, observe_identity, observe_recovery, recycle_one};
+use unix as system;
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod recycle;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) use recycle::{observe_identity, recycle_one};
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) use system::ResourceTrashAuthority;
 
 pub(crate) const SUPPORTED: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 
@@ -116,11 +95,7 @@ pub(super) fn observe_identity(
     source_name: &str,
     kind: TrashResourceKind,
 ) -> AppResult<ResourceTrashIdentity> {
-    let parent = if authority.relative_path.is_empty() {
-        authority.root.to_owned()
-    } else {
-        authority.root.join(authority.relative_path)
-    };
+    let parent = parent_path(authority.root, authority.relative_path);
     let source = parent.join(source_name);
     let metadata = std::fs::symlink_metadata(&source)?;
     let kind_matches = match kind {
@@ -145,17 +120,10 @@ pub(super) fn observe_identity(
     Ok(identity)
 }
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub(super) fn observe_recovery<L>(
-    _authority: Arc<ResourceTrashAuthority>,
-    _root: &Path,
-    _parent_relative: &str,
-    _list_after: L,
-) -> AppResult<TrashObservation>
-where
-    L: FnOnce() -> AppResult<DirectoryListing>,
-{
-    Err(AppError::Unsupported(
-        "recoverable resource trash reconciliation currently requires Windows".into(),
-    ))
+fn parent_path(root: &Path, parent_relative: &str) -> std::path::PathBuf {
+    if parent_relative.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(parent_relative)
+    }
 }

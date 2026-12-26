@@ -2,16 +2,15 @@ mod held_answers;
 mod multi_host;
 mod reply;
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::contract::{
-    RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
-};
+use sage_acp_protocol::contract::{SageServerRequestId, SageTurnId};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_service::PermissionDecisionIntent;
 use sage_acp_store::{ItemContent, ItemProjection, OpenRequest};
 use sage_host_protocol::id::HostId;
@@ -22,13 +21,17 @@ use super::WorkbenchState;
 use crate::requests::NumberKeys;
 use crate::requests::is_file_change;
 
+const MAX_ANSWERED: usize = 32;
+
 #[derive(Default)]
 pub struct OpenRequests {
     pub(super) list: Arc<[OpenRequest]>,
     answering: HashSet<String>,
+    answered: VecDeque<String>,
     pub(super) held: Vec<HeldAnswer>,
     peeked_chats: Vec<String>,
     refresh_gen: u64,
+    pub(crate) loaded: bool,
     pub(crate) numbers: NumberKeys,
 }
 
@@ -65,7 +68,13 @@ impl OpenRequests {
 
     pub fn is_answering(&self, request_id: &str) -> bool {
         self.answering.contains(request_id)
+            || self.was_answered(request_id)
             || self.held.iter().any(|h| h.request_id() == request_id)
+    }
+
+    fn was_answered(&self, request_id: &str) -> bool {
+        self.answered.iter().any(|id| id == request_id)
+            && !(self.list.iter()).any(|open| open.request_id.as_str() == request_id)
     }
 
     pub fn waiting(&self) -> impl Iterator<Item = &OpenRequest> {
@@ -105,11 +114,8 @@ pub fn open_request_attention(list: &[OpenRequest], chat_id: &str) -> Option<Rai
 
 #[derive(Clone)]
 pub struct PermissionTarget {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub request_id: SageServerRequestId,
     pub accepts_deny_reason: bool,
     pub is_plan_approval: bool,
@@ -128,11 +134,8 @@ impl PermissionTarget {
             return None;
         };
         Some(Self {
-            project_id: item.project_id.clone(),
-            chat_id: item.chat_id.clone(),
-            session_id: item.session_id.clone(),
+            owner: item.owner(),
             turn_id: item.turn_id.clone(),
-            runtime_epoch: item.runtime_epoch,
             request_id: request_id.clone(),
             accepts_deny_reason: *accepts_deny_reason,
             is_plan_approval: *is_plan_approval,
@@ -141,11 +144,8 @@ impl PermissionTarget {
 
     pub(super) fn intent(&self, decision: PermissionDecision) -> PermissionDecisionIntent {
         PermissionDecisionIntent {
-            project_id: self.project_id.clone(),
-            chat_id: self.chat_id.clone(),
-            session_id: self.session_id.clone(),
+            owner: self.owner.clone(),
             turn_id: self.turn_id.clone(),
-            runtime_epoch: self.runtime_epoch,
             request_id: self.request_id.clone(),
             decision,
         }
@@ -196,6 +196,10 @@ impl WorkbenchState {
                 {
                     return;
                 }
+                if !std::mem::replace(&mut state.open_requests.loaded, true) {
+                    state.rail_revision = state.rail_revision.wrapping_add(1);
+                    cx.notify();
+                }
                 match loaded {
                     Ok(list) => state.set_open_requests(list, cx),
                     Err(error) => tracing::warn!(%error, "open requests could not be loaded"),
@@ -224,7 +228,7 @@ impl WorkbenchState {
     ) -> Option<tokio::sync::oneshot::Receiver<bool>> {
         let host_id = self
             .open_request_host(target.request_id.as_str())
-            .unwrap_or_else(|| self.host_id_for_chat(target.chat_id.as_str()));
+            .unwrap_or_else(|| self.host_id_for_chat(target.owner.chat_id.as_str()));
         self.answer_request_on_host(host_id, target, decision, follow_up, cx)
     }
 
@@ -237,7 +241,9 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Option<tokio::sync::oneshot::Receiver<bool>> {
         let request_id = target.request_id.as_str().to_owned();
-        if !self.open_requests.answering.insert(request_id.clone()) {
+        if self.open_requests.was_answered(&request_id)
+            || !self.open_requests.answering.insert(request_id.clone())
+        {
             return None;
         }
         self.open_requests.take_held(&request_id);
@@ -250,8 +256,8 @@ impl WorkbenchState {
         .filter(|_| target.is_plan_approval);
         let intent = target.intent(decision);
         let runtime = self.runtime.clone();
-        let project_id = target.project_id.as_str().to_owned();
-        let chat_id = target.chat_id.as_str().to_owned();
+        let project_id = target.owner.project_id.as_str().to_owned();
+        let chat_id = target.owner.chat_id.as_str().to_owned();
         let (accepted, answer) = tokio::sync::oneshot::channel();
         cx.spawn(async move |this, cx| {
             let result = if host_id.is_local() {
@@ -268,6 +274,11 @@ impl WorkbenchState {
                     tracing::warn!(%error, "an answer was refused");
                     state.push_toast("Your answer wasn't sent. Try again or open the chat.", true);
                 } else {
+                    let answered = &mut state.open_requests.answered;
+                    answered.push_back(request_id.clone());
+                    if answered.len() > MAX_ANSWERED {
+                        answered.pop_front();
+                    }
                     if let Some(mode) = started_in
                         && state.active_host_id() == host_id
                     {
@@ -302,16 +313,19 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn open_targets(&self, chat_id: &str) -> impl Iterator<Item = PermissionTarget> {
+        (self.chat_pages.get(chat_id).into_iter())
+            .flat_map(|loaded| loaded.page.turns.as_slice())
+            .flat_map(|turn| turn.items.as_slice())
+            .filter_map(PermissionTarget::from_item)
+    }
+
     pub(super) fn decline_open_requests(
         &mut self,
         chat_id: &str,
         cx: &mut Context<Self>,
     ) -> Vec<tokio::sync::oneshot::Receiver<bool>> {
-        let targets: Vec<_> = (self.chat_pages.get(chat_id).into_iter())
-            .flat_map(|loaded| loaded.page.turns.as_slice())
-            .flat_map(|turn| turn.items.as_slice())
-            .filter_map(PermissionTarget::from_item)
-            .collect();
+        let targets: Vec<_> = self.open_targets(chat_id).collect();
         targets
             .iter()
             .filter_map(|target| self.answer_request(target, PermissionDecision::DENY, None, cx))

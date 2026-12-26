@@ -3,7 +3,7 @@
 //! activity rows. Updates rewrite the row in place, so storage never grows
 //! with the number of events.
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
@@ -15,9 +15,15 @@ use sage_acp_protocol::{
             SessionSurfaceView, SurfaceChange,
         },
     },
+    scheduler::RuntimeOwner,
 };
 
-use super::{AdapterStoreOwner, StoreError, facts};
+use super::{
+    AdapterStoreOwner, StoreError,
+    facts::{SessionWrite, positive},
+    owner::Owner,
+    rows::Rows,
+};
 
 /// Upper bound of one serialized surface; the schema enforces the same cap.
 pub(super) const SURFACE_BYTES_MAX: usize = 65_536;
@@ -35,65 +41,45 @@ pub(super) fn apply_in(
     owner: &AdapterStoreOwner,
     command: &SessionEventCommand,
 ) -> Result<bool, StoreError> {
-    let (project, chat, session) = (
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-        owner.session_id.as_str(),
-    );
-    let projection = facts::next_projection_revision(transaction, project, chat)?;
+    let write = SessionWrite::begin(transaction, owner, command.now_millis)?;
     // The Turn's own record of an activity outlives this live surface.
     let recorded = match &command.event {
-        SessionScopedEvent::Activity(row) => super::turn_activity_facts::record(
-            transaction,
-            owner,
-            row,
-            projection,
-            command.now_millis,
-        )?,
+        SessionScopedEvent::Activity(row) => {
+            super::turn_activity_facts::record(&write, owner, row)?
+        }
         _ => false,
     };
-    let session_owner = [project, chat, session];
-    fold_in(
-        transaction,
-        session_owner,
-        owner.runtime_epoch.get(),
-        projection,
-        command,
-        recorded,
-    )
+    fold_in(&write, owner.owner.runtime_epoch.get(), command, recorded)
 }
 
 /// Folds a notice no Turn owns into the session's row: the caller has
-/// verified that `runtime_epoch` is the session's live one.
+/// verified that `owner` holds the session's live epoch.
 pub(super) fn notice_in(
     transaction: &Transaction<'_>,
-    [project, chat, session]: [&str; 3],
-    runtime_epoch: u64,
+    owner: &RuntimeOwner,
     command: &SessionEventCommand,
 ) -> Result<Option<ProjectionRevision>, StoreError> {
     if !matches!(command.event, SessionScopedEvent::Notice(_)) {
         return Err(StoreError::BatchShape);
     }
-    let projection = facts::next_projection_revision(transaction, project, chat)?;
-    let applied = fold_in(
-        transaction,
-        [project, chat, session],
-        runtime_epoch,
-        projection,
-        command,
-        false,
-    )?;
-    Ok(applied.then_some(projection))
+    let write = SessionWrite::begin(transaction, owner, command.now_millis)?;
+    let applied = fold_in(&write, owner.runtime_epoch.get(), command, false)?;
+    Ok(applied.then_some(write.projection))
 }
 
 fn fold_in(
-    transaction: &Transaction<'_>,
-    [project, chat, session]: [&str; 3],
+    write: &SessionWrite<'_>,
     runtime_epoch: u64,
-    projection: ProjectionRevision,
     command: &SessionEventCommand,
     recorded: bool,
 ) -> Result<bool, StoreError> {
+    let transaction = write.transaction;
+    let Owner {
+        project,
+        chat,
+        session,
+        ..
+    } = write.owner;
     let stored = read(transaction, project, chat, session)?;
     let revision = stored.as_ref().map(|(_, revision)| *revision);
     let mut surface = stored.map(|(surface, _)| surface).unwrap_or_default();
@@ -114,7 +100,7 @@ fn fold_in(
             None => Some(
                 RequiredText::new(
                     "noticeIdentity",
-                    format!("session-notice:{session}:{}", projection.get()),
+                    format!("session-notice:{session}:{}", write.projection.get()),
                 )
                 .map_err(|_| StoreError::Corrupt("notice identity"))?,
             ),
@@ -123,14 +109,7 @@ fn fold_in(
     let change = match surface.apply(runtime_epoch, &event) {
         Some(change) => change,
         None if recorded => {
-            facts::publish_send_neutral_projection(
-                transaction,
-                project,
-                chat,
-                session,
-                projection,
-                command.now_millis,
-            )?;
+            write.publish_send_neutral()?;
             return Ok(true);
         }
         None => return Ok(false),
@@ -174,18 +153,10 @@ fn fold_in(
             command.now_millis
         ],
     )?;
-    let publish = match change {
-        SurfaceChange::SendNeutral => facts::publish_send_neutral_projection,
-        SurfaceChange::SendRelevant => facts::publish_projection,
-    };
-    publish(
-        transaction,
-        project,
-        chat,
-        session,
-        projection,
-        command.now_millis,
-    )?;
+    match change {
+        SurfaceChange::SendNeutral => write.publish_send_neutral()?,
+        SurfaceChange::SendRelevant => write.publish()?,
+    }
     Ok(true)
 }
 
@@ -229,18 +200,14 @@ pub fn chat_view(
     let connection = database.connection();
     let mut base = read(&connection, project, chat, current_session)?
         .map(|(surface, _)| surface.view(runtime_epoch));
-    let mut statement = connection.prepare(
+    let earlier: Vec<(String, String)> = connection.rows(
         "SELECT session_id, surface_json FROM acp_session_surfaces
          WHERE project_id=?1 AND chat_id=?2 AND session_id!=?3
          ORDER BY updated_at DESC, session_id DESC
          LIMIT 32",
+        params![project, chat, current_session],
     )?;
-    let rows = statement
-        .query_map(params![project, chat, current_session], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    for (session_id, json) in rows {
+    for (session_id, json) in earlier {
         let Ok(surface) = serde_json::from_str::<SessionSurface>(&json) else {
             continue;
         };
@@ -294,11 +261,10 @@ pub(super) fn runs_background_work_in(
     chat: &str,
     session: &str,
 ) -> Result<bool, StoreError> {
-    let epoch: Option<i64> = connection.query_row(
+    let epoch: Option<i64> = connection.one(
         "SELECT MAX(runtime_epoch) FROM session_runtime_epochs
          WHERE session_id=?1 AND state IN ('starting','running','terminating')",
         params![session],
-        |row| row.get(0),
     )?;
     let Some(epoch) = epoch.and_then(|epoch| u64::try_from(epoch).ok()) else {
         return Ok(false);
@@ -354,18 +320,15 @@ pub fn is_undoable_turn(
     session: &str,
     turn: &str,
 ) -> Result<bool, StoreError> {
-    let latest: Option<(String, String, Option<i64>)> = connection
-        .query_row(
-            concat!(
-                "SELECT t.id,t.session_id,t.terminal_at FROM turns t
+    let latest: Option<(String, String, Option<i64>)> = connection.maybe(
+        concat!(
+            "SELECT t.id,t.session_id,t.terminal_at FROM turns t
                  WHERE t.project_id=?1 AND t.chat_id=?2 AND ",
-                super::turn_undo::visible_turn!("t.session_id", "t.id"),
-                " ORDER BY t.created_at DESC, t.ordinal DESC LIMIT 1"
-            ),
-            params![project, chat],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
+            super::turn_undo::visible_turn!("t.session_id", "t.id"),
+            " ORDER BY t.created_at DESC, t.ordinal DESC LIMIT 1"
+        ),
+        params![project, chat],
+    )?;
     Ok(latest
         .is_some_and(|(id, owner, terminal)| id == turn && owner == session && terminal.is_some()))
 }
@@ -376,14 +339,11 @@ pub(crate) fn read(
     chat: &str,
     session: &str,
 ) -> Result<Option<(SessionSurface, EntityRevision)>, StoreError> {
-    let Some((json, revision)) = connection
-        .query_row(
-            "SELECT surface_json,revision FROM acp_session_surfaces
+    let Some((json, revision)) = connection.maybe::<(String, i64)>(
+        "SELECT surface_json,revision FROM acp_session_surfaces
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3",
-            params![project, chat, session],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-        )
-        .optional()?
+        params![project, chat, session],
+    )?
     else {
         return Ok(None);
     };
@@ -391,10 +351,7 @@ pub(crate) fn read(
         .ok()
         .filter(SessionSurface::is_bounded)
         .ok_or(StoreError::Corrupt("session surface"))?;
-    let revision = u64::try_from(revision)
-        .ok()
-        .and_then(|revision| EntityRevision::new(revision).ok())
-        .ok_or(StoreError::Corrupt("session surface revision"))?;
+    let revision = positive(revision, EntityRevision::new, "session surface revision")?;
     // Historical records have no problem metadata. Give each its own stable
     // record identity; the next write persists these before the list can move.
     for (index, notice) in surface.notices.iter_mut().enumerate() {

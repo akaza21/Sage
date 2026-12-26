@@ -44,7 +44,6 @@ uuid.workspace = true
 [dev-dependencies]
 sage-acp-service = { workspace = true, features = ["test-support"] }
 sage-acp-store = { workspace = true, features = ["test-support"] }
-sage-test-fixtures = { workspace = true, features = ["fixture"] }
 
 [lints]
 workspace = true

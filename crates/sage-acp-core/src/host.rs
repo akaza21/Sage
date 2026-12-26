@@ -1,9 +1,8 @@
 use crate::transport::{FrameWriteOutcome, OutboundFrame};
 use sage_acp_protocol::{
-    contract::{
-        RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
-    },
+    contract::{RequiredText, SageTurnId},
     intent::{ExternalId, ModelId},
+    scheduler::RuntimeOwner,
 };
 
 #[derive(Clone)]
@@ -46,11 +45,8 @@ impl ActiveTurnIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PumpIntent {
     pub binding_digest: [u8; 32],
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub external_session_id: ExternalId,
-    pub runtime_epoch: RuntimeEpoch,
     pub active_turn: ActiveTurnIntent,
 }
 
@@ -64,11 +60,13 @@ impl EgressTransport for crate::process::StdinEndpoint {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ActivityRole {
-    Root,
-    Fork,
-    Child,
-    Unknown,
+sage_core::text_enum! {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ActivityRole {
+        Root => "root",
+        Fork => "fork",
+        Child => "child",
+        Unknown => "unknown",
+    }
 }

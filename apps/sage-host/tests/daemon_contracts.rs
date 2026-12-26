@@ -811,7 +811,10 @@ fn reconnect_replay_and_loopback_tunnel_contract() {
             else {
                 panic!("expected HelloAck")
             };
-            assert!(replay_available && resume_event_seq >= base_seq + 2);
+            assert!(
+                replay_available && resume_event_seq >= base_seq + 2,
+                "replay_available={replay_available} resume_event_seq={resume_event_seq} base_seq={base_seq}"
+            );
             let mut seqs = Vec::new();
             while seqs.last().copied().unwrap_or(0) < base_seq + 3 {
                 match tokio::time::timeout(

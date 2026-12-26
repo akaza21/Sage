@@ -33,17 +33,6 @@ impl WorkbenchState {
         self.right_pane_subagents.delegated.get(parent_chat_id)
     }
 
-    /// Finds a cached Sage-run subthread by `(parent_chat_id, child_chat_id)`.
-    pub fn find_delegated_subthread(
-        &self,
-        parent_chat_id: &str,
-        child_chat_id: &str,
-    ) -> Option<&SubthreadView> {
-        self.right_pane_subagents
-            .delegated
-            .find_child(parent_chat_id, child_chat_id)
-    }
-
     /// Returns `true` when `chat_id` is a transient delegated child opened via "Open as chat".
     pub fn is_transient_delegated_child(&self, chat_id: &str) -> bool {
         self.return_thread
@@ -328,21 +317,12 @@ impl WorkbenchState {
         let session_binding = parent_chat_id
             .and_then(|cid| self.chat_pages.get(cid))
             .and_then(|loaded| {
-                let sessions = loaded.page.sessions.as_slice();
-                if let Some(sid) = turn_session_id {
-                    sessions
-                        .iter()
-                        .find(|s| s.id.as_str() == sid)
-                        .map(|s| s.binding_id.as_str())
-                } else {
-                    loaded
-                        .page
-                        .current_session_id
-                        .as_ref()
-                        .and_then(|sid| sessions.iter().find(|s| &s.id == sid))
-                        .or_else(|| sessions.last())
-                        .map(|s| s.binding_id.as_str())
-                }
+                let page = &loaded.page;
+                let session = match turn_session_id {
+                    Some(sid) => (page.sessions.as_slice().iter()).find(|s| s.id.as_str() == sid),
+                    None => page.current_or_last_session(),
+                };
+                session.map(|s| s.binding_id.as_str())
             })
             .or(fallback_binding);
         self.with_harness_catalog(|catalog| {
@@ -395,6 +375,7 @@ impl WorkbenchState {
             }
         }
         self.active_chat_id = Some(child_chat_id.to_owned());
+        self.sync_right_pane_tabs();
         self.reload_chat_page(project_id, child_chat_id, cx);
         self.sync_active_selection_fields();
         cx.notify();

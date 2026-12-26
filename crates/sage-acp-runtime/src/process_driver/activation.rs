@@ -1,21 +1,23 @@
+use crate::CoordinatorActivationJournal;
+use crate::process_driver::mailbox::ReceiveMode;
 use std::sync::Arc;
 
 mod diagnostic;
 mod exit;
 mod handoff;
 
+use crate::adapter_pump::ingress::unadmittable::StdoutRead;
 use crate::{
     ActivationFlush, ActivationJournal, ActivationPump, ActivationPumpError, ActivationStartupStep,
+    ProcessTreeControl, StdinTransport,
 };
 use diagnostic::safe_frame_diagnostic;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::types::tree_exit;
 use super::{
-    ControlMessage, DispatchSource, DriverClock, DriverMailbox, DriverProgress,
-    FirstDeliveryUnknown, PendingExit, ProcessTreeControl, ReaderTerminal, StdinTransport,
-    TeardownCause,
+    ControlMessage, DriverClock, DriverMailbox, DriverProgress, HarnessProcess, PendingExit,
+    ReaderTerminal, TeardownCause,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,73 +43,37 @@ pub enum ActivationDriverError {
     Tree,
 }
 
-pub struct ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + crate::ActivationTransport,
-    C: ProcessTreeControl,
-{
-    pump: ActivationPump<A, J, R>,
-    transport: T,
-    control: C,
+pub struct ActivationProcessDriver<
+    H: HarnessProcess,
+    J: ActivationJournal = CoordinatorActivationJournal,
+> {
+    pump: ActivationPump<H::Adapter, J, H::Resources>,
+    transport: H::Input,
+    control: H::Tree,
     owner: RuntimeOwner,
     clock: Arc<dyn DriverClock>,
     state: State,
-    first_delivery_unknown: Option<FirstDeliveryUnknown>,
     pending_exit: Option<PendingExit>,
 }
 
-pub(super) type RetainedActivationDriverConstruction<A, J, R, T, C> = Result<
-    ActivationProcessDriver<A, J, R, T, C>,
-    Box<(
-        ActivationPump<A, J, R>,
-        T,
-        C,
-        RuntimeOwner,
-        Arc<dyn DriverClock>,
-        ActivationDriverError,
-    )>,
->;
+type UnboundActivation<H, J> = Box<(
+    ActivationPump<<H as HarnessProcess>::Adapter, J, <H as HarnessProcess>::Resources>,
+    <H as HarnessProcess>::Input,
+    <H as HarnessProcess>::Tree,
+)>;
 
-impl<A, J, R, T, C> ActivationProcessDriver<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: ActivationJournal,
-    R: ResourceMapper,
-    T: StdinTransport + crate::ActivationTransport,
-    C: ProcessTreeControl,
-{
-    #[cfg(any(test, all(windows, feature = "fixture")))]
-    pub fn new(
-        pump: ActivationPump<A, J, R>,
-        transport: T,
-        control: C,
-        owner: RuntimeOwner,
-        clock: Arc<dyn DriverClock>,
-    ) -> Result<Self, ActivationDriverError> {
-        Self::new_retained(pump, transport, control, owner, clock).map_err(|failure| failure.5)
-    }
-
+impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
     pub fn new_retained(
-        pump: ActivationPump<A, J, R>,
-        transport: T,
-        control: C,
+        pump: ActivationPump<H::Adapter, J, H::Resources>,
+        transport: H::Input,
+        control: H::Tree,
         owner: RuntimeOwner,
         clock: Arc<dyn DriverClock>,
-    ) -> RetainedActivationDriverConstruction<A, J, R, T, C> {
+    ) -> Result<Self, UnboundActivation<H, J>> {
         if pump.runtime_owner() != owner
             || owner.runtime_epoch == sage_acp_protocol::contract::RuntimeEpoch::ZERO
         {
-            return Err(Box::new((
-                pump,
-                transport,
-                control,
-                owner,
-                clock,
-                ActivationDriverError::IdentityMismatch,
-            )));
+            return Err(Box::new((pump, transport, control)));
         }
         Ok(Self {
             pump,
@@ -116,7 +82,6 @@ where
             owner,
             clock,
             state: State::Running,
-            first_delivery_unknown: None,
             pending_exit: None,
         })
     }
@@ -162,7 +127,11 @@ where
         self.ensure_running()?;
         self.settle_due_exit(self.clock.now_millis())?;
         let message = mailbox
-            .wait_next_until(self.pending_exit_deadline_millis(), self.clock.as_ref())
+            .wait_until(
+                ReceiveMode::All,
+                self.pending_exit_deadline_millis(),
+                self.clock.as_ref(),
+            )
             .map_err(|_| ActivationDriverError::Mailbox)?
             .ok_or_else(|| {
                 self.settle_due_exit(self.clock.now_millis())
@@ -182,22 +151,6 @@ where
         match message {
             ControlMessage::StdoutChunk(chunk) => {
                 self.accept_chunk(&chunk, mailbox, now_millis).await
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ControlMessage::Prompt(intent) => {
-                intent.reject(super::DriverError::RejectedIntent);
-                Ok(DriverProgress {
-                    rejected_controls: 1,
-                    ..DriverProgress::default()
-                })
-            }
-            #[cfg(test)]
-            ControlMessage::Cancel(_) => {
-                let progress = DriverProgress {
-                    rejected_controls: 1,
-                    ..DriverProgress::default()
-                };
-                Ok(progress)
             }
             ControlMessage::Worker(envelope) => {
                 envelope.reject(crate::HostError::State);
@@ -248,7 +201,11 @@ where
         now_millis: i64,
     ) -> Result<DriverProgress, ActivationDriverError> {
         let mut progress = DriverProgress::default();
-        let mut produced = match self.pump.push_stdout_chunk(chunk, now_millis).await {
+        let mut produced = match self
+            .pump
+            .read_stdout(StdoutRead::Chunk(chunk), now_millis)
+            .await
+        {
             Ok(produced) => produced,
             Err(error) => {
                 self.log_frame_failure("activation.accept_chunk", chunk, &error);
@@ -261,7 +218,11 @@ where
                 self.flush_all(&mut progress)?;
             }
             self.dispatch_urgent(mailbox, &mut progress)?;
-            produced = match self.pump.drain_stdout(now_millis).await {
+            produced = match self
+                .pump
+                .read_stdout(StdoutRead::Buffered, now_millis)
+                .await
+            {
                 Ok(produced) => produced,
                 Err(error) => {
                     let driver_error = self.pump_error(error);
@@ -279,7 +240,7 @@ where
         loop {
             let produced = self
                 .pump
-                .finish_stdout(now_millis)
+                .read_stdout(StdoutRead::End, now_millis)
                 .await
                 .map_err(|error| self.pump_error(error))?;
             if !produced {
@@ -297,18 +258,11 @@ where
     ) -> Result<(), ActivationDriverError> {
         while let Some(control) = mailbox.try_pop_control() {
             match control {
-                #[cfg(test)]
-                ControlMessage::Cancel(_) => progress.rejected_controls += 1,
                 ControlMessage::ProcessExit(exit) => {
                     self.record_exit(exit, self.clock.now_millis());
                 }
                 ControlMessage::ReaderTerminal(_) | ControlMessage::StdoutChunk(_) => {
                     return Err(self.latch(TeardownCause::ProtocolFailure));
-                }
-                #[cfg(any(test, feature = "test-support"))]
-                ControlMessage::Prompt(intent) => {
-                    intent.reject(super::DriverError::RejectedIntent);
-                    progress.rejected_controls += 1;
                 }
                 ControlMessage::Worker(envelope) => {
                     envelope.reject(crate::HostError::State);
@@ -326,9 +280,6 @@ where
                 Ok(ActivationFlush::Written) => progress.written_frames += 1,
                 Ok(ActivationFlush::RetriedZeroBytes) => progress.zero_byte_failures += 1,
                 Ok(ActivationFlush::DeliveryUnknown) => {
-                    self.first_delivery_unknown = Some(FirstDeliveryUnknown {
-                        source: DispatchSource::Activation,
-                    });
                     return Err(self
                         .latch_pending_exit()
                         .unwrap_or_else(|| self.latch(TeardownCause::DeliveryUnknown)));

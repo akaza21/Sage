@@ -3,13 +3,12 @@
 //! - `@` file mention popover backed by bounded workspace walks.
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task, div, prelude::*, px,
+    AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, StyledExt as _, v_flex};
 use sage_acp_core::NativeControl;
-use sage_core::error::AppResult;
 
 #[path = "slash_format.rs"]
 mod slash_format;
@@ -17,41 +16,28 @@ mod slash_format;
 use self::slash_format::{format_slash_display_title, slash_semantic_icon, slash_shows_chevron};
 use super::ComposerView;
 use super::location_menus::render_mention_no_project_row;
-use super::popovers::section_head;
-use super::target::slot_project;
-use crate::agent::ChatSlot;
+use super::popovers::{ActivePopoverCtx, empty_hint, picker_row, section_head};
 use crate::popover::popover_surface;
 use crate::runtime::SlashCommandEntry;
-use crate::state::WorkbenchState;
-use crate::state::composer::mention_path;
 use crate::theme::SagePalette;
+use crate::ui::{picks, tinted_icon, words};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SlashAction {
-    New,
-    ClearDraft,
-    Plan,
-    Changes,
-    Overview,
-    Files,
-    Usage,
-    Editor,
-    Settings,
+sage_core::text_enum! {
+    pub(super) enum SlashAction {
+        New => "/new",
+        ClearDraft => "/clear-draft",
+        Plan => "/plan",
+        Changes => "/changes",
+        Overview => "/overview",
+        Files => "/files",
+        Usage => "/usage",
+        Editor => "/editor",
+        Settings => "/settings",
+    }
 }
 
 pub(super) fn parse_sage_builtin_slash(raw: &str) -> Option<SlashAction> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "/new" => Some(SlashAction::New),
-        "/clear-draft" => Some(SlashAction::ClearDraft),
-        "/plan" => Some(SlashAction::Plan),
-        "/changes" => Some(SlashAction::Changes),
-        "/overview" => Some(SlashAction::Overview),
-        "/files" => Some(SlashAction::Files),
-        "/usage" => Some(SlashAction::Usage),
-        "/editor" => Some(SlashAction::Editor),
-        "/settings" => Some(SlashAction::Settings),
-        _ => None,
-    }
+    SlashAction::parse(&raw.trim().to_ascii_lowercase())
 }
 
 /// Filters and ranks slash commands across both harness & Sage built-in entries:
@@ -63,15 +49,9 @@ pub fn ranked_slash_entries<'a>(
 ) -> Vec<&'a SlashCommandEntry> {
     let trimmed = query.trim().trim_start_matches('/').to_lowercase();
     if trimmed.is_empty() {
-        let mut harness_cmds: Vec<&SlashCommandEntry> = commands
-            .iter()
-            .filter(|e| !e.is_sage_builtin)
-            .take(32)
-            .collect();
-        let sage_cmds: Vec<&SlashCommandEntry> =
-            commands.iter().filter(|e| e.is_sage_builtin).collect();
-        harness_cmds.extend(sage_cmds);
-        return harness_cmds;
+        let harness = commands.iter().filter(|e| !e.is_sage_builtin).take(32);
+        let sage = commands.iter().filter(|e| e.is_sage_builtin);
+        return harness.chain(sage).collect();
     }
     let mut scored: Vec<(u8, usize, &SlashCommandEntry)> = commands
         .iter()
@@ -97,6 +77,30 @@ pub fn ranked_slash_entries<'a>(
     scored.into_iter().take(40).map(|(_, _, e)| e).collect()
 }
 
+pub(super) fn extract_mention_at_cursor(
+    text: &str,
+    cursor_byte: usize,
+) -> Option<(usize, usize, &str)> {
+    let mut cursor = cursor_byte.min(text.len());
+    while cursor > 0 && !text.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    let before = &text[..cursor];
+    let start = before
+        .rfind(char::is_whitespace)
+        .map(|idx| idx + before[idx..].chars().next().map_or(1, char::len_utf8))
+        .unwrap_or(0);
+    let prefix = &text[start..cursor];
+    let query = prefix.strip_prefix('@')?;
+    let after = &text[cursor..];
+    let end = cursor + after.find(char::is_whitespace).unwrap_or(after.len());
+    Some((start, end, query))
+}
+
+fn extract_mention_query(text: &str) -> Option<&str> {
+    extract_mention_at_cursor(text, text.len()).map(|(_, _, query)| query)
+}
+
 pub(super) fn filtered_mention_files<'a>(query: &str, files: &'a [String]) -> Vec<&'a str> {
     let needle = query.trim().to_lowercase();
     files
@@ -108,74 +112,41 @@ pub(super) fn filtered_mention_files<'a>(query: &str, files: &'a [String]) -> Ve
 }
 
 pub(super) fn render_slash_popover(
-    query: &str,
-    commands: &[SlashCommandEntry],
-    selected_idx: usize,
-    scroll_handle: &ScrollHandle,
-    slot_tag: &str,
+    ctx: &ActivePopoverCtx<'_>,
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let hover = palette.row_hover;
+    let slot_tag = ctx.slot_tag;
     let mut scroll = v_flex()
         .id(SharedString::from(format!("slash-scroll-{slot_tag}")))
-        .track_scroll(scroll_handle)
+        .track_scroll(&ctx.view.slash_scroll)
         .max_h(px(300.0))
         .pr(px(10.0))
         .gap(px(1.0))
         .overflow_y_scrollbar();
 
-    let trimmed_q = query.trim().trim_start_matches('/');
-    let entries = ranked_slash_entries(query, commands);
-    let total = entries.len();
-    let clamped_sel = if total > 0 {
-        selected_idx.min(total - 1)
-    } else {
-        0
-    };
-
-    if trimmed_q.is_empty() {
-        let mut matched = 0usize;
-        for (heading, tag, is_builtin) in [("Commands", "h", false), ("Sage", "s", true)] {
-            let group: Vec<_> = entries
-                .iter()
-                .copied()
-                .filter(|e| e.is_sage_builtin == is_builtin)
-                .collect();
-            if group.is_empty() {
-                continue;
-            }
-            scroll = scroll.child(section_head(heading, palette));
-            for (idx, entry) in group.into_iter().enumerate() {
-                let active = matched == clamped_sel;
-                matched += 1;
-                scroll = scroll.child(render_slash_row(
-                    format!("slash-{tag}-{slot_tag}-{idx}"),
-                    entry,
-                    active,
-                    hover,
-                    palette,
-                    composer,
-                ));
-            }
+    let entries = ranked_slash_entries(ctx.draft, &ctx.view.cached_slash_commands);
+    let selected = ctx
+        .view
+        .inline_selected_idx
+        .min(entries.len().saturating_sub(1));
+    let is_filtered = !ctx.draft.trim().trim_start_matches('/').is_empty();
+    let mut heading = None;
+    for (idx, entry) in entries.iter().enumerate() {
+        let title = match (is_filtered, entry.is_sage_builtin) {
+            (true, _) => "Matching commands",
+            (false, true) => "Sage",
+            (false, false) => "Commands",
+        };
+        if heading.replace(title) != Some(title) {
+            scroll = scroll.child(section_head(title, palette));
         }
-        if matched == 0 {
-            scroll = scroll.child(empty_hint("No matching slash commands.", palette));
-        }
-    } else if entries.is_empty() {
+        let id = format!("slash-{slot_tag}-{idx}");
+        let row = render_slash_row(id, entry, idx == selected, palette, composer);
+        scroll = scroll.child(row);
+    }
+    if entries.is_empty() {
         scroll = scroll.child(empty_hint("No matching slash commands.", palette));
-    } else {
-        scroll = scroll.child(section_head("Matching commands", palette));
-        for (idx, entry) in entries.into_iter().enumerate() {
-            scroll = scroll.child(render_slash_row(
-                format!("slash-r-{slot_tag}-{idx}"),
-                entry,
-                idx == clamped_sel,
-                hover,
-                palette,
-                composer,
-            ));
-        }
     }
     popover_surface(palette)
         .w_full()
@@ -188,12 +159,10 @@ fn render_slash_row(
     id: String,
     entry: &SlashCommandEntry,
     active: bool,
-    hover: gpui::Hsla,
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> impl IntoElement {
-    let comp = composer.clone();
-    let entry_clone = entry.clone();
+    let picked = entry.clone();
     let display_title = format_slash_display_title(&entry.name);
     let icon = slash_semantic_icon(&entry.name, &entry.description);
     let arg_hint = entry
@@ -214,214 +183,99 @@ fn render_slash_row(
     );
     let show_chevron = arg_hint.is_none() && slash_shows_chevron(&entry.name, is_submenu_ctrl);
 
-    h_flex()
-        .id(SharedString::from(id))
+    let icon_color = if active {
+        palette.text_secondary
+    } else {
+        palette.text_muted
+    };
+
+    picker_row(id, palette)
         .h(px(34.0))
-        .px(px(10.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(8.0))
-        .cursor_pointer()
         .when(active, |d| d.bg(palette.row_selected))
-        .hover(move |s| s.bg(hover))
-        .on_click(move |_, win, cx| {
-            let picked = entry_clone.clone();
-            comp.update(cx, |c, cx| c.activate_slash_entry(&picked, win, cx));
-        })
-        .child(Icon::new(icon).size(px(15.0)).text_color(if active {
-            palette.text_secondary
-        } else {
-            palette.text_muted
+        .on_click(picks(composer, move |c, window, cx| {
+            c.activate_slash_entry(&picked, window, cx);
         }))
+        .child(tinted_icon(icon, 15.0, icon_color))
         .child(
-            div()
+            words(13.0, palette.text_primary, display_title)
                 .flex_shrink_0()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .child(display_title),
+                .font_medium(),
         )
         .child(
-            div()
+            words(12.5, palette.text_muted, entry.description.clone())
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(palette.text_muted)
-                .child(entry.description.clone()),
+                .truncate(),
         )
-        .when_some(arg_hint, |r, hint| {
-            r.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(11.5))
-                    .text_color(palette.text_dim)
-                    .child(hint),
-            )
+        .children(arg_hint.map(|hint| words(11.5, palette.text_dim, hint).flex_shrink_0()))
+        .when(show_chevron, |row| {
+            row.child(tinted_icon(IconName::ChevronRight, 12.0, palette.text_dim))
         })
-        .when(show_chevron, |r| {
-            r.child(
-                Icon::new(IconName::ChevronRight)
-                    .size(px(12.0))
-                    .text_color(palette.text_dim),
-            )
-        })
-}
-
-pub(super) struct MentionPopoverProps<'a> {
-    pub query: &'a str,
-    pub has_project: bool,
-    pub files: &'a [String],
-    pub loading: bool,
-    pub selected_idx: usize,
-    pub slot_tag: &'a str,
 }
 
 pub(super) fn render_mention_popover(
-    props: &MentionPopoverProps<'_>,
+    ctx: &ActivePopoverCtx<'_>,
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let MentionPopoverProps {
-        query,
-        has_project,
-        files,
-        loading,
-        selected_idx,
-        slot_tag,
-    } = *props;
-    let hover = palette.row_hover;
-    let mut box_el = popover_surface(palette)
+    let slot_tag = ctx.slot_tag;
+    let list = popover_surface(palette)
         .w(px(380.0))
         .max_w_full()
         .child(section_head("Mention a file", palette));
-
-    if !has_project {
-        return box_el
-            .child(render_mention_no_project_row(slot_tag, palette, composer))
+    if ctx.project.is_none() {
+        let choose = render_mention_no_project_row(slot_tag, palette, composer);
+        return list.child(choose).into_any_element();
+    }
+    if ctx.view.mention_loading && ctx.view.mention_files.is_empty() {
+        let rows =
+            crate::loading::render_list_skeleton("mention-files-skeleton", 3, *palette, true);
+        return list
+            .child(div().px(px(8.0)).py(px(6.0)).child(rows))
             .into_any_element();
     }
 
-    if loading && files.is_empty() {
-        return box_el
-            .child(
-                div()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .child(crate::loading::render_list_skeleton(
-                        "mention-files-skeleton",
-                        3,
-                        *palette,
-                        true,
-                    )),
-            )
-            .into_any_element();
-    }
-
-    let matches = filtered_mention_files(query, files);
-    let clamped_sel = selected_idx.min(matches.len().saturating_sub(1));
-
-    for (idx, path) in matches.iter().enumerate() {
-        let path = (*path).to_owned();
-        let (dir, name) = path.rsplit_once(['/', ':']).unwrap_or(("", &path));
-        let (dir, name) = (dir.to_owned(), name.to_owned());
-        let comp = composer.clone();
-        let active = idx == clamped_sel;
-        box_el = box_el.child(
-            h_flex()
-                .id(SharedString::from(format!("mention-{slot_tag}-{idx}")))
-                .h(px(32.0))
-                .px(px(10.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(9.0))
-                .cursor_pointer()
-                .when(active, |d| d.bg(palette.fill_soft))
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, win, cx| {
-                    comp.update(cx, |c, cx| c.insert_mention_at_cursor(&path, win, cx));
-                })
-                .child(
-                    Icon::new(IconName::File)
-                        .size(px(13.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(palette.text_primary)
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_muted)
-                        .child(dir),
-                ),
-        );
-    }
-
+    let query = extract_mention_query(ctx.draft).unwrap_or("");
+    let matches = filtered_mention_files(query, &ctx.view.mention_files);
     if matches.is_empty() {
-        box_el = box_el.child(empty_hint("No matching workspace files.", palette));
+        let none = empty_hint("No matching workspace files.", palette);
+        return list.child(none).into_any_element();
     }
-    box_el.into_any_element()
+    let selected = ctx.view.inline_selected_idx.min(matches.len() - 1);
+    let rows = matches.into_iter().enumerate().map(|(idx, path)| {
+        let (dir, name) = path.rsplit_once(['/', ':']).unwrap_or(("", path));
+        let path = path.to_owned();
+        picker_row(format!("mention-{slot_tag}-{idx}"), palette)
+            .h(px(32.0))
+            .when(idx == selected, |row| row.bg(palette.fill_soft))
+            .on_click(picks(composer, move |c, window, cx| {
+                c.insert_mention_at_cursor(&path, window, cx);
+            }))
+            .child(tinted_icon(IconName::File, 13.0, palette.text_muted))
+            .child(words(12.5, palette.text_primary, name.to_owned()))
+            .child(
+                words(11.5, palette.text_muted, dir.to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            )
+    });
+    list.children(rows).into_any_element()
 }
 
-fn empty_hint(text: &'static str, palette: &SagePalette) -> impl IntoElement {
-    div()
-        .px(px(10.0))
-        .py(px(8.0))
-        .text_xs()
-        .text_color(palette.text_muted)
-        .child(text)
-}
+#[cfg(test)]
+mod tests {
+    use super::extract_mention_at_cursor;
+    use crate::agent::composer::queued::replace_mention_at_cursor;
 
-pub(super) fn spawn_mention_walk(
-    state: &Entity<WorkbenchState>,
-    slot: ChatSlot,
-    mention_project_id: &mut Option<String>,
-    mention_walked_project_id: &mut Option<String>,
-    mention_loading: &mut bool,
-    mention_files: &mut Vec<String>,
-    cx: &mut Context<ComposerView>,
-) -> Option<Task<()>> {
-    let (pid, rt) = {
-        let s = state.read(cx);
-        let pid = slot_project(s, slot).map(|project| project.id);
-        (pid, s.runtime.clone())
-    };
-    let pid = pid?;
-    let same_project = mention_project_id.as_deref() == Some(pid.as_str());
-    let already_walked = mention_walked_project_id.as_deref() == Some(pid.as_str());
-    if same_project && (*mention_loading || already_walked || !mention_files.is_empty()) {
-        return None;
+    #[test]
+    fn a_picked_file_replaces_only_the_mention_at_the_cursor() {
+        let text = "fix @src/ma please";
+        assert_eq!(extract_mention_at_cursor(text, 11), Some((4, 11, "src/ma")));
+        assert_eq!(extract_mention_at_cursor(text, 18), None);
+        assert_eq!(extract_mention_at_cursor("mail a@b.com now", 12), None);
+        let (replaced, caret) = replace_mention_at_cursor(text, 11, "src/main.rs");
+        assert_eq!(replaced, "fix @src/main.rs please");
+        assert_eq!(caret, "fix @src/main.rs ".len());
     }
-    if !same_project {
-        mention_files.clear();
-        *mention_walked_project_id = None;
-    }
-    *mention_project_id = Some(pid.clone());
-    *mention_loading = true;
-    let req_pid = pid.clone();
-    Some(cx.spawn(async move |this, cx| {
-        let paths: AppResult<_> = cx
-            .background_executor()
-            .spawn(async move {
-                let project = rt.project_summary(&pid)?;
-                let Some((files, _)) = rt.list_workspace_files_bounded(&pid)? else {
-                    return Ok(None);
-                };
-                let paths = files
-                    .iter()
-                    .map(|file| mention_path(Some(&project), &file.resource));
-                Ok(Some(paths.collect()))
-            })
-            .await;
-        let _ = this.update(cx, |v, cx| {
-            v.finish_mention_walk(&req_pid, paths, cx);
-        });
-    }))
 }

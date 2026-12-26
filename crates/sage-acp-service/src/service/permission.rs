@@ -14,11 +14,8 @@ use sage_acp_store::{RequestStateCommand, StoreMutation};
 use super::AcpService;
 
 pub struct PermissionDecisionIntent {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub request_id: SageServerRequestId,
     pub decision: PermissionDecision,
 }
@@ -112,20 +109,11 @@ impl AcpService {
         intent: PermissionDecisionIntent,
     ) -> Result<PermissionDecisionResponse, HostError> {
         let PermissionDecisionIntent {
-            project_id,
-            chat_id,
-            session_id,
+            owner,
             turn_id,
-            runtime_epoch,
             request_id,
             mut decision,
         } = intent;
-        let owner = RuntimeOwner {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: session_id.clone(),
-            runtime_epoch,
-        };
         let payload = self.pending_permission_payload(&owner, &turn_id, &request_id)?;
         if decision.deny_reason().is_some()
             && !payload.as_ref().is_some_and(|payload| {
@@ -180,11 +168,8 @@ impl AcpService {
             .enqueue_one(
                 JournalLane::Control,
                 StoreMutation::RequestState(RequestStateCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: session_id.clone(),
+                    owner: owner.clone(),
                     turn_id: turn_id.clone(),
-                    runtime_epoch,
                     request_id: request_id.clone(),
                     state,
                     kept_answers,
@@ -198,7 +183,7 @@ impl AcpService {
             .and_then(|ticket| ticket.blocking_committed())
             .map_err(|_| HostError::RecoveryRequired)?;
         if decision != PermissionDecision::Ask {
-            host.resolve_permission(owner, request_id.clone(), decision)?;
+            host.resolve_permission(owner.clone(), request_id.clone(), decision)?;
         }
         if let Some(url) = link
             && self
@@ -208,11 +193,11 @@ impl AcpService {
             tracing::warn!("the agent's link could not be opened in the browser");
         }
         Ok(PermissionDecisionResponse {
-            project_id,
-            chat_id,
-            session_id,
+            project_id: owner.project_id,
+            chat_id: owner.chat_id,
+            session_id: owner.session_id,
             turn_id,
-            runtime_epoch,
+            runtime_epoch: owner.runtime_epoch,
             request_id,
             decision: label,
             state: match state {

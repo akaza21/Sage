@@ -3,6 +3,7 @@ use sage_acp_protocol::contract::SageTurnId;
 
 use super::WorkbenchState;
 use super::citation_format::sanitize_single_line_bounded;
+use super::new_thread::without_carried_summary;
 use crate::runtime::BackendRuntime;
 
 const MAX_PINNED_REQUESTS: usize = 64;
@@ -118,6 +119,13 @@ fn first_request(
         .first_user_prompt(host_id, project_id, chat_id)
         .map_err(|error| error.to_string())?;
     Ok(first
-        .map(|text| sanitize_single_line_bounded(&text, MAX_REQUEST_BYTES))
+        .map(|text| {
+            let written = without_carried_summary(&text).trim();
+            let mut shown = sanitize_single_line_bounded(written, MAX_REQUEST_BYTES);
+            if written.len() > MAX_REQUEST_BYTES {
+                shown.push('…');
+            }
+            shown
+        })
         .filter(|text| !text.is_empty()))
 }

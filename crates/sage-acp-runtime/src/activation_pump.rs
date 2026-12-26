@@ -2,22 +2,21 @@ use std::{future::Future, pin::Pin};
 
 use sage_acp_core::{
     AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity, AdapterModel,
-    AdapterRuntimeError, EgressResolution, FrameWriteOutcome, HarnessAdapter,
-    IncrementalFrameDecoder, ReservedQueue, ResourceMapper,
+    AdapterRuntimeError, EgressResolution, HarnessAdapter, IncrementalFrameDecoder, ReservedQueue,
+    ResourceMapper,
 };
-use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::{
-    contract::{
-        ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId,
-    },
+    contract::{ProjectionRevision, RequiredText},
     intent::{
         CapabilitySnapshotV1, ExternalId, PageCursor,
         session_event::{PendingSessionEvents, SessionScopedEvent},
     },
+    scheduler::RuntimeOwner,
 };
 use sage_acp_store::CompleteActivationCommand;
 use sage_core::limits::LIMITS;
+
+use crate::adapter_pump::{ingress::preamble::StdoutPreamble, nothing_queued, with_reply_lane};
 
 mod available_commands;
 mod capabilities;
@@ -26,19 +25,18 @@ mod coordinator_journal;
 mod egress;
 mod ingress;
 mod intent;
-mod models;
 mod parts;
 mod phase;
 mod startup_step;
 
-use intent::{digest, validate_intent};
+use intent::valid_intent;
 use phase::Phase;
 
 pub(super) use available_commands::is_available_commands_update;
 pub use coordinator_journal::{
     CoordinatorActivationHandoff, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
 };
-pub use parts::{IdleActivationParts, RecoveryActivationParts, TeardownActivationParts};
+pub use parts::{IdleActivationParts, StoppedActivationParts};
 use sage_acp_core::ActivationMode;
 pub(crate) use startup_step::ActivationStartupStep;
 
@@ -46,10 +44,7 @@ pub(crate) use startup_step::ActivationStartupStep;
 pub struct ActivationIntent {
     pub binding_digest: [u8; 32],
     pub artifact_digest: String,
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub mode: ActivationMode,
     pub curated_ceiling: CapabilitySnapshotV1,
     pub sage_policy: CapabilitySnapshotV1,
@@ -58,14 +53,17 @@ pub struct ActivationIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivatedSession {
     pub binding_digest: [u8; 32],
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub external_session_id: ExternalId,
-    pub runtime_epoch: RuntimeEpoch,
     pub capabilities: CapabilitySnapshotV1,
     pub models: Vec<AdapterModel>,
     pub next_model_cursor: Option<PageCursor>,
+}
+
+impl ActivatedSession {
+    fn owns(&self, id: &AdapterIdentity) -> bool {
+        id.is_exact_session(&self.binding_digest, &self.owner, &self.external_session_id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,16 +88,6 @@ pub trait ActivationJournal: Send {
         &'a mut self,
         command: CompleteActivationCommand,
     ) -> Pin<Box<dyn Future<Output = Result<ActivationReceipt, ActivationJournalError>> + Send + 'a>>;
-}
-
-pub trait ActivationTransport {
-    fn write(&mut self, frame: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome;
-}
-
-impl ActivationTransport for sage_acp_core::StdinEndpoint {
-    fn write(&mut self, frame: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome {
-        self.write_frame(frame)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,8 +116,6 @@ pub enum ActivationPumpError {
     BootstrapRequired,
     #[error("activation is blocked pending authoritative projection recovery")]
     RecoveryRequired,
-    #[error("activation ownership is not yet quiescent for Turn handoff")]
-    NotQuiescent,
     #[error("activation runtime must be torn down fail closed")]
     TeardownRequired,
     #[error(transparent)]
@@ -144,7 +130,7 @@ pub struct ActivationPump<A, J, R> {
     resources: R,
     intent: ActivationIntent,
     decoder: IncrementalFrameDecoder,
-    decoder_frame_aligned: bool,
+    stdout_preamble: StdoutPreamble,
     egress: ReservedQueue<AdapterEgress>,
     phase: Phase,
     initialize_attempts: u8,
@@ -157,51 +143,21 @@ pub struct ActivationPump<A, J, R> {
     pending_session: PendingSessionEvents<(AdapterIdentity, SessionScopedEvent)>,
 }
 
-type ActivationHandoff<T, A, J, R> = Result<T, Box<(ActivationPump<A, J, R>, ActivationPumpError)>>;
-pub(super) type RetainedActivationConstruction<A, J, R> =
-    Result<ActivationPump<A, J, R>, Box<(A, J, R, ActivationPumpError)>>;
-
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
-    #[cfg(any(test, all(windows, feature = "fixture")))]
-    pub fn new(
-        adapter: A,
-        journal: J,
-        resources: R,
-        intent: ActivationIntent,
-    ) -> Result<Self, ActivationPumpError> {
-        Self::new_retained(adapter, journal, resources, intent).map_err(|error| error.3)
-    }
-
     pub fn new_retained(
         adapter: A,
         journal: J,
         resources: R,
         intent: ActivationIntent,
-    ) -> RetainedActivationConstruction<A, J, R> {
-        if let Err(error) = validate_intent(&intent) {
-            return Err(Box::new((adapter, journal, resources, error)));
-        }
-        let egress = match ReservedQueue::new(
+    ) -> Result<Self, J> {
+        let queue = ReservedQueue::new(
             LIMITS.queues.egress_frames as usize,
             LIMITS.queues.egress_bytes as usize,
             LIMITS.queues.egress_control_frames_inside_total as usize,
             LIMITS.queues.egress_control_bytes_inside_total as usize,
-        ) {
-            Ok(egress) => egress.with_reply_lane(
-                sage_core::limits::REPLY_LANE_FRAMES,
-                sage_core::limits::REPLY_LANE_BYTES,
-                sage_core::limits::REPLY_ITEM_BYTES,
-                sage_core::limits::REPLY_ERROR_SLOTS,
-                sage_core::limits::ERROR_REPLY_MAX_BYTES,
-            ),
-            Err(_) => {
-                return Err(Box::new((
-                    adapter,
-                    journal,
-                    resources,
-                    ActivationPumpError::Backpressure,
-                )));
-            }
+        );
+        let (true, Ok(queue)) = (valid_intent(&intent), queue) else {
+            return Err(journal);
         };
         let decoder = IncrementalFrameDecoder::with_envelope_spec(adapter.envelope_spec());
         Ok(Self {
@@ -210,8 +166,8 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             resources,
             intent,
             decoder,
-            decoder_frame_aligned: true,
-            egress,
+            stdout_preamble: StdoutPreamble::default(),
+            egress: with_reply_lane(queue),
             phase: Phase::Dormant,
             initialize_attempts: 0,
             initialization_requests: 0,
@@ -228,16 +184,12 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         if self.phase != Phase::Dormant {
             return Err(ActivationPumpError::Intent);
         }
-        self.queue_initialize()
+        let queued = self.queue_initialize();
+        self.closing_on_error(queued)
     }
 
     pub fn runtime_owner(&self) -> RuntimeOwner {
-        RuntimeOwner {
-            project_id: self.intent.project_id.clone(),
-            chat_id: self.intent.chat_id.clone(),
-            session_id: self.intent.session_id.clone(),
-            runtime_epoch: self.intent.runtime_epoch,
-        }
+        self.intent.owner.clone()
     }
 
     pub fn force_teardown(&mut self) {
@@ -251,30 +203,22 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
     pub fn completion_ready(&self) -> bool {
         self.phase == Phase::Ready
             && self.ready.is_some()
-            && self.decoder_frame_aligned
-            && !self.decoder.has_pending_input()
-            && self.queues_empty()
+            && self.decoder.is_frame_aligned()
+            && nothing_queued(&self.egress)
     }
 
     pub(crate) fn startup_step(&self) -> ActivationStartupStep {
         self.phase.startup_step(&self.intent.mode)
     }
 
-    pub fn try_into_idle_parts(
-        mut self,
-    ) -> ActivationHandoff<IdleActivationParts<A, J, R>, A, J, R> {
-        if !self.completion_ready() {
-            return Err(Box::new((self, ActivationPumpError::NotQuiescent)));
-        }
-        let session = self.ready.take().expect("completion readiness checked");
+    pub fn try_into_idle_parts(mut self) -> Result<IdleActivationParts<A, J, R>, Box<Self>> {
+        let complete = self.completion_ready();
+        let Some(session) = self.ready.take_if(|_| complete) else {
+            return Err(Box::new(self));
+        };
         let mut pending = PendingSessionEvents::default();
         for (id, event) in self.pending_session.take() {
-            if id.is_exact_session(
-                &session.binding_digest,
-                session.runtime_epoch,
-                &session.session_id,
-                &session.external_session_id,
-            ) {
+            if session.owns(&id) {
                 pending.push(event);
             }
         }
@@ -284,26 +228,11 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         )
     }
 
-    pub(crate) fn try_into_recovery_parts(
-        self,
-    ) -> ActivationHandoff<RecoveryActivationParts<A, J, R>, A, J, R> {
-        if self.phase != Phase::RecoveryRequired {
-            return Err(Box::new((self, ActivationPumpError::NotQuiescent)));
+    pub fn try_into_stopped_parts(self) -> Result<StoppedActivationParts<A, J, R>, Box<Self>> {
+        if self.ensure_live().is_ok() {
+            return Err(Box::new(self));
         }
-        Ok(RecoveryActivationParts {
-            adapter: self.adapter,
-            journal: self.journal,
-            resources: self.resources,
-        })
-    }
-
-    pub fn try_into_teardown_parts(
-        self,
-    ) -> ActivationHandoff<TeardownActivationParts<A, J, R>, A, J, R> {
-        if !matches!(self.phase, Phase::Teardown(_)) {
-            return Err(Box::new((self, ActivationPumpError::NotQuiescent)));
-        }
-        Ok(TeardownActivationParts {
+        Ok(StoppedActivationParts {
             adapter: self.adapter,
             journal: self.journal,
             resources: self.resources,
@@ -359,6 +288,20 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         self.enqueue(value)?;
         self.phase = Phase::SessionQueued;
         Ok(())
+    }
+
+    fn closing_on_error<T>(
+        &mut self,
+        result: Result<T, ActivationPumpError>,
+    ) -> Result<T, ActivationPumpError> {
+        result.inspect_err(|error| {
+            if !matches!(
+                error,
+                ActivationPumpError::BootstrapRequired | ActivationPumpError::RecoveryRequired
+            ) {
+                self.fail_closed();
+            }
+        })
     }
 
     fn fail_closed(&mut self) {

@@ -15,7 +15,7 @@ use sage_harness_catalog::HarnessCatalog;
 use sage_host_protocol::event::{HostEvent, SequencedHostEvent};
 use sage_resource_monitor::ResourceMonitor;
 use sage_terminal::TerminalSessionPort;
-use sage_workbench_store::{SettingsStore, SideChatStore};
+use sage_workbench_store::SettingsStore;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
@@ -49,7 +49,7 @@ impl LocalHostEngine {
                 storage_limits: StorageLimits::production(),
             },
         )?;
-        let _ = database.purge_side_chats();
+        let _ = sage_workbench_store::purge_side_chats(&database);
         sage_workbench_store::cleanup_empty_private_chats(&database);
 
         let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;
@@ -149,6 +149,7 @@ impl LocalHostEngine {
             acp: Arc::new(acp),
             harnesses,
             harness_version_cache,
+            installed_programs: Default::default(),
             harness_refresh_in_flight: AtomicBool::new(false),
             startup_reconcile_done: AtomicBool::new(false),
             startup_reconcile_ready: reconcile_ready_rx,
@@ -193,10 +194,10 @@ impl LocalHostEngine {
             }
         }));
         let goal_emit = Arc::clone(&inner.emit);
-        inner.acp.set_goal_notice_sink(Arc::new(move |ev| {
+        inner.acp.set_goal_notice_sink(Arc::new(move |owner| {
             goal_emit(HostEvent::ProjectionChanged {
-                project_id: ev.sage_project_id.as_str().to_owned(),
-                chat_id: ev.sage_chat_id.as_str().to_owned(),
+                project_id: owner.project_id.as_str().to_owned(),
+                chat_id: owner.chat_id.as_str().to_owned(),
             });
         }));
         let cmd_emit = Arc::clone(&inner.emit);

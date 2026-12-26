@@ -9,6 +9,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Every row and button of Overview, and of its usage card, can be reached with `Tab`, pressed with `Enter`, and is named for screen readers. Overview scrolls to what the keyboard reaches.
+- MCP servers of Claude Code and Codex in Settings > Harnesses > Configure: each server of the running chat with its state, its tools, and why it failed. Sign in to one or connect it again from there.
 - Change, clear, or reset any shortcut in Settings > Keyboard Shortcuts. It warns when another command already uses the keys, counts at once, and stays after a restart, also when a new command of Sage would use the same keys. Keys that text fields or the system need can't be taken. Voice dictation is a command too and can get a shortcut.
 - Surface level beside Agent and Editor in the title bar, with a rail for Now, Threads, Projects, Recents, and Apps. `Ctrl/Cmd+1`, `2`, `3` now open Surface, Agent, and Editor.
 - Threads page in Surface: every thread across projects with its subagents, latest update, and status, plus search, filters, Done and Reopen, and a row menu. Mark all as done empties the Inbox of finished threads, with Undo.
@@ -19,7 +21,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Board on the Threads page: columns by status or by project. Drag a card to Done or back, or use `Shift` with an arrow key.
 - Saved views on the Threads page: name the current filters and layout, bring them back later, and rename them. Saving under a name that is already used asks before it replaces the old view.
 - Turn Notifications work: when they are on, Sage says when a turn finishes, fails or is stopped in a chat that is not on screen, with a button that opens it. When Sage is not the window in front, Windows shows it too. They are off unless you turn them on.
-- Outline beside long chats, in Agent and in the chat beside the code: one mark for each loaded request once there are five. The tooltip shows the request, a click goes there, and Settings can turn it off.
+- One mark at the left of the chat for each message you sent, in main chats, side threads, subagent chats and the chat beside the code. Pointing at a mark shows the message, a click goes there, also when that part of a long chat is not loaded yet. While you read further up, two buttons lead to your previous message and to the newest one, as do `Alt+Up`, `Alt+Down` and `Alt+End`. Settings can turn the marks off.
 - Idle Model Unload in Settings > Voice works: after a dictation the speech model stays loaded for the chosen time, five minutes unless you change it, so the next dictation starts faster. `Immediate` frees its memory at once, as before. The microphone is closed in between.
 - Hover Overview works again: resting on a chat in Agent's sidebar shows its title, status, agent and latest result.
 - Side threads in Agent: `New side thread` in the sidebar starts a separate chat inside the open thread. It starts with the main chat's access choice, is kept like any other chat, and returns to its thread when it is restored from the Archive. Links lead from the main chat to its side threads and back.
@@ -81,6 +83,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Sage has a new icon, a silver folded S on black, in the taskbar, the tray, the title bar, and wherever the app shows its own mark.
+- Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.
+- Sage needs less memory with many chats and files open. A long chat keeps only the messages near the visible part drawn, and the Editor keeps the colors of the files you looked at last. Waiting and typing in a long chat redraws only the message box, not the whole chat.
+- Your own messages stand on a faint blue bubble, so they are easy to find while scrolling. A long message that is shortened no longer turns gray.
 - In Editor, `Ctrl/Cmd+Shift+E` shows the Explorer; `Ctrl/Cmd+2` goes to Agent. `Ctrl/Cmd+O` opens a folder. The Command Palette also has Open Keyboard Shortcuts and Toggle Inline View, and the Settings tab has a button for the shortcuts.
 - Code lines in the Editor are `20px` high at the standard size, as in changes. A line height you chose stays. Comments are gray in the light theme too.
 - The count of threads that need an answer stands left of the shortcut in the title bar's search field.
@@ -105,17 +111,80 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Thread search no longer says "Nothing matches" for a thread that exists. It waits while an earlier search still reads, says when it is still searching, and reads a very large history to the end.
+- Thread search finds a phrase that stands in tens of thousands of messages at once. Before, it could search for half a minute and then say that not every thread could be searched.
+- While an agent works, the button at the message box says `Send` when the agent reads the message at once, as Claude Code, Codex, and Pi do, `Queue` when it waits for the end of the answer, and `Run` for one of Sage's own commands. Its tooltip also says when the message answers a question or declines an open request. The notice after a comment on a change or an artifact says the same. Before, both always said that the message was queued.
+- A message that waits behind a declined request goes out when the answer ends. Before, it could stay in the queue until you pressed `Send now`, mostly with Antigravity.
+- The Artifacts list in Overview keeps every artifact while a chat gets longer. Before, a diagram or an edited file left the list about twenty messages later, or sooner in long answers, until you opened the chat again.
+- The bar that asks what to restore before you undo several messages takes more lines when the chat is narrow. Before, its left end was cut off.
+- Files in the right pane of a project with Git shows a new file by itself. Before, it showed only after `Refresh workspace tree`. A list filtered by name works as before.
+- Text you select on a web page, and the title of a page, reach the agent as quoted, untrusted page data, like marked page elements. Before, the agent could take them for your own words.
+- Overview: a finished background task shows `done`, `failed` or `stopped` instead of a long text over the edge, and a command of several lines stays on one line. `Tasks` does not say `Stopped` or offer `Proceed` while subagents still work, and `Proceed` stays after turns that the agent starts itself.
+- Usage: an older session no longer replaces newer numbers and rows of Claude's usage. When an agent works but sent no usage, its card says so and no longer claims that you must sign in. The note about a usage limit goes away within a minute after the limit has reset.
+- A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
+- A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
+- A chat with a large diagram opens at once, and `Rendering diagram…` stands in its place until it is drawn. Before, the whole window stood still while the diagram was measured, and the chat looked empty. The text you read stays where it is when the diagram arrives. Saving a diagram as SVG no longer stops the window either.
+- `Open in Agent` on Now and in Peek opens the fork or side thread whose answer or question is shown. Before, it opened the main chat of the thread.
+- A reply typed on Now or in Peek goes to the fork or side thread whose answer is shown, and a line under the box names that chat. If the card changes to another chat while you type, the reply still goes to the chat you started it for, and screen readers read out that chat as the name of the box on Now. Before, every reply went to the main chat of the thread.
+- In Projects and Threads, `Shift+F10` opens the menu of the first row when none is chosen yet. Before, it did nothing until an arrow key chose a row.
+- After a click on Refresh in Files, `Tab` goes on from there. Before, it could start at the top left of the window.
+- A large diagram can be saved as SVG. Before, Sage refused its own drawing with `SVG diagram exceeds the 32 KiB input limit`. Saving a diagram that is on screen, or opening it full size, takes the finished drawing instead of working it out again.
+- Clear Terminal in PowerShell leaves no empty lines at the top when you type right after it.
+- `Confirm` on a saved password in Settings goes back to `Delete` when you change the filter. The same holds for archived chats, when you search or turn the page. Before, it stayed ready, and one click later deleted the entry.
+- A site shows its icon also when the first page you opened there has none. Before, it kept the globe.
+- The address of a marked page element is right in the message and for the agent. Before, it ended with `%22`.
+- A file under Artifacts in Overview opens in Editor, as it does in the Artifacts tab. Before, the click did nothing you could see. With more than five artifacts, `Browse all` in the last row opens the list of all of them, with its search.
+- The notice that pinned apps could not be loaded shows once. Before, every browser tab showed it again.
+- Screen readers name the `PNG` and `SVG` buttons in a diagram's menu, and the same words show as their tooltip.
+- A long question from an agent is shown whole in the chat, also when its answers have explanations. A scrollbar shows when there are more answers below.
+- A second click on an answer to an agent, such as `Deny`, does nothing. Before, it said `Your answer wasn't sent` although the first click had worked.
+- A picture an agent reads from the project shows once under its turn. Before, it counted as two.
+- Under a turn in which an agent looked at many pictures, the first 16 show and the line says how many there were. Before, about half of them showed, and nothing said that more were left out.
+- A site opened beside a new chat stays there when you send the first message or choose a project for the chat.
+- `Save link as…` in the browser always asks where to save, also when Sage is set to save downloads without asking. With asking on, a program you decided to keep asks too.
+- The reason why a message was not sent shows once, above the message box. The pop-up shows only when that chat is not on screen.
+- An OpenCode chat remembers its earlier messages after a restart of Sage. If the conversation was deleted in OpenCode, the chat goes on with a new one and says so.
+- A chat whose agent is older now than when the chat was last used says so, with both versions and what to do. So does a chat whose agent now runs from another copy or another config directory. Before, both only said `The chat session changed before sending. Try again.`
+- A chat whose agent could not start, for example before you signed in, works after the agent is updated or replaced. Before, the chat could not be used any more.
+- A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
+- The first message of a thread started from Now no longer shows twice for a moment when the thread is opened in Agent.
+- Screen readers hear that a greyed out button or menu row is unavailable.
+- Now lists the subagents an agent started by itself under the only running thread, as Threads and Agent do.
+- A chat no longer keeps empty agent headings after background subagents report back, also in chats from before.
+- When a project or the chats without a project are full, Sage says so once, in plain words and with a way out.
+- The original request on the card over the code and under the chat's header leaves out the summary Sage added in Continue in Surface, and a very long one ends with "…".
+- Default Thinking Effort in Settings > Chats shows the saved choice. Before, "Default" could show the level of the open chat, for example after a restart.
+- Clear Terminal keeps the prompt and what is typed there, and leaves a full-screen program alone. Before, the terminal stayed empty until `Enter`. On Windows the line moves to the top in PowerShell. In Command Prompt, or while a program or a second shell runs, the text above goes and the line stays on its row.
+- A waiting message that is edited and sent again keeps its place in the queue.
+- A site opened or pinned in one chat no longer shows as a tab in every other chat of the project. Every tab beside a chat stays with that chat, also after a restart, when two chats are side by side, and when the chat moves to another project. Opening a pinned site from Apps opens it in the open chat and leaves other chats' tabs alone. Site tabs from an older version go to one chat of their project, the open one if there is one.
+- A page in the browser no longer freezes while the next page is loading. It keeps drawing, reacts to clicks and scrolling, and fills the pane when the pane changes width, so the scrollbar stays at the edge. This also holds for an address you typed, Reload, Back, and Forward.
+- The last change on a page in the browser is always drawn after the pane changes width. Before, an old picture could stay until the page changed again.
+- The browser always shows where a page stopped after fast scrolling or movement, also on a slow computer.
+- A tab shows the new title when a page changes it by itself, for example to count unread messages.
+- An update of an agent no longer leaves Sage without it when the program you chose in Settings is gone. Sage uses the copy it finds, and Settings says so. A link you choose stays a link, so it follows updates.
+- Claude Code is found in every folder where the Claude desktop app for Windows keeps it. The folders of WinGet, Yarn, and pnpm 11 are searched on Windows, also when they are not on the search path.
+- When Codex is not signed in, a message no longer fails with "The chat session changed before sending". Sage says that Codex needs signing in, with a Sign in button beside it. Settings and the setup wizard show it too, and it goes away once you signed in and return to Sage.
+- Scrolling down through a long chat no longer jumps when newer messages load again.
+- A browser tab that was in the background no longer stays paused on its old page when an address is opened in it.
+- Gemini CLI, Cursor Agent and Oh My Pi are listed as not supported yet, because Sage can't start chats with them. Before, they said "Needs setup" once installed, and offered to install and sign in.
+- Long lines in chat boxes with code, commands, plain text or output wrap, and the box grows down, so nothing is cut off. Tables with up to four columns wrap their cells to fit too, as long as the chat is wide enough to keep long words whole. Drawings made of text keep their lines, and they and other tables have a scrollbar at the bottom edge that a mouse can drag. `Shift` and the wheel scroll them too, without moving the chat.
+- The headings of tables in chats are easy to read in dark and light.
+- Search with `Ctrl/Cmd+K` finds threads outside the sidebar whatever capitals you type, like the search on the Threads page.
 - A project with more than 64 archived chats opens, and more chats can be archived in it. Finished subagents count too, so a project with many of them could stop Sage from loading any project.
 - A project opens again when its open chat holds more than 5,000 messages, tool calls and other entries. Before, Sage showed an error instead of the project.
+- Overview and `This chat` in Changes count every file the chat changed, also in a long chat or a fork of one. Before, files from turns that were not loaded dropped out.
 - Files that an agent changes through a terminal command now show in the chat, in Overview and in Changes, with their lines, like files it changes with its edit tool. This needs a Git repository. They are marked “by command” in all three, also when the edit tool changed the same file, Restore files leaves them as they are, and edits you make between two commands stay yours.
 - A file that Git stopped tracking but that is still on disk shows its lines under Unstaged, and its counts in This turn and This chat are those of the chat.
+- On Linux and macOS, a file whose name has a backslash or is not valid text no longer keeps its whole folder from showing in the Editor's file tree. Only that file is left out.
 - Sage does not switch the branch under an agent that is working in the same folder, also not to a new one, and says why. Other worktrees are free.
 - Rewinding a chat asks first when its files changed and the agent cannot put them back, and says that they stay as they are. Before, Codex chats were rewound at the first click.
 - When a rewind cannot restore the files, the message names the file that changed.
+- Passwords in `curl -su name:password`, `echo password | docker login --password-stdin` and `redis-cli -a password` are hidden in requests and in the steps of a chat, as in other commands.
 - A chat that starts with a picture gets a title about its message, not an answer to it.
 - A thread says `Running` as soon as its first message is on its way, also after Undo.
 - When Sage stops a turn because the agent used a tool you had not approved, the chat says so. The details stay one click away.
 - In Source Control, the name of a file no longer covers the row's buttons once the pointer is on them.
+- When Claude asks to use a tool of an MCP server, the question names the server and shows the values, as with Codex.
 - Antigravity: after Sage stops a turn because a tool ran without approval, the next message is sent again instead of failing. The message names the tool.
 - When you change the agent in a chat and come back, the first agent goes on in its old conversation and gets the messages it missed. Of files attached in those messages it gets only the names. An agent that is new to the chat says before you send that it will not know the earlier messages.
 - The note that an agent does not remember the earlier messages shows only for the agent it is about, and is gone once that agent goes on with what it missed.
@@ -129,7 +198,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Undo to this point also puts the pictures of the message back into the message box.
 - The ages on Now, Threads, and Recents go on while nothing else changes.
 - The Explorer without a folder also offers Open Recent and Clone Repository, and the first page, before there is a thread, shows Sage's name instead of a search field.
-- Agents and their tools are found when Sage starts from the desktop, also after an installer changed the search path on Windows. An outdated copy no longer hides a newer one, and Pi installed with pnpm on Linux works.
+- Agents and their tools are found when Sage starts from the desktop, also after an installer changed the search path on Windows. An outdated copy no longer hides a newer one. Agents installed with pnpm, yarn, bun, or Volta start, not only those from npm. An agent, or Node, that you install, update, or remove while Sage is open counts when you come back to it, and saved OpenCode chats continue on another copy of the same release. "Check for CLI updates" in Settings looks for newer versions again.
 - Every agent, and the MCP servers it starts, gets all your environment variables, as in your terminal, so servers that need a key, a proxy, or a `${VARIABLE}` start. API keys set there may now be used and billed. Sage's own variables stay out, and custom agents no longer need a list of names in Settings. A native Codex on Windows starts without Node, and a changed Codex config folder counts at the next check.
 - Sage no longer closes when a question from the agent is answered in your own words on its card, with `Enter` or with `Submit answer`.
 - After an accepted plan, new messages and steps stand below the plan card and not above it.
@@ -142,6 +211,14 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In Source Control, a click beside the files or into a question no longer moves the keyboard to the open file, where the next keys changed its text.
 - A commit of everything says "Committed all changes", and Line Numbers in the Editor's View menu goes back to Relative after it was switched off.
 - The Editor's side bar can be used without a mouse: `View: Show Explorer` and `View: Show Source Control` move the keyboard into the files or the changes. There arrows, `Home`, `End`, and `Enter` work, and `Escape` goes back to the text. After a file is staged, the keyboard goes to the next one.
+- `Tab` reaches the buttons under the message box and everything in Settings, which scrolls along, and arrow keys work in their menus. The lists in Threads, Projects, Recents and the Archive take the keyboard with `Tab` and when their page is chosen in the side bar.
+- After a start in Agent, and after a change between Surface, Agent and Editor, you can type at once: the keyboard goes back to where you left it, or to the message box. On Now that place is the message box when nothing waits for you, else the number keys that answer the first card. A request that arrives later leaves the keyboard in the message box. A long chat scrolls to the message button that `Tab` reaches, and `Tab` also reaches the tabs, `Reload page`, `Ask` and the `…` menu of the browser.
+- `Tab` also reaches the tools, servers and pinned sites of `New tab`, the site information of the browser and the buttons in it. `Home` and `End` work in menus. Closing a tab or opening an address keeps the keyboard in the right pane, and `Recent Commits` in Source Control takes the keyboard and gives it back on `Escape`. The keyboard ring has the accent color on every button, and a browser tab in the background keeps its title.
+- A page that arrives late no longer takes the keyboard from the browser's find bar or menu, where the next keys went into the page.
+- A terminal opened from `New tab` with `Enter` has the keyboard at once. What you type while a shell starts is kept and goes to that shell.
+- The keyboard reaches the files in the right pane: `Tab` to the rows, arrows, `Home` and `End` to move, `Enter` to open, `Shift+F10` for the menu.
+- After a restart, Overview shows the artifacts of the chat, whichever tab is open in the right pane.
+- Screen readers get the names of the rows in Threads, Projects, Recents and the Archive, of the buttons at the message box, and of the pages, themes and switches in Settings.
 - Screen readers get the Editor's side bar, open file, and changes at any time, not only right after they are drawn, and the names of the menus from File to Help.
 - Changes side by side give both versions the same width and wrap long lines, so the new version is no longer cut off. While two files stand side by side, changes show inline.
 - A comment typed in one of two copies of a changes tab stays when the copies become one again, by Join Both Sides or by dragging the tab.
@@ -174,7 +251,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Git commands of an agent or another program fail far less often because Sage uses the same repository at that moment ("unable to write symref for HEAD", "index.lock: File exists"). Sage lets them finish first, and Source Control still follows when they never pause.
 - A new branch is created and opened in one step, so nothing is left behind when your changes don't fit on it. Sage reads the repository only before and after its own Git work, and an error shows Git's reason.
 - A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says beside its title that Git is still working, and Sage asks before it quits meanwhile.
-- Switching projects no longer moves a project's chats to the Archive when its data cannot be read.
+- A project whose data cannot be read no longer moves its chats to the Archive when you switch projects, and no longer blocks the next start: Sage stays in the project you had open and lists the others.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.
 - Choosing another default agent, model, or effort counts for new chats only. An open chat keeps its agent, model, and access, also after a restart.

@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -6,25 +7,16 @@ impl AcpService {
     pub fn shutdown_blocking(&self) -> Result<(), sage_acp_runtime::HostError> {
         self.delegation.shutdown();
         self.idle_release.stop();
-        self.file_stages
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
         let started = Instant::now();
         let budget = sage_acp_core::close_budget();
         self.close_agent_tabs_for_shutdown(started + budget);
         self.clear_lane_channels();
         let mut failure = None;
-        #[cfg(all(test, windows))]
-        self.record_shutdown_stage("discovery");
         if let Err(error) = self
             .codex_discovery
             .shutdown(budget.saturating_sub(started.elapsed()))
         {
             failure = Some(map_discovery_shutdown(error));
-        } else {
-            #[cfg(all(test, windows))]
-            self.record_shutdown_stage("recovery");
         }
         self.codex_auth.invalidate();
         self.shutdown_codex_recovery(started + budget)?;
@@ -33,19 +25,11 @@ impl AcpService {
             .lanes()
             .filter_map(|lane| lane.runtime.begin_shutdown().map(|runtime| (lane, runtime)))
             .collect();
-        #[cfg(all(test, windows))]
-        if failure.is_none() && !runtimes.is_empty() {
-            self.record_shutdown_stage("runtime");
-        }
         let outcomes =
             sage_acp_core::close_all(&runtimes, |(_, runtime)| runtime.shutdown(started + budget));
         let mut slot_failure = None;
-        for ((lane, runtime), outcome) in runtimes.iter().zip(outcomes) {
-            #[cfg(not(all(test, windows)))]
-            let _ = runtime;
+        for ((lane, _), outcome) in runtimes.iter().zip(outcomes) {
             if let Err(error) = outcome {
-                #[cfg(all(test, windows))]
-                self.record_shutdown_stage(runtime.last_shutdown_phase());
                 if lane.runtime.shutdown_failed().is_err() {
                     slot_failure = Some(sage_acp_runtime::HostError::RecoveryRequired);
                 }
@@ -57,8 +41,6 @@ impl AcpService {
         }
         let remaining = (started + budget).saturating_duration_since(Instant::now());
         if let Err(error) = self.stop_notifier(remaining) {
-            #[cfg(all(test, windows))]
-            self.record_shutdown_stage("notifier");
             failure.get_or_insert(error);
         }
         self.journal.close_when_drained();
@@ -66,8 +48,6 @@ impl AcpService {
             self.wait_journal((started + budget).saturating_duration_since(Instant::now()))
         {
             self.journal.shutdown();
-            #[cfg(all(test, windows))]
-            self.record_shutdown_stage("journal");
             failure.get_or_insert(error);
         }
         let unfinished = self
@@ -75,18 +55,10 @@ impl AcpService {
             .filter(|lane| lane.runtime.finish_shutdown().is_err())
             .count();
         if unfinished != 0 {
-            #[cfg(all(test, windows))]
-            if failure.is_none() {
-                self.record_shutdown_stage("finish");
-            }
             failure.get_or_insert(sage_acp_runtime::HostError::RecoveryRequired);
         }
         self.codex_shared_hosts
             .shutdown_all(Instant::now() + sage_acp_core::close_budget());
-        #[cfg(all(test, windows))]
-        if failure.is_none() {
-            self.record_shutdown_stage("ok");
-        }
         failure.map_or(Ok(()), Err)
     }
 
@@ -117,10 +89,7 @@ impl AcpService {
     }
 
     fn wait_journal(&self, timeout: Duration) -> Result<(), sage_acp_runtime::HostError> {
-        let mut thread = self
-            .journal_thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut thread = lock(&self.journal_thread);
         let Some(worker) = thread.as_mut() else {
             return Ok(());
         };

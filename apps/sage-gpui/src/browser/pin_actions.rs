@@ -2,13 +2,14 @@
 
 use std::time::Duration;
 
-use gpui::{App, Context, Entity, Window};
+use gpui::{App, AppContext as _, Context, Entity, Window};
 use sage_workbench_store::{PinnedAppRecord, PinnedAppStore};
 
 use crate::state::{BrowserTabMetaPatch, WorkbenchState};
 
 use super::BrowserPane;
 use super::fetch;
+use super::find_in_page::FindResult;
 use super::omnibox_rules::origin_of_url;
 use super::snapshot_cache::scrub_pinned_app_snapshot;
 use super::worker::WorkerCommand;
@@ -43,6 +44,14 @@ pub fn match_pinned_app<'a>(
         .find(|app| normalize_pin_url(&app.url).as_deref() == Some(norm.as_str()))
 }
 
+impl WorkbenchState {
+    fn pinned_apps_changed(&mut self, words: &'static str) {
+        self.pinned_apps_rev = self.pinned_apps_rev.wrapping_add(1);
+        self.rail_revision = self.rail_revision.wrapping_add(1);
+        self.push_toast(words, false);
+    }
+}
+
 const FIND_DEBOUNCE: Duration = Duration::from_millis(150);
 
 impl BrowserPane {
@@ -65,7 +74,7 @@ impl BrowserPane {
             return;
         }
         if self.worker.is_none() {
-            self.find_matches = Some(super::find_in_page::FindResult::default());
+            self.find_matches = Some(FindResult::default());
             self.find_task = None;
             cx.notify();
             return;
@@ -83,7 +92,7 @@ impl BrowserPane {
                     this.find_in_flight = true;
                     worker.submit_command(seq, WorkerCommand::Find { query, step: 0 });
                 } else {
-                    this.find_matches = Some(super::find_in_page::FindResult::default());
+                    this.find_matches = Some(FindResult::default());
                     cx.notify();
                 }
             });
@@ -107,7 +116,7 @@ impl BrowserPane {
             self.find_in_flight = true;
             worker.submit_command(seq, WorkerCommand::Find { query, step: delta });
         } else {
-            self.find_matches = Some(super::find_in_page::FindResult::default());
+            self.find_matches = Some(FindResult::default());
         }
         cx.notify();
     }
@@ -119,14 +128,12 @@ impl BrowserPane {
         self.find_open = false;
         self.clear_find_runtime();
         // II1: return keyboard focus to the live page (or pane) so Ctrl+F and typing keep working.
-        window.focus(
-            if self.is_live() {
-                &self.preview_focus
-            } else {
-                &self.pane_focus
-            },
-            cx,
-        );
+        let page = if self.is_live() {
+            &self.preview_focus
+        } else {
+            &self.pane_focus
+        };
+        window.focus(page, cx);
         cx.notify();
     }
 
@@ -151,12 +158,8 @@ impl BrowserPane {
         if self.mode.is_artifact_sandbox() {
             return;
         }
-        let next = self
-            .state
-            .read(cx)
-            .active_project
-            .as_ref()
-            .map(|p| p.id.clone());
+        let project = self.state.read(cx).active_project.as_ref();
+        let next = project.map(|project| project.id.clone());
         let cur_rev = PinnedAppStore::current_rev();
         if next != self.pinned_project_id {
             self.pinned_project_id = next.clone();
@@ -171,7 +174,7 @@ impl BrowserPane {
         &mut self,
         expected_pid: &Option<String>,
         rev: u64,
-        apps: Vec<sage_workbench_store::PinnedAppRecord>,
+        apps: Vec<PinnedAppRecord>,
         cx: &mut Context<Self>,
     ) {
         if self.pinned_project_id != *expected_pid || rev < self.applied_pinned_rev {
@@ -192,11 +195,14 @@ impl BrowserPane {
         let expected_pid = project_id.clone();
         self.pin_refresh_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
-                .background_executor()
-                .spawn(async move { runtime.pinned_apps(project_id.as_deref()) })
+                .background_spawn(async move { runtime.pinned_apps(project_id.as_deref()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.pin_refresh_task = None;
+                let is_unreadable = outcome.is_err();
+                let was_unreadable = this.state.update(cx, |state, _| {
+                    std::mem::replace(&mut state.pinned_apps_unreadable, is_unreadable)
+                });
                 match outcome {
                     Ok((rev, apps)) => {
                         this.apply_pinned_apps(&expected_pid, rev.max(attempted_rev), apps, cx);
@@ -206,8 +212,10 @@ impl BrowserPane {
                             this.applied_pinned_rev = this.applied_pinned_rev.max(attempted_rev);
                         }
                         tracing::warn!(error = %err, "Failed to load pinned web apps");
-                        let msg = format!("Could not load pinned apps: {err}");
-                        toast(&this.state, msg, true, cx);
+                        if !was_unreadable {
+                            let msg = format!("Could not load pinned apps: {err}");
+                            toast(&this.state, msg, true, cx);
+                        }
                     }
                 }
             });
@@ -232,10 +240,6 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub fn is_url_pinned(&self, url: &str) -> bool {
-        match_pinned_app(&self.pinned_apps, None, url).is_some()
-    }
-
     /// Removes a pinned web app by its exact SQLite `app_id`, clearing bound tab identities and
     /// scrubbing its cached snapshot (`A2`, `A3`, `T1.2`).
     pub(crate) fn unpin_app_by_id_for_state(
@@ -254,8 +258,7 @@ impl BrowserPane {
         cx.spawn(async move |cx| {
             let id_for_db = app_id.clone();
             let outcome = cx
-                .background_executor()
-                .spawn(async move {
+                .background_spawn(async move {
                     scrub_pinned_app_snapshot(&profile_dir, &id_for_db);
                     runtime.delete_pinned_app(&id_for_db, project_id.as_deref())
                 })
@@ -263,9 +266,7 @@ impl BrowserPane {
             state.update(cx, |s, cx| {
                 match outcome {
                     Ok(_) => {
-                        s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
-                        s.rail_revision = s.rail_revision.wrapping_add(1);
-                        s.push_toast("Pinned web app removed.", false);
+                        s.pinned_apps_changed("Pinned web app removed.");
                     }
                     Err(err) => s.push_toast(format!("Could not remove pinned app: {err}"), true),
                 }
@@ -310,8 +311,7 @@ impl BrowserPane {
         let bind_url = normalized.clone();
         cx.spawn(async move |cx| {
             let outcome = cx
-                .background_executor()
-                .spawn(async move {
+                .background_spawn(async move {
                     runtime.toggle_pinned_app(&label, &normalized, project_id.as_deref())
                 })
                 .await;
@@ -336,16 +336,11 @@ impl BrowserPane {
                                 pane.apply_pinned_apps(&expected_pid, rev, updated, cx);
                             });
                         }
-                        s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
-                        s.rail_revision = s.rail_revision.wrapping_add(1);
-                        s.push_toast(
-                            if pinned {
-                                "Pinned web app saved."
-                            } else {
-                                "Pinned web app removed."
-                            },
-                            false,
-                        );
+                        s.pinned_apps_changed(if pinned {
+                            "Pinned web app saved."
+                        } else {
+                            "Pinned web app removed."
+                        });
                     }
                     Err(err) => s.push_toast(format!("Could not update pinned app: {err}"), true),
                 }
@@ -369,12 +364,11 @@ impl BrowserPane {
         let project_id = self.pinned_project_id.clone();
         let expected_pid = project_id.clone();
         self.pin_task = Some(cx.spawn(async move |this, cx| {
-            let outcome =
-                cx.background_executor()
-                    .spawn(async move {
-                        runtime.add_pinned_app(&title, &normalized, project_id.as_deref())
-                    })
-                    .await;
+            let outcome = cx
+                .background_spawn(async move {
+                    runtime.add_pinned_app(&title, &normalized, project_id.as_deref())
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.pin_task = None;
                 match outcome {
@@ -383,9 +377,7 @@ impl BrowserPane {
                         this.pin_form_open = false;
                         this.pending_clear_pin_inputs = true;
                         this.state.update(cx, |s, cx| {
-                            s.pinned_apps_rev = s.pinned_apps_rev.wrapping_add(1);
-                            s.rail_revision = s.rail_revision.wrapping_add(1);
-                            s.push_toast("Pinned web app saved.", false);
+                            s.pinned_apps_changed("Pinned web app saved.");
                             cx.notify();
                         });
                     }

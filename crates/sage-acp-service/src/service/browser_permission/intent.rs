@@ -33,11 +33,8 @@ pub(super) fn local_intent(
     let normalized_payload_digest = hex_digest(normalized_payload_json.as_bytes());
     Some(PermissionIntent {
         request_id: request_id.clone(),
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
+        owner: owner.owner.clone(),
         turn_id: owner.turn_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
         binding_digest: owner.binding_digest.clone(),
         external_request_id: ExternalId::new("externalRequestId", request_id.as_str()).ok()?,
         kind: RequiredText::new(

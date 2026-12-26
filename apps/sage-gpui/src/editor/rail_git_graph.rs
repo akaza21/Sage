@@ -9,14 +9,13 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
 use sage_git::commit_graph::{GraphCommit, GraphCursor};
 
-use crate::popover::BoundsCell;
 use crate::runtime::BackendRuntime;
 use crate::state::{EditorRailTab, WorkbenchState};
 
 use super::rail::EditorRail;
 use super::rail_git_graph_lanes::{OpenLanes, RowLanes};
+use super::rail_rows::ROW_HEIGHT;
 
-pub(super) const ROW_HEIGHT: f32 = 22.0;
 const MAX_LISTED: usize = 10_000;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -101,7 +100,6 @@ pub(super) struct CommitGraph {
     pub(super) shown: Option<ShownCommit>,
     pub(super) problem: Option<String>,
     pub(super) menu: Option<(GraphMenu, Point<Pixels>)>,
-    pub(super) bounds: BoundsCell,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) task: Option<Task<()>>,
     files_task: Option<Task<()>>,
@@ -128,7 +126,6 @@ impl CommitGraph {
             shown: None,
             problem: None,
             menu: None,
-            bounds: BoundsCell::default(),
             scroll: UniformListScrollHandle::new(),
             task: None,
             files_task: None,

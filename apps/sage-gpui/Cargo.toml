@@ -38,6 +38,7 @@ sage-git.workspace = true
 sage-host-protocol.workspace = true
 sage-host-runtime.workspace = true
 sage-process.workspace = true
+sage-project.workspace = true
 sage-remote-transport.workspace = true
 sage-repo-state.workspace = true
 sage-resource-monitor.workspace = true
@@ -74,6 +75,7 @@ harness = false
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+sage-test-support.workspace = true
 
 [lints]
 workspace = true

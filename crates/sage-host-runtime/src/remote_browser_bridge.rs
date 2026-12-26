@@ -78,8 +78,8 @@ impl BrowserCapability for RemoteBrowserBridge {
             .current_browser_owner(&o.project_id, &o.chat_id, &o.session_id)
             .ok_or(BrowserFailure::Denied)?;
         self.host.remote_browser.resolve_owner_client(
-            &owner.project_id,
-            &owner.chat_id,
+            &owner.owner.project_id,
+            &owner.owner.chat_id,
             request.scope.tab_id,
         )?;
         if let BrowserCommand::OpenTab { url } = &request.command {
@@ -156,8 +156,11 @@ impl BrowserCapabilityDispatch for RemoteDispatchPort {
                 return Err(BrowserFailure::Denied);
             }
             let rb = &host.remote_browser;
-            let client_id =
-                rb.resolve_owner_client(&owner.project_id, &owner.chat_id, req.scope.tab_id)?;
+            let client_id = rb.resolve_owner_client(
+                &owner.owner.project_id,
+                &owner.owner.chat_id,
+                req.scope.tab_id,
+            )?;
             let (call_id, rx) = {
                 let mut calls = rb.in_flight.lock().unwrap_or_else(PoisonError::into_inner);
                 if calls.len() >= MAX_IN_FLIGHT_BROWSER_CALLS {
@@ -178,11 +181,11 @@ impl BrowserCapabilityDispatch for RemoteDispatchPort {
                 call_id,
                 owner: BrowserCommandOwner {
                     client_id: client_id.clone(),
-                    project_id: owner.project_id.clone(),
-                    chat_id: owner.chat_id.clone(),
-                    session_id: owner.session_id.clone(),
+                    project_id: owner.owner.project_id.clone(),
+                    chat_id: owner.owner.chat_id.clone(),
+                    session_id: owner.owner.session_id.clone(),
                     turn_id: owner.turn_id.clone(),
-                    runtime_epoch: owner.runtime_epoch,
+                    runtime_epoch: owner.owner.runtime_epoch,
                 },
                 command: to_wire_browser_request(&req),
             });
@@ -318,7 +321,7 @@ fn sync_completed_browser_lease(
             let _ = service.sync_remote_browser_agent_attach(
                 &state.project_id,
                 &state.chat_id,
-                perm_owner.session_id.as_str(),
+                perm_owner.owner.session_id.as_str(),
                 &state.tab_label,
                 &state.url,
                 state.tab_revision,
@@ -331,17 +334,17 @@ fn sync_completed_browser_lease(
     {
         let label = format!("browser-{tab_id}");
         let _ = service.sync_remote_browser_agent_attach(
-            &perm_owner.project_id,
-            &perm_owner.chat_id,
-            perm_owner.session_id.as_str(),
+            &perm_owner.owner.project_id,
+            &perm_owner.owner.chat_id,
+            perm_owner.owner.session_id.as_str(),
             &label,
             url,
             1,
             false,
         );
         remote_browser.upsert_tab(RemoteBrowserTabState {
-            project_id: perm_owner.project_id.clone(),
-            chat_id: perm_owner.chat_id.clone(),
+            project_id: perm_owner.owner.project_id.clone(),
+            chat_id: perm_owner.owner.chat_id.clone(),
             tab_id: *tab_id,
             tab_label: label,
             url: url.clone(),

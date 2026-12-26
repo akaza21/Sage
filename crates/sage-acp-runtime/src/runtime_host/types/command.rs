@@ -7,10 +7,6 @@ impl HostCommand {
         use sage_core::limits::LIMITS;
         match self {
             Self::NativeRpc(intent) if intent.answers_at_once() => PASSIVE_RPC_DEADLINE_MS,
-            Self::ConfigureSession(_)
-            | Self::ConfigureNextTurn(_)
-            | Self::NativeRpc(_)
-            | Self::ResolvePermission { .. } => LIMITS.deadlines_ms.ordinary_rpc,
             Self::Activate(_) => LIMITS.deadlines_ms.initialize,
             Self::Cancel(_) => LIMITS.deadlines_ms.tree_termination,
             Self::TurnStarted { .. }
@@ -22,7 +18,11 @@ impl HostCommand {
             | Self::BeginPark
             | Self::FinishPark
             | Self::Shutdown => sage_acp_core::close_budget_ms(),
-            Self::PreparePrompt(_)
+            Self::ConfigureSession(_)
+            | Self::ConfigureNextTurn(_)
+            | Self::NativeRpc(_)
+            | Self::ResolvePermission { .. }
+            | Self::PreparePrompt(_)
             | Self::DispatchPrompt { .. }
             | Self::Steer(_)
             | Self::ProjectSwitched(_)
@@ -35,30 +35,20 @@ impl HostCommand {
     }
 
     pub(in crate::runtime_host) fn is_control(&self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Self::ResolvePermission { .. }
-                | Self::Cancel(_)
-                | Self::TurnStarted { .. }
-                | Self::Terminal { .. }
-                | Self::State
-                | Self::BeginClose(_)
-                | Self::FinishClose(_)
-                | Self::RecoverClose(_)
-                | Self::AcceptDurableCompleted
-                | Self::BeginPark
-                | Self::FinishPark
-                | Self::Shutdown
+            Self::ConfigureSession(_)
+                | Self::ConfigureNextTurn(_)
+                | Self::NativeRpc(_)
+                | Self::Activate(_)
+                | Self::PreparePrompt(_)
+                | Self::DispatchPrompt { .. }
+                | Self::Steer(_)
+                | Self::ProjectSwitched(_)
         )
     }
 
     pub(in crate::runtime_host) fn actual_bytes(&self) -> usize {
-        fn owner_bytes(owner: &RuntimeOwner) -> usize {
-            owner.project_id.as_str().len()
-                + owner.chat_id.as_str().len()
-                + owner.session_id.as_str().len()
-                + std::mem::size_of::<u64>()
-        }
         match self {
             Self::ConfigureSession(intent) | Self::ConfigureNextTurn(intent) => {
                 intent.actual_bytes()
@@ -68,32 +58,15 @@ impl HostCommand {
                 owner, request_id, ..
             } => owner_bytes(owner) + request_id.as_str().len() + 1,
             Self::Activate(owner) => owner_bytes(owner),
-            Self::PreparePrompt(intent) => {
-                owner_bytes(&intent.owner())
-                    + intent.command.client_intent_id.as_str().len()
-                    + intent.command.prompt.retained_bytes()
-                    + std::mem::size_of::<u64>() * 2
+            Self::PreparePrompt(intent) => intent.actual_bytes(),
+            Self::DispatchPrompt { owner, turn_id } | Self::TurnStarted { owner, turn_id } => {
+                owner_bytes(owner) + turn_id.as_str().len()
             }
-            Self::DispatchPrompt { owner, turn_id } => owner_bytes(owner) + turn_id.as_str().len(),
-            Self::Steer(intent) => {
-                owner_bytes(&intent.owner)
-                    + intent.turn_id.as_str().len()
-                    + intent.prompt.retained_bytes()
-                    + intent.client_message_id.as_str().len()
-            }
-            Self::Cancel(intent) => {
-                owner_bytes(&intent.owner)
-                    + intent.turn_id.as_str().len()
-                    + intent.client_intent_id.as_str().len()
-                    + std::mem::size_of::<i64>()
-            }
+            Self::Steer(intent) => intent.actual_bytes(),
+            Self::Cancel(intent) => intent.actual_bytes(),
             Self::BeginClose(intent) | Self::FinishClose(intent) | Self::RecoverClose(intent) => {
-                owner_bytes(&intent.owner())
-                    + intent.command.client_intent_id.as_str().len()
-                    + std::mem::size_of::<u64>()
-                    + std::mem::size_of::<i64>()
+                close_bytes(&intent.command)
             }
-            Self::TurnStarted { owner, turn_id } => owner_bytes(owner) + turn_id.as_str().len(),
             Self::Terminal { owner, cursor } => {
                 owner_bytes(owner) + cursor.turn_id().as_str().len() + 32
             }

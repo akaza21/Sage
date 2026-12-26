@@ -10,7 +10,7 @@ use sage_acp_service::{
     ChildTurnRequest, DispatchMode, DispatchReceipt, DurableQueuedPrompt, QueuedPromptStatus,
     RunnerError, SubthreadView, summary_to_view,
 };
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::event::HostEvent;
 use sage_workbench_store::list_delegated_subthreads;
 
@@ -21,6 +21,10 @@ struct HostChildRunner {
     engine: Weak<EngineInner>,
 }
 
+fn launch_failed(error: AppError) -> RunnerError {
+    RunnerError::LaunchFailed(error.public_message().to_owned())
+}
+
 impl HostChildRunner {
     fn upgrade(&self) -> Result<LocalHostEngine, RunnerError> {
         self.engine
@@ -29,36 +33,26 @@ impl HostChildRunner {
             .ok_or_else(|| RunnerError::Unavailable("Sage host runtime closed".into()))
     }
 
-    fn resolve_binding_id(
+    fn binding_for(
         engine: &LocalHostEngine,
-        project_id: &str,
-        chat_id: &str,
-        explicit: Option<&str>,
+        req: &ChildTurnRequest,
     ) -> Result<String, RunnerError> {
-        if let Some(binding) = explicit.filter(|s| !s.trim().is_empty()) {
-            return Ok(binding.to_owned());
+        let explicit = req.binding_id.as_ref().filter(|s| !s.trim().is_empty());
+        if let Some(binding) = explicit {
+            return Ok(binding.clone());
         }
-        if let Ok(page) = engine.load_chat_page(project_id, chat_id)
-            && let Some(sid) = page.current_session_id.as_ref()
-            && let Some(sess) = page.sessions.as_slice().iter().find(|s| &s.id == sid)
-        {
-            return Ok(sess.binding_id.as_str().to_owned());
-        }
-        Err(RunnerError::Unavailable(
-            "No harness binding attached to chat".into(),
-        ))
+        let page = engine.load_chat_page(&req.project_id, &req.chat_id).ok();
+        page.as_ref()
+            .and_then(|page| page.current_session())
+            .map(|session| session.binding_id.as_str().to_owned())
+            .ok_or_else(|| RunnerError::Unavailable("No harness binding attached to chat".into()))
     }
 }
 
 impl ChildRunner for HostChildRunner {
     fn start_turn(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
         let engine = self.upgrade()?;
-        let binding_id = Self::resolve_binding_id(
-            &engine,
-            &req.project_id,
-            &req.chat_id,
-            req.binding_id.as_deref(),
-        )?;
+        let binding_id = Self::binding_for(&engine, &req)?;
         let access_mode = engine
             .resolve_delegated_access_mode(
                 &req.project_id,
@@ -66,7 +60,7 @@ impl ChildRunner for HostChildRunner {
                 &binding_id,
                 req.access_mode,
             )
-            .map_err(|err| RunnerError::LaunchFailed(err.public_message().to_owned()))?;
+            .map_err(launch_failed)?;
         let send_req = SendPromptRequest {
             project_id: req.project_id.clone(),
             chat_id: req.chat_id.clone(),
@@ -82,11 +76,8 @@ impl ChildRunner for HostChildRunner {
         engine
             .tokio_handle()
             .block_on(engine.send_prompt_with_intent(&send_req, intent_id, &cancelled))
-            .map_err(|err| RunnerError::LaunchFailed(err.public_message().to_owned()))?;
-        engine.emit(HostEvent::ProjectionChanged {
-            project_id: req.project_id,
-            chat_id: req.chat_id,
-        });
+            .map_err(launch_failed)?;
+        engine.chat_changed(&req.project_id, &req.chat_id);
         Ok(DispatchReceipt {
             receipt_id: req.client_intent_id,
             mode: DispatchMode::StartedTurn,
@@ -99,15 +90,8 @@ impl ChildRunner for HostChildRunner {
         let page = engine
             .load_chat_page(&req.project_id, &req.chat_id)
             .map_err(|_| RunnerError::SteerUnsupported)?;
-        let session_id = page
-            .current_session_id
-            .as_ref()
-            .ok_or(RunnerError::SteerUnsupported)?;
         let session = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| &s.id == session_id)
+            .current_session()
             .ok_or(RunnerError::SteerUnsupported)?;
         let active_turn = page
             .turns
@@ -118,7 +102,7 @@ impl ChildRunner for HostChildRunner {
         let steer_req = SteerTurnRequest {
             project_id: req.project_id.clone(),
             chat_id: req.chat_id.clone(),
-            session_id: session_id.as_str().to_owned(),
+            session_id: session.id.as_str().to_owned(),
             turn_id: active_turn.id.as_str().to_owned(),
             binding_id: session.binding_id.as_str().to_owned(),
             queue_id: 0,
@@ -138,12 +122,7 @@ impl ChildRunner for HostChildRunner {
 
     fn enqueue(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
         let engine = self.upgrade()?;
-        let binding_id = Self::resolve_binding_id(
-            &engine,
-            &req.project_id,
-            &req.chat_id,
-            req.binding_id.as_deref(),
-        )?;
+        let binding_id = Self::binding_for(&engine, &req)?;
         let queue_pos = engine
             .database()
             .append_chat_queued_prompt(
@@ -267,14 +246,11 @@ impl LocalHostEngine {
             return Ok(Vec::new());
         }
         let defs = self.harness_definitions();
+        let delegation = self.inner.acp.delegation();
         Ok(rows
             .into_iter()
             .map(|summary| {
-                let stalled = self
-                    .inner
-                    .acp
-                    .delegation()
-                    .is_stalled(&summary.child_chat_id);
+                let stalled = delegation.is_stalled(&summary.child_chat_id);
                 let brand = summary.binding_id.as_deref().and_then(|bid| {
                     defs.iter()
                         .find(|d| d.binding_id.as_deref() == Some(bid) || d.id == bid)
@@ -301,14 +277,8 @@ impl LocalHostEngine {
         self.inner.tokio.spawn(async move {
             let delegation = engine.inner.acp.delegation().clone();
             match op(delegation, project_id.clone(), parent_chat_id.clone()).await {
-                Err(err) => engine.emit(HostEvent::Toast {
-                    message: format!("{err_prefix}: {}", err.message),
-                    is_error: true,
-                }),
-                Ok(()) => engine.emit(HostEvent::SubthreadsChanged {
-                    project_id,
-                    parent_chat_id,
-                }),
+                Err(err) => engine.report_failure(format!("{err_prefix}: {}", err.message)),
+                Ok(()) => engine.subthreads_changed(project_id, parent_chat_id),
             }
         });
     }
@@ -325,9 +295,8 @@ impl LocalHostEngine {
             parent_chat_id,
             "Approve sub-agent failed",
             move |d, pid, parent| async move {
-                d.approve_spawn(pid, parent, child_chat_id, allow_for_chat)
-                    .await
-                    .map(|_| ())
+                let approved = d.approve_spawn(pid, parent, child_chat_id, allow_for_chat);
+                approved.await.map(drop)
             },
         );
     }
@@ -343,9 +312,7 @@ impl LocalHostEngine {
             parent_chat_id,
             "Decline sub-agent failed",
             move |d, pid, parent| async move {
-                d.decline_spawn(pid, parent, child_chat_id)
-                    .await
-                    .map(|_| ())
+                d.decline_spawn(pid, parent, child_chat_id).await.map(drop)
             },
         );
     }
@@ -363,7 +330,7 @@ impl LocalHostEngine {
             move |d, pid, parent| async move {
                 d.cancel_subthread(pid, parent, child_chat_id, true, "userStopped".into(), true)
                     .await
-                    .map(|_| ())
+                    .map(drop)
             },
         );
     }

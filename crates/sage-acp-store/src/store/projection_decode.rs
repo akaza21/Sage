@@ -4,40 +4,46 @@ use crate::projection::{
 };
 use sage_acp_protocol::{
     contract::{
-        BoundedVec, ContractError, EntityRevision, RuntimeEpoch, SafeText, SageActivityId,
-        SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageRootId, SageServerRequestId,
-        SageTurnId,
+        BoundedVec, ContractError, RuntimeEpoch, SafeText, SageActivityId, SageAgentSessionId,
+        SageChatId, SageItemId, SageProjectId, SageRootId, SageServerRequestId, SageTurnId,
     },
     intent::NormalizedPayload,
-    lifecycle::ServerRequestState,
+    lifecycle::{ItemLifecycle, ServerRequestState, ToolState},
 };
+use sage_core::text::clip_utf8;
 
-use super::StoreError;
+use super::{
+    StoreError, StoredName,
+    facts::{entity_revision_from_i64, nonnegative, parse, positive},
+    rows::row,
+};
 
 mod payload_integrity;
 pub(crate) mod resource_locations;
 
-pub(super) struct ItemRow {
-    pub id: String,
-    pub project_id: String,
-    pub chat_id: String,
-    pub session_id: String,
-    pub turn_id: String,
-    pub runtime_epoch: i64,
-    pub ordinal: i64,
-    pub origin: String,
-    pub activity_id: Option<String>,
-    pub kind: String,
-    pub lifecycle: String,
-    pub tool_state: Option<String>,
-    pub external_item_id: Option<String>,
-    pub payload_json: String,
-    pub payload_bytes: i64,
-    pub payload_digest: String,
-    pub revision: i64,
-    pub created_at: i64,
-    pub updated_at: i64,
-    pub terminal_at: Option<i64>,
+row! {
+    pub(super) struct ItemRow {
+        pub id: String,
+        pub project_id: String,
+        pub chat_id: String,
+        pub session_id: String,
+        pub turn_id: String,
+        pub runtime_epoch: i64,
+        pub ordinal: i64,
+        pub origin: String,
+        pub activity_id: Option<String>,
+        pub kind: String,
+        pub lifecycle: String,
+        pub tool_state: Option<String>,
+        pub external_item_id: Option<String>,
+        pub payload_json: String,
+        pub payload_bytes: i64,
+        pub payload_digest: String,
+        pub revision: i64,
+        pub created_at: i64,
+        pub updated_at: i64,
+        pub terminal_at: Option<i64>,
+    }
 }
 
 pub fn decode_payload(
@@ -61,7 +67,7 @@ pub(super) fn decode_item(
     payload_integrity::admit_payload(&row)?;
     let (mut normalized, legacy_role) = decode_payload(&row.payload_json)
         .map_err(|_| StoreError::Corrupt("normalized item payload"))?;
-    if kind_text(normalized.kind()) != row.kind {
+    if normalized.kind().as_str() != row.kind {
         return Err(StoreError::Corrupt("item kind mismatch"));
     }
     resource_locations::validate_membership(&normalized, project_roots)?;
@@ -81,11 +87,11 @@ pub(super) fn decode_item(
     {
         return Err(StoreError::Corrupt("collaboration activity"));
     }
-    let lifecycle = super::state::parse_item_lifecycle(&row.lifecycle)?;
+    let lifecycle = ItemLifecycle::stored(&row.lifecycle)?;
     let tool_state = row
         .tool_state
         .as_deref()
-        .map(super::state::parse_tool_state)
+        .map(ToolState::stored)
         .transpose()?;
     retain_live_progress(&mut normalized, lifecycle, tool_state);
     let content = content(normalized, legacy_role, activity_id.as_ref(), permission)?;
@@ -107,7 +113,7 @@ pub(super) fn decode_item(
         },
         activity_id,
         lifecycle,
-        revision: revision(row.revision)?,
+        revision: entity_revision_from_i64(row.revision)?,
         created_at: row.created_at,
         updated_at: row.updated_at,
         terminal_at: row.terminal_at,
@@ -185,16 +191,20 @@ pub(super) fn content(
             locations,
             command_activity,
             execution,
-        } => decode_tool_call(ToolCallDecodeInput {
-            category,
-            label,
+        } => ItemContent::ToolCall {
+            presentation: presentation(ToolCall {
+                category,
+                label,
+                locations,
+                command_activity,
+                execution,
+                activity_id: activity.cloned(),
+                input_summary: input_summary.as_ref().map(SafeText::as_str),
+                output_summary: output_summary.as_ref().map(SafeText::as_str),
+            })?,
             input_summary,
             output_summary,
-            locations,
-            command_activity,
-            execution,
-            activity_id: activity.cloned(),
-        })?,
+        },
         NormalizedPayload::FileChangeDiff {
             resource,
             summary,
@@ -351,40 +361,13 @@ pub(crate) mod legacy_text;
 pub(crate) mod tool_presentation;
 use file_pair::admitted_pair_view;
 use legacy_text::parse_legacy_text;
-use tool_presentation::{ToolCallDecodeInput, decode_tool_call, retain_live_progress};
+use tool_presentation::{ToolCall, presentation, retain_live_progress};
 
 fn bounded_text<const N: usize>(
     field: &'static str,
     value: &str,
 ) -> Result<SafeText<N>, StoreError> {
-    let mut end = value.len().min(N);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    SafeText::new(field, &value[..end]).map_err(contract)
-}
-fn kind_text(value: sage_acp_protocol::lifecycle::ItemKind) -> &'static str {
-    value.as_str()
-}
-fn revision(value: i64) -> Result<EntityRevision, StoreError> {
-    EntityRevision::new(value as u64).map_err(|_| StoreError::Corrupt("entity revision"))
-}
-fn nonnegative(value: i64, label: &'static str) -> Result<u64, StoreError> {
-    u64::try_from(value).map_err(|_| StoreError::Corrupt(label))
-}
-fn positive<T, E>(
-    value: i64,
-    ctor: fn(u64) -> Result<T, E>,
-    label: &'static str,
-) -> Result<T, StoreError> {
-    ctor(nonnegative(value, label)?).map_err(|_| StoreError::Corrupt(label))
-}
-fn parse<T, E>(
-    value: String,
-    ctor: fn(String) -> Result<T, E>,
-    label: &'static str,
-) -> Result<T, StoreError> {
-    ctor(value).map_err(|_| StoreError::Corrupt(label))
+    SafeText::new(field, clip_utf8(value, N)).map_err(contract)
 }
 fn contract(_: ContractError) -> StoreError {
     StoreError::Corrupt("projection contract")

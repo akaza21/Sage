@@ -3,6 +3,7 @@ mod entries;
 mod file_options;
 mod files;
 mod layout;
+mod threads;
 mod view;
 
 use std::collections::VecDeque;
@@ -17,8 +18,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workspace::search::SearchControl;
 
 use self::branches::BranchList;
-use self::entries::{Entry, MAX_ROWS, Run};
-use super::search::Rails;
+use self::entries::{Entry, MAX_ROWS, Rails, Run};
 use crate::editor::symbols::document_symbols;
 use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;
@@ -59,6 +59,7 @@ pub(super) struct QuickOpen {
     enter_when_found: Option<bool>,
     return_focus: Option<FocusHandle>,
     recent_commands: VecDeque<&'static str>,
+    pub(super) width: f32,
     _subscriptions: [Subscription; 2],
 }
 
@@ -70,27 +71,26 @@ impl QuickOpen {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_HINT));
-        let subscriptions = [
-            cx.subscribe_in(
-                &input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { secondary, .. } => {
-                        this.enter(*secondary, window, cx);
+        let subscriptions =
+            [
+                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+                    match event {
+                        InputEvent::PressEnter { secondary, .. } => {
+                            this.enter(*secondary, window, cx);
+                        }
+                        InputEvent::Change if *this.typed != *this.input.read(cx).value() => {
+                            this.find(window, cx);
+                        }
+                        _ => {}
                     }
-                    InputEvent::Change if *this.typed != *this.input.read(cx).value() => {
-                        this.find(window, cx);
+                }),
+                cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
+                    let overlay = this.state.read(cx).overlay;
+                    if overlay.is_some_and(ActiveOverlay::is_in_notch) {
+                        this.input.update(cx, |input, cx| input.focus(window, cx));
                     }
-                    _ => {}
-                },
-            ),
-            cx.on_focus_out(&input.focus_handle(cx), window, |this, _, window, cx| {
-                let overlay = this.state.read(cx).overlay;
-                if overlay.is_some_and(|it| it.is_in_notch() && it != ActiveOverlay::ChatSearch) {
-                    this.input.update(cx, |input, cx| input.focus(window, cx));
-                }
-            }),
-        ];
+                }),
+            ];
         Self {
             state,
             editor,
@@ -106,12 +106,13 @@ impl QuickOpen {
             branches: BranchList::default(),
             files: Vec::new(),
             text_search: SearchControl::default(),
-            chats: ChatSearchState::new(),
+            chats: ChatSearchState::default(),
             rails: Rails::new(),
             task: None,
             enter_when_found: None,
             return_focus: None,
             recent_commands: VecDeque::new(),
+            width: 0.0,
             _subscriptions: subscriptions,
         }
     }
@@ -119,11 +120,11 @@ impl QuickOpen {
     pub(super) fn open(
         &mut self,
         overlay: ActiveOverlay,
-        return_focus: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.return_focus = return_focus;
+        let typing = self.input.focus_handle(cx);
+        self.return_focus = window.focused(cx).filter(|it| *it != typing);
         self.session = next_file_search();
         self.files.clear();
         self.entries.clear();
@@ -142,6 +143,8 @@ impl QuickOpen {
         if self.overlay != overlay {
             self.branches = BranchList::default();
             self.retype(prefix_of(overlay), window, cx);
+        } else if self.searches_threads() {
+            self.list_found(cx);
         }
     }
 
@@ -183,6 +186,7 @@ impl QuickOpen {
             ActiveOverlay::FileOption(option) => file_options::hint(option).into(),
             ActiveOverlay::CloneRepository => "Type the address of a Git repository".into(),
             ActiveOverlay::CustomizeLayout => "Type to find a part".into(),
+            ActiveOverlay::ChatSearch => "Search threads, projects and messages".into(),
             _ => SEARCH_HINT.into(),
         };
         self.input
@@ -212,6 +216,7 @@ impl QuickOpen {
                 self.entries = Entry::layout(text.trim(), self.state.read(cx), cx);
             }
             ActiveOverlay::CloneRepository => self.entries = vec![Entry::clone(text.trim())],
+            ActiveOverlay::ChatSearch => self.find_threads(text, cx),
             ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
             ActiveOverlay::QuickSearch => self.find_text(rest.to_owned(), window, cx),
             _ => self.find_files(&text, window, cx),

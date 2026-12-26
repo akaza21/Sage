@@ -3,7 +3,6 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::text::TextView;
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
@@ -12,11 +11,12 @@ use sage_domain::repository::FileChange;
 use super::Peek;
 use super::answers::Reading;
 use super::shown::{SentAnswer, Shown};
+use crate::agent::chat_pane::text_drawing::CardMarkdown;
 use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
 use crate::requests::{ChoiceMark, choice_row, tick};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{outlined_button, status_label, text_button};
+use crate::ui::{outlined_button, status_label, text_button, words};
 
 const MAX_FILES: usize = 6;
 const CLOSED_TEXT_HEIGHT: f32 = 200.0;
@@ -103,16 +103,17 @@ impl Peek {
         Some(
             muted("Latest result", palette)
                 .child(
-                    div()
-                        .mt(px(7.0))
-                        .text_size(px(13.5))
-                        .line_height(px(21.0))
-                        .text_color(if result.failed {
+                    words(
+                        13.5,
+                        if result.failed {
                             palette.danger
                         } else {
                             palette.text_primary
-                        })
-                        .child(TextView::markdown(id, result.text.clone())),
+                        },
+                        CardMarkdown::new(id, result.text.clone()),
+                    )
+                    .mt(px(7.0))
+                    .line_height(px(21.0)),
                 )
                 .into_any_element(),
         )
@@ -277,13 +278,10 @@ fn render_file(
         .on_click(cx.listener(move |this, _, _, cx| this.open_file(resource.clone(), cx)))
         .child(render_file_icon(path, 14.0, palette))
         .child(
-            div()
+            words(13.0, palette.text_primary, name.to_owned())
                 .flex_shrink_0()
                 .max_w(px(280.0))
-                .truncate()
-                .text_size(px(13.0))
-                .text_color(palette.text_primary)
-                .child(name.to_owned()),
+                .truncate(),
         )
         .child(div().flex_1().min_w_0().truncate().child(folder.to_owned()))
         .children(count('+', file.additions, palette.success))

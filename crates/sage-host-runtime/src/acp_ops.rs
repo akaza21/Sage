@@ -12,9 +12,7 @@ use crate::acp_session::invalid_request as invalid;
 use crate::engine_state_types::TrackedSend;
 use crate::local_engine::LocalHostEngine;
 
-pub use crate::engine_dto_types::{
-    ChatTurn, ChildTranscriptRequest, SaveFirst, SendPromptRequest, SteerTurnRequest,
-};
+pub use crate::engine_dto_types::{ChatTurn, SaveFirst, SendPromptRequest, SteerTurnRequest};
 
 pub fn diff_line(
     change: similar::Change<&str>,
@@ -126,10 +124,7 @@ impl LocalHostEngine {
                     return;
                 }
                 match sent {
-                    Ok(Ok(())) => engine.emit(HostEvent::ProjectionChanged {
-                        project_id: req.project_id.clone(),
-                        chat_id: req.chat_id.clone(),
-                    }),
+                    Ok(Ok(())) => engine.chat_changed(&req.project_id, &req.chat_id),
                     Ok(Err(err)) => {
                         tracing::warn!(
                             project_id = %req.project_id,

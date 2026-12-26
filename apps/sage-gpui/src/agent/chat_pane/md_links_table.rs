@@ -1,11 +1,6 @@
-//! Markdown table scroll footer and width heuristic (`S-117`).
+//! Markdown table width heuristic (`S-117`).
 
-use gpui::{
-    AnyElement, App, ClipboardItem, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
 use gpui_component::text::TableData;
-use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex};
 
 pub fn table_needs_horizontal_scroll(table: &TableData) -> bool {
     let cols = table
@@ -32,45 +27,4 @@ pub fn table_needs_horizontal_scroll(table: &TableData) -> bool {
         })
         .sum::<f32>()
         > 480.0
-}
-
-pub(in crate::agent::chat_pane) fn render_table_scroll_footer(
-    table: &TableData,
-    cx: &App,
-) -> AnyElement {
-    if !table_needs_horizontal_scroll(table) {
-        return div().into_any_element();
-    }
-    let (t, md) = (cx.theme(), table.markdown.clone());
-    let (hover_bg, fg, fg_hover) = (t.secondary_hover, t.muted_foreground, t.foreground);
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .px(px(6.0))
-        .py(px(2.0))
-        .text_color(fg)
-        .child(
-            div()
-                .text_size(px(10.5))
-                .child("Scroll sideways for more columns →"),
-        )
-        .child(
-            h_flex()
-                .id("copy-md-table")
-                .h(px(20.0))
-                .px(px(5.0))
-                .gap(px(3.0))
-                .rounded(px(4.0))
-                .items_center()
-                .cursor_pointer()
-                .text_size(px(10.0))
-                .hover(move |s| s.bg(hover_bg).text_color(fg_hover))
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(md.clone()))
-                })
-                .child(Icon::new(IconName::Copy).size(px(10.5)))
-                .child("Copy"),
-        )
-        .into_any_element()
 }

@@ -15,7 +15,7 @@ use sage_acp_store::{
 use sage_core::error::AppResult;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::HostRequest;
-use sage_workbench_store::{ChatReadMark, SideChatStore, UnsentWorkRow, chat_tab_exists};
+use sage_workbench_store::{ChatReadMark, UnsentWorkRow, chat_tab_exists, main_chat_of};
 
 pub use self::wire::listed_threads_from_bootstrap;
 use self::wire::{decode_subthreads, decode_thread_members, parse_sending_mark};
@@ -314,11 +314,7 @@ impl BackendRuntime {
         chat_id: &str,
     ) -> AppResult<Option<String>> {
         match host_id {
-            HostId::Local => self
-                .inner
-                .engine
-                .database()
-                .main_chat_of(project_id, chat_id),
+            HostId::Local => main_chat_of(self.inner.engine.database(), project_id, chat_id),
             HostId::Remote(_) => Ok(None),
         }
     }

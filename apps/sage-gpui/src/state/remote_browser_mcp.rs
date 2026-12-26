@@ -211,7 +211,14 @@ impl WorkbenchState {
         };
         let (pid, cid) = (owner.project_id.clone(), owner.chat_id.clone());
         let tab_id = (self.active_host_id() == host_id)
-            .then(|| self.open_new_browser_tab_in_project(Some(pid.as_str().to_owned()), None, cx))
+            .then(|| {
+                self.open_new_browser_tab_for_chat(
+                    Some(pid.as_str().to_owned()),
+                    Some(cid.as_str().to_owned()),
+                    None,
+                    cx,
+                )
+            })
             .flatten();
         let Some(tab_id) = tab_id else {
             return self.send_mcp_err(host_id, call_id, HostBrowserFailure::Unavailable);
@@ -362,14 +369,11 @@ impl WorkbenchState {
                             lease.tab_revision = lease.tab_revision.saturating_add(1);
                             lease.url = url.clone();
                             let wire = lease.to_wire(scope.tab_id);
-                            s.apply_browser_tab_patch(
-                                scope.tab_id,
-                                BrowserTabMetaPatch {
-                                    url: Some(url.clone()),
-                                    ..Default::default()
-                                },
-                                cx,
-                            );
+                            let patch = BrowserTabMetaPatch {
+                                url: Some(url.clone()),
+                                ..Default::default()
+                            };
+                            s.apply_browser_tab_patch(scope.tab_id, patch, cx);
                             wire
                         })
                         .ok()

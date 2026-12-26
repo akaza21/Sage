@@ -6,12 +6,12 @@ use serde_json::{Value, json};
 use crate::bridge::Refusal;
 use sage_acp_core::{
     ARTIFACT_MCP_FRAME_BYTES, ArtifactCapability, ArtifactStreamTracker, ArtifactToolError,
-    is_artifact_tool,
+    OrAdapterError, is_artifact_tool,
 };
 use sage_acp_core::{AdapterBatch, AdapterRuntimeError, EgressToken};
 
 use super::super::PiRuntime;
-use super::bridge::reply;
+use super::bridge::{refused_reply, reply};
 
 const MAX_TRACKED_STREAMS: usize = 4;
 
@@ -101,14 +101,13 @@ impl PiArtifactStream {
         if let Some(index) = content_index {
             self.indices.remove(&index);
         }
-        if self.saw_delta.remove(tool_call_id) {
-            self.tracker.finish_tool(tool_call_id, Some(capability));
-        } else if let Some(args) = arguments {
-            observe_args(&mut self.tracker, tool_call_id, tool_name, args, capability);
-            self.tracker.finish_tool(tool_call_id, Some(capability));
-        } else {
-            self.tracker.finish_tool(tool_call_id, Some(capability));
+        if !self.saw_delta.remove(tool_call_id)
+            && let Some(args) = arguments
+        {
+            self.tracker
+                .observe_raw_input(tool_call_id, tool_name, args, capability);
         }
+        self.tracker.finish_tool(tool_call_id, Some(capability));
         self.tool_names.remove(tool_call_id);
         if self.flushed_on_toolcall_end.len() < MAX_TRACKED_STREAMS {
             self.flushed_on_toolcall_end.insert(tool_call_id.to_owned());
@@ -130,7 +129,8 @@ impl PiArtifactStream {
             return;
         }
         if let Some(args) = args {
-            observe_args(&mut self.tracker, tool_call_id, tool_name, args, capability);
+            self.tracker
+                .observe_raw_input(tool_call_id, tool_name, args, capability);
         } else {
             self.tracker.start_tool(tool_call_id, tool_name);
         }
@@ -149,47 +149,16 @@ impl PiArtifactStream {
         };
         if let Some(args) = args {
             self.flushed_on_toolcall_end.remove(tool_call_id);
-            observe_args(
-                &mut self.tracker,
-                tool_call_id,
-                effective_name,
-                args,
-                capability,
-            );
+            self.tracker
+                .observe_raw_input(tool_call_id, effective_name, args, capability);
         }
     }
 
-    pub(super) fn finish_execution(
-        &mut self,
-        tool_call_id: &str,
-        capability: &dyn ArtifactCapability,
-    ) {
+    pub(super) fn finish_execution(&mut self, tool_call_id: &str) {
         self.tool_names.remove(tool_call_id);
         self.saw_delta.remove(tool_call_id);
         self.flushed_on_toolcall_end.remove(tool_call_id);
-        self.tracker.finish_tool(tool_call_id, Some(capability));
-    }
-}
-
-fn observe_args(
-    tracker: &mut ArtifactStreamTracker,
-    tool_call_id: &str,
-    tool_name: &'static str,
-    args: &Value,
-    capability: &dyn ArtifactCapability,
-) {
-    match args {
-        Value::Object(_) => {
-            tracker.observe_raw_input(tool_call_id, tool_name, args, Some(capability));
-        }
-        Value::String(raw) => {
-            if let Ok(parsed @ Value::Object(_)) = serde_json::from_str::<Value>(raw) {
-                tracker.observe_raw_input(tool_call_id, tool_name, &parsed, Some(capability));
-            } else if tracker.start_tool(tool_call_id, tool_name) {
-                tracker.push_json_delta(tool_call_id, raw, Some(capability));
-            }
-        }
-        _ => {}
+        self.tracker.finish_tool(tool_call_id, None);
     }
 }
 
@@ -209,15 +178,7 @@ impl PiRuntime {
         id: &str,
         body: &str,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let error_reply = |message: &str| -> Result<AdapterBatch, AdapterRuntimeError> {
-            let payload = serde_json::to_string(&json!({ "ok": false, "error": message }))
-                .map_err(|_| AdapterRuntimeError::Frame)?;
-            AdapterBatch::new(
-                Vec::new(),
-                vec![reply(id, &payload, EgressToken::protocol_notification())?],
-            )
-            .map_err(|_| AdapterRuntimeError::Frame)
-        };
+        let error_reply = |message: &str| refused_reply(id, message);
         if body.len() > ARTIFACT_MCP_FRAME_BYTES {
             return error_reply(Refusal::TooLarge.message());
         }
@@ -227,11 +188,7 @@ impl PiRuntime {
         if request.version != 1 || !is_artifact_tool(&request.tool) {
             return error_reply("Unsupported Sage artifact tool call.");
         }
-        if !self
-            .active_turn
-            .as_ref()
-            .is_some_and(|turn| turn.tools.contains_key(&request.tool_call_id))
-        {
+        if !self.is_running_tool(&request.tool_call_id) {
             return error_reply("Artifact call must match an active tool execution.");
         }
         let Some(capability) = &self.artifact_capability else {
@@ -239,15 +196,14 @@ impl PiRuntime {
         };
         match capability.call(&request.tool, request.args) {
             Ok(result) => {
-                let text =
-                    serde_json::to_string(&result).map_err(|_| AdapterRuntimeError::Frame)?;
-                let payload = serde_json::to_string(&json!({ "ok": true, "text": text }))
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                let text = serde_json::to_string(&result).or_frame()?;
+                let payload =
+                    serde_json::to_string(&json!({ "ok": true, "text": text })).or_frame()?;
                 AdapterBatch::new(
                     Vec::new(),
                     vec![reply(id, &payload, EgressToken::protocol_notification())?],
                 )
-                .map_err(|_| AdapterRuntimeError::Frame)
+                .or_frame()
             }
             Err(
                 ArtifactToolError::InvalidParams(message)

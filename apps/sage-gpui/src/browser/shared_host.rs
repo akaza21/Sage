@@ -14,14 +14,14 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::cdp_pipe::{CdpError, CdpPipeBus};
-use super::cdp_wire::lock;
 use super::chromium_launch::{ClientIdentity, LaunchedTarget, spawn_headless_target};
 use super::popup_target::{PopupTargetAction, classify_popup_target};
 use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
 pub(super) use super::shared_host_ops::apply_client_identity;
 use super::shared_host_ops::{
-    PageSessions, close_target_async, detach_session_async, identity_trace,
+    PageSessions, WindowSizes, close_target_async, detach_session_async, identity_trace,
 };
+use sage_core::sync::lock;
 
 const MAX_PENDING_POPUPS_PER_TAB: usize = 4;
 
@@ -39,9 +39,7 @@ pub(super) struct SharedBrowserHost {
     destroyed_flags: DestroyedFlagMap,
     creating_count: Arc<AtomicUsize>,
     page_sessions: Arc<Mutex<PageSessions>>,
-    window_chrome_overhead: Mutex<HashMap<i64, (u32, u32)>>,
-    window_dims: Mutex<HashMap<i64, (u32, u32)>>,
-    window_resize_warned: AtomicBool,
+    windows: WindowSizes,
     target: Mutex<LaunchedTarget>,
 }
 
@@ -131,16 +129,8 @@ impl SharedBrowserHost {
         css_w: u32,
         css_h: u32,
     ) {
-        super::shared_host_ops::ensure_window_covers(
-            &self.bus,
-            &self.window_chrome_overhead,
-            &self.window_dims,
-            &self.window_resize_warned,
-            target_id,
-            session_id,
-            css_w,
-            css_h,
-        );
+        self.windows
+            .ensure_covers(&self.bus, target_id, session_id, (css_w, css_h));
     }
 
     pub(super) fn attach_existing_target_session(&self, target_id: &str) -> Result<String, String> {
@@ -431,9 +421,7 @@ pub(super) fn acquire_shared_host_tab(
         destroyed_flags: Default::default(),
         creating_count: Default::default(),
         page_sessions: Default::default(),
-        window_chrome_overhead: Default::default(),
-        window_dims: Default::default(),
-        window_resize_warned: AtomicBool::new(false),
+        windows: Default::default(),
         target: Mutex::new(target),
     });
     let (target_id, session_id) = host.create_page_target()?;

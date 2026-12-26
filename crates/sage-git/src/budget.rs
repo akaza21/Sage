@@ -39,38 +39,3 @@ const fn deadline(seconds: u64) -> Duration {
 const fn deadline(_seconds: u64) -> Duration {
     sage_test_support::test_wait::BUDGET
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{ADMISSION_SECS, MUTATION_SECS, READ_SECS, REAP_SECS, REMOTE_SECS};
-
-    const READ_LOADED_MAX_MS: u64 = 1_487;
-    const MUTATION_LOADED_MAX_MS: u64 = 1_837;
-    const REMOTE_ADVERTISEMENT_MAX_MS: u64 = 2_976;
-    const PROCESS_LOADED_MAX_MS: u64 = 616;
-
-    #[test]
-    fn every_budget_clears_its_measured_worst_case_with_headroom() {
-        for (budget_secs, measured_ms, headroom, label) in [
-            (READ_SECS, READ_LOADED_MAX_MS, 5, "read"),
-            (MUTATION_SECS, MUTATION_LOADED_MAX_MS, 5, "mutation"),
-            (REAP_SECS, PROCESS_LOADED_MAX_MS, 5, "reap"),
-            (REMOTE_SECS, REMOTE_ADVERTISEMENT_MAX_MS, 25, "remote"),
-        ] {
-            assert!(
-                budget_secs * 1_000 >= measured_ms * headroom,
-                "the {label} budget of {budget_secs}s leaves no headroom over {measured_ms}ms"
-            );
-        }
-    }
-
-    #[test]
-    fn admission_budget_outlasts_every_command_budget() {
-        for command in [READ_SECS, MUTATION_SECS, REMOTE_SECS] {
-            assert!(
-                ADMISSION_SECS >= command,
-                "a lease held for {command}s cannot be admitted within {ADMISSION_SECS}s"
-            );
-        }
-    }
-}

@@ -27,98 +27,71 @@ enum State {
 }
 
 pub struct CoordinatorActivationJournal {
-    lease: Option<SessionTreeLease>,
+    lease: SessionTreeLease,
     state: State,
 }
 
 impl CoordinatorActivationJournal {
     pub fn new(lease: SessionTreeLease) -> Self {
         Self {
-            lease: Some(lease),
+            lease,
             state: State::Pending,
         }
     }
 
     pub fn lease(&self) -> &SessionTreeLease {
+        &self.lease
+    }
+
+    pub(crate) fn ready_lease(&mut self) -> Option<&mut SessionTreeLease> {
+        (self.state == State::Ready).then_some(&mut self.lease)
+    }
+
+    pub fn into_lease(self) -> SessionTreeLease {
         self.lease
-            .as_ref()
-            .expect("activation journal owns its lease")
     }
 
-    pub fn into_handoff(
-        mut self,
-    ) -> Result<(SessionTreeLease, CoordinatorActivationHandoff), Box<Self>> {
-        let handoff = match self.state {
-            State::Ready => CoordinatorActivationHandoff::Ready,
-            State::BootstrapRequired => CoordinatorActivationHandoff::BootstrapRequired,
-            State::RecoveryRequired => CoordinatorActivationHandoff::RecoveryRequired,
-            State::Pending | State::Rejected => return Err(Box::new(self)),
-        };
-        let lease = self
-            .lease
-            .take()
-            .expect("activation journal owns its lease");
-        Ok((lease, handoff))
-    }
-
-    pub fn into_teardown_lease(mut self) -> Result<SessionTreeLease, Box<Self>> {
-        if !matches!(self.state, State::Pending | State::Rejected) {
-            return Err(Box::new(self));
-        }
-        Ok(self
-            .lease
-            .take()
-            .expect("activation journal owns its lease"))
-    }
-
-    pub fn into_shutdown_handoff(mut self) -> CoordinatorShutdownHandoff {
-        let lease = self
-            .lease
-            .take()
-            .expect("activation journal owns its lease");
+    pub fn handoff(&self) -> Option<CoordinatorActivationHandoff> {
         match self.state {
-            State::Pending | State::Rejected => CoordinatorShutdownHandoff::Activation(lease),
-            State::Ready | State::BootstrapRequired | State::RecoveryRequired => {
-                CoordinatorShutdownHandoff::Runtime(lease)
-            }
+            State::Ready => Some(CoordinatorActivationHandoff::Ready),
+            State::BootstrapRequired => Some(CoordinatorActivationHandoff::BootstrapRequired),
+            State::RecoveryRequired => Some(CoordinatorActivationHandoff::RecoveryRequired),
+            State::Pending | State::Rejected => None,
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_shutdown_phase_for_test(&mut self, runtime: bool) {
-        self.state = if runtime {
-            State::Ready
+    pub fn into_teardown_lease(self) -> Result<SessionTreeLease, Box<Self>> {
+        let released = self.handoff().is_none();
+        self.into_lease_if(released)
+    }
+
+    pub fn into_shutdown_handoff(self) -> CoordinatorShutdownHandoff {
+        if self.handoff().is_none() {
+            CoordinatorShutdownHandoff::Activation(self.lease)
         } else {
-            State::Rejected
-        };
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_recovery_phase_for_test(&mut self) {
-        self.state = State::RecoveryRequired;
-    }
-
-    pub fn into_pending_lease(mut self) -> Result<SessionTreeLease, Box<Self>> {
-        if self.state != State::Pending {
-            return Err(Box::new(self));
+            CoordinatorShutdownHandoff::Runtime(self.lease)
         }
-        Ok(self
-            .lease
-            .take()
-            .expect("activation journal owns its lease"))
     }
 
-    pub fn into_recovery_lease(mut self) -> Result<SessionTreeLease, Box<Self>> {
-        if !matches!(
+    pub fn into_pending_lease(self) -> Result<SessionTreeLease, Box<Self>> {
+        let pending = self.state == State::Pending;
+        self.into_lease_if(pending)
+    }
+
+    pub fn into_recovery_lease(self) -> Result<SessionTreeLease, Box<Self>> {
+        let recovering = matches!(
             self.state,
             State::BootstrapRequired | State::RecoveryRequired
-        ) {
-            return Err(Box::new(self));
+        );
+        self.into_lease_if(recovering)
+    }
+
+    fn into_lease_if(self, allowed: bool) -> Result<SessionTreeLease, Box<Self>> {
+        if allowed {
+            Ok(self.lease)
+        } else {
+            Err(Box::new(self))
         }
-        Ok(self
-            .lease
-            .take()
-            .expect("activation journal owns its lease"))
     }
 }
 
@@ -132,13 +105,7 @@ impl ActivationJournal for CoordinatorActivationJournal {
             if self.state != State::Pending {
                 return Err(ActivationJournalError::Rejected);
             }
-            let result = self
-                .lease
-                .as_mut()
-                .expect("activation journal owns its lease")
-                .complete_activation(command)
-                .await;
-            match result {
+            match self.lease.complete_activation(command).await {
                 Ok(mutation) => {
                     self.state = State::Ready;
                     Ok(ActivationReceipt {

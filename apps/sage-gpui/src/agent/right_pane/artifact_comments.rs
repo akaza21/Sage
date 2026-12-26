@@ -1,57 +1,81 @@
-//! Artifact Comments drawer (`AnnotationPanel` over the pane's `AnnotationStore`), the
-//! persistent inline highlight marks whose click focuses a comment in it (`PR-06c`), and the
-//! inline comment composer.
-
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Styled as _, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Sizable as _, h_flex, v_flex};
-use sage_core::time::now_millis;
+use sage_core::artifacts::ArtifactAnnotation;
 
-use crate::agent::chat_pane::annotations::{
-    AnnotationPanelCallbacks, AnnotationPanelProps, AnnotationStatus, render_annotation_panel,
-};
 use crate::agent::chat_pane::selectable_md::{
-    AnnotationMark, AnnotationMarkKind, AnnotationMarks, occurrence_from_anchor,
+    AnnotationMark, AnnotationMarks, occurrence_from_anchor,
 };
 use crate::browser::SandboxAnnotationMark;
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{toast, words};
 
 use super::AgentRightPane;
-use super::artifact_annotations::{ArtifactAnnotationsState, on_pane, on_pane_id};
-use super::artifact_model::{CommentSide, comment_badge_label};
-use super::artifacts::ChatArtifact;
+use super::artifact_annotations::ArtifactAnnotationsState;
+use super::artifact_db_ops::AnnotationDbOp;
+use super::artifact_model::CommentSide;
 
-fn mark_meta(version: Option<u64>) -> String {
-    version.map_or_else(|| "You · Open".into(), |v| format!("You · Open · v{v}"))
+fn mark_meta(note: &ArtifactAnnotation) -> String {
+    format!("You · Open · v{}", note.version)
 }
 
-fn ordered_sandbox_items<'a>(
-    annotations: &'a ArtifactAnnotationsState,
+fn sandbox_notes(
+    annotations: &ArtifactAnnotationsState,
     artifact_id: &str,
-    active_version: u32,
-    pinned_version: bool,
-) -> Vec<&'a crate::agent::chat_pane::annotations::AnnotationItem> {
-    let active_v = u64::from(active_version.max(1));
-    let mut open = annotations.store.open_items_for(artifact_id);
-    if pinned_version {
-        open.retain(|i| i.version.is_none_or(|v| v == active_v));
+    version: u64,
+    pinned: bool,
+) -> Vec<ArtifactAnnotation> {
+    let is_shown = |note: &ArtifactAnnotation| u64::try_from(note.version) == Ok(version);
+    let mut open = annotations.store.open_notes_for(artifact_id);
+    if pinned {
+        open.retain(is_shown);
     } else {
-        open.sort_by_key(|i| u8::from(i.version != Some(active_v)));
+        open.sort_by_key(|note| !is_shown(note));
     }
     open
 }
 
+pub(super) fn sandbox_marks_key(
+    annotations: &ArtifactAnnotationsState,
+    artifact_id: &str,
+    version: u64,
+    pinned: bool,
+) -> u64 {
+    let open = sandbox_notes(annotations, artifact_id, version, pinned);
+    if open.is_empty() {
+        return 0;
+    }
+    let mut h = DefaultHasher::new();
+    (version, pinned).hash(&mut h);
+    for i in open {
+        (&i.id, i.version, &i.anchor, &i.quote, &i.comment).hash(&mut h);
+    }
+    h.finish().max(1)
+}
+
+pub(super) fn sandbox_marks(
+    annotations: &ArtifactAnnotationsState,
+    artifact_id: &str,
+    version: u64,
+    pinned: bool,
+) -> Vec<SandboxAnnotationMark> {
+    sandbox_notes(annotations, artifact_id, version, pinned)
+        .into_iter()
+        .map(|i| SandboxAnnotationMark {
+            meta: mark_meta(&i),
+            occurrence: occurrence_from_anchor(&i.anchor),
+            id: i.id,
+            quote: i.quote,
+            comment: i.comment,
+        })
+        .collect()
+}
+
 impl AgentRightPane {
-    /// Marks for `artifact_id`'s open annotations; clicking one focuses it in the Comments drawer.
     pub(super) fn artifact_annotation_marks(
         &self,
         artifact_id: &str,
@@ -60,15 +84,14 @@ impl AgentRightPane {
         let mut marks: Vec<AnnotationMark> = self
             .artifact_annotations
             .store
-            .open_items_for(artifact_id)
+            .open_notes_for(artifact_id)
             .into_iter()
             .map(|i| AnnotationMark {
-                id: i.id.clone(),
-                quote: i.quote.clone(),
-                comment: i.comment.clone(),
-                meta: mark_meta(i.version),
+                footer: format!("{} · Click to open in Comments", mark_meta(&i)),
                 occurrence: occurrence_from_anchor(&i.anchor),
-                kind: AnnotationMarkKind::ArtifactComment,
+                id: i.id,
+                quote: i.quote,
+                comment: i.comment,
             })
             .collect();
         if let Some(pending) = self.artifact_annotations.pending_mark_for(artifact_id, cx) {
@@ -83,45 +106,6 @@ impl AgentRightPane {
         }
     }
 
-    /// Cheap borrowed fingerprint of active sandbox marks (`0` when empty) so steady-state
-    /// repaints skip allocating or cloning `SandboxAnnotationMark` entries.
-    pub(super) fn sandbox_marks_key(
-        annotations: &ArtifactAnnotationsState,
-        artifact_id: &str,
-        active_version: u32,
-        pinned_version: bool,
-    ) -> u64 {
-        let open = ordered_sandbox_items(annotations, artifact_id, active_version, pinned_version);
-        if open.is_empty() {
-            return 0;
-        }
-        let mut h = DefaultHasher::new();
-        (active_version.max(1), pinned_version).hash(&mut h);
-        for i in open {
-            (&i.id, i.version, &i.anchor, &i.quote, &i.comment).hash(&mut h);
-        }
-        h.finish().max(1)
-    }
-
-    pub(super) fn sandbox_marks(
-        annotations: &ArtifactAnnotationsState,
-        artifact_id: &str,
-        active_version: u32,
-        pinned_version: bool,
-    ) -> Vec<SandboxAnnotationMark> {
-        ordered_sandbox_items(annotations, artifact_id, active_version, pinned_version)
-            .into_iter()
-            .map(|i| SandboxAnnotationMark {
-                id: i.id.clone(),
-                quote: i.quote.clone(),
-                comment: i.comment.clone(),
-                meta: mark_meta(i.version),
-                occurrence: occurrence_from_anchor(&i.anchor),
-            })
-            .collect()
-    }
-
-    /// Opens the Comments drawer scrolled to the top with `id` listed first and accented.
     pub(super) fn focus_artifact_annotation(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.artifact_annotations.store.get(id).is_none() {
             return;
@@ -135,142 +119,28 @@ impl AgentRightPane {
     }
 
     pub(super) fn save_edit_artifact_annotation(&mut self, id: String, cx: &mut Context<Self>) {
-        let should_persist = self.artifact_annotations.store.get(&id).is_some_and(|i| {
+        let target = self.artifact_annotations.store.get(&id);
+        let target = target.map(|i| i.artifact_id.clone()).filter(|target| {
             self.resolve_active_artifact(cx)
-                .is_some_and(|(_, art)| art.from_db && art.id == i.target_id)
+                .is_some_and(|(_, art)| art.from_db && art.id == *target)
         });
-        if !self.can_enqueue_annotation_db_op(should_persist, cx) {
+        if !self.can_enqueue_annotation_db_op(target.is_some(), cx) {
             return;
         }
-        let text = self
-            .artifact_annotations
-            .edit_input
-            .read(cx)
-            .value()
-            .to_string();
-        match self.artifact_annotations.store.edit_comment(&id, text) {
-            Ok(updated) => {
-                self.artifact_annotations.editing_id = None;
-                if updated
-                    && should_persist
-                    && let Some((target_id, comment)) = self
-                        .artifact_annotations
-                        .store
-                        .get(&id)
-                        .map(|i| (i.target_id.clone(), i.comment.clone()))
-                {
-                    self.persist_update_annotation_comment_async(target_id, id, comment, cx);
+        let notes = &mut self.artifact_annotations;
+        let text = notes.edit_input.read(cx).value();
+        match notes.store.edit_comment(&id, &text) {
+            Ok(edited) => {
+                notes.editing_id = None;
+                let comment = edited.map(|note| note.comment.clone());
+                if let Some((target, comment)) = target.zip(comment) {
+                    let op = AnnotationDbOp::UpdateComment { id, comment };
+                    self.enqueue_annotation_db_op(target, op, cx);
                 }
                 cx.notify();
             }
             Err(msg) => toast(&self.state, msg, true, cx),
         }
-    }
-
-    pub(super) fn render_artifact_annotations_panel(
-        &self,
-        sel: &ChatArtifact,
-        empty_hint: &str,
-        send_label: Option<&str>,
-        p: &SagePalette,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let mut items = self.artifact_annotations.items_for(&sel.id);
-        let focused = self.artifact_annotations.focused_id.as_deref();
-        if let Some(pos) = items.iter().position(|i| Some(i.id.as_str()) == focused) {
-            let item = items.remove(pos);
-            items.insert(0, item);
-        }
-        let (aid_r, aid_d, from_db) = (sel.id.clone(), sel.id.clone(), sel.from_db);
-        let ent = cx.entity().downgrade();
-        let cb = AnnotationPanelCallbacks {
-            on_toggle_collapse: on_pane(&ent, |t, _, cx| t.toggle_artifact_comments(cx)),
-            on_toggle_show_resolved: on_pane(&ent, |t, _, cx| {
-                t.artifact_annotations.show_resolved = !t.artifact_annotations.show_resolved;
-                cx.notify();
-            }),
-            on_toggle_resolve: on_pane_id(&ent, move |t, id, _, cx| {
-                if !t.can_enqueue_annotation_db_op(from_db, cx) {
-                    return;
-                }
-                if let Some(st) = t
-                    .artifact_annotations
-                    .store
-                    .toggle_resolved(&id, now_millis())
-                {
-                    if from_db {
-                        t.persist_resolve_annotations_async(
-                            aid_r.clone(),
-                            vec![(id, st == AnnotationStatus::Resolved)],
-                            cx,
-                        );
-                    }
-                    cx.notify();
-                }
-            }),
-            on_start_edit: on_pane_id(&ent, |t, id, win, cx| {
-                if let Some(body) = t
-                    .artifact_annotations
-                    .store
-                    .get(&id)
-                    .map(|i| i.comment.clone())
-                {
-                    t.artifact_annotations.editing_id = Some(id);
-                    t.artifact_annotations.edit_input.update(cx, |inp, cx| {
-                        inp.set_value(body, win, cx);
-                        inp.focus(win, cx);
-                    });
-                    cx.notify();
-                }
-            }),
-            on_save_edit: on_pane_id(&ent, |t, id, _, cx| t.save_edit_artifact_annotation(id, cx)),
-            on_cancel_edit: on_pane(&ent, |t, _, cx| {
-                t.artifact_annotations.editing_id = None;
-                cx.notify();
-            }),
-            on_delete: on_pane_id(&ent, move |t, id, _, cx| {
-                if !t.can_enqueue_annotation_db_op(from_db, cx) {
-                    return;
-                }
-                if t.artifact_annotations.store.delete(&id) {
-                    if t.artifact_annotations.editing_id.as_deref() == Some(id.as_str()) {
-                        t.artifact_annotations.editing_id = None;
-                    }
-                    if from_db {
-                        t.persist_delete_annotation_async(aid_d.clone(), id, cx);
-                    }
-                    cx.notify();
-                }
-            }),
-            on_send_to_chat: on_pane(&ent, |t, _, cx| t.send_artifact_feedback_to_chat(cx)),
-        };
-        let panel = render_annotation_panel(
-            &AnnotationPanelProps {
-                id_prefix: "rp-art",
-                collapsed: false,
-                show_resolved: self.artifact_annotations.show_resolved,
-                annotations: &items,
-                empty_hint,
-                editing_id: self.artifact_annotations.editing_id.as_deref(),
-                edit_input: Some(&self.artifact_annotations.edit_input),
-                focused_id: focused,
-                send_label,
-            },
-            p,
-            cb,
-        );
-        div()
-            .id((
-                "rp-art-annotations-panel-wrap",
-                self.artifact_annotations.focus_nonce,
-            ))
-            .debug_selector(|| "rp-art-comments-drawer".into())
-            .flex_shrink_0()
-            .max_h(px(280.0))
-            .overflow_y_scrollbar()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(panel)
-            .into_any_element()
     }
 }
 
@@ -281,8 +151,10 @@ pub(super) fn render_comment_box(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let quote = pane.artifact_editor.commenting_quote.as_deref();
-    let badge = comment_badge_label(side, line, quote.is_some(), true);
+    let badge = match side {
+        CommentSide::Old => format!("Removed L{line}"),
+        CommentSide::New => format!("Line L{line}"),
+    };
     let actions = h_flex()
         .gap(px(4.0))
         .child(
@@ -292,7 +164,6 @@ pub(super) fn render_comment_box(
                 .label("Cancel")
                 .on_click(cx.listener(|t, _, _, cx| {
                     t.artifact_editor.commenting_target = None;
-                    t.artifact_editor.commenting_quote = None;
                     cx.notify();
                 })),
         )
@@ -310,20 +181,6 @@ pub(super) fn render_comment_box(
         .bg(p.composer)
         .border_1()
         .border_color(p.accent)
-        .when_some(quote, |d, q| {
-            d.child(
-                div()
-                    .mx(px(10.0))
-                    .mt(px(8.0))
-                    .pl(px(8.0))
-                    .border_l_2()
-                    .border_color(p.accent)
-                    .text_size(px(11.0))
-                    .text_color(p.text_muted)
-                    .truncate()
-                    .child(q.to_owned()),
-            )
-        })
         .child(
             div().px(px(10.0)).pt(px(6.0)).pb(px(2.0)).child(
                 Input::new(&pane.artifact_editor.comment_input)
@@ -338,12 +195,7 @@ pub(super) fn render_comment_box(
                 .gap(px(6.0))
                 .px(px(10.0))
                 .pb(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_muted)
-                        .child(badge),
-                )
+                .child(words(11.0, p.text_muted, badge))
                 .child(actions),
         )
         .into_any_element()

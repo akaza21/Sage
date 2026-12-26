@@ -16,7 +16,7 @@ use crate::ui::{Status, status_mark};
 pub(super) fn open_thread(state: &Entity<WorkbenchState>, thread: &ThreadRow, cx: &mut App) {
     if let Some(project_id) = &thread.project_id {
         state.update(cx, |s, cx| {
-            s.open_chat_in_agent(project_id, thread.id.clone(), cx);
+            s.open_chat_in_agent(project_id, thread.opens.clone(), cx);
         });
     }
 }
@@ -220,7 +220,9 @@ pub(super) fn only_thread(
                 .text_size(px(12.5))
                 .text_color(palette.text_secondary)
                 .children(thread.subagents.iter().map(|(id, title, status)| {
+                    let selector = format!("now-subagent-{id}");
                     h_flex()
+                        .debug_selector(move || selector)
                         .gap(px(7.0))
                         .items_center()
                         .child(status_mark(

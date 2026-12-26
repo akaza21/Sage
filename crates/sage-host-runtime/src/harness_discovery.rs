@@ -1,12 +1,15 @@
 //! 2-phase CLI harness discovery, cache refresh, parallel pre-warming, and sign-in.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use sage_acp_service::{QuotaProbeTrigger, StandardAcpAuthOutcome, execute_standard_auth};
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
+use sage_domain::harness::{HarnessDefinition, HarnessInstallState};
+use sage_harness_catalog::{UpdateSource, published_releases, update_sources};
 use sage_host_protocol::event::HostEvent;
 
 use crate::local_engine::{EngineInner, LocalHostEngine};
@@ -26,22 +29,13 @@ pub struct VerifiedHarnessBinary {
 impl LocalHostEngine {
     pub fn rediscover_harnesses_blocking(&self) {
         let _lock = self.inner.harnesses.lock_rediscovery();
-        // SAFETY: Windows lets one thread change the environment while others read it.
-        #[cfg(windows)]
-        unsafe {
-            sage_acp_core::complete_search_path();
-        }
-        let saved = self.settings().harness_overrides().unwrap_or_default();
-        let mut config_dirs = BTreeMap::new();
-        let mut overrides: HashMap<String, PathBuf> = HashMap::new();
-        for ov in saved {
-            if let Some(dir) = ov.config_dir {
-                config_dirs.insert(ov.harness_id.clone(), dir);
-            }
-            if let Some(path) = ov.binary_path {
-                overrides.insert(ov.harness_id, PathBuf::from(path));
-            }
-        }
+        let overrides = self.harness_binary_overrides();
+        self.installed_programs_changed(&overrides);
+        let config_dirs = self
+            .harness_overrides()
+            .into_iter()
+            .filter_map(|saved| Some((saved.harness_id, saved.config_dir?)))
+            .collect();
         self.inner.harnesses.apply_overrides(config_dirs);
         if let Ok(custom) = self.settings().custom_acp_agents() {
             self.inner
@@ -67,6 +61,7 @@ impl LocalHostEngine {
                 self.emit(HostEvent::HarnessesUpdated);
             },
         );
+        let updates = update_sources(discovered.iter().map(|(harness, _)| harness));
         self.inner
             .harnesses
             .apply_discovery_with_sources(discovered);
@@ -75,30 +70,84 @@ impl LocalHostEngine {
         self.emit(HostEvent::HarnessesUpdated);
         self.spawn_prewarm_available_harnesses();
         self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::Background);
+        self.spawn_update_check(updates);
+    }
+
+    fn spawn_update_check(&self, sources: Vec<UpdateSource>) {
+        self.on_thread("sage-harness-updates", move |engine| {
+            let harnesses = &engine.inner.harnesses;
+            let enabled = || engine.settings().harness_update_check().unwrap_or(false);
+            let ids: Vec<_> = sources.iter().map(|source| source.harness_id).collect();
+            if enabled()
+                && let Some(epoch) = harnesses.begin_update_check(&ids)
+            {
+                let live = harnesses.update_check_live(epoch, enabled);
+                harnesses.finish_update_check(epoch, published_releases(&sources, &live));
+                engine.emit(HostEvent::HarnessesUpdated);
+            }
+        });
+    }
+
+    fn on_thread(&self, name: &str, work: impl FnOnce(Self) + Send + 'static) -> bool {
+        let engine = self.clone();
+        let thread = std::thread::Builder::new().name(name.to_owned());
+        thread.spawn(move || work(engine)).is_ok()
+    }
+
+    fn harness_binary_overrides(&self) -> HashMap<String, PathBuf> {
+        self.harness_overrides()
+            .into_iter()
+            .filter_map(|saved| Some((saved.harness_id, saved.binary_path?.into())))
+            .collect()
+    }
+
+    fn installed_programs_changed(&self, overrides: &HashMap<String, PathBuf>) -> bool {
+        // SAFETY: Windows lets one thread change the environment while others read it.
+        #[cfg(windows)]
+        unsafe {
+            sage_acp_core::complete_search_path();
+        }
+        let programs = sage_acp_core::installed_programs(overrides);
+        let mut known = lock(&self.inner.installed_programs);
+        let earlier = known.replace(programs);
+        earlier.is_some() && earlier != *known
     }
 
     pub fn recheck_harness_binaries(&self) -> Vec<String> {
-        let changed = self.inner.harnesses.changed_harness_binaries();
-        if changed.is_empty() {
+        if !self.installed_programs_changed(&self.harness_binary_overrides()) {
+            let codex = self.inner.harnesses.binding_registry().codex_admission();
+            if codex.model_catalog().recheck_signed_out() {
+                self.spawn_prewarm_available_harnesses();
+            }
             return Vec::new();
         }
-        self.spawn_harness_discovery();
-        let definitions = self.harness_definitions();
-        let name = |id: &str| {
-            definitions
-                .iter()
-                .find(|d| d.id == id)
-                .map(|d| d.name.clone())
-        };
-        changed.into_iter().filter_map(name).collect()
+        let before = self.harness_definitions();
+        self.inner.harness_version_cache.clear();
+        self.rediscover_harnesses_blocking();
+        self.harness_definitions()
+            .into_iter()
+            .filter_map(|now| {
+                let earlier = before.iter().find(|earlier| earlier.id == now.id)?;
+                let missing = |harness: &HarnessDefinition| {
+                    harness.install_state == HarnessInstallState::NotInstalled.as_str()
+                };
+                let name = &now.name;
+                match (missing(earlier), missing(&now)) {
+                    (true, false) => Some(format!("{name} found")),
+                    (false, true) => Some(format!("{name} is no longer installed")),
+                    (false, false) if earlier.version != now.version => Some(format!(
+                        "{name} updated · restart a chat's session to use it"
+                    )),
+                    _ => None,
+                }
+            })
+            .collect()
     }
 
     pub fn spawn_harness_discovery(&self) {
-        let engine = self.clone();
-        std::thread::Builder::new()
-            .name("sage-harness-discovery".into())
-            .spawn(move || engine.rediscover_harnesses_blocking())
-            .ok();
+        self.on_thread("sage-harness-discovery", move |engine| {
+            engine.rediscover_harnesses_blocking()
+        });
     }
 
     pub fn spawn_refresh_harnesses_and_caches(&self) {
@@ -118,17 +167,14 @@ impl LocalHostEngine {
                     .store(false, Ordering::Release);
             }
         }
-        let engine = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name("sage-harness-refresh".into())
-            .spawn(move || {
-                let _guard = ResetGuard(Arc::clone(&engine.inner));
-                engine.inner.harness_version_cache.clear();
-                engine.inner.harnesses.invalidate_probe_caches();
-                engine.rediscover_harnesses_blocking();
-                engine.emit(HostEvent::HarnessRefreshFinished { error: None });
-            });
-        if spawned.is_err() {
+        let spawned = self.on_thread("sage-harness-refresh", |engine| {
+            let _guard = ResetGuard(Arc::clone(&engine.inner));
+            engine.inner.harness_version_cache.clear();
+            engine.inner.harnesses.invalidate_probe_caches();
+            engine.rediscover_harnesses_blocking();
+            engine.emit(HostEvent::HarnessRefreshFinished { error: None });
+        });
+        if !spawned {
             self.inner
                 .harness_refresh_in_flight
                 .store(false, Ordering::Release);
@@ -152,32 +198,28 @@ impl LocalHostEngine {
         if ids.is_empty() {
             return;
         }
-        let engine = self.clone();
-        std::thread::Builder::new()
-            .name("sage-harness-prewarm".into())
-            .spawn(move || {
-                std::thread::scope(|scope| {
-                    for hid in ids {
-                        let engine = engine.clone();
-                        scope.spawn(move || {
-                            let models = engine.models_for_harness(&hid);
-                            if !models.is_empty() {
-                                let now = sage_core::time::now_millis();
-                                let _ = engine
-                                    .settings()
-                                    .remember_harness_models(&hid, &models, now);
-                                engine.emit(HostEvent::HarnessModelsReady {
-                                    harness_id: hid.clone(),
-                                    models,
-                                });
-                            }
-                            engine.record_probed_commands(&hid);
-                            engine.emit(HostEvent::CommandsChanged);
-                        });
-                    }
-                });
-            })
-            .ok();
+        self.on_thread("sage-harness-prewarm", move |engine| {
+            std::thread::scope(|scope| {
+                for hid in ids {
+                    let engine = engine.clone();
+                    scope.spawn(move || {
+                        let models = engine.models_for_harness(&hid);
+                        if !models.is_empty() {
+                            let now = sage_core::time::now_millis();
+                            let _ = engine
+                                .settings()
+                                .remember_harness_models(&hid, &models, now);
+                            engine.emit(HostEvent::HarnessModelsReady {
+                                harness_id: hid.clone(),
+                                models,
+                            });
+                        }
+                        engine.record_probed_commands(&hid);
+                        engine.emit(HostEvent::CommandsChanged);
+                    });
+                }
+            });
+        });
     }
 
     pub fn start_harness_sign_in(&self, harness_id: &str) -> AppResult<HarnessSignInAction> {

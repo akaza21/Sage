@@ -132,6 +132,7 @@ pub(super) fn render_host_form(
                                 )
                                 .child(ui::switch_control(
                                     "remote-form-autoconnect",
+                                    "Auto-connect on launch",
                                     f.auto_connect,
                                     p,
                                     cx.listener(|this, _, _, cx| {

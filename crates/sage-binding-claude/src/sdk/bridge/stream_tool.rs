@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::Value;
 
 use super::{BridgeEvent, BridgeToolFinish, Inbound, SdkBridge};
@@ -8,17 +9,14 @@ use sage_core::limits::DIFF_SIDE_BYTES_MAX;
 impl SdkBridge {
     pub(super) fn stream_tool_block_start(&mut self, event: &Value, inbound: &mut Inbound) {
         let block = &event["content_block"];
-        let kind = block.get("type").and_then(Value::as_str);
+        let kind = block.text("type");
         if !matches!(kind, Some("tool_use" | "server_tool_use" | "mcp_tool_use")) {
             return;
         }
-        let (Some(id), Some(raw_name)) = (
-            block.get("id").and_then(Value::as_str),
-            block.get("name").and_then(Value::as_str),
-        ) else {
+        let (Some(id), Some(raw_name)) = (block.text("id"), block.text("name")) else {
             return;
         };
-        let name = match (kind, block.get("server_name").and_then(Value::as_str)) {
+        let name = match (kind, block.text("server_name")) {
             (Some("mcp_tool_use"), Some(server))
                 if !server.is_empty() && !raw_name.starts_with("mcp__") =>
             {
@@ -64,7 +62,7 @@ impl SdkBridge {
     }
 
     pub(super) fn tool_progress(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let Some(id) = sdk.get("tool_use_id").and_then(Value::as_str) else {
+        let Some(id) = sdk.text("tool_use_id") else {
             return;
         };
         if !self.tools.contains_key(id) {
@@ -104,14 +102,14 @@ impl SdkBridge {
     }
 
     pub(super) fn server_tool_result(&mut self, block: &Value, inbound: &mut Inbound) {
-        let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+        let Some(id) = block.text("tool_use_id") else {
             return;
         };
         let Some((name, category)) = self.tools.remove(id) else {
             return;
         };
         let content = block.get("content");
-        let failed = block.get("is_error").and_then(Value::as_bool) == Some(true)
+        let failed = block.flag("is_error") == Some(true)
             || content
                 .and_then(|c| c.get("type"))
                 .and_then(Value::as_str)
@@ -149,19 +147,14 @@ impl SdkBridge {
     }
 
     pub(super) fn tool_results(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        for block in sdk["message"]
-            .get("content")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+        for block in sdk["message"].list("content").into_iter().flatten() {
+            if block.text("type") != Some("tool_result") {
                 continue;
             }
-            let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+            let Some(id) = block.text("tool_use_id") else {
                 continue;
             };
-            let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
+            let failed = block.flag("is_error") == Some(true);
             let status = if failed { "failed" } else { "completed" };
             if self.subagents.contains_key(id) {
                 let text = result_text(block.get("content"));

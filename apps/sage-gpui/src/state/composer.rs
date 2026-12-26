@@ -1,5 +1,6 @@
-//! Per-chat composer drafts (attachments, context chips), bounded queued prompt
-//! storage, and canonical access-mode helpers.
+//! Per-chat composer drafts (attachments, context chips) and canonical access-mode helpers.
+
+mod queue;
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
@@ -7,10 +8,7 @@ use sage_domain::harness::HarnessDefinition;
 use sage_domain::project::ProjectSummary;
 use sage_domain::resource::ResourceRef;
 
-use super::{
-    ComposerAttachment, ComposerContextChip, MAX_QUEUED_CHATS, MAX_QUEUED_PROMPTS, QueuedPrompt,
-    WorkbenchState,
-};
+use super::{ComposerAttachment, ComposerContextChip, QueuedPrompt, WorkbenchState};
 
 pub const MAX_ATTACHMENTS: usize = 8;
 pub(crate) const SECRET_KIND: &str = "secret";
@@ -21,19 +19,6 @@ pub const NEW_THREAD_KEY: &str = "__new_thread__";
 
 pub fn is_unsent_key(chat_key: &str) -> bool {
     matches!(chat_key, DRAFT_CHAT_KEY | NEW_THREAD_KEY)
-}
-
-/// Canonical UI key for an ACP `SessionAccessMode`.
-pub fn access_mode_to_key(mode: SessionAccessMode) -> &'static str {
-    match mode {
-        SessionAccessMode::ReadOnly => "readOnly",
-        SessionAccessMode::Ask => "ask",
-        SessionAccessMode::WorkspaceWrite => "workspaceWrite",
-        SessionAccessMode::AcceptEdits => "acceptEdits",
-        SessionAccessMode::Plan => "plan",
-        SessionAccessMode::Auto => "auto",
-        SessionAccessMode::FullAccess => "fullAccess",
-    }
 }
 
 /// Resolves the effective ACP access mode against a harness's admitted modes.
@@ -290,6 +275,9 @@ impl WorkbenchState {
         self.save_unsent_work_soon(cx);
         if text.is_empty() {
             self.composer_drafts.remove(chat_key);
+            if !self.holds_unsent_content(chat_key) {
+                self.async_refresh.unsent.edited_places.remove(chat_key);
+            }
             return;
         }
         if self.composer_drafts.len() >= MAX_PER_CHAT_DRAFTS
@@ -307,99 +295,6 @@ impl WorkbenchState {
             }
         }
         self.composer_drafts.insert(chat_key.to_owned(), text);
-    }
-
-    pub fn queue_prompt(&mut self, chat_id: &str, text: String, cx: &mut Context<Self>) -> bool {
-        self.queue_prompt_with_plan(chat_id, text, false, cx)
-    }
-
-    pub fn queue_prompt_with_plan(
-        &mut self,
-        chat_id: &str,
-        text: String,
-        plan_mode: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.queue_prompt_with_plan_and_images(chat_id, text, plan_mode, Vec::new(), cx)
-    }
-
-    pub fn queue_prompt_with_plan_and_images(
-        &mut self,
-        chat_id: &str,
-        text: String,
-        plan_mode: bool,
-        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let follows_up = !text.trim_start().starts_with('/');
-        let Some(queue_id) = self.enqueue_prompt(chat_id, text, plan_mode, images, cx) else {
-            return false;
-        };
-        if follows_up {
-            let declined = self.decline_open_requests(chat_id, cx);
-            self.steer_when_declined(chat_id.to_owned(), queue_id, declined, cx);
-        }
-        true
-    }
-
-    pub(super) fn enqueue_prompt(
-        &mut self,
-        chat_id: &str,
-        text: String,
-        plan_mode: bool,
-        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
-        cx: &mut Context<Self>,
-    ) -> Option<u64> {
-        if !self.queued_prompts.contains_key(chat_id)
-            && self.queued_prompts.len() >= MAX_QUEUED_CHATS
-        {
-            self.reject_draft_toast("Too many chats have queued messages.", cx);
-            return None;
-        }
-        if self
-            .queued_prompts
-            .get(chat_id)
-            .is_some_and(|e| e.len() >= MAX_QUEUED_PROMPTS)
-        {
-            self.reject_draft_toast("Message queue is full (max 16 per chat).", cx);
-            return None;
-        }
-        let queued = self.queued_prompt(chat_id, text, plan_mode, images);
-        let id = queued.id;
-        (self.queued_prompts.entry(chat_id.to_owned()).or_default()).push(queued);
-        cx.notify();
-        Some(id)
-    }
-
-    pub(super) fn queued_prompt(
-        &mut self,
-        chat_id: &str,
-        text: String,
-        plan_mode: bool,
-        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
-    ) -> QueuedPrompt {
-        self.seed_chat_selection_from_page(chat_id);
-        let sel = self.selection_for_chat(chat_id);
-        let id = self.next_queue_id;
-        self.next_queue_id += 1;
-        QueuedPrompt {
-            id,
-            text,
-            plan_mode,
-            access_mode: self.turn_access_mode_for(chat_id, plan_mode),
-            harness_id: sel.harness_id,
-            model_id: sel.model_id,
-            effort: sel.effort,
-            images,
-            steering: false,
-            held: false,
-        }
-    }
-
-    pub fn remove_queued_prompt(&mut self, chat_id: &str, queue_id: u64, cx: &mut Context<Self>) {
-        if retain_nonempty(&mut self.queued_prompts, chat_id, |i| i.id != queue_id) {
-            cx.notify();
-        }
     }
 }
 

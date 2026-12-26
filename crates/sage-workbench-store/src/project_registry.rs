@@ -1,24 +1,20 @@
 pub(crate) mod create;
-mod local;
 mod rail;
 pub(crate) use rail::{MAX_RAIL_CHATS, rail_chat_ids};
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 pub(crate) mod seed;
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, Row, params};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     time::now_millis,
     win32_path::authority_path_key,
 };
 use sage_db::database::Database;
-use sage_domain::{
-    project::{ProjectListItem, ProjectRootSummary, ProjectSummary},
-    resource::ResourceRef,
-};
+use sage_domain::project::{ProjectListItem, ProjectRootSummary, ProjectSummary};
 use sage_project::{
     MAX_ROOTS_PER_PROJECT, ProjectRootAcquisitionError, ProjectRootAuthority, RootRecord,
     conservative_overlap_key, persisted_path_text,
@@ -27,48 +23,52 @@ use sage_workspace::Workspace;
 use uuid::Uuid;
 
 use self::rail::load_project_list;
-use self::seed::{active_project_in, insert_root};
+use sage_acp_store::insert_root;
 
 pub fn active_project_id(connection: &Connection) -> AppResult<Option<String>> {
     Ok(connection
-        .query_row(
+        .maybe(
             "SELECT active_project_id FROM app_state WHERE singleton = 1",
             [],
             |row| row.get(0),
-        )
-        .optional()
-        .db()?
+        )?
         .flatten())
 }
 
+pub(crate) fn is_active_project(connection: &Connection, project_id: &str) -> AppResult<bool> {
+    Ok(active_project_id(connection)?.as_deref() == Some(project_id))
+}
+
+pub(crate) fn project_exists(connection: &Connection, project_id: &str) -> AppResult<bool> {
+    connection.value(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+        [project_id],
+    )
+}
+
 pub fn root_records(connection: &Connection, project_id: &str) -> AppResult<Vec<RootRecord>> {
-    let mut statement = connection
-        .prepare(
-            "SELECT id, project_id, absolute_path, ordinal
+    let roots = connection.rows(
+        "SELECT id, project_id, absolute_path, ordinal
          FROM project_roots WHERE project_id = ?1
          ORDER BY ordinal LIMIT ?2",
-        )
-        .db()?;
-    let roots = statement
-        .query_map(params![project_id, MAX_ROOTS_PER_PROJECT + 1], |row| {
-            Ok(RootRecord {
-                id: row.get(0)?,
-                project_id: row.get(1)?,
-                absolute_path: sage_core::win32_path::simplified(Path::new(
-                    &row.get::<_, String>(2)?,
-                )),
-                ordinal: row.get(3)?,
-            })
-        })
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
+        params![project_id, MAX_ROOTS_PER_PROJECT + 1],
+        root_record,
+    )?;
     if roots.len() > MAX_ROOTS_PER_PROJECT as usize {
         return Err(AppError::ResourceLimit(format!(
             "project exceeds its {MAX_ROOTS_PER_PROJECT}-root limit"
         )));
     }
     Ok(roots)
+}
+
+pub(crate) fn root_record(row: &Row<'_>) -> rusqlite::Result<RootRecord> {
+    Ok(RootRecord {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        absolute_path: sage_core::win32_path::simplified(Path::new(&row.get::<_, String>(2)?)),
+        ordinal: row.get(3)?,
+    })
 }
 
 pub trait ProjectRegistryStore {
@@ -91,11 +91,7 @@ pub trait ProjectRegistryStore {
 
     fn root_records(&self, project_id: &str) -> AppResult<Vec<RootRecord>>;
 
-    fn resolve_active_resource(&self, resource: &ResourceRef) -> AppResult<Workspace>;
-
     fn root_record(&self, root_id: &str) -> AppResult<RootRecord>;
-
-    fn ensure_local_project(&self) -> AppResult<ProjectSummary>;
 
     fn add_project_root(&self, project_id: &str, root: &Path) -> AppResult<ProjectSummary>;
 }
@@ -137,12 +133,7 @@ impl ProjectRegistryStore for Database {
 
     fn project_count(&self) -> AppResult<i64> {
         self.connection()
-            .query_row(
-                "SELECT COUNT(*) FROM projects WHERE kind='user'",
-                [],
-                |row| row.get(0),
-            )
-            .db()
+            .value("SELECT COUNT(*) FROM projects WHERE kind='user'", [])
     }
 
     fn project_list(&self) -> AppResult<Vec<ProjectListItem>> {
@@ -154,53 +145,41 @@ impl ProjectRegistryStore for Database {
     }
 
     fn repair_active_project(&self) -> AppResult<Option<String>> {
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        let configured = transaction
-            .query_row(
-                "SELECT active_project_id FROM app_state WHERE singleton = 1",
-                [],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()
-            .db()?
-            .flatten();
-        let configured_exists = configured.as_ref().is_some_and(|project_id| {
-            transaction
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM projects p WHERE p.id = ?1 AND (p.kind='user' OR EXISTS(SELECT 1 FROM chats WHERE project_id=p.id)))",
-                    [project_id],
-                    |row| row.get::<_, bool>(0),
-                )
-                .unwrap_or(false)
-        });
-        let active = if configured_exists {
-            configured
-        } else {
-            transaction
-                .query_row(
+        self.change(|transaction| {
+            let configured = active_project_id(transaction)?;
+            let configured_exists = configured.as_ref().is_some_and(|project_id| {
+                transaction
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM projects p
+                        WHERE p.id = ?1 AND (p.kind='user' OR EXISTS(SELECT 1 FROM chats
+                        WHERE project_id=p.id)))",
+                        [project_id],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .unwrap_or(false)
+            });
+            let active = if configured_exists {
+                configured
+            } else {
+                transaction.maybe(
                     "SELECT p.id FROM projects p
                      WHERE p.kind='user' OR EXISTS(SELECT 1 FROM chats WHERE project_id=p.id)
                      ORDER BY p.last_opened_at DESC, p.id
                      LIMIT 1",
                     [],
                     |row| row.get::<_, String>(0),
-                )
-                .optional()
-                .db()?
-        };
-        transaction
-            .execute(
+                )?
+            };
+            transaction.run(
                 "INSERT INTO app_state(singleton, active_project_id, updated_at)
              VALUES (1, ?1, ?2)
              ON CONFLICT(singleton) DO UPDATE SET
                active_project_id = excluded.active_project_id,
                updated_at = excluded.updated_at",
                 params![active, now_millis()],
-            )
-            .db()?;
-        transaction.commit().db()?;
-        Ok(active)
+            )?;
+            Ok(active)
+        })
     }
 
     fn project_summary(&self, project_id: &str) -> AppResult<ProjectSummary> {
@@ -211,43 +190,15 @@ impl ProjectRegistryStore for Database {
         root_records(&self.connection(), project_id)
     }
 
-    fn resolve_active_resource(&self, resource: &ResourceRef) -> AppResult<Workspace> {
-        let active = self
-            .active_project_id()?
-            .ok_or_else(|| AppError::InvalidRequest("no project is active".into()))?;
-        let root = self.root_record(&resource.root_id)?;
-        if root.project_id != active {
-            return Err(AppError::InvalidRequest(
-                "resource root does not belong to the active project".into(),
-            ));
-        }
-        Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
-    }
-
     fn root_record(&self, root_id: &str) -> AppResult<RootRecord> {
         self.connection()
-            .query_row(
+            .maybe(
                 "SELECT id, project_id, absolute_path, ordinal
                  FROM project_roots WHERE id = ?1",
                 [root_id],
-                |row| {
-                    Ok(RootRecord {
-                        id: row.get(0)?,
-                        project_id: row.get(1)?,
-                        absolute_path: sage_core::win32_path::simplified(Path::new(
-                            &row.get::<_, String>(2)?,
-                        )),
-                        ordinal: row.get(3)?,
-                    })
-                },
-            )
-            .optional()
-            .db()?
+                root_record,
+            )?
             .ok_or_else(|| AppError::InvalidRequest("unknown project root".into()))
-    }
-
-    fn ensure_local_project(&self) -> AppResult<ProjectSummary> {
-        local::ensure_local_project(self)
     }
 
     fn add_project_root(&self, project_id: &str, root: &Path) -> AppResult<ProjectSummary> {
@@ -255,45 +206,34 @@ impl ProjectRegistryStore for Database {
         let _private_storage = crate::private_chat::lock_storage();
         crate::private_chat::require_user_root(self, &canonical)?;
         let canonical_key = conservative_overlap_key(&canonical);
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        let active = active_project_in(&transaction)?;
-        if active.as_deref() != Some(project_id) {
-            return Err(AppError::InvalidRequest(
-                "roots can only be added to the active project".into(),
-            ));
-        }
-        let count: i64 = transaction
-            .query_row(
+        self.change(|transaction| {
+            if !is_active_project(transaction, project_id)? {
+                return refuse("roots can only be added to the active project");
+            }
+            let count: i64 = transaction.value(
                 "SELECT COUNT(*) FROM project_roots WHERE project_id = ?1",
                 [project_id],
-                |row| row.get(0),
-            )
-            .db()?;
-        if count >= MAX_ROOTS_PER_PROJECT {
-            return Err(AppError::ResourceLimit(format!(
-                "project reached its {MAX_ROOTS_PER_PROJECT}-root limit"
-            )));
-        }
-        let duplicate = root_records(&transaction, project_id)?
-            .iter()
-            .any(|root| conservative_overlap_key(&root.absolute_path) == canonical_key);
-        if duplicate {
-            return Err(AppError::InvalidRequest(
-                "this canonical folder is already a project root".into(),
-            ));
-        }
-        let root_id = Uuid::new_v4().to_string();
-        insert_root(&transaction, project_id, &root_id, &canonical, count)?;
-        transaction
-            .execute(
+            )?;
+            if count >= MAX_ROOTS_PER_PROJECT {
+                return Err(AppError::ResourceLimit(format!(
+                    "project reached its {MAX_ROOTS_PER_PROJECT}-root limit"
+                )));
+            }
+            let duplicate = root_records(transaction, project_id)?
+                .iter()
+                .any(|root| conservative_overlap_key(&root.absolute_path) == canonical_key);
+            if duplicate {
+                return refuse("this canonical folder is already a project root");
+            }
+            let root_id = Uuid::new_v4().to_string();
+            insert_root(transaction, project_id, &root_id, &canonical, count)?;
+            transaction.run(
                 "UPDATE projects SET updated_at = ?2 WHERE id = ?1",
                 params![project_id, now_millis()],
-            )
-            .db()?;
-        let summary = project_summary_in(&transaction, project_id)?;
-        transaction.commit().db()?;
-        Ok(summary)
+            )?;
+            let summary = project_summary_in(transaction, project_id)?;
+            Ok(summary)
+        })
     }
 }
 
@@ -301,26 +241,14 @@ pub(crate) fn project_summary_in(
     connection: &Connection,
     project_id: &str,
 ) -> AppResult<ProjectSummary> {
-    let name = connection
-        .query_row(
-            "SELECT name FROM projects WHERE id = ?1",
-            [project_id],
-            |row| row.get::<_, String>(0),
-        )
-        .db()?;
+    let name =
+        connection.value::<String>("SELECT name FROM projects WHERE id = ?1", [project_id])?;
     let roots = root_records(connection, project_id)?
         .into_iter()
         .map(|root| root_summary(&root))
         .collect();
-    let is_internal = connection
-        .query_row(
-            "SELECT kind='privateChat' FROM projects WHERE id=?1",
-            [project_id],
-            |row| row.get(0),
-        )
-        .db()?;
     Ok(ProjectSummary {
-        is_internal,
+        is_internal: crate::private_chat::is_internal(connection, project_id)?,
         id: project_id.into(),
         name,
         roots,
@@ -330,9 +258,7 @@ pub(crate) fn project_summary_in(
 fn canonical_folder(root: &Path) -> AppResult<PathBuf> {
     let canonical = root.canonicalize()?;
     if !canonical.is_dir() {
-        return Err(AppError::InvalidRequest(
-            "selected project root is not a directory".into(),
-        ));
+        return refuse("selected project root is not a directory");
     }
     persisted_path_text(&canonical)?;
     Ok(sage_core::win32_path::simplified(&canonical))

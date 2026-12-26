@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gpui::{Context, ListAlignment, ListOffset, ListState, Pixels, SharedString, point, px};
 use gpui_component::VirtualListScrollHandle;
+use sage_core::text_enum;
 use sage_host_protocol::id::HostId;
 
 use super::ThreadsPage;
@@ -20,27 +21,13 @@ const CARDS_LOADED_ABOVE: isize = 4;
 const CARDS_LOADED_BELOW: isize = 16;
 const USUAL_CARD_PX: f32 = 169.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum Grouping {
-    #[default]
-    Status,
-    Project,
-    Host,
-}
-
-impl Grouping {
-    pub(super) const EACH: [Self; 3] = [Self::Status, Self::Project, Self::Host];
-
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::Status => "By status",
-            Self::Project => "By project",
-            Self::Host => "By host",
-        }
-    }
-
-    pub(super) fn from_label(label: &str) -> Option<Self> {
-        Self::EACH.into_iter().find(|each| each.label() == label)
+text_enum! {
+    #[derive(Default)]
+    pub(super) enum Grouping {
+        #[default]
+        Status => "By status",
+        Project => "By project",
+        Host => "By host",
     }
 }
 
@@ -149,14 +136,14 @@ impl Board {
 
     pub(super) const fn layout(&self) -> &'static str {
         if self.shown {
-            self.grouping.label()
+            self.grouping.as_str()
         } else {
             "List"
         }
     }
 
     pub(super) fn show_layout(&mut self, layout: &str) {
-        let grouping = Grouping::from_label(layout);
+        let grouping = Grouping::parse(layout);
         self.shown = grouping.is_some();
         self.grouping = grouping.unwrap_or(self.grouping);
     }
@@ -249,14 +236,14 @@ impl ThreadsPage {
             let known = before.iter().position(|lane| lane.key == key);
             let (cards, width) = if let Some(known) = known {
                 let lane = before.swap_remove(known);
-                lane.show(&ids, self.selected.as_ref());
+                lane.show(&ids, self.list.selected.as_ref());
                 (lane.cards, lane.width)
             } else {
                 let cards = ListState::new(ids.len(), ListAlignment::Top, px(USUAL_CARD_PX));
                 (cards, px(0.0))
             };
             let (title, offline_cached) = match &key {
-                LaneKey::Status(filter) => (filter.label().into(), false),
+                LaneKey::Status(filter) => (filter.as_str().into(), false),
                 LaneKey::NotStarted => ("Not started".into(), false),
                 LaneKey::Project(project) => (self.table.project_name(project), false),
                 LaneKey::Host(host_id) => {
@@ -296,7 +283,7 @@ impl ThreadsPage {
     }
 
     fn selected_card(&self) -> Option<(usize, usize)> {
-        let index = self.selected_index()?;
+        let index = self.list.selected_index()?;
         self.board.position(self.table.items[index].thread())
     }
 
@@ -315,7 +302,7 @@ impl ThreadsPage {
             .find(|thread| thread.row.thread.thread_id == thread_id);
         let lane = thread.and_then(|thread| self.board.destination(thread));
         if lane.is_some_and(|lane| self.board.lanes[lane].key == *to) {
-            self.selected = Some(thread_id.to_owned());
+            self.list.selected = Some(thread_id.to_owned());
             self.board.follow_selected = true;
             self.toggle_done(thread_id, cx);
         }

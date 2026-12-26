@@ -1,0 +1,235 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::lifecycle::TurnState;
+use sage_acp_store::AcpChatPage;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
+use sage_test_support::TestTempDir;
+use sage_workbench_store::CustomAcpAgentDraft;
+
+#[cfg(windows)]
+fn program(folder: &Path, name: &str, is_working: bool) -> PathBuf {
+    let path = folder.join(name).with_extension("cmd");
+    let script = if is_working {
+        "@echo off\r\necho probe 1.2.3 %AGY_CLI_DISABLE_AUTO_UPDATE%\r\n"
+    } else {
+        "@echo off\r\nexit /b 1\r\n"
+    };
+    std::fs::write(&path, script).unwrap();
+    path
+}
+
+#[cfg(not(windows))]
+fn program(folder: &Path, name: &str, is_working: bool) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = folder.join(name);
+    let script = if is_working {
+        "#!/bin/sh\necho \"probe 1.2.3 $AGY_CLI_DISABLE_AUTO_UPDATE\"\n"
+    } else {
+        "#!/bin/sh\nexit 1\n"
+    };
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn only_a_working_local_program_can_stand_in_for_an_agent() {
+    let folder = TestTempDir::new("sage-agent-program");
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let text = |path: PathBuf| path.display().to_string();
+    let working = text(program(&folder, "working", true));
+    let broken = text(program(&folder, "broken", false));
+    let missing = text(folder.join("missing.cmd"));
+    for refused in ["relative/pi.cmd", r"\\server\share\pi.cmd", &missing] {
+        let verified = runtime.verify_harness_binary_path(refused, Some("pi"));
+        let saved = runtime.save_harness_override("pi", Some(refused), None);
+        assert!(verified.is_err() && saved.is_err(), "{refused}");
+    }
+    let broken = runtime.verify_harness_binary_path(&broken, Some("pi"));
+    assert!(broken.is_err());
+    for (agent, answer) in [("pi", "probe 1.2.3"), ("antigravity", "probe 1.2.3 true")] {
+        let verified = runtime.verify_harness_binary_path(&working, Some(agent));
+        assert_eq!(verified.unwrap().version_output, answer, "{agent}");
+    }
+    let saved = runtime.save_harness_override("pi", Some(&working), None);
+    let saved = saved.unwrap();
+    assert!(
+        saved
+            .iter()
+            .any(|it| it.harness_id == "pi" && it.binary_path.is_some())
+    );
+    assert!(
+        runtime
+            .save_harness_override("pi", None, None)
+            .unwrap()
+            .is_empty()
+    );
+
+    let own = CustomAcpAgentDraft {
+        id: None,
+        name: "Own agent".into(),
+        executable: text(std::env::current_exe().unwrap()),
+        args: vec!["--acp".into()],
+    };
+    #[cfg(windows)]
+    {
+        let script = CustomAcpAgentDraft {
+            executable: working,
+            ..own.clone()
+        };
+        assert!(runtime.save_custom_acp_agent(script).is_err());
+    }
+    let agents = runtime.save_custom_acp_agent(own).unwrap();
+    assert_eq!(agents.len(), 1);
+    let left = runtime.remove_custom_acp_agent(&agents[0].id).unwrap();
+    assert!(left.is_empty());
+}
+
+#[test]
+fn an_agent_keeps_its_settings_only_in_a_local_folder() {
+    let folder = TestTempDir::new("sage-agent-settings");
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let settings = folder.join("settings");
+    std::fs::create_dir(&settings).unwrap();
+    #[cfg(not(windows))]
+    let settings = settings.canonicalize().unwrap();
+    let file = settings.join("file.txt");
+    std::fs::write(&file, "x").unwrap();
+    let [settings, file] = [settings, file].map(|path| path.display().to_string());
+    let save = |agent, at| runtime.save_harness_override(agent, None, at);
+    for (agent, refused) in [
+        ("unknown", None),
+        ("pi", Some(settings.as_str())),
+        ("claude-code", Some("relative/config")),
+        ("claude-code", Some(r"\\server\share\config")),
+        ("claude-code", Some(&file)),
+    ] {
+        assert!(save(agent, refused).is_err(), "{agent} {refused:?}");
+    }
+    let saved = save("claude-code", Some(&settings)).unwrap();
+    assert!(saved.iter().any(|it| it.config_dir.is_some()));
+}
+
+const TALKATIVE_AGENT: &str = r#"
+process.stdout.write('loading settings\n42\n\n');
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+const answers = {
+  initialize: { protocolVersion: 1, agentCapabilities: {} },
+  'session/new': { sessionId: `talk-${process.pid}` },
+  'session/prompt': { stopReason: 'end_turn' },
+};
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id !== undefined && method) send({ id, result: answers[method] ?? {} });
+});
+"#;
+
+fn answered(runtime: &BackendRuntime, project: &str, chat: &str, turns: usize) -> AcpChatPage {
+    let mut events = runtime.subscribe();
+    let prompt = SendPromptRequest {
+        project_id: project.into(),
+        chat_id: chat.into(),
+        binding_id: "custom-acp-1".into(),
+        model_id: None,
+        effort: None,
+        access_mode: SessionAccessMode::Ask,
+        prompt_text: "hello".into(),
+        images: Vec::new(),
+    };
+    runtime.send_prompt_async(prompt, Box::new(|| ()));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "message {turns} got no answer");
+        if let Ok(BackendEvent::SendFailed { error, .. }) = events.try_recv() {
+            panic!("message {turns}: {error}");
+        }
+        let page = runtime.load_chat_page(project, chat).unwrap();
+        let done = page.turns.as_slice().iter();
+        if done
+            .filter(|turn| turn.state == TurnState::Completed)
+            .count()
+            == turns
+        {
+            break page;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn with_talkative_agent(folder: &Path) -> (BackendRuntime, String) {
+    let repo = folder.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let script = folder.join("agent.js");
+    std::fs::write(&script, TALKATIVE_AGENT).unwrap();
+    let node = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output();
+    let node = String::from_utf8(node.unwrap().stdout).unwrap();
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let agent = CustomAcpAgentDraft {
+        id: None,
+        name: "Talkative".into(),
+        executable: node.trim().into(),
+        args: vec![script.display().to_string()],
+    };
+    runtime.save_custom_acp_agent(agent).unwrap();
+    let project = runtime.create_project(&repo).unwrap().project.unwrap().id;
+    (runtime, project)
+}
+
+#[test]
+fn an_own_agent_that_prints_first_and_cannot_resume_answers_before_and_after_a_restart() {
+    let folder = TestTempDir::new("sage-talkative-agent");
+    let (runtime, project) = with_talkative_agent(&folder);
+    let chat = runtime.create_chat(&project).unwrap();
+    assert!(
+        answered(&runtime, &project, &chat, 1)
+            .session_notices
+            .is_empty()
+    );
+    runtime.shutdown_background_workers();
+    drop(runtime);
+
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let page = answered(&runtime, &project, &chat, 2);
+    let notice = &page.session_notices[0];
+    assert!(notice.text.as_str().contains("does not remember"));
+    runtime.shutdown_background_workers();
+}
+
+#[test]
+fn archiving_a_chat_ends_its_agent_and_undo_starts_a_new_one() {
+    let folder = TestTempDir::new("sage-archived-agent");
+    let (runtime, project) = with_talkative_agent(&folder);
+    let [open, archived] = [(); 2].map(|()| runtime.create_chat(&project).unwrap());
+    let agents = [&open, &archived].map(|chat| {
+        let page = answered(&runtime, &project, chat, 1);
+        page.current_owner().unwrap()
+    });
+    let is_live = || {
+        agents
+            .each_ref()
+            .map(|agent| runtime.engine().acp().session_is_live(agent))
+    };
+    assert_eq!(is_live(), [true, true]);
+
+    runtime.archive_chat(&project, &archived).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while is_live()[1] {
+        assert!(
+            Instant::now() < deadline,
+            "the archived chat keeps its agent"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(is_live(), [true, false]);
+
+    runtime.restore_chat(&project, &archived).unwrap();
+    let page = answered(&runtime, &project, &archived, 2);
+    let notice = &page.session_notices[0];
+    assert!(notice.text.as_str().contains("does not remember"));
+    runtime.shutdown_background_workers();
+}

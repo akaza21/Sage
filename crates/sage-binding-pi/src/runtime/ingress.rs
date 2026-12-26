@@ -1,4 +1,5 @@
 use super::*;
+use sage_acp_core::{MessageFields, OrAdapterError};
 
 impl PiRuntime {
     pub(super) fn ingest_frame(
@@ -20,10 +21,9 @@ impl PiRuntime {
             });
         if let Ok(crate::decode::Record::Event { kind, value }) = &record
             && kind == "extension_ui_request"
-            && value.get("method").and_then(serde_json::Value::as_str) == Some("setStatus")
+            && value.text("method") == Some("setStatus")
             && let Some(key) = value
-                .get("statusKey")
-                .and_then(serde_json::Value::as_str)
+                .text("statusKey")
                 .filter(|key| key.starts_with("sage.pi."))
         {
             return self.bridge_status(key, value);
@@ -31,14 +31,12 @@ impl PiRuntime {
         if let Ok(crate::decode::Record::Event { kind, value }) = &record
             && kind == "extension_ui_request"
             && value
-                .get("title")
-                .and_then(serde_json::Value::as_str)
+                .text("title")
                 .is_some_and(|title| title.starts_with("sage.pi."))
         {
             return self.ingest_bridge(value, frame);
         }
-        let request_digest =
-            request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?;
+        let request_digest = request_payload_digest(frame).or_frame()?;
         self.ingest_decoded_record(record, request_digest, resources)
     }
 
@@ -155,10 +153,7 @@ impl PiRuntime {
         }
         let staged = if advance {
             self.require_bridge_ready()?;
-            let outbound = self
-                .staged_initialize
-                .take()
-                .ok_or(AdapterRuntimeError::Operation)?;
+            let outbound = self.staged_initialize.take().or_operation()?;
             Some(self.reserve(outbound, RequestKind::InitializeSecond)?)
         } else {
             None

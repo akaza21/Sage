@@ -4,7 +4,7 @@ use super::{
     BridgeError, Inbound, Pending, SdkBridge,
     notices::{TASK_PREFIX, prose},
 };
-use sage_acp_core::{McpInventory, NativeRpcReply};
+use sage_acp_core::{McpInventory, MessageFields, NativeRpcReply};
 use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
 use sage_core::limits::MAX_REWIND_FILES;
 
@@ -32,7 +32,7 @@ impl PassiveRequest {
 }
 
 pub(super) fn file_plan(reply: &Value, inbound: &mut Inbound) {
-    if reply.get("canRewind").and_then(Value::as_bool) != Some(true) {
+    if reply.flag("canRewind") != Some(true) {
         return SdkBridge::controlled(Ok(reply), inbound);
     }
     let files = match reply.get("filesChanged") {
@@ -214,22 +214,18 @@ impl SdkBridge {
                 .and_then(|text| SafeText::new("controlSummary", text).ok())
         };
         inbound.native = Some(match reply {
-            Ok(reply) if reply.get("canRewind").and_then(Value::as_bool) == Some(false) => {
-                let reason = reply
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
+            Ok(reply) if reply.flag("canRewind") == Some(false) => {
+                let reason = reply.text("error").map(str::to_owned);
                 NativeRpcReply::ControlRefused(summary(reason))
             }
-            Ok(reply) => NativeRpcReply::Controlled(summary(
-                reply
-                    .get("filesChanged")
-                    .and_then(Value::as_array)
-                    .map(|files| match files.len() {
+            Ok(reply) => {
+                NativeRpcReply::Controlled(summary(reply.list("filesChanged").map(|files| {
+                    match files.len() {
                         1 => "Restored 1 file".to_owned(),
                         count => format!("Restored {count} files"),
-                    }),
-            )),
+                    }
+                })))
+            }
             Err(reason) => NativeRpcReply::ControlRefused(summary(Some(reason.to_owned()))),
         });
     }

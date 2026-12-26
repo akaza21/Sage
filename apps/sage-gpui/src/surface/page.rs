@@ -3,11 +3,12 @@ use gpui::{
     SharedString, Styled as _, div, px,
 };
 use gpui_component::input::{Input, InputState};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::loading::render_load_error_box;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::{tinted_icon, words};
 
 pub(super) const PAGE_MAX_PX: f32 = 780.0;
 pub(super) const PAGE_INSET_PX: f32 = 24.0;
@@ -34,13 +35,10 @@ pub(super) fn page_frame(
         .items_center()
         .justify_between()
         .child(
-            div()
+            words(30.0, palette.text_primary, title)
                 .flex_shrink_0()
-                .text_size(px(30.0))
                 .line_height(px(38.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_primary)
-                .child(title),
+                .font_weight(FontWeight::SEMIBOLD),
         )
         .children(action);
     v_flex()
@@ -53,6 +51,7 @@ pub(super) fn page_frame(
 
 pub(super) fn search_field(search: &Entity<InputState>, palette: SagePalette) -> Div {
     h_flex()
+        .debug_selector(|| "page-search".to_owned())
         .w(px(360.0))
         .min_w_0()
         .h(px(34.0))
@@ -63,12 +62,7 @@ pub(super) fn search_field(search: &Entity<InputState>, palette: SagePalette) ->
         .bg(palette.input_bg)
         .border_1()
         .border_color(palette.hairline_strong)
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(palette.text_muted),
-        )
+        .child(tinted_icon(IconName::Search, 14.0, palette.text_muted).flex_shrink_0())
         .child(
             div().flex_1().min_w_0().child(
                 Input::new(search)
@@ -81,11 +75,7 @@ pub(super) fn search_field(search: &Entity<InputState>, palette: SagePalette) ->
 }
 
 pub(super) fn page_note(line: impl Into<SharedString>, palette: SagePalette) -> Div {
-    div()
-        .pt(px(26.0))
-        .text_size(px(13.0))
-        .text_color(palette.text_secondary)
-        .child(line.into())
+    words(13.0, palette.text_secondary, line.into()).pt(px(26.0))
 }
 
 pub(super) fn row_text(
@@ -97,13 +87,10 @@ pub(super) fn row_text(
         .flex_1()
         .min_w_0()
         .child(
-            div()
+            words(14.0, palette.text_primary, title)
                 .truncate()
-                .text_size(px(14.0))
                 .line_height(px(21.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .child(title),
+                .font_weight(FontWeight::MEDIUM),
         )
         .child(
             h_flex()

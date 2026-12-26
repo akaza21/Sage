@@ -1,17 +1,23 @@
-use std::{any::Any, sync::Arc, time::Instant};
+use std::{
+    any::Any,
+    sync::{Arc, mpsc::SyncSender},
+    time::Instant,
+};
 
 use crate::{
-    ActivationProcessDriver, ActivationTransport, BlockingStdout, CoordinatorActivationJournal,
-    HostError, ProjectIntentAuthority, RunnerControl, RunnerProcessControl,
+    ActivationProcessDriver, BlockingStdout, ProjectIntentAuthority, RunnerProcessControl,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use sage_acp_core::{HarnessAdapter, TreeExit};
 
 use super::{
-    ActivationDriverError, BlockingStdoutReader, ControlMessage, CoordinatorZeroToken,
-    DriverMailbox, DriverStep, FirstTurnWorkerContext, FirstTurnWorkerRecovery,
-    FirstTurnWorkerState, ProcessExitWatcher, StdinTransport, WorkerEnvelope,
+    ActivationDriverError, BlockingStdoutReader, ControlMessage, DriverMailbox, DriverStep,
+    FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, HarnessProcess,
+    ProcessExitWatcher, WorkerEnvelope,
 };
-use crate::BoundedThread;
+use crate::{
+    BoundedThread,
+    adapter_pump::session_config::{hydrate_model_config, offer},
+};
 
 mod activation;
 mod classification;
@@ -21,6 +27,7 @@ mod handle;
 mod harness_turn;
 mod observability;
 mod process_exit;
+pub(super) use process_exit::commit_unknown;
 mod shutdown;
 mod terminal;
 
@@ -31,7 +38,6 @@ pub use handle::{ActivationStartFailure, LiveRunnerExit, LiveRunnerHandle, Runne
 use shutdown::{cleanup_budget, finish};
 use terminal::{acknowledge as acknowledge_terminal, cursor as terminal_cursor};
 
-type WorkerState<A, R, T, C = RunnerControl> = FirstTurnWorkerState<A, R, T, C>;
 type RetainedRunnerRecovery = Box<dyn Any + Send>;
 
 struct RunOutcome {
@@ -40,52 +46,40 @@ struct RunOutcome {
 }
 
 impl RunOutcome {
-    fn failed(recovery: impl Any + Send) -> Self {
+    fn not_started<H: HarnessProcess<Tree: RunnerProcessControl>>(
+        ready: &SyncSender<Result<(), ActivationStartFailure<H>>>,
+        failure: ActivationStartFailure<H>,
+    ) -> Self {
+        let undelivered = ready.send(Err(failure)).err();
         Self {
             exit: LiveRunnerExit::Failed,
-            recovery: Some(Box::new(recovery)),
+            recovery: undelivered.map(|error| Box::new(error.0) as RetainedRunnerRecovery),
         }
     }
 }
 
-enum RunnerAction<A, R, T, C = RunnerControl>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    Continue(WorkerState<A, R, T, C>),
-    Failure(WorkerState<A, R, T, C>),
-    Shutdown(Box<WorkerState<A, R, T, C>>, WorkerEnvelope),
-}
+type RunnerStep<H> = Result<
+    (
+        FirstTurnWorkerState<H>,
+        Option<sage_acp_store::AdapterTurnCursor>,
+    ),
+    RunnerExit<H>,
+>;
 
-pub(super) struct RunnerExit<A, R, T, C = RunnerControl>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    state: WorkerState<A, R, T, C>,
+pub(super) struct RunnerExit<H: HarnessProcess> {
+    state: FirstTurnWorkerState<H>,
     shutdown: Option<WorkerEnvelope>,
     pub(super) reason: TreeExit,
 }
 
-fn run<A, R, T, Auth, C, Out>(
-    activation: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
-    input: RunInput<A, R, T, Auth, Out, C>,
-) -> RunOutcome
-where
-    A: HarnessAdapter + Send + 'static,
-    R: ResourceMapper + Send + 'static,
-    T: StdinTransport + ActivationTransport + Send + 'static,
+fn run<
+    H: HarnessProcess<Tree: RunnerProcessControl>,
     Auth: ProjectIntentAuthority + 'static,
-    C: RunnerProcessControl + Clone + Send + 'static,
     Out: BlockingStdout + Send + 'static,
-{
+>(
+    activation: ActivationProcessDriver<H>,
+    input: RunInput<H, Auth, Out>,
+) -> RunOutcome {
     let control = activation.clone_control();
     let RunInput {
         context,
@@ -109,13 +103,7 @@ where
                 None,
                 cleanup_deadline,
             );
-            return match ready.send(Err(failure)) {
-                Ok(()) => RunOutcome {
-                    exit: LiveRunnerExit::Failed,
-                    recovery: None,
-                },
-                Err(error) => RunOutcome::failed(error.0),
-            };
+            return RunOutcome::not_started(&ready, failure);
         }
     };
     let watcher_mailbox = Arc::clone(&mailbox);
@@ -133,13 +121,7 @@ where
                 None,
                 cleanup_deadline,
             );
-            return match ready.send(Err(failure)) {
-                Ok(()) => RunOutcome {
-                    exit: LiveRunnerExit::Failed,
-                    recovery: None,
-                },
-                Err(error) => RunOutcome::failed(error.0),
-            };
+            return RunOutcome::not_started(&ready, failure);
         }
     };
     let mut initial =
@@ -154,18 +136,13 @@ where
                     Some(&mut watcher),
                     cleanup_deadline,
                 );
-                return match ready.send(Err(failure)) {
-                    Ok(()) => RunOutcome {
-                        exit: LiveRunnerExit::Failed,
-                        recovery: None,
-                    },
-                    Err(error) => RunOutcome::failed(error.0),
-                };
+                return RunOutcome::not_started(&ready, failure);
             }
         };
     if let FirstTurnWorkerState::Idle(parts) = &mut initial {
-        parts.parts.hydrate_model_config(&mut parts.transport);
-        parts.parts.hydrate_goal(&mut parts.transport);
+        let adapter = &mut parts.parts.adapter;
+        hydrate_model_config(adapter, &mut parts.transport);
+        offer(adapter, &mut parts.transport, HarnessAdapter::goal_get);
     }
     if ready.send(Ok(())).is_err() {
         let (recovery, _) = finish(
@@ -202,52 +179,30 @@ where
     }
 }
 
-fn recover_activation_startup<A, R, T, C>(
-    driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
+fn recover_activation_startup<H: HarnessProcess<Tree: RunnerProcessControl>>(
+    driver: ActivationProcessDriver<H>,
     substep: RunnerStartSubstep,
     mailbox: &DriverMailbox,
     reader: Option<&mut BoundedThread>,
     watcher: Option<&mut BoundedThread>,
     deadline: Instant,
-) -> handle::ActivationStartFailure<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport + ActivationTransport,
-    C: RunnerProcessControl,
-{
+) -> ActivationStartFailure<H> {
     mailbox.close();
     let failure = match driver.take_projection_recovery_before(deadline) {
-        Ok(handoff) => handle::ActivationStartFailure::Projection { handoff, substep },
+        Ok(handoff) => ActivationStartFailure::Projection { handoff, substep },
         Err(failure) => {
-            let error = failure.error;
-            let mut driver = failure.driver;
-            driver.fail_before_runner();
-            if matches!(error, ActivationDriverError::Tree) {
+            if matches!(failure.error, ActivationDriverError::Tree) {
                 tracing::warn!(
                     activation_checkpoint = "live_runner.startup.recover",
-                    projection_error = ?error,
+                    projection_error = ?failure.error,
                     ?substep,
                     "ACP startup recovery retained driver after projection convergence timeout"
                 );
-                handle::ActivationStartFailure::Retained { driver, substep }
+                let mut driver = failure.driver;
+                driver.fail_before_runner();
+                ActivationStartFailure::Retained { driver, substep }
             } else {
-                match driver.take_zero_process_handoff_before(deadline) {
-                    Ok(handoff) => handle::ActivationStartFailure::Teardown { handoff, substep },
-                    Err(teardown_failure) => {
-                        tracing::warn!(
-                            activation_checkpoint = "live_runner.startup.recover",
-                            projection_error = ?error,
-                            teardown_error = ?teardown_failure.error,
-                            ?substep,
-                            "ACP startup recovery retained driver after teardown wait failed"
-                        );
-                        handle::ActivationStartFailure::Retained {
-                            driver: teardown_failure.driver,
-                            substep,
-                        }
-                    }
-                }
+                ActivationStartFailure::stopping(failure.driver, substep, deadline)
             }
         }
     };
@@ -260,34 +215,12 @@ where
     failure
 }
 
-fn closing<A, R, T, C>(state: &WorkerState<A, R, T, C>) -> bool
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+fn closing<H: HarnessProcess>(state: &FirstTurnWorkerState<H>) -> bool {
     match state {
-        FirstTurnWorkerState::ReusableDraining(_)
-        | FirstTurnWorkerState::ReusableZero(_)
-        | FirstTurnWorkerState::Draining(_)
-        | FirstTurnWorkerState::Zero(_)
-        | FirstTurnWorkerState::IdleDraining(_)
-        | FirstTurnWorkerState::IdleZero(_)
-        | FirstTurnWorkerState::Closed => true,
-        FirstTurnWorkerState::Recovery(recovery) => matches!(
-            recovery.as_ref(),
-            FirstTurnWorkerRecovery::BeginClose(_)
-                | FirstTurnWorkerRecovery::Converge(_)
-                | FirstTurnWorkerRecovery::Finalize(_)
-                | FirstTurnWorkerRecovery::IdleBegin(_)
-                | FirstTurnWorkerRecovery::IdleConverge(_)
-                | FirstTurnWorkerRecovery::IdleFinalize(_)
-                | FirstTurnWorkerRecovery::ReusableBegin(_)
-                | FirstTurnWorkerRecovery::ReusableConverge(_)
-                | FirstTurnWorkerRecovery::ReusableFinalize(_)
-        ),
+        FirstTurnWorkerState::Closing(_)
+        | FirstTurnWorkerState::Closed
+        | FirstTurnWorkerState::Recovery(FirstTurnWorkerRecovery::Closing(_)) => true,
+        FirstTurnWorkerState::Recovery(_) => false,
         other => other.has_durable_completed_cursor() || other.has_durable_cancelled_cursor(),
     }
 }
@@ -301,14 +234,7 @@ fn process_tail(message: &ControlMessage) -> bool {
     )
 }
 
-fn failed<A, R, T, C>(state: WorkerState<A, R, T, C>) -> RunnerExit<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+fn failed<H: HarnessProcess>(state: FirstTurnWorkerState<H>) -> RunnerExit<H> {
     let reason = match &state {
         FirstTurnWorkerState::Active(active) => active
             .turn
@@ -324,37 +250,10 @@ where
     }
 }
 
-fn failed_with_exit<A, R, T, C>(
-    state: WorkerState<A, R, T, C>,
-    reason: TreeExit,
-    pending_config: &mut Option<configuration::PendingConfig>,
-) -> RunnerExit<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    configuration::fail_pending_config(pending_config, HostError::RecoveryRequired);
-    RunnerExit {
-        state,
-        shutdown: None,
-        reason,
-    }
-}
-
-pub(super) fn requested_shutdown<A, R, T, C>(
-    state: WorkerState<A, R, T, C>,
+pub(super) fn requested_shutdown<H: HarnessProcess>(
+    state: FirstTurnWorkerState<H>,
     envelope: WorkerEnvelope,
-) -> RunnerExit<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+) -> RunnerExit<H> {
     let reason = if matches!(state, FirstTurnWorkerState::Closed)
         || state.has_durable_completed_cursor()
         || state.has_durable_cancelled_cursor()

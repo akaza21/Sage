@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use sage_acp_core::{
-    AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError,
+    AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError, MessageFields, OrAdapterError,
     ResourceMapper as SharedResourceMapper,
 };
 use sage_acp_protocol::{
@@ -31,22 +31,14 @@ impl StandardAcpRuntime {
         }
         if value.get("id").is_some() {
             if self.is_elicitation(&value) {
-                return self
-                    .ingest_elicitation(value, request_digest.ok_or(AdapterRuntimeError::Frame)?);
+                return self.ingest_elicitation(value, request_digest.or_frame()?);
             }
-            if value.get("method").and_then(Value::as_str) != Some("session/request_permission") {
+            if value.text("method") != Some("session/request_permission") {
                 return self.ingest_client_fs_request(value);
             }
-            return self.ingest_permission_request(
-                value,
-                request_digest.ok_or(AdapterRuntimeError::Frame)?,
-                compacted,
-            );
+            return self.ingest_permission_request(value, request_digest.or_frame()?, compacted);
         }
-        let method = value
-            .get("method")
-            .and_then(Value::as_str)
-            .ok_or(AdapterRuntimeError::Frame)?;
+        let method = value.text("method").or_frame()?;
         if method != "session/update" {
             return AdapterBatch::new(
                 vec![SharedEvent::Unsupported(unsupported(
@@ -62,8 +54,7 @@ impl StandardAcpRuntime {
             if value["params"]["sessionId"].as_str() != Some(expected_id.as_str()) {
                 return Err(AdapterRuntimeError::Frame);
             }
-            let _ =
-                sage_acp_core::update_commands(&value, &expected_id, &mut self.loading_commands)?;
+            let _ = sage_acp_core::update_commands(&value, &expected_id, &self.loading_commands)?;
             return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
         }
         let update_kind = value["params"]["update"]["sessionUpdate"].as_str();
@@ -74,7 +65,7 @@ impl StandardAcpRuntime {
             return self.handle_current_mode_update(&value);
         }
         if update_kind == Some("session_info_update") {
-            let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+            let active = self.active.as_ref().or_frame()?;
             if value["params"]["sessionId"].as_str() != Some(active.external_id.as_str()) {
                 return Err(AdapterRuntimeError::Frame);
             }
@@ -98,8 +89,7 @@ impl StandardAcpRuntime {
                 }
             }
             if let Some(focus) = value["params"]["update"]
-                .get("focus")
-                .and_then(Value::as_str)
+                .text("focus")
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
                 && let Ok(events) = crate::translator::focus_activity_event(
@@ -125,7 +115,7 @@ impl StandardAcpRuntime {
             && sage_acp_core::update_commands(
                 &value,
                 active.external_id.as_str(),
-                &mut active.commands,
+                &active.commands,
             )?
         {
             return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
@@ -138,7 +128,7 @@ impl StandardAcpRuntime {
         self.observe_artifact_tool_update(&value);
         attach_completed_created_file(&mut value, &self.permissions, turn_request_id);
         let named_paths = self.paths_named_by_tool(&value);
-        let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_mut().or_frame()?;
         let events = active
             .translator
             .translate_notification_value(value, &MapperBridge(resources))
@@ -318,10 +308,8 @@ impl StandardAcpRuntime {
                 vec![
                     SharedEvent::Error(NormalizedPayload::Error {
                         kind: None,
-                        code: SafeText::new("errorCode", code)
-                            .map_err(|_| AdapterRuntimeError::Frame)?,
-                        message: SafeText::new("errorMessage", &message)
-                            .map_err(|_| AdapterRuntimeError::Frame)?,
+                        code: SafeText::new("errorCode", code).or_frame()?,
+                        message: SafeText::new("errorMessage", &message).or_frame()?,
                         retryable: false,
                         reason: None,
                     }),
@@ -351,17 +339,16 @@ impl StandardAcpRuntime {
             return;
         };
         let update = &value["params"]["update"];
-        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        let kind = update.text("sessionUpdate");
         if !matches!(kind, Some("tool_call" | "tool_call_update")) {
             return;
         }
-        let Some(tool_call_id) = update.get("toolCallId").and_then(Value::as_str) else {
+        let Some(tool_call_id) = update.text("toolCallId") else {
             return;
         };
         let tool_name = update
-            .get("name")
-            .and_then(Value::as_str)
-            .or_else(|| update.get("title").and_then(Value::as_str))
+            .text("name")
+            .or_else(|| update.text("title"))
             .or_else(|| update.pointer("/_meta/toolName").and_then(Value::as_str))
             .or_else(|| {
                 update
@@ -369,20 +356,14 @@ impl StandardAcpRuntime {
                     .and_then(Value::as_str)
             })
             .unwrap_or_default();
-        if let Some(raw_input) = update.get("rawInput") {
-            self.artifact_stream.observe_raw_input(
-                tool_call_id,
-                tool_name,
-                raw_input,
-                Some(capability),
-            );
-        }
         if matches!(
-            update.get("status").and_then(Value::as_str),
+            update.text("status"),
             Some("completed" | "failed" | "cancelled")
         ) {
+            self.artifact_stream.finish_tool(tool_call_id, None);
+        } else if let Some(raw_input) = update.get("rawInput") {
             self.artifact_stream
-                .finish_tool(tool_call_id, Some(capability));
+                .observe_raw_input(tool_call_id, tool_name, raw_input, capability);
         }
     }
 }

@@ -8,7 +8,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use sage_acp_core::{LineProbe, cache_entry, exchange_lines, lock};
+use sage_acp_core::{LineProbe, ProbeCache, exchange_lines, known_or_probe};
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
@@ -36,62 +36,39 @@ const PROBE_ARGS: [&str; 10] = [
     "--no-themes",
 ];
 
-enum Probed {
-    Models(Vec<ModelOption>),
-    Failed(Instant),
-}
-
 const MAX_CACHED_BINDINGS: usize = 8;
 
-static PROBED: Mutex<Vec<([u8; 32], Probed)>> = Mutex::new(Vec::new());
+static PROBED: ProbeCache<Option<Vec<ModelOption>>> = ProbeCache::new(MAX_CACHED_BINDINGS);
 static PROBING: Mutex<()> = Mutex::new(());
 
 pub(crate) fn invalidate_models_cache(digest: [u8; 32]) {
-    lock(&PROBED).retain(|(key, _)| *key != digest);
+    PROBED.forget(digest);
 }
 
 pub(crate) fn models(binding: &AdmittedPiBinding) -> Option<Vec<ModelOption>> {
     let digest = binding.binding_digest();
-    let ready = || match lock(&PROBED).iter().find(|(key, _)| *key == digest) {
-        Some((_, Probed::Models(models))) => Some(Some(models.clone())),
-        Some((_, Probed::Failed(at))) if at.elapsed() < RETRY_AFTER => Some(None),
-        _ => None,
+    let known = || {
+        PROBED.read(digest, |models, age| {
+            (models.is_some() || age < RETRY_AFTER).then(|| models.clone())
+        })
     };
-    if let Some(known) = ready() {
-        return known;
-    }
-    let _probing = lock(&PROBING);
-    if let Some(known) = ready() {
-        return known;
-    }
-    if binding.revalidate().is_err() {
-        return None;
-    }
-    let (node_path, entrypoint_path) = binding.probe_launch();
-    let probed = run(
-        node_path,
-        entrypoint_path,
-        &sage_acp_core::inherited_environment(),
-    )
-    .map(|(state, available)| model_options(state.as_ref(), &available))
-    .filter(|list| !list.is_empty());
-    cache_entry(
-        &PROBED,
-        MAX_CACHED_BINDINGS,
-        digest,
+    known_or_probe(&PROBING, known, || {
+        binding.revalidate().ok()?;
+        let (node_path, entrypoint_path) = binding.probe_launch();
+        let probed = run(
+            node_path,
+            entrypoint_path,
+            &sage_acp_core::inherited_environment(),
+        )
+        .map(|(state, available)| model_options(state.as_ref(), &available))
+        .filter(|list| !list.is_empty());
+        PROBED.store(digest, probed.clone());
         probed
-            .clone()
-            .map_or_else(|| Probed::Failed(Instant::now()), Probed::Models),
-    );
-    probed
+    })
 }
 
 pub(crate) fn known_models(binding: &AdmittedPiBinding) -> Option<Vec<ModelOption>> {
-    let digest = binding.binding_digest();
-    match lock(&PROBED).iter().find(|(key, _)| *key == digest) {
-        Some((_, Probed::Models(models))) => Some(models.clone()),
-        _ => None,
-    }
+    PROBED.read(binding.binding_digest(), |models, _| models.clone())
 }
 
 pub(crate) fn remember_live_models(
@@ -100,15 +77,9 @@ pub(crate) fn remember_live_models(
     current_model: Option<&str>,
 ) {
     let options = build_options(models.iter().cloned(), current_model);
-    if options.is_empty() {
-        return;
+    if !options.is_empty() {
+        PROBED.store(binding_digest, Some(options));
     }
-    cache_entry(
-        &PROBED,
-        MAX_CACHED_BINDINGS,
-        binding_digest,
-        Probed::Models(options),
-    );
 }
 
 /// Validates and builds the `pi.thinking` launch effort `ConfigOption` for a new Pi session.
@@ -255,61 +226,32 @@ mod tests {
 
     #[test]
     fn per_model_thinking_levels_follow_reasoning_and_thinking_level_map() {
-        let available = json!({
-            "models": [
-                { "provider": "openai", "id": "gpt-4o", "name": "GPT-4o", "reasoning": false },
-                {
-                    "provider": "openai",
-                    "id": "o3",
-                    "name": "o3",
-                    "reasoning": true,
-                    "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high" }
-                },
-                {
-                    "provider": "anthropic",
-                    "id": "claude-sonnet-5-5",
-                    "name": "Claude Sonnet 5.5",
-                    "reasoning": true,
-                    "thinkingLevelMap": { "off": null, "max": "max" }
-                },
-                {
-                    "provider": "openai",
-                    "id": "gpt-5",
-                    "name": "GPT-5",
-                    "reasoning": true
-                }
+        let model = |reasoning: bool, map: serde_json::Value| {
+            json!({"provider": "openai", "id": "o3", "name": "o3",
+                "reasoning": reasoning, "thinkingLevelMap": map})
+        };
+        let low = json!({"off": null, "minimal": null, "low": "low"});
+        let options = model_options(
+            None,
+            &json!({"models": [
+                model(false, json!({})),
+                model(true, low),
+                model(true, json!({"off": null, "max": "max"})),
+                model(true, json!({})),
+            ]}),
+        );
+        let levels: Vec<_> = options
+            .iter()
+            .map(|option| option.effort_levels.as_ref().map(|levels| levels.join(" ")))
+            .collect();
+        assert_eq!(
+            levels,
+            [
+                None,
+                Some("low medium high".into()),
+                Some("minimal low medium high max".into()),
+                Some("off minimal low medium high".into()),
             ]
-        });
-        let options = model_options(None, &available);
-        assert_eq!(options.len(), 4);
-        assert_eq!(options[0].effort_levels, None);
-        assert_eq!(
-            options[1].effort_levels.as_deref(),
-            Some(&["low".into(), "medium".into(), "high".into()][..])
-        );
-        assert_eq!(
-            options[2].effort_levels.as_deref(),
-            Some(
-                &[
-                    "minimal".into(),
-                    "low".into(),
-                    "medium".into(),
-                    "high".into(),
-                    "max".into()
-                ][..]
-            )
-        );
-        assert_eq!(
-            options[3].effort_levels.as_deref(),
-            Some(
-                &[
-                    "off".into(),
-                    "minimal".into(),
-                    "low".into(),
-                    "medium".into(),
-                    "high".into()
-                ][..]
-            )
         );
         assert!(launch_effort_option(&options[1], "high").is_some());
         assert!(launch_effort_option(&options[1], "xhigh").is_none());

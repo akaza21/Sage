@@ -11,17 +11,18 @@ use std::time::{Duration, Instant};
 
 use super::cdp_input::ScrollPending;
 use super::cdp_pipe::{CdpError, CdpPipeBus};
-use super::cdp_wire::lock;
 use super::chromium::ChromiumSession;
 use super::preview_fallback::{BrowserNavError, LaunchError};
 pub(super) use super::warm_start::{
     StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
 };
 use super::worker_dispatch::{WorkerCtx, enqueue_worker_command};
+use sage_core::sync::lock;
 
 type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 
 const SCREENCAST_POLL_MS: u64 = 500;
+const STARTED_NAV_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 struct Slot {
@@ -67,6 +68,7 @@ impl SessionWorker {
             frozen: false,
             screencast_failures: 0,
             screencast_retry_at: None,
+            started_nav: None,
         };
         thread::Builder::new()
             .name("sage-browser-cdp".to_owned())
@@ -277,7 +279,14 @@ fn run_worker(
                 .0;
         } else if !ctx.screencast_enabled {
             while s.is_idle() {
-                if ctx.frozen || ctx.is_sandbox {
+                if ctx.started_nav.is_some() {
+                    s = shared
+                        .1
+                        .wait_timeout(s, STARTED_NAV_POLL)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                    break;
+                } else if ctx.frozen || ctx.is_sandbox {
                     s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
                 } else {
                     let audio_wait = Duration::from_secs(1)
@@ -299,7 +308,9 @@ fn run_worker(
         let next = s.pending_cmds.pop_front();
         let scroll = next.is_none().then(|| s.pending_scroll.take()).flatten();
         drop(s);
-        let ok = if let Some((sq, cmd)) = next {
+        let ok = if !ctx.finish_started_navigation(&mut session) {
+            false
+        } else if let Some((sq, cmd)) = next {
             ctx.run(&mut session, sq, cmd)
         } else if let Some((sq, x, y, dx, dy)) = scroll {
             match session.scroll_at(x, y, dx, dy) {
@@ -317,7 +328,11 @@ fn run_worker(
             ctx.frame(0, frame, false)
         } else if ctx.screencast_enabled {
             ctx.ensure_screencast(&mut session);
-            let poll_wait = clamp_title_wait(&session, Duration::from_millis(SCREENCAST_POLL_MS));
+            let poll_wait = if ctx.started_nav.is_some() {
+                STARTED_NAV_POLL
+            } else {
+                clamp_title_wait(&session, Duration::from_millis(SCREENCAST_POLL_MS))
+            };
             match session.poll_screencast_frame(poll_wait) {
                 Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
                 Err(err) if err.is_transport() => ctx.err(0, err, false),
@@ -351,12 +366,13 @@ fn run_worker(
                 last_dl_rev = cur_dl_rev;
                 ctx.out.push(|b| b.downloads_rev = Some(cur_dl_rev));
             }
-            if let Some(loading) = session.audio.main_frame_loading.take() {
+            if ctx.started_nav.is_none()
+                && let Some(loading) = session.audio.main_frame_loading.take()
+            {
                 ctx.out.push(|b| b.main_frame_loading = Some(loading));
             }
             if let Some(fav_url) = session.audio.favicon_pending_url.take()
-                && let Some((bus, sid, origin, in_flight)) =
-                    session.prepare_favicon_capture(&fav_url)
+                && let Some(capture) = session.prepare_favicon_capture(&fav_url)
             {
                 let out = ctx.out.clone();
                 let _ = thread::Builder::new()
@@ -366,25 +382,31 @@ fn run_worker(
                             "expression": super::favicons::FAVICON_CAPTURE_JS,
                             "awaitPromise": true, "returnByValue": true,
                         });
-                        let res = bus.send_command_timeout(
-                            Some(&sid),
+                        let res = capture.bus.send_command_timeout(
+                            Some(&capture.session_id),
                             "Runtime.evaluate",
                             params,
                             Duration::from_secs(3),
                         );
-                        in_flight.store(false, std::sync::atomic::Ordering::Release);
+                        capture
+                            .in_flight
+                            .store(false, std::sync::atomic::Ordering::Release);
                         if let Ok(val) = res
                             && let Some(u) = val
                                 .pointer("/result/value")
                                 .and_then(serde_json::Value::as_str)
                             && let Some(png) = super::favicons::decode_admitted_favicon_data_url(u)
                         {
-                            out.push(|b| b.favicon = Some((origin, png)));
+                            capture
+                                .found
+                                .store(true, std::sync::atomic::Ordering::Release);
+                            out.push(|b| b.favicon = Some((capture.origin, png)));
                         }
                     });
             }
             if last_audio_poll.elapsed() >= Duration::from_secs(1) {
                 last_audio_poll = Instant::now();
+                session.audio.title_dirty = true;
                 if let Ok(audible) =
                     session
                         .audio

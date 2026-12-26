@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, div,
-    prelude::*, px, transparent_black,
+    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, div, prelude::*,
+    px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, h_flex};
@@ -17,9 +17,11 @@ use crate::file_icons::render_file_icon;
 use crate::state::{Comparison, committed_tab_id, git_status_badge_for_field};
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
+use crate::ui::words;
 
 use super::git_rules::current_local_branch;
-use super::rail_git_graph::{CommitGraph, GraphMenu, GraphRow, ROW_HEIGHT};
+use super::rail_git_graph::{CommitGraph, GraphMenu, GraphRow};
+use super::rail_rows::{ROW_HEIGHT, side_bar_row, status_letter};
 
 type Cx<'a> = Context<'a, CommitGraph>;
 
@@ -73,7 +75,7 @@ impl CommitGraph {
             refs.collect::<String>()
         );
         let (oid, for_menu) = (commit.oid.clone(), commit.oid.clone());
-        row(format!("graph-commit-{oid}"), is_shown, p)
+        side_bar_row(format!("graph-commit-{oid}"), is_shown, p)
             .aria_label(commit.subject.clone())
             .aria_expanded(is_shown)
             .pr(px(6.0))
@@ -152,23 +154,14 @@ impl CommitGraph {
                     state.open_changes_tab(project_id, resource, compared, cx);
                 });
             }))
-            .child(
-                div()
-                    .w(px(14.0))
-                    .flex_shrink_0()
-                    .text_center()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tone.color(&p))
-                    .child(letter),
-            )
+            .child(status_letter(letter, tone.color(&p)))
             .into_any_element()
     }
 
     fn end_row(&self, look: &Look, cx: &mut Cx) -> AnyElement {
         let p = look.palette;
         if let Some(problem) = &self.problem {
-            return row("graph-try-again".into(), false, p)
+            return side_bar_row("graph-try-again".into(), false, p)
                 .labeled(format!("{problem}. Try again."))
                 .px(px(8.0))
                 .text_color(p.danger)
@@ -186,30 +179,6 @@ impl CommitGraph {
     }
 }
 
-pub(super) fn row(id: String, is_selected: bool, p: SagePalette) -> Stateful<Div> {
-    let selector = id.clone();
-    h_flex()
-        .id(SharedString::from(id))
-        .debug_selector(move || selector)
-        .role(gpui::Role::Button)
-        .h(px(ROW_HEIGHT))
-        .w_full()
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(transparent_black())
-        .tab_index(0)
-        .focus_visible(move |row| row.border_color(p.accent))
-        .cursor_pointer()
-        .text_size(px(13.0))
-        .map(|row| {
-            if is_selected {
-                row.bg(p.row_selected)
-            } else {
-                row.hover(move |row| row.bg(p.row_hover))
-            }
-        })
-}
-
 /// The icon, name and folder of a changed file. Callers add what follows them.
 pub(super) fn changed_file_row(
     id: String,
@@ -218,7 +187,7 @@ pub(super) fn changed_file_row(
     p: SagePalette,
 ) -> Stateful<Div> {
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-    row(id, is_open, p)
+    side_bar_row(id, is_open, p)
         .pr(px(6.0))
         .gap(px(5.0))
         .child(render_file_icon(path, 14.0, &p))
@@ -231,12 +200,7 @@ pub(super) fn note_row(note: String, p: SagePalette) -> Div {
 }
 
 pub(super) fn small(text: String, p: SagePalette) -> Div {
-    div()
-        .min_w_0()
-        .truncate()
-        .text_size(px(12.0))
-        .text_color(p.text_muted)
-        .child(text)
+    words(12.0, p.text_muted, text).min_w_0().truncate()
 }
 
 pub(super) fn ref_name(full: &str) -> &str {

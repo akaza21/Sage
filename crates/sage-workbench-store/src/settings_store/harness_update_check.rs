@@ -1,50 +1,31 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::SettingsStore;
+use super::single_row::SingleRow;
+
+const ROW: SingleRow = SingleRow {
+    table: "harness_update_check",
+    columns: &["enabled"],
+};
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS harness_update_check (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS harness_update_check (
            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
            enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
          ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
     pub fn harness_update_check(&self) -> AppResult<bool> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(connection
-            .query_row(
-                "SELECT enabled FROM harness_update_check WHERE singleton = 1",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .optional()
-            .db()?
-            .unwrap_or(true))
+        ROW.choice(&self.lock())
     }
 
     pub fn set_harness_update_check(&self, enabled: bool) -> AppResult<bool> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "INSERT INTO harness_update_check(singleton, enabled) VALUES (1, ?1)
-             ON CONFLICT(singleton) DO UPDATE SET enabled = excluded.enabled",
-                params![enabled],
-            )
-            .db()?;
+        ROW.save(&self.lock(), [enabled])?;
         Ok(enabled)
     }
 }

@@ -1,23 +1,22 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use sage_acp_protocol::{
-    contract::{
-        ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId,
-    },
+    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
     intent::{CapabilitySnapshotV1, ExternalId},
-    lifecycle::SessionState,
+    lifecycle::{Residency, SessionState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
 use super::{
-    MutationDisposition, StoreError,
-    facts::{append_fact_payload, entity_revision_from_i64, next_projection_revision},
-    sessions::{
-        PENDING_CAPABILITIES_JSON, SessionMutation, ensure_one, update_chat_projection,
-        valid_digest,
-    },
-    state::session_state_text,
+    StoreError,
+    chat_change::{ChatChange, SessionMutation},
+    facts::{commit, entity_revision_from_i64, owner_params},
+    rows::{Rows, row},
+    session_head::PENDING_CAPABILITIES_JSON,
+    sessions::valid_digest,
+    state::StoredName,
+    store_error::ensure_one,
 };
 
 pub(crate) mod abort;
@@ -25,10 +24,7 @@ pub(crate) use abort::{AbortActivationCommand, abort_activation};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteActivationCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub binding_digest: String,
     pub artifact_digest: String,
     pub external_session_id: ExternalId,
@@ -38,10 +34,7 @@ pub struct CompleteActivationCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailActivationCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub binding_digest: String,
     pub artifact_digest: String,
     pub terminal: SessionState,
@@ -49,17 +42,35 @@ pub struct FailActivationCommand {
     pub now_millis: i64,
 }
 
-struct ActivationRow {
-    session_state: String,
-    external_session_id: Option<String>,
-    capabilities_json: String,
-    session_revision: i64,
-    projection_revision: i64,
-    binding_digest: String,
-    epoch_state: String,
-    artifact_digest: Option<String>,
-    exit_kind: Option<String>,
-    latest_epoch: i64,
+row! {
+    struct ActivationRow {
+        session_state: String,
+        external_session_id: Option<String>,
+        capabilities_json: String,
+        session_revision: i64,
+        projection_revision: i64,
+        binding_digest: String,
+        epoch_state: String,
+        artifact_digest: Option<String>,
+        exit_kind: Option<String>,
+        latest_epoch: i64,
+    }
+}
+
+impl ActivationRow {
+    fn duplicate(
+        &self,
+        session: SageAgentSessionId,
+        epoch: RuntimeEpoch,
+    ) -> Result<SessionMutation, StoreError> {
+        SessionMutation::duplicate(
+            session,
+            Some(epoch),
+            SessionState::stored(&self.session_state)?,
+            self.session_revision,
+            self.projection_revision,
+        )
+    }
 }
 
 /// Commits this epoch's valid negotiation for the same native session.
@@ -71,123 +82,64 @@ pub fn complete_activation(
 ) -> Result<SessionMutation, StoreError> {
     validate_completion(&command)?;
     let transaction = connection.transaction()?;
-    let row = activation_row(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        &command.session_id,
-        command.runtime_epoch,
-    )?;
+    let row = activation_row(&transaction, &command.owner)?;
     verify_digests(&row, &command.binding_digest, &command.artifact_digest)?;
     if row.epoch_state == "running" && matches!(row.session_state.as_str(), "ready" | "active") {
         if row.external_session_id.as_deref() == Some(command.external_session_id.as_str())
             && row.capabilities_json == command.capabilities_json
         {
-            return duplicate(&command.session_id, command.runtime_epoch, &row);
+            return row.duplicate(command.owner.session_id, command.owner.runtime_epoch);
         }
-        return Err(StoreError::Conflict {
-            resource: "activationResult",
-        });
+        return Err(StoreError::Conflict("activationResult"));
     }
     if row.epoch_state != "starting"
         || !matches!(row.session_state.as_str(), "starting" | "recovering")
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationResult",
-        });
+        return Err(StoreError::InvalidTransition("activationResult"));
     }
-    let first_fill = row.session_state == "starting";
-    if first_fill {
+    if row.session_state == "starting" {
         if row.external_session_id.is_some() || row.capabilities_json != PENDING_CAPABILITIES_JSON {
-            return Err(StoreError::Conflict {
-                resource: "activationFill",
-            });
+            return Err(StoreError::Conflict("activationFill"));
         }
     } else if row.external_session_id.as_deref() != Some(command.external_session_id.as_str()) {
-        return Err(StoreError::Conflict {
-            resource: "activationResume",
-        });
+        return Err(StoreError::Conflict("activationResume"));
     }
-    let projection = next_projection_revision(
-        &transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let change = ChatChange::begin_for(&transaction, &command.owner, command.now_millis)?;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
     ensure_one(
         transaction.execute(
             "UPDATE session_runtime_epochs SET state='running'
-             WHERE session_id=?1 AND runtime_epoch=?2 AND state='starting'",
-            params![
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64
-            ],
+             WHERE session_id=?1 AND runtime_epoch=?2",
+            params![session.as_str(), epoch.get() as i64],
         )?,
         "runtime epoch",
     )?;
-    let next = entity_revision_from_i64(row.session_revision)?
+    let revision = entity_revision_from_i64(row.session_revision)?
         .next()
         .map_err(|_| StoreError::CounterExhausted)?;
-    if first_fill {
-        ensure_one(
-            transaction.execute(
-                "UPDATE agent_sessions SET external_session_id=?2,capabilities_json=?3,
-                 state='ready',residency='hot',revision=?4,projection_revision=?5,updated_at=?6
-                 WHERE id=?1 AND state='starting'",
-                params![
-                    command.session_id.as_str(),
-                    command.external_session_id.as_str(),
-                    command.capabilities_json,
-                    next.get() as i64,
-                    projection.get() as i64,
-                    command.now_millis
-                ],
-            )?,
-            "session",
-        )?;
-    } else {
-        ensure_one(
-            transaction.execute(
-                "UPDATE agent_sessions SET state='ready',residency='hot',revision=?2,
-                 projection_revision=?3,updated_at=?4,capabilities_json=?5
-                 WHERE id=?1 AND state='recovering'",
-                params![
-                    command.session_id.as_str(),
-                    next.get() as i64,
-                    projection.get() as i64,
-                    command.now_millis,
-                    command.capabilities_json
-                ],
-            )?,
-            "session",
-        )?;
-    }
-    append_activation_fact(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        &command.session_id,
-        command.runtime_epoch,
-        "activationReady",
-        projection,
-        command.now_millis,
+    ensure_one(
+        transaction.execute(
+            "UPDATE agent_sessions SET external_session_id=?2,capabilities_json=?3,
+             state='ready',residency='hot',revision=?4,projection_revision=?5,updated_at=?6
+             WHERE id=?1",
+            params![
+                session.as_str(),
+                command.external_session_id.as_str(),
+                command.capabilities_json,
+                revision.get() as i64,
+                change.projection.get() as i64,
+                command.now_millis
+            ],
+        )?,
+        "session",
     )?;
-    update_chat_projection(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        projection,
-    )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
-    Ok(SessionMutation {
-        session_id: command.session_id,
-        runtime_epoch: Some(command.runtime_epoch),
-        state: SessionState::Ready,
-        revision: next,
-        projection_revision: projection,
-        disposition: MutationDisposition::Applied,
-    })
+    let payload = serde_json::json!({"runtimeEpoch": epoch.get()});
+    change.record(session, "activationReady", "committed", payload)?;
+    change.publish_quietly()?;
+    let completed = change.applied(session, Some(epoch), SessionState::Ready, revision);
+    commit(transaction)?;
+    Ok(completed)
 }
 
 pub(crate) fn fail_activation(
@@ -200,100 +152,40 @@ pub(crate) fn fail_activation(
     ) || !valid_digest(&command.binding_digest)
         || !valid_digest(&command.artifact_digest)
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationFailure",
-        });
+        return Err(StoreError::InvalidTransition("activationFailure"));
     }
     let transaction = connection.transaction()?;
-    let row = activation_row(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        &command.session_id,
-        command.runtime_epoch,
-    )?;
+    let row = activation_row(&transaction, &command.owner)?;
     verify_digests(&row, &command.binding_digest, &command.artifact_digest)?;
-    if row.epoch_state == "failed" && parse_session(&row.session_state)? == command.terminal {
+    if row.epoch_state == "failed" && SessionState::stored(&row.session_state)? == command.terminal
+    {
         if row.exit_kind.as_deref() == Some(command.exit_kind.as_str()) {
-            return duplicate(&command.session_id, command.runtime_epoch, &row);
+            return row.duplicate(command.owner.session_id, command.owner.runtime_epoch);
         }
-        return Err(StoreError::TerminalConflict {
-            resource: "activationFailure",
-        });
+        return Err(StoreError::TerminalConflict("activationFailure"));
     }
     if row.epoch_state != "starting"
         || !matches!(row.session_state.as_str(), "starting" | "recovering")
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "activationFailure",
-        });
+        return Err(StoreError::InvalidTransition("activationFailure"));
     }
-    let projection = next_projection_revision(
-        &transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
+    let change = ChatChange::begin_for(&transaction, &command.owner, command.now_millis)?;
+    let session = &command.owner.session_id;
+    let epoch = command.owner.runtime_epoch;
+    change.end_epoch(session, epoch, "failed", command.exit_kind.as_str())?;
+    change.remove_head(session)?;
+    let payload = serde_json::json!({"runtimeEpoch": epoch.get()});
+    change.record(session, "activationFailed", "committed", payload)?;
+    let revision = change.move_session(
+        session,
+        row.session_revision,
+        command.terminal,
+        Residency::Cold,
     )?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE session_runtime_epochs SET state='failed',terminal_at=?3,exit_kind=?4
-             WHERE session_id=?1 AND runtime_epoch=?2 AND state='starting'",
-            params![
-                command.session_id.as_str(),
-                command.runtime_epoch.get() as i64,
-                command.now_millis,
-                command.exit_kind.as_str()
-            ],
-        )?,
-        "runtime epoch",
-    )?;
-    transaction.execute(
-        "DELETE FROM chat_session_heads WHERE session_id=?1",
-        [command.session_id.as_str()],
-    )?;
-    append_activation_fact(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        &command.session_id,
-        command.runtime_epoch,
-        "activationFailed",
-        projection,
-        command.now_millis,
-    )?;
-    let next = entity_revision_from_i64(row.session_revision)?
-        .next()
-        .map_err(|_| StoreError::CounterExhausted)?;
-    ensure_one(
-        transaction.execute(
-            "UPDATE agent_sessions SET state=?2,residency='cold',revision=?3,
-             projection_revision=?4,updated_at=?5,terminal_at=?5 WHERE id=?1",
-            params![
-                command.session_id.as_str(),
-                session_state_text(command.terminal),
-                next.get() as i64,
-                projection.get() as i64,
-                command.now_millis
-            ],
-        )?,
-        "session",
-    )?;
-    update_chat_projection(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        projection,
-    )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
-    Ok(SessionMutation {
-        session_id: command.session_id,
-        runtime_epoch: Some(command.runtime_epoch),
-        state: command.terminal,
-        revision: next,
-        projection_revision: projection,
-        disposition: MutationDisposition::Applied,
-    })
+    change.publish_quietly()?;
+    let failed = change.applied(session, Some(epoch), command.terminal, revision);
+    commit(transaction)?;
+    Ok(failed)
 }
 
 fn validate_completion(command: &CompleteActivationCommand) -> Result<(), StoreError> {
@@ -313,98 +205,23 @@ fn validate_completion(command: &CompleteActivationCommand) -> Result<(), StoreE
 }
 fn activation_row(
     connection: &rusqlite::Connection,
-    project: &SageProjectId,
-    chat: &SageChatId,
-    session: &SageAgentSessionId,
-    epoch: RuntimeEpoch,
+    owner: &RuntimeOwner,
 ) -> Result<ActivationRow, StoreError> {
     connection
-        .query_row(
+        .maybe(
             "SELECT s.state,s.external_session_id,s.capabilities_json,s.revision,
                     s.projection_revision,s.binding_digest,e.state,e.artifact_digest,e.exit_kind,
                     (SELECT MAX(latest.runtime_epoch) FROM session_runtime_epochs latest
                      WHERE latest.session_id=s.id)
              FROM agent_sessions s JOIN session_runtime_epochs e ON e.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
-            params![
-                project.as_str(),
-                chat.as_str(),
-                session.as_str(),
-                epoch.get() as i64
-            ],
-            |row| {
-                Ok(ActivationRow {
-                    session_state: row.get(0)?,
-                    external_session_id: row.get(1)?,
-                    capabilities_json: row.get(2)?,
-                    session_revision: row.get(3)?,
-                    projection_revision: row.get(4)?,
-                    binding_digest: row.get(5)?,
-                    epoch_state: row.get(6)?,
-                    artifact_digest: row.get(7)?,
-                    exit_kind: row.get(8)?,
-                    latest_epoch: row.get(9)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or(StoreError::Conflict {
-            resource: "activationOwner",
-        })
+            owner_params![owner],
+        )?
+        .ok_or(StoreError::Conflict("activationOwner"))
 }
 fn verify_digests(row: &ActivationRow, binding: &str, artifact: &str) -> Result<(), StoreError> {
     if row.binding_digest != binding || row.artifact_digest.as_deref() != Some(artifact) {
-        return Err(StoreError::Conflict {
-            resource: "activationDigest",
-        });
+        return Err(StoreError::Conflict("activationDigest"));
     }
     Ok(())
-}
-fn duplicate(
-    session: &SageAgentSessionId,
-    epoch: RuntimeEpoch,
-    row: &ActivationRow,
-) -> Result<SessionMutation, StoreError> {
-    Ok(SessionMutation {
-        session_id: session.clone(),
-        runtime_epoch: Some(epoch),
-        state: parse_session(&row.session_state)?,
-        revision: entity_revision_from_i64(row.session_revision)?,
-        projection_revision: ProjectionRevision::new(row.projection_revision as u64)
-            .map_err(|_| StoreError::Corrupt("projection revision"))?,
-        disposition: MutationDisposition::Duplicate,
-    })
-}
-fn parse_session(value: &str) -> Result<SessionState, StoreError> {
-    super::state::parse_session_state(value)
-}
-#[expect(clippy::too_many_arguments, reason = "one input per fact column")]
-fn append_activation_fact(
-    transaction: &rusqlite::Transaction<'_>,
-    project: &SageProjectId,
-    chat: &SageChatId,
-    session: &SageAgentSessionId,
-    epoch: RuntimeEpoch,
-    kind: &str,
-    projection: ProjectionRevision,
-    now: i64,
-) -> Result<(), StoreError> {
-    let payload = serde_json::to_string(&serde_json::json!({
-        "kind": kind,
-        "entityId": session.as_str(),
-        "state": "committed",
-        "runtimeEpoch": epoch.get()
-    }))
-    .map_err(|_| StoreError::Corrupt("activation fact"))?;
-    append_fact_payload(
-        transaction,
-        project.as_str(),
-        chat.as_str(),
-        session.as_str(),
-        None,
-        kind,
-        &payload,
-        projection,
-        now,
-    )
 }

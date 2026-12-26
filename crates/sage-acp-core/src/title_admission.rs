@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -12,9 +13,7 @@ struct State {
 }
 impl TitleAdmission {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
     pub fn foreground(&self) {
         self.state().foreground += 1;

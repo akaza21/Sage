@@ -14,7 +14,6 @@ import {
 } from "./lib/cargo-workspace-graph.mjs";
 
 const SHELL_CRATE = "sage-gpui";
-const TEST_FIXTURES_CRATE = "sage-test-fixtures";
 const TEST_SUPPORT_CRATE = "sage-test-support";
 const NO_DIRECT_SQL_CRATES = new Set([
   SHELL_CRATE,
@@ -77,7 +76,6 @@ export const CRATE_LAYERS = Object.freeze({
 // admitted only as optional dependencies (see devCrateEdgeError).
 export const DEV_CRATE_CEILINGS = Object.freeze({
   [TEST_SUPPORT_CRATE]: 0,
-  [TEST_FIXTURES_CRATE]: 2,
 });
 
 // Documented exceptions: crates whose own optional `test-support` feature
@@ -133,9 +131,6 @@ function forbiddenLayerEdgeError(from, to) {
 }
 
 function devCrateEdgeError(from, dep) {
-  if (dep.name === TEST_FIXTURES_CRATE && !dep.optional) {
-    return `${from} may not take a non-optional normal dependency on ${TEST_FIXTURES_CRATE}.`;
-  }
   if (
     dep.name === TEST_SUPPORT_CRATE &&
     !(dep.optional && OPTIONAL_TEST_SUPPORT_DEPENDENTS.has(from))

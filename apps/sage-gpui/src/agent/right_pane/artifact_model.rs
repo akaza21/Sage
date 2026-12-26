@@ -12,16 +12,16 @@ use similar::TextDiff;
 use crate::mermaid::{detect_mermaid_kind, is_supported_mermaid_header};
 use crate::shell::chat_search_text::first_line;
 
-pub use super::header_model::{
-    ArtifactFocusResolution, RightPaneTabSpec, RightPaneToolbarTooltips, build_right_pane_tabs,
-    resolve_artifact_update_focus, right_pane_toolbar_tooltips,
-};
+pub use super::header_model::{lens_after_artifact, shown_tabs};
 
 /// Origin metadata linking each merged artifact back to `artifacts.db`, its transcript turn, or a
 /// workspace document/media file written by the chat (`AR1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactOrigin {
     Db,
+    Writing {
+        is_patch: bool,
+    },
     Transcript {
         turn_id: String,
         turn_num: usize,
@@ -78,63 +78,6 @@ pub struct ArtifactComment {
     pub body: String,
 }
 
-/// Inputs used to compute the single-row Claude Artifacts header presentation state.
-#[derive(Debug, Clone, Copy)]
-pub struct ArtifactHeaderInput<'a> {
-    pub kind: &'a str,
-    pub lang: &'a str,
-    pub title: &'a str,
-    pub version: u32,
-    pub version_count: u32,
-    pub is_dirty: bool,
-    pub staged_annotations: usize,
-}
-
-/// Pure, testable layout and visibility contract for the single-row Artifact header (`A1`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ArtifactHeaderModel {
-    pub height_px: f32,
-    /// Rendered only when `version_count >= 2` (e.g. `"v3"` paired with `⌄` and `"Version history"` tooltip).
-    pub version_chip_label: Option<String>,
-    pub version_tooltip: Option<&'static str>,
-    pub show_diff_tab: bool,
-    pub show_toc_toggle: bool,
-    pub comments_count: usize,
-    pub show_send_to_chat: bool,
-    pub send_label: Option<String>,
-}
-
-/// Computes the exact header visibility contract (`A1`):
-/// - Single compact `40px` row (zero fixed empty list gap).
-/// - Version chip renders ONLY when `version_count >= 2` as `v<N> ⌄` with `"Version history"` tooltip.
-/// - `Diff` tab shown only when edited or `version_count > 1`.
-/// - `Send to Chat` completely hidden when `staged_annotations == 0 && !is_dirty`.
-pub fn build_artifact_header_model(input: &ArtifactHeaderInput<'_>) -> ArtifactHeaderModel {
-    let version = input.version.max(1);
-    let version_count = input.version_count.max(version);
-    let show_send_to_chat = input.staged_annotations > 0 || input.is_dirty;
-    let send_label = show_send_to_chat.then(|| {
-        if input.staged_annotations > 0 {
-            format!("Send to Chat ({})", input.staged_annotations)
-        } else {
-            "Send to Chat".to_owned()
-        }
-    });
-    let show_toc_toggle = matches!(input.lang, "markdown" | "md")
-        || matches!(input.kind, "Doc" | "Plan" | "Note" | "Markdown");
-    let show_version_chip = version_count >= 2;
-    ArtifactHeaderModel {
-        height_px: ARTIFACT_HEADER_HEIGHT_PX,
-        version_chip_label: show_version_chip.then(|| format!("v{version}")),
-        version_tooltip: show_version_chip.then_some("Version history"),
-        show_diff_tab: input.is_dirty || version_count > 1,
-        show_toc_toggle,
-        comments_count: input.staged_annotations,
-        show_send_to_chat,
-        send_label,
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownHeading {
     pub level: u8,
@@ -173,7 +116,7 @@ pub fn extract_markdown_headings(markdown: &str) -> Vec<MarkdownHeading> {
     headings
 }
 
-fn markdown_fence_for(body: &str) -> String {
+pub(super) fn markdown_fence_for(body: &str) -> String {
     let max_run = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     "`".repeat(max_run.max(2) + 1)
 }
@@ -212,28 +155,19 @@ pub fn compose_revision_prompt(
     if !comments.is_empty() {
         out.push_str("\nInline review notes:\n");
         for (idx, c) in comments.iter().enumerate() {
-            let n = idx + 1;
             let q = c.quote.replace('`', "'");
+            let removed = if c.side == CommentSide::Old {
+                "Removed "
+            } else {
+                ""
+            };
             let snippet = if q.is_empty() {
-                String::new()
+                q
             } else {
                 format!("`{q}` — ")
             };
-            if c.line == 0 {
-                let tag = if q.is_empty() {
-                    "[General]"
-                } else {
-                    "[Selection]"
-                };
-                out.push_str(&format!("{n}. {tag} {snippet}{}\n", c.body));
-                continue;
-            }
-            let tag = if c.side == CommentSide::Old {
-                format!("[Removed L{}]", c.line)
-            } else {
-                format!("[L{}]", c.line)
-            };
-            out.push_str(&format!("{n}. {tag} {snippet}{}\n", c.body));
+            let (n, line) = (idx + 1, c.line);
+            out.push_str(&format!("{n}. [{removed}L{line}] {snippet}{}\n", c.body));
         }
     }
     out.push_str("\nPlease update the artifact to incorporate this feedback.");
@@ -372,11 +306,10 @@ pub(super) fn plan_title(plan: &str, turn_num: usize) -> String {
 }
 
 pub(super) fn mermaid_artifact_title(src: &str, turn_num: usize) -> String {
-    let label = if is_supported_mermaid_header(src) {
-        detect_mermaid_kind(src).unwrap_or("Mermaid")
-    } else {
-        "Mermaid"
-    };
+    let label = Some(src)
+        .filter(|src| is_supported_mermaid_header(src))
+        .and_then(detect_mermaid_kind)
+        .unwrap_or("Mermaid");
     format!("Turn {turn_num} {label}")
 }
 
@@ -390,14 +323,11 @@ pub(crate) fn suggest_artifact_path_for(title: &str, lang: &str) -> String {
         _ => "md",
     };
     let mut slug = String::new();
-    let mut prev_dash = false;
     for ch in title.chars() {
         if ch.is_ascii_alphanumeric() {
             slug.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && !slug.is_empty() {
+        } else if !slug.is_empty() && !slug.ends_with('-') {
             slug.push('-');
-            prev_dash = true;
         }
         if slug.len() >= 36 {
             break;
@@ -406,32 +336,6 @@ pub(crate) fn suggest_artifact_path_for(title: &str, lang: &str) -> String {
     let clean = slug.trim_matches('-');
     let stem = if clean.is_empty() { "artifact" } else { clean };
     format!("docs/{stem}.{ext}")
-}
-
-pub(crate) fn comment_badge_label(
-    side: CommentSide,
-    line: usize,
-    has_quote: bool,
-    composer: bool,
-) -> String {
-    if line == 0 {
-        match (composer, has_quote) {
-            (true, true) => "Selection comment".into(),
-            (true, false) => "Comment".into(),
-            (false, true) => "Quote".into(),
-            (false, false) => "Note".into(),
-        }
-    } else if side == CommentSide::Old {
-        if composer {
-            format!("Removed L{line}")
-        } else {
-            format!("-L{line}")
-        }
-    } else if composer {
-        format!("Line L{line}")
-    } else {
-        format!("L{line}")
-    }
 }
 
 pub fn hash_artifact_text(text: &str) -> u64 {

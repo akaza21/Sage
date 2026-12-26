@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gpui::AppContext as _;
 use sage_gpui::browser::{
-    BrowserPane, build_chromium_launch_args_with_scale, host_browser_profile_dir,
+    BrowserPane, build_chromium_launch_args_for_mode, host_browser_profile_dir,
     prepare_host_browser_profile,
 };
 use sage_gpui::runtime::BackendRuntime;
@@ -34,7 +34,7 @@ fn remote_browser_proxy_profile_isolation_and_autofill_disabled_contracts(
     drop((h1, h2));
 
     // 2. SOCKS5 proxy + <-loopback> bypass list (zero direct fallback) in Chromium launch args.
-    let proxied = build_chromium_launch_args_with_scale(
+    let proxied = build_chromium_launch_args_for_mode(
         Path::new("p"),
         1024,
         720,
@@ -52,7 +52,7 @@ fn remote_browser_proxy_profile_isolation_and_autofill_disabled_contracts(
             .iter()
             .any(|a| a == "--proxy-bypass-list=<-loopback>")
     );
-    let local = build_chromium_launch_args_with_scale(Path::new("p"), 1024, 720, None, None, None);
+    let local = build_chromium_launch_args_for_mode(Path::new("p"), 1024, 720, None, None, None);
     assert!(!local.iter().any(|a| a.starts_with("--proxy-server=")));
 
     // 3. Autofill hard-disabled when tab is agent-controlled or bound to remote proxied session.

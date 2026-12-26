@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError, GoalAction,
-    GoalCommand, NativeRpcReply, valid_objective,
+    GoalCommand, NativeRpcReply, OrAdapterError, valid_objective,
 };
 use sage_acp_protocol::contract::RequiredText;
 
@@ -38,7 +38,7 @@ impl StandardAcpRuntime {
         {
             return Err(AdapterRuntimeError::Operation);
         }
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+        let active = self.active.as_ref().or_operation()?;
         if active.turn.is_none() {
             return Err(AdapterRuntimeError::Operation);
         }
@@ -135,10 +135,8 @@ impl StandardAcpRuntime {
         }
         self.native_rpc_reply = Some(NativeRpcReply::GoalCommand(GoalCommand {
             revision: commands.revision,
-            name: RequiredText::new("goalCommand", "goal")
-                .map_err(|_| AdapterRuntimeError::Operation)?,
-            input: RequiredText::new("goalInput", objective)
-                .map_err(|_| AdapterRuntimeError::Operation)?,
+            name: RequiredText::new("goalCommand", "goal").or_operation()?,
+            input: RequiredText::new("goalInput", objective).or_operation()?,
         }));
         Ok(true)
     }

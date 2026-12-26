@@ -1,343 +1,198 @@
-//! Virtualized GPUI interactive table viewer for RFC 4180 CSV/TSV artifacts.
-
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, ViewElement, Window,
-    div, prelude::*, px, uniform_list,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::*, px, uniform_list,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Sizable as _, h_flex, v_flex};
 
-use super::super::export::{export_raw_bytes, sanitize_filename_stem};
-pub use super::csv_parse::{
-    CsvSort, CsvTable, MAX_CSV_BYTES, MAX_CSV_COLS, MAX_CSV_ROWS, SortDirection, parse_csv,
-    sort_and_filter_rows,
-};
-use crate::state::WorkbenchState;
+use super::super::highlight::{HScrollHeight, axis_locked_hscroll_box};
+use super::ArtifactFile;
+use super::csv_parse::{CsvSort, CsvTable, parse_csv, sort_and_filter_rows};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::copy_and_toast;
-use crate::ui::ghost_icon_button;
+use crate::ui::words;
+
+const COLUMN_W: f32 = 148.0;
+const NUMBER_W: f32 = 44.0;
+const ROW_H: f32 = 26.0;
 
 struct CsvViewerState {
     sort: Option<CsvSort>,
-    filter_input: Entity<InputState>,
-    _sub: Subscription,
+    filter: Entity<InputState>,
+    _typed: Subscription,
 }
 
-struct CsvViewerView {
-    id: String,
-    title: String,
-    source: String,
-    delimiter: Option<char>,
-    state: Entity<WorkbenchState>,
-    palette: SagePalette,
-}
+pub(super) struct CsvViewer(pub ArtifactFile);
 
-impl RenderOnce for CsvViewerView {
+impl RenderOnce for CsvViewer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (p, id) = (self.palette, self.id);
-        let vs = window.use_keyed_state(
-            SharedString::from(format!("csv-viewer-state-{id}")),
-            cx,
-            |window, cx| {
-                let filter_input =
-                    cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows…"));
-                let sub = cx.subscribe_in(&filter_input, window, |_, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
-                        cx.notify();
-                    }
-                });
-                CsvViewerState {
-                    sort: None,
-                    filter_input,
-                    _sub: sub,
+        let (file, p) = (&self.0, self.0.palette);
+        let id = &file.id;
+        let viewer = SharedString::from(format!("csv-viewer-state-{id}"));
+        let viewer = window.use_keyed_state(viewer, cx, |window, cx| {
+            let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows…"));
+            let typed = cx.subscribe_in(&filter, window, |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                    cx.notify();
                 }
-            },
-        );
-        let (sort, filter_input) = {
-            let st = vs.read(cx);
-            (st.sort, st.filter_input.clone())
+            });
+            CsvViewerState {
+                sort: None,
+                filter,
+                _typed: typed,
+            }
+        });
+        let (sort, filter) = {
+            let viewer = viewer.read(cx);
+            (viewer.sort, viewer.filter.clone())
         };
-        let filter_val = filter_input.read(cx).value().to_string();
-        let table = Arc::new(parse_csv(&self.source, self.delimiter));
-        let visible_rows = Arc::new(sort_and_filter_rows(&table, &filter_val, sort));
-        let kind_badge = if table.delimiter == '\t' {
-            "TSV"
-        } else {
-            "CSV"
-        };
-        let count_text = if filter_val.trim().is_empty() {
-            format!("{} rows · {} cols", table.row_count(), table.col_count())
-        } else {
-            format!(
-                "{} / {} rows · {} cols",
-                visible_rows.len(),
-                table.row_count(),
-                table.col_count()
-            )
-        };
-        let (copy_src, copy_wb) = (self.source.clone(), self.state.clone());
-        let (exp_src, exp_title, exp_wb) = (self.source, self.title, self.state);
-        let ext = if table.delimiter == '\t' {
-            "tsv"
-        } else {
-            "csv"
-        };
+        let needle = filter.read(cx).value();
+        let delimiter = file.language.eq_ignore_ascii_case("tsv").then_some('\t');
 
-        let header = h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .px(px(10.0))
-            .py(px(6.0))
-            .border_b_1()
-            .border_color(p.hairline)
-            .child(
-                h_flex()
-                    .gap(px(6.0))
-                    .items_center()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded(px(4.0))
-                            .bg(p.row_selected)
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.accent_text)
-                            .child(kind_badge),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(p.text_muted)
-                            .truncate()
-                            .child(if table.truncated {
-                                format!("{count_text} (capped)")
-                            } else {
-                                count_text
-                            }),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap(px(6.0))
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .w(px(150.0))
-                            .child(Input::new(&filter_input).xsmall().cleanable(true)),
-                    )
-                    .child(
-                        ghost_icon_button(format!("{id}-csv-copy"), IconName::Copy, "Copy table")
-                            .on_click(move |_, _, cx| {
-                                copy_and_toast(&copy_wb, copy_src.clone(), "Copied CSV data", cx);
-                            }),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("{id}-csv-exp")))
-                            .xsmall()
-                            .ghost()
-                            .label("Export")
-                            .tooltip("Export CSV file")
-                            .on_click(move |_, window, cx| {
-                                let name = format!("{}.{ext}", sanitize_filename_stem(&exp_title));
-                                export_raw_bytes(
-                                    exp_src.as_bytes().to_vec(),
-                                    &name,
-                                    "CSV",
-                                    exp_wb.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    ),
-            );
+        let mut hasher = DefaultHasher::new();
+        (&file.text, delimiter).hash(&mut hasher);
+        let table = SharedString::from(format!("{id}-csv-table-{}", hasher.finish()));
+        let table =
+            window.use_keyed_state(table, cx, |_, _| Arc::new(parse_csv(&file.text, delimiter)));
+        let table = table.read(cx).clone();
+        (&needle, sort).hash(&mut hasher);
+        let rows = SharedString::from(format!("{id}-csv-shown-{}", hasher.finish()));
+        let rows = window.use_keyed_state(rows, cx, |_, _| {
+            Arc::new(sort_and_filter_rows(&table, &needle, sort))
+        });
+        let rows = rows.read(cx).clone();
 
-        let table_body = render_table_body(&id, table, visible_rows, sort, vs, p);
-        v_flex()
-            .w_full()
-            .rounded(px(10.0))
-            .bg(p.card)
-            .border_1()
-            .border_color(p.hairline)
+        let (badge, extension) = match table.delimiter {
+            '\t' => ("TSV", "tsv"),
+            _ => ("CSV", "csv"),
+        };
+        let shown = match needle.trim() {
+            "" => String::new(),
+            _ => format!("{} / ", rows.len()),
+        };
+        let capped = if table.truncated { " (capped)" } else { "" };
+        let (all, columns) = (table.rows.len(), table.headers.len());
+        let facts = format!("{shown}{all} rows · {columns} cols{capped}");
+        let exported = file.text.clone();
+        let export = file.export_button("csv", extension, "CSV", move || {
+            exported.as_bytes().to_vec()
+        });
+        let tools = h_flex()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .w(px(150.0))
+                    .child(Input::new(&filter).xsmall().cleanable(true)),
+            )
+            .child(file.copy_button("csv", "Copy table", file.text.clone(), "Copied CSV data"))
+            .child(export.tooltip("Export CSV file"));
+        file.card()
             .overflow_hidden()
-            .child(header)
-            .child(table_body)
+            .child(file.header(badge, facts, tools))
+            .child(render_table(id, table, rows, sort, viewer, p))
     }
 }
 
-fn render_table_body(
+fn render_table(
     id: &str,
     table: Arc<CsvTable>,
-    visible_rows: Arc<Vec<usize>>,
+    rows: Arc<Vec<usize>>,
     sort: Option<CsvSort>,
-    vs: Entity<CsvViewerState>,
+    viewer: Entity<CsvViewerState>,
     p: SagePalette,
 ) -> AnyElement {
-    let (col_w, row_num_w) = (148.0f32, 44.0f32);
-    let total_w = (row_num_w + table.col_count() as f32 * col_w).max(360.0);
-    let mut head_row = h_flex()
-        .w(px(total_w))
-        .h(px(28.0))
-        .bg(p.subcard)
-        .border_b_1()
-        .border_color(p.hairline)
-        .child(
-            div()
-                .w(px(row_num_w))
-                .px(px(6.0))
-                .flex_shrink_0()
-                .text_right()
-                .text_size(px(10.5))
-                .text_color(p.text_dim)
-                .child("#"),
-        );
-    for (col_idx, col_name) in table.headers.iter().enumerate() {
-        let arrow = match sort {
-            Some(s) if s.col == col_idx && s.dir == SortDirection::Asc => " ▲",
-            Some(s) if s.col == col_idx && s.dir == SortDirection::Desc => " ▼",
-            _ => "",
-        };
-        let vs_click = vs.clone();
-        head_row = head_row.child(
-            h_flex()
-                .id(SharedString::from(format!("{id}-col-{col_idx}")))
-                .w(px(col_w))
-                .h_full()
-                .px(px(8.0))
-                .items_center()
-                .flex_shrink_0()
-                .border_l_1()
-                .border_color(p.hairline)
-                .cursor_pointer()
-                .hover(|h| h.bg(p.row_hover))
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_primary)
-                .on_click(move |_, _, cx| {
-                    vs_click.update(cx, |s, cx| {
-                        s.sort = match s.sort {
-                            Some(CsvSort {
-                                col,
-                                dir: SortDirection::Asc,
-                            }) if col == col_idx => Some(CsvSort {
-                                col: col_idx,
-                                dir: SortDirection::Desc,
-                            }),
-                            Some(CsvSort {
-                                col,
-                                dir: SortDirection::Desc,
-                            }) if col == col_idx => None,
-                            _ => Some(CsvSort {
-                                col: col_idx,
-                                dir: SortDirection::Asc,
-                            }),
-                        };
-                        cx.notify();
-                    });
-                })
-                .child(div().truncate().child(format!("{col_name}{arrow}"))),
-        );
-    }
-
-    let vis_count = visible_rows.len();
-    if vis_count == 0 {
-        return div()
+    if rows.is_empty() {
+        return h_flex()
             .w_full()
             .h(px(96.0))
-            .flex()
-            .items_center()
             .justify_center()
             .text_xs()
             .text_color(p.text_muted)
             .child("No matching rows.")
             .into_any_element();
     }
+    let total_w = px((NUMBER_W + table.headers.len() as f32 * COLUMN_W).max(360.0));
+    let number = move |text: SharedString| {
+        words(10.5, p.text_dim, text)
+            .w(px(NUMBER_W))
+            .px(px(6.0))
+            .flex_shrink_0()
+            .text_right()
+    };
+    let headers = table.headers.iter().enumerate().map(|(column, name)| {
+        let arrow = sort.filter(|sort| sort.col == column);
+        let arrow = arrow.map_or("", |sort| sort.dir.arrow());
+        let viewer = viewer.clone();
+        h_flex()
+            .id(SharedString::from(format!("{id}-col-{column}")))
+            .w(px(COLUMN_W))
+            .h_full()
+            .px(px(8.0))
+            .flex_shrink_0()
+            .border_l_1()
+            .border_color(p.hairline)
+            .cursor_pointer()
+            .hover(|h| h.bg(p.row_hover))
+            .text_size(px(11.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text_primary)
+            .on_click(move |_, _, cx| {
+                viewer.update(cx, |viewer, cx| {
+                    viewer.sort = CsvSort::after_click(viewer.sort, column);
+                    cx.notify();
+                });
+            })
+            .child(div().truncate().child(format!("{name}{arrow}")))
+    });
+    let head = h_flex()
+        .w(total_w)
+        .h(px(28.0))
+        .bg(p.subcard)
+        .border_b_1()
+        .border_color(p.hairline)
+        .child(number("#".into()))
+        .children(headers);
 
-    let list = uniform_list(
-        SharedString::from(format!("{id}-csv-rows")),
-        vis_count,
-        move |range, _, _| {
-            range
-                .map(|vis_i| {
-                    let row_idx = visible_rows[vis_i];
-                    let mut r = h_flex()
-                        .w(px(total_w))
-                        .h(px(26.0))
-                        .items_center()
-                        .border_b_1()
+    let body_h = (rows.len() as f32 * ROW_H + 12.0).clamp(100.0, 420.0);
+    let list_id = SharedString::from(format!("{id}-csv-rows"));
+    let list = uniform_list(list_id, rows.len(), move |range, _, _| {
+        range
+            .map(|shown| {
+                let row = rows[shown];
+                let cells = table.rows[row].iter().map(|cell| {
+                    words(11.5, p.text_body, cell.clone())
+                        .w(px(COLUMN_W))
+                        .px(px(8.0))
+                        .flex_shrink_0()
+                        .truncate()
+                        .border_l_1()
                         .border_color(p.hairline)
-                        .when(vis_i % 2 == 1, |d| d.bg(p.subcard))
-                        .child(
-                            div()
-                                .w(px(row_num_w))
-                                .px(px(6.0))
-                                .flex_shrink_0()
-                                .text_right()
-                                .font_family(MONO_FONT_FAMILY)
-                                .text_size(px(10.5))
-                                .text_color(p.text_dim)
-                                .child((row_idx + 1).to_string()),
-                        );
-                    for cell in &table.rows[row_idx] {
-                        r = r.child(
-                            div()
-                                .w(px(col_w))
-                                .px(px(8.0))
-                                .flex_shrink_0()
-                                .truncate()
-                                .border_l_1()
-                                .border_color(p.hairline)
-                                .text_size(px(11.5))
-                                .text_color(p.text_body)
-                                .child(cell.clone()),
-                        );
-                    }
-                    r.into_any_element()
-                })
-                .collect()
-        },
-    )
+                });
+                h_flex()
+                    .w(total_w)
+                    .h(px(ROW_H))
+                    .border_b_1()
+                    .border_color(p.hairline)
+                    .when(shown % 2 == 1, |row| row.bg(p.subcard))
+                    .child(number((row + 1).to_string().into()).font_family(MONO_FONT_FAMILY))
+                    .children(cells)
+            })
+            .collect()
+    })
     .size_full();
-
-    let body_h = ((vis_count as f32 * 26.0) + 12.0).clamp(100.0, 420.0);
-    crate::mermaid::highlight::axis_locked_hscroll_box(
+    axis_locked_hscroll_box(
         format!("{id}-csv-hscroll"),
-        crate::mermaid::highlight::HScrollHeight::Auto,
+        HScrollHeight::Auto,
         None,
         0.0,
         None,
         v_flex()
-            .w(px(total_w))
-            .child(head_row)
-            .child(div().w(px(total_w)).h(px(body_h)).child(list))
+            .w(total_w)
+            .child(head)
+            .child(div().w(total_w).h(px(body_h)).child(list))
             .into_any_element(),
     )
-}
-
-/// Renders an interactive RFC 4180 CSV/TSV table viewer with sort, filter, and virtualization.
-pub fn render_csv_viewer(
-    id: impl Into<String>,
-    title: impl Into<String>,
-    source: &str,
-    delimiter: Option<char>,
-    state: Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
-    ViewElement::new(CsvViewerView {
-        id: id.into(),
-        title: title.into(),
-        source: source.to_owned(),
-        delimiter,
-        state,
-        palette: *p,
-    })
-    .into_any_element()
 }

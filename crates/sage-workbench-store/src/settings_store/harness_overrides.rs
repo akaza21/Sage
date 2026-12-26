@@ -1,8 +1,8 @@
 use std::path::{Component, Path};
 
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_core::error::{AppError, AppResult, refuse};
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
@@ -22,24 +22,18 @@ pub struct HarnessOverride {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS harness_overrides (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS harness_overrides (
                harness_id TEXT PRIMARY KEY,
                binary_path TEXT,
                config_dir TEXT
              ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
     pub fn harness_overrides(&self) -> AppResult<Vec<HarnessOverride>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         read_overrides(&connection)
     }
 
@@ -53,33 +47,21 @@ impl SettingsStore {
         let binary_path = normalize_optional_path(binary_path, "binaryPath")?;
         let config_dir = normalize_optional_path(config_dir, "configDir")?;
 
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         if binary_path.is_none() && config_dir.is_none() {
-            connection
-                .execute(
-                    "DELETE FROM harness_overrides WHERE harness_id = ?1",
-                    params![id],
-                )
-                .db()?;
+            connection.run(
+                "DELETE FROM harness_overrides WHERE harness_id = ?1",
+                params![id],
+            )?;
             return read_overrides(&connection);
         }
 
-        let exists: bool = connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM harness_overrides WHERE harness_id = ?1)",
-                params![id],
-                |row| row.get(0),
-            )
-            .db()?;
+        let exists: bool = connection.value(
+            "SELECT EXISTS(SELECT 1 FROM harness_overrides WHERE harness_id = ?1)",
+            params![id],
+        )?;
         if !exists {
-            let count: i64 = connection
-                .query_row("SELECT COUNT(*) FROM harness_overrides", [], |row| {
-                    row.get(0)
-                })
-                .db()?;
+            let count: i64 = connection.value("SELECT COUNT(*) FROM harness_overrides", [])?;
             if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_HARNESS_OVERRIDES {
                 return Err(AppError::ResourceLimit(format!(
                     "at most {MAX_HARNESS_OVERRIDES} harness overrides are allowed"
@@ -87,54 +69,45 @@ impl SettingsStore {
             }
         }
 
-        connection
-            .execute(
-                "INSERT INTO harness_overrides(harness_id, binary_path, config_dir)
+        connection.run(
+            "INSERT INTO harness_overrides(harness_id, binary_path, config_dir)
                  VALUES (?1, ?2, ?3)
                  ON CONFLICT(harness_id) DO UPDATE SET
                    binary_path = excluded.binary_path,
                    config_dir = excluded.config_dir",
-                params![id, binary_path, config_dir],
-            )
-            .db()?;
+            params![id, binary_path, config_dir],
+        )?;
         read_overrides(&connection)
     }
 }
 
 fn read_overrides(connection: &Connection) -> AppResult<Vec<HarnessOverride>> {
-    let mut statement = connection
-        .prepare(
-            "SELECT harness_id, binary_path, config_dir
+    connection.rows(
+        "SELECT harness_id, binary_path, config_dir
              FROM harness_overrides
              ORDER BY harness_id ASC
              LIMIT ?1",
-        )
-        .db()?;
-    let rows = statement
-        .query_map(
-            params![i64::try_from(MAX_HARNESS_OVERRIDES).unwrap_or(32)],
-            |row| {
-                Ok(HarnessOverride {
-                    harness_id: row.get(0)?,
-                    binary_path: row.get(1)?,
-                    config_dir: row.get(2)?,
-                })
-            },
-        )
-        .db()?;
-    rows.collect::<Result<Vec<_>, _>>().db()
+        params![i64::try_from(MAX_HARNESS_OVERRIDES).unwrap_or(32)],
+        |row| {
+            Ok(HarnessOverride {
+                harness_id: row.get(0)?,
+                binary_path: row.get(1)?,
+                config_dir: row.get(2)?,
+            })
+        },
+    )
 }
 
 fn validate_harness_id(raw: &str) -> AppResult<&str> {
     let id = raw.trim();
     if id.is_empty() || id.len() > MAX_HARNESS_ID_BYTES {
-        return Err(AppError::InvalidRequest("invalid harness id".into()));
+        return refuse("invalid harness id");
     }
     if !id
         .bytes()
         .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
     {
-        return Err(AppError::InvalidRequest("invalid harness id".into()));
+        return refuse("invalid harness id");
     }
     Ok(id)
 }
@@ -148,14 +121,14 @@ fn normalize_optional_path(raw: Option<&str>, field: &str) -> AppResult<Option<S
         return Ok(None);
     }
     if trimmed.len() > MAX_PATH_BYTES || trimmed.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
-        return Err(AppError::InvalidRequest(format!(
+        return refuse(format!(
             "{field} must be a valid local path under {MAX_PATH_BYTES} bytes"
-        )));
+        ));
     }
     if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
-        return Err(AppError::InvalidRequest(format!(
+        return refuse(format!(
             "{field} must be a local path, not a network or UNC path"
-        )));
+        ));
     }
     let path = Path::new(trimmed);
     if !path.is_absolute()
@@ -163,9 +136,7 @@ fn normalize_optional_path(raw: Option<&str>, field: &str) -> AppResult<Option<S
             .components()
             .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
     {
-        return Err(AppError::InvalidRequest(format!(
-            "{field} must be a normalized absolute path"
-        )));
+        return refuse(format!("{field} must be a normalized absolute path"));
     }
     Ok(Some(trimmed.to_owned()))
 }

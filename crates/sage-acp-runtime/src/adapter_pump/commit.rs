@@ -10,7 +10,7 @@ use sage_core::limits::LIMITS;
 
 use super::{
     AdapterPump, PendingPermission,
-    batch_journal::{AdapterBatchJournal, JournalReceipt, PumpJournalError},
+    batch_journal::AdapterBatchJournal,
     error::{AdapterPumpError, TeardownReason},
     events::DurableAdapterEvent,
 };
@@ -24,79 +24,50 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<(), AdapterPumpError> {
         let permission_limit = LIMITS.queues.server_requests_per_session as usize;
         let mut new_permissions = Vec::new();
-        new_permissions
-            .try_reserve_exact(permission_limit)
-            .map_err(|_| AdapterPumpError::BatchCapacity)?;
+        let mut resolved = Vec::new();
+        let mut terminal = None;
         for event in &durable {
-            if let DurableAdapterEvent::PermissionRequest { intent, now_millis } = event {
-                if self
-                    .pending_permissions
-                    .len()
-                    .checked_add(new_permissions.len())
-                    .is_none_or(|count| count >= permission_limit)
-                {
-                    self.teardown = true;
-                    return Err(AdapterPumpError::TeardownRequired(
-                        TeardownReason::PendingPermissionLimit,
-                    ));
+            match event {
+                DurableAdapterEvent::PermissionRequest { intent, now_millis } => {
+                    if self.pending_permissions.len() + new_permissions.len() >= permission_limit {
+                        return Err(self.tear_down(TeardownReason::PendingPermissionLimit));
+                    }
+                    new_permissions.push(PendingPermission {
+                        intent: intent.clone(),
+                        written: false,
+                        settles_as: None,
+                        auto_resolve_at_millis: auto_resolve_at(intent, *now_millis),
+                    });
                 }
-                new_permissions.push((intent.clone(), auto_resolve_at(intent, *now_millis)));
+                DurableAdapterEvent::PermissionResolved { request_id, .. } => {
+                    resolved.push(request_id.clone());
+                }
+                DurableAdapterEvent::Turn { state, .. } if state.is_terminal() => {
+                    terminal = Some(*state);
+                }
+                _ => {}
             }
         }
-        let resolved: Vec<SageServerRequestId> = durable
+        let left_open = self
+            .pending_permissions
             .iter()
-            .filter_map(|event| match event {
-                DurableAdapterEvent::PermissionResolved { request_id, .. } => {
-                    Some(request_id.clone())
-                }
-                _ => None,
-            })
-            .collect();
-        let terminal = durable.iter().rev().find_map(|event| match event {
-            DurableAdapterEvent::Turn { state, .. } if state.is_terminal() => Some(*state),
-            _ => None,
-        });
-        if terminal.is_some()
-            && (self
-                .pending_permissions
-                .iter()
-                .any(|pending| !withdrawn(pending, &resolved))
-                || !new_permissions.is_empty())
-        {
-            self.pending.clear();
-            self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired(
-                TeardownReason::OpenPermissionAtTurnEnd,
-            ));
+            .any(|pending| !withdrawn(pending, &resolved));
+        if terminal.is_some() && (left_open || !new_permissions.is_empty()) {
+            return Err(self.tear_down(TeardownReason::OpenPermissionAtTurnEnd));
         }
         let committed = if durable.is_empty() {
             None
         } else {
-            match self.journal.commit(durable, actual_bytes).await {
-                Ok(receipt) => Some(receipt),
-                Err(error @ PumpJournalError::CommitUnknown) => {
-                    self.pending.clear();
-                    self.teardown = true;
-                    return Err(AdapterPumpError::Journal(error));
-                }
-                Err(PumpJournalError::Rejected(reason)) => {
-                    self.pending.clear();
-                    self.teardown = true;
-                    return Err(AdapterPumpError::TeardownRequired(
-                        TeardownReason::JournalRejected(reason),
-                    ));
-                }
+            let receipt = self
+                .journal
+                .commit(durable, actual_bytes)
+                .await
+                .map_err(|error| self.fail_journal(error))?;
+            if self.accept_receipt(&receipt, terminal).is_err() {
+                return Err(self.tear_down(TeardownReason::ReceiptMismatch));
             }
+            Some(receipt)
         };
-        if let Some(receipt) = committed.as_ref()
-            && self.accept_receipt(receipt, terminal).is_err()
-        {
-            self.pending.clear();
-            self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired(
-                TeardownReason::ReceiptMismatch,
-            ));
-        }
 
         for pending in &self.pending_permissions {
             if withdrawn(pending, &resolved) {
@@ -113,52 +84,27 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let turn_notice = TurnNotice::possible_if(
             permission_wait_path || terminal.is_some_and(TurnState::is_notified_outcome),
         );
-        for (intent, auto_resolve_at_millis) in new_permissions {
-            self.pending_permissions.push(PendingPermission {
-                intent,
-                written: false,
-                settles_as: None,
-                auto_resolve_at_millis,
-            });
-        }
-        let mut egress_error = None;
+        self.pending_permissions.append(&mut new_permissions);
+        let mut queued = Ok(());
         for value in egress {
             if permission_wait_path && value.token().is_mandatory() {
                 continue;
             }
-            if value.token().is_mandatory()
-                && self.adapter.commit_mandatory_egress(value.token()).is_err()
-            {
-                self.teardown = true;
-                egress_error = Some(AdapterPumpError::TeardownRequired(
-                    TeardownReason::MandatoryCommitFailed,
-                ));
-                break;
-            }
-            if let Err(error) = self.enqueue(value) {
-                egress_error = Some(error);
+            queued = self
+                .commit_mandatory(&value)
+                .and_then(|()| self.enqueue(value).map(drop));
+            if queued.is_err() {
                 break;
             }
         }
         if let Some(receipt) = committed {
-            self.publish(receipt, turn_notice)?;
+            self.publish_projection(
+                receipt.projection_revision,
+                receipt.child_projection_epoch.unwrap_or(0),
+                turn_notice,
+            )?;
         }
-        if let Some(error) = egress_error {
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    fn publish(
-        &mut self,
-        receipt: JournalReceipt,
-        turn_notice: TurnNotice,
-    ) -> Result<(), AdapterPumpError> {
-        self.publish_projection(
-            receipt.projection_revision,
-            receipt.child_projection_epoch.unwrap_or(0),
-            turn_notice,
-        )
+        queued
     }
 
     pub(super) fn publish_revision(
@@ -178,11 +124,11 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             .publisher
             .publish_committed_with(
                 sage_acp_core::ProjectionChangedV1 {
-                    project_id: self.intent.project_id.clone(),
-                    chat_id: self.intent.chat_id.clone(),
-                    session_id: self.intent.session_id.clone(),
-                    projection_revision,
                     child_projection_epoch,
+                    ..sage_acp_core::ProjectionChangedV1::for_owner(
+                        &self.intent.owner,
+                        projection_revision,
+                    )
                 },
                 turn_notice,
             )

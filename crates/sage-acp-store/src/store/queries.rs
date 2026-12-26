@@ -10,7 +10,9 @@ use sage_acp_protocol::{
 use sage_db::database::Database;
 use serde::Serialize;
 
-use super::{StoreError, parse_turn_state, session_surface, terminal_reason};
+use super::{
+    StoreError, StoredName, facts::owner_params, rows::Rows, session_surface, terminal_reason,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,14 +44,10 @@ pub fn session_binding_id(
     database: &Database,
     session_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT binding_id FROM agent_sessions WHERE id=?1",
-            [session_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+    Ok(database.connection().maybe(
+        "SELECT binding_id FROM agent_sessions WHERE id=?1",
+        [session_id],
+    )?)
 }
 
 pub fn session_binding_ids<'a>(
@@ -59,13 +57,8 @@ pub fn session_binding_ids<'a>(
     let connection = database.connection();
     let mut out = HashMap::new();
     for id in session_ids {
-        if let Ok(Some(b)) = connection
-            .query_row(
-                "SELECT binding_id FROM agent_sessions WHERE id=?1",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()
+        if let Ok(Some(b)) =
+            connection.maybe("SELECT binding_id FROM agent_sessions WHERE id=?1", [id])
         {
             out.insert(id.to_owned(), b);
         }
@@ -73,46 +66,21 @@ pub fn session_binding_ids<'a>(
     out
 }
 
-pub fn session_is_live(
-    database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-) -> Result<bool, StoreError> {
-    let conn = database.read_connection();
-    let mut stmt = conn.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM agent_sessions
-         WHERE project_id=?1 AND chat_id=?2 AND id=?3
-           AND state IN ('created','starting','recovering','ready','active'))",
-    )?;
-    Ok(stmt.query_row(params![project_id, chat_id, session_id], |row| row.get(0))?)
-}
-
 pub fn latest_active_turn_for_chat(
     database: &Database,
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<(String, String, u64, String)>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT s.binding_id, t.session_id, t.runtime_epoch, t.id
-             FROM turns t
-             JOIN agent_sessions s ON s.id = t.session_id
-             WHERE t.project_id=?1 AND t.chat_id=?2
-               AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
-             ORDER BY t.created_at DESC LIMIT 1",
-            params![project_id, chat_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get::<_, i64>(2)?.max(0) as u64,
-                    row.get(3)?,
-                ))
-            },
-        )
-        .optional()?)
+    let turn: Option<(String, String, i64, String)> = database.connection().maybe(
+        "SELECT s.binding_id, t.session_id, t.runtime_epoch, t.id
+         FROM turns t
+         JOIN agent_sessions s ON s.id = t.session_id
+         WHERE t.project_id=?1 AND t.chat_id=?2
+           AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
+         ORDER BY t.created_at DESC LIMIT 1",
+        params![project_id, chat_id],
+    )?;
+    Ok(turn.map(|(binding, session, epoch, turn)| (binding, session, epoch.max(0) as u64, turn)))
 }
 
 pub fn session_capabilities_json(
@@ -121,14 +89,19 @@ pub fn session_capabilities_json(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            [session_id, project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+    capabilities_in(&database.connection(), session_id, project_id, chat_id)
+}
+
+fn capabilities_in(
+    connection: &Connection,
+    session_id: &str,
+    project_id: &str,
+    chat_id: &str,
+) -> Result<Option<String>, StoreError> {
+    Ok(connection.maybe(
+        "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
+        [session_id, project_id, chat_id],
+    )?)
 }
 
 pub fn undoable_turn_capabilities(
@@ -143,31 +116,9 @@ pub fn undoable_turn_capabilities(
     if !crate::is_undoable_turn(&connection, project, chat, session, turn)? {
         return Ok(None);
     }
-    connection
-        .query_row(
-            "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            [session, project, chat],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or(StoreError::Conflict { resource: "session" })
+    capabilities_in(&connection, session, project, chat)?
+        .ok_or(StoreError::Conflict("session"))
         .map(Some)
-}
-
-pub fn delegated_subthread_lineage(
-    database: &Database,
-    project_id: &str,
-    child_chat_id: &str,
-) -> Result<Option<(String, String)>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT parent_chat_id, root_chat_id FROM delegated_subthreads
-             WHERE project_id=?1 AND child_chat_id=?2",
-            params![project_id, child_chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?)
 }
 
 pub fn child_thread_parent_id(
@@ -179,10 +130,8 @@ pub fn child_thread_parent_id(
     runtime_epoch: i64,
     agent_key: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT o.parent_thread_id FROM acp_child_thread_bindings b
+    Ok(database.connection().maybe(
+        "SELECT o.parent_thread_id FROM acp_child_thread_bindings b
          JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
          WHERE b.item_id=?1 AND b.project_id=?2 AND b.chat_id=?3
            AND b.session_id=?4 AND b.runtime_epoch=?5
@@ -190,17 +139,15 @@ pub fn child_thread_parent_id(
            AND o.project_id=b.project_id AND o.chat_id=b.chat_id
            AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
            AND length(o.source) > 0",
-            params![
-                item_id,
-                project_id,
-                chat_id,
-                session_id,
-                runtime_epoch,
-                agent_key
-            ],
-            |row| row.get(0),
-        )
-        .optional()?)
+        params![
+            item_id,
+            project_id,
+            chat_id,
+            session_id,
+            runtime_epoch,
+            agent_key
+        ],
+    )?)
 }
 
 pub fn turn_client_intent_id(
@@ -208,14 +155,10 @@ pub fn turn_client_intent_id(
     session_id: &str,
     turn_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
-            params![session_id, turn_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+    Ok(database.connection().maybe(
+        "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
+        params![session_id, turn_id],
+    )?)
 }
 
 pub fn background_output_session_and_activity(
@@ -252,51 +195,13 @@ pub fn background_output_tool_payload(
     owner: &RuntimeOwner,
     external_item_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT payload_json FROM items
+    Ok(database.connection().maybe(
+        "SELECT payload_json FROM items
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4
                AND external_item_id=?5 AND kind='toolCall'
              ORDER BY rowid DESC LIMIT 1",
-            params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get() as i64,
-                external_item_id
-            ],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
-
-pub fn tool_output_spill_digest(
-    database: &Database,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-    item_id: &str,
-) -> Result<Option<String>, StoreError> {
-    let encoded: Option<String> = database
-        .read_connection()
-        .query_row(
-            "SELECT payload_json FROM items
-             WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4 AND kind='toolCall'
-             LIMIT 1",
-            params![item_id, project_id, chat_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(json) = encoded else { return Ok(None) };
-    match serde_json::from_str::<sage_acp_protocol::intent::NormalizedPayload>(&json) {
-        Ok(sage_acp_protocol::intent::NormalizedPayload::ToolCall { execution, .. }) => {
-            Ok(execution
-                .output_spill
-                .map(|spill| spill.digest.as_str().to_owned()))
-        }
-        _ => Ok(None),
-    }
+        owner_params![owner, external_item_id],
+    )?)
 }
 
 pub fn load_chat_statuses(
@@ -314,12 +219,23 @@ pub fn load_chat_statuses(
         let welcome = crate::legacy_welcome_turn_id(&connection, chat_id.as_str())?;
         match load_chat_status(&connection, project_id.clone(), chat_id, welcome.as_deref()) {
             Ok(status) => statuses.push(status),
-            Err(StoreError::Conflict { resource: "chat" }) => {}
+            Err(StoreError::Conflict("chat")) => {}
             Err(error) => return Err(error),
         }
     }
     Ok(statuses)
 }
+
+type StatusRow = (
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+);
 
 pub fn load_chat_status(
     connection: &Connection,
@@ -327,7 +243,8 @@ pub fn load_chat_status(
     chat_id: SageChatId,
     excluded_turn: Option<&str>,
 ) -> Result<ChatStatus, StoreError> {
-    let row = connection
+    let (title, state, updated_at, created_at, terminal_at, turn, session, epoch): StatusRow =
+        connection
         .prepare_cached(concat!(
                 "SELECT c.title,t.state,t.updated_at,t.created_at,t.terminal_at,t.id,t.session_id,t.runtime_epoch FROM chats c LEFT JOIN turns t ON t.id=(
                  SELECT latest.id FROM turns latest
@@ -348,28 +265,16 @@ pub fn load_chat_status(
                 chat_id.as_str(),
                 excluded_turn.unwrap_or("")
             ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                    row.get::<_, Option<i64>>(3)?,
-                    row.get::<_, Option<i64>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                    row.get::<_, Option<i64>>(7)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?
-        .ok_or(StoreError::Conflict { resource: "chat" })?;
-    let latest_turn = row
-        .1
+        .ok_or(StoreError::Conflict("chat"))?;
+    let latest_turn = state
         .map(|state| {
-            let state = parse_turn_state(&state)?;
-            let turn = row.5.as_deref().unwrap_or_default();
-            let session = row.6.as_deref().unwrap_or_default();
-            let runtime_epoch = row.7.unwrap_or_default();
+            let state = TurnState::stored(&state)?;
+            let turn = turn.as_deref().unwrap_or_default();
+            let session = session.as_deref().unwrap_or_default();
+            let runtime_epoch = epoch.unwrap_or_default();
             let terminal_reason =
                 terminal_reason::latest_kind(connection, turn, session, runtime_epoch)?;
             Ok::<_, StoreError>(TurnStatus {
@@ -378,7 +283,7 @@ pub fn load_chat_status(
                 interrupted_on_close: state == TurnState::Failed
                     && terminal_reason == Some(TurnTerminalReason::AppClosed),
                 terminal_reason,
-                background: row.4.is_some()
+                background: terminal_at.is_some()
                     && session_surface::runs_background_work_in(
                         connection,
                         project_id.as_str(),
@@ -387,16 +292,16 @@ pub fn load_chat_status(
                     )
                     .unwrap_or(false),
                 state,
-                updated_at: row.2.ok_or(StoreError::Corrupt("turn timestamp"))?,
-                created_at: row.3.ok_or(StoreError::Corrupt("turn timestamp"))?,
-                terminal_at: row.4,
+                updated_at: updated_at.ok_or(StoreError::Corrupt("turn timestamp"))?,
+                created_at: created_at.ok_or(StoreError::Corrupt("turn timestamp"))?,
+                terminal_at,
             })
         })
         .transpose()?;
     Ok(ChatStatus {
         project_id,
         chat_id,
-        title: SafeText::new("chatTitle", row.0).map_err(|_| StoreError::Corrupt("chat title"))?,
+        title: SafeText::new("chatTitle", title).map_err(|_| StoreError::Corrupt("chat title"))?,
         latest_turn,
     })
 }

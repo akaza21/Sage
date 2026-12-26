@@ -1,12 +1,4 @@
 //! Black-box contract tests for first-principles harness discovery in `sage-acp-core`.
-//!
-//! Contracts locked in:
-//! 1. Local NTFS junctions/symlinks and Windows `.bat`/`.cmd`/`.exe` case-insensitive filenames
-//!    validate via safe local canonicalization while UNC paths and relative traversals are rejected.
-//! 2. Multi-line `--version` output (with Node deprecation warnings) and prerelease semver tags
-//!    (`-beta.1`, `-rc.1`) parse cleanly across harnesses.
-//! 3. Multi-candidate PATH discovery falls through a broken/stale shim to a later working candidate
-//!    and `DisplayVersionCache` retains the resolved target without evicting across refreshes.
 
 use std::collections::HashMap;
 use std::fs;
@@ -20,12 +12,10 @@ use sage_acp_core::{
     enrich_installed_harness_versions_each_with_sources, revalidate_harness_version,
     validate_override_file,
 };
-use uuid::Uuid;
+use sage_test_support::{temp_dir::TestTempDir, test_wait::serial_process_guard};
 
-fn temp_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sage-disc-{label}-{}", Uuid::new_v4()));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+fn temp_dir(label: &str) -> TestTempDir {
+    TestTempDir::new(&format!("sage-disc-{label}"))
 }
 
 fn write_script(path: &Path, body: &str) {
@@ -74,7 +64,6 @@ fn local_junctions_case_insensitive_bat_and_unc_rejection_contracts() {
             );
         }
 
-        // UNC paths and relative traversals remain strictly refused.
         assert!(validate_override_file(Path::new(r"\\server\share\codex.exe")).is_err());
         assert!(validate_override_file(&root.join("..").join("codex.exe")).is_err());
         assert!(validate_override_file(&target_dir).is_err());
@@ -90,26 +79,21 @@ fn local_junctions_case_insensitive_bat_and_unc_rejection_contracts() {
         assert!(authentic_harness_file(&link, "codex"));
         assert!(validate_override_file(&root.join("..").join("codex")).is_err());
     }
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn multiline_and_prerelease_version_parsing_contracts() {
+    let _environment = serial_process_guard();
     let root = temp_dir("version-parse");
 
-    for (id, win_file, unix_file, l1, l2, expected) in [
+    for (id, warning, line, expected) in [
         (
             "claude-code",
-            "claude.cmd",
-            "claude",
             "(node:1234) [DEP0040] DeprecationWarning: punycode",
             "2.1.320-beta.1 (Claude Code)",
             "2.1.320-beta.1",
         ),
         (
-            "codex",
-            "codex.bat",
             "codex",
             "Checking for updates...",
             "codex-cli 0.177.3-rc.1",
@@ -117,25 +101,28 @@ fn multiline_and_prerelease_version_parsing_contracts() {
         ),
         (
             "pi",
-            "pi.cmd",
-            "pi",
             "(node:99) ExperimentalWarning: foo",
             "1.5.2-rc.2",
             "1.5.2-rc.2",
         ),
         (
             "opencode",
-            "opencode.cmd",
-            "opencode",
             "Notice: update available",
             "1.18.21-beta.4",
             "1.18.21-beta.4",
         ),
     ] {
+        let name = id.trim_end_matches("-code");
         let (file, body) = if cfg!(windows) {
-            (win_file, format!("@echo off\r\necho {l1}\r\necho {l2}\r\n"))
+            (
+                format!("{name}.cmd"),
+                format!("@echo off\r\necho {warning}\r\necho {line}\r\n"),
+            )
         } else {
-            (unix_file, format!("#!/bin/sh\necho '{l1}'\necho '{l2}'\n"))
+            (
+                name.to_owned(),
+                format!("#!/bin/sh\necho '{warning}'\necho '{line}'\n"),
+            )
         };
         let script = root.join(file);
         write_script(&script, &body);
@@ -145,12 +132,11 @@ fn multiline_and_prerelease_version_parsing_contracts() {
             "harness={id}"
         );
     }
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn multi_candidate_path_fallback_and_cache_retention_contract() {
+    let _environment = serial_process_guard();
     let root = temp_dir("path-fallback");
     let broken_dir = root.join("01-broken");
     let outdated_dir = root.join("02-outdated");
@@ -164,30 +150,30 @@ fn multi_candidate_path_fallback_and_cache_retention_contract() {
     let outdated_shim = outdated_dir.join(name);
     let working_shim = working_dir.join(name);
 
-    #[cfg(windows)]
-    {
-        write_script(&outdated_shim, "@echo off\r\necho 0.1.0\r\n");
-        write_script(&broken_shim, "@echo off\r\nexit /b 1\r\n");
-        write_script(&working_shim, "@echo off\r\necho 1.5.4\r\n");
-    }
-    #[cfg(not(windows))]
-    {
-        write_script(&broken_shim, "#!/bin/sh\nexit 1\n");
-        write_script(&outdated_shim, "#!/bin/sh\necho 0.1.0\n");
-        write_script(&working_shim, "#!/bin/sh\necho 1.5.4\n");
-    }
+    let (broken, working) = if cfg!(windows) {
+        ("@echo off\r\nexit /b 1\r\n", "@echo off\r\necho 1.5.4\r\n")
+    } else {
+        ("#!/bin/sh\nexit 1\n", "#!/bin/sh\necho 1.5.4\n")
+    };
+    write_script(&broken_shim, broken);
+    let outdated = working.replace("1.5.4", "0.1.0");
+    write_script(&outdated_shim, &outdated);
+    write_script(&working_shim, working);
 
     let prev_path = std::env::var_os("PATH");
     let joined_path =
         std::env::join_paths([&broken_dir, &outdated_dir, &working_dir]).expect("join PATH");
-    // SAFETY: integration test binary runs this single PATH-mutating test; restored before return.
+    // SAFETY: only this test changes the environment. Tests that look at `PATH` hold the same guard,
+    // and all other reads go through `std::env`, which locks them.
     unsafe { std::env::set_var("PATH", &joined_path) };
 
     sage_acp_core::look_for_installed_harnesses();
-    let present = discover_installed_harness_presence_with_overrides(&HashMap::new());
+    let gone = HashMap::from([("pi".to_owned(), root.join("removed").join(name))]);
+    let present = discover_installed_harness_presence_with_overrides(&gone);
     let pi_present: Vec<(InstalledHarness, DiscoverySource)> =
         present.into_iter().filter(|(h, _)| h.id == "pi").collect();
     assert_eq!(pi_present.len(), 1);
+    assert_eq!(pi_present[0].1, DiscoverySource::Path);
     assert_eq!(
         pi_present[0].0.executable.canonicalize().unwrap(),
         broken_shim.canonicalize().unwrap()
@@ -197,7 +183,7 @@ fn multi_candidate_path_fallback_and_cache_retention_contract() {
     let cache = DisplayVersionCache::open_persisted(cache_path.clone());
     let enriched = enrich_installed_harness_versions_each_with_sources(&pi_present, &cache, |_| {});
 
-    // SAFETY: restores the original `PATH` captured at the start of this test.
+    // SAFETY: the guard is still held.
     unsafe {
         if let Some(prev) = prev_path {
             std::env::set_var("PATH", prev);
@@ -214,12 +200,9 @@ fn multi_candidate_path_fallback_and_cache_retention_contract() {
         "discovery must pass over a broken and an outdated copy"
     );
 
-    // Persisted cache retains the working target across reloads.
     let reloaded = DisplayVersionCache::open_persisted(cache_path);
     let second = enrich_installed_harness_versions_each_with_sources(&enriched, &reloaded, |_| {});
     assert_eq!(second[0].0.version.as_deref(), Some("1.5.4"));
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -227,53 +210,39 @@ fn local_path_lookup_rejects_unc_and_traversal_while_resolving_local_binary() {
     use sage_acp_core::find_local_executable_in_path;
 
     let root = temp_dir("local-path-vault");
-    let local_bin = root.join("bin");
+    let local_bin = root.path().join("bin");
     fs::create_dir_all(&local_bin).unwrap();
-    #[cfg(windows)]
-    let shim = local_bin.join("op.cmd");
-    #[cfg(not(windows))]
-    let shim = local_bin.join("op");
-    fs::write(&shim, "ok").unwrap();
+    let file = |name: &str| {
+        if cfg!(windows) {
+            format!("{name}.cmd")
+        } else {
+            name.to_owned()
+        }
+    };
+    for name in ["op", "npm"] {
+        fs::write(local_bin.join(file(name)), "ok").unwrap();
+    }
+    let network = Path::new(r"\\evil-host\share\bin");
+    let path = |folders: &[&Path]| std::env::join_paths(folders).unwrap();
+    let npm = file("npm");
 
-    #[cfg(windows)]
-    let npm_shim = local_bin.join("npm.cmd");
-    #[cfg(not(windows))]
-    let npm_shim = local_bin.join("npm");
-    fs::write(&npm_shim, "ok").unwrap();
-
-    // UNC / network / relative PATH entries never resolve; local fallback still resolves
-    // both bare names ("op") and extension-bearing names ("npm.cmd", R4).
-    let unc_only = std::env::join_paths([std::path::Path::new(r"\\evil-host\share\bin")]).unwrap();
-    let npm_query = if cfg!(windows) { "npm.cmd" } else { "npm" };
-    assert_eq!(find_local_executable_in_path("op", Some(&unc_only)), None);
-    assert_eq!(
-        find_local_executable_in_path(npm_query, Some(&unc_only)),
-        None
-    );
-    let rel_only = std::env::join_paths([std::path::Path::new("relative-bin")]).unwrap();
-    assert_eq!(find_local_executable_in_path("op", Some(&rel_only)), None);
-
-    let mixed = std::env::join_paths([
-        std::path::Path::new(r"\\evil-host\share\bin"),
-        local_bin.as_path(),
-    ])
-    .unwrap();
-    assert_eq!(
-        find_local_executable_in_path("op", Some(&mixed)),
-        Some(shim.canonicalize().unwrap())
-    );
-    assert_eq!(
-        find_local_executable_in_path(npm_query, Some(&mixed)),
-        Some(npm_shim.canonicalize().unwrap())
-    );
-    for bad_name in ["", "../op", r"sub\op", "sub/op", "."] {
+    for folder in [network, Path::new("relative-bin")] {
+        for name in ["op", npm.as_str()] {
+            let found = find_local_executable_in_path(name, Some(&path(&[folder])));
+            assert_eq!(found, None, "{name} in {}", folder.display());
+        }
+    }
+    let mixed = path(&[network, &local_bin]);
+    for (name, target) in [("op", file("op")), (npm.as_str(), npm.clone())] {
         assert_eq!(
-            find_local_executable_in_path(bad_name, Some(&mixed)),
-            None,
-            "must reject non-basename {bad_name:?}"
+            find_local_executable_in_path(name, Some(&mixed)),
+            Some(local_bin.join(target).canonicalize().unwrap())
         );
     }
-    let _ = fs::remove_dir_all(&root);
+    for bad_name in ["", "../op", r"sub\op", "sub/op", "."] {
+        let found = find_local_executable_in_path(bad_name, Some(&mixed));
+        assert_eq!(found, None, "{bad_name:?}");
+    }
 }
 
 #[test]
@@ -325,7 +294,6 @@ fn macos_app_bundle_nvm_default_sort_and_install_roots_contract() {
     assert!(
         unix_npm_global_roots(Some(h), None, &nvm).contains(&v20.parent().unwrap().join("lib"))
     );
-    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -346,5 +314,58 @@ fn a_desktop_start_searches_the_missing_folders_after_its_own() {
     assert_eq!(search_path_with(&completed, [added.clone(), own]), None);
     let full = "a".repeat(32_760);
     assert_eq!(search_path_with(full.as_ref(), [added]), None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_program_that_is_updated_or_removed_is_noticed_behind_its_launcher() {
+    let _environment = serial_process_guard();
+    let root = temp_dir("programs");
+    let (launcher, script) = (root.join("codex.cmd"), root.join("codex.js"));
+    fs::write(&launcher, "@node  \"%~dp0\\codex.js\" %*").unwrap();
+    fs::write(&script, "old").unwrap();
+    let overrides = HashMap::from([("codex".to_owned(), launcher)]);
+    let programs = || sage_acp_core::installed_programs(&overrides);
+    let old = programs();
+    assert_eq!(programs(), old);
+    fs::write(&script, "newer").unwrap();
+    let updated = programs();
+    assert_ne!(updated, old);
+    fs::remove_file(&script).unwrap();
+    assert_ne!(programs(), updated);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn launchers_of_every_package_manager_lead_to_what_they_start() {
+    let root = temp_dir("shim-target");
+    let script = root.join("global/node_modules/@openai/codex/bin/codex.js");
+    let program = root.join("node_modules/claude-code/bin/claude.exe");
+    let write = |path: &Path, contents: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    };
+    write(&script, "");
+    write(&program, "");
+    write(&root.join("node.exe"), "");
+    let pnpm = "@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\global\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n)";
+    let yarn = "@\"%~dp0\\..\\global\\node_modules\\.bin\\codex.cmd\"   %*\r\n";
+    let yarn_inner = "@node  \"%~dp0\\..\\@openai\\codex\\bin\\codex.js\" %*\r\n";
+    let npm = "SET dp0=%~dp0\r\n\"%dp0%\\node_modules\\claude-code\\bin\\claude.exe\"   %*\r\n";
+    let missing = "@\"%~dp0\\gone\\codex.js\" %*\r\n";
+    write(&root.join("global/node_modules/.bin/codex.cmd"), yarn_inner);
+    for (launcher, contents, target) in [
+        ("codex.cmd", pnpm, Some(&script)),
+        ("bin/codex.cmd", yarn, Some(&script)),
+        ("claude.cmd", npm, Some(&program)),
+        ("gone.cmd", missing, None),
+    ] {
+        write(&root.join(launcher), contents);
+        assert_eq!(
+            sage_acp_core::shim_target(&root.join(launcher)),
+            target.map(|target| target.canonicalize().unwrap()),
+            "{launcher}"
+        );
+    }
     let _ = fs::remove_dir_all(&root);
 }

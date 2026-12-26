@@ -1,10 +1,7 @@
 use std::sync::Arc;
 
 use sage_acp_core::RuntimeFactory;
-use sage_acp_protocol::{
-    contract::{RequiredText, SchemaVersionV1},
-    intent::CapabilitySnapshotV1,
-};
+use sage_acp_protocol::{contract::RequiredText, intent::CapabilitySnapshotV1};
 use sage_binding_claude::sdk::{
     CLAUDE_SDK_BINDING_ID, ClaudeSdkBindingRegistration, ClaudeSdkRuntimeFactory,
 };
@@ -16,31 +13,17 @@ use super::{
 
 pub(super) fn record(registration: Arc<ClaudeSdkBindingRegistration>) -> BindingRecord {
     BindingRecord {
-        harness_id: "claude-code",
-        binding_id: CLAUDE_SDK_BINDING_ID,
-        wire: None,
-        root_policy: RootPolicy::Claude,
-        session_operations_enabled: true,
-        admission: Admission::ClaudeSdk(registration),
-        launch_factory,
-        supported_capabilities: capabilities,
-        turn_dispatch: crate::service::AcpService::send_session_turn,
-        cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-        close_dispatch: crate::service::AcpService::close_session,
         launch_effort: Some(sage_binding_claude::sdk::launch_effort_option),
         model_provider: ModelProvider::ClaudeAdapter,
         auth_provider: AuthProvider::Claude,
+        ..BindingRecord::new(
+            ("claude-code", CLAUDE_SDK_BINDING_ID),
+            RootPolicy::Claude,
+            Admission::ClaudeSdk(registration),
+            launch_factory,
+            capabilities,
+        )
     }
-}
-
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-pub(super) fn fixture_record(
-    selection: sage_acp_core::FixtureSelection,
-) -> Result<BindingRecord, sage_acp_core::AdapterRuntimeError> {
-    let registration = ClaudeSdkBindingRegistration::desktop_fixture(selection)?;
-    let mut record = record(Arc::new(registration));
-    record.auth_provider = AuthProvider::None;
-    Ok(record)
 }
 
 fn launch_factory(
@@ -69,20 +52,9 @@ fn capabilities(
 
 fn ceiling(version: &str) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable> {
     Ok(CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", "1")
-            .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
-        new_session: true,
         resume_session: true,
-        load_session: false,
-        close_session: false,
-        prompt: true,
-        cancel: true,
         rewind: sage_binding_claude::sdk::rewind_capability(version),
         native_session_compact: true,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
         background_task_output_read: true,
         goal: sage_acp_protocol::intent::GoalCapabilities {
             set: true,
@@ -90,16 +62,15 @@ fn ceiling(version: &str) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnava
             ..Default::default()
         },
         active_turn_steer: true,
-        child_conversation_projection: false,
         child_transcript_read: true,
         permission_reject_reason: true,
         model_change_during_turn: true,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
         prompt_resources: true,
         prompt_images: true,
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(
+            RequiredText::new("protocolVersion", "1")
+                .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
+        )
     })
 }
 

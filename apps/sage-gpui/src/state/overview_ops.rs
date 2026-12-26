@@ -1,9 +1,26 @@
 //! Overview dismissal, Goal mutation, Image/Diagram Lightbox,
 //! and referenced-thread return pill helpers on `WorkbenchState`.
 
-use gpui::Context;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use super::{ImageLightboxState, LightboxImageItem, ReferencedThreadReturn, WorkbenchState};
+use gpui::{App, Context};
+
+use super::{
+    ImageLightboxState, LightboxHiResDiagram, LightboxHiResKey, LightboxImageItem,
+    ReferencedThreadReturn, WorkbenchState,
+};
+use crate::editor::image_tab::drop_render_image;
+use crate::mermaid::{ViewportDrawing, ViewportRasterSpec};
+
+impl ImageLightboxState {
+    fn forget_drawing(&mut self, cx: &mut App) {
+        self.hi_res_gen_live.fetch_add(1, Ordering::AcqRel);
+        if let Some(old) = self.hi_res_diagram.take() {
+            drop_render_image(old.diagram.render_image, cx);
+        }
+    }
+}
 
 impl WorkbenchState {
     /// Triggers a native session Goal mutation (`Pause` / `Clear`) for the active chat.
@@ -38,153 +55,81 @@ impl WorkbenchState {
         if images.is_empty() {
             return;
         }
-        if let Some(prev) = self.lightbox.take() {
-            prev.hi_res_gen_live
-                .store(u64::MAX, std::sync::atomic::Ordering::Release);
-            if let Some(old) = prev.hi_res_diagram {
-                crate::editor::image_tab::drop_render_image(old.image, cx);
-            }
+        if let Some(prev) = &mut self.lightbox {
+            prev.forget_drawing(cx);
         }
         let idx = active_index.min(images.len() - 1);
         self.lightbox = Some(ImageLightboxState {
             images,
             active_index: idx,
             hi_res_diagram: None,
-            hi_res_gen: 0,
-            hi_res_gen_live: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            hi_res_gen_live: Arc::default(),
         });
         cx.notify();
     }
 
     pub fn request_lightbox_hi_res(
         &mut self,
-        key: crate::state::LightboxHiResKey,
-        is_raw_svg: bool,
-        spec: crate::mermaid::ViewportRasterSpec,
-        debounce_ms: u64,
+        key: LightboxHiResKey,
+        spec: ViewportRasterSpec,
+        waits: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(lb) = &mut self.lightbox else {
+        let Some(lb) = &self.lightbox else { return };
+        let Some((source, _)) = lb.images.get(key.0).and_then(|i| i.diagram_source.clone()) else {
             return;
         };
-        lb.hi_res_gen = lb.hi_res_gen.wrapping_add(1);
-        let my_gen = lb.hi_res_gen;
-        lb.hi_res_gen_live
-            .store(my_gen, std::sync::atomic::Ordering::Release);
-        let gen_live = lb.hi_res_gen_live.clone();
-        let svg = cx.svg_renderer();
-        let (source, dark) = (key.1.clone(), key.2);
+        let drawing = ViewportDrawing {
+            source,
+            id: key.1,
+            spec,
+            waits,
+            generation: lb.hi_res_gen_live.fetch_add(1, Ordering::AcqRel) + 1,
+            live_generation: Arc::clone(&lb.hi_res_gen_live),
+        };
         cx.spawn(async move |this, cx| {
-            if debounce_ms > 0 {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(debounce_ms))
-                    .await;
-                if gen_live.load(std::sync::atomic::Ordering::Acquire) != my_gen {
-                    return;
-                }
-            }
-            let gen_bg = gen_live.clone();
-            let rendered = cx
-                .background_executor()
-                .spawn(async move {
-                    if gen_bg.load(std::sync::atomic::Ordering::Acquire) != my_gen {
-                        return Ok(None);
-                    }
-                    crate::mermaid::rasterize_diagram_for_viewport(
-                        &source, is_raw_svg, dark, spec, &svg,
-                    )
-                    .map(Some)
-                })
-                .await;
-            match rendered {
-                Ok(Some(entry)) => {
-                    cx.update(|cx| {
-                        if let Some(ent) = this.upgrade() {
-                            ent.update(cx, |s, cx| {
-                                s.set_lightbox_hi_res(
-                                    super::LightboxHiResDiagram {
-                                        key,
-                                        image: entry.render_image,
-                                        width: entry.width,
-                                        height: entry.height,
-                                        crop: entry.crop,
-                                        text_overlay: entry.text_overlay,
-                                        hit_index: entry.hit_index,
-                                    },
-                                    my_gen,
-                                    cx,
-                                );
-                            });
-                        } else {
-                            crate::editor::image_tab::drop_render_image(entry.render_image, cx);
-                        }
-                    });
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    tracing::debug!(error = %err, "lightbox diagram raster failed");
-                }
+            if let Some(diagram) = drawing.draw(cx).await {
+                let shows = LightboxHiResDiagram { key, diagram };
+                this.update(cx, |s, cx| s.set_lightbox_hi_res(shows, cx))
+                    .ok();
             }
         })
         .detach();
     }
 
-    pub fn set_lightbox_hi_res(
-        &mut self,
-        diagram: super::LightboxHiResDiagram,
-        gen_id: u64,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(lb) = &mut self.lightbox else {
-            crate::editor::image_tab::drop_render_image(diagram.image, cx);
-            return;
-        };
-        let cur = lb.active_index % lb.images.len().max(1);
-        let matches_active = lb.hi_res_gen == gen_id
-            && cur == diagram.key.0
-            && lb
-                .images
-                .get(cur)
-                .and_then(|item| item.diagram_source.as_ref().map(|(s, _)| s.as_str()))
-                == Some(diagram.key.1.as_str());
-        if !matches_active {
-            crate::editor::image_tab::drop_render_image(diagram.image, cx);
-            return;
+    pub fn set_lightbox_hi_res(&mut self, drawn: LightboxHiResDiagram, cx: &mut Context<Self>) {
+        if let Some(lb) = &mut self.lightbox {
+            if let Some(old) = lb.hi_res_diagram.replace(drawn) {
+                drop_render_image(old.diagram.render_image, cx);
+            }
+            cx.notify();
         }
-        if let Some(old) = lb.hi_res_diagram.replace(diagram) {
-            crate::editor::image_tab::drop_render_image(old.image, cx);
-        }
-        cx.notify();
     }
 
     pub fn step_lightbox(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if let Some(lb) = &mut self.lightbox
+        if let Some(lb) = &self.lightbox
             && !lb.images.is_empty()
         {
             let len = lb.images.len();
-            lb.active_index = if delta >= 0 {
-                (lb.active_index + 1) % len
-            } else {
-                (lb.active_index + len - 1) % len
-            };
-            lb.hi_res_gen = lb.hi_res_gen.wrapping_add(1);
-            lb.hi_res_gen_live
-                .store(lb.hi_res_gen, std::sync::atomic::Ordering::Release);
-            if let Some(old) = lb.hi_res_diagram.take() {
-                crate::editor::image_tab::drop_render_image(old.image, cx);
-            }
+            let by = if delta >= 0 { 1 } else { len - 1 };
+            self.show_lightbox_image((lb.active_index + by) % len, cx);
+        }
+    }
+
+    pub fn show_lightbox_image(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(lb) = &mut self.lightbox
+            && lb.active_index != index
+        {
+            lb.active_index = index;
+            lb.forget_drawing(cx);
             cx.notify();
         }
     }
 
     pub fn close_lightbox(&mut self, cx: &mut Context<Self>) -> bool {
         crate::popover::PopoverDismissRegistry::unregister("image-lightbox", cx);
-        if let Some(prev) = self.lightbox.take() {
-            prev.hi_res_gen_live
-                .store(u64::MAX, std::sync::atomic::Ordering::Release);
-            if let Some(old) = prev.hi_res_diagram {
-                crate::editor::image_tab::drop_render_image(old.image, cx);
-            }
+        if let Some(mut prev) = self.lightbox.take() {
+            prev.forget_drawing(cx);
             if crate::mermaid::viewport_raster_pool_bytes() == 0 {
                 crate::mermaid::clear_parsed_svg_cache();
             }
@@ -236,7 +181,7 @@ impl WorkbenchState {
     }
 
     /// Focuses `chat_id` first when clicked from a non-active split pane, then opens the right-pane
-    /// Artifacts lens focused on `focus` so `sync_right_pane_tabs_for_chat` never clobbers it (`A3`).
+    /// Artifacts lens focused on `focus` so `sync_right_pane_tabs` never clobbers it (`A3`).
     pub fn open_chat_artifact_in_right_pane(
         &mut self,
         chat_id: Option<&str>,

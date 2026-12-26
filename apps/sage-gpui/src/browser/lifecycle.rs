@@ -12,8 +12,9 @@ pub use keep_alive::{KeepAliveRule, KeepAliveTabRef};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// Hidden safety ceiling per project (not a user-facing quota; protects OS handles).
-pub const MAX_BROWSER_TABS_PER_PROJECT: usize = 100;
+/// Hidden safety ceiling per chat (not a user-facing quota; protects OS handles).
+pub const MAX_BROWSER_TABS_PER_CHAT: usize = 100;
+pub(crate) const MAX_BROWSER_TABS: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrowserTabState {
@@ -80,6 +81,14 @@ impl TabSlot {
     fn has_awake_reason(&self) -> bool {
         self.visible || self.is_playing_unmuted()
     }
+
+    fn sync_freeze_timer(&mut self, now: Instant) {
+        if self.has_awake_reason() {
+            self.hidden_since = None;
+        } else {
+            self.hidden_since.get_or_insert(now);
+        }
+    }
 }
 
 /// Deterministic single owner of browser tab lifecycle transitions (`Awake`/`Frozen`/`Unloaded`/`Waking`).
@@ -118,14 +127,11 @@ impl BrowserTabLifecycle {
         let Some(slot) = self.tabs.get(&id) else {
             return Vec::new();
         };
-        let mut out = Vec::with_capacity(2);
-        if slot.visible {
-            out.push(AwakeReason::Visible);
-        }
-        if slot.is_playing_unmuted() {
-            out.push(AwakeReason::PlayingAudio);
-        }
-        out
+        let visible = slot.visible.then_some(AwakeReason::Visible);
+        let playing = slot
+            .is_playing_unmuted()
+            .then_some(AwakeReason::PlayingAudio);
+        visible.into_iter().chain(playing).collect()
     }
 
     pub fn frozen_count(&self) -> usize {
@@ -152,15 +158,6 @@ impl BrowserTabLifecycle {
 
     pub fn remove(&mut self, id: u64) {
         self.tabs.remove(&id);
-    }
-
-    /// Marks whether a tab is backed by a `keep_alive` pinned app (`T2.1`): it still freezes at
-    /// `freeze_after` (0% CPU) and still yields to `max_memory_bytes`, but skips `unload_after_frozen`
-    /// and LRU `max_frozen_tabs` eviction.
-    pub fn set_keep_alive(&mut self, id: u64, keep_alive: bool) {
-        if let Some(slot) = self.tabs.get_mut(&id) {
-            slot.keep_alive = keep_alive;
-        }
     }
 
     pub fn is_keep_alive(&self, id: u64) -> bool {
@@ -216,33 +213,23 @@ impl BrowserTabLifecycle {
         }
         let ids: Vec<u64> = self.tabs.keys().copied().collect();
         for id in ids {
-            let is_vis = Some(id) == active_visible_id;
-            let (prev_state, need_wake) = {
-                let Some(slot) = self.tabs.get_mut(&id) else {
-                    continue;
-                };
-                let was_vis = slot.visible;
-                slot.visible = is_vis;
-                if is_vis {
-                    self.use_seq = self.use_seq.wrapping_add(1);
-                    slot.last_used_seq = self.use_seq;
-                    slot.hidden_since = None;
-                    slot.frozen_since = None;
-                    let wake = slot.state == BrowserTabState::Frozen
-                        || (slot.state == BrowserTabState::Unloaded && !was_vis);
-                    (slot.state, wake)
-                } else {
-                    let should_arm = slot.state == BrowserTabState::Awake
-                        && !slot.has_awake_reason()
-                        && slot.hidden_since.is_none();
-                    if should_arm {
-                        slot.hidden_since = Some(now);
-                    }
-                    (slot.state, false)
-                }
+            let Some(slot) = self.tabs.get_mut(&id) else {
+                continue;
             };
-            if need_wake {
-                let from_frozen = prev_state == BrowserTabState::Frozen;
+            let is_visible = Some(id) == active_visible_id;
+            let was_visible = std::mem::replace(&mut slot.visible, is_visible);
+            if !is_visible {
+                if slot.state == BrowserTabState::Awake && !slot.has_awake_reason() {
+                    slot.hidden_since.get_or_insert(now);
+                }
+                continue;
+            }
+            self.use_seq = self.use_seq.wrapping_add(1);
+            slot.last_used_seq = self.use_seq;
+            slot.hidden_since = None;
+            slot.frozen_since = None;
+            let from_frozen = slot.state == BrowserTabState::Frozen;
+            if from_frozen || (slot.state == BrowserTabState::Unloaded && !was_visible) {
                 self.set_state(id, BrowserTabState::Waking);
                 actions.push(LifecycleAction::Wake { id, from_frozen });
             }
@@ -257,25 +244,32 @@ impl BrowserTabLifecycle {
         if let Some(slot) = self.tabs.get_mut(&id) {
             slot.frozen_since = None;
             slot.pre_thawed = false;
-            if slot.has_awake_reason() {
-                slot.hidden_since = None;
-            } else if slot.hidden_since.is_none() {
-                slot.hidden_since = Some(now);
-            }
+            slot.sync_freeze_timer(now);
         }
     }
 
     /// Forces a tab back to `Unloaded` (for example after idle eviction or worker crash).
     pub fn mark_unloaded(&mut self, id: u64) {
-        if self.tabs.contains_key(&id) {
-            self.set_state(id, BrowserTabState::Unloaded);
-            if let Some(slot) = self.tabs.get_mut(&id) {
-                slot.audible = false;
-                slot.hidden_since = None;
-                slot.frozen_since = None;
-                slot.pre_thawed = false;
-            }
+        self.unload(id);
+        if let Some(slot) = self.tabs.get_mut(&id) {
+            slot.audible = false;
+            slot.pre_thawed = false;
         }
+    }
+
+    fn unload(&mut self, id: u64) {
+        self.set_state(id, BrowserTabState::Unloaded);
+        if let Some(slot) = self.tabs.get_mut(&id) {
+            slot.frozen_since = None;
+            slot.hidden_since = None;
+        }
+    }
+
+    fn ids_where(&self, matches: impl Fn(&TabSlot) -> bool) -> Vec<u64> {
+        let found = self.tabs.iter().filter(|(_, slot)| matches(slot));
+        let mut ids: Vec<u64> = found.map(|(&id, _)| id).collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// Updates a tab's audio/mute state; hidden tabs playing unmuted audio stay `Awake` and arm
@@ -287,11 +281,7 @@ impl BrowserTabLifecycle {
         slot.audible = audible;
         slot.muted = muted;
         if slot.state == BrowserTabState::Awake {
-            if slot.has_awake_reason() {
-                slot.hidden_since = None;
-            } else if slot.hidden_since.is_none() {
-                slot.hidden_since = Some(now);
-            }
+            slot.sync_freeze_timer(now);
         }
     }
 
@@ -322,19 +312,14 @@ impl BrowserTabLifecycle {
     /// Advances freeze, 30-min unload, LRU-8 frozen cap, and 1.5 GiB memory-cap eviction.
     pub fn tick(&mut self, now: Instant, total_memory_bytes: u64) -> Vec<LifecycleAction> {
         let mut actions = Vec::new();
-        let mut to_freeze: Vec<u64> = self
-            .tabs
-            .iter()
-            .filter_map(|(&id, slot)| {
-                (slot.state == BrowserTabState::Awake
-                    && !slot.has_awake_reason()
-                    && slot.hidden_since.is_some_and(|since| {
-                        now.saturating_duration_since(since) >= self.policy.freeze_after
-                    }))
-                .then_some(id)
-            })
-            .collect();
-        to_freeze.sort_unstable();
+        let passed = |since: Option<Instant>, limit: Duration| {
+            since.is_some_and(|since| now.saturating_duration_since(since) >= limit)
+        };
+        let to_freeze = self.ids_where(|slot| {
+            slot.state == BrowserTabState::Awake
+                && !slot.has_awake_reason()
+                && passed(slot.hidden_since, self.policy.freeze_after)
+        });
         for id in to_freeze {
             self.set_state(id, BrowserTabState::Frozen);
             if let Some(slot) = self.tabs.get_mut(&id) {
@@ -343,39 +328,23 @@ impl BrowserTabLifecycle {
             actions.push(LifecycleAction::Freeze(id));
         }
 
-        let mut to_unload: Vec<u64> = self
-            .tabs
-            .iter()
-            .filter_map(|(&id, slot)| {
-                (slot.state == BrowserTabState::Frozen
-                    && !slot.keep_alive
-                    && slot.frozen_since.is_some_and(|since| {
-                        now.saturating_duration_since(since) >= self.policy.unload_after_frozen
-                    }))
-                .then_some(id)
-            })
-            .collect();
-        to_unload.sort_unstable();
+        let to_unload = self.ids_where(|slot| {
+            slot.state == BrowserTabState::Frozen
+                && !slot.keep_alive
+                && passed(slot.frozen_since, self.policy.unload_after_frozen)
+        });
         for id in to_unload {
-            self.set_state(id, BrowserTabState::Unloaded);
-            if let Some(slot) = self.tabs.get_mut(&id) {
-                slot.frozen_since = None;
-                slot.hidden_since = None;
-            }
+            self.unload(id);
             actions.push(LifecycleAction::Unload(id));
         }
 
         let over_mem = total_memory_bytes > self.policy.max_memory_bytes;
-        let mut frozen_lru: Vec<(bool, u64, u64)> = self
+        let frozen = self
             .tabs
             .iter()
-            .filter_map(|(&id, slot)| {
-                (slot.state == BrowserTabState::Frozen).then_some((
-                    slot.keep_alive,
-                    slot.last_used_seq,
-                    id,
-                ))
-            })
+            .filter(|(_, slot)| slot.state == BrowserTabState::Frozen);
+        let mut frozen_lru: Vec<(bool, u64, u64)> = frozen
+            .map(|(&id, slot)| (slot.keep_alive, slot.last_used_seq, id))
             .collect();
         frozen_lru.sort_unstable();
         let normal_n = frozen_lru.iter().filter(|(ka, _, _)| !*ka).count();
@@ -389,11 +358,7 @@ impl BrowserTabLifecycle {
             excess
         };
         for (_, _, id) in frozen_lru.into_iter().take(evict_n) {
-            self.set_state(id, BrowserTabState::Unloaded);
-            if let Some(slot) = self.tabs.get_mut(&id) {
-                slot.frozen_since = None;
-                slot.hidden_since = None;
-            }
+            self.unload(id);
             actions.push(LifecycleAction::Unload(id));
         }
         actions
@@ -401,21 +366,15 @@ impl BrowserTabLifecycle {
 
     /// Earliest next deadline at which `tick` will have work to do (for timer scheduling).
     pub fn next_deadline(&self) -> Option<Instant> {
-        let mut earliest: Option<Instant> = None;
-        for slot in self.tabs.values() {
-            let cand = match slot.state {
-                BrowserTabState::Awake if !slot.has_awake_reason() => {
-                    slot.hidden_since.map(|t| t + self.policy.freeze_after)
-                }
-                BrowserTabState::Frozen if !slot.keep_alive => slot
-                    .frozen_since
-                    .map(|t| t + self.policy.unload_after_frozen),
-                _ => None,
-            };
-            if let Some(t) = cand {
-                earliest = Some(earliest.map_or(t, |cur| cur.min(t)));
+        let deadline = |slot: &TabSlot| match slot.state {
+            BrowserTabState::Awake if !slot.has_awake_reason() => {
+                slot.hidden_since.map(|t| t + self.policy.freeze_after)
             }
-        }
-        earliest
+            BrowserTabState::Frozen if !slot.keep_alive => slot
+                .frozen_since
+                .map(|t| t + self.policy.unload_after_frozen),
+            _ => None,
+        };
+        self.tabs.values().filter_map(deadline).min()
     }
 }

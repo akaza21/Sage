@@ -28,10 +28,7 @@ pub struct ContentProbe {
 
 impl NativeResourceMapper {
     pub fn probe(&self, resource: &SafeResourceRef) -> Option<ContentProbe> {
-        let root = self
-            .roots
-            .iter()
-            .find(|root| root.root_id == resource.root_id)?;
+        let root = self.root(resource)?;
         Some(ContentProbe {
             root: root.native_root.clone(),
             identity: root.identity,

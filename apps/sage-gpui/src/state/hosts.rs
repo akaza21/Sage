@@ -20,10 +20,10 @@ use sage_host_protocol::id::{HostId, HostInstanceId, RemoteOsKind};
 use sage_host_protocol::route::HostConnectionState;
 use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummaryCache};
 
+use super::browser_tabs::ChatRightPaneTabs;
 use super::repo_state_ops::empty_repo_status;
 use super::{
-    BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, RightPaneLens, ThreadList, ThreadRow,
-    WorkbenchState,
+    BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadList, ThreadRow, WorkbenchState,
 };
 use crate::runtime::{BackendRuntime, listed_threads_from_bootstrap};
 
@@ -49,7 +49,7 @@ pub struct HostWorkspaceSnapshot {
     pub editor_tabs: Vec<EditorTab>,
     pub active_editor_tab_id: Option<String>,
     pub browser_tabs: Vec<BrowserTabMeta>,
-    pub right_pane_tabs_by_chat: Vec<(String, Vec<RightPaneLens>, Option<RightPaneLens>)>,
+    pub(crate) chat_right_pane_tabs: ChatRightPaneTabs,
 }
 
 impl Default for HostWorkspaceSnapshot {
@@ -76,7 +76,7 @@ impl Default for HostWorkspaceSnapshot {
             editor_tabs: Vec::new(),
             active_editor_tab_id: None,
             browser_tabs: Vec::new(),
-            right_pane_tabs_by_chat: Vec::new(),
+            chat_right_pane_tabs: ChatRightPaneTabs::default(),
         }
     }
 }

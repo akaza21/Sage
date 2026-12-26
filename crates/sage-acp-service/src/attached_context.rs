@@ -10,8 +10,6 @@ use sage_browser::BrowserElement;
 use sage_images::attachment::ImageAttachedContext;
 
 pub(crate) use super::attached_context_artifact::ArtifactAnnotationContext;
-pub use super::attached_context_render::effective_prompt;
-use super::attached_context_render::{browser_elements, repeated_number};
 
 pub type AttachedContexts = BoundedVec<AttachedContext, ATTACHED_CONTEXT_LIMIT>;
 
@@ -174,26 +172,6 @@ impl DiffLineCommentContext {
             )
         }
     }
-
-    pub fn validate_line_exists(
-        &self,
-        old_text: &str,
-        new_text: &str,
-    ) -> Result<(), AttachedContextError> {
-        let selected = match self.side {
-            DiffLineSide::Old => old_text,
-            DiffLineSide::New => new_text,
-        };
-        let line_count = if selected.is_empty() {
-            0
-        } else {
-            selected.split_inclusive('\n').count() as u64
-        };
-        if self.end_line > line_count {
-            return Err(AttachedContextError::LineRange);
-        }
-        Ok(())
-    }
 }
 
 impl<'de> Deserialize<'de> for DiffLineCommentContext {
@@ -269,4 +247,23 @@ pub fn admit_browser_elements(contexts: &AttachedContexts) -> Result<(), Browser
         return Err(BrowserElementRefusal::Unredacted);
     }
     Ok(())
+}
+
+fn browser_elements(contexts: &AttachedContexts) -> Vec<&BrowserElement> {
+    contexts
+        .as_slice()
+        .iter()
+        .filter_map(|context| match context {
+            AttachedContext::BrowserElement(element) => Some(element),
+            _ => None,
+        })
+        .collect()
+}
+
+fn repeated_number(elements: &[&BrowserElement]) -> bool {
+    (1..elements.len()).any(|index| {
+        elements[..index]
+            .iter()
+            .any(|earlier| earlier.ordinal == elements[index].ordinal)
+    })
 }

@@ -1,27 +1,28 @@
-//! Full-window interactive Image & Diagram Lightbox overlay:
-//! Zoom (`-` / `100%` / `+` / `Fit` + `Ctrl+Wheel`), Drag-to-pan, double-click Fit,
-//! Copy, Export SVG/PNG, Prev/Next, `Esc` / scrim close, and 720p-safe responsive height.
-
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, Styled as _, ViewElement, Window, div, hsla,
+    ParentElement as _, RenderImage, RenderOnce, Styled as _, ViewElement, Window, div, hsla,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::lightbox_thumbs::{
-    LightboxKeyTrack, LightboxMenuCtx, LightboxStageCtx, decode_lightbox_item,
-    decoded_image_dimensions, render_lightbox_more_popover, render_lightbox_stage,
+    LightboxKeyTrack, LightboxPicture, decode_lightbox_item, decoded_image_dimensions,
     render_lightbox_thumbs,
 };
+use super::overview_parts::count_pill;
+use crate::mermaid::zoom_pan::{ZoomPanState, compute_lightbox_open_view};
 use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
-use crate::popover::{PopoverDismissRegistry, bounds_tracker};
-use crate::state::{ImageLightboxState, LightboxImageItem, WorkbenchState};
+use crate::mermaid::{
+    DiagramId, ViewportKey, compute_diagram_display_layout, compute_viewport_raster_plan,
+    known_diagram_size, menu_button,
+};
+use crate::popover::PopoverDismissRegistry;
+use crate::state::{ImageLightboxState, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, picks, tinted_icon, words};
 
 struct LightboxView {
     lb: ImageLightboxState,
@@ -57,209 +58,108 @@ pub(super) fn render_image_lightbox(
 
 impl RenderOnce for LightboxView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let len = self.lb.images.len();
-        let cur = self.lb.active_index % len;
-        let current = &self.lb.images[cur];
-        let p = self.palette;
+        let (images, p) = (&self.lb.images, self.palette);
+        let cur = self.lb.active_index % images.len();
+        let current = &images[cur];
+        let decoded = self.current_decoded.as_ref();
+        let decoded_size = || decoded.and_then(|image| decoded_image_dimensions(image));
 
         let track = window.use_keyed_state("sage-lb-key", cx, |_, _| LightboxKeyTrack::default());
-        let st_vp = window.use_keyed_state("sage-lb-stage", cx, |_, _| ZoomStageState::default());
-        let scale = window.scale_factor();
-        let inv_scale = 1.0 / scale.clamp(1.0, 3.0);
-        let stage_bounds = st_vp.read(cx).bounds.get();
-        let (stage_w, stage_h) = stage_bounds
-            .map(|b| {
+        let stage = window.use_keyed_state("sage-lb-stage", cx, |_, _| ZoomStageState::default());
+        let (scale, room) = (window.scale_factor(), window.viewport_size());
+        let stage_size = stage.read(cx).bounds.get().map_or_else(
+            || {
+                let (w, h) = (f32::from(room.width), f32::from(room.height));
                 (
-                    f32::from(b.size.width).max(320.0),
-                    f32::from(b.size.height).max(200.0),
+                    (w * 0.90).clamp(320.0, 1056.0),
+                    (h * 0.76).clamp(200.0, 760.0),
                 )
-            })
-            .unwrap_or_else(|| {
-                let v = window.viewport_size();
-                (
-                    (f32::from(v.width) * 0.90).clamp(320.0, 1056.0),
-                    (f32::from(v.height) * 0.76).clamp(200.0, 760.0),
-                )
-            });
+            },
+            |bounds| {
+                let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                (w.max(320.0), h.max(200.0))
+            },
+        );
 
         let key = (cur, current.label.clone());
         if track.read(cx).active_key != key {
-            let open_natural = current
-                .diagram_source
-                .as_ref()
-                .and_then(|(src, raw)| {
-                    crate::mermaid::measure_diagram_natural_size(src, *raw, p.is_dark)
-                })
-                .or_else(|| {
-                    current.render_image.as_ref().map(|ri| {
-                        let sz = ri.size(0);
-                        (
-                            (sz.width.0.max(1) as f32 * inv_scale).max(1.0),
-                            (sz.height.0.max(1) as f32 * inv_scale).max(1.0),
-                        )
-                    })
-                })
-                .or_else(|| {
-                    self.current_decoded
-                        .as_deref()
-                        .or(current.decoded.as_deref())
-                        .and_then(decoded_image_dimensions)
-                });
-            track.update(cx, |t, _| {
-                t.active_key = key;
-                t.natural_size = open_natural;
-                t.hi_res_requested = None;
-                t.menu_open = false;
+            let source = current.diagram_source.as_ref();
+            let natural_size = source
+                .and_then(|(src, raw)| known_diagram_size(src, *raw, p.is_dark))
+                .or_else(|| (current.render_image.as_deref()).map(|image| shown_size(image, scale)))
+                .or_else(decoded_size);
+            track.update(cx, |track, _| {
+                track.active_key = key;
+                track.natural_size = natural_size;
+                track.hi_res_requested = None;
+                track.menu_open = false;
             });
-            st_vp.update(cx, |s, _| {
-                s.interaction.just_focused_from_fit = false;
-                s.interaction.clear_hover();
-                if let Some((nw, nh)) = open_natural
-                    && current.diagram_source.is_some()
-                {
-                    let open = crate::mermaid::compute_lightbox_open_view(nw, nh, stage_w, stage_h);
-                    s.viewport.fit_mode = open.fit_mode;
-                    s.viewport.zoom = open.zoom;
-                    s.viewport.pan_x = open.pan_x;
-                    s.viewport.pan_y = open.pan_y;
-                    s.viewport.end_drag();
-                } else {
-                    s.viewport.reset_fit();
-                }
+            let opens = natural_size.filter(|_| source.is_some());
+            let opens = opens.map_or_else(ZoomPanState::default, |(w, h)| {
+                compute_lightbox_open_view(w, h, stage_size.0, stage_size.1)
             });
+            stage.update(cx, |stage, _| stage.open_at(opens));
         }
 
-        let mut effective = current.clone();
-        let mut diagram_intrinsic: Option<(f32, f32)> = None;
-        let mut raster_crop: Option<(f32, f32, f32, f32)> = None;
-        let mut exact_plan: Option<crate::mermaid::ViewportRasterPlan> = None;
-        if let Some((src, is_raw_svg)) = current.diagram_source.as_ref() {
-            let (vp, stage_discrete_gen) = {
-                let st = st_vp.read(cx);
-                (st.viewport, st.discrete_zoom_gen)
-            };
-            let theme_fp = if *is_raw_svg {
-                0
-            } else {
-                crate::theme::active_diagram_theme_fingerprint(p.is_dark)
-            };
-            let cached_same_diagram = self.lb.hi_res_diagram.as_ref().filter(|d| {
-                d.key.0 == cur && d.key.1 == *src && d.key.2 == p.is_dark && d.key.3 == theme_fp
-            });
-            if let Some(cached) = cached_same_diagram {
-                effective.render_image = Some(cached.image.clone());
-                effective.text_overlay = cached.text_overlay.clone();
-                effective.hit_index = cached.hit_index.clone();
-                diagram_intrinsic = Some((cached.width, cached.height));
-                raster_crop = cached.crop;
+        let natural_size = track.read(cx).natural_size;
+        let viewport = stage.read(cx).viewport;
+        let mut item = current.clone();
+        let (mut drawn_size, mut crop, mut plan) = (None, None, None);
+        if let Some((src, is_raw_svg)) = &current.diagram_source {
+            let discrete_click = stage.read(cx).take_step();
+            let id = DiagramId::of(src, *is_raw_svg, p.is_dark);
+            let cached = self.lb.hi_res_diagram.as_ref();
+            let cached = cached.filter(|drawn| (drawn.key.0, drawn.key.1) == (cur, id));
+            if let Some(drawn) = cached.map(|drawn| &drawn.diagram) {
+                item.render_image = Some(drawn.render_image.clone());
+                item.text_overlay = drawn.text_overlay.clone();
+                item.hit_index = drawn.hit_index.clone();
+                drawn_size = Some((drawn.width, drawn.height));
+                crop = drawn.crop;
             }
-            let nat = diagram_intrinsic
-                .or_else(|| track.read(cx).natural_size)
-                .unwrap_or((1056.0, 680.0));
-            let spec = crate::mermaid::ViewportRasterSpec {
-                stage_w,
-                stage_h,
-                fit_mode: vp.fit_mode,
-                zoom: vp.zoom,
-                pan_x: vp.pan_x,
-                pan_y: vp.pan_y,
-                scale_factor: scale,
-            };
-            let plan = crate::mermaid::compute_viewport_raster_plan(nat.0, nat.1, spec);
-            exact_plan = Some(plan);
-            let want =
-                crate::mermaid::make_lightbox_hi_res_key(cur, src, p.is_dark, theme_fp, spec, plan);
-            let exact_match = cached_same_diagram.is_some_and(|d| d.key == want);
-            let discrete_click = track.read(cx).last_discrete_gen != stage_discrete_gen;
-            if discrete_click {
-                track.update(cx, |t, _| t.last_discrete_gen = stage_discrete_gen);
-            }
-            if !exact_match && track.read(cx).hi_res_requested.as_ref() != Some(&want) {
-                let debounce_ms = crate::mermaid::viewport_raster_debounce_ms(
-                    cached_same_diagram.is_some(),
-                    discrete_click,
-                );
-                track.update(cx, |t, _| t.hi_res_requested = Some(want.clone()));
-                self.state.update(cx, |s, cx| {
-                    s.request_lightbox_hi_res(want, *is_raw_svg, spec, debounce_ms, cx);
+            let (w, h) = drawn_size.or(natural_size).unwrap_or((1056.0, 680.0));
+            let spec = viewport.raster_spec(stage_size, scale);
+            let wanted = compute_viewport_raster_plan(w, h, spec);
+            let want = (cur, id, ViewportKey::of(spec, wanted));
+            let is_shown = cached.is_some_and(|drawn| drawn.key == want);
+            if !is_shown && track.read(cx).hi_res_requested != Some(want) {
+                let waits = cached.is_some() && !discrete_click;
+                track.update(cx, |track, _| track.hi_res_requested = Some(want));
+                self.state.update(cx, |state, cx| {
+                    state.request_lightbox_hi_res(want, spec, waits, cx);
                 });
             }
+            plan = Some(wanted);
         }
 
-        let decoded = self.current_decoded.as_ref();
-        let avail_w = (stage_w - 24.0).max(160.0);
-        let avail_h = (stage_h - 24.0).max(120.0);
-        let (base_w, base_h) = diagram_intrinsic
-            .or_else(|| track.read(cx).natural_size)
-            .or_else(|| {
-                effective.render_image.as_ref().map(|ri| {
-                    let sz = ri.size(0);
-                    (
-                        (sz.width.0.max(1) as f32 * inv_scale).max(1.0),
-                        (sz.height.0.max(1) as f32 * inv_scale).max(1.0),
-                    )
-                })
-            })
-            .or_else(|| decoded.and_then(|im| decoded_image_dimensions(im)))
-            .unwrap_or((avail_w, avail_h));
-        let vp_now = st_vp.read(cx).viewport;
-        let mut layout = crate::mermaid::compute_diagram_display_layout(
-            base_w,
-            base_h,
-            avail_w,
-            avail_h,
-            vp_now.fit_mode,
-            vp_now.zoom,
-        );
-        if let Some(plan) = exact_plan {
+        let (base_w, base_h) = drawn_size
+            .or(natural_size)
+            .or_else(decoded_size)
+            .unwrap_or((
+                (stage_size.0 - 24.0).max(160.0),
+                (stage_size.1 - 24.0).max(120.0),
+            ));
+        let (fits, zoom) = (viewport.fit_mode, viewport.zoom);
+        let mut layout = compute_diagram_display_layout(base_w, base_h, stage_size, fits, zoom);
+        if let Some(plan) = plan {
             layout.display_width = plan.display_w;
             layout.display_height = plan.display_h;
         }
-        let (menu_open, modal_bounds) = {
-            let t = track.read(cx);
-            (t.menu_open, t.modal_bounds.clone())
+        let picture = LightboxPicture {
+            item,
+            decoded,
+            layout,
+            crop,
+            stage: &stage,
+            stage_size,
+            track: &track,
+            state: &self.state,
+            palette: p,
         };
-        let header = render_header(
-            LightboxHeaderCtx {
-                current: &effective,
-                index_and_len: (cur, len),
-                track: &track,
-                stage_state: &st_vp,
-                effective_scale: Some(layout.effective_scale),
-                state: &self.state,
-                palette: p,
-            },
-            cx,
-        );
-        let stage = render_lightbox_stage(
-            LightboxStageCtx {
-                current: &effective,
-                decoded,
-                layout,
-                raster_crop,
-                scale_factor: scale,
-                stage_state: &st_vp,
-                default_viewport: (stage_w, stage_h),
-                palette: p,
-            },
-            cx,
-        );
-        let thumbs = (len > 1)
-            .then(|| render_lightbox_thumbs(&self.lb.images, cur, decoded, &self.state, p));
-        let more_popover = menu_open.then(|| {
-            render_lightbox_more_popover(
-                LightboxMenuCtx {
-                    current: &effective,
-                    decoded,
-                    track: &track,
-                    state: &self.state,
-                    palette: p,
-                },
-                window,
-                cx,
-            )
-        });
-        let scrim_st = self.state;
+        let menu_open = track.read(cx).menu_open;
+        let menu = menu_open.then(|| picture.render_menu(window, cx));
+        let thumbs = (images.len() > 1)
+            .then(|| render_lightbox_thumbs(images, cur, decoded, &self.state, p));
 
         let modal = v_flex()
             .relative()
@@ -276,11 +176,10 @@ impl RenderOnce for LightboxView {
             .shadow_lg()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(bounds_tracker(modal_bounds))
-            .child(header)
-            .child(stage)
-            .when_some(thumbs, |m, t| m.child(t))
-            .when_some(more_popover, |m, pop| m.child(pop));
+            .child(render_header(&picture, (cur, images.len()), cx))
+            .child(picture.render_stage(window, cx))
+            .children(thumbs)
+            .children(menu);
 
         div()
             .id("image-lightbox-scrim")
@@ -291,112 +190,74 @@ impl RenderOnce for LightboxView {
             .items_center()
             .justify_center()
             .occlude()
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                let _ = scrim_st.update(cx, |s, cx| s.close_lightbox(cx));
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                window.listener_for(&self.state, |state, _, _, cx| _ = state.close_lightbox(cx)),
+            )
             .child(modal)
     }
 }
 
-struct LightboxHeaderCtx<'a> {
-    current: &'a LightboxImageItem,
-    index_and_len: (usize, usize),
-    track: &'a Entity<LightboxKeyTrack>,
-    stage_state: &'a Entity<ZoomStageState>,
-    effective_scale: Option<f32>,
-    state: &'a Entity<WorkbenchState>,
-    palette: SagePalette,
+fn shown_size(image: &RenderImage, scale: f32) -> (f32, f32) {
+    let size = image.size(0);
+    let side = |pixels: i32| (pixels.max(1) as f32 / scale.clamp(1.0, 3.0)).max(1.0);
+    (side(size.width.0), side(size.height.0))
 }
 
-fn render_header(ctx: LightboxHeaderCtx<'_>, cx: &App) -> AnyElement {
-    let (current, (cur, len), track, stage_state, effective_scale, state, p) = (
-        ctx.current,
-        ctx.index_and_len,
-        ctx.track,
-        ctx.stage_state,
-        ctx.effective_scale,
-        ctx.state,
-        ctx.palette,
+fn render_header(
+    picture: &LightboxPicture<'_>,
+    (cur, len): (usize, usize),
+    cx: &App,
+) -> AnyElement {
+    let (state, p) = (picture.state, picture.palette);
+    let scale = picture.layout.effective_scale;
+    let zoom_bar = render_stage_zoom_controls("lb", picture.stage, scale, p, cx);
+    let track = picture.track.read(cx);
+    let (menu_open, toggled) = (track.menu_open, picture.track.clone());
+    let more = menu_button(
+        "lb-more".to_owned(),
+        "More actions",
+        track.more_btn_bounds.clone(),
+        move |window, cx| {
+            let open = PopoverDismissRegistry::should_open_on_toggle(
+                "lb-more-menu",
+                menu_open,
+                window,
+                cx,
+            );
+            toggled.update(cx, |track, cx| {
+                track.menu_open = open;
+                cx.notify();
+            });
+        },
     );
-    let zoom_bar = render_stage_zoom_controls("lb", stage_state, effective_scale, p, cx);
-    let (menu_open, btn_bounds) = {
-        let t = track.read(cx);
-        (t.menu_open, t.more_btn_bounds.clone())
-    };
-    let track_more = track.clone();
-    let more_btn = div()
-        .relative()
-        .debug_selector(|| "lb-more".to_owned())
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(bounds_tracker(btn_bounds))
-        .child(
-            ghost_icon_button("lb-more", IconName::Ellipsis, "More actions").on_click(
-                move |_, window, cx| {
-                    let open = PopoverDismissRegistry::should_open_on_toggle(
-                        "lb-more-menu",
-                        menu_open,
-                        window,
-                        cx,
-                    );
-                    track_more.update(cx, |t, cx| {
-                        t.menu_open = open;
-                        cx.notify();
-                    });
-                },
-            ),
-        );
 
-    let (prev_st, next_st, close_st) = (state.clone(), state.clone(), state.clone());
-    let title = div()
+    let title = words(13.0, p.text_primary, picture.item.label.clone())
         .max_w(px(220.0))
         .truncate()
-        .text_size(px(13.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_primary)
-        .child(current.label.clone());
-    let icon = Icon::new(AssetIcon::Images)
-        .size(px(15.0))
-        .flex_shrink_0()
-        .text_color(p.text_muted);
+        .font_weight(FontWeight::SEMIBOLD);
+    let icon = tinted_icon(AssetIcon::Images, 15.0, p.text_muted).flex_shrink_0();
 
     h_flex()
         .flex_shrink_0()
         .gap(px(6.0))
-        .items_center()
         .child(icon)
         .child(title)
         .child(div().flex_1().min_w_0())
         .child(zoom_bar)
         .when(len > 1, |row| {
-            let pill = div()
-                .px(px(6.0))
-                .h(px(20.0))
-                .rounded(px(5.0))
-                .bg(p.row_hover)
-                .border_1()
-                .border_color(p.hairline)
-                .flex()
-                .items_center()
-                .text_size(px(10.5))
-                .text_color(p.text_muted)
-                .child(format!("{} / {len}", cur + 1));
-            let prev = ghost_icon_button("lb-prev", IconName::ArrowLeft, "Previous image");
-            let next = ghost_icon_button("lb-next", IconName::ArrowRight, "Next image");
-            row.child(pill)
-                .child(prev.on_click(move |_, _, cx| {
-                    prev_st.update(cx, |s, cx| s.step_lightbox(-1, cx));
-                }))
-                .child(next.on_click(move |_, _, cx| {
-                    next_st.update(cx, |s, cx| s.step_lightbox(1, cx));
-                }))
+            let step = |id, icon: IconName, label, by| {
+                ghost_icon_button(id, icon, label)
+                    .on_click(picks(state, move |s, _, cx| s.step_lightbox(by, cx)))
+            };
+            row.child(count_pill(format!("{} / {len}", cur + 1), p).h(px(20.0)))
+                .child(step("lb-prev", IconName::ArrowLeft, "Previous image", -1))
+                .child(step("lb-next", IconName::ArrowRight, "Next image", 1))
         })
-        .child(more_btn)
+        .child(more.debug_selector(|| "lb-more".to_owned()))
         .child(
-            ghost_icon_button("lb-close", IconName::Close, "Close preview").on_click(
-                move |_, _, cx| {
-                    close_st.update(cx, |s, cx| s.close_lightbox(cx));
-                },
-            ),
+            ghost_icon_button("lb-close", IconName::Close, "Close preview")
+                .on_click(picks(state, |s, _, cx| _ = s.close_lightbox(cx))),
         )
         .into_any_element()
 }

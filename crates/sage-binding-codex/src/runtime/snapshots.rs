@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::ItemLifecycle};
 use sage_core::limits::LIMITS;
+use sage_core::text::clip_utf8;
 
 use super::super::{incoming::ItemUpdateMode, state::ScopedExternalId};
 use super::support::identity;
@@ -65,10 +66,7 @@ impl ItemSnapshots {
             (ItemUpdateMode::Append, Some(mut previous)) if previous.kind == kind => {
                 let room = limit.saturating_sub(previous_bytes);
                 if room > 0 {
-                    let mut end = incoming.len().min(room);
-                    while end > 0 && !incoming.is_char_boundary(end) {
-                        end -= 1;
-                    }
+                    let end = clip_utf8(incoming, room).len();
                     if end > 0 {
                         let _ = previous.stream.push(&incoming[..end]);
                     }
@@ -98,7 +96,7 @@ impl ItemSnapshots {
             .bytes
             .checked_sub(previous_bytes)
             .and_then(|value| value.checked_add(raw_bytes))
-            .ok_or(AdapterRuntimeError::BatchBytes)?;
+            .or_batch_bytes()?;
         if total > LIMITS.wire.item_bytes_per_turn as usize {
             return Err(AdapterRuntimeError::BatchBytes);
         }
@@ -144,7 +142,7 @@ impl ItemSnapshots {
 }
 
 fn key(id: &ScopedExternalId) -> Result<(String, String), AdapterRuntimeError> {
-    let turn = id.turn_id.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+    let turn = id.turn_id.as_ref().or_operation()?;
     Ok((turn.as_str().to_owned(), id.external_id.as_str().to_owned()))
 }
 
@@ -160,8 +158,7 @@ fn text_parts(payload: &NormalizedPayload) -> Option<(TextKind, &str)> {
 }
 
 fn build(kind: TextKind, value: &str) -> Result<NormalizedPayload, AdapterRuntimeError> {
-    let value =
-        SafeText::new("snapshot", value.to_owned()).map_err(|_| AdapterRuntimeError::BatchBytes)?;
+    let value = SafeText::new("snapshot", value.to_owned()).or_batch_bytes()?;
     Ok(match kind {
         TextKind::Text => NormalizedPayload::Text {
             text: value,

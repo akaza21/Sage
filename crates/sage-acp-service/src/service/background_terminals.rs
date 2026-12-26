@@ -19,36 +19,18 @@ impl AcpService {
         action: TerminalAction,
     ) -> Result<Vec<BackgroundTerminal>, TerminalsError> {
         let list = action == TerminalAction::List;
-        let Some(host) = self
-            .lane_for(&owner)
-            .and_then(|lane| lane.runtime.for_owner(&owner).ok())
-        else {
+        let Ok(host) = self.host_for(&owner) else {
             return absent_runtime(&action);
         };
-        let result = host.native_rpc(NativeRpcIntent {
-            owner: owner.clone(),
-            request: NativeRpcRequest::BackgroundTerminals(action),
-        });
-        if matches!(
-            result,
-            Err(HostError::Unavailable
-                | HostError::Closed
-                | HostError::DeliveryUnknown
-                | HostError::RecoveryRequired)
-        ) {
-            self.retain_config_effect_recovery(owner, host);
-        }
-        terminals_reply(list, result)
+        let request = NativeRpcRequest::BackgroundTerminals(action);
+        terminals_reply(list, self.native_rpc(&owner, &host, request, true))
     }
 
     pub(crate) fn idle_terminals(
         &self,
         owner: &RuntimeOwner,
     ) -> Result<Vec<BackgroundTerminal>, TerminalsError> {
-        let Some(host) = self
-            .lane_for(owner)
-            .and_then(|lane| lane.runtime.for_owner(owner).ok())
-        else {
+        let Ok(host) = self.host_for(owner) else {
             return Ok(Vec::new());
         };
         match host.native_rpc(NativeRpcIntent {

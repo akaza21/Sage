@@ -3,28 +3,16 @@ use std::collections::VecDeque;
 use serde::Serialize;
 use serde_json::Value;
 
-#[cfg(test)]
-use sha2::{Digest, Sha256};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum DiagnosticCode {
-    IdentityMismatch,
-    InvalidLaunchSpec,
-    ProtocolFailure,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SafeDiagnostic {
-    pub code: DiagnosticCode,
     pub observed_bytes: u64,
     pub truncated: bool,
 }
 
 /// A bounded, structured child-stderr observation. It intentionally exposes
 /// nothing for unstructured stderr, which can contain arbitrary secrets.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SafeStderrDiagnostic {
     pub method: Option<String>,
     pub error_code: Option<String>,
@@ -42,51 +30,6 @@ impl SafeStderrDiagnostic {
     }
 }
 
-/// Sensitive bytes never implement `Debug`, `Display`, `Clone`, or `Serialize`.
-/// Their allocation is cleared before it is released.
-#[cfg(any(test, feature = "test-support"))]
-pub struct SensitiveBytes(Vec<u8>);
-
-#[cfg(any(test, feature = "test-support"))]
-impl SensitiveBytes {
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    pub fn expose_to_normalizer(&self) -> &[u8] {
-        &self.0
-    }
-
-    pub fn redact(self, code: DiagnosticCode) -> SafeDiagnostic {
-        SafeDiagnostic {
-            code,
-            observed_bytes: u64::try_from(self.0.len()).unwrap_or(u64::MAX),
-            truncated: false,
-        }
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Drop for SensitiveBytes {
-    fn drop(&mut self) {
-        self.0.fill(0);
-    }
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(crate) struct ExternalIdFingerprint([u8; 16]);
-
-#[cfg(test)]
-impl ExternalIdFingerprint {
-    pub(crate) fn from_external_id(id: &[u8]) -> Self {
-        let digest = Sha256::digest(id);
-        let mut prefix = [0; 16];
-        prefix.copy_from_slice(&digest[..16]);
-        Self(prefix)
-    }
-}
-
 /// Retains bounded child stderr for native diagnostics only. Sinks receive
 /// either its length/truncation summary or a strictly structured, sanitized
 /// JSON-RPC error diagnostic.
@@ -94,7 +37,7 @@ pub struct StderrRing {
     bytes: VecDeque<u8>,
     byte_limit: usize,
     line_limit: usize,
-    current_line_bytes: usize,
+    line_bytes: usize,
     observed_bytes: u64,
     truncated: bool,
     /// The oldest retained bytes continue a line whose start was evicted.
@@ -103,7 +46,6 @@ pub struct StderrRing {
     retained_total: u64,
     /// Stream offset of the line being ingested.
     line_start: u64,
-    line_truncated: bool,
     /// Stream offsets of retained lines that lost bytes past the line limit.
     /// Entries leave as their lines are evicted: at most one per retained line.
     truncated_lines: VecDeque<u64>,
@@ -115,74 +57,49 @@ impl StderrRing {
             bytes: VecDeque::new(),
             byte_limit,
             line_limit,
-            current_line_bytes: 0,
+            line_bytes: 0,
             observed_bytes: 0,
             truncated: false,
             partial_front: false,
             retained_total: 0,
             line_start: 0,
-            line_truncated: false,
             truncated_lines: VecDeque::new(),
         }
     }
 
     pub fn ingest(&mut self, input: &[u8]) {
-        self.observed_bytes = self
-            .observed_bytes
-            .saturating_add(u64::try_from(input.len()).unwrap_or(u64::MAX));
-        for &byte in input {
-            if byte == b'\n' {
-                self.current_line_bytes = 0;
-                self.retain(byte);
-                self.line_start = self.retained_total;
-                self.line_truncated = false;
-                continue;
-            }
-            self.current_line_bytes = self.current_line_bytes.saturating_add(1);
-            if self.current_line_bytes > self.line_limit {
+        self.observed_bytes = self.observed_bytes.saturating_add(input.len() as u64);
+        for line in input.split_inclusive(|byte| *byte == b'\n') {
+            let text = line.strip_suffix(b"\n").unwrap_or(line);
+            let kept = &text[..text.len().min(self.line_limit - self.line_bytes)];
+            self.line_bytes += kept.len();
+            self.retain(kept);
+            if kept.len() < text.len() {
                 self.truncated = true;
-                if !self.line_truncated {
-                    self.line_truncated = true;
+                if self.truncated_lines.back() != Some(&self.line_start) {
                     self.truncated_lines.push_back(self.line_start);
                 }
-                continue;
             }
-            self.retain(byte);
+            if text.len() < line.len() {
+                self.retain(b"\n");
+                self.line_start = self.retained_total;
+                self.line_bytes = 0;
+            }
         }
     }
 
-    fn retain(&mut self, byte: u8) {
+    fn retain(&mut self, kept: &[u8]) {
         if self.byte_limit == 0 {
-            self.truncated = true;
+            self.truncated |= !kept.is_empty();
             return;
         }
-        if self.bytes.len() == self.byte_limit {
-            self.partial_front = self.bytes.pop_front() != Some(b'\n');
+        self.bytes.extend(kept);
+        self.retained_total = self.retained_total.saturating_add(kept.len() as u64);
+        let excess = self.bytes.len().saturating_sub(self.byte_limit);
+        if let Some(evicted) = self.bytes.drain(..excess).next_back() {
+            self.partial_front = evicted != b'\n';
             self.truncated = true;
         }
-        if self.bytes.len() == self.bytes.capacity() {
-            let remaining = self.byte_limit.saturating_sub(self.bytes.capacity());
-            if self.bytes.try_reserve_exact(remaining.min(4096)).is_err()
-                || self.bytes.capacity() > self.byte_limit
-            {
-                self.bytes = VecDeque::new();
-                self.truncated = true;
-                self.partial_front = byte != b'\n';
-                self.forget_evicted_lines();
-                return;
-            }
-        }
-        self.bytes.push_back(byte);
-        self.retained_total = self.retained_total.saturating_add(1);
-        self.forget_evicted_lines();
-    }
-
-    fn front_offset(&self) -> u64 {
-        self.retained_total
-            .saturating_sub(u64::try_from(self.bytes.len()).unwrap_or(u64::MAX))
-    }
-
-    fn forget_evicted_lines(&mut self) {
         let front = self.front_offset();
         while self
             .truncated_lines
@@ -193,9 +110,12 @@ impl StderrRing {
         }
     }
 
+    fn front_offset(&self) -> u64 {
+        self.retained_total.saturating_sub(self.bytes.len() as u64)
+    }
+
     pub fn safe_summary(&self) -> SafeDiagnostic {
         SafeDiagnostic {
-            code: DiagnosticCode::ProtocolFailure,
             observed_bytes: self.observed_bytes,
             truncated: self.truncated,
         }
@@ -218,41 +138,27 @@ impl StderrRing {
     pub(crate) fn safe_diagnostic_since(&self, watermark: u64) -> SafeStderrDiagnostic {
         let bytes = self.bytes.iter().copied().collect::<Vec<_>>();
         let front = self.front_offset();
-        let mut next = 0_usize;
-        let lines = bytes
-            .split(|byte| *byte == b'\n')
-            .map(|line| {
-                let start = next;
-                next += line.len() + 1;
-                (start, line)
-            })
-            .collect::<Vec<_>>();
-        let record = lines.into_iter().rev().find_map(|(start, line)| {
-            let offset = front.saturating_add(u64::try_from(start).ok()?);
-            let complete =
-                !(start == 0 && self.partial_front) && !self.truncated_lines.contains(&offset);
-            (complete && offset >= watermark)
+        let mut end = self.retained_total;
+        let record = bytes.rsplit(|byte| *byte == b'\n').find_map(|line| {
+            let start = end - line.len() as u64;
+            end = start.saturating_sub(1);
+            let is_whole =
+                !(self.partial_front && start == front) && !self.truncated_lines.contains(&start);
+            (is_whole && start >= watermark)
                 .then(|| json_rpc_diagnostic(line))
                 .flatten()
         });
-        if let Some(diagnostic) = record {
-            return diagnostic;
-        }
-        std::str::from_utf8(&bytes)
-            .ok()
-            .filter(|message| message.len() <= 1024)
-            .map(|message| SafeStderrDiagnostic {
-                method: None,
-                error_code: Some("child-stderr".to_owned()),
-                error_message: Some(sanitize_diagnostic_text(message)),
-                json_rpc: false,
-            })
-            .unwrap_or_else(empty_stderr_diagnostic)
-    }
-
-    #[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
-    pub fn retained_bytes(&self) -> usize {
-        self.bytes.len()
+        record.unwrap_or_else(|| {
+            let message = std::str::from_utf8(&bytes).ok();
+            message
+                .filter(|message| message.len() <= 1024)
+                .map(|message| SafeStderrDiagnostic {
+                    error_code: Some("child-stderr".to_owned()),
+                    error_message: Some(sanitize_diagnostic_text(message)),
+                    ..Default::default()
+                })
+                .unwrap_or_default()
+        })
     }
 }
 
@@ -292,15 +198,6 @@ fn json_rpc_diagnostic(record: &[u8]) -> Option<SafeStderrDiagnostic> {
             .map(sanitize_diagnostic_text),
         json_rpc: true,
     })
-}
-
-fn empty_stderr_diagnostic() -> SafeStderrDiagnostic {
-    SafeStderrDiagnostic {
-        method: None,
-        error_code: None,
-        error_message: None,
-        json_rpc: false,
-    }
 }
 
 mod diagnostic;

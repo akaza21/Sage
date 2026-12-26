@@ -1,6 +1,7 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use sage_domain::resource::ResourceRef;
 use serde::{Deserialize, Serialize};
 
@@ -54,70 +55,51 @@ pub struct SavedEditorTabs {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS editor_open_tabs (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS editor_open_tabs (
            project_id TEXT PRIMARY KEY CHECK (length(project_id) BETWEEN 1 AND 512),
            tabs TEXT NOT NULL CHECK (json_valid(tabs)),
            saved_order INTEGER NOT NULL
          ) STRICT;",
-        )
-        .db()
+    )
 }
 
 impl SettingsStore {
     pub fn editor_open_tabs(&self, project_id: &str) -> AppResult<Option<SavedEditorTabs>> {
-        let raw: Option<String> = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .query_row(
-                "SELECT tabs FROM editor_open_tabs WHERE project_id = ?1",
-                [project_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .db()?;
+        let raw: Option<String> = self.lock().maybe(
+            "SELECT tabs FROM editor_open_tabs WHERE project_id = ?1",
+            [project_id],
+            |row| row.get(0),
+        )?;
         raw.map(|raw| serde_json::from_str(&raw).map_err(unreadable))
             .transpose()
     }
 
     pub fn set_editor_open_tabs(&self, project_id: &str, tabs: &SavedEditorTabs) -> AppResult<()> {
         let raw = serde_json::to_string(tabs).map_err(unreadable)?;
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
-        transaction
-            .execute(
-                "INSERT INTO editor_open_tabs(project_id, tabs, saved_order)
+        transaction.run(
+            "INSERT INTO editor_open_tabs(project_id, tabs, saved_order)
                  VALUES (?1, ?2, (SELECT COALESCE(MAX(saved_order), 0) + 1 FROM editor_open_tabs))
                  ON CONFLICT(project_id) DO UPDATE SET
                    tabs = excluded.tabs, saved_order = excluded.saved_order",
-                params![project_id, raw],
-            )
-            .db()?;
-        transaction
-            .execute(
-                "DELETE FROM editor_open_tabs WHERE project_id NOT IN (
+            params![project_id, raw],
+        )?;
+        transaction.run(
+            "DELETE FROM editor_open_tabs WHERE project_id NOT IN (
                    SELECT project_id FROM editor_open_tabs ORDER BY saved_order DESC LIMIT ?1
                  )",
-                [MAX_PROJECTS],
-            )
-            .db()?;
+            [MAX_PROJECTS],
+        )?;
         transaction.commit().db()
     }
 
     pub fn clear_editor_open_tabs(&self, project_id: &str) -> AppResult<()> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .execute(
-                "DELETE FROM editor_open_tabs WHERE project_id = ?1",
-                [project_id],
-            )
-            .db()?;
+        self.lock().run(
+            "DELETE FROM editor_open_tabs WHERE project_id = ?1",
+            [project_id],
+        )?;
         Ok(())
     }
 }

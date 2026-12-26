@@ -4,7 +4,9 @@ use std::{
 };
 
 use rusqlite::Connection;
+use sage_db::columns::add_column;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 pub(crate) mod access;
 pub(crate) mod agent_chat_split;
@@ -39,8 +41,8 @@ pub(crate) mod remote_hosts_types;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
 pub(crate) mod saved_thread_views;
-mod side_chat;
 pub(crate) mod sidebar_enrichment;
+mod single_row;
 mod starred_models;
 pub(crate) mod surface_preferences;
 mod terminal_dock;
@@ -56,7 +58,8 @@ pub(crate) mod window_placement;
 pub(crate) mod workbench_layout;
 
 pub(crate) use chat_read_marks::{ChatReadMark, ChatReadMarkWrite};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
+use single_row::SingleRow;
 
 #[derive(Debug, Clone)]
 pub struct SettingsStore(Arc<Mutex<Connection>>, Arc<Mutex<Connection>>);
@@ -70,9 +73,8 @@ impl SettingsStore {
             workbench_layout::backup_before_migrate(&connection, path)?;
         {
             let migration = connection.transaction().db()?;
-            migration
-                .execute_batch(
-                    "CREATE TABLE IF NOT EXISTS editor_appearance (
+            migration.script(
+                "CREATE TABLE IF NOT EXISTS editor_appearance (
                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                    font_size INTEGER NOT NULL CHECK (font_size IN (12, 13, 14, 16)),
                    tab_size INTEGER NOT NULL CHECK (tab_size IN (2, 4, 8)),
@@ -80,38 +82,22 @@ impl SettingsStore {
                    line_numbers INTEGER NOT NULL DEFAULT 1 CHECK (line_numbers IN (0, 1)),
                    show_whitespace INTEGER NOT NULL DEFAULT 0 CHECK (show_whitespace IN (0, 1))
                  ) STRICT;",
-                )
-                .db()?;
-            migration
-                .execute_batch(
-                    "CREATE TABLE IF NOT EXISTS session_access_mode (
+            )?;
+            migration.script(
+                "CREATE TABLE IF NOT EXISTS session_access_mode (
                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                    mode TEXT NOT NULL CHECK (mode IN ('readOnly', 'ask', 'workspaceWrite'))
                  ) STRICT;",
-                )
-                .db()?;
+            )?;
             access::migrate(&migration)?;
             chat_access::migrate(&migration)?;
             turn_access::migrate(&migration)?;
-            if !table_has_column(&migration, "editor_appearance", "line_numbers")? {
-                migration
-                    .execute_batch(
-                        "ALTER TABLE editor_appearance
-                     ADD COLUMN line_numbers INTEGER NOT NULL DEFAULT 1
-                     CHECK (line_numbers IN (0, 1));",
-                    )
-                    .db()?;
+            for (column, default) in [("line_numbers", 1), ("show_whitespace", 0)] {
+                let definition =
+                    format!("INTEGER NOT NULL DEFAULT {default} CHECK ({column} IN (0, 1))");
+                add_column(&migration, "editor_appearance", column, &definition)?;
             }
-            if !table_has_column(&migration, "editor_appearance", "show_whitespace")? {
-                migration
-                    .execute_batch(
-                        "ALTER TABLE editor_appearance
-                     ADD COLUMN show_whitespace INTEGER NOT NULL DEFAULT 0
-                     CHECK (show_whitespace IN (0, 1));",
-                    )
-                    .db()?;
-            }
-            ui_appearance::migrate(&migration, table_has_column)?;
+            ui_appearance::migrate(&migration)?;
             editor_settings::migrate(&migration)?;
             editor_open_tabs::migrate(&migration)?;
             project_editor_settings::migrate(&migration)?;
@@ -148,14 +134,12 @@ impl SettingsStore {
             onboarding::migrate(&migration)?;
             // P3-6: drop retired browser developer-mode and CDP audit tables; PR-04b: drop the
             // never-wired Overview section prefs and per-chat open state (now `agent_panel_preferences`).
-            migration
-                .execute_batch(
-                    "DROP TABLE IF EXISTS browser_developer_mode;
+            migration.script(
+                "DROP TABLE IF EXISTS browser_developer_mode;
                      DROP TABLE IF EXISTS browser_cdp_audit;
                      DROP TABLE IF EXISTS overview_section_preferences;
                      DROP TABLE IF EXISTS agent_overview_state;",
-                )
-                .db()?;
+            )?;
             migration.commit().db()?;
         }
         let unsent = connect(path)?;
@@ -169,12 +153,6 @@ impl SettingsStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn in_memory() -> AppResult<Self> {
         Self::open(Path::new(":memory:"))
-    }
-
-    pub fn shrink_memory(&self) {
-        if let Ok(conn) = self.0.try_lock() {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
     }
 }
 
@@ -195,26 +173,9 @@ fn connect(path: &Path) -> AppResult<Connection> {
     Ok(connection)
 }
 
-fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppResult<bool> {
-    let pragma = match table {
-        "editor_appearance" => "PRAGMA table_info(editor_appearance)",
-        "saved_thread_views" => "PRAGMA table_info(saved_thread_views)",
-        "ui_appearance" => "PRAGMA table_info(ui_appearance)",
-        "workbench_layout" => "PRAGMA table_info(workbench_layout)",
-        _ => {
-            return Err(AppError::InvalidRequest(
-                "unsupported settings table for migration check".into(),
-            ));
-        }
-    };
-    let mut statement = connection.prepare(pragma).db()?;
-    let names = statement
-        .query_map([], |row| row.get::<_, String>(1))
-        .db()?;
-    for name in names {
-        if name.db()? == column {
-            return Ok(true);
-        }
+/// A yes or no choice in a table of one row. A choice never made counts as yes.
+impl SingleRow {
+    fn choice(&self, connection: &Connection) -> AppResult<bool> {
+        Ok(self.read(connection, |row| row.get(0))?.unwrap_or(true))
     }
-    Ok(false)
 }

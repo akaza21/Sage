@@ -1,5 +1,6 @@
 use crate::{BrowserFailure, redact_console};
 use sage_core::limits::BROWSER_LIMITS;
+use sage_core::text::clip_utf8;
 use std::collections::{HashMap, VecDeque};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,8 +27,10 @@ pub(crate) fn project(nodes: Vec<NativeNode>) -> Result<(String, Vec<NativeNode>
         if selected.len() == BROWSER_LIMITS.snapshot_nodes {
             break;
         }
-        node.role = bounded(&redact_console(&node.role), BROWSER_LIMITS.node_role_bytes);
-        node.name = bounded(&redact_console(&node.name), BROWSER_LIMITS.node_name_bytes);
+        node.role =
+            clip_utf8(&redact_console(&node.role), BROWSER_LIMITS.node_role_bytes).to_owned();
+        node.name =
+            clip_utf8(&redact_console(&node.name), BROWSER_LIMITS.node_name_bytes).to_owned();
         if !node.name.is_empty() {
             if !text.is_empty() {
                 text.push('\n');
@@ -35,7 +38,7 @@ pub(crate) fn project(nodes: Vec<NativeNode>) -> Result<(String, Vec<NativeNode>
             let remaining = BROWSER_LIMITS
                 .snapshot_text_bytes
                 .saturating_sub(text.len());
-            text.push_str(&bounded(&node.name, remaining));
+            text.push_str(clip_utf8(&node.name, remaining));
         }
         selected.push(node);
     }
@@ -98,14 +101,6 @@ pub(crate) fn parse_ax_tree(payload: &str) -> Result<Vec<NativeNode>, BrowserFai
         }
     }
     Ok(selected)
-}
-
-fn bounded(value: &str, cap: usize) -> String {
-    let mut end = value.len().min(cap);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value[..end].to_owned()
 }
 
 #[cfg(test)]

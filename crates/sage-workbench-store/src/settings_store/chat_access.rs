@@ -1,6 +1,8 @@
-use rusqlite::{Connection, OptionalExtension, params};
-use sage_core::error::{AppError, AppResult};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use sage_core::error::{AppResult, refuse};
+use sage_core::sync::lock;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::SettingsStore;
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -14,9 +16,8 @@ const MAX_SESSION_ID_BYTES: usize = 256;
 const MODES: &str = "'readOnly','ask','workspaceWrite','acceptEdits','plan','auto','fullAccess'";
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(&format!(
-            "CREATE TABLE IF NOT EXISTS chat_access_confirmations (
+    connection.script(&format!(
+        "CREATE TABLE IF NOT EXISTS chat_access_confirmations (
            session_id TEXT PRIMARY KEY CHECK (length(session_id) BETWEEN 1 AND 256),
            mode TEXT NOT NULL CHECK (mode IN ({MODES})),
            token TEXT NOT NULL CHECK (length(token) = 36),
@@ -35,14 +36,12 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            chosen_at INTEGER NOT NULL,
            sequence INTEGER NOT NULL
          ) STRICT;"
-        ))
-        .db()?;
-    Ok(())
+    ))
 }
 
 pub(super) fn validate_session(session_id: &str) -> AppResult<()> {
     if session_id.is_empty() || session_id.len() > MAX_SESSION_ID_BYTES {
-        return Err(AppError::InvalidRequest("Session ID is invalid.".into()));
+        return refuse("Session ID is invalid.");
     }
     Ok(())
 }
@@ -71,22 +70,18 @@ pub(super) fn record(
     mode: SessionAccessMode,
     now: i64,
 ) -> AppResult<()> {
-    transaction
-        .execute(
-            "INSERT INTO chat_access_choices(session_id,mode,chosen_at,sequence)
+    transaction.run(
+        "INSERT INTO chat_access_choices(session_id,mode,chosen_at,sequence)
          VALUES (?1,?2,?3,(SELECT COALESCE(MAX(sequence),0)+1 FROM chat_access_choices))
          ON CONFLICT(session_id) DO UPDATE SET
            mode=excluded.mode, chosen_at=excluded.chosen_at, sequence=excluded.sequence",
-            params![session_id, mode_text(mode), now],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "DELETE FROM chat_access_choices WHERE session_id NOT IN (
+        params![session_id, mode_text(mode), now],
+    )?;
+    transaction.run(
+        "DELETE FROM chat_access_choices WHERE session_id NOT IN (
            SELECT session_id FROM chat_access_choices ORDER BY sequence DESC LIMIT ?1)",
-            [MAX_CHAT_ACCESS_CHOICES as i64],
-        )
-        .db()?;
+        [MAX_CHAT_ACCESS_CHOICES as i64],
+    )?;
     Ok(())
 }
 
@@ -99,21 +94,15 @@ impl SettingsStore {
     ) -> AppResult<()> {
         validate_session(session_id)?;
         if mode.needs_confirmation() {
-            return Err(AppError::InvalidRequest(
-                "This access mode needs a confirmation.".into(),
-            ));
+            return refuse("This access mode needs a confirmation.");
         }
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        transaction
-            .execute(
+        self.change(|transaction| {
+            transaction.run(
                 "DELETE FROM chat_access_confirmations WHERE session_id=?1",
                 [session_id],
-            )
-            .db()?;
-        record(&transaction, session_id, mode, now)?;
-        transaction.commit().db()?;
-        Ok(())
+            )?;
+            record(transaction, session_id, mode, now)
+        })
     }
 
     pub fn prepare_chat_access(
@@ -124,21 +113,15 @@ impl SettingsStore {
     ) -> AppResult<String> {
         validate_session(session_id)?;
         if !mode.needs_confirmation() {
-            return Err(AppError::InvalidRequest(
-                "This access mode needs no confirmation.".into(),
-            ));
+            return refuse("This access mode needs no confirmation.");
         }
         let token = uuid::Uuid::new_v4().to_string();
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        transaction
-            .execute(
+        self.change(|transaction| {
+            transaction.run(
                 "DELETE FROM chat_access_confirmations WHERE expires_at <= ?1",
                 [now],
-            )
-            .db()?;
-        transaction
-            .execute(
+            )?;
+            transaction.run(
                 "INSERT INTO chat_access_confirmations(session_id,mode,token,expires_at)
              VALUES (?1,?2,?3,?4)
              ON CONFLICT(session_id) DO UPDATE SET
@@ -149,38 +132,15 @@ impl SettingsStore {
                     token,
                     now + ACCESS_CONFIRMATION_MILLIS
                 ],
-            )
-            .db()?;
-        transaction
-            .execute(
+            )?;
+            transaction.run(
                 "DELETE FROM chat_access_confirmations WHERE session_id NOT IN (
                SELECT session_id FROM chat_access_confirmations
                ORDER BY expires_at DESC LIMIT ?1)",
                 [MAX_PENDING_CONFIRMATIONS as i64],
-            )
-            .db()?;
-        transaction.commit().db()?;
-        Ok(token)
-    }
-
-    pub fn chat_access_pending(
-        &self,
-        session_id: &str,
-        mode: SessionAccessMode,
-        token: &str,
-        now: i64,
-    ) -> AppResult<bool> {
-        validate_session(session_id)?;
-        Ok(self
-            .lock()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM chat_access_confirmations
-             WHERE session_id=?1 AND mode=?2 AND token=?3 AND expires_at > ?4)",
-                params![session_id, mode_text(mode), token, now],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()?
-            && mode.needs_confirmation())
+            )?;
+            Ok(token)
+        })
     }
 
     pub fn grant_chat_access(
@@ -191,47 +151,35 @@ impl SettingsStore {
         now: i64,
     ) -> AppResult<()> {
         validate_session(session_id)?;
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        transaction
-            .execute(
+        self.change(|transaction| {
+            transaction.run(
                 "DELETE FROM chat_access_confirmations WHERE expires_at <= ?1",
                 [now],
-            )
-            .db()?;
-        let spent = transaction.execute(
+            )?;
+            let spent = transaction.run(
             "DELETE FROM chat_access_confirmations WHERE session_id=?1 AND mode=?2 AND token=?3",
             params![session_id, mode_text(mode), token],
-        ).db()?;
-        if spent != 1 || !mode.needs_confirmation() {
-            return Err(AppError::InvalidRequest(
-                "This confirmation is missing, used or expired. Confirm again.".into(),
-            ));
-        }
-        record(&transaction, session_id, mode, now)?;
-        transaction.commit().db()?;
-        Ok(())
+        )?;
+            if spent != 1 || !mode.needs_confirmation() {
+                return refuse("This confirmation is missing, used or expired. Confirm again.");
+            }
+            record(transaction, session_id, mode, now)
+        })
     }
 
     pub(crate) fn clear_chat_access(&self, session_id: &str) -> AppResult<bool> {
         validate_session(session_id)?;
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        transaction
-            .execute(
+        self.change(|transaction| {
+            transaction.run(
                 "DELETE FROM chat_access_confirmations WHERE session_id=?1",
                 [session_id],
-            )
-            .db()?;
-        let cleared = transaction
-            .execute(
+            )?;
+            let cleared = transaction.run(
                 "DELETE FROM chat_access_choices WHERE session_id=?1",
                 [session_id],
-            )
-            .db()?
-            == 1;
-        transaction.commit().db()?;
-        Ok(cleared)
+            )? == 1;
+            Ok(cleared)
+        })
     }
 
     pub fn carry_chat_access(
@@ -242,43 +190,38 @@ impl SettingsStore {
     ) -> AppResult<Option<SessionAccessMode>> {
         validate_session(earlier)?;
         validate_session(session)?;
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        let chosen = |id: &str| {
-            transaction
-                .query_row(
-                    "SELECT mode FROM chat_access_choices WHERE session_id=?1",
-                    [id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()
-        };
-        if chosen(session).db()?.is_some() {
-            return Ok(None);
-        }
-        let Some(mode) = chosen(earlier)
-            .db()?
-            .and_then(|text| read_mode(earlier, &text))
-            .filter(|mode| !mode.needs_confirmation())
-        else {
-            return Ok(None);
-        };
-        record(&transaction, session, mode, now)?;
-        transaction.commit().db()?;
-        Ok(Some(mode))
+        self.change(|transaction| {
+            let chosen = |id: &str| {
+                transaction
+                    .query_row(
+                        "SELECT mode FROM chat_access_choices WHERE session_id=?1",
+                        [id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+            };
+            if chosen(session).db()?.is_some() {
+                return Ok(None);
+            }
+            let Some(mode) = chosen(earlier)
+                .db()?
+                .and_then(|text| read_mode(earlier, &text))
+                .filter(|mode| !mode.needs_confirmation())
+            else {
+                return Ok(None);
+            };
+            record(transaction, session, mode, now)?;
+            Ok(Some(mode))
+        })
     }
 
     pub fn chat_access(&self, session_id: &str) -> AppResult<Option<SessionAccessMode>> {
         validate_session(session_id)?;
-        let text: Option<String> = self
-            .lock()
-            .query_row(
-                "SELECT mode FROM chat_access_choices WHERE session_id=?1",
-                [session_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .db()?;
+        let text: Option<String> = self.lock().maybe(
+            "SELECT mode FROM chat_access_choices WHERE session_id=?1",
+            [session_id],
+            |row| row.get(0),
+        )?;
         Ok(text.and_then(|text| read_mode(session_id, &text)))
     }
 
@@ -287,21 +230,17 @@ impl SettingsStore {
         chat_id: &str,
         session_ids: &[String],
     ) -> AppResult<Option<SessionAccessMode>> {
-        let text: Option<String> = self
-            .lock()
-            .query_row(
-                "SELECT mode FROM (
+        let text: Option<String> = self.lock().maybe(
+            "SELECT mode FROM (
                    SELECT mode, chosen_at, 1 AS drafted, sequence
                      FROM chat_draft_access_choices WHERE chat_id=?1
                    UNION ALL
                    SELECT mode, chosen_at, 0, sequence FROM chat_access_choices
                      WHERE session_id IN (SELECT value FROM json_each(?2)))
                  ORDER BY chosen_at DESC, drafted DESC, sequence DESC LIMIT 1",
-                params![chat_id, serde_json::json!(session_ids).to_string()],
-                |row| row.get(0),
-            )
-            .optional()
-            .db()?;
+            params![chat_id, serde_json::json!(session_ids).to_string()],
+            |row| row.get(0),
+        )?;
         Ok(text.and_then(|text| read_mode(chat_id, &text)))
     }
 
@@ -311,17 +250,11 @@ impl SettingsStore {
     ) -> AppResult<usize> {
         let sessions: Vec<String> = {
             let connection = self.lock();
-            let mut statement = connection
-                .prepare(
-                    "SELECT session_id FROM chat_access_choices
+            connection.values(
+                "SELECT session_id FROM chat_access_choices
                  UNION SELECT session_id FROM chat_access_confirmations",
-                )
-                .db()?;
-            statement
-                .query_map([], |row| row.get(0))
-                .db()?
-                .collect::<Result<_, _>>()
-                .db()?
+                [],
+            )?
         };
         let mut forgotten = 0;
         for session in sessions {
@@ -333,9 +266,18 @@ impl SettingsStore {
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
+    }
+
+    pub(super) fn change<T>(
+        &self,
+        change: impl FnOnce(&Transaction<'_>) -> AppResult<T>,
+    ) -> AppResult<T> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction().db()?;
+        let changed = change(&transaction)?;
+        transaction.commit().db()?;
+        Ok(changed)
     }
 }
 
@@ -343,43 +285,19 @@ pub fn forget_removed_chat_access(
     database: &sage_db::database::Database,
     settings: &SettingsStore,
 ) {
-    let result = settings.retain_chat_access(|session| {
-        database
-            .connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE id=?1)",
-                [session],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()
-    });
-    if let Err(error) = result {
+    let exists = |table: &str, id: &str| {
+        database.connection().value::<bool>(
+            &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=?1)"),
+            [id],
+        )
+    };
+    if let Err(error) = settings.retain_chat_access(|session| exists("agent_sessions", session)) {
         tracing::warn!(?error, "Chat access cleanup will retry later");
     }
-    let draft_result = settings.retain_chat_draft_access(|chat_id| {
-        database
-            .connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
-                [chat_id],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()
-    });
-    if let Err(error) = draft_result {
+    if let Err(error) = settings.retain_chat_draft_access(|chat| exists("chats", chat)) {
         tracing::warn!(?error, "Chat draft access cleanup will retry later");
     }
-    let overview_result = settings.retain_overview_chats(|chat_id| {
-        database
-            .connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
-                [chat_id],
-                |row| row.get::<_, bool>(0),
-            )
-            .db()
-    });
-    if let Err(error) = overview_result {
+    if let Err(error) = settings.retain_overview_chats(|chat| exists("chats", chat)) {
         tracing::warn!(?error, "Overview chat cleanup will retry later");
     }
 }

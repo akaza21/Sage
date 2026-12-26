@@ -5,10 +5,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sage_acp_core::{BackgroundTerminal, GoalAction, GoalCommand, Prompt, TerminalAction};
+use sage_acp_core::{
+    BackgroundTerminal, GoalAction, GoalCommand, NativeRpcReply, Prompt, TerminalAction,
+};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::RuntimeEpoch;
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_protocol::session_control::SessionControl;
 use sage_acp_service::{
     ChildTranscriptRead, ChildTranscriptReadError, PermissionDecisionIntent, SubthreadView,
     TerminalsError,
@@ -20,8 +23,8 @@ use sage_domain::harness::ModelOption;
 use sage_domain::resource::ResourceRef;
 
 use super::{
-    BackendRuntime, ChatTurn, ChildTranscriptRequest, Picture, SaveFirst, SendPromptRequest,
-    SlashCommandEntry, SteerTurnRequest,
+    BackendRuntime, ChatTurn, Picture, SaveFirst, SendPromptRequest, SlashCommandEntry,
+    SteerTurnRequest,
 };
 
 impl BackendRuntime {
@@ -312,43 +315,36 @@ impl BackendRuntime {
 
     pub fn read_child_transcript(
         &self,
-        req: &ChildTranscriptRequest<'_>,
+        owner: RuntimeOwner,
+        item_id: String,
+        child_thread_id: String,
     ) -> Result<ChildTranscriptRead, ChildTranscriptReadError> {
-        self.inner.engine.read_child_transcript(req)
+        self.inner
+            .engine
+            .read_child_transcript(owner, item_id, child_thread_id)
     }
 
-    pub fn stop_session_activity(
+    pub fn stop_session_activity(&self, owner: RuntimeOwner, activity_key: &str) -> AppResult<()> {
+        self.inner.engine.stop_session_activity(owner, activity_key)
+    }
+
+    pub fn control_mcp_servers(
         &self,
-        project_id: &str,
-        chat_id: &str,
-        session_id: &str,
-        runtime_epoch: RuntimeEpoch,
-        activity_key: &str,
-    ) -> AppResult<()> {
-        self.inner.engine.stop_session_activity(
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-            activity_key,
-        )
+        harness_id: &str,
+        control: SessionControl,
+    ) -> Result<NativeRpcReply, String> {
+        self.inner
+            .engine
+            .control_mcp_servers(harness_id, control)
+            .map_err(|e| e.to_string())
     }
 
     pub fn background_terminals(
         &self,
-        project_id: &str,
-        chat_id: &str,
-        session_id: &str,
-        runtime_epoch: RuntimeEpoch,
+        owner: RuntimeOwner,
         action: TerminalAction,
     ) -> Result<Vec<BackgroundTerminal>, TerminalsError> {
-        self.inner.engine.background_terminals(
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-            action,
-        )
+        self.inner.engine.background_terminals(owner, action)
     }
 
     pub fn pictures_sent_with_message(

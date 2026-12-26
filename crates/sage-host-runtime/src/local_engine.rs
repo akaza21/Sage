@@ -232,6 +232,7 @@ pub(crate) struct EngineInner {
     pub(crate) acp: Arc<AcpService>,
     pub(crate) harnesses: HarnessCatalog,
     pub(crate) harness_version_cache: DisplayVersionCache,
+    pub(crate) installed_programs: Mutex<Option<HashSet<sage_acp_core::BinaryFileIdentity>>>,
     pub(crate) harness_refresh_in_flight: AtomicBool,
     pub(crate) startup_reconcile_done: AtomicBool,
     pub(crate) startup_reconcile_ready: tokio::sync::watch::Receiver<bool>,

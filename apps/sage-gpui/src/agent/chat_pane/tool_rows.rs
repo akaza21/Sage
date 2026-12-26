@@ -1,68 +1,17 @@
-//! Clickable Read/Edit/Search rows, structured MCP/Web rows, and Shell helpers with live shimmer.
+//! The rows of tools that read, change or search files.
 
-use gpui::{
-    AnyElement, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
-};
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui::{AnyElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui_component::{Icon, IconName, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::ToolPresentation;
 
-use super::display_prefs::{ToolRowEnv, is_tool_live, toggle_disclosure};
-use super::shimmer::render_shimmer_text;
-use super::tool_detail::{render_io_chevron, render_tool_io_drawer};
+use super::tool_detail::{ToolRow, filled};
 use super::tool_extra::{extract_resources, render_extra_resources};
 use super::tool_wording::{file_tool_line, tool_state_word};
-use crate::theme::SagePalette;
 
-/// Resolves the canonical `(header_label, drawer_input)` pair for an Execute row so non-MCP
-/// shell headers and expanded Input always show the same unescaped command.
-pub fn effective_shell_command_and_input<'a>(
-    display_command: Option<&'a str>,
-    label: &'a str,
-    input: Option<&'a str>,
-) -> (std::borrow::Cow<'a, str>, Option<std::borrow::Cow<'a, str>>) {
-    let header = effective_shell_label(display_command, label, input);
-    let drawer_input = if super::format::is_mcp_tool_label(label) {
-        input.map(sage_acp_core::collapse_windows_path_backslashes)
-    } else {
-        Some(header.clone())
-    };
-    (header, drawer_input)
-}
-
-/// Resolves the single canonical unescaped shell command shown in both the header and drawer.
-///
-/// Prefers `display_command` (typed Execute detail), then the sanitized `input_summary`
-/// (which already unescapes Windows backslashes and normalizes paths so header and Input never
-/// disagree), and falls back to `label` with Windows doubled backslashes collapsed.
-pub fn effective_shell_label<'a>(
-    display_command: Option<&'a str>,
-    label: &'a str,
-    input: Option<&'a str>,
-) -> std::borrow::Cow<'a, str> {
-    let pick = display_command
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            if super::format::is_mcp_tool_label(label) {
-                None
-            } else {
-                input.map(str::trim).filter(|s| !s.is_empty())
-            }
-        })
-        .unwrap_or_else(|| label.trim());
-    let cleaned = if super::format::is_mcp_tool_label(label) {
-        pick
-    } else {
-        super::format::strip_leading_shell_prompt(pick)
-    };
-    sage_acp_core::collapse_windows_path_backslashes(cleaned)
-}
-
-pub(super) fn effective_search_query<'a>(query: &'a str, input: Option<&'a str>) -> &'a str {
+fn effective_search_query<'a>(query: &'a str, input: Option<&'a str>) -> &'a str {
     let generic = matches!(
         query.trim().to_ascii_lowercase().as_str(),
         "" | "search" | "search tool" | "search files" | "searched files" | "find"
@@ -74,269 +23,120 @@ pub(super) fn effective_search_query<'a>(query: &'a str, input: Option<&'a str>)
     }
 }
 
-pub(super) fn shimmer_glow(palette: &SagePalette) -> Hsla {
-    if palette.is_dark {
-        gpui::hsla(0.0, 0.0, 0.98, 1.0)
-    } else {
-        palette.accent
-    }
-}
-
-/// The word that says a row's tool call waits, failed or did not run.
-pub(super) fn render_state_word(env: &ToolRowEnv<'_>) -> Option<impl IntoElement + use<>> {
-    let color = match env.tool_state {
-        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
-        Some(ToolState::WaitingForApproval) => env.palette.warning,
-        _ => env.palette.text_dim,
-    };
-    tool_state_word(env.tool_state).map(|word| {
-        div()
-            .flex_shrink_0()
-            .text_size(px(10.5))
-            .text_color(color)
-            .child(word)
-    })
+/// A word at the end of a row, such as `failed`, `ok` or how far the tool has come.
+pub(super) fn render_tail(word: &str, row: &ToolRow<'_>) -> impl IntoElement + use<> {
+    let palette = row.palette;
+    div()
+        .flex_shrink_0()
+        .text_size(px(10.5))
+        .text_color(row.state_color(palette.success, palette.text_dim))
+        .child(word.to_owned())
 }
 
 pub(super) fn render_file_tool_row(
-    id: String,
     presentation: &ToolPresentation,
     resources: &[SafeResourceLocation],
-    env: &ToolRowEnv<'_>,
+    row: &ToolRow<'_>,
 ) -> AnyElement {
-    let display =
-        file_tool_line(presentation, env.tool_state, env.input_summary).unwrap_or_default();
-    let icon = match presentation {
-        ToolPresentation::Read { .. } | ToolPresentation::List { .. } => AssetIcon::Eye,
-        ToolPresentation::ImageView { .. } => AssetIcon::Images,
-        _ => AssetIcon::FileDiff,
+    let muted = row.palette.text_muted;
+    let (icon, done) = match presentation {
+        ToolPresentation::Read { .. } | ToolPresentation::List { .. } => (AssetIcon::Eye, muted),
+        ToolPresentation::ImageView { .. } => (AssetIcon::Images, muted),
+        _ => (AssetIcon::FileDiff, row.palette.success),
     };
-    let icon_color = match env.tool_state {
-        Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
-        Some(ToolState::Completed) if icon == AssetIcon::FileDiff => env.palette.success,
-        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
-        _ => env.palette.text_muted,
-    };
-    let all_res = extract_resources(resources);
-    let first_res = all_res.first().cloned();
-    let extras = all_res.get(1..).unwrap_or(&[]);
-    let live = is_tool_live(env.tool_state);
-    let failed = env.tool_state == Some(ToolState::Failed);
-    let hover = env.palette.row_hover;
-    let (editor_st, editor_res) = (env.state.clone(), first_res.clone());
-    let has_io = env.input_summary.is_some_and(|s| !s.trim().is_empty())
-        || env.output_summary.is_some_and(|s| !s.trim().is_empty());
-    let (row_toggle_pane, row_toggle_key, default_open) = (
-        env.pane.clone(),
-        env.toggle_key(),
-        env.detail_default_expanded,
-    );
-    let row_toggles = first_res.is_none() && has_io;
-    let base_color = if live {
-        env.palette.text_muted
-    } else {
-        env.palette.text_secondary
-    };
-    let row = h_flex()
-        .id(SharedString::from(id.clone()))
-        .h(px(24.0))
-        .px(px(6.0))
-        .gap(px(7.0))
-        .items_center()
-        .rounded(px(6.0))
-        .when(first_res.is_some(), |r| {
-            r.cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    if let Some(res) = editor_res.clone() {
-                        editor_st.update(cx, |s, cx| s.open_file_in_editor(res, cx));
-                    }
-                })
-        })
-        .when(row_toggles, |r| {
-            r.cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    row_toggle_pane.update(cx, |this, cx| {
-                        toggle_disclosure(&mut this.shell_overrides, &row_toggle_key, default_open);
-                        cx.notify();
-                    });
-                })
-        })
-        .child(Icon::new(icon).size(px(12.5)).text_color(icon_color))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(base_color)
-                .child(render_shimmer_text(
-                    &display,
-                    live,
-                    env.shimmer_phase,
-                    base_color,
-                    shimmer_glow(env.palette),
-                )),
-        )
-        .when(env.tool_state != Some(ToolState::WaitingForApproval), |r| {
-            r.children(render_state_word(env))
-        })
-        .when(!extras.is_empty(), |r| {
-            r.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(10.5))
-                    .text_color(env.palette.text_dim)
-                    .child(format!("+{} more", extras.len())),
-            )
-        })
-        .when(has_io, |r| {
-            r.child(render_io_chevron(&id, env, first_res.is_some()))
-        });
-    let show_drawer = has_io && env.detail_expanded;
-    if extras.is_empty() && !show_drawer {
-        return row.into_any_element();
-    }
-    v_flex()
-        .gap(px(3.0))
-        .child(row)
-        .when(!extras.is_empty(), |col| {
-            col.child(render_extra_resources(&id, extras, env.state, env.palette))
-        })
-        .when(show_drawer, |col| {
-            col.child(render_tool_io_drawer(
-                env.input_summary,
-                env.output_summary,
-                failed,
-                env.palette,
-            ))
-        })
-        .into_any_element()
+    let text = file_tool_line(presentation, row.item.tool_state, row.input).unwrap_or_default();
+    let word = tool_state_word(row.item.tool_state)
+        .filter(|_| row.item.tool_state != Some(ToolState::WaitingForApproval));
+    let icon = Icon::new(icon)
+        .size(px(12.5))
+        .text_color(row.quiet_color(done));
+    let extras = extract_resources(resources).len().saturating_sub(1);
+    let note = (extras > 0).then(|| format!("+{extras} more"));
+    render_resource_row("file", icon, &text, word, note, resources, row)
 }
 
 pub(super) fn render_search_row(
-    id: String,
     label: &str,
     query: &str,
     resources: &[SafeResourceLocation],
     match_count: Option<u32>,
-    env: &ToolRowEnv<'_>,
+    row: &ToolRow<'_>,
 ) -> AnyElement {
-    let all_res = extract_resources(resources);
-    let first_res = all_res.first().cloned();
-    let extras = all_res.get(1..).unwrap_or(&[]);
-    let palette = env.palette;
-    let hover = palette.row_hover;
-    let (editor_st, editor_res) = (env.state.clone(), first_res.clone());
-    let raw = if !query.trim().is_empty() {
-        query
-    } else {
-        label
-    };
-    let live = is_tool_live(env.tool_state);
-    let failed = env.tool_state == Some(ToolState::Failed);
-    let text = if live {
-        format!("Searching {raw}")
-    } else {
-        raw.to_owned()
-    };
-    let base_color = if live {
-        palette.text_muted
-    } else {
-        palette.text_secondary
-    };
+    let query = effective_search_query(query, row.input);
+    let mut text = filled(Some(query)).unwrap_or(label).to_owned();
+    if row.is_live() {
+        text.insert_str(0, "Searching ");
+    }
+    let icon = Icon::new(IconName::Search)
+        .size(px(12.0))
+        .text_color(row.quiet_color(row.palette.text_muted));
+    let word = tool_state_word(row.item.tool_state);
+    let matches = match_count.map(|count| format!("{count} matches"));
+    render_resource_row("srch", icon, &text, word, matches, resources, row)
+}
 
-    let has_io = env.input_summary.is_some_and(|s| !s.trim().is_empty())
-        || env.output_summary.is_some_and(|s| !s.trim().is_empty());
-    let (row_toggle_pane, row_toggle_key, default_open) = (
-        env.pane.clone(),
-        env.toggle_key(),
-        env.detail_default_expanded,
-    );
-    let row_toggles = first_res.is_none() && has_io;
-    let row = h_flex()
-        .id(SharedString::from(id.clone()))
-        .h(px(24.0))
-        .px(px(6.0))
-        .gap(px(7.0))
-        .items_center()
-        .rounded(px(6.0))
-        .when(first_res.is_some(), |r| {
-            r.cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    if let Some(res) = editor_res.clone() {
-                        editor_st.update(cx, |s, cx| s.open_file_in_editor(res, cx));
-                    }
-                })
-        })
-        .when(row_toggles, |r| {
-            r.cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    row_toggle_pane.update(cx, |this, cx| {
-                        toggle_disclosure(&mut this.shell_overrides, &row_toggle_key, default_open);
-                        cx.notify();
-                    });
-                })
-        })
+/// A row about files: a click opens the first one, and the others follow below it.
+fn render_resource_row(
+    kind: &str,
+    icon: Icon,
+    text: &str,
+    word: Option<&str>,
+    note: Option<String>,
+    resources: &[SafeResourceLocation],
+    row: &ToolRow<'_>,
+) -> AnyElement {
+    let mut files = extract_resources(resources).into_iter();
+    let (first, extras) = (files.next(), files.as_slice());
+    let (input, output) = (filled(row.input), filled(row.output));
+    let has_io = input.is_some() || output.is_some();
+    let line = row
+        .line(kind, icon)
         .child(
-            Icon::new(IconName::Search)
-                .size(px(12.0))
-                .text_color(if failed {
-                    palette.danger.opacity(0.75)
-                } else if live {
-                    palette.accent
-                } else {
-                    palette.text_muted
-                }),
-        )
-        .child(
-            div()
+            row.moving_text(text, row.text_color())
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.0))
-                .text_color(base_color)
-                .child(render_shimmer_text(
-                    &text,
-                    live,
-                    env.shimmer_phase,
-                    base_color,
-                    shimmer_glow(palette),
-                )),
+                .text_size(px(12.0)),
         )
-        .children(render_state_word(env))
-        .when_some(match_count, |r, n| {
-            r.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(10.5))
-                    .text_color(palette.text_dim)
-                    .child(format!("{n} matches")),
-            )
-        })
-        .when(has_io, |r| {
-            r.child(render_io_chevron(&id, env, first_res.is_some()))
-        });
-    let show_drawer = has_io && env.detail_expanded;
-    if extras.is_empty() && !show_drawer {
-        return row.into_any_element();
-    }
+        .children(word.map(|word| render_tail(word, row)))
+        .children(note.map(|note| {
+            div()
+                .flex_shrink_0()
+                .text_size(px(10.5))
+                .text_color(row.palette.text_dim)
+                .child(note)
+        }));
+    let line = match first {
+        Some(file) => {
+            let button = has_io.then(|| {
+                let button = div()
+                    .id(SharedString::from(format!("{}-io", row.id(kind))))
+                    .size(px(18.0))
+                    .rounded(px(4.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(|_, _, cx| cx.stop_propagation());
+                row.opens_io(button).child(row.chevron())
+            });
+            let (state, hover) = (row.ctx.pane_ref.state.clone(), row.palette.row_hover);
+            line.children(button)
+                .cursor_pointer()
+                .hover(move |line| line.bg(hover))
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |s, cx| s.open_file_in_editor(file.clone(), cx));
+                })
+        }
+        None if has_io => row.opens_io(line).child(row.chevron()),
+        None => line,
+    };
+    let drawer = (has_io && row.is_open).then(|| row.drawer(input, output));
     v_flex()
         .gap(px(3.0))
-        .child(row)
-        .when(!extras.is_empty(), |col| {
-            col.child(render_extra_resources(&id, extras, env.state, palette))
+        .child(line)
+        .when(!extras.is_empty(), |column| {
+            column.child(render_extra_resources(&row.id(kind), extras, row))
         })
-        .when(show_drawer, |col| {
-            col.child(render_tool_io_drawer(
-                env.input_summary,
-                env.output_summary,
-                failed,
-                palette,
-            ))
-        })
+        .children(drawer)
         .into_any_element()
 }

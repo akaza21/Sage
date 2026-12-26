@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Div, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -12,15 +13,16 @@ use sage_core::time::now_millis;
 
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
 use super::row_details::RowDetails;
-use super::row_list::{ListPage, RowList, selectable_row};
-use super::thread_menu::{THREAD_MENU_SIZE, open_in_agent, thread_menu, toggle_pin};
+use super::row_list::{ListPage, RowList};
+use super::row_parts::selectable_row;
+use super::thread_menu::{MENU_W, open_in_agent, thread_menu, toggle_pin};
 use super::threads::Inputs;
-use super::threads::details::ThreadDetails;
+use super::threads::details::{ThreadDetails, refresh_details};
 use super::threads::table::{TableThread, thread_title};
 use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
 use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{section_heading, status_mark};
+use crate::ui::{section_heading, status_mark, words};
 
 const ROW_PX: f32 = 67.0;
 const HEADING_PX: f32 = 56.0;
@@ -34,7 +36,7 @@ pub(super) struct RecentsPage {
     opened: Option<Vec<String>>,
     opened_error: Option<String>,
     load_opened: Option<Task<()>>,
-    details: HashMap<String, ThreadDetails>,
+    details: HashMap<String, Rc<ThreadDetails>>,
     drawn_from: Option<(Inputs, u64)>,
     list: RowList,
     loading: DelayedLoadTracker,
@@ -96,22 +98,7 @@ impl RecentsPage {
             );
         });
         let state = self.state.read(cx);
-        let mut changed = false;
-        self.details
-            .retain(|id, _| threads.iter().any(|row| row.thread.thread_id == *id));
-        for row in &threads {
-            let id = &row.thread.thread_id;
-            if let Some(summary) = state.thread_summary(id)
-                && self
-                    .details
-                    .get(id)
-                    .is_none_or(|known| !Arc::ptr_eq(&known.summary, summary))
-            {
-                self.details
-                    .insert(id.clone(), ThreadDetails::new(summary.clone()));
-                changed = true;
-            }
-        }
+        let changed = refresh_details(&mut self.details, &threads, |_| false, state);
         let list = state.thread_list();
         let loading = (!list.loaded() && list.error().is_none()) || self.load_opened.is_some();
         let current = self.drawn_from.as_ref().is_some_and(|(inputs, revision)| {
@@ -252,20 +239,14 @@ impl RecentsPage {
         };
         let pin = listed.clone();
         div().child(
-            self.row_with_menu(id, ROW_PX, window, cx)
+            self.row_with_menu(id, thread.title.clone(), ROW_PX, window, cx)
                 .child(div().size(px(14.0)).flex_shrink_0().children(status))
                 .child(row_text(
                     thread_title(thread, details, &palette),
                     detail,
                     &palette,
                 ))
-                .children(age.map(|age| {
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(age)
-                }))
+                .children(age.map(|age| words(12.0, palette.text_muted, age).flex_shrink_0()))
                 .child(
                     self.row_button(id, "pin", AssetIcon::Pin, pin_label, cx, move |this, cx| {
                         toggle_pin(&this.state, &pin, cx);
@@ -283,13 +264,12 @@ impl RecentsPage {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let selected = self.list.is_selected(ARCHIVE_KEY);
-        let focused =
-            selected && self.list.focus.is_focused(window) && window.last_input_was_keyboard();
+        let (selected, focused) = self.list.highlight_of(ARCHIVE_KEY, window);
         let icon = |icon: Icon| icon.size(px(14.0)).text_color(palette.text_muted);
         h_flex().h(px(ARCHIVE_PX)).pt(px(16.0)).child(
             selectable_row(
                 "surface-archive-link".to_owned(),
+                "Archived threads",
                 32.0,
                 selected,
                 focused,
@@ -389,7 +369,7 @@ impl Render for RecentsPage {
             None
         };
         let menu = self.render_menu(
-            THREAD_MENU_SIZE,
+            MENU_W,
             |id, _, cx| {
                 let thread = &self.thread(id)?.row.thread;
                 Some(thread_menu(
@@ -406,7 +386,8 @@ impl Render for RecentsPage {
             cx,
         );
         page_frame("recents", "Recents", None::<Div>, palette)
+            .on_key_down(cx.listener(Self::on_key_down))
             .children(notice.map(|notice| page_column(notice).flex_shrink_0()))
-            .child(self.render_list("surface-recents", menu, cx))
+            .child(self.render_list("surface-recents", "Recents", menu, cx))
     }
 }

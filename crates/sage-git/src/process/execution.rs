@@ -85,10 +85,6 @@ pub(super) async fn run_admitted(
             .env("GIT_TRACE2_EVENT", trace)
             .env("GIT_TRACE2_ENV_VARS", "GCM_INTERACTIVE,GCM_GUI_PROMPT");
     }
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(hook) = &policy.before_spawn_hook {
-        hook();
-    }
     let mut child =
         sage_process::spawn::spawn_suspended_tokio(&mut command).map_err(AppError::Io)?;
     let started = Instant::now();
@@ -101,10 +97,6 @@ pub(super) async fn run_admitted(
             return Err(AppError::Io(error));
         }
     };
-    #[cfg(any(test, feature = "test-support"))]
-    if let (Some(hook), Some(pid)) = (&policy.spawned_hook, child.id()) {
-        hook(pid);
-    }
     let mut readers = ReaderTasks::default();
     let missing_pipe = match (child.stdout.take(), child.stderr.take()) {
         (Some(stdout), Some(stderr)) => {
@@ -165,33 +157,14 @@ pub(super) async fn run_admitted(
                     stdin.flush().await
                 }.await.err();
             }
-            #[cfg(any(test, feature = "test-support"))]
-            if let Some(gate) = &policy.deadline_wait_gate {
-                gate.wait().await;
-            }
             let status = child.wait().await.map_err(|error| PostSpawnFailure {
                 message: format!("Git process wait failed: {error}"),
                 reaped: false,
             })?;
-            #[cfg(any(test, feature = "test-support"))]
-            if policy.post_reap_failure {
-                return Err(PostSpawnFailure {
-                    message: "injected Git output failure after reap".into(),
-                    reaped: true,
-                });
-            }
-            let stdout = await_reader(
-                &mut readers.stdout,
-                &mut readers.failed,
-                "stdout",
-                #[cfg(any(test, feature = "test-support"))]
-                policy.stdout_reader_failure,
-                #[cfg(not(any(test, feature = "test-support")))]
-                false,
-            )
-            .await?;
+            let stdout =
+                await_reader(&mut readers.stdout, &mut readers.failed, "stdout").await?;
             let stderr =
-                await_reader(&mut readers.stderr, &mut readers.failed, "stderr", false).await?;
+                await_reader(&mut readers.stderr, &mut readers.failed, "stderr").await?;
             if status.success()
                 && let Some(error) = stdin_error
             {
@@ -258,7 +231,6 @@ async fn await_reader(
     slot: &mut Option<ReaderTask>,
     failed: &mut bool,
     stream: &str,
-    inject_read_failure: bool,
 ) -> Result<BoundedBytes, PostSpawnFailure> {
     let result = slot
         .as_mut()
@@ -266,7 +238,7 @@ async fn await_reader(
         .await;
     let _completed = slot.take();
     *failed |= !matches!(&result, Ok(Ok(_)));
-    let output = result
+    result
         .map_err(|error| PostSpawnFailure {
             message: format!("Git {stream} task failed: {error}"),
             reaped: true,
@@ -274,12 +246,5 @@ async fn await_reader(
         .map_err(|error| PostSpawnFailure {
             message: format!("Git {stream} read failed: {error}"),
             reaped: true,
-        })?;
-    if inject_read_failure {
-        return Err(PostSpawnFailure {
-            message: format!("injected Git {stream} read failure after reader completion"),
-            reaped: true,
-        });
-    }
-    Ok(output)
+        })
 }

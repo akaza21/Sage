@@ -3,19 +3,19 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-pub const STALL_NOTICE_SECS: u64 = 120;
-pub const MODEL_TIMEOUT_SECS: u64 = 600;
-pub const TOOL_TIMEOUT_SECS: u64 = 1_800;
-pub const PROGRESS_FLUSH_INTERVAL_SECS: u64 = 15;
+pub(super) const STALL_NOTICE_SECS: u64 = 120;
+pub(super) const MODEL_TIMEOUT_SECS: u64 = 600;
+pub(super) const TOOL_TIMEOUT_SECS: u64 = 1_800;
+pub(super) const PROGRESS_FLUSH_INTERVAL_SECS: u64 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WatchdogActionKind {
+pub(super) enum WatchdogActionKind {
     MarkStalled,
     Timeout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WatchdogAction {
+pub(super) struct WatchdogAction {
     pub project_id: String,
     pub child_chat_id: String,
     pub kind: WatchdogActionKind,
@@ -30,17 +30,39 @@ struct TrackedChild {
     waiting_tool: bool,
     stalled: bool,
     next_deadline: Option<Instant>,
-    next_kind: Option<WatchdogActionKind>,
 }
 
 #[derive(Debug, Default)]
-pub struct WatchdogTracker {
+pub(super) struct WatchdogTracker {
     entries: HashMap<String, TrackedChild>,
     deadlines: BTreeMap<(Instant, String), WatchdogActionKind>,
 }
 
+impl TrackedChild {
+    fn new(project_id: &str, waiting_tool: bool, now: Instant) -> Self {
+        Self {
+            project_id: project_id.to_owned(),
+            last_progress: now,
+            last_flushed: now,
+            paused: false,
+            waiting_tool,
+            stalled: false,
+            next_deadline: None,
+        }
+    }
+
+    fn timeout_at(&self) -> Instant {
+        let budget = if self.waiting_tool {
+            TOOL_TIMEOUT_SECS
+        } else {
+            MODEL_TIMEOUT_SECS
+        };
+        self.last_progress + Duration::from_secs(budget)
+    }
+}
+
 impl WatchdogTracker {
-    pub fn track_running(
+    pub(super) fn track_running(
         &mut self,
         project_id: &str,
         child_chat_id: &str,
@@ -51,16 +73,7 @@ impl WatchdogTracker {
         let entry = self
             .entries
             .entry(child_chat_id.to_owned())
-            .or_insert_with(|| TrackedChild {
-                project_id: project_id.to_owned(),
-                last_progress: now,
-                last_flushed: now,
-                paused: false,
-                waiting_tool,
-                stalled: false,
-                next_deadline: None,
-                next_kind: None,
-            });
+            .or_insert_with(|| TrackedChild::new(project_id, waiting_tool, now));
         entry.project_id = project_id.to_owned();
         entry.paused = false;
         entry.waiting_tool = waiting_tool;
@@ -71,7 +84,7 @@ impl WatchdogTracker {
 
     /// Hardening H2: records progress in memory and returns `true` only when
     /// the throttled >= 15 s SQLite flush interval has elapsed.
-    pub fn record_progress(
+    pub(super) fn record_progress(
         &mut self,
         project_id: &str,
         child_chat_id: &str,
@@ -92,19 +105,8 @@ impl WatchdogTracker {
                 flush
             }
             None => {
-                self.entries.insert(
-                    child_chat_id.to_owned(),
-                    TrackedChild {
-                        project_id: project_id.to_owned(),
-                        last_progress: now,
-                        last_flushed: now,
-                        paused: false,
-                        waiting_tool,
-                        stalled: false,
-                        next_deadline: None,
-                        next_kind: None,
-                    },
-                );
+                let entry = TrackedChild::new(project_id, waiting_tool, now);
+                self.entries.insert(child_chat_id.to_owned(), entry);
                 false
             }
         };
@@ -113,7 +115,7 @@ impl WatchdogTracker {
         should_flush
     }
 
-    pub fn pause_waiting(&mut self, child_chat_id: &str) {
+    pub(super) fn pause_waiting(&mut self, child_chat_id: &str) {
         self.clear_deadline(child_chat_id);
         if let Some(entry) = self.entries.get_mut(child_chat_id) {
             entry.paused = true;
@@ -121,28 +123,20 @@ impl WatchdogTracker {
         }
     }
 
-    pub fn remove(&mut self, child_chat_id: &str) {
+    pub(super) fn remove(&mut self, child_chat_id: &str) {
         self.clear_deadline(child_chat_id);
         self.entries.remove(child_chat_id);
     }
 
-    pub fn is_stalled(&self, child_chat_id: &str) -> bool {
-        self.entries.get(child_chat_id).is_some_and(|e| e.stalled)
-    }
-
-    pub fn next_deadline(&self) -> Option<Instant> {
+    pub(super) fn next_deadline(&self) -> Option<Instant> {
         self.deadlines.keys().next().map(|(instant, _)| *instant)
-    }
-
-    pub fn poll_expired(&mut self, now: Instant) -> Vec<WatchdogAction> {
-        self.poll_expired_with_state(now, |_, _| None)
     }
 
     /// Polls expired deadlines while refreshing each child's live `waiting_tool`
     /// state from durable storage before scheduling or firing timeouts so a
     /// throttled progress event can never lose a `running <-> waitingTool` budget
     /// transition (R1 / Hardening H2).
-    pub fn poll_expired_with_state(
+    pub(super) fn poll_expired_with_state(
         &mut self,
         now: Instant,
         mut resolve_waiting_tool: impl FnMut(&str, &str) -> Option<bool>,
@@ -159,7 +153,6 @@ impl WatchdogTracker {
                 continue;
             };
             entry.next_deadline = None;
-            entry.next_kind = None;
             if entry.paused {
                 continue;
             }
@@ -178,12 +171,7 @@ impl WatchdogTracker {
                     self.schedule_next(&child_id);
                 }
                 WatchdogActionKind::Timeout => {
-                    let budget = if entry.waiting_tool {
-                        TOOL_TIMEOUT_SECS
-                    } else {
-                        MODEL_TIMEOUT_SECS
-                    };
-                    if now < entry.last_progress + Duration::from_secs(budget) {
+                    if now < entry.timeout_at() {
                         self.schedule_next(&child_id);
                         continue;
                     }
@@ -203,7 +191,6 @@ impl WatchdogTracker {
         if let Some(entry) = self.entries.get_mut(child_chat_id)
             && let Some(prev) = entry.next_deadline.take()
         {
-            entry.next_kind = None;
             self.deadlines.remove(&(prev, child_chat_id.to_owned()));
         }
     }
@@ -215,24 +202,13 @@ impl WatchdogTracker {
         if entry.paused {
             return;
         }
-        let (when, kind) = if !entry.stalled {
-            (
-                entry.last_progress + Duration::from_secs(STALL_NOTICE_SECS),
-                WatchdogActionKind::MarkStalled,
-            )
+        let (when, kind) = if entry.stalled {
+            (entry.timeout_at(), WatchdogActionKind::Timeout)
         } else {
-            let budget = if entry.waiting_tool {
-                TOOL_TIMEOUT_SECS
-            } else {
-                MODEL_TIMEOUT_SECS
-            };
-            (
-                entry.last_progress + Duration::from_secs(budget),
-                WatchdogActionKind::Timeout,
-            )
+            let stalls_at = entry.last_progress + Duration::from_secs(STALL_NOTICE_SECS);
+            (stalls_at, WatchdogActionKind::MarkStalled)
         };
         entry.next_deadline = Some(when);
-        entry.next_kind = Some(kind);
         self.deadlines
             .insert((when, child_chat_id.to_owned()), kind);
     }

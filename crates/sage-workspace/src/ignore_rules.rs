@@ -241,9 +241,7 @@ impl IgnoreRules {
     }
 }
 
-/// The search helper runs with an empty environment, so the app resolves this
-/// for it. Read once per launch; a changed `core.excludesFile` applies after a
-/// restart.
+/// Read once per launch; a changed `core.excludesFile` applies after a restart.
 pub fn global_excludes_path() -> Option<PathBuf> {
     static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {

@@ -8,22 +8,19 @@ use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::Residency;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::AcpChatPage;
-use sage_core::error::{AppError, AppResult};
-use sage_host_protocol::event::HostEvent;
-use sage_workbench_store::{ChatForkStore, ForkChatError, WorkbenchStore};
+use sage_core::error::AppResult;
+use sage_workbench_store::{ForkChatError, WorkbenchStore, create_fork_chat};
 
-use crate::acp_fork_lineage::session_control_err;
-
-use crate::acp_session::{
-    ColdActivateError, ColdActivateRequest, format_activation_error, invalid_request as bad_req,
-};
+use crate::acp_fork_lineage::session_control_err as control_err;
+use crate::acp_session::{ColdActivateError, ColdActivateRequest, invalid_request};
 use crate::local_engine::LocalHostEngine;
 
+const NOT_REOPENED: &str = "The forked conversation could not be reopened after restart.";
+const NOT_FORKABLE: &str = "This turn cannot be forked right now; start or finish the chat first.";
+
 fn hot_epoch(page: &AcpChatPage, session_id: &SageAgentSessionId) -> Option<RuntimeEpoch> {
-    page.sessions
-        .as_slice()
-        .iter()
-        .find(|s| &s.id == session_id && s.residency == Residency::Hot)
+    page.session(session_id)
+        .filter(|s| s.residency == Residency::Hot)
         .and_then(|s| s.runtime_epoch)
 }
 
@@ -68,17 +65,10 @@ impl LocalHostEngine {
         session_id: &SageAgentSessionId,
     ) -> AppResult<RuntimeOwner> {
         self.sync_active_project_to_acp();
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(bad_req)?;
+        let page = self.fresh_page(project_id, chat_id)?;
         let sess = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| &s.id == session_id)
-            .ok_or_else(|| bad_req("Session not found."))?;
+            .session(session_id)
+            .ok_or_else(|| invalid_request("Session not found."))?;
         if let Some(runtime_epoch) = hot_epoch(&page, session_id) {
             return Ok(RuntimeOwner {
                 project_id: project_id.clone(),
@@ -90,8 +80,9 @@ impl LocalHostEngine {
         let runtime_epoch = sess
             .next_runtime_epoch
             .or(sess.runtime_epoch)
-            .ok_or_else(|| bad_req("This session cannot be resumed right now."))?;
-        let binding = BindingId::new("bindingId", sess.binding_id.as_str()).map_err(bad_req)?;
+            .ok_or_else(|| invalid_request("This session cannot be resumed right now."))?;
+        let binding =
+            BindingId::new("bindingId", sess.binding_id.as_str()).map_err(invalid_request)?;
         let access_mode = self
             .settings()
             .chat_access(session_id.as_str())
@@ -109,10 +100,7 @@ impl LocalHostEngine {
             want_full_access: access_mode == SessionAccessMode::FullAccess,
         })
         .await
-        .map_err(|e| match e {
-            ColdActivateError::Setup(err) => err,
-            ColdActivateError::Session(err) => format_activation_error(self, binding.as_str(), err),
-        })
+        .map_err(|error| error.report(self, &binding))
     }
 
     pub(crate) async fn refork_unstarted_child_from_lineage(
@@ -123,10 +111,8 @@ impl LocalHostEngine {
     ) -> AppResult<SageAgentSessionId> {
         let lineage =
             sage_acp_store::fork_lineage_for_child(self.database(), project_id, child_chat_id)
-                .map_err(bad_req)?
-                .ok_or_else(|| {
-                    bad_req("The forked conversation could not be reopened after restart.")
-                })?;
+                .map_err(invalid_request)?
+                .ok_or_else(|| invalid_request(NOT_REOPENED))?;
         self.wake_session(
             project_id,
             &lineage.parent_chat_id,
@@ -139,11 +125,12 @@ impl LocalHostEngine {
             &lineage.parent_chat_id,
             &lineage.source_turn_id,
         )
-        .map_err(|_| bad_req("The forked conversation could not be reopened after restart."))?;
-        let fresh_ext =
-            self.inner.acp.fork_native_session(&source).map_err(|_| {
-                bad_req("The forked conversation could not be reopened after restart.")
-            })?;
+        .map_err(|_| invalid_request(NOT_REOPENED))?;
+        let fresh_ext = self
+            .inner
+            .acp
+            .fork_native_session(&source)
+            .map_err(|_| invalid_request(NOT_REOPENED))?;
         let rebound_sid = sage_acp_store::rebind_fork_external_session(
             self.database(),
             project_id,
@@ -157,7 +144,7 @@ impl LocalHostEngine {
                 .inner
                 .acp
                 .release_native_fork(&source, &fresh_ext, false);
-            bad_req("The forked conversation could not be reopened after restart.")
+            invalid_request(NOT_REOPENED)
         })?;
         let _ = self
             .inner
@@ -175,28 +162,20 @@ impl LocalHostEngine {
         want_full_access: bool,
     ) -> AppResult<RuntimeOwner> {
         const REOPEN_ERR: &str = "The forked conversation could not be reopened after restart. Try starting a new fork from the parent chat.";
-        let rebound_sid = match self
+        let rebound_sid = self
             .refork_unstarted_child_from_lineage(proj_id, chat_typed, session_id)
             .await
-        {
-            Ok(sid) => sid,
-            Err(refork_err) => {
-                tracing::warn!(%refork_err, "lazy re-fork from lineage failed");
-                return Err(AppError::InvalidRequest(REOPEN_ERR.into()));
-            }
-        };
+            .map_err(|error| {
+                tracing::warn!(%error, "lazy re-fork from lineage failed");
+                invalid_request(REOPEN_ERR)
+            })?;
         let refreshed = self
-            .inner
-            .acp
-            .load_chat_page(proj_id.clone(), chat_typed.clone(), None)
-            .map_err(|_| AppError::InvalidRequest(REOPEN_ERR.into()))?;
+            .fresh_page(proj_id, chat_typed)
+            .map_err(|_| invalid_request(REOPEN_ERR))?;
         let retry_epoch = refreshed
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == rebound_sid)
+            .session(&rebound_sid)
             .and_then(|s| s.next_runtime_epoch.or(s.runtime_epoch))
-            .ok_or_else(|| AppError::InvalidRequest(REOPEN_ERR.into()))?;
+            .ok_or_else(|| invalid_request(REOPEN_ERR))?;
         self.activate_cold_session(ColdActivateRequest {
             binding,
             admitted: None,
@@ -209,11 +188,10 @@ impl LocalHostEngine {
         })
         .await
         .map_err(|e| match e {
-            ColdActivateError::Setup(err) => err,
             ColdActivateError::Session(err) if err.is_session_resume_failure() => {
-                AppError::InvalidRequest(REOPEN_ERR.into())
+                invalid_request(REOPEN_ERR)
             }
-            ColdActivateError::Session(err) => format_activation_error(self, binding.as_str(), err),
+            error => error.report(self, binding),
         })
     }
 
@@ -232,51 +210,44 @@ impl LocalHostEngine {
         chat_id: &str,
         turn_id: &str,
     ) -> AppResult<String> {
-        let pid = SageProjectId::parse(project_id).map_err(bad_req)?;
-        let cid = SageChatId::parse(chat_id).map_err(bad_req)?;
-        let tid = SageTurnId::parse(turn_id).map_err(bad_req)?;
+        let pid = SageProjectId::parse(project_id).map_err(invalid_request)?;
+        let cid = SageChatId::parse(chat_id).map_err(invalid_request)?;
+        let tid = SageTurnId::parse(turn_id).map_err(invalid_request)?;
         let (target_cid, target_sid) =
             sage_acp_store::resolve_fork_lineage_chat(self.database(), &pid, &cid, &tid)
-                .map_err(bad_req)?
-                .ok_or_else(|| {
-                    bad_req("This turn cannot be forked right now; start or finish the chat first.")
-                })?;
+                .map_err(invalid_request)?
+                .ok_or_else(|| invalid_request(NOT_FORKABLE))?;
         let _forking = self.hold_sends(target_cid.as_str());
-        let source = match sage_acp_store::fork_source(self.database(), &pid, &target_cid, &tid) {
+        let fork_source = || sage_acp_store::fork_source(self.database(), &pid, &target_cid, &tid);
+        let source = match fork_source() {
             Ok(found) => found,
             Err(_) => {
                 self.wake_session(&pid, &target_cid, &target_sid).await?;
-                sage_acp_store::fork_source(self.database(), &pid, &target_cid, &tid).map_err(
-                    |_| {
-                        bad_req(
-                            "This turn cannot be forked right now; start or finish the chat first.",
-                        )
-                    },
-                )?
+                fork_source().map_err(|_| invalid_request(NOT_FORKABLE))?
             }
         };
         let external = self
             .inner
             .acp
             .fork_native_session(&source)
-            .map_err(bad_req)?;
+            .map_err(invalid_request)?;
         let created = {
             let _saving = self.lock_layout();
             let database = self.database();
             database
                 .project_layout(project_id)
                 .map_err(ForkChatError::Refused)
-                .and_then(|layout| database.create_fork_chat(&layout, &source, &external))
+                .and_then(|layout| create_fork_chat(database, &layout, &source, &external))
         };
         match created {
             Ok(child_id) => {
                 let _ = self.inner.acp.release_native_fork(&source, &external, true);
                 if let Ok(child_cid) = SageChatId::parse(child_id.clone())
-                    && let Ok(child_page) = self.inner.acp.load_chat_page(pid, child_cid, None)
+                    && let Ok(child_page) = self.fresh_page(&pid, &child_cid)
                     && let Some(child_sid) = child_page.current_session_id
                 {
                     let _ = self.settings().carry_chat_access(
-                        source.session_id.as_str(),
+                        source.owner.session_id.as_str(),
                         child_sid.as_str(),
                         sage_core::time::now_millis(),
                     );
@@ -319,32 +290,24 @@ impl LocalHostEngine {
         turn_id: &str,
         restore_files: bool,
     ) -> AppResult<(Option<String>, Option<AcpChatPage>)> {
-        let pid = SageProjectId::parse(project_id).map_err(bad_req)?;
-        let cid = SageChatId::parse(chat_id).map_err(bad_req)?;
-        let sid = SageAgentSessionId::parse(session_id).map_err(bad_req)?;
-        let tid = SageTurnId::parse(turn_id).map_err(bad_req)?;
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(pid.clone(), cid.clone(), None)
-            .map_err(bad_req)?;
+        let pid = SageProjectId::parse(project_id).map_err(invalid_request)?;
+        let cid = SageChatId::parse(chat_id).map_err(invalid_request)?;
+        let sid = SageAgentSessionId::parse(session_id).map_err(invalid_request)?;
+        let tid = SageTurnId::parse(turn_id).map_err(invalid_request)?;
+        let page = self.fresh_page(&pid, &cid)?;
         let summary = if restore_files || hot_epoch(&page, &sid).is_some() {
             let owner = self.wake_session(&pid, &cid, &sid).await?;
             self.inner
                 .acp
                 .rewind_conversation(&owner, tid, restore_files)
                 .await
-                .map_err(session_control_err)?
         } else {
             self.inner
                 .acp
                 .rewind_conversation_cold(&pid, &cid, &sid, tid)
-                .map_err(session_control_err)?
-        };
-        self.emit(HostEvent::ProjectionChanged {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-        });
+        }
+        .map_err(control_err)?;
+        self.chat_changed(project_id, chat_id);
         let refreshed = self.load_chat_page(project_id, chat_id).ok();
         Ok((summary.map(|s| s.as_str().to_owned()), refreshed))
     }

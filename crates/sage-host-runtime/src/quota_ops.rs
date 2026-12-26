@@ -2,18 +2,71 @@
 
 use std::sync::Arc;
 
-use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
-use sage_host_protocol::event::{HostEvent, ProviderUsageSummaryDto as WireUsageSummaryDto};
+use sage_acp_service::QuotaProbeTrigger;
+use sage_db::provider_usage::{ProviderUsageSummary, SpendWindowTotals};
+use sage_host_protocol::event::{
+    HarnessQuotaDto, HostEvent, ProviderSpendDto, ProviderUsageSummaryDto as WireUsageSummaryDto,
+    QuotaWindowDto, SpendTotalsDto,
+};
 
 use crate::local_engine::{EngineInner, LocalHostEngine};
 
-pub(crate) fn usage_to_wire(dto: ProviderUsageSummaryDto) -> Option<WireUsageSummaryDto> {
-    let val = serde_json::to_value(dto).ok()?;
-    serde_json::from_value(val).ok()
+fn spend_to_wire(t: SpendWindowTotals) -> SpendTotalsDto {
+    SpendTotalsDto {
+        input_tokens: t.input_tokens,
+        output_tokens: t.output_tokens,
+        cache_read_tokens: t.cache_read_tokens,
+        cache_write_tokens: t.cache_write_tokens,
+        total_tokens: t.total_tokens,
+        cost_usd: t.cost_usd,
+        turn_count: t.turn_count,
+    }
+}
+
+pub(crate) fn usage_to_wire(dto: ProviderUsageSummary) -> Option<WireUsageSummaryDto> {
+    Some(WireUsageSummaryDto {
+        quotas: dto
+            .quotas
+            .into_iter()
+            .map(|q| HarnessQuotaDto {
+                harness_id: q.harness_id,
+                plan: q.plan,
+                limit_reached: q.limit_reached,
+                remaining_credits: q.remaining_credits,
+                updated_at_ms: q.updated_at_ms,
+                windows: q
+                    .windows
+                    .into_iter()
+                    .map(|w| QuotaWindowDto {
+                        label: w.label,
+                        window_minutes: w.window_minutes,
+                        used_percent: w.used_percent,
+                        resets_at_ms: w.resets_at_ms,
+                        updated_at_ms: w.updated_at_ms,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        providers: dto
+            .providers
+            .into_iter()
+            .map(|p| ProviderSpendDto {
+                provider_id: p.provider_id,
+                label: p.label,
+                harnesses: p.harnesses,
+                day: spend_to_wire(p.day),
+                week: spend_to_wire(p.week),
+                daily_usd_cap: p.daily_usd_cap,
+                weekly_usd_cap: p.weekly_usd_cap,
+                last_recorded_at_ms: p.last_recorded_at_ms,
+            })
+            .collect(),
+        updated_at_ms: dto.updated_at_ms,
+    })
 }
 
 impl LocalHostEngine {
-    pub fn provider_usage(&self) -> Option<ProviderUsageSummaryDto> {
+    pub fn provider_usage(&self) -> Option<ProviderUsageSummary> {
         self.inner.acp.cached_provider_quotas().ok()
     }
 

@@ -2,121 +2,58 @@
 
 use std::collections::HashSet;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use sage_project::MAX_PROJECTS;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
+use super::single_row::SingleRow;
+use crate::named::Named;
+
+const SHOWN: SingleRow = SingleRow {
+    table: "sidebar_enrichment",
+    columns: &[
+        "show_project",
+        "show_device",
+        "show_pr",
+        "show_harness",
+        "show_diff_stats",
+        "show_hover_overview",
+    ],
+};
+const THREAD_ORDER: SingleRow = SingleRow {
+    table: "sidebar_enrichment",
+    columns: &["inbox_sort_by"],
+};
+const SHOW_BRANCHES: SingleRow = SingleRow {
+    table: "sidebar_enrichment",
+    columns: &["show_branches"],
+};
 
 const MAX_MARKED_CHATS: i64 = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
 const DONE_CHATS: &str = "done_chats";
 const PLANNING_CHATS: &str = "planning_chats";
 
-const fn default_true() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum InboxGroupBy {
-    #[default]
-    Status,
-    Project,
-    None,
-}
-
-impl InboxGroupBy {
-    const fn as_key(self) -> &'static str {
-        match self {
-            Self::Status => SidebarEnrichment::GROUP_STATUS,
-            Self::Project => SidebarEnrichment::GROUP_PROJECT,
-            Self::None => SidebarEnrichment::GROUP_NONE,
-        }
-    }
-
-    fn from_key(raw: &str) -> Option<Self> {
-        match raw {
-            SidebarEnrichment::GROUP_STATUS => Some(Self::Status),
-            SidebarEnrichment::GROUP_PROJECT => Some(Self::Project),
-            SidebarEnrichment::GROUP_NONE => Some(Self::None),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum InboxSortBy {
+pub enum ThreadOrder {
     #[default]
     LastActivity,
     Created,
 }
 
-impl InboxSortBy {
-    const fn as_key(self) -> &'static str {
-        match self {
-            Self::LastActivity => SidebarEnrichment::SORT_LAST_ACTIVITY,
-            Self::Created => SidebarEnrichment::SORT_CREATED,
-        }
-    }
-
-    fn from_key(raw: &str) -> Option<Self> {
-        match raw {
-            SidebarEnrichment::SORT_LAST_ACTIVITY => Some(Self::LastActivity),
-            SidebarEnrichment::SORT_CREATED => Some(Self::Created),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum InboxFilter {
-    #[default]
-    All,
-    NeedsAttention,
-    Working,
-    HasPr,
-}
-
-impl InboxFilter {
-    const fn as_key(self) -> &'static str {
-        match self {
-            Self::All => SidebarEnrichment::FILTER_ALL,
-            Self::NeedsAttention => SidebarEnrichment::FILTER_NEEDS_ATTENTION,
-            Self::Working => SidebarEnrichment::FILTER_WORKING,
-            Self::HasPr => SidebarEnrichment::FILTER_HAS_PR,
-        }
-    }
-
-    fn from_key(raw: &str) -> Option<Self> {
-        match raw {
-            SidebarEnrichment::FILTER_ALL => Some(Self::All),
-            SidebarEnrichment::FILTER_NEEDS_ATTENTION => Some(Self::NeedsAttention),
-            SidebarEnrichment::FILTER_WORKING => Some(Self::Working),
-            SidebarEnrichment::FILTER_HAS_PR => Some(Self::HasPr),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct SidebarEnrichment {
-    #[serde(default = "default_true")]
     pub show_project: bool,
-    #[serde(default = "default_true")]
     pub show_device: bool,
-    #[serde(default = "default_true")]
     pub show_pr: bool,
-    #[serde(default = "default_true")]
     pub show_harness: bool,
-    #[serde(default = "default_true")]
     pub show_diff_stats: bool,
-    #[serde(default = "default_true")]
     pub show_hover_overview: bool,
 }
 
@@ -133,30 +70,9 @@ impl Default for SidebarEnrichment {
     }
 }
 
-impl SidebarEnrichment {
-    pub const GROUP_STATUS: &'static str = "status";
-    pub const GROUP_PROJECT: &'static str = "project";
-    pub const GROUP_NONE: &'static str = "none";
-
-    pub const SORT_LAST_ACTIVITY: &'static str = "lastActivity";
-    pub const SORT_CREATED: &'static str = "created";
-
-    pub const FILTER_ALL: &'static str = "all";
-    pub const FILTER_NEEDS_ATTENTION: &'static str = "needsAttention";
-    pub const FILTER_WORKING: &'static str = "working";
-    pub const FILTER_HAS_PR: &'static str = "hasPr";
-
-    pub const DEFAULT_INBOX_PREFS: (&'static str, &'static str, &'static str, bool) = (
-        Self::GROUP_STATUS,
-        Self::SORT_LAST_ACTIVITY,
-        Self::FILTER_ALL,
-        true,
-    );
-}
-
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection
-        .execute_batch(
+        .script(
             "CREATE TABLE IF NOT EXISTS sidebar_enrichment (
                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                show_project INTEGER NOT NULL DEFAULT 1 CHECK (show_project IN (0, 1)),
@@ -179,8 +95,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
                chat_id TEXT PRIMARY KEY,
                marked_at_ms INTEGER NOT NULL
              ) STRICT;",
-        )
-        .db()?;
+        )?;
     // Additive column upgrades for existing profiles created before these fields existed.
     for sql in [
         "ALTER TABLE sidebar_enrichment ADD COLUMN show_hover_overview INTEGER NOT NULL DEFAULT 1 CHECK (show_hover_overview IN (0, 1))",
@@ -197,134 +112,49 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn sidebar_enrichment(&self) -> AppResult<SidebarEnrichment> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let row = connection
-            .query_row(
-                "SELECT show_project, show_device, show_pr, show_harness, show_diff_stats, show_hover_overview
-                 FROM sidebar_enrichment WHERE singleton = 1",
-                [],
-                |r| {
-                    Ok(SidebarEnrichment {
-                        show_project: r.get::<_, i64>(0)? != 0,
-                        show_device: r.get::<_, i64>(1)? != 0,
-                        show_pr: r.get::<_, i64>(2)? != 0,
-                        show_harness: r.get::<_, i64>(3)? != 0,
-                        show_diff_stats: r.get::<_, i64>(4)? != 0,
-                        show_hover_overview: r.get::<_, i64>(5)? != 0,
-                    })
-                },
-            )
-            .optional()
-            .db()?;
-        Ok(row.unwrap_or_default())
+        let stored = SHOWN.read(&self.lock(), |row| {
+            Ok(SidebarEnrichment {
+                show_project: row.get(0)?,
+                show_device: row.get(1)?,
+                show_pr: row.get(2)?,
+                show_harness: row.get(3)?,
+                show_diff_stats: row.get(4)?,
+                show_hover_overview: row.get(5)?,
+            })
+        })?;
+        Ok(stored.unwrap_or_default())
     }
 
     pub fn set_sidebar_enrichment(&self, value: SidebarEnrichment) -> AppResult<SidebarEnrichment> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "INSERT INTO sidebar_enrichment(
-                   singleton, show_project, show_device, show_pr, show_harness, show_diff_stats, show_hover_overview
-                 ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(singleton) DO UPDATE SET
-                   show_project = excluded.show_project,
-                   show_device = excluded.show_device,
-                   show_pr = excluded.show_pr,
-                   show_harness = excluded.show_harness,
-                   show_diff_stats = excluded.show_diff_stats,
-                   show_hover_overview = excluded.show_hover_overview",
-                params![
-                    i64::from(value.show_project),
-                    i64::from(value.show_device),
-                    i64::from(value.show_pr),
-                    i64::from(value.show_harness),
-                    i64::from(value.show_diff_stats),
-                    i64::from(value.show_hover_overview),
-                ],
-            )
-            .db()?;
+        SHOWN.save(
+            &self.lock(),
+            params![
+                value.show_project,
+                value.show_device,
+                value.show_pr,
+                value.show_harness,
+                value.show_diff_stats,
+                value.show_hover_overview,
+            ],
+        )?;
         Ok(value)
     }
 
-    /// Reads persisted Inbox display prefs: `(group_by, sort_by, filter, show_branches)`.
-    pub fn sidebar_inbox_prefs(
-        &self,
-    ) -> AppResult<(&'static str, &'static str, &'static str, bool)> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let row = connection
-            .query_row(
-                "SELECT inbox_group_by, inbox_sort_by, inbox_filter, show_branches
-                 FROM sidebar_enrichment WHERE singleton = 1",
-                [],
-                |r| {
-                    let g: String = r.get(0)?;
-                    let s: String = r.get(1)?;
-                    let f: String = r.get(2)?;
-                    let br = r.get::<_, i64>(3)? != 0;
-                    Ok((
-                        InboxGroupBy::from_key(&g).unwrap_or_default().as_key(),
-                        InboxSortBy::from_key(&s).unwrap_or_default().as_key(),
-                        InboxFilter::from_key(&f).unwrap_or_default().as_key(),
-                        br,
-                    ))
-                },
-            )
-            .optional()
-            .db()?;
-        Ok(row.unwrap_or((
-            SidebarEnrichment::GROUP_STATUS,
-            SidebarEnrichment::SORT_LAST_ACTIVITY,
-            SidebarEnrichment::FILTER_ALL,
-            true,
-        )))
+    pub fn thread_order(&self) -> AppResult<ThreadOrder> {
+        let stored = THREAD_ORDER.read(&self.lock(), |row| row.get(0))?;
+        Ok(stored.map_or_else(ThreadOrder::default, |Named(order)| order))
     }
 
-    /// Partially updates persisted Inbox display prefs (ignoring unknown keys) and returns the stored tuple.
-    pub fn update_sidebar_inbox_prefs(
-        &self,
-        group_by: Option<&str>,
-        sort_by: Option<&str>,
-        filter: Option<&str>,
-        show_branches: Option<bool>,
-    ) -> AppResult<(&'static str, &'static str, &'static str, bool)> {
-        let (cur_g, cur_s, cur_f, cur_br) = self.sidebar_inbox_prefs()?;
-        let next_g = group_by
-            .and_then(InboxGroupBy::from_key)
-            .map_or(cur_g, InboxGroupBy::as_key);
-        let next_s = sort_by
-            .and_then(InboxSortBy::from_key)
-            .map_or(cur_s, InboxSortBy::as_key);
-        let next_f = filter
-            .and_then(InboxFilter::from_key)
-            .map_or(cur_f, InboxFilter::as_key);
-        let next_br = show_branches.unwrap_or(cur_br);
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "INSERT INTO sidebar_enrichment(
-                   singleton, inbox_group_by, inbox_sort_by, inbox_filter, show_branches
-                 ) VALUES (1, ?1, ?2, ?3, ?4)
-                 ON CONFLICT(singleton) DO UPDATE SET
-                   inbox_group_by = excluded.inbox_group_by,
-                   inbox_sort_by = excluded.inbox_sort_by,
-                   inbox_filter = excluded.inbox_filter,
-                   show_branches = excluded.show_branches",
-                params![next_g, next_s, next_f, i64::from(next_br)],
-            )
-            .db()?;
-        Ok((next_g, next_s, next_f, next_br))
+    pub fn set_thread_order(&self, order: ThreadOrder) -> AppResult<()> {
+        THREAD_ORDER.save(&self.lock(), [Named(order)])
+    }
+
+    pub fn show_branches(&self) -> AppResult<bool> {
+        SHOW_BRANCHES.choice(&self.lock())
+    }
+
+    pub fn set_show_branches(&self, show: bool) -> AppResult<()> {
+        SHOW_BRANCHES.save(&self.lock(), [show])
     }
 
     pub fn done_chat_ids(&self) -> AppResult<HashSet<String>> {
@@ -341,33 +171,16 @@ impl SettingsStore {
     }
 
     fn marked_chats(&self, table: &str) -> AppResult<HashSet<String>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut stmt = connection
-            .prepare(&format!(
-                "SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1"
-            ))
-            .db()?;
-        let rows = stmt
-            .query_map(params![MAX_MARKED_CHATS], |r| r.get::<_, String>(0))
-            .db()?;
-        let mut out = HashSet::new();
-        for id in rows {
-            out.insert(id.db()?);
-        }
-        Ok(out)
+        let newest = format!("SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1");
+        let chats = self.lock().values(&newest, [MAX_MARKED_CHATS])?;
+        Ok(HashSet::from_iter(chats))
     }
 
     pub fn reopen_done_before<'a>(
         &self,
         results: impl Iterator<Item = (&'a str, i64)>,
     ) -> AppResult<Vec<String>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let connection = self.lock();
         let mut reopen = connection
             .prepare("DELETE FROM done_chats WHERE chat_id = ?1 AND marked_at_ms < ?2")
             .db()?;
@@ -397,40 +210,35 @@ impl SettingsStore {
         table: &str,
         chats: impl IntoIterator<Item = (&'a str, Option<i64>)>,
     ) -> AppResult<()> {
-        let mut connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let transaction = connection.transaction().db()?;
-        for (chat_id, done_at) in chats {
-            let chat_id = chat_id.trim();
-            if chat_id.is_empty() || chat_id.len() > 256 {
-                continue;
-            }
-            if let Some(done_at) = done_at {
-                transaction
-                    .prepare_cached(&format!(
-                        "INSERT INTO {table}(chat_id, marked_at_ms) VALUES (?1, ?2)
+        self.change(|transaction| {
+            for (chat_id, done_at) in chats {
+                let chat_id = chat_id.trim();
+                if chat_id.is_empty() || chat_id.len() > 256 {
+                    continue;
+                }
+                if let Some(done_at) = done_at {
+                    transaction
+                        .prepare_cached(&format!(
+                            "INSERT INTO {table}(chat_id, marked_at_ms) VALUES (?1, ?2)
                          ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms"
-                    ))
-                    .and_then(|mut mark| mark.execute(params![chat_id, done_at]))
-            } else {
-                transaction
-                    .prepare_cached(&format!("DELETE FROM {table} WHERE chat_id = ?1"))
-                    .and_then(|mut reopen| reopen.execute([chat_id]))
+                        ))
+                        .and_then(|mut mark| mark.execute(params![chat_id, done_at]))
+                } else {
+                    transaction
+                        .prepare_cached(&format!("DELETE FROM {table} WHERE chat_id = ?1"))
+                        .and_then(|mut reopen| reopen.execute([chat_id]))
+                }
+                .db()?;
             }
-            .db()?;
-        }
-        transaction
-            .execute(
+            transaction.run(
                 &format!(
                     "DELETE FROM {table} WHERE chat_id NOT IN (
                        SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1
                      )"
                 ),
                 params![MAX_MARKED_CHATS],
-            )
-            .db()?;
-        transaction.commit().db()
+            )?;
+            Ok(())
+        })
     }
 }

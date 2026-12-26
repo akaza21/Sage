@@ -1,12 +1,10 @@
 use serde_json::{Value, json};
 
-#[cfg(any(test, feature = "test-support"))]
-use super::super::manifest::Platform;
 use crate::{
     incoming::{IncomingEvent, IngressDisposition},
     state::CodexAdapter,
 };
-use sage_acp_core::{Frame, OutboundFrame};
+use sage_acp_core::{Frame, MessageFields, OutboundFrame};
 use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch, SageAgentSessionId};
 
 use super::schema::{
@@ -47,11 +45,6 @@ impl DiscoveryRequest {
         self.id
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn payload(&self) -> &[u8] {
-        self.frame.payload()
-    }
-
     pub fn into_frame(self) -> OutboundFrame {
         self.frame
     }
@@ -59,8 +52,6 @@ impl DiscoveryRequest {
 
 pub struct CodexDiscoveryProtocol {
     adapter: CodexAdapter,
-    #[cfg(any(test, feature = "test-support"))]
-    platform: Platform,
     phase: Phase,
     next_request_id: u64,
     account: Option<CodexAccountSnapshot>,
@@ -73,18 +64,6 @@ pub struct CodexDiscoveryProtocol {
 }
 
 impl CodexDiscoveryProtocol {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_test(binding_digest: [u8; 32], runtime_epoch: RuntimeEpoch) -> Self {
-        let mut protocol = Self::with_adapter(CodexAdapter::for_test(
-            binding_digest,
-            runtime_epoch,
-            SageAgentSessionId::parse(format!("session-codex-discovery-{}", runtime_epoch.get()))
-                .expect("bounded discovery identity"),
-        ));
-        protocol.platform = Platform::WindowsX86_64;
-        protocol
-    }
-
     pub fn from_admitted_binding(
         binding: &crate::AdmittedCodexBinding,
         runtime_epoch: RuntimeEpoch,
@@ -100,8 +79,6 @@ impl CodexDiscoveryProtocol {
     fn with_adapter(adapter: CodexAdapter) -> Self {
         Self {
             adapter,
-            #[cfg(any(test, feature = "test-support"))]
-            platform: super::super::manifest::Platform::current(),
             phase: Phase::New,
             next_request_id: 0,
             account: None,
@@ -112,11 +89,6 @@ impl CodexDiscoveryProtocol {
             seen_cursors: Vec::new(),
             pages: 0,
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn platform(&self) -> Platform {
-        self.platform
     }
 
     pub(crate) fn initialize_request(&mut self) -> Result<DiscoveryRequest, CodexDiscoveryError> {
@@ -189,8 +161,7 @@ impl CodexDiscoveryProtocol {
             return Err(CodexDiscoveryError::Protocol);
         }
         let requires_auth = result
-            .get("requiresOpenaiAuth")
-            .and_then(Value::as_bool)
+            .flag("requiresOpenaiAuth")
             .ok_or(CodexDiscoveryError::Protocol)?;
         let account = match result.get("account") {
             Some(Value::Null) if requires_auth => CodexAccountSnapshot::SignedOut,
@@ -264,10 +235,7 @@ impl CodexDiscoveryProtocol {
         if !result.contains_key("nextCursor") {
             return Err(CodexDiscoveryError::Protocol);
         }
-        let data = result
-            .get("data")
-            .and_then(Value::as_array)
-            .ok_or(CodexDiscoveryError::Protocol)?;
+        let data = result.list("data").ok_or(CodexDiscoveryError::Protocol)?;
         if data.len() > MODEL_PAGE_SIZE as usize
             || self.models.len().saturating_add(data.len()) > MODEL_LIMIT
         {

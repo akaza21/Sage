@@ -5,8 +5,9 @@ use super::{AdapterError, CodexAdapter, RequestKind};
 
 const MAX_ABANDONED_LISTS: usize = 4;
 use crate::request::OutgoingRequest;
-use sage_acp_core::{CodexMcpPage, McpAuthUrl, McpInventory, NativeRpcReply};
+use sage_acp_core::{CodexMcpPage, McpAuthUrl, McpInventory, MessageFields, NativeRpcReply};
 use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
+use sage_core::text::truncate_utf8;
 
 impl CodexAdapter {
     pub(crate) fn mcp_request(
@@ -17,9 +18,9 @@ impl CodexAdapter {
         if self.negotiated.is_none() {
             return Err(AdapterError::CapabilityUnavailable);
         }
-        let lists_held = matches!(control, SessionControl::ReadMcpServers)
+        let held = !matches!(control, SessionControl::ReloadMcpServers)
             && self.mcp.read_tombstones.len() >= MAX_ABANDONED_LISTS;
-        if self.mcp_pending() || lists_held {
+        if self.mcp_pending() || held {
             return Err(AdapterError::TurnIntentConflict);
         }
         let thread = self
@@ -45,7 +46,7 @@ impl CodexAdapter {
         let read = self
             .pending
             .iter()
-            .find(|(_, kind)| *kind == RequestKind::McpList)
+            .find(|(_, kind)| matches!(kind, RequestKind::McpList | RequestKind::McpSignIn))
             .map(|(id, _)| *id);
         if let Some(id) = read {
             self.take_pending(id);
@@ -165,12 +166,7 @@ impl CodexAdapter {
         let removed = self.take_pending(id);
         debug_assert_eq!(removed, Some(kind));
         if let Some(error) = response.get("error") {
-            return NativeRpcReply::ControlRefused(
-                error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .and_then(reason),
-            );
+            return NativeRpcReply::ControlRefused(error.text("message").and_then(reason));
         }
         let result = response.get("result");
         match kind {
@@ -243,10 +239,6 @@ fn reason(message: &str) -> Option<SafeText<512>> {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    let mut end = line.len().min(512);
-    while !line.is_char_boundary(end) {
-        end -= 1;
-    }
-    line.truncate(end);
+    truncate_utf8(&mut line, 512);
     SafeText::new("controlSummary", line.trim().to_owned()).ok()
 }

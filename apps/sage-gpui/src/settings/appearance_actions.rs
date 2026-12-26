@@ -1,14 +1,20 @@
 //! Persisted UI appearance mutations (curated themes, font size, density, chat layout,
 //! reduced motion) and per-harness enable/disable toggles for `SettingsView`.
 
-use gpui::{Context, Window};
-use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_PANEL_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS};
-use sage_workbench_store::{ConversationWidth, NewChatDefaults, UiAppearance, UiDensity};
+use gpui::{App, AppContext as _, Context, Entity, Task, Window};
+use gpui_component::input::InputState;
+use sage_core::error::AppResult;
+use sage_domain::chat::{
+    AGENT_OVERVIEW_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_PANEL_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS,
+};
+use sage_workbench_store::{NewChatDefaults, SettingsStore, UiAppearance, UiTheme};
 
 use super::SettingsView;
 use super::actions::harness_signature;
 use super::curated_themes::CuratedTheme;
-use crate::theme::{apply_sage_theme_preset, sync_appearance_tokens};
+use crate::runtime::BackendRuntime;
+use crate::state::WorkbenchState;
+use crate::theme::{DarkThemePreset, apply_sage_theme_preset, sync_appearance_tokens};
 use crate::ui::{apply_reduced_motion, toast};
 
 impl SettingsView {
@@ -18,37 +24,8 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        let mut next = runtime
-            .settings()
-            .ui_appearance()
-            .unwrap_or_else(|_| self.ui_appearance.clone());
-        next.theme = curated.ui_theme;
-        next.dark_theme.preset = curated.dark_preset.as_preset_str().to_owned();
-        next.dark_theme.accent = curated.dark_accent_hex.to_owned();
-        next.light_theme.accent = curated.light_accent_hex.to_owned();
-        match runtime.settings().set_ui_appearance(next) {
-            Ok(saved) => {
-                sync_appearance_tokens(&saved);
-                self.ui_appearance = saved;
-                self.state.update(cx, |s, cx| {
-                    s.theme = curated.ui_theme;
-                    s.dark_preset = curated.dark_preset;
-                    apply_sage_theme_preset(
-                        curated.ui_theme,
-                        curated.dark_preset,
-                        Some(window),
-                        cx,
-                    );
-                    cx.notify();
-                });
-                cx.notify();
-            }
-            Err(err) => {
-                let msg = format!("Failed to save theme: {err}");
-                toast(&self.state, msg, true, cx);
-            }
-        }
+        save_curated_theme(&self.state, curated, &mut self.ui_appearance, window, cx);
+        cx.notify();
     }
 
     pub(super) fn save_local_device_name(&mut self, cx: &mut Context<Self>) {
@@ -60,135 +37,79 @@ impl SettingsView {
     }
 
     pub(super) fn reset_local_device_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (ok, detected) = self.state.update(cx, |s, cx| {
-            let ok = s.rename_local_device(None, cx);
-            (ok, s.local_device_name().to_owned())
-        });
-        if ok {
-            self.device_name_input
-                .update(cx, |inp, cx| inp.set_value(detected, window, cx));
-        }
+        reset_device_name(&self.state, &self.device_name_input, window, cx);
     }
 
     pub(super) fn mutate_appearance(
         &mut self,
-        window: Option<&mut Window>,
+        window: &mut Window,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut UiAppearance),
     ) {
-        let (runtime, theme, preset) = {
-            let s = self.state.read(cx);
-            (s.runtime.clone(), s.theme, s.dark_preset)
-        };
-        let mut next = runtime
-            .settings()
-            .ui_appearance()
-            .unwrap_or_else(|_| self.ui_appearance.clone());
-        edit(&mut next);
-        match runtime.settings().set_ui_appearance(next) {
-            Ok(saved) => {
-                sync_appearance_tokens(&saved);
-                apply_reduced_motion(saved.reduced_motion, cx);
-                self.ui_appearance = saved;
-                apply_sage_theme_preset(theme, preset, window, cx);
-                self.state.update(cx, |_, cx| cx.notify());
+        let state = self.state.read(cx);
+        let theme = (state.theme, state.dark_preset);
+        let shown = &mut self.ui_appearance;
+        save_appearance(&self.state, "appearance", theme, shown, window, cx, edit);
+        cx.notify();
+    }
+
+    pub(super) fn settings<'a>(&self, cx: &'a App) -> &'a SettingsStore {
+        self.state.read(cx).runtime.settings()
+    }
+
+    pub(super) fn in_background<T: Send + 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(BackendRuntime) -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) -> Option<Task<()>> {
+        let runtime = self.state.read(cx).runtime.clone();
+        cx.notify();
+        Some(cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { work(runtime) }).await;
+            let _ = this.update(cx, |this, cx| {
+                done(this, result, cx);
                 cx.notify();
-            }
+            });
+        }))
+    }
+
+    pub(super) fn keep_saved<T>(
+        &mut self,
+        what: &str,
+        saved: AppResult<T>,
+        cx: &mut Context<Self>,
+        keep: impl FnOnce(&mut Self, T, &mut Context<Self>),
+    ) {
+        match saved {
+            Ok(saved) => keep(self, saved, cx),
             Err(err) => {
-                let msg = format!("Failed to save appearance: {err}");
-                toast(&self.state, msg, true, cx);
+                let message = format!("Failed to save {what}: {err}");
+                toast(&self.state, message, true, cx);
             }
         }
-    }
-
-    pub(super) fn set_ui_font_size(
-        &mut self,
-        size: u8,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.mutate_appearance(Some(window), cx, |app| {
-            app.font_size = size;
-        });
-    }
-
-    pub(super) fn set_ui_density(
-        &mut self,
-        density: UiDensity,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.mutate_appearance(Some(window), cx, |app| {
-            app.density = density;
-        });
-    }
-
-    pub(super) fn set_conversation_width(
-        &mut self,
-        width: ConversationWidth,
-        cx: &mut Context<Self>,
-    ) {
-        self.mutate_appearance(None, cx, |app| {
-            app.conversation_width = width;
-        });
-    }
-
-    pub(super) fn set_show_context_usage(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.mutate_appearance(None, cx, |app| {
-            app.show_context_usage = show;
-        });
-    }
-
-    pub(super) fn set_reduced_motion(&mut self, reduced: bool, cx: &mut Context<Self>) {
-        self.mutate_appearance(None, cx, |app| {
-            app.reduced_motion = reduced;
-        });
+        cx.notify();
     }
 
     pub(super) fn toggle_harness_enabled(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let currently_enabled = self.ui_appearance.is_harness_enabled(&harness_id);
-        let next_enabled = !currently_enabled;
+        let next_enabled = !self.ui_appearance.is_harness_enabled(&harness_id);
         let result = self.state.update(cx, |s, cx| {
             s.set_harness_enabled(&harness_id, next_enabled, cx)
         });
-        match result {
+        let is_error = result.is_err();
+        let message = match result {
             Ok(disabled) => {
                 self.ui_appearance.disabled_harnesses = disabled;
-                let msg = if next_enabled {
+                if next_enabled {
                     format!("Enabled {harness_id} for chats.")
                 } else {
                     format!("Hidden {harness_id} from quick selector.")
-                };
-                toast(&self.state, msg, false, cx);
-                cx.notify();
+                }
             }
-            Err(err) => {
-                toast(
-                    &self.state,
-                    format!("Failed to update harness visibility: {err}"),
-                    true,
-                    cx,
-                );
-            }
-        }
-    }
-
-    pub(super) fn set_title_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let mut next = self.title_prefs.clone();
-        next.enabled = enabled;
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_title_preferences(next) {
-            Ok(saved) => {
-                self.title_prefs = saved;
-                cx.notify();
-            }
-            Err(err) => toast(
-                &self.state,
-                format!("Failed to save title setting: {err}"),
-                true,
-                cx,
-            ),
-        }
+            Err(err) => format!("Failed to update harness visibility: {err}"),
+        };
+        toast(&self.state, message, is_error, cx);
+        cx.notify();
     }
 
     pub(super) fn reset_workbench_layout(&mut self, cx: &mut Context<Self>) {
@@ -197,6 +118,7 @@ impl SettingsView {
             s.editor_tool_rail_width = f32::from(EDITOR_TOOL_RAIL_BOUNDS.1);
             s.editor_panel_height = f32::from(EDITOR_PANEL_BOUNDS.1);
             s.agent_right_pane_width = None;
+            s.agent_overview_percent = f32::from(AGENT_OVERVIEW_BOUNDS.1);
             s.set_right_pane(false, false, cx);
             s.persist_layout();
             cx.notify();
@@ -210,32 +132,12 @@ impl SettingsView {
     }
 
     pub(super) fn select_default_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let (runtime, sig, state_str, known_models, active_model_for_target) = {
-            let s = self.state.read(cx);
-            let h_state = s
-                .harnesses
-                .iter()
-                .find(|h| h.id == harness_id)
-                .map(|h| h.install_state.clone())
-                .unwrap_or_default();
-            let cached = s.cached_models_for_harness(&harness_id);
-            let models = if !cached.is_empty() {
-                cached.to_vec()
-            } else {
-                s.runtime.known_models_for_harness(&harness_id)
-            };
-            let active_model = (s.selected_harness_id.as_deref() == Some(harness_id.as_str()))
-                .then(|| s.selected_model_id.clone())
-                .flatten();
-            (
-                s.runtime.clone(),
-                harness_signature(&s.harnesses),
-                h_state,
-                models,
-                active_model,
-            )
-        };
-        if matches!(state_str.as_str(), "notInstalled" | "unavailable") {
+        let state = self.state.read(cx);
+        let mut known = state.harnesses.iter();
+        let install_state = known
+            .find(|harness| harness.id == harness_id)
+            .map_or("", |harness| harness.install_state.as_str());
+        if matches!(install_state, "notInstalled" | "unavailable") {
             toast(
                 &self.state,
                 "Install or configure this harness before setting it as default.",
@@ -244,32 +146,22 @@ impl SettingsView {
             );
             return;
         }
-        let existing_defaults = runtime.settings().new_chat_defaults().ok();
-        let (preserved_model, preserved_effort) = crate::state::resolve_default_model_for_harness(
-            existing_defaults.as_ref(),
-            &harness_id,
-            &known_models,
-            active_model_for_target.as_deref(),
-        );
+        let sig = harness_signature(&state.harnesses);
+        let defaults = state.new_chat_defaults_for(&harness_id);
+        let effort = defaults.effort.clone();
         self.models_seq = self.models_seq.wrapping_add(1);
         let seq = self.models_seq;
-        let defaults = NewChatDefaults {
-            harness_id: Some(harness_id.clone()),
-            model_id: preserved_model.clone(),
-            effort: preserved_effort.clone(),
-        };
-        if self.save_new_chat_defaults(defaults, "harness", cx) {
-            self.configured_default_harness_id = Some(harness_id.clone());
-            self.configured_default_model_id = preserved_model;
-            self.configured_default_effort = preserved_effort.clone();
+        if self.save_new_chat_defaults(defaults.clone(), "harness", cx) {
+            self.configured_default_harness_id = defaults.harness_id;
+            self.configured_default_model_id = defaults.model_id;
+            self.configured_default_effort = defaults.effort;
         }
         self.harness_models.clear();
         self.harness_models_for = Some(harness_id.clone());
         self.harness_signature = sig;
         self.harness_models_loaded = false;
         self.harness_models_loading = true;
-        cx.notify();
-        self.spawn_default_model_probe(runtime, harness_id, preserved_effort, seq, cx);
+        self.spawn_default_model_probe(harness_id, effort, seq, cx);
     }
 
     pub(super) fn save_new_chat_defaults(
@@ -312,5 +204,63 @@ impl SettingsView {
             self.save_new_chat_defaults(defaults, "effort", cx);
         }
         cx.notify();
+    }
+}
+
+pub(super) fn save_curated_theme(
+    state: &Entity<WorkbenchState>,
+    curated: CuratedTheme,
+    shown: &mut UiAppearance,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let theme = (curated.ui_theme, curated.dark_preset);
+    save_appearance(state, "theme", theme, shown, window, cx, |app| {
+        app.theme = curated.ui_theme;
+        app.dark_theme.preset = curated.dark_preset.as_preset_str().to_owned();
+        app.dark_theme.accent = curated.dark_accent_hex.to_owned();
+        app.light_theme.accent = curated.light_accent_hex.to_owned();
+    });
+}
+
+fn save_appearance(
+    state: &Entity<WorkbenchState>,
+    what: &str,
+    (theme, preset): (UiTheme, DarkThemePreset),
+    shown: &mut UiAppearance,
+    window: &mut Window,
+    cx: &mut App,
+    edit: impl FnOnce(&mut UiAppearance),
+) {
+    let settings = state.read(cx).runtime.settings();
+    let mut next = settings.ui_appearance().unwrap_or_else(|_| shown.clone());
+    edit(&mut next);
+    let saved = match settings.set_ui_appearance(next) {
+        Ok(saved) => saved,
+        Err(err) => return toast(state, format!("Failed to save {what}: {err}"), true, cx),
+    };
+    sync_appearance_tokens(&saved);
+    apply_reduced_motion(saved.reduced_motion, cx);
+    state.update(cx, |state, cx| {
+        state.theme = theme;
+        state.dark_preset = preset;
+        cx.notify();
+    });
+    apply_sage_theme_preset(theme, preset, Some(window), cx);
+    *shown = saved;
+}
+
+pub(super) fn reset_device_name(
+    state: &Entity<WorkbenchState>,
+    input: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let detected = state.update(cx, |state, cx| {
+        let is_reset = state.rename_local_device(None, cx);
+        is_reset.then(|| state.local_device_name().to_owned())
+    });
+    if let Some(detected) = detected {
+        input.update(cx, |input, cx| input.set_value(detected, window, cx));
     }
 }

@@ -33,9 +33,9 @@ fn flush_cadence(visible: bool, tool_output_only: bool) -> (i64, usize) {
     }
 }
 
-fn is_streaming_tool_update(pending: &PendingFact) -> bool {
+fn is_streaming_tool_update(fact: &NormalizedFact) -> bool {
     matches!(
-        &pending.fact.event,
+        &fact.event,
         DurableAdapterEvent::Item {
             lifecycle: ItemLifecycle::Streaming,
             payload: NormalizedPayload::ToolCall { .. },
@@ -49,10 +49,10 @@ fn event_chat_visible(event: &DurableAdapterEvent) -> bool {
         DurableAdapterEvent::Item { scope, .. }
         | DurableAdapterEvent::UsageSnapshot { scope, .. }
         | DurableAdapterEvent::ChildThreadItem { scope, .. } => {
-            sage_acp_core::visibility::is_chat_visible(scope.chat_id.as_str())
+            sage_acp_core::visibility::is_chat_visible(scope.owner.chat_id.as_str())
         }
         DurableAdapterEvent::Session { scope, .. } => {
-            sage_acp_core::visibility::is_chat_visible(scope.chat_id.as_str())
+            sage_acp_core::visibility::is_chat_visible(scope.owner.chat_id.as_str())
         }
         _ => true,
     }
@@ -79,27 +79,15 @@ impl NormalizedFact {
             exact_payload_bytes: None,
         }
     }
+
+    fn bytes(&self) -> usize {
+        self.exact_payload_bytes.unwrap_or(self.payload_bytes)
+    }
 }
 
-struct PendingFact {
-    fact: NormalizedFact,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DeferredIngressState {
-    Empty,
-    Pending {
-        deadline_millis: i64,
-        retained_payload_bytes: usize,
-    },
-    FlushNeeded {
-        deadline_millis: i64,
-        retained_payload_bytes: usize,
-    },
-}
-
+#[derive(Default)]
 pub(super) struct PendingIngress {
-    facts: Vec<PendingFact>,
+    facts: Vec<NormalizedFact>,
     first_queued_millis: Option<i64>,
     retained_payload_bytes: usize,
     pending_delta_bytes: usize,
@@ -108,17 +96,6 @@ pub(super) struct PendingIngress {
 }
 
 impl PendingIngress {
-    pub(super) fn new() -> Self {
-        Self {
-            facts: Vec::new(),
-            first_queued_millis: None,
-            retained_payload_bytes: 0,
-            pending_delta_bytes: 0,
-            actual_bytes: 0,
-            committed_items: HashMap::new(),
-        }
-    }
-
     pub(super) fn is_empty(&self) -> bool {
         self.facts.is_empty()
     }
@@ -127,35 +104,22 @@ impl PendingIngress {
         let visible = self
             .facts
             .iter()
-            .any(|pending| event_chat_visible(&pending.fact.event));
+            .any(|fact| event_chat_visible(&fact.event));
         let tool_output_only =
             !self.facts.is_empty() && self.facts.iter().all(is_streaming_tool_update);
         flush_cadence(visible, tool_output_only)
     }
 
     pub(super) fn deadline_millis(&self) -> Option<i64> {
-        let first = self.first_queued_millis?;
         let (interval_millis, _) = self.effective_cadence();
-        Some(first.saturating_add(interval_millis))
+        Some(self.first_queued_millis?.saturating_add(interval_millis))
     }
 
-    pub(super) fn state(&self, now_millis: i64) -> DeferredIngressState {
-        let Some(first) = self.first_queued_millis else {
-            return DeferredIngressState::Empty;
-        };
-        let (interval_millis, byte_threshold) = self.effective_cadence();
-        let deadline_millis = first.saturating_add(interval_millis);
-        if self.pending_delta_bytes >= byte_threshold || now_millis >= deadline_millis {
-            DeferredIngressState::FlushNeeded {
-                deadline_millis,
-                retained_payload_bytes: self.retained_payload_bytes,
-            }
-        } else {
-            DeferredIngressState::Pending {
-                deadline_millis,
-                retained_payload_bytes: self.retained_payload_bytes,
-            }
-        }
+    pub(super) fn flush_needed(&self, now_millis: i64) -> bool {
+        let (_, byte_threshold) = self.effective_cadence();
+        self.deadline_millis()
+            .is_some_and(|deadline| now_millis >= deadline)
+            || (self.first_queued_millis.is_some() && self.pending_delta_bytes >= byte_threshold)
     }
 
     pub(super) fn would_exceed(&self, facts: &[NormalizedFact], source_bytes: usize) -> bool {
@@ -165,7 +129,7 @@ impl PendingIngress {
             let replaced = self.replaceable_index(&fact.event);
             if let Some(index) = replaced {
                 payload = payload
-                    .saturating_sub(self.facts[index].fact.payload_bytes)
+                    .saturating_sub(self.facts[index].payload_bytes)
                     .saturating_add(fact.payload_bytes);
             } else {
                 added_count = added_count.saturating_add(1);
@@ -185,9 +149,6 @@ impl PendingIngress {
         source_bytes: usize,
         now_millis: i64,
     ) -> Result<(), AdapterPumpError> {
-        if facts.is_empty() {
-            return Ok(());
-        }
         if self.would_exceed(&facts, source_bytes) {
             return Err(AdapterPumpError::BatchCapacity);
         }
@@ -195,16 +156,16 @@ impl PendingIngress {
         for mut fact in facts {
             if let Some(index) = self.replaceable_index(&fact.event) {
                 let old = &mut self.facts[index];
-                if same_item_state(&old.fact, &fact) {
+                if same_item_state(old, &fact) {
                     continue;
                 }
-                let delta_bytes = fact.payload_bytes.abs_diff(old.fact.payload_bytes);
+                let delta_bytes = fact.payload_bytes.abs_diff(old.payload_bytes);
                 self.pending_delta_bytes = self.pending_delta_bytes.saturating_add(delta_bytes);
                 self.retained_payload_bytes = self
                     .retained_payload_bytes
-                    .saturating_sub(old.fact.payload_bytes)
+                    .saturating_sub(old.payload_bytes)
                     .saturating_add(fact.payload_bytes);
-                old.fact = fact;
+                *old = fact;
                 accepted_any = true;
                 continue;
             }
@@ -217,7 +178,7 @@ impl PendingIngress {
             let delta_bytes = self.committed_item_delta(&fact);
             self.pending_delta_bytes = self.pending_delta_bytes.saturating_add(delta_bytes);
             self.retained_payload_bytes += fact.payload_bytes;
-            self.facts.push(PendingFact { fact });
+            self.facts.push(fact);
             accepted_any = true;
         }
         if accepted_any {
@@ -234,12 +195,7 @@ impl PendingIngress {
     }
 
     pub(super) fn clear(&mut self) {
-        self.facts.clear();
-        self.first_queued_millis = None;
-        self.retained_payload_bytes = 0;
-        self.pending_delta_bytes = 0;
-        self.actual_bytes = 0;
-        self.committed_items.clear();
+        *self = Self::default();
     }
 
     fn matches_committed_item(&self, fact: &mut NormalizedFact) -> Result<bool, AdapterPumpError> {
@@ -292,52 +248,33 @@ impl PendingIngress {
     }
 
     fn replaceable_index(&self, event: &DurableAdapterEvent) -> Option<usize> {
-        let external_item_id = match event {
+        let queued = self.facts.iter().enumerate().rev();
+        let mut same_turn = queued
+            .clone()
+            .take_while(|(_, fact)| !matches!(fact.event, DurableAdapterEvent::Turn { .. }));
+        let found = match event {
             DurableAdapterEvent::Item {
                 external_item_id,
                 payload,
                 ..
-            } => {
-                if is_pair_anchor(payload) {
-                    return None;
-                }
-                external_item_id
-            }
-            DurableAdapterEvent::UsageSnapshot { scope, .. } => {
-                return self.facts.iter().enumerate().rev().take_while(|(_, pending)| {
-                    !matches!(&pending.fact.event, DurableAdapterEvent::Turn { .. })
-                }).find_map(|(index, pending)| matches!(&pending.fact.event,
-                    DurableAdapterEvent::UsageSnapshot { scope: candidate, .. }
-                    if candidate.project_id == scope.project_id && candidate.chat_id == scope.chat_id
-                        && candidate.session_id == scope.session_id && candidate.runtime_epoch == scope.runtime_epoch
-                        && candidate.turn_id == scope.turn_id
-                ).then_some(index));
-            }
-            DurableAdapterEvent::Session { event, .. } => {
-                return self.facts.iter().rposition(|pending| {
-                    matches!(&pending.fact.event, DurableAdapterEvent::Session {
-                        event: candidate, ..
-                    } if candidate.superseded_by(event))
-                });
-            }
-            DurableAdapterEvent::ChildThreadItem { .. } => return None,
-            _ => return None,
+            } if !is_pair_anchor(payload) => same_turn.find(|(_, fact)| {
+                matches!(&fact.event, DurableAdapterEvent::Item {
+                    external_item_id: candidate, payload, ..
+                } if candidate == external_item_id && !is_pair_anchor(payload))
+            }),
+            DurableAdapterEvent::UsageSnapshot { scope, .. } => same_turn.find(|(_, fact)| {
+                matches!(&fact.event, DurableAdapterEvent::UsageSnapshot {
+                    scope: candidate, ..
+                } if candidate.owner == scope.owner && candidate.turn_id == scope.turn_id)
+            }),
+            DurableAdapterEvent::Session { event, .. } => queued.clone().find(|(_, fact)| {
+                matches!(&fact.event, DurableAdapterEvent::Session {
+                    event: candidate, ..
+                } if candidate.superseded_by(event))
+            }),
+            _ => None,
         };
-        self.facts
-            .iter()
-            .enumerate()
-            .rev()
-            .take_while(|(_, pending)| {
-                !matches!(&pending.fact.event, DurableAdapterEvent::Turn { .. })
-            })
-            .find_map(|(index, pending)| match &pending.fact.event {
-                DurableAdapterEvent::Item {
-                    external_item_id: candidate,
-                    payload,
-                    ..
-                } if candidate == external_item_id && !is_pair_anchor(payload) => Some(index),
-                _ => None,
-            })
+        found.map(|(index, _)| index)
     }
 }
 

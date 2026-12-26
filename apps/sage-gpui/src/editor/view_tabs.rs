@@ -21,6 +21,8 @@ use super::welcome::render_welcome;
 use crate::ui::cached_unless_screen_reader;
 
 const MAX_UNFINISHED_REVIEWS: usize = 32;
+const MAX_TEXT_WITH_SYNTAX_TREES: usize = 256 * 1024;
+const MAX_SHOWN_SIDES: usize = 2;
 
 const fn shows_changes(kind: &EditorTabKind) -> bool {
     matches!(
@@ -35,22 +37,19 @@ impl EditorView {
             .update(cx, |st, cx| st.pick_editor_tab(at, tab_id, cx));
     }
 
-    pub(super) fn active_code_view(&self, cx: &App) -> Option<Entity<CodeTabView>> {
+    fn active_tab(&self, cx: &App) -> Option<SideTab> {
         let state = self.state.read(cx);
-        let key = (
-            state.active_editor_side(),
-            state.active_editor_tab_id.clone()?,
-        );
-        self.code_tabs.get(&key).map(|(view, _)| view.clone())
+        let tab_id = state.active_editor_tab_id.clone()?;
+        Some((state.active_editor_side(), tab_id))
+    }
+
+    pub(super) fn active_code_view(&self, cx: &App) -> Option<Entity<CodeTabView>> {
+        let (view, _) = self.code_tabs.get(&self.active_tab(cx)?)?;
+        Some(view.clone())
     }
 
     pub(super) fn active_diff_view(&self, cx: &App) -> Option<Entity<DiffTabView>> {
-        let state = self.state.read(cx);
-        let key = (
-            state.active_editor_side(),
-            state.active_editor_tab_id.clone()?,
-        );
-        self.diff_tabs.get(&key).cloned()
+        self.diff_tabs.get(&self.active_tab(cx)?).cloned()
     }
 
     pub(super) fn active_document(&self, cx: &App) -> Option<Entity<CodeDocument>> {
@@ -59,13 +58,9 @@ impl EditorView {
     }
 
     pub(super) fn document_of(&self, tab_id: &str, cx: &App) -> Option<Entity<CodeDocument>> {
-        let left = self.code_tabs.get(&(EditorSideAt::Left, tab_id.to_owned()));
-        let right = || {
-            self.code_tabs
-                .get(&(EditorSideAt::Right, tab_id.to_owned()))
-        };
-        left.or_else(right)
-            .map(|(view, _)| view.read(cx).document.clone())
+        let mut sides = [EditorSideAt::Left, EditorSideAt::Right].into_iter();
+        let (view, _) = sides.find_map(|at| self.code_tabs.get(&(at, tab_id.to_owned())))?;
+        Some(view.read(cx).document.clone())
     }
 
     pub(super) fn show_center(&self, cx: &mut Context<Self>) {
@@ -120,6 +115,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<Entity<CodeTabView>> {
         let key: SideTab = (at, tab.id.clone());
+        self.drop_syntax_trees_of_old_tabs(&key, cx);
         if let Some((view, _)) = self.code_tabs.get(&key) {
             return Some(view.clone());
         }
@@ -145,6 +141,27 @@ impl EditorView {
         });
         self.code_tabs.insert(key, (view.clone(), events));
         Some(view)
+    }
+
+    fn drop_syntax_trees_of_old_tabs(&mut self, shown: &SideTab, cx: &mut Context<Self>) {
+        let recent = &mut self.recent_code_tabs;
+        if recent.last() == Some(shown) {
+            return;
+        }
+        recent.retain(|tab| tab != shown && self.code_tabs.contains_key(tab));
+        recent.push(shown.clone());
+        let mut text_len = 0;
+        let is_over = |tab: &SideTab| {
+            let view = self.code_tabs.get(tab);
+            text_len += view.map_or(0, |(view, _)| view.read(cx).text_len(cx));
+            text_len > MAX_TEXT_WITH_SYNTAX_TREES
+        };
+        let old = recent.iter().rposition(is_over).map_or(0, |last| last + 1);
+        for tab in recent.drain(..old.min(recent.len().saturating_sub(MAX_SHOWN_SIDES))) {
+            if let Some((view, _)) = self.code_tabs.get(&tab) {
+                view.update(cx, |view, cx| view.drop_syntax_tree(cx));
+            }
+        }
     }
 
     pub(super) fn keep_view_of_moved_file(&mut self, moved: &MovedFile, cx: &mut Context<Self>) {

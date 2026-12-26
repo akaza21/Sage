@@ -3,8 +3,7 @@
 
 use std::collections::HashSet;
 
-use sage_acp_core::{BackgroundTerminal, TerminalAction};
-use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId};
+use sage_acp_core::{BackgroundTerminal, NativeRpcReply, SessionControlError, TerminalAction};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::session_control::SessionControl;
 use sage_acp_service::{ChildTranscriptRead, ChildTranscriptReadError, TerminalsError};
@@ -17,7 +16,8 @@ use sage_domain::resource::ResourceRef;
 use sage_git::file_history::files_committed_since;
 use similar::TextDiff;
 
-use crate::acp_ops::{ChatTurn, ChildTranscriptRequest, diff_line};
+use crate::acp_ops::{ChatTurn, diff_line};
+use crate::acp_session::invalid_request;
 use crate::local_engine::{LocalHostEngine, Picture};
 
 const MAX_EDITED_FILES: usize = 2000;
@@ -41,20 +41,6 @@ fn hunks_of(edit: &SavedEdit, file: &str) -> Vec<DiffHunk> {
         });
     }
     hunks
-}
-
-fn parse_owner(
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-    runtime_epoch: RuntimeEpoch,
-) -> Option<RuntimeOwner> {
-    Some(RuntimeOwner {
-        project_id: SageProjectId::parse(project_id).ok()?,
-        chat_id: SageChatId::parse(chat_id).ok()?,
-        session_id: SageAgentSessionId::parse(session_id).ok()?,
-        runtime_epoch,
-    })
 }
 
 impl LocalHostEngine {
@@ -146,73 +132,87 @@ impl LocalHostEngine {
 
     pub fn read_child_transcript(
         &self,
-        req: &ChildTranscriptRequest<'_>,
+        owner: RuntimeOwner,
+        item_id: String,
+        child_thread_id: String,
     ) -> Result<ChildTranscriptRead, ChildTranscriptReadError> {
-        let owner = parse_owner(
-            req.project_id,
-            req.chat_id,
-            req.session_id,
-            req.runtime_epoch,
-        )
-        .ok_or(ChildTranscriptReadError::Unavailable)?;
         let parent_thread_id = sage_acp_store::child_thread_parent_id(
             self.database(),
-            req.item_id,
-            req.project_id,
-            req.chat_id,
-            req.session_id,
-            req.runtime_epoch.get() as i64,
-            req.child_thread_id,
+            &item_id,
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            owner.runtime_epoch.get() as i64,
+            &child_thread_id,
         )
         .map_err(|_| ChildTranscriptReadError::Unavailable)?
         .ok_or(ChildTranscriptReadError::Unavailable)?;
         let scope = ChildTranscriptScope {
             owner,
-            item_id: req.item_id.to_owned(),
+            item_id,
             parent_thread_id,
-            child_thread_id: req.child_thread_id.to_owned(),
+            child_thread_id,
         };
         self.inner.acp.read_child_transcript(scope)
     }
 
-    pub fn stop_session_activity(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        session_id: &str,
-        runtime_epoch: RuntimeEpoch,
-        activity_key: &str,
-    ) -> AppResult<()> {
-        let invalid = |m: String| AppError::InvalidRequest(m);
-        let owner = parse_owner(project_id, chat_id, session_id, runtime_epoch)
-            .ok_or_else(|| invalid("Invalid session owner.".into()))?;
+    pub fn stop_session_activity(&self, owner: RuntimeOwner, activity_key: &str) -> AppResult<()> {
         let activity_id = sage_acp_store::session_activity_id(
             self.database(),
-            project_id,
-            chat_id,
-            session_id,
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
             activity_key,
         )
-        .map_err(|e| invalid(e.to_string()))?
-        .ok_or_else(|| invalid("Background activity is no longer running.".into()))?;
+        .map_err(invalid_request)?
+        .ok_or_else(|| invalid_request("Background activity is no longer running."))?;
         self.inner
             .acp
             .control_session(owner, SessionControl::StopActivity { activity_id })
-            .map_err(|e| invalid(e.to_string()))?;
+            .map_err(invalid_request)?;
         Ok(())
+    }
+
+    pub fn control_mcp_servers(
+        &self,
+        harness_id: &str,
+        control: SessionControl,
+    ) -> AppResult<NativeRpcReply> {
+        self.harness_definitions()
+            .into_iter()
+            .find(|harness| harness.id == harness_id)
+            .and_then(|harness| {
+                self.inner
+                    .acp
+                    .control_binding(harness.binding_id.as_deref()?, control)
+            })
+            .ok_or_else(|| {
+                AppError::InvalidRequest(
+                    "Send a message in a chat with this agent, then refresh.".into(),
+                )
+            })?
+            .map_err(|error| {
+                let message = match error {
+                    SessionControlError::Refused(Some(reason)) => reason.as_str().to_owned(),
+                    SessionControlError::Refused(None) => "This agent doesn't answer that.".into(),
+                    SessionControlError::Unavailable => {
+                        "The agent is busy. Try again shortly.".into()
+                    }
+                    SessionControlError::Late => {
+                        "No answer yet. An MCP server may still be starting. Refresh in a moment."
+                            .into()
+                    }
+                    _ => "The agent did not answer. Try again.".into(),
+                };
+                AppError::InvalidRequest(message)
+            })
     }
 
     pub fn background_terminals(
         &self,
-        project_id: &str,
-        chat_id: &str,
-        session_id: &str,
-        runtime_epoch: RuntimeEpoch,
+        owner: RuntimeOwner,
         action: TerminalAction,
     ) -> Result<Vec<BackgroundTerminal>, TerminalsError> {
-        let Some(owner) = parse_owner(project_id, chat_id, session_id, runtime_epoch) else {
-            return Ok(Vec::new());
-        };
         self.inner.acp.background_terminals(owner, action)
     }
 

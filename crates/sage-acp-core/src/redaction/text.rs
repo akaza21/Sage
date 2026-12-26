@@ -4,6 +4,7 @@ use regex::Regex;
 use unicode_segmentation::UnicodeSegmentation;
 
 use sage_acp_protocol::contract::ContractError;
+use sage_core::text::clip_utf8;
 
 #[path = "command.rs"]
 pub(crate) mod command;
@@ -39,6 +40,7 @@ pub(crate) mod values;
 pub use paths::PathMode as Mode;
 use prose::ProsePaths;
 pub use reply_stream::ReplyStream;
+use secrets::REDACTED;
 
 pub fn redact(
     field: &'static str,
@@ -72,7 +74,7 @@ pub fn redact_complete_arguments(
         return Err(ContractError::ForbiddenContent { field });
     }
     let embedded = embedded::redact(input, maximum, Mode::Prose, ProsePaths::Shown, field, true)?;
-    let redacted = prose::redact_prose_settling(field, &embedded, maximum, ProsePaths::Shown)?;
+    let redacted = prose::redact_prose(field, &embedded, maximum, ProsePaths::Shown)?;
     if redacted.truncated {
         return Err(ContractError::ForbiddenContent { field });
     }
@@ -93,7 +95,7 @@ fn redact_reply_settling(
         field,
         false,
     )?;
-    prose::redact_prose_settling(field, &embedded, maximum, ProsePaths::Shown)
+    prose::redact_prose(field, &embedded, maximum, ProsePaths::Shown)
 }
 
 /// [`redact_reply`] with room for every redaction marker, failing closed to a
@@ -104,7 +106,6 @@ pub fn reply_text(input: &str) -> String {
 
 /// [`reply_text`], and whether nothing at its end waits for text after it.
 pub(crate) fn reply_text_settling(input: &str) -> prose::RedactedProse {
-    const REDACTED: &str = "[redacted]";
     let maximum = input
         .len()
         .saturating_mul(sage_core::limits::COMMAND_OUTPUT_REDACTION_BYTES)
@@ -146,21 +147,16 @@ fn redact_with(
             });
         }
     }
-    let embedded = if mode == Mode::Diagnostic {
-        std::borrow::Cow::Borrowed(input)
+    if mode == Mode::Diagnostic {
+        let mut output = secrets::Bounded::new(field, maximum);
+        output.push(&super::diagnostic::render(input))?;
+        return Ok(output.text);
+    }
+    let embedded = embedded::redact(input, maximum, mode, path_display, field, false)?;
+    if mode == Mode::Prose {
+        Ok(prose::redact_prose(field, &embedded, maximum, path_display)?.text)
     } else {
-        embedded::redact(input, maximum, mode, path_display, field, false)?
-    };
-    let input = embedded.as_ref();
-    match mode {
-        Mode::Prose => prose::redact_prose(field, input, maximum, path_display),
-        Mode::CommandOutput | Mode::Permission => command::redact(field, input, maximum, mode),
-        Mode::Diagnostic => {
-            let output = super::diagnostic::render(input);
-            let mut bounded = String::new();
-            secrets::append(&mut bounded, &output, maximum, field)?;
-            Ok(bounded)
-        }
+        command::redact(field, &embedded, maximum, mode)
     }
 }
 
@@ -241,10 +237,7 @@ struct Key {
 
 impl Key {
     fn ahead(text: &str) -> Self {
-        let mut scan = text.len().min(KEY_SCAN_BYTES);
-        while !text.is_char_boundary(scan) {
-            scan -= 1;
-        }
+        let scan = clip_utf8(text, KEY_SCAN_BYTES).len();
         let window = &text[..scan];
         let end = window
             .find(|character: char| character.is_whitespace() || TOKEN_JOINERS.contains(&character))
@@ -320,11 +313,10 @@ pub fn clip_display(value: &str, max: usize) -> String {
     if value.len() <= max {
         return value.to_owned();
     }
-    let mut end = max.saturating_sub(CLIPPED.len());
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{CLIPPED}", &value[..end])
+    format!(
+        "{}{CLIPPED}",
+        clip_utf8(value, max.saturating_sub(CLIPPED.len()))
+    )
 }
 
 /// Replaces control characters (other than tab and line breaks) with a
@@ -337,18 +329,17 @@ pub fn neutralized(input: &str, strip_format: bool) -> Cow<'_, str> {
     }) {
         return Cow::Borrowed(input);
     }
-    let mut output = String::with_capacity(input.len());
-    for character in input.chars() {
-        if strip_format && is_stripped_format(character) {
-            continue;
-        }
-        output.push(if is_neutralized_control(character) {
+    let kept = input
+        .chars()
+        .filter(|character| !(strip_format && is_stripped_format(*character)));
+    let shown = kept.map(|character| {
+        if is_neutralized_control(character) {
             ' '
         } else {
             character
-        });
-    }
-    Cow::Owned(output)
+        }
+    });
+    Cow::Owned(shown.collect())
 }
 
 fn is_neutralized_control(character: char) -> bool {
@@ -357,6 +348,10 @@ fn is_neutralized_control(character: char) -> bool {
 }
 
 fn is_stripped_format(character: char) -> bool {
+    character != '\u{2065}' && is_hidden_format(character)
+}
+
+pub fn is_hidden_format(character: char) -> bool {
     matches!(
         character,
         '\u{ad}'
@@ -364,8 +359,7 @@ fn is_stripped_format(character: char) -> bool {
             | '\u{180e}'
             | '\u{200b}'..='\u{200f}'
             | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
+            | '\u{2060}'..='\u{2069}'
             | '\u{feff}'
     )
 }

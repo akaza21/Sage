@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::{TurnWorkspaceChanges, WorkspaceMark, capture_after, diff_marks};
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{PendingWorkspaceCaptureRow, SendObservation, StoreError, StoreMutation};
 use sage_db::database::Database;
 
@@ -15,7 +16,7 @@ struct CaptureJob {
     skip_capture: bool,
 }
 
-type TerminalScope<'a> = (&'a str, &'a str, &'a str, u64, Option<&'a str>);
+type TerminalScope<'a> = (&'a RuntimeOwner, Option<&'a str>);
 
 pub(crate) fn needs_terminal_capture(mutations: &[StoreMutation]) -> bool {
     mutations
@@ -25,51 +26,17 @@ pub(crate) fn needs_terminal_capture(mutations: &[StoreMutation]) -> bool {
 
 fn terminal_scope(mutation: &StoreMutation) -> Option<TerminalScope<'_>> {
     match mutation {
-        #[cfg(test)]
-        StoreMutation::TurnTerminal {
-            command, terminal, ..
-        } if terminal.is_terminal() => Some((
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.runtime_epoch.get(),
-            Some(command.turn_id.as_str()),
-        )),
         StoreMutation::ObserveSend {
             command,
             observation: SendObservation::PossibleBytes | SendObservation::ProcessLost,
             ..
-        } => Some((
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.runtime_epoch.get(),
-            Some(command.turn_id.as_str()),
-        )),
+        } => Some((&command.owner, Some(command.turn_id.as_str()))),
         StoreMutation::AdapterInboundBatch(command) if command.ends_turn() => {
             let owner = command.owner();
-            Some((
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get(),
-                Some(owner.turn_id.as_str()),
-            ))
+            Some((&owner.owner, Some(owner.turn_id.as_str())))
         }
-        StoreMutation::FinalizeClose(command) => Some((
-            command.request.project_id.as_str(),
-            command.request.chat_id.as_str(),
-            command.request.session_id.as_str(),
-            command.request.runtime_epoch.get(),
-            None,
-        )),
-        StoreMutation::RecoverRuntimeAfterZero(command) => Some((
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.runtime_epoch.get(),
-            None,
-        )),
+        StoreMutation::FinalizeClose(command) => Some((&command.request.owner, None)),
+        StoreMutation::RecoverRuntimeAfterZero(command) => Some((&command.owner, None)),
         _ => None,
     }
 }
@@ -81,11 +48,10 @@ pub fn prepare_terminal(
 ) -> Result<(), StoreError> {
     let deadline = std::time::Instant::now() + budget;
     for mutation in mutations {
-        let scope = terminal_scope(mutation);
-        let Some((project, chat, session, epoch, turn)) = scope else {
+        let Some((owner, turn)) = terminal_scope(mutation) else {
             continue;
         };
-        let jobs = pending_scoped(database, project, chat, session, epoch, turn)?;
+        let jobs = pending_scoped(database, owner, turn)?;
         for job in jobs {
             let json = snapshot(
                 &job,
@@ -105,19 +71,15 @@ pub fn prepare_terminal(
 
 fn pending_scoped(
     database: &Database,
-    project: &str,
-    chat: &str,
-    session: &str,
-    epoch: u64,
+    owner: &RuntimeOwner,
     turn: Option<&str>,
 ) -> Result<Vec<CaptureJob>, StoreError> {
-    let Some((rows, scope_inputs)) = sage_acp_store::pending_workspace_captures_for_active_turn(
-        database, project, chat, session, epoch, turn,
-    )?
+    let Some((rows, scope_inputs)) =
+        sage_acp_store::pending_workspace_captures_for_active_turn(database, owner, turn)?
     else {
         return Ok(Vec::new());
     };
-    let mut jobs = jobs(session, rows);
+    let mut jobs = jobs(owner.session_id.as_str(), rows);
     if let Some(inputs) = scope_inputs
         && super::edit_scope::classify_edit_scope(inputs)
             == super::edit_scope::TurnUntrackedEditScope::None

@@ -1,8 +1,8 @@
 //! Grouped Settings navigation (`General` / `Agent` / `Editor`) with a search field.
 
 use gpui::{
-    InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
@@ -10,108 +10,58 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ui::search_box;
 pub(super) use crate::state::SettingsSection;
+use crate::ui::KeyboardStop as _;
+use crate::ui::words;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SettingsGroup {
-    General,
-    Agent,
-    Editor,
-}
-
-impl SettingsGroup {
-    pub(super) const ALL: [Self; 3] = [Self::General, Self::Agent, Self::Editor];
-
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Agent => "Agent",
-            Self::Editor => "Editor",
-        }
-    }
-}
-
-pub(super) const ALL_SECTIONS: [SettingsSection; 12] = [
-    SettingsSection::Appearance,
-    SettingsSection::Surface,
-    SettingsSection::RemoteHosts,
-    SettingsSection::Shortcuts,
-    SettingsSection::Resources,
-    SettingsSection::Data,
-    SettingsSection::Harnesses,
-    SettingsSection::Chats,
-    SettingsSection::Voice,
-    SettingsSection::Browser,
-    SettingsSection::Passwords,
-    SettingsSection::Editor,
+const GROUPS: [(&str, &[SettingsSection]); 3] = [
+    (
+        "General",
+        &[
+            SettingsSection::Appearance,
+            SettingsSection::Surface,
+            SettingsSection::RemoteHosts,
+            SettingsSection::Shortcuts,
+            SettingsSection::Resources,
+            SettingsSection::Data,
+        ],
+    ),
+    (
+        "Agent",
+        &[
+            SettingsSection::Harnesses,
+            SettingsSection::Chats,
+            SettingsSection::Voice,
+            SettingsSection::Browser,
+            SettingsSection::Passwords,
+        ],
+    ),
+    ("Editor", &[SettingsSection::Editor]),
 ];
 
-pub(super) const fn section_group(section: SettingsSection) -> SettingsGroup {
-    match section {
-        SettingsSection::Appearance
-        | SettingsSection::Surface
-        | SettingsSection::RemoteHosts
-        | SettingsSection::Shortcuts
-        | SettingsSection::Resources
-        | SettingsSection::Data => SettingsGroup::General,
-        SettingsSection::Harnesses
-        | SettingsSection::Chats
-        | SettingsSection::Voice
-        | SettingsSection::Browser
-        | SettingsSection::Passwords => SettingsGroup::Agent,
-        SettingsSection::Editor => SettingsGroup::Editor,
-    }
-}
-
-pub(super) const fn section_id(section: SettingsSection) -> &'static str {
-    match section {
-        SettingsSection::Appearance => "settings-nav-appearance",
-        SettingsSection::Surface => "settings-nav-surface",
-        SettingsSection::RemoteHosts => "settings-nav-remote-hosts",
-        SettingsSection::Editor => "settings-nav-editor",
-        SettingsSection::Shortcuts => "settings-nav-shortcuts",
-        SettingsSection::Harnesses => "settings-nav-harnesses",
-        SettingsSection::Chats => "settings-nav-chats",
-        SettingsSection::Voice => "settings-nav-voice",
-        SettingsSection::Browser => "settings-nav-browser",
-        SettingsSection::Passwords => "settings-nav-passwords",
-        SettingsSection::Resources => "settings-nav-resources",
-        SettingsSection::Data => "settings-nav-data",
-    }
-}
-
-pub(super) const fn section_label(section: SettingsSection) -> &'static str {
-    match section {
-        SettingsSection::Appearance => "Appearance",
-        SettingsSection::Surface => "Surface",
-        SettingsSection::RemoteHosts => "Remote Hosts",
-        SettingsSection::Editor => "Editor",
-        SettingsSection::Shortcuts => "Keyboard Shortcuts",
-        SettingsSection::Harnesses => "Harnesses",
-        SettingsSection::Chats => "Chats",
-        SettingsSection::Voice => "Voice",
-        SettingsSection::Browser => "Browser",
-        SettingsSection::Passwords => "Passwords",
-        SettingsSection::Resources => "Resources",
-        SettingsSection::Data => "Data",
-    }
-}
-
-fn section_icon(section: SettingsSection) -> Icon {
-    let icon = match section {
-        SettingsSection::Surface => return Icon::new(AssetIcon::House),
-        SettingsSection::RemoteHosts => IconName::Globe,
-        SettingsSection::Appearance => IconName::Palette,
-        SettingsSection::Editor => IconName::File,
-        SettingsSection::Shortcuts => IconName::SquareTerminal,
-        SettingsSection::Harnesses => IconName::Bot,
-        SettingsSection::Chats => IconName::Inbox,
-        SettingsSection::Voice => IconName::Mic,
-        SettingsSection::Browser => IconName::Globe,
-        SettingsSection::Passwords => IconName::EyeOff,
-        SettingsSection::Resources => IconName::Cpu,
-        SettingsSection::Data => IconName::FolderOpen,
+fn section_face(section: SettingsSection) -> (&'static str, &'static str, Icon) {
+    use SettingsSection::*;
+    let (id, label, icon) = match section {
+        Surface => {
+            let icon = Icon::new(AssetIcon::House);
+            return ("settings-nav-surface", "Surface", icon);
+        }
+        Appearance => ("settings-nav-appearance", "Appearance", IconName::Palette),
+        RemoteHosts => ("settings-nav-remote-hosts", "Remote Hosts", IconName::Globe),
+        Editor => ("settings-nav-editor", "Editor", IconName::File),
+        Shortcuts => (
+            "settings-nav-shortcuts",
+            "Keyboard Shortcuts",
+            IconName::SquareTerminal,
+        ),
+        Harnesses => ("settings-nav-harnesses", "Harnesses", IconName::Bot),
+        Chats => ("settings-nav-chats", "Chats", IconName::Inbox),
+        Voice => ("settings-nav-voice", "Voice", IconName::Mic),
+        Browser => ("settings-nav-browser", "Browser", IconName::Globe),
+        Passwords => ("settings-nav-passwords", "Passwords", IconName::EyeOff),
+        Resources => ("settings-nav-resources", "Resources", IconName::Cpu),
+        Data => ("settings-nav-data", "Data", IconName::FolderOpen),
     };
-    Icon::new(icon)
+    (id, label, Icon::new(icon))
 }
 
 const fn section_keywords(section: SettingsSection) -> &'static str {
@@ -156,15 +106,20 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
     }
 }
 
-pub(super) fn section_matches_query(section: SettingsSection, query: &str) -> bool {
-    let trimmed = query.trim().to_ascii_lowercase();
-    if trimmed.is_empty() {
-        return true;
-    }
+fn matches_query(section: SettingsSection, query: &str) -> bool {
     let haystack = section_keywords(section);
-    trimmed
+    let query = query.to_ascii_lowercase();
+    query
         .split_whitespace()
         .all(|token| haystack.contains(token))
+}
+
+pub(super) fn sections_matching(query: &str) -> Vec<SettingsSection> {
+    let sections = GROUPS.into_iter().flat_map(|(_, sections)| sections);
+    sections
+        .copied()
+        .filter(|section| matches_query(*section, query))
+        .collect()
 }
 
 pub(super) fn render_settings_nav_rail(
@@ -175,11 +130,9 @@ pub(super) fn render_settings_nav_rail(
     cx: &mut gpui::Context<super::SettingsView>,
 ) -> impl IntoElement {
     let mut group_blocks = Vec::new();
-    for (gidx, group) in SettingsGroup::ALL.into_iter().enumerate() {
-        let items: Vec<SettingsSection> = visible_sections
-            .iter()
-            .copied()
-            .filter(|s| section_group(*s) == group)
+    for (gidx, (name, sections)) in GROUPS.into_iter().enumerate() {
+        let items: Vec<SettingsSection> = (sections.iter().copied())
+            .filter(|section| visible_sections.contains(section))
             .collect();
         if items.is_empty() {
             continue;
@@ -189,25 +142,26 @@ pub(super) fn render_settings_nav_rail(
                 .when(gidx > 0, |el| el.pt(px(14.0)))
                 .gap(px(2.0))
                 .child(
-                    div()
+                    words(11.5, palette.text_muted, name)
                         .px(px(8.0))
                         .pb(px(4.0))
-                        .text_size(px(11.5))
-                        .font_medium()
-                        .text_color(palette.text_muted)
-                        .child(group.label()),
+                        .font_medium(),
                 )
                 .children(items.into_iter().map(|section| {
                     let selected = display_section == Some(section);
+                    let (id, label, icon) = section_face(section);
                     h_flex()
-                        .id(section_id(section))
-                        .debug_selector(move || section_id(section).to_owned())
+                        .id(id)
+                        .debug_selector(move || id.to_owned())
                         .h(px(28.0))
                         .px(px(8.0))
                         .gap(px(8.0))
-                        .items_center()
                         .rounded(px(7.0))
                         .cursor_pointer()
+                        .role(Role::Tab)
+                        .aria_label(label)
+                        .aria_selected(selected)
+                        .keyboard_stop(&palette)
                         .when(selected, |el| {
                             el.bg(palette.row_selected).text_color(palette.text_primary)
                         })
@@ -219,22 +173,17 @@ pub(super) fn render_settings_nav_rail(
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.select_section(section, cx);
                         }))
-                        .child(
-                            section_icon(section)
-                                .size(px(15.0))
-                                .flex_shrink_0()
-                                .text_color(if selected {
-                                    palette.text_primary
-                                } else {
-                                    palette.text_muted
-                                }),
-                        )
+                        .child(icon.size(px(15.0)).flex_shrink_0().text_color(if selected {
+                            palette.text_primary
+                        } else {
+                            palette.text_muted
+                        }))
                         .child(
                             div()
                                 .text_size(px(13.0))
                                 .font_medium()
                                 .truncate()
-                                .child(section_label(section)),
+                                .child(label),
                         )
                 })),
         );

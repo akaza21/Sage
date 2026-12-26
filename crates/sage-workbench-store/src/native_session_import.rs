@@ -2,10 +2,10 @@ use sage_acp_core::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, canonical_chat_titl
 use sage_acp_protocol::{contract::SageChatId, intent::ExternalId, scheduler::RuntimeOwner};
 use sage_acp_store::{StoreError, install_import};
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     time::now_millis,
 };
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, query::Query};
 use sage_domain::chat::ProjectLayoutRequest;
 
 use crate::chat::fork::insert_layout_chat;
@@ -51,20 +51,16 @@ impl ImportChatStore for Database {
         history_json: &str,
     ) -> AppResult<String> {
         if current_layout.project_id != lister.project_id.as_str() {
-            return Err(AppError::InvalidRequest(
-                "The session belongs to another Project".into(),
-            ));
+            return refuse("The session belongs to another Project");
         }
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        let chat_id = insert_layout_chat(
-            &transaction,
-            current_layout,
-            "Open a session in its own active Project",
-        )?;
-        let title = import_title(title);
-        transaction
-            .execute(
+        self.change(|transaction| {
+            let chat_id = insert_layout_chat(
+                transaction,
+                current_layout,
+                "Open a session in its own active Project",
+            )?;
+            let title = import_title(title);
+            transaction.run(
                 "UPDATE chats SET title=?3,title_source=?4 WHERE project_id=?1 AND id=?2",
                 rusqlite::params![
                     current_layout.project_id,
@@ -72,33 +68,30 @@ impl ImportChatStore for Database {
                     title,
                     sage_acp_core::ChatTitleSource::Harness.as_str()
                 ],
-            )
-            .db()?;
-        transaction
-            .execute(
+            )?;
+            transaction.run(
                 "UPDATE workbench_tabs SET title=?3 WHERE project_id=?1 AND id=?2",
                 rusqlite::params![current_layout.project_id, chat_id, title],
+            )?;
+            let chat = SageChatId::parse(chat_id.clone())
+                .map_err(|_| AppError::InvalidRequest("imported Chat id is invalid".into()))?;
+            install_import(
+                transaction,
+                lister,
+                &chat,
+                thread,
+                history_json,
+                now_millis(),
             )
-            .db()?;
-        let chat = SageChatId::parse(chat_id.clone())
-            .map_err(|_| AppError::InvalidRequest("imported Chat id is invalid".into()))?;
-        install_import(
-            &transaction,
-            lister,
-            &chat,
-            thread,
-            history_json,
-            now_millis(),
-        )
-        .map_err(|error| {
-            AppError::InvalidRequest(match error {
-                StoreError::Conflict {
-                    resource: "importedSession",
-                } => "This session is already open in a Sage chat".into(),
-                error => error.to_string(),
-            })
-        })?;
-        transaction.commit().db()?;
-        Ok(chat_id)
+            .map_err(|error| {
+                AppError::InvalidRequest(match error {
+                    StoreError::Conflict("importedSession") => {
+                        "This session is already open in a Sage chat".into()
+                    }
+                    error => error.to_string(),
+                })
+            })?;
+            Ok(chat_id)
+        })
     }
 }

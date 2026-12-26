@@ -1,5 +1,11 @@
+#![cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only the Windows build copies a password")
+)]
+
+use sage_core::sync::lock;
 use std::{
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard},
     time::Duration,
 };
 
@@ -17,7 +23,7 @@ pub(crate) mod windows;
 pub(crate) use windows::clear_due;
 
 #[derive(Clone)]
-pub struct CopiedText {
+struct CopiedText {
     salt: [u8; SALT_LEN],
     digest: [u8; 32],
     len: usize,
@@ -40,7 +46,7 @@ impl PendingClear {
         slot.generation
     }
 
-    pub fn clear_due(
+    fn clear_due(
         &self,
         generation: Option<u64>,
         clear: impl FnOnce(&CopiedText) -> VaultResult<()>,
@@ -58,7 +64,7 @@ impl PendingClear {
     }
 
     fn slot(&self) -> MutexGuard<'_, Slot> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0)
     }
 }
 
@@ -93,60 +99,17 @@ fn fingerprint(salt: &[u8; SALT_LEN], text: &[u8]) -> [u8; 32] {
         .into()
 }
 
-#[cfg_attr(
-    not(any(windows, test)),
-    expect(dead_code, reason = "only the Windows build and tests use it")
-)]
-fn fingerprint_then_write(
-    text: &[u8],
-    draw_salt: impl FnOnce(&mut [u8; SALT_LEN]) -> VaultResult<()>,
-    write: impl FnOnce(&[u8]) -> VaultResult<()>,
-) -> VaultResult<CopiedText> {
-    let mut salt = [0; SALT_LEN];
-    draw_salt(&mut salt)?;
-    let copied = CopiedText {
-        digest: fingerprint(&salt, text),
-        salt,
-        len: text.len(),
-    };
-    write(text)?;
-    Ok(copied)
-}
-
-#[cfg_attr(
-    not(any(windows, test)),
-    expect(dead_code, reason = "only the Windows build and tests use it")
-)]
-fn write_and_track(
-    pending: &PendingClear,
-    text: &[u8],
-    draw_salt: impl FnOnce(&mut [u8; SALT_LEN]) -> VaultResult<()>,
-    write: impl FnOnce(&[u8]) -> VaultResult<()>,
-) -> VaultResult<u64> {
-    fingerprint_then_write(text, draw_salt, write).map(|copied| pending.track(copied))
-}
-
-#[cfg_attr(
-    not(any(windows, test)),
-    expect(dead_code, reason = "only the Windows build and tests use it")
-)]
-fn random_salt(salt: &mut [u8; SALT_LEN]) -> VaultResult<()> {
-    getrandom::fill(salt).map_err(|_| VaultError::Random)
-}
-
 impl CopiedText {
-    #[cfg_attr(
-        not(any(windows, test)),
-        expect(dead_code, reason = "only the Windows build and tests use it")
-    )]
-    fn len(&self) -> usize {
-        self.len
+    fn of(text: &[u8]) -> VaultResult<Self> {
+        let mut salt = [0; SALT_LEN];
+        getrandom::fill(&mut salt).map_err(|_| VaultError::Random)?;
+        Ok(Self {
+            digest: fingerprint(&salt, text),
+            salt,
+            len: text.len(),
+        })
     }
 
-    #[cfg_attr(
-        not(any(windows, test)),
-        expect(dead_code, reason = "only the Windows build and tests use it")
-    )]
     fn matches(&self, held: &[u8]) -> bool {
         held.len() == self.len && fingerprint(&self.salt, held) == self.digest
     }

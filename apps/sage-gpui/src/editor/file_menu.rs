@@ -5,11 +5,13 @@ use crate::editor::{
     CopyFile, CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
 };
 use crate::file_actions::{MenuTarget, copy_full_path, system_file_rows};
+use crate::popover::closing;
 use crate::shell::keys_of;
 use crate::state::{EditorRailTab, EditorSideAt, SideCommand, WorkbenchState};
 use crate::ui::{ContextMenu, ContextMenuItem, copy_and_toast};
 
 use super::EditorView;
+use super::code_tab_bar::file_basename;
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_activity::activity_bar_menu;
 use super::rail_explorer_move::folder_of;
@@ -65,22 +67,9 @@ impl EditorView {
             MenuTarget::ActivityBar => Some(activity_bar_menu(&self.state, cx)),
             MenuTarget::Worktree { root_id, path } => worktree_menu(&self.rail, root_id, path, cx),
         }?;
-        let view = cx.entity();
         let palette = self.state.read(cx).palette();
-        let menu = ContextMenu {
-            id: MENU_ID,
-            width: MENU_WIDTH,
-            groups,
-            at: menu.position.into(),
-            host_bounds: &self.root_bounds,
-        };
-        let close = move |cx: &mut App| {
-            view.update(cx, |this, cx| {
-                if this.file_menu.take().is_some() {
-                    cx.notify();
-                }
-            });
-        };
+        let menu = ContextMenu::new(MENU_ID, menu.position.into(), groups).width(MENU_WIDTH);
+        let close = closing(&cx.entity(), |view| view.file_menu.take().is_some());
         Some(menu.render(palette, window, close, cx))
     }
 
@@ -213,7 +202,7 @@ impl EditorView {
         let holds_file = explorer.held_file.is_some();
         moving.push(
             in_rail("file-ctx-paste", "Paste", |rail, _, cx| {
-                rail.explorer.paste(&rail.state, cx);
+                rail.paste(cx);
             })
             .keys(keys_of(&PasteFile, cx))
             .only_if(holds_file),
@@ -221,8 +210,7 @@ impl EditorView {
         if !is_root {
             editing.push(
                 in_rail("file-ctx-rename", "Rename…", |rail, file, cx| {
-                    let path = &file.relative_path;
-                    let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+                    let name = file_basename(&file.relative_path).to_owned();
                     rail.explorer.start_rename(file.clone(), name, cx);
                 })
                 .keys(keys_of(&RenameFile, cx)),
@@ -230,8 +218,7 @@ impl EditorView {
             editing.push(
                 in_rail("file-ctx-trash", "Delete", |rail, entry, cx| {
                     let is_dir = rail.explorer.tree.is_dir(entry);
-                    rail.explorer
-                        .request_trash(&rail.state, entry.clone(), is_dir, cx);
+                    rail.request_trash(entry.clone(), is_dir, cx);
                 })
                 .keys(keys_of(&DeleteEntry, cx)),
             );
@@ -265,66 +252,59 @@ impl EditorView {
                 view.update(cx, |view, cx| run(view, at, &tab_id, cx));
             })
         };
-        let closing = vec![
-            in_view("tab-ctx-close", "Close", |view, at, tab_id, cx| {
-                view.request_close_tabs(at, vec![tab_id.to_owned()], cx);
-            }),
-            in_view(
-                "tab-ctx-close-others",
-                "Close Others",
-                |view, at, id, cx| {
-                    view.close_tabs_like(ClosedTabs::Others, at, id, cx);
-                },
-            )
-            .only_if(side.tabs.len() > 1),
-            in_view(
-                "tab-ctx-close-right",
+        let tab = &side.tabs[index];
+        let tabs = side.tabs.len();
+        let close = in_view("tab-ctx-close", "Close", |view, at, tab_id, cx| {
+            view.request_close_tabs(at, vec![tab_id.to_owned()], cx);
+        });
+        let closing = [
+            ("others", "Close Others", ClosedTabs::Others, tabs > 1),
+            (
+                "right",
                 "Close to the Right",
-                |view, at, id, cx| {
-                    view.close_tabs_like(ClosedTabs::ToTheRight, at, id, cx);
-                },
-            )
-            .only_if(index + 1 < side.tabs.len()),
-            in_view("tab-ctx-close-saved", "Close Saved", |view, at, id, cx| {
-                view.close_tabs_like(ClosedTabs::Saved, at, id, cx);
-            }),
-            in_view("tab-ctx-close-all", "Close All", |view, at, id, cx| {
-                view.close_tabs_like(ClosedTabs::All, at, id, cx);
-            }),
-        ];
-        let moving = if has_two {
-            vec![in_view(
+                ClosedTabs::ToTheRight,
+                index + 1 < tabs,
+            ),
+            ("saved", "Close Saved", ClosedTabs::Saved, true),
+            ("all", "Close All", ClosedTabs::All, true),
+        ]
+        .map(|(id, label, which, possible)| {
+            let (view, tab_id) = (view.clone(), tab_id.to_owned());
+            ContextMenuItem::new(format!("tab-ctx-close-{id}"), label, move |_, cx| {
+                view.update(cx, |view, cx| view.close_tabs_like(which, at, &tab_id, cx));
+            })
+            .only_if(possible)
+        });
+        let on_tab = |id, label, command| {
+            let (view, tab_id) = (view.clone(), tab_id.to_owned());
+            ContextMenuItem::new(id, label, move |_, cx| {
+                view.update(cx, |view, cx| view.run_on_tab(command, at, &tab_id, cx));
+            })
+        };
+        let moving = match (has_two, at) {
+            (true, EditorSideAt::Left) => vec![on_tab(
                 "tab-ctx-move",
-                match at {
-                    EditorSideAt::Left => "Move to the Right Side",
-                    EditorSideAt::Right => "Move to the Left Side",
-                },
-                |view, at, id, cx| {
-                    let command = match at {
-                        EditorSideAt::Left => SideCommand::MoveTabRight,
-                        EditorSideAt::Right => SideCommand::MoveTabLeft,
-                    };
-                    view.run_on_tab(command, at, id, cx);
-                },
-            )]
-        } else {
-            vec![
-                in_view("tab-ctx-split", "Split Right", |view, at, id, cx| {
-                    view.run_on_tab(SideCommand::SplitRight, at, id, cx);
-                })
-                .only_if(side.tabs.len() > 1 || !side.tabs[index].kind.exists_once()),
-                in_view(
+                "Move to the Right Side",
+                SideCommand::MoveTabRight,
+            )],
+            (true, EditorSideAt::Right) => vec![on_tab(
+                "tab-ctx-move",
+                "Move to the Left Side",
+                SideCommand::MoveTabLeft,
+            )],
+            (false, _) => vec![
+                on_tab("tab-ctx-split", "Split Right", SideCommand::SplitRight)
+                    .only_if(tabs > 1 || !tab.kind.exists_once()),
+                on_tab(
                     "tab-ctx-move",
                     "Split and Move Right",
-                    |view, at, id, cx| {
-                        view.run_on_tab(SideCommand::MoveTabRight, at, id, cx);
-                    },
+                    SideCommand::MoveTabRight,
                 )
-                .only_if(side.tabs.len() > 1),
-            ]
+                .only_if(tabs > 1),
+            ],
         };
-        let mut groups = vec![closing];
-        if let Some((project_id, file)) = side.tabs[index].kind.project_resource()
+        let mut groups = vec![[close].into_iter().chain(closing).collect()];
+        if let Some((project_id, file)) = tab.kind.project_resource()
             && !file.is_untitled()
         {
             let mut paths = copy_rows(&self.state, project_id, file, String::new());

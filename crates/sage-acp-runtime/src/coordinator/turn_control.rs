@@ -1,4 +1,3 @@
-use crate::TurnNotice;
 use sage_acp_protocol::{contract::ClientIntentId, lifecycle::TurnTerminalOutcome};
 use sage_acp_store::{AdapterTurnCursor, BeginCancelCommand, MutationDisposition};
 
@@ -11,19 +10,11 @@ impl ActiveDispatch {
         now_millis: i64,
     ) -> Result<TurnMutation, CoordinatorError> {
         self.command.now_millis = now_millis;
-        let commit = self
-            .journal
-            .enqueue_one(
-                JournalLane::Control,
-                StoreMutation::BeginCancel(BeginCancelCommand {
-                    turn: self.command.clone(),
-                    client_intent_id,
-                }),
-                deadline(now_millis, 5_000),
-            )?
-            .committed()
-            .await?;
-        let mutation = one_turn(commit)?;
+        let mutation = StoreMutation::BeginCancel(BeginCancelCommand {
+            turn: self.command.clone(),
+            client_intent_id,
+        });
+        let mutation = self.commit_turn(JournalLane::Control, mutation).await?;
         self.accept_mutation(&mutation)?;
         Ok(mutation)
     }
@@ -36,13 +27,13 @@ impl ActiveDispatch {
             return Err(CoordinatorError::AdapterCursorForeign);
         }
         if cursor.revision() < self.command.expected_revision
-            || cursor.projection_revision() < self.accepted_projection_revision
+            || cursor.projection_revision() < self.accepted.projection_revision
         {
             return Err(CoordinatorError::AdapterCursorStale);
         }
         let disposition = if cursor.revision() == self.command.expected_revision {
-            if cursor.state() != self.accepted_state
-                || cursor.delivery_state() != self.accepted_delivery
+            if cursor.state() != self.accepted.state
+                || cursor.delivery_state() != self.accepted.delivery
             {
                 return Err(CoordinatorError::AdapterCursorStale);
             }
@@ -52,16 +43,12 @@ impl ActiveDispatch {
                 return Err(CoordinatorError::AdapterCursorStale);
             }
             self.command.expected_revision = cursor.revision();
-            self.accepted_state = cursor.state();
-            self.accepted_delivery = cursor.delivery_state();
+            self.accepted.state = cursor.state();
+            self.accepted.delivery = cursor.delivery_state();
             MutationDisposition::Applied
         };
-        self.accepted_projection_revision = cursor.projection_revision();
-        if cursor.state().is_terminal()
-            && let Some(lease) = self.lease.take()
-        {
-            lease.terminal_committed()?;
-        }
+        self.accepted.projection_revision = cursor.projection_revision();
+        self.release_finished()?;
         Ok(disposition)
     }
 }
@@ -72,11 +59,11 @@ impl ActiveDispatch {
     }
 
     pub fn is_terminal(&self) -> bool {
-        self.accepted_state.is_terminal()
+        self.accepted.state.is_terminal()
     }
 
     pub fn state(&self) -> sage_acp_protocol::lifecycle::TurnState {
-        self.accepted_state
+        self.accepted.state
     }
 
     pub(crate) fn projection_retry_pending(&self) -> bool {
@@ -92,15 +79,8 @@ impl ActiveDispatch {
         }
         self.commit_unknown_reconciliations += 1;
         self.command.now_millis = now_millis;
-        let commit = self
-            .journal
-            .enqueue_one(
-                JournalLane::Control,
-                StoreMutation::LookupActiveTurn(self.command.clone()),
-                deadline(now_millis, 5_000),
-            )?
-            .committed()
-            .await?;
+        let lookup = StoreMutation::LookupActiveTurn(self.command.clone());
+        let commit = commit(&self.journal, JournalLane::Control, lookup, now_millis).await?;
         let mutation = match commit.results.as_slice() {
             [StoreMutationResult::ActiveTurnLookup(Some(mutation))]
                 if mutation.projection_revision == commit.projection_revision
@@ -110,15 +90,8 @@ impl ActiveDispatch {
             }
             _ => return Err(CoordinatorError::JournalProtocol),
         };
-        self.command.expected_revision = mutation.revision;
-        self.accepted_state = mutation.state;
-        self.accepted_delivery = mutation.delivery_state;
-        self.accepted_projection_revision = mutation.projection_revision;
-        if mutation.state.is_terminal()
-            && let Some(lease) = self.lease.take()
-        {
-            lease.terminal_committed()?;
-        }
+        self.record(&mutation);
+        self.release_finished()?;
         self.journal.release_unknown_reservations();
         Ok(mutation)
     }
@@ -135,16 +108,8 @@ impl ActiveDispatch {
             return Err(CoordinatorError::RetryExhausted);
         }
         self.command.now_millis = now_millis;
-        let commit = self
-            .journal
-            .enqueue_one(
-                JournalLane::Data,
-                StoreMutation::BeginSend(self.command.clone()),
-                deadline(now_millis, 30_000),
-            )?
-            .committed()
-            .await?;
-        let mutation = one_turn(commit)?;
+        let mutation = StoreMutation::BeginSend(self.command.clone());
+        let mutation = self.commit_turn(JournalLane::Data, mutation).await?;
         self.attempts += 1;
         self.accept_mutation(&mutation)?;
         Ok(mutation)
@@ -162,76 +127,72 @@ impl ActiveDispatch {
         } else {
             JournalLane::Data
         };
-        let commit = self
-            .journal
-            .enqueue_one(
-                lane,
-                StoreMutation::ObserveSend {
-                    command: self.command.clone(),
-                    observation,
-                    terminal_reason,
-                },
-                deadline(
-                    now_millis,
-                    if lane == JournalLane::Control {
-                        5_000
-                    } else {
-                        30_000
-                    },
-                ),
-            )?
-            .committed()
-            .await?;
-        let mutation = one_turn(commit)?;
+        let mutation = StoreMutation::ObserveSend {
+            command: self.command.clone(),
+            observation,
+            terminal_reason,
+        };
+        let mutation = self.commit_turn(lane, mutation).await?;
         let acceptance = self.accept_mutation(&mutation);
-        if mutation.state.is_terminal()
-            && let Some(lease) = self.lease.take()
-        {
-            lease.terminal_committed()?;
-        }
+        self.release_finished()?;
         acceptance?;
         Ok(mutation)
     }
 
-    fn accept_mutation(&mut self, mutation: &TurnMutation) -> Result<(), CoordinatorError> {
+    async fn commit_turn(
+        &self,
+        lane: JournalLane,
+        mutation: StoreMutation,
+    ) -> Result<TurnMutation, CoordinatorError> {
+        let commit = commit(&self.journal, lane, mutation, self.command.now_millis).await?;
+        match commit.results.as_slice() {
+            [StoreMutationResult::Turn(mutation)]
+                if commit.projection_revision == mutation.projection_revision =>
+            {
+                Ok(mutation.clone())
+            }
+            _ => Err(CoordinatorError::JournalProtocol),
+        }
+    }
+
+    fn record(&mut self, mutation: &TurnMutation) {
         self.command.expected_revision = mutation.revision;
-        self.accepted_state = mutation.state;
-        self.accepted_delivery = mutation.delivery_state;
-        self.accepted_projection_revision = mutation.projection_revision;
+        self.accepted = AcceptedTurn {
+            state: mutation.state,
+            delivery: mutation.delivery_state,
+            projection_revision: mutation.projection_revision,
+        };
+    }
+
+    fn release_finished(&mut self) -> Result<(), CoordinatorError> {
+        if self.accepted.state.is_terminal()
+            && let Some(lease) = self.lease.take()
+        {
+            lease.terminal_committed()?;
+        }
+        Ok(())
+    }
+
+    fn accept_mutation(&mut self, mutation: &TurnMutation) -> Result<(), CoordinatorError> {
+        self.record(mutation);
         self.projection_retry_pending = true;
         self.publish_current_projection()
     }
 
     fn publish_current_projection(&mut self) -> Result<(), CoordinatorError> {
-        let command = &self.command;
-        let disposition = self.publisher.publish_committed_with(
-            ProjectionChangedV1 {
-                project_id: command.project_id.clone(),
-                chat_id: command.chat_id.clone(),
-                session_id: command.session_id.clone(),
-                projection_revision: self.accepted_projection_revision,
-                child_projection_epoch: 0,
-            },
-            TurnNotice::possible_if(self.accepted_state.is_notified_outcome()),
-        )?;
-        if matches!(
-            disposition,
-            ProjectionPublishStatus::BootstrapRequired | ProjectionPublishStatus::RecoveryRequired
-        ) {
-            return Err(CoordinatorError::BootstrapRequired);
-        }
+        self.publish(TurnNotice::possible_if(
+            self.accepted.state.is_notified_outcome(),
+        ))?;
         self.projection_retry_pending = false;
         Ok(())
     }
-}
 
-fn one_turn(commit: StoreCommit) -> Result<TurnMutation, CoordinatorError> {
-    match commit.results.as_slice() {
-        [StoreMutationResult::Turn(mutation)]
-            if commit.projection_revision == mutation.projection_revision =>
-        {
-            Ok(mutation.clone())
-        }
-        _ => Err(CoordinatorError::JournalProtocol),
+    pub(super) fn publish(&self, notice: TurnNotice) -> Result<(), CoordinatorError> {
+        publish(
+            self.publisher.as_ref(),
+            &self.command.owner,
+            self.accepted.projection_revision,
+            notice,
+        )
     }
 }

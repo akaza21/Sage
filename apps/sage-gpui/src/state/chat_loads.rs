@@ -4,10 +4,12 @@ use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_core::error::AppError;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_repo_state::RefreshReason;
 
 use super::WorkbenchState;
+use super::earlier_edits::edits_in_oldest_turn;
 
 const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -60,6 +62,7 @@ impl WorkbenchState {
     pub(super) fn queue_visible_chat_loads(&mut self) {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             self.chat_pages.clear();
+            self.async_refresh.earlier_edits.clear();
             self.async_refresh.pending_visible_chat_loads.clear();
             self.runtime
                 .set_shown_chats_for_host(self.active_host_id(), Vec::new());
@@ -68,6 +71,9 @@ impl WorkbenchState {
         let visible = self.visible_chat_ids();
         self.sync_shown_chats();
         self.chat_pages.retain(|id, _| visible.contains(id));
+        self.async_refresh
+            .earlier_edits
+            .retain(|id, _| visible.contains(id));
         self.async_refresh
             .last_chat_page_refresh
             .retain(|id, _| visible.contains(id));
@@ -130,39 +136,56 @@ impl WorkbenchState {
             Some(latest.and_then(|turn| turn.terminal_at))
         };
         let seen_ended_at = ended_at(self);
-        let was_running = from_projection && self.chat_pages.get(chat_id).is_some_and(is_live);
+        let was_running = self.chat_pages.get(chat_id).is_some_and(is_live);
         self.chat_load_errors.remove(chat_id);
         self.apply_loaded_chat_page(chat_id, page);
+        if !self.chat_pages.get(chat_id).is_some_and(is_live) {
+            self.overview_artifacts.unsaved.turn_ended(chat_id);
+        }
         self.fill_empty_pinned_request(chat_id, cx);
         cx.notify();
         self.async_refresh
             .last_chat_page_refresh
             .insert(chat_id.to_owned(), Instant::now());
-        if from_projection {
-            let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
+        if from_projection || self.has_turn_since_send(chat_id) {
             self.reconcile_pending_send_for_chat(chat_id);
-            if seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
-                && self.chats_on_screen().iter().any(|shown| shown == chat_id)
-            {
-                self.mark_chat_read(project_id, chat_id);
+        }
+        let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
+        if from_projection
+            && seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
+            && self.chats_on_screen().iter().any(|shown| shown == chat_id)
+        {
+            self.mark_chat_read(project_id, chat_id);
+        }
+        if was_running && !now_running {
+            if let Some(harness_id) = self.selection_for_chat(chat_id).harness_id {
+                self.refresh_usage_of(&harness_id);
             }
-            if was_running && !now_running {
-                self.sync_editor_review_for_chat(chat_id, true);
-                self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
-                self.runtime
-                    .refresh_chat_pull_requests(self.active_host_id(), chat_id);
-                let ended_ok = self.chat_pages.get(chat_id).is_some_and(|l| {
-                    l.page
-                        .turns
-                        .as_slice()
-                        .first()
-                        .is_none_or(|t| t.state == TurnState::Completed)
-                });
-                if ended_ok {
-                    self.drain_queued_prompt_if_idle(chat_id, cx);
-                }
+            self.sync_editor_review_for_chat(chat_id, true);
+            self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
+            self.runtime
+                .refresh_chat_pull_requests(self.active_host_id(), chat_id);
+            let ended_ok = self.chat_pages.get(chat_id).is_some_and(|l| {
+                l.page
+                    .turns
+                    .as_slice()
+                    .first()
+                    .is_none_or(|t| t.state == TurnState::Completed)
+            });
+            if ended_ok {
+                self.drain_queued_prompt_if_idle(chat_id, cx);
             }
         }
+    }
+
+    fn has_turn_since_send(&self, chat_id: &str) -> bool {
+        let latest = self
+            .chat_pages
+            .get(chat_id)
+            .and_then(|loaded| loaded.page.turns.as_slice().first());
+        latest
+            .zip(self.pending_send_turns.get(chat_id))
+            .is_some_and(|(turn, pending)| turn.created_at >= pending.created_at_ms)
     }
 
     fn reload_chat_page_inner(
@@ -194,24 +217,40 @@ impl WorkbenchState {
             let res = if host_id.is_local() {
                 cx.background_executor()
                     .spawn(async move {
-                        rt.load_chat_page_with_cursor_for_host(host_id, &bg_pid, &bg_cid, None)
+                        let page = rt
+                            .load_chat_page_with_cursor_for_host(host_id, &bg_pid, &bg_cid, None)?;
+                        let in_oldest_turn = edits_in_oldest_turn(rt.engine().database(), &page);
+                        Ok::<_, AppError>((page, in_oldest_turn))
                     })
                     .await
             } else {
                 rt.load_chat_page_with_cursor_on_host(host_id, &bg_pid, &bg_cid, None)
                     .await
+                    .map(|page| (page, Ok(Vec::new())))
             };
             let _ = this.update(cx, |s, cx| {
-                if s.active_host_id() != host_id
-                    || s.async_refresh.chat_page_load_gen.get(&cid).copied() != Some(load_gen)
-                {
+                if s.active_host_id() != host_id {
+                    return;
+                }
+                let newest = s.async_refresh.chat_page_load_gen.get(&cid).copied();
+                let shows_something = s.chat_pages.contains_key(&cid) || res.is_err();
+                if newest != Some(load_gen) && shows_something {
                     return;
                 }
                 if !s.visible_chat_ids().iter().any(|id| id == &cid) {
                     return;
                 }
                 match res {
-                    Ok(page) => s.apply_chat_page_update(&pid, &cid, page, from_projection, cx),
+                    Ok((page, in_oldest_turn)) => {
+                        match in_oldest_turn {
+                            Ok(files) => s.keep_earlier_edits(&cid, &page, files, cx),
+                            Err(error) => {
+                                tracing::warn!(%error, "edits of the oldest turn were not read");
+                                s.async_refresh.earlier_edits.remove(&cid);
+                            }
+                        }
+                        s.apply_chat_page_update(&pid, &cid, page, from_projection, cx);
+                    }
                     Err(err) => {
                         s.chat_load_errors.insert(cid, err.to_string());
                     }

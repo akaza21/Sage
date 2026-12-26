@@ -1,9 +1,11 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{MAX_WEB_SOURCES, ToolDetail, WebSource},
 };
+use sage_core::text::clip_utf8;
 
 use super::tool_input::{extract_raw_output_text, web_search_query};
 use super::tool_snapshots::content_block_text;
@@ -49,10 +51,9 @@ pub(super) fn build_web_fetch_detail(
         }) => Some((url, title, content_type)),
         _ => None,
     };
-    let raw_input = update.get("rawInput").and_then(Value::as_object);
+    let raw_input = update.object("rawInput");
     let raw_title = update
-        .get("title")
-        .and_then(Value::as_str)
+        .text("title")
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let title_url = raw_title
@@ -96,7 +97,7 @@ fn parse_parenthesized_mime(title: &str) -> Option<&str> {
 
 fn parse_web_sources_from_update(update: &Map<String, Value>) -> Vec<WebSource> {
     let mut sources = Vec::new();
-    if let Some(arr) = update.get("content").and_then(Value::as_array) {
+    if let Some(arr) = update.list("content") {
         for block in arr {
             if let Some(text) = content_block_text(block) {
                 parse_title_url_pairs(text, &mut sources);
@@ -135,11 +136,8 @@ pub(super) fn clip_clean(raw: &str, limit: usize) -> Option<String> {
         return None;
     }
     let clean = trimmed.replace('\0', "");
-    let mut end = clean.len().min(limit);
-    while end > 0 && !clean.is_char_boundary(end) {
-        end -= 1;
-    }
-    (!clean[..end].is_empty()).then(|| clean[..end].to_owned())
+    let clean = clip_utf8(&clean, limit);
+    (!clean.is_empty()).then(|| clean.to_owned())
 }
 
 pub(super) fn bounded_text<const N: usize>(field: &'static str, raw: &str) -> Option<SafeText<N>> {

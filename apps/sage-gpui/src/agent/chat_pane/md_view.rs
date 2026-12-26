@@ -2,32 +2,59 @@
 //! scoped to `ActiveSelectionScope` and `RenderedFindRegistry`, with optional persistent
 //! annotation marks (`annotations::marks`).
 
-use std::rc::Rc;
-use std::sync::Arc;
-
 use gpui::{
-    AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce, ScrollHandle,
-    SharedString, Styled as _, Window, prelude::FluentBuilder as _,
+    AnyElement, App, Div, ElementId, Entity, IntoElement, ParentElement as _, RenderOnce,
+    ScrollHandle, SharedString, Styled as _, Window, prelude::FluentBuilder as _, px,
 };
-use gpui_component::text::{TextView, TextViewState};
+use gpui_component::text::TextView;
 
 use super::annotations::marks::{
-    AnnotationMark, AnnotationMarks, clear_annotation_mark_highlights_if_set,
-    link_annotation_marks_with_spans, mark_index_from_url, mark_tooltip,
-    occurrence_index_for_range, sync_annotation_mark_highlights, transcript_block_key,
+    AnnotationMarks, LinkedSpans, PaintedMarks, link_annotation_marks, mark_index_from_url,
+    mark_tooltip, paint_marks, transcript_block_key,
 };
 use super::find_registry::RenderedFindRegistry;
-use super::md_links::{
-    MarkdownLinkTarget, handle_markdown_link_click, render_table_scroll_footer, resolve_cached_link,
-};
+use super::md_links::{MarkdownLinkTarget, handle_markdown_link_click, resolve_cached_link};
 use super::md_style::{
-    FindSyncSpec, chat_text_view_style, render_code_block_corner, scroll_handle_reveal_bounds,
-    sync_retained_markdown,
+    ShownFind, chat_text_view, scroll_handle_reveal_bounds, sync_retained_markdown,
+    text_drawing_view,
 };
 use super::selection_scope::{
     ActiveSelectionScope, SelectionCaptureCallback, SelectionScope, scope_container,
 };
+use super::text_drawing::render_text_drawing;
 use crate::state::WorkbenchState;
+use crate::theme::SagePalette;
+
+/// What Find in chat marks in one item: its words, and the part and place of the current match.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FindHighlight<'a> {
+    pub(super) query: Option<&'a str>,
+    pub(super) active: Option<(usize, usize)>,
+    pub(super) jump_nonce: u64,
+}
+
+impl FindHighlight<'_> {
+    pub(super) fn is_match(&self) -> bool {
+        self.query.is_some()
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    pub(crate) fn frame(&self, body: Div, palette: &SagePalette) -> Div {
+        if !self.is_match() {
+            return body;
+        }
+        let body = body.px(px(10.0)).py(px(8.0)).rounded(px(10.0));
+        let body = body.border_color(palette.accent);
+        if self.is_active() {
+            body.border_2()
+        } else {
+            body.border_1()
+        }
+    }
+}
 
 /// Scope-isolated rich Markdown element backed by a retained `Entity<TextViewState>`.
 #[derive(IntoElement)]
@@ -36,11 +63,10 @@ pub struct SelectableMarkdown {
     text: SharedString,
     scope: SelectionScope,
     preserve_soft_breaks: bool,
+    keeps_lines: bool,
     state: Option<Entity<WorkbenchState>>,
-    find_query: Option<SharedString>,
-    active_find_occurrence: Option<usize>,
-    find_jump_nonce: u64,
-    find_item: Option<(SharedString, usize)>,
+    item: Option<(SharedString, usize)>,
+    find: Option<ShownFind>,
     reveal_scroll: Option<ScrollHandle>,
     on_selection_change: Option<SelectionCaptureCallback>,
     marks: Option<AnnotationMarks>,
@@ -57,19 +83,19 @@ impl SelectableMarkdown {
             text: text.into(),
             scope,
             preserve_soft_breaks: !matches!(scope, SelectionScope::ArtifactPane),
+            keeps_lines: false,
             state: None,
-            find_query: None,
-            active_find_occurrence: None,
-            find_jump_nonce: 0,
-            find_item: None,
+            item: None,
+            find: None,
             reveal_scroll: None,
             on_selection_change: None,
             marks: None,
         }
     }
 
-    pub fn preserve_soft_breaks(mut self, preserve: bool) -> Self {
-        self.preserve_soft_breaks = preserve;
+    /// Shows a single fenced text drawing unwrapped, with a scrollbar below it.
+    pub fn keep_lines(mut self, keep: bool) -> Self {
+        self.keeps_lines = keep;
         self
     }
 
@@ -78,24 +104,21 @@ impl SelectableMarkdown {
         self
     }
 
-    pub fn find_highlight(
+    /// Makes this text part `segment` of `item_id`, which Find in chat can search and mark.
+    pub(crate) fn find_in(
         mut self,
-        query: Option<SharedString>,
-        active_occurrence: Option<usize>,
+        item_id: &str,
+        segment: usize,
+        find: FindHighlight<'_>,
+        scroll_handle: ScrollHandle,
     ) -> Self {
-        self.find_query = query.filter(|q| !q.is_empty());
-        self.active_find_occurrence = active_occurrence;
-        self
-    }
-
-    pub fn find_jump_nonce(mut self, nonce: u64) -> Self {
-        self.find_jump_nonce = nonce;
-        self
-    }
-
-    pub fn find_item(mut self, item_id: impl Into<SharedString>, seg_idx: usize) -> Self {
-        self.find_item = Some((item_id.into(), seg_idx));
-        self
+        self.item = Some((item_id.to_owned().into(), segment));
+        self.find = find.query.map(|query| ShownFind {
+            query: query.to_owned().into(),
+            occurrence: (find.active).and_then(|(at, nth)| (at == segment).then_some(nth)),
+            jump_nonce: find.jump_nonce,
+        });
+        self.reveal_in(scroll_handle)
     }
 
     pub fn reveal_in(mut self, scroll_handle: ScrollHandle) -> Self {
@@ -118,129 +141,80 @@ impl SelectableMarkdown {
 
 impl RenderOnce for SelectableMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let _ = ActiveSelectionScope::ensure(cx);
-        let has_find_query = self.find_query.is_some();
-        let (text, linked_spans): (SharedString, Vec<Option<std::ops::Range<usize>>>) =
-            match &self.marks {
-                Some(m) if !m.marks.is_empty() => {
-                    let (linked, spans) = link_annotation_marks_with_spans(&self.text, &m.marks);
-                    (linked.into(), spans)
-                }
-                _ => (self.text, Vec::new()),
-            };
-        let on_selection = self.on_selection_change.map(|cb| {
-            let src = text.clone();
-            Rc::new(
-                move |mut cap: Option<super::selection_scope::SelectionCapture>,
-                      w: &mut Window,
-                      cx: &mut App| {
-                    if let Some(c) = cap.as_mut()
-                        && c.occurrence.is_none()
-                        && let Some(r) = &c.source_range
-                    {
-                        c.occurrence = Some(occurrence_index_for_range(
-                            src.as_str(),
-                            &c.selected_text,
-                            r.start,
-                        ));
-                    }
-                    cb(cap, w, cx);
-                },
-            ) as SelectionCaptureCallback
+        let has_find_query = self.find.is_some();
+        let (text, linked_spans): (SharedString, LinkedSpans) = match &self.marks {
+            Some(m) if !m.marks.is_empty() => {
+                let (linked, spans) = link_annotation_marks(&self.text, &m.marks);
+                (linked.into(), spans)
+            }
+            _ => (self.text, Vec::new()),
+        };
+        let drawing = self.keeps_lines.then(|| text.clone());
+        let item = self.item.as_ref();
+        let known_view = item.and_then(|(item_id, segment)| {
+            RenderedFindRegistry::view_of(self.scope, item_id, *segment, cx)
         });
-        let scope_src = text.clone();
-        let tv_state = sync_retained_markdown(
+        let item_key = item.map(|(item_id, segment)| transcript_block_key(item_id, *segment));
+        let (tv_state, columns) = sync_retained_markdown(
             &self.id,
             text,
             self.scope,
             self.preserve_soft_breaks,
-            FindSyncSpec {
-                query: self.find_query,
-                active_occurrence: self.active_find_occurrence,
-                jump_nonce: self.find_jump_nonce,
-            },
+            (self.find, known_view),
             window,
             cx,
         );
-        let item_key = self
-            .find_item
-            .as_ref()
-            .map(|(item_id, seg_idx)| transcript_block_key(item_id.as_str(), *seg_idx));
-        if let Some((item_id, seg_idx)) = self.find_item {
+        if let Some((item_id, segment)) = self.item {
             RenderedFindRegistry::register_view(
                 self.scope,
-                item_id.as_str(),
-                seg_idx,
+                &item_id,
+                segment,
                 tv_state.downgrade(),
                 has_find_query,
                 cx,
             );
         }
-        let live_marks = self.marks.as_ref().map(|m| {
-            let slot = window.use_keyed_state(
-                SharedString::from(format!("smd-mark-live/{}", self.id)),
-                cx,
-                |_, _| Arc::<Vec<AnnotationMark>>::default(),
-            );
-            if *slot.read(cx) != m.marks {
-                slot.update(cx, |cur, _| *cur = Arc::clone(&m.marks));
-            }
-            slot
-        });
-        if let Some(m) = &self.marks {
-            sync_annotation_mark_highlights(
-                &self.id,
-                &tv_state,
-                &m.marks,
-                &linked_spans,
-                window,
-                cx,
-            );
-        } else {
-            clear_annotation_mark_highlights_if_set(&self.id, &tv_state, window, cx);
-        }
-        ActiveSelectionScope::register_view_with_source(
-            self.scope,
-            tv_state.downgrade(),
-            item_key,
-            Some(scope_src),
-            cx,
-        );
+        let marks = self.marks.as_ref();
+        let painted = paint_marks(&self.id, &tv_state, marks, &linked_spans, window, cx);
+        ActiveSelectionScope::register_view(self.scope, tv_state.downgrade(), item_key, cx);
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
-        scope_container(self.id, self.scope, on_selection)
+        let text_view = TextView::new(&tv_state).selectable(selectable);
+        let pane_width = (self.reveal_scroll.as_ref()).map(|pane| pane.bounds().size.width);
+        let text_view = connect_text_view(
+            if drawing.is_some() {
+                text_drawing_view(text_view)
+            } else {
+                chat_text_view(text_view, columns, pane_width)
+            },
+            self.scope,
+            self.reveal_scroll,
+            self.state,
+            self.marks.map(|marks| (marks, painted)),
+        );
+        let content = match drawing {
+            Some(drawing) => render_text_drawing(&self.id.to_string(), &drawing, text_view, cx),
+            None => text_view,
+        };
+        scope_container(self.id, self.scope, self.on_selection_change)
             .w_full()
-            .child(build_markdown_text_view(
-                &tv_state,
-                self.scope,
-                selectable,
-                self.reveal_scroll,
-                self.state,
-                self.marks,
-                live_marks,
-            ))
+            .child(content)
     }
 }
 
-/// Builds a configured `TextView` element with Sage's shared code-block/table styling,
-/// safe link resolution/routing (`S-117`), horizontal-scroll table cue (`S-123`), optional
+/// Connects a styled `TextView` to safe link resolution/routing (`S-117`), optional
 /// line-accurate reveal scrolling into an enclosing `ScrollHandle`, and annotation mark links
 /// (hover card + click-to-focus) when `marks` is set.
-fn build_markdown_text_view(
-    tv_state: &Entity<TextViewState>,
+fn connect_text_view(
+    text_view: TextView,
     scope: SelectionScope,
-    selectable: bool,
     reveal_scroll: Option<ScrollHandle>,
     state: Option<Entity<WorkbenchState>>,
-    marks: Option<AnnotationMarks>,
-    live_marks: Option<Entity<Arc<Vec<AnnotationMark>>>>,
+    marks: Option<(AnnotationMarks, Entity<Option<PaintedMarks>>)>,
 ) -> AnyElement {
     let link_state = state.clone();
+    let (marks, painted) = marks.unzip();
     let routes_clicks = state.is_some() || marks.is_some();
-    TextView::new(tv_state)
-        .selectable(selectable)
-        .style(chat_text_view_style())
-        .code_block_actions(|block, _, cx| render_code_block_corner(block.lang(), block.code(), cx))
-        .table_actions(|table, _, cx| render_table_scroll_footer(table, cx))
+    text_view
         .when_some(link_state, |tv, st| {
             tv.link(move |link, cx| {
                 let dead = mark_index_from_url(&link.url).is_none()
@@ -261,12 +235,12 @@ fn build_markdown_text_view(
                 }
             })
         })
-        .when_some(live_marks, |tv, marks| {
-            tv.link_tooltip(move |url, window, cx| mark_tooltip(url, &marks, window, cx))
+        .when_some(painted, |tv, painted| {
+            tv.link_tooltip(move |url, window, cx| mark_tooltip(url, &painted, window, cx))
         })
         .when_some(reveal_scroll, |tv, handle| {
             tv.on_reveal(move |line_bounds, window, cx| {
-                if !super::resize_anchor::handle_markdown_reveal(
+                if !super::scroll_owner::TranscriptScrollOwner::handle_markdown_reveal(
                     scope,
                     &handle,
                     line_bounds,

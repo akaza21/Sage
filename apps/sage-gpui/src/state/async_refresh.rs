@@ -1,20 +1,23 @@
 //! Coalesced background refresh tasks for sidebar snapshots and streaming chat projections.
 
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
+use sage_domain::repository::FileChange;
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
+
+mod older_artifacts;
+
+use older_artifacts::MAX_OLDER_ARTIFACTS;
 
 const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
 const MAX_INITIAL_OLDER_ARTIFACT_PAGES: usize = 32;
 const MAX_EXTRA_OLDER_ARTIFACT_PAGES: usize = 16;
 const MAX_GAP_OLDER_ARTIFACT_PAGES: usize = 4;
-const MAX_OLDER_ARTIFACTS: usize = 256;
 
 struct OlderArtifactScan {
     project_id: String,
@@ -37,6 +40,7 @@ pub(super) struct AsyncRefreshState {
     pub repo_generation: u64,
     pub threads: super::threads::Threads,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
+    pub earlier_edits: std::collections::HashMap<String, EarlierEdits>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
@@ -170,6 +174,7 @@ impl WorkbenchState {
                     s.overview_artifacts.task = None;
                     if s.overview_artifacts.requested.as_ref() == Some(&key) {
                         s.overview_artifacts.requested = None;
+                        s.overview_artifacts.unsaved.drop_ended();
                     }
                     let same = s.active_project.as_ref().is_some_and(|p| p.id == key.0)
                         && s.active_chat_id.as_deref() == Some(key.1.as_str());
@@ -181,10 +186,10 @@ impl WorkbenchState {
                 });
             }));
         }
-        let next_cursor = self
-            .chat_pages
-            .get(&chat_id)
-            .and_then(|l| l.page.next_cursor.clone());
+        let Some(loaded) = self.chat_pages.get(&chat_id) else {
+            return;
+        };
+        let next_cursor = loaded.page.next_cursor.clone();
         let chat_key = (project_id.clone(), chat_id.clone());
         if self.overview_artifacts.older_loaded_chat.as_ref() != Some(&chat_key) {
             let oa = &mut self.overview_artifacts;
@@ -209,7 +214,9 @@ impl WorkbenchState {
                     cx,
                 );
             }
-        } else if let Some(start_cursor) = next_cursor {
+        } else if let Some(start_cursor) =
+            next_cursor.filter(|_| !self.overview_artifacts.loading_older)
+        {
             let stop_cursor = self.overview_artifacts.older_head_cursor.clone();
             if stop_cursor.as_ref().map(PageCursor::as_str) != Some(start_cursor.as_str()) {
                 self.spawn_older_artifacts_scan(
@@ -307,22 +314,7 @@ impl WorkbenchState {
                     oa.older_head_cursor.get_or_insert(req.start_cursor);
                     oa.next_older_cursor = next_cur;
                 }
-                let (_, _, existing) = oa
-                    .older
-                    .get_or_insert_with(|| (req.project_id, req.chat_id, Vec::new()));
-                let mut incoming = extra;
-                if req.prepend_gap {
-                    std::mem::swap(existing, &mut incoming);
-                }
-                let mut seen: HashSet<String> = existing.iter().map(|a| a.id.clone()).collect();
-                for art in incoming {
-                    if existing.len() >= MAX_OLDER_ARTIFACTS {
-                        break;
-                    }
-                    if seen.insert(art.id.clone()) {
-                        existing.push(art);
-                    }
-                }
+                oa.add_older((req.project_id, req.chat_id), extra, req.prepend_gap);
                 cx.notify();
             });
         }));
@@ -356,5 +348,22 @@ impl WorkbenchState {
             &self.flattened_repo_changes(),
             older,
         )
+    }
+}
+
+pub(crate) struct EarlierEdits {
+    pub(super) oldest_turn: sage_acp_protocol::contract::SageTurnId,
+    pub(super) in_oldest_turn: Vec<FileChange>,
+    pub(super) before_page: Vec<FileChange>,
+    pub(super) count: Option<gpui::Task<()>>,
+}
+
+impl EarlierEdits {
+    pub(super) fn files(&self) -> impl Iterator<Item = &FileChange> {
+        self.in_oldest_turn.iter().chain(&self.before_page)
+    }
+
+    pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
+        turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
     }
 }

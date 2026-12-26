@@ -1,33 +1,49 @@
 //! Linear-style controls shared by Settings, the Agent right pane, the Editor, and viewers.
 
 use gpui::{
-    AnimationExt as _, App, ClickEvent, Div, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, SpringAnimation, Stateful, StatefulInteractiveElement,
-    Styled, Window, div, prelude::FluentBuilder, px,
+    AnimationExt as _, App, BoxShadow, ClickEvent, Div, FocusHandle, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Role, SharedString, SpringAnimation, Stateful,
+    StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use super::can_disable::{CanDisable, ReadAsDisabled as _};
+use super::keyboard_stop::{KeyboardStop as _, Named as _};
 use super::motion::SETTLE;
 use crate::theme::SagePalette;
 
 /// Understated Linear-style toggle switch (`32x18`).
 pub fn switch_control(
     id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     on: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let id = id.into();
+    let selector = id.clone();
     switch_track(id, on, palette)
+        .debug_selector(move || selector.to_string())
+        .role(Role::Switch)
+        .aria_label(label)
+        .aria_toggled(Toggled::from(on))
+        .keyboard_stop(&palette)
+        .focus_visible(move |style| {
+            style.shadow(vec![
+                BoxShadow::new(px(0.0), px(0.0), palette.text_primary).spread_radius(px(2.0)),
+            ])
+        })
         .cursor_pointer()
         .on_click(on_click)
 }
 
 pub fn switch_track(id: impl Into<SharedString>, on: bool, palette: SagePalette) -> Stateful<Div> {
     let id = id.into();
-    let knob_selector = format!("{id}-knob");
+    let (selector, knob_selector) = (id.to_string(), format!("{id}-knob"));
     div()
         .id(id)
+        .debug_selector(move || selector)
         .w(px(32.0))
         .h(px(18.0))
         .flex_shrink_0()
@@ -72,11 +88,8 @@ pub fn check_mark(on: bool, palette: SagePalette) -> Div {
         .border_1()
         .border_color(tone)
         .when(on, |mark| {
-            mark.bg(palette.accent).child(
-                Icon::new(IconName::Check)
-                    .size(px(12.0))
-                    .text_color(palette.text_inverse),
-            )
+            mark.bg(palette.accent)
+                .child(tinted_icon(IconName::Check, 12.0, palette.text_inverse))
         })
 }
 
@@ -88,11 +101,7 @@ pub fn segmented_bar(palette: SagePalette) -> Div {
         .gap(px(2.0))
         .p(px(2.0))
         .rounded(px(7.0))
-        .bg(if palette.is_dark {
-            palette.card
-        } else {
-            palette.window
-        })
+        .bg(palette.well())
         .border_1()
         .border_color(palette.hairline)
 }
@@ -127,6 +136,7 @@ pub fn segment_pill(
         .debug_selector(move || selector.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
+        .keyboard_stop(&palette)
         .h(px(h))
         .px(px(pad))
         .gap(px(5.0))
@@ -159,18 +169,15 @@ pub fn action_button(
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> CanDisable {
     let label = label.into();
     let fg = if disabled {
         palette.text_disabled
     } else {
         palette.text_primary
     };
-    let id = id.into();
-    let selector = id.clone();
     h_flex()
-        .id(id)
-        .debug_selector(move || selector.to_string())
+        .named(id)
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(28.0))
@@ -188,32 +195,33 @@ pub fn action_button(
         .text_color(fg)
         .when(!disabled, |el| {
             el.cursor_pointer()
-                .tab_index(0)
-                .focus_visible(move |s| s.border_color(palette.accent))
+                .keyboard_stop(&palette)
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })
-        .child(Icon::new(icon).size(px(13.0)).text_color(if disabled {
-            palette.text_disabled
-        } else {
-            palette.text_secondary
-        }))
+        .child(tinted_icon(
+            icon,
+            13.0,
+            if disabled {
+                palette.text_disabled
+            } else {
+                palette.text_secondary
+            },
+        ))
         .child(label)
+        .read_as_disabled(disabled)
 }
 
 /// Compact rounded status chip.
-pub fn status_badge(label: impl Into<SharedString>, bg: Hsla, fg: Hsla) -> Div {
-    div()
+pub fn status_badge(label: impl IntoElement, bg: Hsla, fg: Hsla) -> Div {
+    words(11.0, fg, label)
         .px(px(7.0))
         .py(px(2.0))
         .rounded_full()
         .bg(bg)
-        .text_size(px(11.0))
         .font_medium()
-        .text_color(fg)
         .whitespace_nowrap()
         .flex_shrink_0()
-        .child(label.into())
 }
 
 /// Unstyled `26px` inline pill row (icon + text) for row-level actions and states.
@@ -228,6 +236,23 @@ pub fn inline_pill() -> Div {
         .text_size(px(12.0))
 }
 
+/// Added and removed lines, such as `+12 −3`.
+pub fn change_counts<N: std::fmt::Display>(added: N, removed: N, palette: &SagePalette) -> Div {
+    let count = |text: String, color| div().text_color(color).child(text);
+    h_flex()
+        .gap(px(6.0))
+        .text_size(px(12.0))
+        .child(count(format!("+{added}"), palette.success))
+        .child(count(format!("−{removed}"), palette.danger))
+}
+
+pub fn words(size: f32, color: impl Into<Hsla>, text: impl IntoElement) -> Div {
+    div()
+        .text_size(px(size))
+        .text_color(color.into())
+        .child(text)
+}
+
 /// `1px` full-width hairline.
 pub fn divider(palette: SagePalette) -> Div {
     div().h(px(1.0)).w_full().bg(palette.hairline)
@@ -240,20 +265,11 @@ pub fn section_header(title: &'static str, subtitle: &'static str, palette: Sage
         .gap(px(5.0))
         .pb(px(4.0))
         .child(
-            div()
-                .text_size(px(22.0))
+            words(22.0, palette.text_primary, title)
                 .line_height(px(28.0))
-                .font_semibold()
-                .text_color(palette.text_primary)
-                .child(title),
+                .font_semibold(),
         )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(19.0))
-                .text_color(palette.text_muted)
-                .child(subtitle),
-        )
+        .child(words(13.0, palette.text_muted, subtitle).line_height(px(19.0)))
 }
 
 /// Leaves out the second click of a double click, which may land on a button that moved there.
@@ -277,7 +293,7 @@ pub fn confirm_buttons(
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
-    let (cancel, ok) = (format!("{id}-cancel"), format!("{id}-ok"));
+    let ok = format!("{id}-ok");
     let ok_selector = ok.clone();
     h_flex()
         .justify_end()
@@ -285,12 +301,15 @@ pub fn confirm_buttons(
         .flex_shrink_0()
         .gap(px(6.0))
         .child(
-            Button::new(SharedString::from(cancel))
-                .ghost()
-                .xsmall()
+            text_button(id.to_owned(), "Cancel", &palette)
+                .h(px(20.0))
+                .px(px(4.0))
+                .rounded(px(4.0))
+                .text_size(px(12.0))
+                .font_normal()
                 .bg(palette.fill_soft)
                 .when_some(focus, |cancel, focus| cancel.track_focus(focus))
-                .label("Cancel")
+                .keyboard_stop(&palette)
                 .on_click(first_click(move |_, window, cx| {
                     cx.stop_propagation();
                     on_cancel(window, cx);
@@ -314,13 +333,13 @@ pub fn confirm_buttons(
 }
 
 pub fn text_button(
-    id: &'static str,
+    id: impl Into<SharedString>,
     text: impl Into<SharedString>,
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let (hover, text) = (palette.row_selected, text.into());
     h_flex()
-        .id(id)
+        .id(id.into())
         .flex_shrink_0()
         .h(px(24.0))
         .px(px(8.0))
@@ -335,14 +354,14 @@ pub fn text_button(
 }
 
 pub fn outlined_button(
-    id: &'static str,
-    label: &'static str,
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let (hover, focus) = (palette.fill_soft, palette.accent);
+    let hover = palette.fill_soft;
+    let label = label.into();
     h_flex()
-        .id(id)
-        .debug_selector(move || id.to_owned())
+        .named(id)
         .flex_shrink_0()
         .h(px(32.0))
         .px(px(13.0))
@@ -353,12 +372,22 @@ pub fn outlined_button(
         .bg(palette.row_selected)
         .cursor_pointer()
         .hover(move |button| button.bg(hover))
-        .tab_index(0)
-        .focus_visible(move |button| button.border_color(focus))
-        .role(Role::Button)
-        .aria_label(label)
+        .button_stop(label.clone(), palette)
         .text_size(px(13.0))
         .font_medium()
         .text_color(palette.text_primary)
         .child(label)
+}
+
+pub fn tinted_icon(icon: impl Into<Icon>, size: f32, color: impl Into<Hsla>) -> Icon {
+    icon.into().size(px(size)).text_color(color.into())
+}
+
+/// The arrow of something that folds: down while open, right while closed.
+pub fn fold_icon(open: bool) -> Icon {
+    Icon::new(if open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    })
 }

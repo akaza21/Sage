@@ -1,7 +1,7 @@
 use sage_acp_core::ProjectionChangedV1;
-use sage_acp_protocol::contract::{ProjectionRevision, SafeText};
+use sage_acp_protocol::contract::ProjectionRevision;
 
-use crate::service::{AcpService, ChatRuntimeRelease, CodexSessionError, explicit_close_deadline};
+use crate::service::{AcpService, CodexSessionError, explicit_close_deadline};
 use sage_acp_store::{
     ReplaceSessionHeadCommand, SessionMutation, StartSessionCommand, replace_session_head,
 };
@@ -16,19 +16,7 @@ impl AcpService {
         mut command: StartSessionCommand,
         carry_context: bool,
     ) -> Result<SessionMutation, CodexSessionError> {
-        let identity = admitted.identity();
-        if command.binding_id.as_str() != admitted.binding_id() {
-            return Err(CodexSessionError::Intent);
-        }
-        project_root
-            .revalidate()
-            .map_err(|_| CodexSessionError::Intent)?;
-        self.admit_session_model(&admitted, project_root, &command)?;
-        command.binding_digest = identity.binding_digest_hex.to_owned();
-        command.harness_version = (!identity.harness_version.is_empty())
-            .then(|| SafeText::new("harnessVersion", identity.harness_version))
-            .transpose()
-            .map_err(|_| CodexSessionError::Intent)?;
+        self.admit_session_start(&admitted, project_root, &mut command)?;
 
         if let Err(release) = self.release_chat_runtime(
             &command.project_id,
@@ -36,14 +24,10 @@ impl AcpService {
             explicit_close_deadline(),
             || true,
         ) {
-            return Err(match release {
-                ChatRuntimeRelease::TurnRunning => CodexSessionError::PromptRefused(
-                    "Stop the running turn before switching harnesses.",
-                ),
-                ChatRuntimeRelease::LaneBusy
-                | ChatRuntimeRelease::ControlRunning
-                | ChatRuntimeRelease::Unsettled => CodexSessionError::Recovery,
-            });
+            return Err(super::release_refusal(
+                release,
+                "Stop the running turn before switching harnesses.",
+            ));
         }
 
         let current_rev = sage_acp_store::chat_projection_revision(

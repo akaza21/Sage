@@ -1,29 +1,67 @@
 use super::*;
+use crate::{
+    HarnessProcess,
+    adapter_pump::session_config::{poll_title, write_config, write_native_rpc},
+};
+use sage_acp_core::{HarnessAdapter, NativeRpcIntent, NativeRpcReply};
 use sage_acp_protocol::session_config::ConfigIntent;
 
-impl<A, R, T, C> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    pub(crate) fn request_command_refresh(&mut self) -> Result<(), HostError> {
+type IdleSession<'a, H> = (
+    &'a mut <H as HarnessProcess>::Adapter,
+    &'a mut <H as HarnessProcess>::Input,
+    bool,
+);
+
+impl<H: HarnessProcess> FirstTurnWorkerState<H> {
+    fn adapter(&self) -> Option<&H::Adapter> {
         match self {
-            Self::Idle(idle) => idle.parts.request_command_refresh(),
-            Self::Reusable(parts) => parts.completed.request_command_refresh(),
-            Self::Active(active) => active.turn.driver.request_command_refresh(),
-            _ => return Err(HostError::State),
+            Self::Idle(idle) => Some(&idle.parts.adapter),
+            Self::Prepared { turn, .. } => Some(&turn.parts.parts.adapter),
+            Self::Reusable(parts) => Some(&parts.completed.adapter),
+            Self::Active(active) => Some(active.turn.driver.adapter()),
+            _ => None,
         }
+    }
+
+    fn adapter_mut(&mut self) -> Option<&mut H::Adapter> {
+        match self {
+            Self::Idle(idle) => Some(&mut idle.parts.adapter),
+            Self::Prepared { turn, .. } => Some(&mut turn.parts.parts.adapter),
+            Self::Reusable(parts) => Some(&mut parts.completed.adapter),
+            Self::Active(active) => Some(active.turn.driver.adapter_mut()),
+            _ => None,
+        }
+    }
+
+    fn idle_session(&mut self) -> Option<IdleSession<'_, H>> {
+        match self {
+            Self::Idle(idle) => Some((
+                &mut idle.parts.adapter,
+                &mut idle.transport,
+                idle.idle_decoder.is_frame_aligned(),
+            )),
+            Self::Reusable(parts) => Some((
+                &mut parts.completed.adapter,
+                &mut parts.transport,
+                parts.completed.idle_decoder.is_frame_aligned(),
+            )),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn request_command_refresh(&self) -> Result<(), HostError> {
+        if matches!(self, Self::Prepared { .. }) {
+            return Err(HostError::State);
+        }
+        let adapter = self.adapter().ok_or(HostError::State)?;
+        adapter.available_commands().request_refresh();
         Ok(())
     }
     pub(crate) fn poll_idle_title(&mut self, cancel: bool) -> Result<bool, HostError> {
-        match self {
-            Self::Idle(idle) => idle.parts.poll_title(cancel, &mut idle.transport),
-            Self::Reusable(parts) => parts.completed.poll_title(cancel, &mut parts.transport),
-            _ => Ok(false),
-        }
+        self.idle_session()
+            .map_or(Ok(false), |(adapter, transport, _)| {
+                poll_title(adapter, cancel, transport)
+            })
     }
 
     pub(crate) fn begin_configure<Auth>(
@@ -44,11 +82,10 @@ where
         if self.config_pending() {
             return Err(HostError::State);
         }
+        if let Some((adapter, transport, _)) = self.idle_session() {
+            return write_config(adapter, transport, intent);
+        }
         match self {
-            Self::Idle(idle) => idle.parts.write_session_config(&mut idle.transport, intent),
-            Self::Reusable(parts) => parts
-                .completed
-                .write_session_config(&mut parts.transport, intent),
             Self::Active(active) if active.stdout_allowed() => {
                 active.turn.driver.begin_configure_session(intent)
             }
@@ -57,49 +94,27 @@ where
     }
 
     pub(crate) fn config_pending(&self) -> bool {
-        match self {
-            Self::Idle(idle) => idle.parts.config_pending(),
-            Self::Prepared { turn, .. } => turn.parts.parts.config_pending(),
-            Self::Reusable(parts) => parts.completed.config_pending(),
-            Self::Active(active) => active.turn.driver.config_pending(),
-            _ => false,
-        }
+        self.adapter().is_some_and(H::Adapter::config_pending)
     }
 
     pub(crate) fn native_rpc_pending(&self) -> bool {
-        match self {
-            Self::Idle(idle) => idle.parts.native_rpc_pending(),
-            Self::Prepared { turn, .. } => turn.parts.parts.native_rpc_pending(),
-            Self::Reusable(parts) => parts.completed.native_rpc_pending(),
-            Self::Active(active) => active.turn.driver.native_rpc_pending(),
-            _ => false,
-        }
+        self.adapter().is_some_and(H::Adapter::native_rpc_pending)
     }
 
-    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
-        match self {
-            Self::Idle(idle) => idle.parts.take_native_rpc_reply(),
-            Self::Prepared { turn, .. } => turn.parts.parts.take_native_rpc_reply(),
-            Self::Reusable(parts) => parts.completed.take_native_rpc_reply(),
-            Self::Active(active) => active.turn.driver.take_native_rpc_reply(),
-            _ => None,
-        }
+    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<NativeRpcReply> {
+        self.adapter_mut()?.take_native_rpc_reply()
     }
 
     pub(crate) fn abandon_passive_read(&mut self) {
-        match self {
-            Self::Idle(idle) => idle.parts.abandon_passive_read(),
-            Self::Prepared { turn, .. } => turn.parts.parts.abandon_passive_read(),
-            Self::Reusable(parts) => parts.completed.abandon_passive_read(),
-            Self::Active(active) => active.turn.driver.abandon_passive_read(),
-            _ => {}
+        if let Some(adapter) = self.adapter_mut() {
+            adapter.abandon_passive_read();
         }
     }
 
     pub(crate) fn begin_native_rpc<Auth>(
         &mut self,
         context: &FirstTurnWorkerContext<Auth>,
-        intent: &sage_acp_core::NativeRpcIntent,
+        intent: &NativeRpcIntent,
         deadline: std::time::Instant,
     ) -> Result<(), HostError> {
         if context.mailbox.reader_terminal_queued() || std::time::Instant::now() >= deadline {
@@ -108,67 +123,10 @@ where
         if intent.owner != context.owner || self.native_rpc_pending() {
             return Err(HostError::Intent);
         }
+        if let Some((adapter, transport, frame_aligned)) = self.idle_session() {
+            return write_native_rpc(adapter, transport, &intent.request, frame_aligned);
+        }
         match self {
-            Self::Idle(idle) => match &intent.request {
-                sage_acp_core::NativeRpcRequest::RefreshCommands => Err(HostError::State),
-                sage_acp_core::NativeRpcRequest::Goal(action) => {
-                    idle.parts.write_goal(&mut idle.transport, action.clone())
-                }
-                sage_acp_core::NativeRpcRequest::Read(read) => {
-                    if !idle.idle_decoder.is_frame_aligned() {
-                        return Err(HostError::State);
-                    }
-                    idle.parts.write_child(&mut idle.transport, read)?;
-                    Ok(())
-                }
-                sage_acp_core::NativeRpcRequest::ForkSession => {
-                    if !idle.idle_decoder.is_frame_aligned() {
-                        return Err(HostError::State);
-                    }
-                    idle.parts.write_fork(&mut idle.transport)?;
-                    Ok(())
-                }
-                sage_acp_core::NativeRpcRequest::ReleaseFork { fork, committed } => idle
-                    .parts
-                    .write_release_fork(&mut idle.transport, fork, *committed),
-                sage_acp_core::NativeRpcRequest::UsageRead => {
-                    idle.parts.write_usage_read(&mut idle.transport)
-                }
-                sage_acp_core::NativeRpcRequest::BackgroundTerminals(action) => {
-                    idle.parts.write_terminals(&mut idle.transport, action)
-                }
-                sage_acp_core::NativeRpcRequest::Control(control) => {
-                    if control.may_read_history() && !idle.idle_decoder.is_frame_aligned() {
-                        return Err(HostError::State);
-                    }
-                    idle.parts.write_control(&mut idle.transport, control)?;
-                    Ok(())
-                }
-            },
-            Self::Reusable(parts) => match &intent.request {
-                sage_acp_core::NativeRpcRequest::RefreshCommands => Err(HostError::State),
-                sage_acp_core::NativeRpcRequest::Goal(action) => parts
-                    .completed
-                    .write_goal(&mut parts.transport, action.clone()),
-                sage_acp_core::NativeRpcRequest::Read(read) => {
-                    parts.completed.write_child(&mut parts.transport, read)
-                }
-                sage_acp_core::NativeRpcRequest::ForkSession => {
-                    parts.completed.write_fork(&mut parts.transport)
-                }
-                sage_acp_core::NativeRpcRequest::ReleaseFork { fork, committed } => parts
-                    .completed
-                    .write_release_fork(&mut parts.transport, fork, *committed),
-                sage_acp_core::NativeRpcRequest::UsageRead => {
-                    parts.completed.write_usage_read(&mut parts.transport)
-                }
-                sage_acp_core::NativeRpcRequest::BackgroundTerminals(action) => parts
-                    .completed
-                    .write_terminals(&mut parts.transport, action),
-                sage_acp_core::NativeRpcRequest::Control(control) => {
-                    parts.completed.write_control(&mut parts.transport, control)
-                }
-            },
             Self::Active(active) if active.stdout_allowed() => {
                 active.turn.driver.begin_native_rpc(intent)
             }

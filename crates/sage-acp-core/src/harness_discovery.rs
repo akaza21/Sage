@@ -23,21 +23,17 @@ pub use binary_cache::{
     BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, now_epoch_ms, read_binary_identity,
     write_json_atomic,
 };
-pub use candidates::{find_local_executable_in_path, look_for_installed_harnesses};
+pub use candidates::{
+    find_local_executable_in_path, look_for_installed_harnesses, path_candidates_for_basename,
+};
 pub use claude::cached_sha256_file;
-#[cfg(any(test, feature = "test-support"))]
-pub use display_versions::enrich_installed_harness_versions;
+pub use claude::sha256_file;
 pub use display_versions::{
     DisplayVersionCache, discover_installed_harness_presence_with_overrides,
-    enrich_installed_harness_versions_each_with_sources,
+    enrich_installed_harness_versions_each_with_sources, installed_programs,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use npm_package::npm_package_bin;
-#[cfg(any(windows, test, feature = "test-support"))]
-pub use npm_package::npm_package_bin_from_manifest;
+pub use npm_package::shim_target;
 use parsing::parse_harness_display_version;
-#[cfg(any(test, feature = "test-support"))]
-pub use pi::discover_pi_launch;
 pub use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch_near};
 use sage_domain::harness::HarnessBrand;
 pub use search_path::{complete_search_path, search_path_with};
@@ -45,8 +41,10 @@ pub use unix_roots::{
     discover_nvm_node_bins, unix_known_install_roots, unix_node_candidate_roots,
     unix_npm_global_roots,
 };
-use validation::authentic_harness_file as validate_harness_file;
-pub use validation::{clean_display_path, is_local_probe_root, validate_override_file};
+pub use validation::{
+    authentic_harness_file, authentic_regular_file, clean_display_path, is_local_probe_root,
+    validate_override_file,
+};
 use version_probe::run_version_command;
 pub use windows_claude::discover_windows_claude_desktop_bundle;
 
@@ -54,10 +52,6 @@ pub const PATH_BYTES_MAX: usize = 32 * 1024;
 pub const PI_PACKAGE: &str = "@earendil-works/pi-coding-agent";
 pub(crate) const PI_LEGACY_PACKAGE: &str = "@mariozechner/pi-coding-agent";
 pub(crate) const KNOWN_INSTALL_ROOT_CAP: usize = 24;
-pub(crate) const VERSION_OUTPUT_BYTES_MAX: usize = 16 * 1024;
-pub(crate) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const VERSION_REAP_TIMEOUT: Duration = Duration::from_millis(250);
-pub(crate) const VERSION_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessExecutable {
@@ -114,28 +108,45 @@ pub struct KnownHarnessSignIn {
     pub status_check: Option<sage_domain::harness::HarnessSignInCheck>,
 }
 
+impl KnownHarnessSpec {
+    const fn new(id: &'static str, executable: HarnessExecutable) -> Self {
+        Self {
+            id,
+            binding_id: None,
+            executable,
+            sign_in: None,
+            brand: None,
+            install_command: None,
+            update_command: None,
+            minimum_version: None,
+            config_dir_env_var: None,
+            launch_env: &[],
+            usage_probe_on_demand_only: false,
+        }
+    }
+}
+
+const fn terminal_sign_in(command: &'static str, hint: &'static str) -> Option<KnownHarnessSignIn> {
+    Some(KnownHarnessSignIn {
+        command,
+        hint,
+        status_check: None,
+    })
+}
+
 pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     KnownHarnessSpec {
-        id: "codex",
         binding_id: Some("codex-app-server"),
-        executable: HarnessExecutable::Codex,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "codex login",
-            hint: "Sign in to your Codex account.",
-            status_check: None,
-        }),
+        sign_in: terminal_sign_in("codex login", "Sign in to your Codex account."),
         brand: Some(HarnessBrand::Codex),
         install_command: Some("npm install -g @openai/codex"),
         update_command: Some("npm install -g @openai/codex@latest"),
         minimum_version: Some(sage_acp_protocol::codex_compatibility::CODEX_MIN_VERSION),
         config_dir_env_var: Some("CODEX_HOME"),
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("codex", HarnessExecutable::Codex)
     },
     KnownHarnessSpec {
-        id: "claude-code",
         binding_id: Some("claude-code-sdk"),
-        executable: HarnessExecutable::Claude,
         sign_in: Some(KnownHarnessSignIn {
             command: "claude auth login",
             hint: "Complete sign-in in the terminal.",
@@ -146,106 +157,53 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         update_command: Some("claude update"),
         minimum_version: Some(CLAUDE_MIN_VERSION),
         config_dir_env_var: Some("CLAUDE_CONFIG_DIR"),
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("claude-code", HarnessExecutable::Claude)
     },
     KnownHarnessSpec {
-        id: "pi",
         binding_id: Some("pi-rpc"),
-        executable: HarnessExecutable::Pi,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "pi",
-            hint: "Then run /login.",
-            status_check: None,
-        }),
+        sign_in: terminal_sign_in("pi", "Then run /login."),
         brand: Some(HarnessBrand::Pi),
         install_command: Some("npm install -g @earendil-works/pi-coding-agent"),
         update_command: Some("npm install -g @earendil-works/pi-coding-agent@latest"),
         minimum_version: Some(crate::BRIDGE_PI_VERSION),
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("pi", HarnessExecutable::Pi)
     },
     KnownHarnessSpec {
-        id: "gemini-cli",
-        binding_id: None,
-        executable: HarnessExecutable::Gemini,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "gemini",
-            hint: "Follow the sign-in prompts.",
-            status_check: None,
-        }),
-        brand: None,
+        sign_in: terminal_sign_in("gemini", "Follow the sign-in prompts."),
         install_command: Some("npm install -g @google/gemini-cli"),
         update_command: Some("npm install -g @google/gemini-cli@latest"),
-        minimum_version: None,
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("gemini-cli", HarnessExecutable::Gemini)
     },
     KnownHarnessSpec {
-        id: "opencode",
         binding_id: Some("opencode-acp"),
-        executable: HarnessExecutable::OpenCode,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "opencode auth login",
-            hint: "Choose the provider to sign in.",
-            status_check: None,
-        }),
+        sign_in: terminal_sign_in("opencode auth login", "Choose the provider to sign in."),
         brand: Some(HarnessBrand::OpenCode),
         install_command: Some("npm install -g opencode-ai"),
         update_command: Some("npm install -g opencode-ai@latest"),
-        minimum_version: None,
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("opencode", HarnessExecutable::OpenCode)
     },
     KnownHarnessSpec {
-        id: "cursor-agent",
-        binding_id: None,
-        executable: HarnessExecutable::CursorAgent,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "cursor-agent login",
-            hint: "Sign in to Cursor Agent.",
-            status_check: None,
-        }),
-        brand: None,
+        sign_in: terminal_sign_in("cursor-agent login", "Sign in to Cursor Agent."),
         install_command: CURSOR_AGENT_INSTALL_COMMAND,
         update_command: CURSOR_AGENT_INSTALL_COMMAND,
-        minimum_version: None,
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("cursor-agent", HarnessExecutable::CursorAgent)
     },
     KnownHarnessSpec {
-        id: "antigravity",
         binding_id: Some("antigravity-acp"),
-        executable: HarnessExecutable::Antigravity,
-        sign_in: Some(KnownHarnessSignIn {
-            command: "agy login",
-            hint: "Sign in to your Google Antigravity account, or configure GEMINI_API_KEY / Vertex ADC.",
-            status_check: None,
-        }),
+        sign_in: terminal_sign_in(
+            "agy login",
+            "Sign in to your Google Antigravity account, or configure GEMINI_API_KEY / Vertex ADC.",
+        ),
         brand: Some(HarnessBrand::Antigravity),
         install_command: Some(ANTIGRAVITY_INSTALL_COMMAND),
         update_command: Some(ANTIGRAVITY_INSTALL_COMMAND),
         minimum_version: Some(ANTIGRAVITY_MIN_VERSION),
-        config_dir_env_var: None,
         launch_env: ANTIGRAVITY_LAUNCH_ENV,
         usage_probe_on_demand_only: true,
+        ..KnownHarnessSpec::new("antigravity", HarnessExecutable::Antigravity)
     },
     KnownHarnessSpec {
-        id: "oh-my-pi",
-        binding_id: None,
-        executable: HarnessExecutable::OhMyPi,
-        sign_in: None,
-        brand: None,
-        install_command: None,
-        update_command: None,
-        minimum_version: None,
-        config_dir_env_var: None,
-        launch_env: &[],
-        usage_probe_on_demand_only: false,
+        ..KnownHarnessSpec::new("oh-my-pi", HarnessExecutable::OhMyPi)
     },
 ];
 
@@ -268,19 +226,6 @@ pub fn known_harness_id_for_binding(binding_id: &str) -> Option<&'static str> {
         .iter()
         .find(|spec| spec.binding_id == Some(binding_id))
         .map(|spec| spec.id)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HarnessVersion {
-    major: u32,
-    minor: u32,
-    patch: u32,
-}
-
-impl std::fmt::Display for HarnessVersion {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,14 +254,10 @@ pub struct ProbeLimits {
 
 impl ProbeLimits {
     pub const PRODUCTION: Self = Self {
-        command_deadline: VERSION_TIMEOUT,
-        reap_deadline: VERSION_REAP_TIMEOUT,
-        output_bytes_max: VERSION_OUTPUT_BYTES_MAX,
+        command_deadline: Duration::from_secs(10),
+        reap_deadline: Duration::from_millis(250),
+        output_bytes_max: 16 * 1024,
     };
-}
-
-pub fn authentic_harness_file(path: &Path, expected_basename: &str) -> bool {
-    validate_harness_file(path, expected_basename)
 }
 
 pub fn claude_sdk_executable(launcher: &Path) -> Option<PathBuf> {
@@ -324,26 +265,13 @@ pub fn claude_sdk_executable(launcher: &Path) -> Option<PathBuf> {
     if let Some(target) = native_claude::target(launcher) {
         return Some(target);
     }
-    validation::authentic_regular_file(launcher)
+    let native = !cfg!(windows)
+        || launcher
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    (native && authentic_regular_file(launcher))
         .then(|| launcher.canonicalize().ok())
         .flatten()
-}
-
-pub fn authentic_regular_file(path: &Path) -> bool {
-    validation::authentic_regular_file(path)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn sha256_file(path: &Path) -> Option<String> {
-    claude::sha256_file(path)
-}
-
-pub fn authentic_npm_global_descendant(root: &Path, relative: impl AsRef<Path>) -> bool {
-    validation::authentic_descendant_file(root, relative)
-}
-
-pub fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
-    candidates::path_candidates_for_basename(expected_basename)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,14 +296,17 @@ pub(crate) fn probe_target_for_source(
         || validation::expected_basenames(harness)
             .iter()
             .any(|basename| executable.file_name() == Some(std::ffi::OsStr::new(basename)));
-    (expected && validation::authentic_regular_file(executable))
-        .then_some(Cow::Borrowed(executable))
+    (expected && authentic_regular_file(executable)).then_some(Cow::Borrowed(executable))
 }
 
 pub fn revalidate_harness_version(id: &str, executable: &Path) -> Option<String> {
     let spec = known_harness_spec(id)?;
     let target = probe_target_for_source(spec.executable, executable, true)?;
-    let output = run_version_command(&target, spec.launch_env, ProbeLimits::PRODUCTION)?;
+    probe_version(spec, &target)
+}
+
+pub(crate) fn probe_version(spec: &KnownHarnessSpec, target: &Path) -> Option<String> {
+    let output = run_version_command(target, spec.launch_env, ProbeLimits::PRODUCTION)?;
     parse_harness_display_version(spec.executable, &output.stdout)
         .or_else(|| parse_harness_display_version(spec.executable, &output.stderr))
 }

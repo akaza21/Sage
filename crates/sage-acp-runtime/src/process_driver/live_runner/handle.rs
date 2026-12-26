@@ -1,20 +1,20 @@
+use sage_core::sync::lock;
 use std::{
     sync::{Arc, Mutex, Weak, mpsc},
     time::Instant,
 };
 
 use crate::{
-    ActivationProcessDriver, ActivationTransport, BlockingStdout, BoundedThread,
-    CoordinatorActivationJournal, HostError, ProjectIntentAuthority, RunnerControl,
-    RunnerProcessControl, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
+    ActivationProcessDriver, BlockingStdout, BoundedThread, HostError, ProjectIntentAuthority,
+    RunnerControl, RunnerProcessControl, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
 };
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 use sage_acp_core::TreeControl;
-use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use sage_acp_core::TreeExit;
 
 use super::{RetainedRunnerRecovery, RunOutcome, cleanup_budget, run};
 use crate::process_driver::{
-    DriverMailbox, FirstTurnWorkerContext, StdinTransport, worker_command::WorkerDeadlineAbort,
+    DriverMailbox, FirstTurnWorkerContext, HarnessProcess, worker_command::WorkerDeadlineAbort,
 };
 
 const LIVE_RUNNER_STACK_BYTES: usize = 8 * 1024 * 1024;
@@ -62,38 +62,25 @@ impl LiveRunnerHandle {
     }
 
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
-    pub fn start_activation<A, R, T, Auth, C, Out>(
+    pub fn start_activation<
+        H: HarnessProcess<Tree: RunnerProcessControl>,
+        Auth: ProjectIntentAuthority + 'static,
+        Out: BlockingStdout + Send + 'static,
+    >(
         self: &Arc<Self>,
-        activation: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
+        activation: ActivationProcessDriver<H>,
         context: FirstTurnWorkerContext<Auth>,
         stdout: Out,
         host: Weak<RuntimeHost>,
         startup_deadline: Instant,
         cleanup_deadline: Instant,
-    ) -> Result<(), ActivationStartFailure<A, R, T, C>>
-    where
-        A: HarnessAdapter + Send + 'static,
-        R: ResourceMapper + Send + 'static,
-        T: StdinTransport + ActivationTransport + Send + 'static,
-        Auth: ProjectIntentAuthority + 'static,
-        Out: BlockingStdout + Send + 'static,
-        C: RunnerProcessControl + Clone + Send + 'static,
-    {
+    ) -> Result<(), ActivationStartFailure<H>> {
         if startup_deadline > cleanup_deadline || Instant::now() >= startup_deadline {
-            let mut activation = activation;
-            activation.fail_before_runner();
-            return Err(
-                match activation.take_zero_process_handoff_before(cleanup_deadline) {
-                    Ok(handoff) => ActivationStartFailure::Teardown {
-                        handoff,
-                        substep: RunnerStartSubstep::Timeout,
-                    },
-                    Err(failure) => ActivationStartFailure::Retained {
-                        driver: failure.driver,
-                        substep: RunnerStartSubstep::Timeout,
-                    },
-                },
-            );
+            return Err(ActivationStartFailure::stopping(
+                activation,
+                RunnerStartSubstep::Timeout,
+                cleanup_deadline,
+            ));
         }
         let mut retained = self.lock_thread();
         if retained.is_some() {
@@ -111,9 +98,7 @@ impl LiveRunnerHandle {
             "sage-acp-live-runner",
             Some(LIVE_RUNNER_STACK_BYTES),
             move || {
-                let activation = worker_activation
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                let activation = lock(&worker_activation)
                     .take()
                     .expect("live activation is taken exactly once");
                 let outcome = run(
@@ -133,22 +118,10 @@ impl LiveRunnerHandle {
             },
         )
         .map_err(|_| {
-            let mut driver = activation
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            let driver = lock(&activation)
                 .take()
                 .expect("failed thread spawn retains activation");
-            driver.fail_before_runner();
-            match driver.take_zero_process_handoff_before(cleanup_deadline) {
-                Ok(handoff) => ActivationStartFailure::Teardown {
-                    handoff,
-                    substep: RunnerStartSubstep::Spawn,
-                },
-                Err(failure) => ActivationStartFailure::Retained {
-                    driver: failure.driver,
-                    substep: RunnerStartSubstep::Spawn,
-                },
-            }
+            ActivationStartFailure::stopping(driver, RunnerStartSubstep::Spawn, cleanup_deadline)
         })?;
         *retained = Some(worker);
         match startup.recv_timeout(startup_deadline.saturating_duration_since(Instant::now())) {
@@ -222,10 +195,7 @@ impl LiveRunnerHandle {
             .control
             .wait_zero_before(deadline)
             .map_err(|_| HostError::RecoveryRequired)?;
-        self.recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        lock(&self.recovery).take();
         Ok(token)
     }
 
@@ -238,10 +208,7 @@ impl LiveRunnerHandle {
             .wait_zero_before(Instant::now())
             .map_err(|_| HostError::RecoveryRequired)?;
         self.join_before(deadline)?;
-        self.recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        lock(&self.recovery).take();
         Ok(token)
     }
 
@@ -251,10 +218,7 @@ impl LiveRunnerHandle {
     ) -> Result<(), HostError> {
         let mut observer = Some(Box::new(observer) as ExitObserver);
         let exited = {
-            let mut state = self
-                .exit
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = lock(&self.exit);
             match &*state {
                 ExitState::Pending => {
                     *state = ExitState::Watching(observer.take().expect("observer retained"));
@@ -282,10 +246,7 @@ impl LiveRunnerHandle {
 
     fn record_outcome(&self, outcome: RunOutcome) {
         if let Some(recovery) = outcome.recovery {
-            let mut retained = self
-                .recovery
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut retained = lock(&self.recovery);
             debug_assert!(
                 retained.is_none(),
                 "runner recovery is installed exactly once"
@@ -297,17 +258,9 @@ impl LiveRunnerHandle {
         self.record_exit(outcome.exit);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn fail_for_test(&self) {
-        self.record_outcome(RunOutcome::failed(()));
-    }
-
     fn record_exit(&self, exit: LiveRunnerExit) {
         let observer = {
-            let mut state = self
-                .exit
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = lock(&self.exit);
             match std::mem::replace(&mut *state, ExitState::Delivered) {
                 ExitState::Pending => {
                     *state = ExitState::Exited(exit);
@@ -323,9 +276,7 @@ impl LiveRunnerHandle {
     }
 
     fn lock_thread(&self) -> std::sync::MutexGuard<'_, Option<BoundedThread>> {
-        self.thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.thread)
     }
 }
 

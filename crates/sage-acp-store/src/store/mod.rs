@@ -5,12 +5,13 @@ pub(crate) mod agent_writes;
 pub(crate) mod browser_operations;
 pub(crate) mod cancel;
 pub(crate) mod catalog_capabilities;
+pub(crate) mod chat_change;
 pub(crate) mod chat_fork;
 pub(crate) mod chat_fork_lineage;
 pub(crate) mod child_transcript;
 pub(crate) mod commands;
 pub(crate) mod database_store;
-pub(crate) mod edit_disposition;
+pub(crate) mod earlier_edits;
 pub(crate) mod facts;
 pub(crate) mod file_edits;
 pub(crate) mod harness_turn;
@@ -29,10 +30,10 @@ pub(crate) mod legacy_welcome;
 pub(crate) mod mutations;
 pub(crate) mod native_import;
 pub(crate) mod open_requests;
+pub(crate) mod owner;
 pub(crate) mod paging;
 pub(crate) mod permission_item;
 pub(crate) mod projection_decode;
-pub(crate) mod projection_delta;
 pub(crate) mod prompt_images;
 pub(crate) mod prompt_metadata;
 pub(crate) mod queries;
@@ -42,7 +43,9 @@ pub(crate) mod request_terminal;
 pub(crate) mod requests;
 pub(crate) mod residency;
 pub(crate) mod rewind;
+pub(crate) mod rows;
 pub(crate) mod send;
+pub(crate) mod sent_messages;
 pub(crate) mod service_queries;
 pub(crate) mod session_close;
 pub(crate) mod session_duplicates;
@@ -64,31 +67,19 @@ pub(crate) mod threads;
 pub(crate) mod turn_activity_facts;
 pub(crate) mod turn_admission;
 pub(crate) mod turn_undo;
+mod usage;
 pub(crate) mod workspace_queries;
 pub(crate) mod workspace_settle;
 
-use serde::{Deserialize, Serialize};
-
 use sage_acp_core::Prompt;
-use sage_acp_protocol::lifecycle::SessionState;
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch,
-        SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageServerRequestId, SageTurnId,
+        ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, SageItemId,
+        SageServerRequestId, SageTurnId,
     },
     lifecycle::{DeliveryState, ServerRequestState, TurnState, TurnTerminalOutcome},
+    scheduler::RuntimeOwner,
 };
-
-type StartDuplicateRow = (
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-    i64,
-    i64,
-);
 
 pub(crate) use activation_outcome::fail_activation;
 pub(crate) use activation_outcome::{
@@ -106,14 +97,12 @@ pub(crate) use adapter_batch::{
     AdapterTurnCursor, ChildLiveItemCommand,
 };
 pub(crate) use cancel::begin_cancel;
-#[cfg(test)]
-pub(crate) use cancel::turn_is_terminal;
+pub(crate) use chat_change::SessionMutation;
 #[cfg(test)]
 pub(crate) use commands::prepare_turn;
 pub(crate) use commands::{lookup_active_turn, lookup_prepared_turn};
 #[cfg(test)]
 pub(crate) use facts::hex_digest;
-pub(crate) use facts::next_projection_revision;
 
 pub fn load_chat_page(
     connection: &rusqlite::Connection,
@@ -131,7 +120,6 @@ pub(crate) use requests::receive_permission_request;
 pub(crate) use residency::ParkSessionCommand;
 #[cfg(test)]
 pub(crate) use residency::park_session_after_zero_process_in as park_session_after_zero_process;
-pub(crate) use send::parse_turn_state;
 #[cfg(test)]
 pub(crate) use send::{begin_send, record_send_observation};
 pub(crate) use session_close::{
@@ -139,27 +127,22 @@ pub(crate) use session_close::{
 };
 pub(crate) use session_surface::SessionEventCommand;
 pub(crate) use sessions::{
-    ActivateSessionCommand, CloseSessionCommand, SessionMutation, StartSessionCommand,
-    activate_session, start_session,
+    ActivateSessionCommand, CloseSessionCommand, StartSessionCommand, activate_session,
+    start_session,
 };
+pub(crate) use state::StoredName;
 pub(crate) use store_error::StoreError;
 pub(crate) use terminal::apply_turn_terminal;
 pub(crate) use terminal_reason::recordable as recordable_terminal_reason;
 pub(crate) use terminalize::{terminalize_epoch, terminalize_recovery_epoch};
 pub(crate) use turn_undo::pending_thread_rewind;
 #[cfg(test)]
-pub(crate) use {
-    activity_ingress::apply_activity_ingress, item_ingress::apply_item_ingress,
-    terminal::apply_session_terminal,
-};
+pub(crate) use {activity_ingress::apply_activity_ingress, item_ingress::apply_item_ingress};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrepareTurnCommand {
-    pub project_id: SageProjectId,
+    pub owner: RuntimeOwner,
     pub project_generation: ProjectGeneration,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
     pub expected_projection_revision: ProjectionRevision,
     pub client_intent_id: ClientIntentId,
     pub prompt: Prompt,
@@ -168,10 +151,7 @@ pub struct PrepareTurnCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoverRuntimeCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub terminal_reason: TurnTerminalOutcome,
     pub now_millis: i64,
 }
@@ -202,10 +182,7 @@ pub enum SendObservation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnMutationCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     pub expected_revision: EntityRevision,
     pub now_millis: i64,
@@ -227,21 +204,9 @@ pub struct TurnMutation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionTerminalCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub terminal: SessionState,
-    pub now_millis: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestStateCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub request_id: SageServerRequestId,
     pub state: ServerRequestState,
     /// The non-secret answers kept with an answered question request.
@@ -256,14 +221,6 @@ pub struct EntityMutation {
     pub revision: EntityRevision,
     pub projection_revision: ProjectionRevision,
     pub disposition: MutationDisposition,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct FactPayload {
-    pub kind: String,
-    pub entity_id: String,
-    pub state: String,
 }
 
 /// A journal sink must commit the entire slice in one database transaction.
@@ -355,9 +312,7 @@ fn commit_batch(
         };
         results.push(result);
     }
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    facts::commit(transaction)?;
     Ok(StoreCommit {
         projection_revision,
         results,
@@ -388,21 +343,16 @@ fn validate_batch_shape(batch: &[StoreMutation]) -> Result<(), StoreError> {
 }
 
 fn mutation_shape(mutation: &StoreMutation) -> (&str, &str, bool) {
-    match mutation {
-        StoreMutation::LookupTurn(command) => {
-            (command.project_id.as_str(), command.chat_id.as_str(), true)
-        }
-        StoreMutation::LookupActiveTurn(command) => {
-            (command.project_id.as_str(), command.chat_id.as_str(), true)
-        }
-        StoreMutation::PrepareTurn(command) => {
-            (command.project_id.as_str(), command.chat_id.as_str(), false)
-        }
+    let (owner, lookup) = match mutation {
+        StoreMutation::LookupTurn(command) => (&command.owner, true),
+        StoreMutation::LookupActiveTurn(command) => (&command.owner, true),
+        StoreMutation::PrepareTurn(command) => (&command.owner, false),
         StoreMutation::BeginSend(command) | StoreMutation::ObserveSend { command, .. } => {
-            (command.project_id.as_str(), command.chat_id.as_str(), false)
+            (&command.owner, false)
         }
         _ => unreachable!("standalone mutations are rejected before legacy shape inspection"),
-    }
+    };
+    (owner.project_id.as_str(), owner.chat_id.as_str(), lookup)
 }
 
 #[cfg(test)]
@@ -411,38 +361,7 @@ mod activation_resume_tests;
 mod adapter_batch_tests;
 #[cfg(test)]
 mod ingress_tests;
-#[cfg(test)]
-mod journal_store_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixtures;
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-pub(crate) fn wrap_database(
-    path: &std::path::Path,
-    connection: rusqlite::Connection,
-) -> sage_db::database::Database {
-    #[derive(Debug)]
-    struct TestAnchor;
-    impl sage_db::database::PathAnchor for TestAnchor {
-        fn verify_path(&self, _: &std::path::Path) -> sage_core::error::AppResult<()> {
-            Ok(())
-        }
-    }
-    sage_db::database::Database::open(
-        path,
-        connection,
-        TestAnchor,
-        sage_db::database::DatabaseOptions {
-            reader_busy_timeout: std::time::Duration::from_millis(250),
-            storage_limits: sage_db::physical_storage::StorageLimits::production(),
-        },
-    )
-    .unwrap()
-}
-
-#[cfg(test)]
-pub(crate) fn wrap_in_memory(connection: rusqlite::Connection) -> sage_db::database::Database {
-    wrap_database(std::path::Path::new(":memory:"), connection)
-}

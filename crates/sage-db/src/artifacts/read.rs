@@ -1,7 +1,8 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
 
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 
 use super::annotations::{annotation_counts_for_chat, list_annotations};
 use super::types::{validate_artifact_id, validate_path_segment};
@@ -107,7 +108,7 @@ pub(super) fn read_artifact(
         created_at,
         updated_at,
     ) = connection
-        .query_row(
+        .maybe(
             "SELECT turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
              FROM chat_artifacts
              WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
@@ -125,9 +126,7 @@ pub(super) fn read_artifact(
                     row.get::<_, i64>(8)?,
                 ))
             },
-        )
-        .optional()
-        .db()?
+        )?
         .ok_or_else(|| {
             AppError::InvalidRequest(format!("artifact '{artifact_id}' was not found"))
         })?;
@@ -139,14 +138,12 @@ pub(super) fn read_artifact(
         )));
     }
     let content: String = connection
-        .query_row(
+        .maybe(
             "SELECT content FROM artifact_versions
              WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3 AND version = ?4",
             params![project_id, chat_id, artifact_id, requested_version],
             |row| row.get(0),
-        )
-        .optional()
-        .db()?
+        )?
         .ok_or_else(|| {
             AppError::InvalidRequest(format!(
                 "version v{requested_version} of artifact '{artifact_id}' was not found"
@@ -195,31 +192,20 @@ fn list_versions(
     chat_id: &str,
     artifact_id: &str,
 ) -> AppResult<Vec<ArtifactVersionSummary>> {
-    let mut stmt = connection
-        .prepare(
-            "SELECT version, title, summary, created_at
+    connection.rows(
+        "SELECT version, title, summary, created_at
              FROM artifact_versions
              WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3
              ORDER BY version DESC
              LIMIT ?4",
-        )
-        .db()?;
-    let rows = stmt
-        .query_map(
-            params![project_id, chat_id, artifact_id, MAX_VERSIONS_PER_ARTIFACT],
-            |row| {
-                Ok(ArtifactVersionSummary {
-                    version: row.get(0)?,
-                    title: row.get(1)?,
-                    summary: row.get(2)?,
-                    created_at: row.get(3)?,
-                })
-            },
-        )
-        .db()?;
-    let mut versions = Vec::new();
-    for row in rows {
-        versions.push(row.db()?);
-    }
-    Ok(versions)
+        params![project_id, chat_id, artifact_id, MAX_VERSIONS_PER_ARTIFACT],
+        |row| {
+            Ok(ArtifactVersionSummary {
+                version: row.get(0)?,
+                title: row.get(1)?,
+                summary: row.get(2)?,
+                created_at: row.get(3)?,
+            })
+        },
+    )
 }

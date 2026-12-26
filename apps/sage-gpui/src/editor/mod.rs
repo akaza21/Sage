@@ -97,8 +97,6 @@ mod tab_drag;
 mod tab_strip;
 mod unsaved_copy;
 mod view_tabs;
-#[cfg(test)]
-mod w8_editor_tests;
 mod welcome;
 
 use std::cell::RefCell;
@@ -112,14 +110,13 @@ use sage_git::diff::GitDiffScope;
 
 use crate::popover::BoundsCell;
 use crate::settings::EditorOptions;
-use crate::state::{EditorSideAt, EditorTab, TabLanding, WorkbenchState};
+use crate::state::{EditorSideAt, EditorTab, TabLanding, WorkbenchState, editor_tab_id};
 use crate::terminal::TerminalDock;
 
 pub(crate) use self::active_code::ActiveCode;
 use self::close_question::ClosingTabs;
 pub(crate) use self::code_document::FileChange;
 use self::code_tab::CodeTabView;
-pub use self::code_tab_io::resolve_post_save_dirty;
 pub(crate) use self::code_tab_keys::{
     CODE_EDITOR_KEY_CONTEXT, CloseFindBar, FindInFile, FindNext, FindPrevious, GoToLine,
     GoToSymbol, ReplaceAllInFile, ReplaceInFile, SaveFile,
@@ -154,6 +151,7 @@ pub struct EditorView {
     terminal_dock: Entity<TerminalDock>,
     review_popover: Entity<ReviewPopover>,
     code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
+    recent_code_tabs: Vec<SideTab>,
     image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
     unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
@@ -172,7 +170,6 @@ pub struct EditorView {
     tab_in_view: [Rc<RefCell<TabInView>>; 2],
     focus_requests: u64,
     file_menu: Option<FileMenu>,
-    pub(super) root_bounds: crate::popover::BoundsCell,
     pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
     focused_diff_tab: Option<SideTab>,
@@ -209,20 +206,19 @@ impl EditorView {
             EditorRailEvent::JumpToLine(line) => this.jump_to_line(*line, cx),
             EditorRailEvent::JumpToMatch(target) => this.jump_to_match(target.clone(), cx),
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
-                let res = resource.clone();
-                let sc = scope.clone();
                 let state = this.state.read(cx);
-                let at = state.active_editor_side();
-                let pid = state.active_project.as_ref().map(|p| p.id.clone());
-                if let Some(pid) = pid {
-                    let tab_id = format!("diff:{pid}:{}:{}", res.root_id, res.relative_path);
-                    if let Some(existing) = this.diff_tabs.get(&(at, tab_id.clone())).cloned() {
-                        existing.update(cx, |d, cx| d.set_scope(sc, cx));
-                    } else {
-                        this.pending_diff_scope = Some((tab_id, sc));
-                    }
-                    this.state.update(cx, |st, cx| st.open_diff_tab(res, cx));
+                let Some(project) = &state.active_project else {
+                    return;
+                };
+                let tab_id = editor_tab_id("diff", &project.id, resource).0;
+                let shown = (state.active_editor_side(), tab_id);
+                if let Some(view) = this.diff_tabs.get(&shown) {
+                    view.update(cx, |view, cx| view.set_scope(scope.clone(), cx));
+                } else {
+                    this.pending_diff_scope = Some((shown.1, scope.clone()));
                 }
+                this.state
+                    .update(cx, |state, cx| state.open_diff_tab(resource.clone(), cx));
             }
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
@@ -235,6 +231,7 @@ impl EditorView {
             terminal_dock,
             review_popover,
             code_tabs: HashMap::new(),
+            recent_code_tabs: Vec::new(),
             image_tabs: HashMap::new(),
             diff_tabs: HashMap::new(),
             unfinished_reviews: Vec::new(),
@@ -253,7 +250,6 @@ impl EditorView {
             tab_in_view: Default::default(),
             focus_requests: 0,
             file_menu: None,
-            root_bounds: Rc::new(std::cell::Cell::new(None)),
             pending_jump: None,
             pending_diff_scope: None,
             focused_diff_tab: None,

@@ -1,15 +1,16 @@
+use sage_core::sync::lock;
 use std::{
     borrow::Cow,
     collections::HashMap,
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Mutex, OnceLock, mpsc},
+    sync::{LazyLock, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
-use super::{ProbeLimits, VERSION_POLL_INTERVAL};
+use super::ProbeLimits;
 
 #[derive(Clone)]
 pub struct StreamOutput {
@@ -23,36 +24,19 @@ pub struct VersionCommandOutput {
     pub stderr: StreamOutput,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct VersionProbeCacheKey {
-    canonical_path: PathBuf,
-    byte_len: u64,
-    sha256: String,
-}
-
-struct CachedVersionProbe {
-    recorded_at: Instant,
-    output: VersionCommandOutput,
-}
+type ProgramIdentity = (PathBuf, u64, String);
 
 const VERSION_PROBE_CACHE_TTL: Duration = Duration::from_secs(5);
 const VERSION_PROBE_CACHE_MAX: usize = 32;
 
-fn version_probe_cache() -> &'static Mutex<HashMap<VersionProbeCacheKey, CachedVersionProbe>> {
-    static CACHE: OnceLock<Mutex<HashMap<VersionProbeCacheKey, CachedVersionProbe>>> =
-        OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
+static RECENT_PROBES: LazyLock<Mutex<HashMap<ProgramIdentity, (Instant, VersionCommandOutput)>>> =
+    LazyLock::new(Mutex::default);
 
-fn version_probe_cache_key(path: &Path) -> Option<VersionProbeCacheKey> {
-    let canonical_path = path.canonicalize().ok()?;
-    let byte_len = std::fs::metadata(&canonical_path).ok()?.len();
-    let sha256 = super::claude::cached_sha256_file(&canonical_path)?;
-    Some(VersionProbeCacheKey {
-        canonical_path,
-        byte_len,
-        sha256,
-    })
+fn program_identity(path: &Path) -> Option<ProgramIdentity> {
+    let path = path.canonicalize().ok()?;
+    let length = std::fs::metadata(&path).ok()?.len();
+    let sha256 = super::claude::cached_sha256_file(&path)?;
+    Some((path, length, sha256))
 }
 
 pub(crate) fn run_version_command(
@@ -60,16 +44,12 @@ pub(crate) fn run_version_command(
     extra_env: &[(&str, &str)],
     limits: ProbeLimits,
 ) -> Option<VersionCommandOutput> {
-    let cache_key = version_probe_cache_key(path);
-    if let Some(key) = &cache_key {
-        let mut guard = version_probe_cache()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(entry) = guard.get(key) {
-            if entry.recorded_at.elapsed() <= VERSION_PROBE_CACHE_TTL {
-                return Some(entry.output.clone());
-            }
-            guard.remove(key);
+    let program = program_identity(path);
+    if let Some(program) = &program {
+        let mut recent = lock(&RECENT_PROBES);
+        recent.retain(|_, (at, _)| at.elapsed() <= VERSION_PROBE_CACHE_TTL);
+        if let Some((_, output)) = recent.get(program) {
+            return Some(output.clone());
         }
     }
     let output = run_bounded_command_with_env(
@@ -79,39 +59,26 @@ pub(crate) fn run_version_command(
         extra_env,
         limits,
     )?;
-    if let Some(key) = cache_key {
-        let mut guard = version_probe_cache()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.retain(|_, entry| entry.recorded_at.elapsed() <= VERSION_PROBE_CACHE_TTL);
-        if guard.len() >= VERSION_PROBE_CACHE_MAX
-            && !guard.contains_key(&key)
-            && let Some(oldest) = guard.keys().next().cloned()
+    if let Some(program) = program {
+        let mut recent = lock(&RECENT_PROBES);
+        recent.retain(|_, (at, _)| at.elapsed() <= VERSION_PROBE_CACHE_TTL);
+        if recent.len() >= VERSION_PROBE_CACHE_MAX
+            && !recent.contains_key(&program)
+            && let Some(other) = recent.keys().next().cloned()
         {
-            guard.remove(&oldest);
+            recent.remove(&other);
         }
-        guard.insert(
-            key,
-            CachedVersionProbe {
-                recorded_at: Instant::now(),
-                output: output.clone(),
-            },
-        );
+        recent.insert(program, (Instant::now(), output.clone()));
     }
     Some(output)
 }
 
 fn spawn_path(path: &Path) -> Cow<'_, Path> {
-    #[cfg(windows)]
-    {
-        let is_batch = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
-        if is_batch {
-            let cleaned = super::validation::clean_display_path(path);
-            return Cow::Owned(PathBuf::from(cleaned));
-        }
+    let is_batch = path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+    });
+    if cfg!(windows) && is_batch {
+        return Cow::Owned(super::validation::clean_display_path(path).into());
     }
     Cow::Borrowed(path)
 }
@@ -144,36 +111,31 @@ pub fn run_bounded_command_with_env(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = sage_process::spawn::spawn_std(&mut command).ok()?;
-    let stdout = child.stdout.take()?;
-    let stderr = child.stderr.take()?;
-    let (stdout_tx, stdout_rx) = mpsc::sync_channel(1);
-    let (stderr_tx, stderr_rx) = mpsc::sync_channel(1);
-    thread::spawn(move || {
-        let _ = stdout_tx.send(read_stream_bounded(stdout, limits.output_bytes_max));
-    });
-    thread::spawn(move || {
-        let _ = stderr_tx.send(read_stream_bounded(stderr, limits.output_bytes_max));
-    });
+    let stdout = read_on_thread(child.stdout.take()?, limits.output_bytes_max);
+    let stderr = read_on_thread(child.stderr.take()?, limits.output_bytes_max);
 
     let deadline = Instant::now() + limits.command_deadline;
-    let status = wait_for_exit_before(&mut child, deadline);
-    let Some(status) = status else {
+    let Some(status) = wait_for_exit_before(&mut child, deadline) else {
         let _ = child.kill();
-        let reaped = reap_before(&mut child, Instant::now() + limits.reap_deadline);
-        if !reaped {
-            handoff_version_reaper(child, stdout_rx, stderr_rx);
+        if wait_for_exit_before(&mut child, Instant::now() + limits.reap_deadline).is_none() {
+            thread::spawn(move || {
+                let _readers = (stdout, stderr);
+                let _ = child.kill();
+                let _ = child.wait();
+            });
         }
         return None;
     };
-    if !status.success() {
-        let _ = receive_stream_before(stdout_rx, deadline);
-        let _ = receive_stream_before(stderr_rx, deadline);
-        return None;
-    }
-
-    let stdout = receive_stream_before(stdout_rx, deadline)?;
-    let stderr = receive_stream_before(stderr_rx, deadline)?;
-    (!stdout.truncated && !stderr.truncated).then_some(VersionCommandOutput { stdout, stderr })
+    let receive = |stream: mpsc::Receiver<StreamOutput>| {
+        let left = deadline.saturating_duration_since(Instant::now());
+        stream.recv_timeout(left).ok()
+    };
+    let (stdout, stderr) = (receive(stdout), receive(stderr));
+    let output = VersionCommandOutput {
+        stdout: stdout?,
+        stderr: stderr?,
+    };
+    (status.success() && !output.stdout.truncated && !output.stderr.truncated).then_some(output)
 }
 
 fn wait_for_exit_before(
@@ -183,10 +145,21 @@ fn wait_for_exit_before(
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Some(status),
-            Ok(None) if Instant::now() < deadline => thread::sleep(VERSION_POLL_INTERVAL),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
             Ok(None) | Err(_) => return None,
         }
     }
+}
+
+fn read_on_thread(
+    stream: impl Read + Send + 'static,
+    limit: usize,
+) -> mpsc::Receiver<StreamOutput> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let _ = sender.send(read_stream_bounded(stream, limit));
+    });
+    receiver
 }
 
 fn read_stream_bounded(mut stream: impl Read, limit: usize) -> StreamOutput {
@@ -205,29 +178,4 @@ fn read_stream_bounded(mut stream: impl Read, limit: usize) -> StreamOutput {
         output.truncated |= retained < read;
     }
     output
-}
-
-fn receive_stream_before(
-    receiver: mpsc::Receiver<StreamOutput>,
-    deadline: Instant,
-) -> Option<StreamOutput> {
-    receiver
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .ok()
-}
-
-fn reap_before(child: &mut std::process::Child, deadline: Instant) -> bool {
-    wait_for_exit_before(child, deadline).is_some()
-}
-
-fn handoff_version_reaper(
-    mut child: std::process::Child,
-    stdout: mpsc::Receiver<StreamOutput>,
-    stderr: mpsc::Receiver<StreamOutput>,
-) {
-    thread::spawn(move || {
-        let _readers = (stdout, stderr);
-        let _ = child.kill();
-        let _ = child.wait();
-    });
 }

@@ -18,12 +18,10 @@ mod redact;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
-pub(crate) use bounds::admit_capture_pixels;
 pub use bounds::{
     MASK_FILL_BGRA, MaskRect, admit_screenshot, collect_snapshot_mask_rects, mask_bgra_boxes,
 };
-#[cfg(test)]
-pub(crate) use contract::dispatch_json;
+pub(crate) use bounds::{admit_capture_pixels, web_address};
 pub use contract::{
     BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,
     BrowserResponse, BrowserResult, BrowserScope, ConsoleEntry, ElementHandle, FillSecret,
@@ -31,12 +29,11 @@ pub use contract::{
 };
 pub(crate) use contract::{validate_request, validate_result};
 pub use error::{
-    AttachmentError, BrowsingHistoryError, DownloadError, ElementError, NavigationError,
-    PageCaptureError,
+    AttachmentError, BrowsingHistoryError, DownloadError, ElementError, PageCaptureError,
 };
 pub use favicon::{admit_favicon_png, admitted_data_url};
 pub use pinned_error::PinnedAppCallError;
-pub use redact::redact_console;
+pub use redact::{redact_console, render_page_prompt};
 pub(crate) use redact::{redact_url, safe_page_text};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::fake::FakeBrowserCapability;
@@ -118,7 +115,7 @@ pub use passwords::clipboard::windows::clear_due as clipboard_clear_due;
 #[cfg(windows)]
 pub use passwords::clipboard::windows::copy_concealed;
 pub use passwords::clipboard::{
-    CLEAR_AFTER as CLIPBOARD_CLEAR_AFTER, CopiedText, PendingClear as PendingClipboardClear,
+    CLEAR_AFTER as CLIPBOARD_CLEAR_AFTER, PendingClear as PendingClipboardClear,
     expire as expire_clipboard, report_failure as report_clipboard_failure,
 };
 pub use passwords::confirm::confirm_user_for_hwnd;

@@ -1,8 +1,12 @@
 //! Pure `HostEvent` -> `BackendEvent` mapping and wire quota DTO conversion.
 
+use sage_db::provider_usage::{
+    HarnessQuotaSummary, ProviderSpendSummary, ProviderUsageSummary, QuotaWindowSummary,
+    SpendWindowTotals,
+};
 use sage_host_protocol::event::HostEvent;
 
-use crate::runtime::BackendEvent;
+use crate::runtime::{BackendEvent, wire_to_artifacts_notice};
 
 pub(super) fn is_host_only_event(event: &HostEvent) -> bool {
     matches!(
@@ -32,6 +36,9 @@ pub(super) fn map_host_event_to_backend(event: HostEvent) -> Option<BackendEvent
             project_id,
             chat_id,
         }),
+        HostEvent::ArtifactsNotice(notice) => Some(BackendEvent::ArtifactsNotice(
+            wire_to_artifacts_notice(notice),
+        )),
         HostEvent::SubthreadsChanged {
             project_id,
             parent_chat_id,
@@ -82,22 +89,21 @@ pub(super) fn map_host_event_to_backend(event: HostEvent) -> Option<BackendEvent
 
 fn usage_from_wire(
     wire: sage_host_protocol::event::ProviderUsageSummaryDto,
-) -> Option<sage_acp_service::ProviderUsageSummaryDto> {
-    let map_totals =
-        |t: sage_host_protocol::event::SpendTotalsDto| sage_acp_service::SpendTotalsDto {
-            input_tokens: t.input_tokens,
-            output_tokens: t.output_tokens,
-            cache_read_tokens: t.cache_read_tokens,
-            cache_write_tokens: t.cache_write_tokens,
-            total_tokens: t.total_tokens,
-            cost_usd: t.cost_usd,
-            turn_count: t.turn_count,
-        };
-    Some(sage_acp_service::ProviderUsageSummaryDto {
+) -> Option<ProviderUsageSummary> {
+    let map_totals = |t: sage_host_protocol::event::SpendTotalsDto| SpendWindowTotals {
+        input_tokens: t.input_tokens,
+        output_tokens: t.output_tokens,
+        cache_read_tokens: t.cache_read_tokens,
+        cache_write_tokens: t.cache_write_tokens,
+        total_tokens: t.total_tokens,
+        cost_usd: t.cost_usd,
+        turn_count: t.turn_count,
+    };
+    Some(ProviderUsageSummary {
         quotas: wire
             .quotas
             .into_iter()
-            .map(|q| sage_acp_service::HarnessQuotaDto {
+            .map(|q| HarnessQuotaSummary {
                 harness_id: q.harness_id,
                 plan: q.plan,
                 limit_reached: q.limit_reached,
@@ -106,7 +112,7 @@ fn usage_from_wire(
                 windows: q
                     .windows
                     .into_iter()
-                    .map(|w| sage_acp_service::QuotaWindowDto {
+                    .map(|w| QuotaWindowSummary {
                         label: w.label,
                         window_minutes: w.window_minutes,
                         used_percent: w.used_percent,
@@ -119,7 +125,7 @@ fn usage_from_wire(
         providers: wire
             .providers
             .into_iter()
-            .map(|p| sage_acp_service::ProviderSpendDto {
+            .map(|p| ProviderSpendSummary {
                 provider_id: p.provider_id,
                 label: p.label,
                 harnesses: p.harnesses,

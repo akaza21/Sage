@@ -4,35 +4,29 @@ use std::sync::{
 };
 
 use crate::{
-    CoordinatorActivationJournal, HostCancelIntent, HostError, JournalHandle,
-    ProjectIntentAuthority, ProjectionPublisher, SendCoordinator, SessionCoordinator,
-    SqliteAdapterBatchJournal,
+    HostError, JournalHandle, ProjectIntentAuthority, ProjectionPublisher, SendCoordinator,
+    SessionCoordinator, StdinTransport,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{lifecycle::TurnState, scheduler::RuntimeOwner};
 
 use super::{
-    ActiveCloseBeginState, CloseError, CloseFailure, ClosingProcessWrite,
-    CompletedActivationDriverParts, CompletedDriverParts, CoordinatorZeroToken, DriverClock,
-    DriverMailbox, IdleCloseBeginState, IdleCloseFailure, IdleClosingState, IdleZeroState,
-    PreparedActivationTurn, PreparedProcessWrite, PreparedWriteFailure, ProcessTreeControl,
-    ReusableCloseBeginState, ReusableClosingState, ReusableZeroState, StdinTransport,
-    WorkerCommand, WorkerEnvelope, WorkerReply, ZeroCloseState,
+    CompletedActivationDriverParts, CompletedDriverParts, DriverClock, DriverMailbox,
+    HarnessProcess, PreparedActivationTurn, PreparedProcessWrite, WorkerCommand, WorkerEnvelope,
+    WorkerReply, WorkerZeroProof,
 };
 
-mod active_close;
-mod idle;
-mod recovery;
+mod closing;
 mod retained;
-mod reusable;
-pub(super) use retained::RetainedRecoveryGuard;
 mod session_config;
 mod terminal_state;
 mod turn;
-mod turn_handoff;
 mod turn_park;
 mod turn_steer;
-mod write_recovery;
+mod turn_write;
+
+use closing::ClosingSession;
+pub(super) use retained::{RetainedRecoveryGuard, halted};
+use turn_write::TurnAttempt;
 
 pub struct FirstTurnWorkerContext<Auth> {
     pub owner: RuntimeOwner,
@@ -46,117 +40,39 @@ pub struct FirstTurnWorkerContext<Auth> {
 }
 
 impl<Auth> FirstTurnWorkerContext<Auth> {
-    fn next_zero_token(&self) -> Option<u64> {
-        self.zero_sequence
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
-                value.checked_add(1)
-            })
-            .ok()
-            .and_then(|previous| previous.checked_add(1))
+    fn next_zero_proof(&self) -> Option<WorkerZeroProof> {
+        let next = |value: u64| value.checked_add(1);
+        let previous = self
+            .zero_sequence
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, next);
+        Some(WorkerZeroProof {
+            owner: self.owner.clone(),
+            token: next(previous.ok()?)?,
+        })
     }
 }
 
-pub(crate) enum FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    Idle(Box<CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>>),
+pub(crate) enum FirstTurnWorkerState<H: HarnessProcess> {
+    Idle(Box<CompletedActivationDriverParts<H>>),
     Prepared {
-        turn: Box<PreparedActivationTurn<A, R, T, C>>,
+        turn: Box<PreparedActivationTurn<H>>,
         prompt: sage_acp_core::Prompt,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     },
-    Active(Box<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>),
-    Reusable(
-        Box<CompletedDriverParts<A, SqliteAdapterBatchJournal, R, T, C, crate::SessionTreeLease>>,
-    ),
-    ReusableDraining(Box<ReusableClosingState<A, SqliteAdapterBatchJournal, R, T, C>>),
-    ReusableZero(Box<ReusableZeroState<A, SqliteAdapterBatchJournal, R, T, C>>),
-    Draining(Box<ClosingProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>),
-    Zero(Box<ZeroCloseState<A, SqliteAdapterBatchJournal, R, T, C>>),
-    IdleDraining(Box<IdleClosingState<A, R, T, C>>),
-    IdleZero(Box<IdleZeroState<A, R, T, C>>),
+    Active(Box<PreparedProcessWrite<H>>),
+    Reusable(Box<CompletedDriverParts<H>>),
+    Closing(Box<ClosingSession<H>>),
     Closed,
-    Recovery(Box<FirstTurnWorkerRecovery<A, R, T, C>>),
+    Recovery(FirstTurnWorkerRecovery<H>),
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "spells out the generic driver types used only at this site"
-)]
-pub(crate) enum FirstTurnWorkerRecovery<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    Halted(Box<RetainedRecoveryGuard<A, R, T, C>>),
-    BeginSend {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
-        owner: RuntimeOwner,
-        turn_id: sage_acp_protocol::contract::SageTurnId,
-    },
-    BeginSendRetry {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
-        owner: RuntimeOwner,
-        turn_id: sage_acp_protocol::contract::SageTurnId,
-    },
-    BeginCancel {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
-        intent: HostCancelIntent,
-    },
-    Observe {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
-        owner: RuntimeOwner,
-        turn_id: sage_acp_protocol::contract::SageTurnId,
-        observation: sage_acp_store::SendObservation,
-    },
-    ObserveRetry {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
-        owner: RuntimeOwner,
-        turn_id: sage_acp_protocol::contract::SageTurnId,
-        observation: sage_acp_store::SendObservation,
-    },
-    Terminal {
-        failure:
-            Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
-        owner: RuntimeOwner,
-        cursor: sage_acp_store::AdapterTurnCursor,
-    },
-    BeginClose(Box<CloseFailure<ActiveCloseBeginState<A, SqliteAdapterBatchJournal, R, T, C>>>),
-    Converge(Box<CloseFailure<ClosingProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>),
-    Finalize(Box<CloseFailure<ZeroCloseState<A, SqliteAdapterBatchJournal, R, T, C>>>),
-    IdleBegin(Box<IdleCloseFailure<IdleCloseBeginState<A, R, T, C>>>),
-    IdleConverge(Box<IdleCloseFailure<IdleClosingState<A, R, T, C>>>),
-    IdleFinalize(Box<IdleCloseFailure<IdleZeroState<A, R, T, C>>>),
-    ReusableBegin(
-        Box<CloseFailure<ReusableCloseBeginState<A, SqliteAdapterBatchJournal, R, T, C>>>,
-    ),
-    ReusableConverge(
-        Box<CloseFailure<ReusableClosingState<A, SqliteAdapterBatchJournal, R, T, C>>>,
-    ),
-    ReusableFinalize(Box<CloseFailure<ReusableZeroState<A, SqliteAdapterBatchJournal, R, T, C>>>),
+pub(crate) enum FirstTurnWorkerRecovery<H: HarnessProcess> {
+    Halted(Box<RetainedRecoveryGuard<H>>),
+    Turn(Box<TurnAttempt<H>>),
+    Closing(Box<ClosingSession<H>>),
 }
 
-impl<A, R, T, C> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess> FirstTurnWorkerState<H> {
     pub(crate) async fn handle<Auth: ProjectIntentAuthority>(
         self,
         context: &FirstTurnWorkerContext<Auth>,
@@ -184,20 +100,20 @@ where
             Self::Reusable(parts) => {
                 boxed(|| turn::handle_reusable(parts, context, envelope)).await
             }
-            Self::ReusableDraining(closing) => {
-                boxed(|| reusable::handle_draining(closing, context, envelope)).await
+            Self::Closing(stage) | Self::Recovery(FirstTurnWorkerRecovery::Closing(stage)) => {
+                boxed(|| stage.handle(context, envelope)).await
             }
-            Self::ReusableZero(zero) => {
-                boxed(|| reusable::handle_zero(zero, context, envelope)).await
+            Self::Recovery(FirstTurnWorkerRecovery::Turn(turn)) => {
+                boxed(|| turn.handle(context, envelope)).await
             }
-            Self::Draining(closing) => {
-                boxed(|| active_close::handle_draining(closing, context, envelope)).await
+            Self::Recovery(FirstTurnWorkerRecovery::Halted(guard)) => {
+                tracing::warn!(
+                    recovery_phase = guard.phase(),
+                    "ACP worker rejected command while halted in recovery"
+                );
+                envelope.reject(HostError::RecoveryRequired);
+                Self::Recovery(FirstTurnWorkerRecovery::Halted(guard))
             }
-            Self::Zero(zero) => boxed(|| active_close::handle_zero(zero, context, envelope)).await,
-            Self::IdleDraining(closing) => {
-                boxed(|| idle::handle_draining(closing, context, envelope)).await
-            }
-            Self::IdleZero(zero) => boxed(|| idle::handle_zero(zero, context, envelope)).await,
             Self::Closed => {
                 if matches!(envelope.command, WorkerCommand::Shutdown) {
                     envelope.respond(Ok(WorkerReply::Unit));
@@ -206,55 +122,11 @@ where
                 }
                 Self::Closed
             }
-            Self::Recovery(recovery) => match *recovery {
-                FirstTurnWorkerRecovery::Finalize(failure) => {
-                    boxed(|| active_close::handle_zero(Box::new(failure.state), context, envelope))
-                        .await
-                }
-                FirstTurnWorkerRecovery::BeginClose(failure) => {
-                    boxed(|| active_close::handle_begin(failure.state, context, envelope)).await
-                }
-                FirstTurnWorkerRecovery::Converge(failure) => {
-                    boxed(|| {
-                        active_close::handle_draining(Box::new(failure.state), context, envelope)
-                    })
-                    .await
-                }
-                FirstTurnWorkerRecovery::IdleBegin(failure) => {
-                    boxed(|| idle::handle_begin(failure.state, context, envelope)).await
-                }
-                FirstTurnWorkerRecovery::IdleConverge(failure) => {
-                    boxed(|| idle::handle_draining(Box::new(failure.state), context, envelope))
-                        .await
-                }
-                FirstTurnWorkerRecovery::IdleFinalize(failure) => {
-                    boxed(|| idle::handle_zero(Box::new(failure.state), context, envelope)).await
-                }
-                FirstTurnWorkerRecovery::ReusableBegin(failure) => {
-                    boxed(|| reusable::handle_begin(failure.state, context, envelope)).await
-                }
-                FirstTurnWorkerRecovery::ReusableConverge(failure) => {
-                    boxed(|| reusable::handle_draining(Box::new(failure.state), context, envelope))
-                        .await
-                }
-                FirstTurnWorkerRecovery::ReusableFinalize(failure) => {
-                    boxed(|| reusable::handle_zero(Box::new(failure.state), context, envelope))
-                        .await
-                }
-                send => boxed(|| recovery::handle_send(send, context, envelope)).await,
-            },
         }
     }
 }
 
-impl<A, R, T, C> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
+impl<H: HarnessProcess> FirstTurnWorkerState<H> {
     pub(crate) async fn save_and_stop_unfinished_turn(&mut self) {
         if let Self::Active(active) = self
             && !active.has_durable_terminal()
@@ -294,13 +166,7 @@ where
                 turn.parts.transport.close();
                 true
             }
-            Self::ReusableDraining(_)
-            | Self::ReusableZero(_)
-            | Self::Draining(_)
-            | Self::Zero(_)
-            | Self::IdleDraining(_)
-            | Self::IdleZero(_)
-            | Self::Closed => true,
+            Self::Closing(_) | Self::Closed => true,
             Self::Recovery(_) => false,
         }
     }
@@ -308,35 +174,14 @@ where
     pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken) {
         match self {
             Self::Reusable(parts) => parts.park_after_zero(token).await,
-            Self::ReusableDraining(closing) => closing.park_after_zero(token).await,
-            Self::ReusableZero(zero) => zero.park_after_zero(token).await,
+            Self::Closing(stage) | Self::Recovery(FirstTurnWorkerRecovery::Closing(stage)) => {
+                stage.park_after_zero(token).await;
+            }
             Self::Active(active) if active.has_durable_terminal() => {
                 active.park_after_zero(token).await;
             }
-            Self::Recovery(recovery) => match recovery.as_mut() {
-                FirstTurnWorkerRecovery::ReusableBegin(failure) => {
-                    failure.state.park_after_zero(token).await;
-                }
-                FirstTurnWorkerRecovery::ReusableConverge(failure) => {
-                    failure.state.park_after_zero(token).await;
-                }
-                FirstTurnWorkerRecovery::ReusableFinalize(failure) => {
-                    failure.state.park_after_zero(token).await;
-                }
-                _ => {}
-            },
             _ => {}
         }
-    }
-}
-
-fn map_close(error: &CloseError) -> HostError {
-    match error {
-        CloseError::Intent => HostError::Intent,
-        CloseError::Session(_)
-        | CloseError::Write(_)
-        | CloseError::Driver(_)
-        | CloseError::Proof => HostError::RecoveryRequired,
     }
 }
 

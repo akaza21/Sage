@@ -23,16 +23,15 @@ pub fn sync_system_appearance(window: &Window) {
 pub mod presets;
 
 pub use self::presets::{
-    ACCENT_SWATCHES, AccentSwatch, active_accent_hex, active_conversation_width,
-    active_dark_preset, active_diagram_theme_fingerprint, active_ui_density, active_ui_font_size,
-    apply_accent_rgb, density_px, format_rgb_hex, parse_hex_rgb, reset_appearance_tokens,
-    shows_context_usage, swatch_for_hex, sync_active_line_highlight, sync_appearance_tokens,
+    ACCENT_SWATCHES, AccentSwatch, active_conversation_width, active_dark_preset,
+    active_diagram_theme_fingerprint, active_ui_density, active_ui_font_size, apply_accent_rgb,
+    density_px, format_rgb_hex, parse_hex_rgb, shows_context_usage, sync_active_line_highlight,
+    sync_appearance_tokens,
 };
 pub use crate::theme_icons::{
     antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,
-    harness_brand_icon, list_embedded_harness_svgs, load_embedded_harness_svg,
-    monogram_tile_colors, sage_mark_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
-    split_ring_track_svg_path,
+    harness_brand_icon, list_embedded_assets, load_embedded_asset, monogram_tile_colors, sage_icon,
+    split_ring_bot_svg_path, split_ring_top_svg_path, split_ring_track_svg_path,
 };
 
 /// Canonical harness mark renderer (`CROSS-HARNESS-MCP-SPEC` §3.3 R0): renders official brand
@@ -53,6 +52,17 @@ pub fn harness_mark(
         sage_ui_model::HarnessMark::Monogram { .. } => palette.text_muted,
     };
     crate::theme_icons::render_harness_mark(mark, size_px, color, palette.is_dark)
+}
+
+pub fn harness_icon(
+    harness: &sage_domain::harness::HarnessDefinition,
+    size_px: f32,
+    palette: &SagePalette,
+) -> gpui::AnyElement {
+    let binding = harness.binding_id.as_ref().unwrap_or(&harness.id);
+    let mark =
+        sage_ui_model::HarnessMark::from_harness(harness.brand, &harness.name, Some(binding));
+    harness_mark(&mark, size_px, palette)
 }
 
 /// Like `harness_mark`, preserving a caller-chosen monochrome tint for curated SVG marks while
@@ -111,11 +121,6 @@ impl DarkThemePreset {
             Self::Original => "Obsidian Dark",
         }
     }
-}
-
-/// Raw TTF bytes for the bundled `Google Sans Flex` UI font.
-pub fn bundled_ui_font_bytes() -> &'static [u8] {
-    GOOGLE_SANS_FLEX_TTF
 }
 
 /// Registers bundled UI fonts (`Google Sans Flex`) with GPUI's text system.
@@ -191,6 +196,10 @@ fn alpha_rgb(hex: u32, alpha: f32) -> Hsla {
 }
 
 impl SagePalette {
+    pub fn well(&self) -> Hsla {
+        if self.is_dark { self.card } else { self.window }
+    }
+
     /// Default dark theme: crisp neutral Linear Charcoal.
     pub fn dark() -> Self {
         Self::linear_charcoal()
@@ -360,10 +369,6 @@ impl SagePalette {
         }
     }
 
-    pub fn for_ui_theme(theme: UiTheme) -> Self {
-        Self::for_theme_and_preset(theme, DarkThemePreset::Warm)
-    }
-
     pub fn for_theme_and_preset(theme: UiTheme, preset: DarkThemePreset) -> Self {
         let mut palette = match theme {
             UiTheme::Light => Self::light(),
@@ -376,11 +381,6 @@ impl SagePalette {
         presets::apply_active_accent(&mut palette);
         palette
     }
-}
-
-/// Synchronizes `gpui_component::Theme` colors, fonts, and radii with Sage's active palette.
-pub fn apply_sage_theme(theme: UiTheme, window: Option<&mut Window>, cx: &mut App) {
-    apply_sage_theme_preset(theme, DarkThemePreset::Warm, window, cx);
 }
 
 pub fn apply_sage_theme_preset(

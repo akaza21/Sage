@@ -35,11 +35,8 @@ pub(super) fn insert_user_images(
         // fields of this command are read.
         let usage = ItemIngressCommand {
             encoded_payload: None,
-            project_id: command.project_id.clone(),
-            chat_id: command.chat_id.clone(),
-            session_id: command.session_id.clone(),
+            owner: command.owner.clone(),
             turn_id: turn_id.clone(),
-            runtime_epoch: command.runtime_epoch,
             external_item_id: ExternalId::new("externalItemId", "sage-user-image")
                 .map_err(|_| StoreError::Corrupt("user image identity"))?,
             activity_id: None,
@@ -57,11 +54,11 @@ pub(super) fn insert_user_images(
              VALUES (?1,?2,?3,?4,?5,?6,?7,'primary',NULL,'image','completed',NULL,NULL,?8,?9,?10,0,?11,?11,?11)",
             params![
                 SageItemId::new().as_str(),
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
+                command.owner.project_id.as_str(),
+                command.owner.chat_id.as_str(),
+                command.owner.session_id.as_str(),
                 turn_id.as_str(),
-                command.runtime_epoch.get() as i64,
+                command.owner.runtime_epoch.get() as i64,
                 ordinal,
                 json,
                 bytes,
@@ -69,7 +66,11 @@ pub(super) fn insert_user_images(
                 command.now_millis
             ],
         )?;
-        super::item_usage::update(transaction, &usage, 1, bytes)?;
+        super::usage::record(
+            transaction,
+            usage.owner.session_id.as_str(),
+            super::usage::Growth::items(1, bytes),
+        )?;
     }
     Ok(())
 }

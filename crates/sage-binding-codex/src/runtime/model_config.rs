@@ -2,7 +2,7 @@ use super::{
     CodexRuntime,
     support::{effort_option, model_option, thread_config},
 };
-use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::{
     intent::{ModelId, PageCursor},
     session_config::{ConfigIntent, ConfigMutation, ConfigValue},
@@ -237,9 +237,9 @@ impl CodexRuntime {
         }
         self.session_config
             .as_ref()
-            .ok_or(AdapterRuntimeError::Operation)?
+            .or_operation()?
             .validate_value(config_id.as_str(), config_value)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         if config_id.as_str() == "model" {
             return self.apply_model(selected.as_str());
         }
@@ -252,7 +252,7 @@ impl CodexRuntime {
                     .iter()
                     .find(|effort| effort.id.as_str() == selected.as_str())
             })
-            .ok_or(AdapterRuntimeError::Operation)?
+            .or_operation()?
             .id
             .clone();
         self.apply_effort(effort);

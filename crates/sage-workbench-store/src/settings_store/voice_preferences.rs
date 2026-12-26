@@ -1,10 +1,16 @@
-use rusqlite::{Connection, OptionalExtension, params};
-use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use rusqlite::{Connection, params};
+use sage_core::error::{AppResult, refuse};
+use sage_db::query::Query;
 use sage_voice::PARAKEET_TDT_V3_MODEL_ID;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
+use super::single_row::SingleRow;
+
+const ROW: SingleRow = SingleRow {
+    table: "voice_preferences",
+    columns: &["selected_model", "input_device_id", "idle_unload_secs"],
+};
 
 pub(super) const DEFAULT_IDLE_UNLOAD_SECS: Option<u32> = Some(300);
 pub(super) const MAX_DEVICE_ID_CHARS: usize = 256;
@@ -31,44 +37,28 @@ impl Default for VoicePreferences {
     }
 }
 
-fn validate_preferences(value: VoicePreferences) -> AppResult<VoicePreferences> {
+fn validate_preferences(mut value: VoicePreferences) -> AppResult<VoicePreferences> {
     if value.selected_model != PARAKEET_TDT_V3_MODEL_ID {
-        return Err(AppError::InvalidRequest(
-            "selected voice model is not supported".into(),
-        ));
+        return refuse("selected voice model is not supported");
     }
     if !is_allowed_idle_unload(value.idle_unload_secs) {
-        return Err(AppError::InvalidRequest(
-            "idle unload timeout must be 0, 60, 300, 900 seconds, or null (never)".into(),
-        ));
+        return refuse("idle unload timeout must be 0, 60, 300, 900 seconds, or null (never)");
     }
-    let input_device_id = match value.input_device_id {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed == "default" {
-                None
-            } else if trimmed.chars().count() > MAX_DEVICE_ID_CHARS
-                || trimmed.chars().any(char::is_control)
-            {
-                return Err(AppError::InvalidRequest(
-                    "input device id is outside allowed bounds".into(),
-                ));
-            } else {
-                Some(trimmed.to_owned())
-            }
-        }
-        None => None,
-    };
-    Ok(VoicePreferences {
-        selected_model: value.selected_model,
-        input_device_id,
-        idle_unload_secs: value.idle_unload_secs,
-    })
+    value.input_device_id = value
+        .input_device_id
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty() && id != "default");
+    if value.input_device_id.as_ref().is_some_and(|id| {
+        id.chars().count() > MAX_DEVICE_ID_CHARS || id.chars().any(char::is_control)
+    }) {
+        return refuse("input device id is outside allowed bounds");
+    }
+    Ok(value)
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection
-        .execute_batch(
+        .script(
             "CREATE TABLE IF NOT EXISTS voice_preferences (
                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                selected_model TEXT NOT NULL CHECK (selected_model IN ('parakeet-tdt-0.6b-v3')),
@@ -76,58 +66,30 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
                idle_unload_secs INTEGER CHECK (idle_unload_secs IS NULL OR idle_unload_secs IN (0, 60, 300, 900))
              ) STRICT;",
         )
-        .db()?;
-    Ok(())
 }
 
 impl SettingsStore {
     pub fn voice_preferences(&self) -> AppResult<VoicePreferences> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let row = connection
-            .query_row(
-                "SELECT selected_model, input_device_id, idle_unload_secs
-                 FROM voice_preferences WHERE singleton = 1",
-                [],
-                |row| {
-                    let selected_model: String = row.get(0)?;
-                    let input_device_id: Option<String> = row.get(1)?;
-                    let idle_unload_secs: Option<u32> = row.get(2)?;
-                    Ok(VoicePreferences {
-                        selected_model,
-                        input_device_id,
-                        idle_unload_secs,
-                    })
-                },
-            )
-            .optional()
-            .db()?;
-        Ok(row.unwrap_or_default())
+        let stored = ROW.read(&self.lock(), |row| {
+            Ok(VoicePreferences {
+                selected_model: row.get(0)?,
+                input_device_id: row.get(1)?,
+                idle_unload_secs: row.get(2)?,
+            })
+        })?;
+        Ok(stored.unwrap_or_default())
     }
 
     pub fn set_voice_preferences(&self, value: VoicePreferences) -> AppResult<VoicePreferences> {
-        let validated = validate_preferences(value)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "INSERT INTO voice_preferences(singleton, selected_model, input_device_id, idle_unload_secs)
-                 VALUES (1, ?1, ?2, ?3)
-                 ON CONFLICT(singleton) DO UPDATE SET
-                   selected_model = excluded.selected_model,
-                   input_device_id = excluded.input_device_id,
-                   idle_unload_secs = excluded.idle_unload_secs",
-                params![
-                    validated.selected_model,
-                    validated.input_device_id,
-                    validated.idle_unload_secs,
-                ],
-            )
-            .db()?;
-        Ok(validated)
+        let value = validate_preferences(value)?;
+        ROW.save(
+            &self.lock(),
+            params![
+                value.selected_model,
+                value.input_device_id,
+                value.idle_unload_secs
+            ],
+        )?;
+        Ok(value)
     }
 }

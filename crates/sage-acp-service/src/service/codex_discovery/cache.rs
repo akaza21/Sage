@@ -157,10 +157,7 @@ impl DiscoveryCache {
                 }]
             })
             .unwrap_or_default();
-        *self
-            .entry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CachedDiscovery {
+        *sage_core::sync::lock(&self.entry) = Some(CachedDiscovery {
             key: CacheKey {
                 scope: scope.clone(),
                 runtime_epoch,
@@ -200,15 +197,11 @@ impl CachedDiscovery {
         if !self.key.scope.matches_session(project_root, binding_digest) {
             return Err(CodexSessionError::Intent);
         }
-        if &self.response.binding_id != binding_id
-            || !matches!(
-                self.response.account,
-                CodexDiscoveryAccount::ManagedChatgpt
-                    | CodexDiscoveryAccount::ApiKey
-                    | CodexDiscoveryAccount::ProviderManaged
-            )
-        {
+        if &self.response.binding_id != binding_id {
             return Err(CodexSessionError::Intent);
+        }
+        if self.response.account == CodexDiscoveryAccount::SignedOut {
+            return Err(CodexSessionError::SignInRequired);
         }
         if model_id
             .is_some_and(|model| !self.response.models.iter().any(|entry| &entry.id == model))

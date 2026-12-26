@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -16,7 +17,7 @@ pub struct UsageLimitClassification {
 }
 
 pub(crate) fn extract_turn_spend(result: &Value) -> Option<TurnSpendReport> {
-    let usage = result.get("usage").and_then(Value::as_object)?;
+    let usage = result.object("usage")?;
     let raw_input = u64_field(usage, &["inputTokens", "input_tokens"]).unwrap_or(0);
     let raw_output = u64_field(usage, &["outputTokens", "output_tokens"]).unwrap_or(0);
     let raw_cached_read = u64_field(
@@ -100,10 +101,7 @@ pub(crate) fn classify_usage_limit(error: &Map<String, Value>) -> Option<UsageLi
                 .map(|_| 429)
         });
 
-    let raw_message = error
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let raw_message = error.text("message").unwrap_or_default();
     let mut signals = vec![raw_message];
     if let Some(d) = data_obj {
         for key in [
@@ -116,7 +114,7 @@ pub(crate) fn classify_usage_limit(error: &Map<String, Value>) -> Option<UsageLi
             "message",
             "detail",
         ] {
-            if let Some(text) = d.get(key).and_then(Value::as_str) {
+            if let Some(text) = d.text(key) {
                 signals.push(text);
             }
         }
@@ -288,6 +286,5 @@ fn parse_epoch_or_iso_ms(value: &Value, explicit_ms: bool) -> Option<i64> {
 }
 
 fn u64_field(map: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
-    keys.iter()
-        .find_map(|key| map.get(*key).and_then(Value::as_u64))
+    keys.iter().find_map(|key| map.number(key))
 }

@@ -1,22 +1,20 @@
+use super::ZeroProofOf;
+use crate::CoordinatorActivationJournal;
 use std::sync::Arc;
 
 use crate::{
     ActiveDispatch, AdapterPump, AdapterPumpError, CoordinatorActivationHandoff,
-    CoordinatorActivationJournal, IdleActivationParts, JournalHandle, PrepareDispatch,
-    PrepareRecovery, ProjectIntentAuthority, ProjectionPublisher, RecoveryActivationParts,
-    SendCoordinator, SessionPumpIntent, SessionTreeLease, SqliteAdapterBatchJournal,
-    TeardownActivationParts,
+    IdleActivationParts, JournalHandle, PrepareRecovery, ProjectIntentAuthority,
+    ProjectionPublisher, SendCoordinator, SessionPumpIntent, SqliteAdapterBatchJournal,
+    StoppedActivationParts,
 };
-use sage_acp_core::ActiveTurnIntent;
-use sage_acp_core::{HarnessAdapter, IncrementalFrameDecoder, ResourceMapper};
+use sage_acp_core::IncrementalFrameDecoder;
+use sage_acp_core::{ActiveTurnIntent, HarnessAdapter};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::PrepareTurnCommand;
 
-#[cfg(test)]
-use super::FirstDeliveryUnknown;
 use super::{
-    ActivationDriverError, DriverClock, DriverError, PreparedDriverTurn, ProcessAdapterDriver,
-    ProcessTreeControl, StdinTransport, live_worker::RetainedRecoveryGuard,
+    ActivationDriverError, DriverClock, DriverError, HarnessProcess, PreparedDriverTurn,
+    ProcessAdapterDriver, live_worker::RetainedRecoveryGuard,
 };
 
 pub struct ActivationRebindFailure<D> {
@@ -24,40 +22,24 @@ pub struct ActivationRebindFailure<D> {
     pub error: ActivationDriverError,
 }
 
-pub(super) type ActivationDriverHandoff<T, D> = Result<T, Box<ActivationRebindFailure<D>>>;
+pub(super) type ActivationDriverHandoff<Handoff, D> =
+    Result<Handoff, Box<ActivationRebindFailure<D>>>;
 
-pub struct CompletedActivationDriverParts<A, J, R, T, C> {
-    pub parts: IdleActivationParts<A, J, R>,
+pub struct CompletedActivationDriverParts<H: HarnessProcess, J = CoordinatorActivationJournal> {
+    pub parts: IdleActivationParts<H::Adapter, J, H::Resources>,
     pub idle_decoder: IncrementalFrameDecoder,
-    pub transport: T,
-    pub control: C,
+    pub transport: H::Input,
+    pub control: H::Tree,
     pub owner: RuntimeOwner,
     pub clock: Arc<dyn DriverClock>,
 }
 
-mod harness_turn;
 mod idle_diagnostic;
 mod idle_stdout;
 mod prepare;
 
-#[derive(Debug, thiserror::Error)]
-pub enum PrepareActivationTurnError {
-    #[error("durable first-Turn preparation failed")]
-    Prepare(crate::CoordinatorError),
-    #[error("a duplicate first-Turn intent requires authoritative recovery")]
-    Duplicate,
-    #[error("the store-minted first-Turn identity is invalid")]
-    Identity,
-}
-
-pub struct PrepareActivationTurnFailure<D> {
-    pub parts: D,
-    pub recovery: Option<PrepareRecovery>,
-    pub error: PrepareActivationTurnError,
-}
-
-pub struct PreparedActivationTurn<A, R, T, C> {
-    pub parts: CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>,
+pub struct PreparedActivationTurn<H: HarnessProcess> {
+    pub parts: CompletedActivationDriverParts<H>,
     pub dispatch: ActiveDispatch,
     pub active_turn: ActiveTurnIntent,
 }
@@ -74,81 +56,43 @@ pub enum FirstTurnBindError {
     Driver(DriverError),
 }
 
-pub struct FirstTurnBindFailure<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+pub struct FirstTurnBindFailure<H: HarnessProcess> {
     pub error: FirstTurnBindError,
-    pub(crate) retained: RetainedRecoveryGuard<A, R, T, C>,
+    pub(crate) retained: RetainedRecoveryGuard<H>,
 }
 
-impl<A, R, T, C> FirstTurnBindFailure<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess> FirstTurnBindFailure<H> {
     pub(crate) fn retained(
         phase: &'static str,
-        prepared: PreparedActivationTurn<A, R, T, C>,
+        prepared: PreparedActivationTurn<H>,
         error: FirstTurnBindError,
     ) -> Box<Self> {
         Box::new(Self {
             error,
-            retained: RetainedRecoveryGuard::from_prepared_turn(phase, prepared),
-        })
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "distinct required inputs; a parameter struct would only rename them"
-    )]
-    fn recovery(
-        phase: &'static str,
-        adapter: A,
-        resources: R,
-        lease: SessionTreeLease,
-        transport: T,
-        control: C,
-        dispatch: ActiveDispatch,
-        error: FirstTurnBindError,
-    ) -> Box<Self> {
-        Box::new(Self {
-            error,
-            retained: RetainedRecoveryGuard::from_bind_recovery(
-                phase, adapter, resources, lease, transport, control, dispatch,
+            retained: RetainedRecoveryGuard::from_activation(
+                phase,
+                prepared.parts,
+                Some(PrepareRecovery::Committed(Box::new(prepared.dispatch))),
             ),
         })
     }
 }
 
-pub(super) type FirstTurnDriverResult<A, R, T, C> = Result<
-    PreparedDriverTurn<A, SqliteAdapterBatchJournal, R, T, C>,
-    Box<FirstTurnBindFailure<A, R, T, C>>,
->;
+pub(super) type FirstTurnDriverResult<H> =
+    Result<PreparedDriverTurn<H>, Box<FirstTurnBindFailure<H>>>;
 
-impl<A, R, T, C> PreparedActivationTurn<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess> PreparedActivationTurn<H> {
     fn bind_driver_for(
         self,
         journal: JournalHandle,
         publisher: Arc<dyn ProjectionPublisher>,
         started_by_harness: bool,
-    ) -> FirstTurnDriverResult<A, R, T, C> {
+    ) -> FirstTurnDriverResult<H> {
         if started_by_harness != self.parts.parts.turn_started()
             || !(started_by_harness || self.parts.ready_to_bind())
-            || (self.parts.parts.config_pending()
+            || (self.parts.parts.adapter.config_pending()
                 && !(started_by_harness
-                    && self.parts.parts.harness_turn_authority()
+                    && self.parts.parts.adapter.harness_turn_authority()
                         == Some(sage_acp_core::HarnessTurnAuthority::Questions)))
         {
             return Err(FirstTurnBindFailure::retained(
@@ -157,120 +101,73 @@ where
                 FirstTurnBindError::Pump(AdapterPumpError::Intent),
             ));
         }
-        #[cfg(feature = "fixture")]
-        let characterization_observation = self
-            .parts
-            .parts
-            .journal()
-            .lease()
-            .characterization_observation();
         let session = self.parts.parts.session();
         let pump_intent = SessionPumpIntent {
             binding_digest: session.binding_digest,
-            project_id: session.project_id.clone(),
-            chat_id: session.chat_id.clone(),
-            session_id: session.session_id.clone(),
+            owner: session.owner.clone(),
             external_session_id: session.external_session_id.clone(),
-            runtime_epoch: session.runtime_epoch,
         }
         .bind_turn(self.active_turn.clone());
         let pump_admission =
-            match AdapterPump::<A, SqliteAdapterBatchJournal, R>::admit(&pump_intent) {
+            match AdapterPump::<H::Adapter, SqliteAdapterBatchJournal, H::Resources>::admit(
+                &pump_intent,
+            ) {
                 Ok(admission) => admission,
                 Err(error) => {
+                    let error = FirstTurnBindError::Pump(error);
                     return Err(FirstTurnBindFailure::retained(
                         "bind-pump-admit",
                         self,
-                        FirstTurnBindError::Pump(error),
+                        error,
                     ));
                 }
             };
-
+        let activation_journal = self.parts.parts.journal();
+        match activation_journal.handoff() {
+            Some(CoordinatorActivationHandoff::Ready) => {}
+            Some(handoff) => {
+                let error = FirstTurnBindError::ActivationState(handoff);
+                return Err(FirstTurnBindFailure::retained(
+                    "bind-activation-state",
+                    self,
+                    error,
+                ));
+            }
+            None => {
+                return Err(FirstTurnBindFailure::retained(
+                    "bind-activation-journal",
+                    self,
+                    FirstTurnBindError::ActivationJournal,
+                ));
+            }
+        }
+        let lease = activation_journal.lease();
+        let driver_admission = match ProcessAdapterDriver::<H>::admit(lease, &self.parts.owner) {
+            Ok(admission) => admission,
+            Err(error) => {
+                let error = FirstTurnBindError::Driver(error);
+                return Err(FirstTurnBindFailure::retained(
+                    "bind-driver-admit",
+                    self,
+                    error,
+                ));
+            }
+        };
         let PreparedActivationTurn {
-            parts,
-            dispatch,
-            active_turn,
+            parts, dispatch, ..
         } = self;
         let CompletedActivationDriverParts {
-            parts,
+            mut parts,
             idle_decoder,
             transport,
             control,
             owner,
             clock,
         } = parts;
-        let mut parts = parts;
         let pending_session_events = parts.take_pending_session_events();
-        let (adapter, activation_journal, resources, session) = parts.into_parts();
-        let (lease, handoff) = match activation_journal.into_handoff() {
-            Ok(value) => value,
-            Err(activation_journal) => {
-                let prepared = PreparedActivationTurn {
-                    parts: CompletedActivationDriverParts {
-                        parts: IdleActivationParts::new(
-                            adapter,
-                            *activation_journal,
-                            resources,
-                            session,
-                        )
-                        .with_pending_session_events(pending_session_events),
-                        idle_decoder,
-                        transport,
-                        control,
-                        owner,
-                        clock,
-                    },
-                    dispatch,
-                    active_turn,
-                };
-                return Err(FirstTurnBindFailure::retained(
-                    "bind-activation-journal",
-                    prepared,
-                    FirstTurnBindError::ActivationJournal,
-                ));
-            }
-        };
-        if handoff != CoordinatorActivationHandoff::Ready {
-            return Err(FirstTurnBindFailure::recovery(
-                "bind-activation-state",
-                adapter,
-                resources,
-                lease,
-                transport,
-                control,
-                dispatch,
-                FirstTurnBindError::ActivationState(handoff),
-            ));
-        }
-        let driver_admission = match ProcessAdapterDriver::<
-            A,
-            SqliteAdapterBatchJournal,
-            R,
-            T,
-            C,
-            SessionTreeLease,
-        >::admit(&lease, &owner)
-        {
-            Ok(admission) => admission,
-            Err(error) => {
-                return Err(FirstTurnBindFailure::recovery(
-                    "bind-driver-admit",
-                    adapter,
-                    resources,
-                    lease,
-                    transport,
-                    control,
-                    dispatch,
-                    FirstTurnBindError::Driver(error),
-                ));
-            }
-        };
+        let (adapter, activation_journal, resources, _) = parts.into_parts();
+        let lease = activation_journal.into_lease();
         let adapter_journal = SqliteAdapterBatchJournal::new(journal, pump_intent.clone());
-        #[cfg(feature = "fixture")]
-        let adapter_journal = match characterization_observation {
-            Some(observation) => adapter_journal.with_characterization_observation(observation),
-            None => adapter_journal,
-        };
         let mut pump = AdapterPump::from_admission(
             adapter,
             adapter_journal,
@@ -296,16 +193,7 @@ where
     }
 }
 
-pub struct ActivationZeroProcessHandoff<A, J, R, P> {
-    pub parts: TeardownActivationParts<A, J, R>,
-    pub proof: P,
-    #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-    pub owner: RuntimeOwner,
-    #[cfg(test)]
-    pub(crate) _first_delivery_unknown: Option<FirstDeliveryUnknown>,
-}
-
-pub struct ActivationProjectionRecoveryHandoff<A, J, R, P> {
-    pub parts: RecoveryActivationParts<A, J, R>,
-    pub proof: P,
+pub struct ActivationZeroProcessHandoff<H: HarnessProcess, J = CoordinatorActivationJournal> {
+    pub parts: StoppedActivationParts<H::Adapter, J, H::Resources>,
+    pub proof: ZeroProofOf<H>,
 }

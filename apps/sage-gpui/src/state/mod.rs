@@ -14,6 +14,7 @@ mod composer_chips;
 mod deleted_chats;
 mod dispatch;
 mod draft_ops;
+mod earlier_edits;
 pub(crate) mod editor_chat;
 mod editor_folders;
 mod editor_options;
@@ -47,6 +48,7 @@ mod steer;
 mod subagent_ops;
 mod threads;
 mod types;
+mod unsaved_artifacts;
 mod unsent_work;
 mod voice_ops;
 mod workbench_extras;
@@ -56,7 +58,7 @@ use std::time::Instant;
 
 use gpui::Task;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_service::ProviderUsageSummaryDto;
+use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::{ProjectListItem, ProjectSummary};
@@ -72,17 +74,16 @@ use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
 pub(crate) use self::editor_resource_ops::{committed_tab_id, editor_tab_id, short_oid};
-pub(crate) use changes::is_edit_made;
 pub use changes::{
-    ChatEditedFile, ChatTurnFilter, GitStatusTone, chat_edited_files, chat_edited_files_for_filter,
-    chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
+    ChatTurnFilter, GitStatusTone, chat_edited_files, git_status_badge, git_status_badge_for_field,
     git_status_is_staged, git_status_is_unstaged,
 };
+pub(crate) use changes::{chat_edited_files_for_filter, is_edit_made};
 pub use citation_format::{LINE_COMMENT_LABEL, compose_prompt, format_citation_payload};
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
-    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY,
-    access_mode_to_key, is_unsent_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
+    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, NEW_THREAD_KEY, is_unsent_key,
+    resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::*;
@@ -92,7 +93,7 @@ pub use editor_folders::{
 pub use hosts::{HostRegistryState, HostWorkspaceMap, HostWorkspaceSnapshot};
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
-    AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
+    AgentRightPaneMode, resolve_agent_layout,
 };
 pub use messages::{MessageAction, MessageList, ToastMessage};
 pub use navigation::{prompt_clone_folder, prompt_open_project_folder};
@@ -114,7 +115,7 @@ pub struct WorkbenchState {
     pub window_mode: WorkbenchWindowMode,
     pub theme: UiTheme,
     pub dark_preset: DarkThemePreset,
-    pub provider_usage: Option<ProviderUsageSummaryDto>,
+    pub provider_usage: Option<ProviderUsageSummary>,
     pub device_prefs: DevicePreferences,
     pub sidebar_enrichment: SidebarEnrichment,
     pub transcript_display: TranscriptDisplayPrefs,
@@ -125,7 +126,6 @@ pub struct WorkbenchState {
     pub subagent_stack: Vec<SubagentTranscriptView>,
     pub right_pane_subagents: RightPaneSubagents,
     pub overview_open: bool,
-    pub overview_dock: OverviewDock,
     pub agent_panel_prefs: AgentPanelPreferences,
     pub editor_origin: Option<EditorOriginChat>,
     pub lightbox: Option<ImageLightboxState>,
@@ -134,6 +134,7 @@ pub struct WorkbenchState {
     pub overview_terminals: Vec<sage_acp_core::BackgroundTerminal>,
     pub draft_commands_rev: u64,
     pub pinned_apps_rev: u64,
+    pub(crate) pinned_apps_unreadable: bool,
     pub hovered_rail_pinned_app: Option<HoveredRailPinnedApp>,
     pub composer_drafts: HashMap<String, String>,
     pub composer_plan_modes: HashMap<String, bool>,
@@ -168,6 +169,7 @@ pub struct WorkbenchState {
     pub sidebar_collapsed: bool,
     pub agent_sidebar_width: f32,
     pub agent_right_pane_width: Option<f32>,
+    pub agent_overview_percent: f32,
     pub editor_tool_rail_width: f32,
     pub editor_panel_height: f32,
     pub surface_page: SurfacePage,
@@ -183,7 +185,7 @@ pub struct WorkbenchState {
     pub right_pane_follow_latest: bool,
     pub right_pane_lens: RightPaneLens,
     pub right_pane_tabs: Vec<RightPaneLens>,
-    pub(super) right_pane_tabs_by_chat: Vec<(String, Vec<RightPaneLens>, Option<RightPaneLens>)>,
+    pub(super) chat_right_pane_tabs: browser_tabs::ChatRightPaneTabs,
     pub browser_tabs: Vec<BrowserTabMeta>,
     pub next_browser_tab_id: u64,
     pub(crate) browser_panes: remote_browser_mcp::BrowserPaneRegistry,
@@ -268,6 +270,7 @@ impl WorkbenchState {
             transcript_display: p.transcript_display,
             editor_settings: p.editor_settings,
             onboarding_completed: p.onboarding_completed,
+            sidebar_show_branches: p.sidebar_show_branches,
             runtime,
             window_mode: p.layout.window_mode,
             theme: p.appearance.theme,
@@ -281,7 +284,6 @@ impl WorkbenchState {
             subagent_stack: Vec::new(),
             right_pane_subagents: RightPaneSubagents::default(),
             overview_open: p.agent_panel_prefs.overview_default_open,
-            overview_dock: OverviewDock::default(),
             agent_panel_prefs: p.agent_panel_prefs,
             editor_origin: None,
             lightbox: None,
@@ -290,6 +292,7 @@ impl WorkbenchState {
             overview_terminals: Vec::new(),
             draft_commands_rev: 0,
             pinned_apps_rev: 0,
+            pinned_apps_unreadable: false,
             hovered_rail_pinned_app: None,
             composer_drafts: HashMap::new(),
             composer_plan_modes: p.composer_plan_modes,
@@ -324,10 +327,10 @@ impl WorkbenchState {
             sidebar_collapsed: false,
             agent_sidebar_width: p.layout.agent_sidebar_width,
             agent_right_pane_width: p.layout.agent_right_pane_width,
+            agent_overview_percent: p.layout.agent_overview_percent,
             editor_tool_rail_width: p.layout.editor_tool_rail_width,
             editor_panel_height: p.layout.editor_panel_height,
             surface_page: SurfacePage::Now,
-            sidebar_show_branches: p.sidebar_show_branches,
             sidebar_show_timestamps: p.rail_view.show_timestamps,
             sidebar_show_badges: p.rail_view.show_status_badges,
             sidebar_auto_pin: p.rail_view.auto_pin,
@@ -338,7 +341,7 @@ impl WorkbenchState {
             right_pane_follow_latest: true,
             right_pane_lens: RightPaneLens::NewTab,
             right_pane_tabs: Vec::new(),
-            right_pane_tabs_by_chat: Vec::new(),
+            chat_right_pane_tabs: Default::default(),
             browser_tabs: Vec::new(),
             next_browser_tab_id: 1,
             browser_panes: Default::default(),

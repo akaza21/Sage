@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Map, Value, json};
 
 use sage_acp_protocol::{
@@ -19,10 +20,9 @@ pub(super) fn questions(input: &Value) -> Option<(UserInputRequest, Vec<String>)
     let mut shown = Vec::with_capacity(asked.len());
     for (index, question) in asked.iter().enumerate() {
         let text = question.get("question")?.as_str()?;
-        let header = question.get("header").and_then(Value::as_str).unwrap_or("");
+        let header = question.text("header").unwrap_or("");
         let options = question
-            .get("options")
-            .and_then(Value::as_array)
+            .list("options")
             .filter(|options| !options.is_empty() && options.len() <= USER_INPUT_MAX_OPTIONS)
             .map(|options| options.iter().map(option).collect::<Option<Vec<_>>>())
             .unwrap_or(Some(Vec::new()))?;
@@ -35,7 +35,7 @@ pub(super) fn questions(input: &Value) -> Option<(UserInputRequest, Vec<String>)
                 .then(|| BoundedVec::new("userInputOptions", options).ok())
                 .flatten(),
             allows_other: true,
-            multi_select: question.get("multiSelect").and_then(Value::as_bool) == Some(true),
+            multi_select: question.flag("multiSelect") == Some(true),
             secret: false,
             kind: Default::default(),
             optional: false,
@@ -55,10 +55,7 @@ pub(super) fn questions(input: &Value) -> Option<(UserInputRequest, Vec<String>)
 
 fn option(value: &Value) -> Option<UserInputOption> {
     let label = value.get("label")?.as_str()?;
-    let description = value
-        .get("description")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let description = value.text("description").unwrap_or("");
     Some(UserInputOption {
         label: RequiredText::new("userInputOptionLabel", label.to_owned()).ok()?,
         description: SafeText::new(

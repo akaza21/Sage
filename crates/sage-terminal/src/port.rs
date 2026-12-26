@@ -13,11 +13,10 @@ use crate::{
     authority::TerminalAuthority,
     backend::{TerminalFactory, TerminalProcess, TerminalSpawnFailure},
     output::TerminalOutputBuffer,
-    stream::spawn_push_stream,
     types::{
         CreatedTerminal, INPUT_BYTES, MAX_GLOBAL, MAX_PER_CHAT, MAX_PER_PROJECT, TerminalError,
-        TerminalEventSink, TerminalHandle, TerminalOutputPage, TerminalRevision, TerminalScope,
-        TerminalSessionId, validate_dimensions,
+        TerminalHandle, TerminalOutputPage, TerminalRevision, TerminalScope, TerminalSessionId,
+        validate_dimensions,
     },
 };
 
@@ -133,7 +132,6 @@ impl TerminalSessionPort {
         scope: &TerminalScope,
         columns: u16,
         rows: u16,
-        event_sink: Option<Arc<dyn TerminalEventSink>>,
         shell_override: Option<&str>,
     ) -> Result<CreatedTerminal, TerminalError> {
         validate_dimensions(columns, rows)?;
@@ -170,7 +168,6 @@ impl TerminalSessionPort {
             // next shutdown retries it.
             cleanup_unknown = true;
         }
-        let push_output = output.clone();
         sessions.insert(
             id,
             Session {
@@ -185,9 +182,6 @@ impl TerminalSessionPort {
             return Err(TerminalError::Backend);
         }
         let handle = TerminalHandle { id, revision };
-        if let Some(sink) = event_sink {
-            spawn_push_stream(handle, push_output, sink);
-        }
         Ok(CreatedTerminal { handle, shell_path })
     }
 
@@ -261,6 +255,16 @@ impl TerminalSessionPort {
         .await
     }
 
+    pub async fn clear_at_prompt(
+        &self,
+        authority: &dyn TerminalAuthority,
+        scope: &TerminalScope,
+        handle: TerminalHandle,
+    ) -> Result<bool, TerminalError> {
+        self.with_session(authority, scope, handle, |s| s.process.clear_at_prompt())
+            .await
+    }
+
     pub async fn read_output(
         &self,
         authority: &dyn TerminalAuthority,
@@ -279,28 +283,6 @@ impl TerminalSessionPort {
         let _ = tokio::time::timeout(LONG_POLL, changed.changed()).await;
         let (current, _) = self.checked_output(authority, scope, handle).await?;
         current.page(cursor)
-    }
-
-    pub async fn close(
-        &self,
-        authority: &dyn TerminalAuthority,
-        scope: &TerminalScope,
-        handle: TerminalHandle,
-    ) -> Result<(), TerminalError> {
-        let _lease = authority
-            .lock_project(&scope.project, scope.generation)
-            .await?;
-        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let session = sessions
-            .get_mut(&handle.id)
-            .ok_or(TerminalError::UnknownSession)?;
-        if session.scope != *scope || session.revision != handle.revision {
-            return Err(TerminalError::InvalidScope);
-        }
-        session.process.terminate()?;
-        session.output.stop();
-        sessions.remove(&handle.id);
-        Ok(())
     }
 
     pub fn close_chat(

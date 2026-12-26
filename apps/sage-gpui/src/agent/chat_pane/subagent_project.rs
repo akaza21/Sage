@@ -43,6 +43,7 @@ struct SubagentViewCache {
 
 impl Global for SubagentViewCache {}
 
+#[derive(Default)]
 pub struct ProjectedChildTranscript {
     pub chunks: Vec<(TurnViewModel, TurnProjection)>,
     pub skipped_items: usize,
@@ -81,53 +82,19 @@ pub fn project_child_transcript_chunks(
     snapshot: &ChildTranscriptSnapshot,
     parent_chat_id: &str,
 ) -> ProjectedChildTranscript {
-    let Ok(project_id) = SageProjectId::parse("subagent-proj".to_owned()) else {
-        return ProjectedChildTranscript {
-            chunks: Vec::new(),
-            skipped_items: 0,
-        };
-    };
-    let Some(chat_id) = SageChatId::parse(parent_chat_id.to_owned())
-        .or_else(|_| SageChatId::parse("subagent-chat".to_owned()))
-        .ok()
-    else {
-        return ProjectedChildTranscript {
-            chunks: Vec::new(),
-            skipped_items: 0,
-        };
-    };
-    let Some(session_id) = SageAgentSessionId::parse(format!("sub-{}", snapshot.child_thread_id))
-        .or_else(|_| SageAgentSessionId::parse("subagent-session".to_owned()))
-        .ok()
-    else {
-        return ProjectedChildTranscript {
-            chunks: Vec::new(),
-            skipped_items: 0,
-        };
-    };
-    let (Ok(epoch), Ok(rev), Ok(title), Ok(proj_rev)) = (
-        RuntimeEpoch::new(1),
-        EntityRevision::new(1),
-        SafeText::new("title", "Subagent"),
-        ProjectionRevision::new(1),
-    ) else {
-        return ProjectedChildTranscript {
-            chunks: Vec::new(),
-            skipped_items: 0,
-        };
-    };
+    ChildTurnProjectCtx::new(snapshot, parent_chat_id)
+        .map(|ctx| project_child_turns(snapshot, &ctx))
+        .unwrap_or_default()
+}
 
-    let ctx = ChildTurnProjectCtx {
-        project_id: &project_id,
-        chat_id: &chat_id,
-        session_id: &session_id,
-        epoch,
-        rev,
-    };
+fn project_child_turns(
+    snapshot: &ChildTranscriptSnapshot,
+    ctx: &ChildTurnProjectCtx,
+) -> ProjectedChildTranscript {
     let mut all_slices = Vec::with_capacity(snapshot.turns.len());
     let mut skipped_items = 0usize;
     for (t_idx, child_turn) in snapshot.turns.iter().enumerate() {
-        project_child_turn_slices(child_turn, t_idx, &ctx, &mut all_slices, &mut skipped_items);
+        project_child_turn_slices(child_turn, t_idx, ctx, &mut all_slices, &mut skipped_items);
     }
 
     let mut chunks = Vec::with_capacity(all_slices.len());
@@ -144,11 +111,11 @@ pub fn project_child_transcript_chunks(
             goal: sage_acp_core::GoalState::Unsupported,
             usage: false,
             session_surface: None,
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            title: title.clone(),
-            projection_revision: proj_rev,
-            current_session_id: Some(session_id.clone()),
+            project_id: ctx.project_id.clone(),
+            chat_id: ctx.chat_id.clone(),
+            title: ctx.title.clone(),
+            projection_revision: ctx.projection_revision,
+            current_session_id: Some(ctx.session_id.clone()),
             sessions: BoundedVec::default(),
             turns: bounded_turns,
             next_cursor: None,
@@ -172,18 +139,39 @@ pub fn project_child_transcript_chunks(
     }
 }
 
-struct ChildTurnProjectCtx<'a> {
-    project_id: &'a SageProjectId,
-    chat_id: &'a SageChatId,
-    session_id: &'a SageAgentSessionId,
+struct ChildTurnProjectCtx {
+    project_id: SageProjectId,
+    chat_id: SageChatId,
+    session_id: SageAgentSessionId,
+    title: SafeText<8192>,
     epoch: RuntimeEpoch,
     rev: EntityRevision,
+    projection_revision: ProjectionRevision,
+}
+
+impl ChildTurnProjectCtx {
+    fn new(snapshot: &ChildTranscriptSnapshot, parent_chat_id: &str) -> Option<Self> {
+        let session_id = format!("sub-{}", snapshot.child_thread_id);
+        Some(Self {
+            project_id: SageProjectId::parse("subagent-proj".to_owned()).ok()?,
+            chat_id: SageChatId::parse(parent_chat_id.to_owned())
+                .or_else(|_| SageChatId::parse("subagent-chat".to_owned()))
+                .ok()?,
+            session_id: SageAgentSessionId::parse(session_id)
+                .or_else(|_| SageAgentSessionId::parse("subagent-session".to_owned()))
+                .ok()?,
+            title: SafeText::new("title", "Subagent").ok()?,
+            epoch: RuntimeEpoch::new(1).ok()?,
+            rev: EntityRevision::new(1).ok()?,
+            projection_revision: ProjectionRevision::new(1).ok()?,
+        })
+    }
 }
 
 fn project_child_turn_slices(
     child_turn: &ChildTurn,
     t_idx: usize,
-    ctx: &ChildTurnProjectCtx<'_>,
+    ctx: &ChildTurnProjectCtx,
     out: &mut Vec<TurnProjection>,
     skipped_items: &mut usize,
 ) {
@@ -272,73 +260,61 @@ fn project_child_turn_slices(
     }
 }
 
+pub(super) struct ShownProjection {
+    pub projected: Rc<ProjectedChildTranscript>,
+    pub visible_chunks: usize,
+    pub scroll_handle: ScrollHandle,
+    pub pending_anchor: Option<(f32, f32)>,
+}
+
 pub(super) fn cached_projection(
-    slot_tag: &str,
+    key: CacheKey,
     view: &SubagentTranscriptView,
     snap: &ChildTranscriptSnapshot,
     cx: &mut App,
-) -> (
-    Rc<ProjectedChildTranscript>,
-    usize,
-    ScrollHandle,
-    Option<(f32, f32)>,
-) {
-    let key = snapshot_key(slot_tag, view, snap);
-    if !cx.has_global::<SubagentViewCache>() {
-        cx.set_global(SubagentViewCache::default());
-    }
-    let cache = cx.global_mut::<SubagentViewCache>();
-    if let Some(pos) = cache.entries.iter().position(|e| e.key == key)
-        && let Some(mut entry) = cache.entries.remove(pos)
-    {
-        let anchor = entry.pending_anchor.take();
-        let res = (
-            entry.projected.clone(),
-            entry.visible_chunks,
-            entry.scroll_handle.clone(),
-            anchor,
+) -> ShownProjection {
+    let entries = &mut cx.default_global::<SubagentViewCache>().entries;
+    let known = entries.iter().position(|entry| entry.key == key);
+    let mut entry = known.and_then(|at| entries.remove(at)).unwrap_or_else(|| {
+        let projected = project_child_transcript_chunks(snap, &view.parent_chat_id);
+        let mut earlier = entries.iter().rev();
+        let earlier = earlier.find(|entry| entry.key.0 == key.0 && entry.key.1 == key.1);
+        let (visible_chunks, scroll_handle) = earlier.map_or_else(
+            || (SUBAGENT_PAGE_TURNS, ScrollHandle::new()),
+            |entry| (entry.visible_chunks, entry.scroll_handle.clone()),
         );
-        cache.entries.push_back(entry);
-        return res;
-    }
-    let projected = Rc::new(project_child_transcript_chunks(snap, &view.parent_chat_id));
-    let visible_chunks = projected.chunks.len().min(SUBAGENT_PAGE_TURNS);
-    let scroll_handle = ScrollHandle::new();
-    if cache.entries.len() >= MAX_CACHED_SUBAGENTS {
-        cache.entries.pop_front();
-    }
-    cache.entries.push_back(CachedSubagentEntry {
-        key,
-        projected: projected.clone(),
-        visible_chunks,
-        scroll_handle: scroll_handle.clone(),
-        pending_anchor: None,
+        CachedSubagentEntry {
+            key,
+            visible_chunks: visible_chunks.min(projected.chunks.len()),
+            projected: Rc::new(projected),
+            scroll_handle,
+            pending_anchor: None,
+        }
     });
-    (projected, visible_chunks, scroll_handle, None)
+    let shown = ShownProjection {
+        projected: entry.projected.clone(),
+        visible_chunks: entry.visible_chunks,
+        scroll_handle: entry.scroll_handle.clone(),
+        pending_anchor: entry.pending_anchor.take(),
+    };
+    if entries.len() >= MAX_CACHED_SUBAGENTS {
+        entries.pop_front();
+    }
+    entries.push_back(entry);
+    shown
 }
 
 pub(super) fn load_earlier_subagent_page(key: &CacheKey, pane: &Entity<ChatPane>, cx: &mut App) {
-    if !cx.has_global::<SubagentViewCache>() {
+    let entries = &mut cx.default_global::<SubagentViewCache>().entries;
+    let Some(entry) = entries.iter_mut().find(|entry| &entry.key == key) else {
         return;
-    }
-    let changed = {
-        let cache = cx.global_mut::<SubagentViewCache>();
-        if let Some(entry) = cache.entries.iter_mut().find(|e| &e.key == key) {
-            let total = entry.projected.chunks.len();
-            if entry.visible_chunks < total {
-                let prev_max = f32::from(entry.scroll_handle.max_offset().y).abs();
-                let prev_off = f32::from(entry.scroll_handle.offset().y);
-                entry.visible_chunks = (entry.visible_chunks + SUBAGENT_PAGE_TURNS).min(total);
-                entry.pending_anchor = Some((prev_max, prev_off));
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        }
     };
-    if changed {
+    let total = entry.projected.chunks.len();
+    if entry.visible_chunks < total {
+        let scroll = &entry.scroll_handle;
+        let (max, offset) = (scroll.max_offset().y, scroll.offset().y);
+        entry.pending_anchor = Some((f32::from(max).abs(), f32::from(offset)));
+        entry.visible_chunks = (entry.visible_chunks + SUBAGENT_PAGE_TURNS).min(total);
         pane.update(cx, |_, cx| cx.notify());
     }
 }

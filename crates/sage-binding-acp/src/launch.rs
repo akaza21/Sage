@@ -2,23 +2,11 @@ use std::{ffi::OsString, path::PathBuf};
 
 use sage_acp_core::{
     AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-    ManifestExpectation, contained_launch_spec, digest_identity,
+    OrAdapterError, contained_launch_spec, digest_identity,
 };
 use sage_project::ProjectRootAuthority;
 
 use super::{AdmittedStandardAcpBinding, StandardAcpProfile};
-
-struct LaunchParts {
-    binding_digest: [u8; 32],
-    runtime_epoch: u64,
-    runtime_path: PathBuf,
-    runtime_sha256: [u8; 32],
-    runtime_byte_len: u64,
-    manifest: Option<ManifestExpectation>,
-    environment: BoundedEnvironment,
-    artifact_identity: [u8; 32],
-    extra_args: Vec<String>,
-}
 
 pub(crate) struct AcpLaunchAuthority {
     profile: &'static StandardAcpProfile,
@@ -26,46 +14,12 @@ pub(crate) struct AcpLaunchAuthority {
     runtime_epoch: u64,
     runtime_path: PathBuf,
     runtime_sha256: [u8; 32],
-    artifact_identity: [u8; 32],
     runtime_byte_len: u64,
-    manifest: Option<ManifestExpectation>,
     environment: BoundedEnvironment,
     extra_args: Vec<String>,
 }
 
 impl AcpLaunchAuthority {
-    fn build(
-        profile: &'static StandardAcpProfile,
-        parts: LaunchParts,
-    ) -> Result<Self, AdapterRuntimeError> {
-        let LaunchParts {
-            binding_digest,
-            runtime_epoch,
-            runtime_path,
-            runtime_sha256,
-            runtime_byte_len,
-            manifest,
-            environment,
-            artifact_identity,
-            extra_args,
-        } = parts;
-        if profile.package_manifest.is_some() != manifest.is_some() {
-            return Err(AdapterRuntimeError::LaunchUnavailable);
-        }
-        Ok(Self {
-            profile,
-            binding_digest,
-            runtime_epoch,
-            runtime_path,
-            runtime_sha256,
-            artifact_identity,
-            runtime_byte_len,
-            manifest,
-            environment,
-            extra_args,
-        })
-    }
-
     #[cfg(test)]
     pub(crate) fn from_admitted_binding(
         binding: &AdmittedStandardAcpBinding,
@@ -81,56 +35,36 @@ impl AcpLaunchAuthority {
         environment: BoundedEnvironment,
         profile_args: Vec<String>,
     ) -> Result<Self, AdapterRuntimeError> {
-        binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        binding.revalidate().or_launch_unavailable()?;
         let candidate = binding.candidate();
-        let manifest = match candidate.package_manifest.as_ref() {
-            Some(artifact) => Some(
-                ManifestExpectation::new(
-                    artifact.path.clone(),
-                    parse_digest(&artifact.sha256)?,
-                    artifact.byte_len,
-                )
-                .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
-            ),
-            None => None,
-        };
         let mut extra_args = profile_args;
         extra_args.extend(binding.extension().args.iter().cloned());
-        Self::build(
-            binding.profile(),
-            LaunchParts {
-                binding_digest: binding.binding_digest(),
-                runtime_epoch,
-                runtime_path: candidate.runtime.path.clone(),
-                runtime_sha256: parse_digest(&candidate.runtime.sha256)?,
-                runtime_byte_len: candidate.runtime.byte_len,
-                manifest,
-                environment,
-                artifact_identity: parse_digest(&candidate.runtime.sha256)?,
-                extra_args,
-            },
-        )
+        Ok(Self {
+            profile: binding.profile(),
+            binding_digest: binding.binding_digest(),
+            runtime_epoch,
+            runtime_path: candidate.runtime.path.clone(),
+            runtime_sha256: sage_acp_core::digest_from_hex(&candidate.runtime.sha256)
+                .or_launch_unavailable()?,
+            runtime_byte_len: candidate.runtime.byte_len,
+            environment,
+            extra_args,
+        })
     }
 
     pub(crate) fn into_launch_spec(
         self,
         project_root: ProjectRootAuthority,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
-        let fixed_args = BoundedOsArgs::new(self.fixed_args())
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        let fixed_args = BoundedOsArgs::new(self.fixed_args()).or_launch_unavailable()?;
         let artifact = ArtifactExpectation::new(
-            digest_identity(self.artifact_identity),
+            digest_identity(self.runtime_sha256),
             self.runtime_path,
             self.runtime_sha256,
             self.runtime_byte_len,
         )
-        .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?
-        .with_manifest(self.manifest);
-        project_root
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        .or_launch_unavailable()?;
+        project_root.revalidate().or_launch_unavailable()?;
         Ok(contained_launch_spec(
             digest_identity(self.binding_digest),
             self.runtime_epoch,
@@ -151,26 +85,5 @@ impl AcpLaunchAuthority {
         fixed_args.extend(self.profile.fixed_args.iter().map(OsString::from));
         fixed_args.extend(self.extra_args.iter().map(OsString::from));
         fixed_args
-    }
-}
-
-fn parse_digest(value: &str) -> Result<[u8; 32], AdapterRuntimeError> {
-    let value = value.as_bytes();
-    if value.len() != 64 || !value.iter().all(u8::is_ascii_hexdigit) {
-        return Err(AdapterRuntimeError::LaunchUnavailable);
-    }
-    let mut digest = [0_u8; 32];
-    for (index, byte) in digest.iter_mut().enumerate() {
-        *byte = (hex_nibble(value[index * 2])? << 4) | hex_nibble(value[index * 2 + 1])?;
-    }
-    Ok(digest)
-}
-
-fn hex_nibble(value: u8) -> Result<u8, AdapterRuntimeError> {
-    match value {
-        b'0'..=b'9' => Ok(value - b'0'),
-        b'a'..=b'f' => Ok(value - b'a' + 10),
-        b'A'..=b'F' => Ok(value - b'A' + 10),
-        _ => Err(AdapterRuntimeError::LaunchUnavailable),
     }
 }

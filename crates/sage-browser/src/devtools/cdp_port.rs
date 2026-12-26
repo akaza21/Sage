@@ -11,7 +11,7 @@ use super::{
     capability::{DevtoolsPort, PageSnapshot},
     screenshot::{admit_jpeg, admit_png, capture_png_with_fallback, fit_factor, png_size},
     snapshot::{DocumentStamp, NativeNode, parse_ax_tree},
-    transport::CdpTransport,
+    transport::{CdpTransport, parse},
 };
 
 pub(crate) mod act;
@@ -94,27 +94,24 @@ impl<T: CdpTransport> CdpPort<T> {
             65_536,
             Duration::from_secs(5),
         )?;
-        let metrics: Value =
-            serde_json::from_str(&metrics).map_err(|_| BrowserFailure::Unavailable)?;
+        let metrics: Value = parse(&metrics)?;
         let viewport = &metrics["cssVisualViewport"];
         let viewport_width = dimension(&viewport["clientWidth"])?;
         let viewport_height = dimension(&viewport["clientHeight"])?;
-        let (x, y, width, height) = if let Some(region) = region {
-            if region
-                .x
-                .checked_add(region.width)
-                .is_none_or(|end| end > viewport_width)
-                || region
-                    .y
-                    .checked_add(region.height)
-                    .is_none_or(|end| end > viewport_height)
-            {
-                return Err(BrowserFailure::InvalidRequest);
-            }
-            (region.x, region.y, region.width, region.height)
-        } else {
-            (0, 0, viewport_width, viewport_height)
-        };
+        let region = region.unwrap_or(ViewportRegion {
+            x: 0,
+            y: 0,
+            width: viewport_width,
+            height: viewport_height,
+        });
+        let within =
+            |start: u32, length, limit| start.checked_add(length).is_some_and(|end| end <= limit);
+        if !within(region.x, region.width, viewport_width)
+            || !within(region.y, region.height, viewport_height)
+        {
+            return Err(BrowserFailure::InvalidRequest);
+        }
+        let (width, height) = (region.width, region.height);
         let (scaled_width, scaled_height) =
             crate::admit_capture_pixels(f64::from(width), f64::from(height), scale)?;
         if scaled_width > f64::from(BROWSER_LIMITS.screenshot_width)
@@ -122,26 +119,25 @@ impl<T: CdpTransport> CdpPort<T> {
         {
             return Err(BrowserFailure::Capacity);
         }
-        let mut data = self.screenshot(format, (x, y, width, height), scale)?;
+        let mut data = self.screenshot(format, region, scale)?;
         if format == "png"
             && let Some(fit) = png_size(&data).and_then(|(w, h)| fit_factor(w, h))
         {
-            data = self.screenshot(format, (x, y, width, height), scale * fit)?;
+            data = self.screenshot(format, region, scale * fit)?;
         }
-        let data = data.as_str();
-        if format == "png" {
-            let (actual_width, actual_height) = admit_png(data)?;
-            Ok((actual_width, actual_height, data.to_owned()))
+        let (width, height) = if format == "png" {
+            admit_png(&data)?
         } else {
-            admit_jpeg(width, height, data)?;
-            Ok((width, height, data.to_owned()))
-        }
+            admit_jpeg(width, height, &data)?;
+            (width, height)
+        };
+        Ok((width, height, data))
     }
 
     fn screenshot(
         &mut self,
         format: &'static str,
-        (x, y, width, height): (u32, u32, u32, u32),
+        region: ViewportRegion,
         scale: f64,
     ) -> Result<String, BrowserFailure> {
         let params = json!({
@@ -149,7 +145,7 @@ impl<T: CdpTransport> CdpPort<T> {
             "quality": 70,
             "fromSurface": true,
             "captureBeyondViewport": false,
-            "clip": {"x": x, "y": y, "width": width, "height": height, "scale": scale},
+            "clip": {"x": region.x, "y": region.y, "width": region.width, "height": region.height, "scale": scale},
         });
         let response = self.call(
             "Page.captureScreenshot",
@@ -157,13 +153,13 @@ impl<T: CdpTransport> CdpPort<T> {
             BROWSER_LIMITS.screenshot_bytes + 4096,
             Duration::from_secs(5),
         )?;
-        let mut response: Value =
-            serde_json::from_str(&response).map_err(|_| BrowserFailure::Unavailable)?;
+        let mut response: Value = parse(&response)?;
         match response["data"].take() {
             Value::String(data) => Ok(data),
             _ => Err(BrowserFailure::Unavailable),
         }
     }
+
     fn snapshot_ax_nodes(&self) -> Result<Vec<NativeNode>, BrowserFailure> {
         for depth in [BROWSER_LIMITS.snapshot_depth, 8, 4] {
             let params = json!({"depth": depth}).to_string();
@@ -231,10 +227,7 @@ impl<T: CdpTransport> DevtoolsPort for CdpPort<T> {
             .map_err(|error| navigation_failure(self.transport.issued(), error))?;
         let response: Value =
             serde_json::from_str(&response).map_err(|_| BrowserFailure::OutcomeUnknown)?;
-        if response.get("errorText").is_some() {
-            return Err(BrowserFailure::OutcomeUnknown);
-        }
-        if response["frameId"].as_str().is_none() {
+        if response.get("errorText").is_some() || !response["frameId"].is_string() {
             return Err(BrowserFailure::OutcomeUnknown);
         }
         let issued_loader_id = response["loaderId"].as_str().map(str::to_owned);
@@ -346,8 +339,7 @@ impl<T: CdpTransport> DevtoolsPort for CdpPort<T> {
         let deadline = Instant::now() + remaining.max(PROBE_FLOOR);
         match self.evaluate_in_agent_world(navigation, &expression, 4096, deadline) {
             Ok(value) => Ok(value.as_bool().unwrap_or(false)),
-            Err(BrowserFailure::StaleHandle) => Ok(false),
-            Err(BrowserFailure::OutcomeUnknown) => Ok(false),
+            Err(BrowserFailure::StaleHandle | BrowserFailure::OutcomeUnknown) => Ok(false),
             Err(BrowserFailure::Unavailable) if navigation.is_none() => Ok(false),
             Err(error) => Err(error),
         }

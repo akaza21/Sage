@@ -88,11 +88,13 @@ impl LocalHostEngine {
             }
         };
         let intent = PermissionDecisionIntent {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id,
+            owner: sage_acp_protocol::scheduler::RuntimeOwner {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id,
+                runtime_epoch,
+            },
             turn_id,
-            runtime_epoch,
             request_id: request_id.clone(),
             decision: native_decision,
         };

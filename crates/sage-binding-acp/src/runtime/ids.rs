@@ -1,12 +1,11 @@
-use sage_acp_core::AdapterRuntimeError;
+use sage_acp_core::{AdapterRuntimeError, MessageFields, OrAdapterError};
 use sha2::{Digest, Sha256};
 
 pub(super) fn response_id(value: &serde_json::Value) -> Result<u64, AdapterRuntimeError> {
     value
-        .get("id")
-        .and_then(serde_json::Value::as_u64)
+        .number("id")
         .filter(|id| *id <= i64::MAX as u64)
-        .ok_or(AdapterRuntimeError::Frame)
+        .or_frame()
 }
 
 pub(crate) fn scoped_permission_id(
@@ -23,5 +22,5 @@ pub(crate) fn scoped_permission_id(
             epoch.get()
         ),
     )
-    .map_err(|_| AdapterRuntimeError::Frame)
+    .or_frame()
 }

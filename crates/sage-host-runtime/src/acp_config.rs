@@ -3,7 +3,7 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::intent::{BindingId, ModelId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_protocol::session_config::{ConfigIntent, ModeSelection, SessionConfigOverlay};
+use sage_acp_protocol::session_config::{ModeSelection, SessionConfig};
 use sage_acp_service::{
     AdmittedBindingRecord, BindingProjectRoot, CodexDiscoveryWindow, CodexRunError,
     GetCodexDiscoveryRequest,
@@ -12,26 +12,13 @@ use sage_core::error::{AppError, AppResult};
 use sage_domain::harness::ModelOption;
 
 use crate::acp_session::{
-    DirectProjectRoots, EffortSelection, ModelSelection, select_effort_option, select_model_option,
+    DirectProjectRoots, EffortSelection, ModelSelection, invalid_request, select_effort_option,
+    select_model_option,
 };
+use crate::live_config::{SETTING_POLLS, poll, wanted};
 use crate::local_engine::EngineInner;
 
 const MODEL_OPTIONS_POLLS: usize = 1_200;
-
-async fn wait_live_session_config(
-    inner: &EngineInner,
-    owner: &RuntimeOwner,
-) -> Option<SessionConfigOverlay> {
-    let mut overlay = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-    for _ in 0..80 {
-        if overlay.is_some() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        overlay = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-    }
-    overlay
-}
 
 pub(crate) async fn apply_session_access_mode(
     inner: &EngineInner,
@@ -42,9 +29,9 @@ pub(crate) async fn apply_session_access_mode(
     let Some(native) = sage_acp_core::session_mode(binding_id, access_mode) else {
         return Ok(());
     };
-    let Some(overlay) = wait_live_session_config(inner, owner).await else {
-        return Err(AppError::InvalidRequest(
-            "Timed out waiting for harness session configuration.".into(),
+    let Some(overlay) = poll(SETTING_POLLS, || inner.live_config(owner)).await else {
+        return Err(invalid_request(
+            "Timed out waiting for harness session configuration.",
         ));
     };
     match overlay.config.select_mode(native) {
@@ -53,27 +40,12 @@ pub(crate) async fn apply_session_access_mode(
             "This harness session does not offer '{native}'; choose another access mode."
         ))),
         ModeSelection::Change { mutation, .. } => {
+            let timed_out = format!("Timed out switching harness session to '{native}'.");
+            let labels = ("access mode", timed_out);
+            let in_mode = |config: &SessionConfig| config.in_mode(native);
             inner
-                .acp
-                .configure_session(ConfigIntent {
-                    owner: owner.clone(),
-                    expected_config_revision: overlay.config_revision,
-                    mutation,
-                })
-                .map_err(|e| AppError::InvalidRequest(format!("set access mode failed: {e:?}")))?;
-            for _ in 0..80 {
-                let ready = inner
-                    .acp
-                    .live_session_config(owner)
-                    .is_some_and(|o| !o.removed && o.config.in_mode(native));
-                if ready {
-                    return Ok(());
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
-            Err(AppError::InvalidRequest(format!(
-                "Timed out switching harness session to '{native}'."
-            )))
+                .change_setting(owner, &overlay, mutation, labels, in_mode)
+                .await
         }
     }
 }
@@ -84,45 +56,41 @@ pub(crate) async fn apply_session_model(
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
 ) -> AppResult<()> {
-    let Some(target) = requested_model.map(str::trim).filter(|m| !m.is_empty()) else {
+    let Some(target) = wanted(requested_model) else {
         return Ok(());
     };
+    let select =
+        |config: &SessionConfig| select_model_option(config, Some(target), existing_model_id);
+    let in_use = |config: &SessionConfig| select(config) == ModelSelection::Current;
     if existing_model_id == Some(target)
-        && inner.acp.live_session_config(owner).is_none_or(|o| {
-            o.removed
-                || select_model_option(&o.config, Some(target), existing_model_id)
-                    == ModelSelection::Current
-        })
+        && inner
+            .live_config(owner)
+            .is_none_or(|live| in_use(&live.config))
     {
         return Ok(());
     }
-    let mut overlay = None;
-    for _ in 0..MODEL_OPTIONS_POLLS {
-        let cur = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-        if let Some(o) = cur
-            && select_model_option(&o.config, Some(target), existing_model_id)
-                != ModelSelection::PendingUnreported
-        {
-            overlay = Some(o);
-            break;
-        }
-        if !inner.acp.session_is_live(owner) {
-            return Err(AppError::InvalidRequest(
-                "The agent stopped while it was starting. Try sending again.".into(),
-            ));
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    let Some(overlay) = overlay else {
-        return Err(AppError::InvalidRequest(
-            "Timed out waiting for harness model options.".into(),
+    let reported = || {
+        let live = inner
+            .live_config(owner)
+            .filter(|live| select(&live.config) != ModelSelection::PendingUnreported);
+        live.map(Some)
+            .or_else(|| (!inner.acp.session_is_live(owner)).then_some(None))
+    };
+    let Some(overlay) = poll(MODEL_OPTIONS_POLLS, reported).await else {
+        return Err(invalid_request(
+            "Timed out waiting for harness model options.",
         ));
     };
-    let mutation = match select_model_option(&overlay.config, Some(target), existing_model_id) {
+    let Some(overlay) = overlay else {
+        return Err(invalid_request(
+            "The agent stopped while it was starting. Try sending again.",
+        ));
+    };
+    let mutation = match select(&overlay.config) {
         ModelSelection::Current => return Ok(()),
         ModelSelection::PendingUnreported => {
-            return Err(AppError::InvalidRequest(
-                "Timed out waiting for harness model options.".into(),
+            return Err(invalid_request(
+                "Timed out waiting for harness model options.",
             ));
         }
         ModelSelection::NotOffered => {
@@ -132,28 +100,10 @@ pub(crate) async fn apply_session_model(
         }
         ModelSelection::Change(mutation) => mutation,
     };
+    let timed_out = format!("Timed out switching session model to '{target}'.");
     inner
-        .acp
-        .configure_session(ConfigIntent {
-            owner: owner.clone(),
-            expected_config_revision: overlay.config_revision,
-            mutation,
-        })
-        .map_err(|e| AppError::InvalidRequest(format!("set model failed: {e:?}")))?;
-    for _ in 0..80 {
-        let ready = inner.acp.live_session_config(owner).is_some_and(|o| {
-            !o.removed
-                && select_model_option(&o.config, Some(target), existing_model_id)
-                    == ModelSelection::Current
-        });
-        if ready {
-            return Ok(());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    Err(AppError::InvalidRequest(format!(
-        "Timed out switching session model to '{target}'."
-    )))
+        .change_setting(owner, &overlay, mutation, ("model", timed_out), in_use)
+        .await
 }
 
 pub(crate) async fn apply_session_effort(
@@ -161,19 +111,13 @@ pub(crate) async fn apply_session_effort(
     owner: &RuntimeOwner,
     effort: Option<&str>,
 ) -> AppResult<bool> {
-    let explicit = effort.map(str::trim).filter(|e| !e.is_empty());
-    let mut overlay = None;
-    for _ in 0..80 {
-        let cur = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-        if let Some(o) = cur
-            && select_effort_option(&o.config, explicit) != EffortSelection::PendingUnreported
-        {
-            overlay = Some(o);
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    let Some(overlay) = overlay else {
+    let explicit = wanted(effort);
+    let reported = || {
+        inner.live_config(owner).filter(|live| {
+            select_effort_option(&live.config, explicit) != EffortSelection::PendingUnreported
+        })
+    };
+    let Some(overlay) = poll(SETTING_POLLS, reported).await else {
         return Ok(explicit.is_none());
     };
     let label = explicit.unwrap_or("default");
@@ -187,26 +131,14 @@ pub(crate) async fn apply_session_effort(
         }
         EffortSelection::Change(mutation) => mutation,
     };
+    let timed_out = format!("Timed out switching thinking effort to '{label}'.");
+    let labels = ("thinking effort", timed_out);
+    let applied =
+        |config: &SessionConfig| select_effort_option(config, explicit) == EffortSelection::Current;
     inner
-        .acp
-        .configure_session(ConfigIntent {
-            owner: owner.clone(),
-            expected_config_revision: overlay.config_revision,
-            mutation,
-        })
-        .map_err(|e| AppError::InvalidRequest(format!("set thinking effort failed: {e:?}")))?;
-    for _ in 0..80 {
-        let ready = inner.acp.live_session_config(owner).is_some_and(|o| {
-            !o.removed && select_effort_option(&o.config, explicit) == EffortSelection::Current
-        });
-        if ready {
-            return Ok(true);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    Err(AppError::InvalidRequest(format!(
-        "Timed out switching thinking effort to '{label}'."
-    )))
+        .change_setting(owner, &overlay, mutation, labels, applied)
+        .await?;
+    Ok(true)
 }
 
 pub(crate) async fn resolve_launch_model_for_session(
@@ -264,8 +196,8 @@ pub(crate) async fn resolve_launch_model_for_session(
                 continue;
             }
             Err(CodexRunError::Timeout) => {
-                return Err(AppError::InvalidRequest(
-                    "Codex is still busy starting another chat. Try again in a moment.".into(),
+                return Err(invalid_request(
+                    "Codex is still busy starting another chat. Try again in a moment.",
                 ));
             }
             prepared => prepared.map_err(model_discovery_failed)?,
@@ -277,7 +209,12 @@ pub(crate) async fn resolve_launch_model_for_session(
         let cleanup_end = tokio::time::Instant::from_std(deadline.cleanup_end());
         match tokio::time::timeout_at(cleanup_end, task).await {
             Ok(Ok(Ok(_))) => break,
-            Ok(Ok(Err(_))) if joined => {}
+            Ok(Ok(Err(error))) if joined => {
+                tracing::debug!(
+                    ?error,
+                    "the Codex start this message waited for ended early"
+                );
+            }
             Ok(Ok(Err(error))) => return Err(model_discovery_failed(error)),
             Ok(Err(error)) => return Err(model_discovery_failed(error)),
             Err(error) => return Err(model_discovery_failed(error)),
@@ -297,7 +234,7 @@ pub(crate) fn resolve_launch_effort_choice(
     parsed_model: Option<&ModelId>,
     effort: Option<&str>,
 ) -> AppResult<Option<sage_acp_service::LaunchEffortChoice>> {
-    let Some(effort) = effort.map(str::trim).filter(|e| !e.is_empty()) else {
+    let Some(effort) = wanted(effort) else {
         return Ok(None);
     };
     let mut model = inner.acp.launch_model(admitted, project_root, parsed_model);
@@ -310,6 +247,11 @@ pub(crate) fn resolve_launch_effort_choice(
         model = inner.acp.launch_model(admitted, project_root, parsed_model);
     }
     let Some(model) = model else {
+        tracing::warn!(
+            binding_id = admitted.binding_id(),
+            effort,
+            "model metadata unavailable on cold start; proceeding with default session effort"
+        );
         return Ok(None);
     };
     if model.effort_levels.is_none() {
@@ -328,8 +270,7 @@ pub(crate) fn resolve_launch_effort_choice(
 
 fn model_discovery_failed(error: impl std::fmt::Debug) -> AppError {
     tracing::warn!(raw_error = ?error, "Codex model discovery failed");
-    AppError::InvalidRequest(
-        "Codex stopped or did not answer while starting. Try again, or check Settings, Harnesses."
-            .into(),
+    invalid_request(
+        "Codex stopped or did not answer while starting. Try again, or check Settings, Harnesses.",
     )
 }

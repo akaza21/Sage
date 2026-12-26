@@ -10,6 +10,7 @@ use std::{
 use sage_acp_protocol::scheduler::{RuntimeOwner, Scheduler};
 use sage_acp_runtime::{JournalHandle, ProjectionPublisher, RuntimeHost, SessionCoordinator};
 use sage_core::limits::LIMITS;
+use sage_core::sync::lock;
 
 use super::{
     AcpService, CodexSessionError, RuntimeSlot, codex_live::PendingCodexRecovery,
@@ -53,41 +54,41 @@ impl LiveLane {
     }
 
     fn recovery_owner(&self) -> Option<RuntimeOwner> {
-        self.codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.codex_recovery)
             .as_ref()
             .and_then(PendingCodexRecovery::owner)
     }
 
     fn has_recovery(&self) -> bool {
-        self.codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
+        lock(&self.codex_recovery).is_some()
+    }
+
+    fn owners(&self) -> impl Iterator<Item = RuntimeOwner> {
+        std::iter::once_with(|| self.runtime.owner())
+            .chain(std::iter::once_with(|| {
+                self.scheduler.active().map(|active| active.tree)
+            }))
+            .chain(std::iter::once_with(|| self.recovery_owner()))
+            .flatten()
     }
 
     pub(super) fn holds(&self, owner: &RuntimeOwner) -> bool {
-        self.runtime.owner().as_ref() == Some(owner)
-            || self
-                .scheduler
-                .active()
-                .is_some_and(|active| &active.tree == owner)
-            || self.recovery_owner().as_ref() == Some(owner)
+        self.owners().any(|held| held == *owner)
     }
 
     fn holds_session(&self, owner: &RuntimeOwner) -> bool {
-        let same = |candidate: &RuntimeOwner| {
-            candidate.project_id == owner.project_id
-                && candidate.chat_id == owner.chat_id
-                && candidate.session_id == owner.session_id
-        };
-        self.runtime.owner().as_ref().is_some_and(same)
-            || self
-                .scheduler
-                .active()
-                .is_some_and(|active| same(&active.tree))
-            || self.recovery_owner().as_ref().is_some_and(same)
+        self.owners().any(|held| {
+            held.project_id == owner.project_id
+                && held.chat_id == owner.chat_id
+                && held.session_id == owner.session_id
+        })
+    }
+
+    fn claim(&self) -> Option<ActivationClaim<'_>> {
+        self.activating
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+            .then(|| ActivationClaim { lane: self })
     }
 
     fn is_free(&self) -> bool {
@@ -177,6 +178,17 @@ impl AcpService {
             .for_owner(owner)
     }
 
+    pub(super) fn latest_live_owner(
+        &self,
+        serves: impl Fn(&RuntimeOwner) -> bool,
+    ) -> Option<RuntimeOwner> {
+        self.lanes
+            .iter()
+            .filter_map(|lane| Some((lane, lane.runtime.owner().filter(|owner| serves(owner))?)))
+            .max_by_key(|(lane, _)| lane.last_activation.load(Ordering::Relaxed))
+            .map(|(_, owner)| owner)
+    }
+
     pub(super) fn live_runtime_count(&self) -> usize {
         self.lanes
             .iter()
@@ -203,24 +215,16 @@ impl AcpService {
             if evicting().is_some_and(|active| self.runs_background_work(&active.tree)) {
                 continue;
             }
-            if lane
-                .activating
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_err()
-            {
+            let Some(claim) = lane.claim() else {
                 continue;
-            }
-            let claim = ActivationClaim { lane };
+            };
             let view = self.lane_at(index);
             let evicted = evicting().and_then(|active| lane.runtime.for_owner(&active.tree).ok());
             if let Some(host) = evicted {
                 let Some(park) = host.claim_idle_park() else {
                     continue;
                 };
-                *view
-                    .eviction
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(park);
+                *lock(&view.eviction) = Some(park);
             }
             lane.last_activation.store(
                 sage_core::time::now_millis().max(0) as u64,
@@ -251,16 +255,7 @@ impl AcpService {
             if active.is_some_and(|active| active.turn_reserved) {
                 return Err(ChatRuntimeRelease::TurnRunning);
             }
-            if lane
-                .activating
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_err()
-            {
-                #[cfg(any(test, feature = "test-support"))]
-                self.observe_lane_busy_for_test(lane);
-                return Err(ChatRuntimeRelease::LaneBusy);
-            }
-            let _claim = ActivationClaim { lane };
+            let _claim = lane.claim().ok_or(ChatRuntimeRelease::LaneBusy)?;
             if !still_wanted() {
                 return Ok(());
             }
@@ -286,8 +281,6 @@ impl AcpService {
                         .is_ok_and(|host| host.has_shutdown_recovery())
                 })
             {
-                #[cfg(any(test, feature = "test-support"))]
-                self.observe_control_running_for_test();
                 return Err(ChatRuntimeRelease::ControlRunning);
             }
             if held.is_some() || lane.recovery_owner().as_ref().is_some_and(same) {
@@ -303,15 +296,9 @@ impl AcpService {
             if Instant::now() >= deadline {
                 break;
             }
-            if !lane.has_recovery()
-                || lane
-                    .activating
-                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                    .is_err()
-            {
+            let Some(_claim) = lane.has_recovery().then(|| lane.claim()).flatten() else {
                 continue;
-            }
-            let _claim = ActivationClaim { lane };
+            };
             let lane = self.lane_at(index);
             if lane.has_replacement_park_recovery() {
                 let _ = lane.shutdown_codex_recovery(deadline);
@@ -320,37 +307,20 @@ impl AcpService {
     }
 
     fn activation_candidates(&self, owner: &RuntimeOwner) -> Vec<usize> {
-        let mut order = Vec::with_capacity(self.lanes.len());
-        let push = |index: usize, order: &mut Vec<usize>| {
-            if !order.contains(&index) {
-                order.push(index);
-            }
-        };
+        let lanes = || self.lanes.iter().enumerate();
         if let Some(index) = self.lanes.iter().position(|lane| lane.holds_session(owner)) {
-            push(index, &mut order);
-            return order;
+            return vec![index];
         }
-        for (index, lane) in self.lanes.iter().enumerate() {
-            if lane.is_free() {
-                push(index, &mut order);
-            }
-        }
-        let mut idle: Vec<(u64, usize)> = self
-            .lanes
-            .iter()
-            .enumerate()
+        let free = lanes().filter(|(_, lane)| lane.is_free());
+        let mut order: Vec<_> = free.map(|(index, _)| index).collect();
+        let mut idle: Vec<_> = lanes()
             .filter(|(index, _)| self.parks_resumably(*index))
             .map(|(index, lane)| (lane.last_activation.load(Ordering::Acquire), index))
             .collect();
         idle.sort_unstable();
-        for (_, index) in idle {
-            push(index, &mut order);
-        }
-        for (index, lane) in self.lanes.iter().enumerate() {
-            if lane.has_recovery() {
-                push(index, &mut order);
-            }
-        }
+        order.extend(idle.into_iter().map(|(_, index)| index));
+        let recovering = lanes().filter(|(_, lane)| lane.has_recovery());
+        order.extend(recovering.map(|(index, _)| index));
         order
     }
 

@@ -1,16 +1,34 @@
-#[cfg(all(any(test, feature = "test-support"), windows))]
-use std::sync::Arc;
-
 use sage_acp_core::RuntimeFactory;
-use sage_acp_protocol::intent::CapabilitySnapshotV1;
-use sage_binding_codex::CodexRuntimeFactory;
+use sage_acp_protocol::{codex_protocol::PINNED_PROTOCOL_IDENTITY, intent::CapabilitySnapshotV1};
+use sage_binding_codex::{
+    CODEX_BINDING_ID, CODEX_SCHEMA_SHA256, CodexBindingRegistration, CodexRuntimeFactory,
+};
 
-use super::{AdmittedBinding, BindingProjectRoot, RegistryAdmissionUnavailable};
+use super::{
+    Admission, AdmittedBinding, AuthProvider, BindingProjectRoot, BindingRecord, ModelProvider,
+    RegistryAdmissionUnavailable, RootPolicy, WireIdentity,
+};
 
-#[cfg(all(any(test, feature = "test-support"), windows))]
-use sage_binding_codex::AdmittedCodexBinding;
+pub(super) fn record(registration: CodexBindingRegistration) -> BindingRecord {
+    BindingRecord {
+        wire: Some(WireIdentity {
+            protocol: PINNED_PROTOCOL_IDENTITY,
+            schema_sha256: CODEX_SCHEMA_SHA256,
+        }),
+        launch_effort: Some(sage_binding_codex::launch_effort_option),
+        model_provider: ModelProvider::CodexAccount,
+        auth_provider: AuthProvider::Codex,
+        ..BindingRecord::new(
+            ("codex", CODEX_BINDING_ID),
+            RootPolicy::Codex,
+            Admission::Codex(registration),
+            launch_factory,
+            capabilities,
+        )
+    }
+}
 
-pub(super) fn launch_factory(
+fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
     mcp: sage_acp_core::McpAdmission,
@@ -21,7 +39,7 @@ pub(super) fn launch_factory(
     Box::new(CodexRuntimeFactory::with_mcp(binding, root, mcp))
 }
 
-pub(super) fn capabilities(
+fn capabilities(
     binding: &AdmittedBinding,
 ) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable> {
     let AdmittedBinding::Codex(binding) = binding else {
@@ -30,16 +48,4 @@ pub(super) fn capabilities(
     binding
         .capability_ceiling()
         .map_err(RegistryAdmissionUnavailable::Codex)
-}
-
-#[cfg(all(any(test, feature = "test-support"), windows))]
-pub(super) fn binding(binding: &AdmittedBinding) -> Option<&Arc<AdmittedCodexBinding>> {
-    match binding {
-        AdmittedBinding::Codex(binding) => Some(binding),
-        AdmittedBinding::ClaudeSdk(_)
-        | AdmittedBinding::StandardAcp { .. }
-        | AdmittedBinding::PiNative(_) => None,
-        #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        AdmittedBinding::Pi(_) => None,
-    }
 }

@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use sage_acp_core::normalized_label_text;
+use sage_acp_core::{MessageFields, normalized_label_text};
 use sage_acp_protocol::intent::{MAX_PLAN_ENTRIES, NormalizedPlanEntry, NormalizedPlanState};
 
 pub(crate) const PI_PLAN_ITEM_ID: &str = "sage:turn-plan";
@@ -8,14 +8,13 @@ const MAX_BRIDGE_PLAN_BYTES: usize = 32_768;
 
 pub(crate) fn parse_bridge_plan(value: &Value) -> Option<Vec<NormalizedPlanEntry>> {
     let raw = value
-        .get("statusText")
-        .and_then(Value::as_str)
+        .text("statusText")
         .filter(|body| body.len() <= MAX_BRIDGE_PLAN_BYTES)?;
     let parsed: Value = serde_json::from_str(raw).ok()?;
-    if parsed.get("version").and_then(Value::as_u64) != Some(1) {
+    if parsed.number("version") != Some(1) {
         return None;
     }
-    let items = parsed.get("entries").and_then(Value::as_array)?;
+    let items = parsed.list("entries")?;
     parse_plan_entries(items)
 }
 
@@ -52,9 +51,7 @@ fn parse_entry_state(obj: &serde_json::Map<String, Value>) -> NormalizedPlanStat
             _ => NormalizedPlanState::Pending,
         };
     }
-    if obj.get("done").and_then(Value::as_bool) == Some(true)
-        || obj.get("completed").and_then(Value::as_bool) == Some(true)
-    {
+    if obj.flag("done") == Some(true) || obj.flag("completed") == Some(true) {
         return NormalizedPlanState::Completed;
     }
     NormalizedPlanState::Pending

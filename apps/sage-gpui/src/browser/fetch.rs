@@ -5,6 +5,8 @@ use std::net::{Ipv6Addr, SocketAddr, TcpStream};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use sage_core::sync::lock;
+
 use sage_host_protocol::id::HostId;
 use url::Url;
 
@@ -53,7 +55,7 @@ pub fn detect_local_dev_servers(ports: &[u16]) -> Vec<u16> {
 /// - Coalesces concurrent callers onto a single in-flight probe.
 pub fn cached_local_dev_servers(ports: &[u16], force_refresh: bool) -> Vec<u16> {
     let (mu, cv) = probe_cache();
-    let mut guard = super::cdp_wire::lock(mu);
+    let mut guard = lock(mu);
     loop {
         if !force_refresh
             && guard.last_ports_key.as_slice() == ports
@@ -81,7 +83,7 @@ pub fn cached_local_dev_servers(ports: &[u16], force_refresh: bool) -> Vec<u16> 
 
     let ports_found = detect_local_dev_servers(ports);
 
-    let mut guard = super::cdp_wire::lock(mu);
+    let mut guard = lock(mu);
     guard.last_ports_key = ports.to_vec();
     guard.last_ports = ports_found.clone();
     guard.cached_at = Some(Instant::now());
@@ -92,7 +94,7 @@ pub fn cached_local_dev_servers(ports: &[u16], force_refresh: bool) -> Vec<u16> 
 
 /// Returns the latest cached local dev-server ports without initiating a network probe.
 pub fn cached_dev_servers_snapshot() -> Vec<u16> {
-    let guard = super::cdp_wire::lock(&probe_cache().0);
+    let guard = lock(&probe_cache().0);
     if guard
         .cached_at
         .is_some_and(|ts| ts.elapsed() < DEV_PROBE_CACHE_TTL)

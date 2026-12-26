@@ -245,21 +245,10 @@ impl WorkbenchState {
                 .map(|p| p.display_text.clone())
                 .unwrap_or_default();
             if self.pending_sends.contains_key(chat_key) || !fallback_prompt.is_empty() {
-                self.record_failed_send_draft(
-                    chat_key.to_owned(),
-                    fallback_prompt,
-                    "Cancelled starting session.".to_owned(),
-                );
+                self.return_unsent_prompt(chat_key, fallback_prompt);
                 self.last_send_errors.remove(chat_key);
-                // Replace the error flag on the cancellation toast so it reads calmly.
-                let listed = &mut self.message_list.messages;
-                for last in [self.toasts.last_mut(), listed.last_mut()]
-                    .into_iter()
-                    .flatten()
-                    .filter(|last| last.message.ends_with("Cancelled starting session."))
-                {
-                    last.is_error = false;
-                }
+                let cancelled = "Cancelled starting session.";
+                self.push_toast(self.named_unless_shown(chat_key, cancelled), false);
             }
             cx.notify();
             return;
@@ -275,6 +264,11 @@ impl WorkbenchState {
         let target_project_id = req.target_project_id.clone();
         let stays_active = !matches!(req.arrival, DraftArrival::ActiveDraft);
         let auto_pin = req.auto_pin;
+        let draft_tabs = if stays_active {
+            Vec::new()
+        } else {
+            self.browser_tabs_of_draft()
+        };
         let left_project = self
             .active_project
             .as_ref()
@@ -345,6 +339,7 @@ impl WorkbenchState {
                                 state.show_active_folder_tabs();
                                 state.active_chat_id = Some(chat_id.clone());
                             }
+                            state.give_browser_tabs(draft_tabs, &chat_id, &project_id);
                             state
                                 .async_refresh
                                 .chat_of_draft
@@ -408,11 +403,19 @@ impl WorkbenchState {
                             .chat_selections
                             .entry(draft_key.to_owned())
                             .or_insert(req.selection);
-                        state.record_failed_send_draft(
-                            draft_key.to_owned(),
-                            req.prompt,
-                            format!("Could not create chat: {err}"),
-                        );
+                        let error = format!("Could not create chat. {}", err.public_message());
+                        let box_is_shown = state.shows_composer()
+                            && !state.message_box_is_covered()
+                            && match state.window_mode {
+                                WorkbenchWindowMode::Surface => draft_key == NEW_THREAD_KEY,
+                                _ => draft_key == DRAFT_CHAT_KEY && state.active_chat_id.is_none(),
+                            };
+                        let draft_key = draft_key.to_owned();
+                        if box_is_shown {
+                            state.return_failed_send(draft_key, req.prompt, error);
+                        } else {
+                            state.record_failed_send_draft(draft_key, req.prompt, error);
+                        }
                         cx.notify();
                     }
                 }

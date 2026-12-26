@@ -1,31 +1,37 @@
-//! Retry-attempt folding (`O4`) and auth-recovery derivation (`O3`) for chronological chat turns.
+//! The rows of a chat: one for each turn, with the failed attempts before it folded.
 
-use gpui::{
-    AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
-};
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use std::collections::HashMap;
+
+use gpui::{AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, px};
+use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::ItemContent;
-use sage_domain::harness::HarnessDefinition;
+use sage_acp_protocol::lifecycle::{Residency, ToolState, TurnState, TurnTerminalReason};
+use sage_acp_store::{ItemContent, TurnProjection};
+use sage_core::text::counted;
+use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessInstallState};
+use sage_ui_model::TurnViewModel;
 
 use super::ChatPane;
-use super::artifact_card::ArtifactCardRenderCtx;
+use super::find_cache::FindMatch;
 use super::folded_attempts::compute_retry_folding;
-use super::header::FindMatch;
-use super::image_cache::ResolvedTurnMedia;
+use super::folds::{flip, fold_header, folds};
+use super::image_cache::TurnImages;
+use super::tool_families::{ToolFamily, tool_family};
 use super::turn::render_turn;
-use super::turn_items::TurnRenderCtx;
+use super::turn_actions::{TurnActionInput, resolve_turn_message_actions};
+use super::turn_ctx::TurnRenderCtx;
+use super::turn_window::{TurnFrame, render_resting_turn};
 use crate::state::{LoadedChat, WorkbenchState, is_edit_made, resolve_harness_id_for_binding};
 use crate::theme::SagePalette;
+use crate::ui::{fold_icon, words};
 
-pub(super) struct LoadedChatBodyProps<'a> {
-    pub chat_id: Option<&'a str>,
-    pub harness_brand: Option<sage_domain::harness::HarnessBrand>,
-    pub active_pid: Option<&'a str>,
+#[derive(Default, PartialEq)]
+pub(super) struct LoadedChatBodyProps {
+    pub chat_id: Option<String>,
+    pub harness_brand: Option<HarnessBrand>,
+    pub active_pid: Option<String>,
     pub active_find: Option<FindMatch>,
-    pub find_query: Option<&'a str>,
+    pub find_query: Option<String>,
     pub shimmer_phase: f32,
 }
 
@@ -39,49 +45,18 @@ fn render_failed_attempts_disclosure(
     palette: &SagePalette,
 ) -> AnyElement {
     let key = format!("{slot_tag}-retries-{turn_id}");
-    let label = if count == 1 {
-        "1 failed attempt".into()
-    } else {
-        format!("{count} failed attempts")
-    };
-    let hover = palette.row_hover;
-    let (toggle_pane, toggle_key) = (pane.clone(), key.clone());
-    let dbg = format!("retry-attempts-{turn_id}");
-    let mut col = v_flex().w_full().min_w_0().gap(px(4.0)).child(
-        h_flex()
-            .id(SharedString::from(key))
-            .debug_selector(move || dbg.clone())
-            .h(px(24.0))
-            .px(px(4.0))
-            .gap(px(6.0))
-            .items_center()
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, cx| {
-                toggle_pane.update(cx, |this, cx| {
-                    if !this.expanded_turns.remove(&toggle_key) {
-                        this.expanded_turns.insert(toggle_key.clone());
-                    }
-                    cx.notify();
-                });
-            })
-            .child(
-                Icon::new(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(11.0))
-                .text_color(palette.text_dim),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(label),
-            ),
-    );
+    let label = counted(count, "failed attempt");
+    let selector = format!("retry-attempts-{turn_id}");
+    let header = fold_header(&key)
+        .debug_selector(|| selector)
+        .h(px(24.0))
+        .gap(px(6.0))
+        .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim))
+        .child(words(12.0, palette.text_muted, label));
+    let header = folds(header, key, pane, palette, |pane, key| {
+        flip(&mut pane.expanded_turns, key);
+    });
+    let mut col = v_flex().w_full().min_w_0().gap(px(4.0)).child(header);
     if open && !attempts.is_empty() {
         let inner = v_flex()
             .flex_1()
@@ -100,208 +75,184 @@ pub(super) struct ChronologicalTurnsRenderArgs<'a> {
     pub chat: &'a LoadedChat,
     pub chat_key: &'a str,
     pub state_snap: &'a WorkbenchState,
-    pub media: &'a ResolvedTurnMedia,
-    pub props: &'a LoadedChatBodyProps<'a>,
+    pub images: &'a [TurnImages],
+    pub props: &'a LoadedChatBodyProps,
     pub chat_running: bool,
     pub has_pending_send: bool,
+    pub cx: &'a App,
+}
+
+/// What goes away when a chat is rewound to before a turn.
+#[derive(Clone, Copy, Default)]
+struct Removed {
+    turns: usize,
+    has_file_changes: bool,
+    has_command_changes: bool,
+    next_turn_has_target: bool,
+}
+
+fn removed_by_rewind(turns: &[(&TurnViewModel, &TurnProjection, bool)]) -> Vec<Removed> {
+    let mut sessions = HashMap::<&str, (Removed, bool)>::new();
+    let removed = turns.iter().rev().map(|(_, turn, _)| {
+        let session = turn.session_id.as_str();
+        let (removed, next_has_target) = sessions.entry(session).or_default();
+        let items = turn.items.as_slice();
+        let changes = items.iter().filter(|item| is_edit_made(item));
+        let changes = changes.filter_map(|item| match &item.content {
+            ItemContent::FileChangeDiff { changes, .. } => Some(changes.as_slice()),
+            _ => None,
+        });
+        for change in changes.flatten() {
+            removed.has_command_changes |= change.by_command;
+            removed.has_file_changes |= !change.by_command;
+        }
+        removed.has_file_changes |= items.iter().any(|item| {
+            let ItemContent::ToolCall { presentation, .. } = &item.content else {
+                return false;
+            };
+            item.tool_state == Some(ToolState::Completed)
+                && tool_family(presentation) == ToolFamily::Edited
+        });
+        removed.turns += 1;
+        removed.next_turn_has_target = std::mem::replace(next_has_target, turn.conversation_target);
+        *removed
+    });
+    let mut removed: Vec<_> = removed.collect();
+    removed.reverse();
+    removed
 }
 
 pub(super) fn render_chronological_turn_rows(
     pane_ref: &ChatPane,
     args: &ChronologicalTurnsRenderArgs<'_>,
+    turn_frame: &mut TurnFrame,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> Vec<(String, AnyElement)> {
     let slot_tag = pane_ref.slot.tag();
     let narrow_pane = pane_ref
         .resize_anchor
-        .measured_width_px()
-        .is_some_and(|w| w < 360.0);
+        .measured_width()
+        .is_some_and(|width| width < px(360.0));
     let chrono_turns = pane_ref.earlier_turns.chronological_turns(args.chat);
     let total_turns = chrono_turns.len();
-    let retry_folding = compute_retry_folding(&chrono_turns);
+    let chat_id = args.props.chat_id.as_deref();
+    let retry_folding = compute_retry_folding(&chrono_turns, args.state_snap.transcript_display);
     let harnesses = &args.state_snap.harnesses;
-    let turn_authors: Vec<Option<&HarnessDefinition>> = chrono_turns
-        .iter()
-        .map(|(_, proj, _)| {
-            std::iter::once(&args.chat.page)
-                .chain(pane_ref.earlier_turns.pages.iter().map(|entry| &entry.page))
-                .flat_map(|page| page.sessions.as_slice())
-                .find(|s| s.id == proj.session_id)
-                .and_then(|s| resolve_harness_id_for_binding(harnesses, s.binding_id.as_str()))
-                .and_then(|hid| harnesses.iter().find(|h| h.id == hid))
-        })
+    let earlier = pane_ref.earlier_turns.pages.iter().map(|entry| &entry.page);
+    let pages = std::iter::once(&args.chat.page).chain(earlier);
+    let author_of = |turn: &TurnProjection| -> Option<&HarnessDefinition> {
+        let mut sessions = pages.clone().flat_map(|page| page.sessions.as_slice());
+        let session = sessions.find(|session| session.id == turn.session_id)?;
+        let id = resolve_harness_id_for_binding(harnesses, session.binding_id.as_str())?;
+        harnesses.iter().find(|harness| harness.id == id)
+    };
+    let authors: Vec<_> = (chrono_turns.iter())
+        .map(|(_, turn, _)| author_of(turn))
         .collect();
     let chosen_harness = args.state_snap.harness_for_chat(args.chat_key);
-    let turn_harnesses: Vec<Option<&HarnessDefinition>> = turn_authors
-        .iter()
-        .map(|author| author.or(chosen_harness))
+    let harness_of = |idx: usize| authors[idx].or(chosen_harness);
+    let mut offset = 0;
+    let base_offsets: Vec<_> = (chrono_turns.iter())
+        .map(|(_, turn, _)| {
+            let before = offset;
+            offset += turn.items.as_slice().len();
+            before
+        })
         .collect();
-    let mut base_offsets = Vec::with_capacity(total_turns);
-    let mut offset = 0usize;
-    for (_, proj, _) in &chrono_turns {
-        base_offsets.push(offset);
-        offset += proj.items.as_slice().len();
-    }
-    // P3-21: precompute per-session suffix turn counts, file-change flags, and next-turn targets in O(n).
-    let (
-        mut turns_removed_from,
-        mut suffix_file_changes,
-        mut suffix_command_changes,
-        mut next_turn_has_target,
-    ) = (
-        vec![0usize; total_turns],
-        vec![false; total_turns],
-        vec![false; total_turns],
-        vec![false; total_turns],
-    );
-    let mut sess_counts = std::collections::HashMap::<&str, usize>::new();
-    let mut sess_files = std::collections::HashMap::<&str, bool>::new();
-    let mut sess_commands = std::collections::HashMap::<&str, bool>::new();
-    let mut sess_next_target = std::collections::HashMap::<&str, bool>::new();
-    for idx in (0..total_turns).rev() {
-        let (_, proj, _) = &chrono_turns[idx];
-        let sid = proj.session_id.as_str();
-        let made = proj.items.as_slice().iter().filter(|it| is_edit_made(it));
-        let changes = made.filter_map(|it| match &it.content {
-            ItemContent::FileChangeDiff { changes, .. } => Some(changes.as_slice()),
-            _ => None,
-        });
-        let mut changes = changes.flatten();
-        let has_commands = sess_commands.get(sid).copied().unwrap_or(false)
-            || changes.clone().any(|change| change.by_command);
-        let this_has_files = changes.any(|change| !change.by_command)
-            || proj.items.as_slice().iter().any(|it| {
-                it.tool_state == Some(sage_acp_protocol::lifecycle::ToolState::Completed)
-                    && matches!(
-                        &it.content,
-                        ItemContent::ToolCall {
-                            presentation: sage_acp_store::ToolPresentation::Edit { .. }
-                                | sage_acp_store::ToolPresentation::Create { .. }
-                                | sage_acp_store::ToolPresentation::Delete { .. }
-                                | sage_acp_store::ToolPresentation::Move { .. },
-                            ..
-                        }
-                    )
-            });
-        let count = sess_counts.get(sid).copied().unwrap_or(0) + 1;
-        let has_files = sess_files.get(sid).copied().unwrap_or(false) || this_has_files;
-        let next_target = sess_next_target.get(sid).copied().unwrap_or(false);
-        sess_counts.insert(sid, count);
-        sess_files.insert(sid, has_files);
-        sess_commands.insert(sid, has_commands);
-        sess_next_target.insert(sid, proj.conversation_target);
-        turns_removed_from[idx] = count;
-        suffix_file_changes[idx] = has_files;
-        suffix_command_changes[idx] = has_commands;
-        next_turn_has_target[idx] = next_target;
-    }
-    let is_auth_recovered = |idx: usize| -> bool {
-        let proj = chrono_turns[idx].1;
-        // P3-1: compute lazily ONLY for AuthRequired turns (O(1) fast path for all other turns).
-        if !proj.terminal_reason.as_ref().is_some_and(|r| {
-            r.kind == sage_acp_protocol::lifecycle::TurnTerminalReason::AuthRequired
-        }) {
+    let removed = removed_by_rewind(&chrono_turns);
+    let is_auth_recovered = |idx: usize| {
+        let turn = chrono_turns[idx].1;
+        let reason = turn.terminal_reason.as_ref();
+        if reason.is_none_or(|reason| reason.kind != TurnTerminalReason::AuthRequired) {
             return false;
         }
-        let hid = turn_harnesses[idx].map(|h| h.id.as_str());
-        let failed_at = proj.terminal_at.unwrap_or(proj.updated_at);
-        let later_ok_here =
-            chrono_turns[idx + 1..]
-                .iter()
-                .enumerate()
-                .any(|(off, (_, later, _))| {
-                    later.state == TurnState::Completed
-                        && (hid.is_none()
-                            || turn_harnesses[idx + 1 + off].map(|h| h.id.as_str()) == hid)
-                });
-        later_ok_here || args.state_snap.harness_auth_recovered_after(hid, failed_at)
+        let harness = harness_of(idx).map(|harness| harness.id.as_str());
+        let failed_at = turn.terminal_at.unwrap_or(turn.updated_at);
+        let mut later = idx + 1..total_turns;
+        later.any(|at| {
+            let same = harness_of(at).map(|harness| harness.id.as_str()) == harness;
+            chrono_turns[at].1.state == TurnState::Completed && (harness.is_none() || same)
+        }) || (args.state_snap).harness_auth_recovered_after(harness, failed_at)
     };
     let citation_marks = super::selection_overlay::transcript_citation_marks(
         args.state_snap,
         args.chat_key,
-        pane_ref.selection.pending_highlight.as_ref(),
+        pane_ref.selection.pending.as_ref(),
         pane,
     );
-    let access_is_read_only = args.props.chat_id.is_some_and(|id| {
+    let access_is_read_only = chat_id.is_some_and(|id| {
         args.state_snap.effective_access_mode_for(id, false) == SessionAccessMode::ReadOnly
     });
-    let make_ctx = |idx: usize, is_latest: bool, hide_user_bubble: bool| -> TurnRenderCtx<'_> {
-        let (_, proj, _) = chrono_turns[idx];
-        let h = turn_harnesses[idx];
-        let sess = args
-            .chat
-            .page
-            .sessions
-            .as_slice()
+    let in_flight = chat_id.is_some_and(|id| args.state_snap.fork_rewind_in_flight.contains(id));
+    let parent_chat_exists = args.chat.page.forked_from.as_ref().is_none_or(|parent| {
+        let projects = args.state_snap.projects.iter();
+        let projects = projects.chain(&args.state_snap.unscoped_chats);
+        let mut chats = projects.flat_map(|project| {
+            let open = project.rail_chats.iter().map(|chat| &chat.id);
+            open.chain(project.rail_archived.iter().map(|chat| &chat.id))
+        });
+        let in_listed = args
+            .state_snap
+            .thread_list()
+            .rows()
             .iter()
-            .find(|s| s.id == proj.session_id);
-        let in_current_session =
-            args.chat.page.current_session_id.as_ref() == Some(&proj.session_id);
-        let has_unloaded_newer = pane_ref.earlier_turns.has_newer_unloaded();
-        let turn_actions = if hide_user_bubble {
-            super::turn_actions::TurnMessageActions::default()
+            .any(|row| row.chat_ids.iter().any(|id| id == parent.as_str()));
+        let in_local_db = args.state_snap.active_host_id().is_local()
+            && sage_acp_store::chat_exists(
+                args.state_snap.runtime.engine().database(),
+                parent.as_str(),
+            )
+            .unwrap_or(false);
+        chats.any(|id| id == parent.as_str()) || in_listed || in_local_db
+    });
+    let actions_of = |idx: usize, is_latest: bool| {
+        let (turn, removed) = (chrono_turns[idx].1, removed[idx]);
+        let page = &args.chat.page;
+        let mut sessions = page.sessions.as_slice().iter();
+        let session = sessions.find(|session| session.id == turn.session_id)?;
+        let in_current_session = page.current_session_id.as_ref() == Some(&turn.session_id);
+        let turn_is_latest = if in_current_session {
+            is_latest && !pane_ref.earlier_turns.has_newer_unloaded()
         } else {
-            let in_flight = args
-                .props
-                .chat_id
-                .is_some_and(|cid| args.state_snap.fork_rewind_in_flight.contains(cid));
-            let parent_chat_exists = args.chat.page.forked_from.as_ref().is_none_or(|pid| {
-                let in_rail = args
-                    .state_snap
-                    .projects
-                    .iter()
-                    .chain(&args.state_snap.unscoped_chats)
-                    .any(|p| {
-                        p.rail_chats.iter().any(|c| c.id == pid.as_str())
-                            || p.rail_archived.iter().any(|c| c.id == pid.as_str())
-                    });
-                let in_listed = args
-                    .state_snap
-                    .thread_list()
-                    .rows()
-                    .iter()
-                    .any(|r| r.chat_ids.iter().any(|id| id == pid.as_str()));
-                in_rail || in_listed
-            });
-            let harness_available = h.is_some_and(|def| {
-                def.install_state == sage_domain::harness::HarnessInstallState::Available.as_str()
-            });
-            // P2-3: evaluate Fork/Rewind against the turn's actual serving session and resumability.
-            sess.map(|s| {
-                super::turn_actions::resolve_turn_message_actions(
-                    super::turn_actions::TurnActionInput {
-                        rewind: s.capabilities.rewind,
-                        turn_state: proj.state,
-                        turn_is_latest: (is_latest && in_current_session && !has_unloaded_newer)
-                            || (!in_current_session
-                                && !next_turn_has_target[idx]
-                                && turns_removed_from[idx] == 1),
-                        turn_has_target: proj.conversation_target,
-                        next_turn_has_target: next_turn_has_target[idx],
-                        turn_in_current_session: in_current_session,
-                        turn_has_file_changes: suffix_file_changes[idx],
-                        turn_has_command_changes: suffix_command_changes[idx],
-                        turns_removed: turns_removed_from[idx],
-                        session_is_hot: s.residency == sage_acp_protocol::lifecycle::Residency::Hot,
-                        session_can_resume: s.next_runtime_epoch.is_some()
-                            || s.runtime_epoch.is_some(),
-                        harness_available,
-                        parent_chat_exists,
-                        in_flight,
-                        read_only: false,
-                        chat_running: args.chat_running,
-                    },
-                )
-            })
-            .unwrap_or_default()
+            !removed.next_turn_has_target && removed.turns == 1
         };
+        Some(resolve_turn_message_actions(TurnActionInput {
+            rewind: session.capabilities.rewind,
+            turn_state: turn.state,
+            turn_is_latest,
+            turn_has_target: turn.conversation_target,
+            next_turn_has_target: removed.next_turn_has_target,
+            turn_in_current_session: in_current_session,
+            turn_has_file_changes: removed.has_file_changes,
+            turn_has_command_changes: removed.has_command_changes,
+            turns_removed: removed.turns,
+            session_is_hot: session.residency == Residency::Hot,
+            session_can_resume: session.next_runtime_epoch.is_some()
+                || session.runtime_epoch.is_some(),
+            harness_available: harness_of(idx).is_some_and(|harness| {
+                harness.install_state == HarnessInstallState::Available.as_str()
+            }),
+            parent_chat_exists,
+            in_flight,
+            read_only: false,
+            chat_running: args.chat_running,
+        }))
+    };
+    let make_ctx = |idx: usize, is_latest: bool, hide_user_bubble: bool| {
+        let harness = harness_of(idx);
+        let turn_actions = (!hide_user_bubble).then(|| actions_of(idx, is_latest));
         TurnRenderCtx {
-            chat_id: args.props.chat_id,
-            harness_id: h.map(|x| x.id.as_str()),
-            harness_brand: h.and_then(|x| x.brand).or(args.props.harness_brand),
-            harness_display_name: h.map(|x| x.name.as_str()),
-            author: turn_authors[idx],
+            pane_ref,
+            pane,
+            palette,
+            chat_id,
+            harness_id: harness.map(|harness| harness.id.as_str()),
+            harness_brand: harness
+                .and_then(|harness| harness.brand)
+                .or(args.props.harness_brand),
+            harness_display_name: harness.map(|harness| harness.name.as_str()),
+            author: authors[idx],
             chat_running: args.chat_running,
             is_latest_turn: is_latest,
             read_only: false,
@@ -310,57 +261,44 @@ pub(super) fn render_chronological_turn_rows(
             hide_user_bubble,
             base_item_idx: base_offsets[idx],
             active_find: args.props.active_find,
-            find_query: args.props.find_query,
+            find_query: args.props.find_query.as_deref(),
             shimmer_phase: args.props.shimmer_phase,
             transcript_display: args.state_snap.transcript_display,
-            turn_actions,
-            viewed_images: &args.media.viewed_images[idx],
-            resolved_images: &args.media.resolved_images[idx],
-            resolved_attachments: &args.media.attachments[idx],
-            resolved_attachment_names: &args.media.attachment_names[idx],
-            turn_items: proj.items.as_slice(),
-            artifact_ctx: ArtifactCardRenderCtx {
-                chat_id: args.props.chat_id,
-                catalog: Some(pane_ref.artifact_card_cache.entries()),
-                thumb_cache: Some(&args.state_snap.html_thumb_cache),
-                narrow_pane,
-            },
+            turn_actions: turn_actions.flatten().unwrap_or_default(),
+            images: &args.images[idx],
+            turn: chrono_turns[idx].1,
+            html_thumbs: Some(&args.state_snap.html_thumb_cache),
+            narrow_pane,
             annotation_marks: citation_marks.as_ref(),
         }
     };
 
     let mut rows = Vec::with_capacity(total_turns);
     for (display_idx, (vm, proj, from_newest_page)) in chrono_turns.iter().enumerate() {
-        if retry_folding.folded_into_next[display_idx] {
+        if retry_folding.without_row[display_idx] {
             continue;
         }
         let prior = &retry_folding.prior_attempts[display_idx];
+        let turn_id = proj.id.as_str().to_owned();
+        let always_drawn = display_idx + 1 == total_turns
+            || pane_ref.turn_window.touched.contains(&turn_id)
+            || args.props.active_find.is_some_and(|found| {
+                found.turn_idx == display_idx || prior.contains(&found.turn_idx)
+            });
+        if let Some(height) = turn_frame.resting_height(proj, always_drawn, args.cx) {
+            rows.push((turn_id, render_resting_turn(height)));
+            continue;
+        }
         let failed_attempts_el = (!prior.is_empty()).then(|| {
-            let retry_key = format!("{slot_tag}-retries-{}", proj.id.as_str());
-            let open = pane_ref.expanded_turns.contains(&retry_key);
-            let rendered = if open {
-                prior
-                    .iter()
-                    .map(|&pidx| {
-                        let (pvm, pproj, _) = &chrono_turns[pidx];
-                        render_turn(
-                            pane_ref,
-                            pvm,
-                            pproj,
-                            &make_ctx(pidx, false, true),
-                            None,
-                            palette,
-                            pane,
-                        )
-                        .into_any_element()
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let open = (pane_ref.expanded_turns).contains(&format!("{slot_tag}-retries-{turn_id}"));
+            let shown = prior.iter().filter(|_| open).map(|&at| {
+                let ctx = make_ctx(at, false, true);
+                render_turn(chrono_turns[at].0, &ctx, None).into_any_element()
+            });
+            let rendered = shown.collect();
             render_failed_attempts_disclosure(
                 slot_tag,
-                proj.id.as_str(),
+                &turn_id,
                 prior.len(),
                 open,
                 rendered,
@@ -370,17 +308,9 @@ pub(super) fn render_chronological_turn_rows(
         });
         let is_latest =
             *from_newest_page && display_idx + 1 == total_turns && !args.has_pending_send;
-        let el = render_turn(
-            pane_ref,
-            vm,
-            proj,
-            &make_ctx(display_idx, is_latest, false),
-            failed_attempts_el,
-            palette,
-            pane,
-        )
-        .into_any_element();
-        rows.push((proj.id.as_str().to_owned(), el));
+        let ctx = make_ctx(display_idx, is_latest, false);
+        let shown = render_turn(vm, &ctx, failed_attempts_el);
+        rows.push((turn_id, shown.into_any_element()));
     }
     rows
 }

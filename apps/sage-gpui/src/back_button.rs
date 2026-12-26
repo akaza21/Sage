@@ -82,11 +82,6 @@ impl BackButton {
         self
     }
 
-    pub fn focus_handle(mut self, handle: FocusHandle) -> Self {
-        self.focus_handle = Some(handle);
-        self
-    }
-
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,

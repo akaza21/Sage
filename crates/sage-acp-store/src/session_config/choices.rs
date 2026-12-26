@@ -1,7 +1,8 @@
 //! The live overlay is never journaled; this table keeps only the value the
 //! harness last confirmed for each mode or option, so a resumed runtime can
 //! reapply it.
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::store::rows::Rows;
+use rusqlite::{Connection, params};
 
 use sage_acp_protocol::contract::{BoundedVec, SageAgentSessionId};
 use sage_acp_protocol::session_config::{
@@ -170,12 +171,10 @@ pub fn restored(
 ) -> AppResult<Option<SessionConfig>> {
     let connection = database.read_connection();
     let snapshot = connection
-        .query_row(
+        .maybe::<String>(
             "SELECT config_json FROM acp_session_config_snapshots WHERE session_id=?1",
             [session.as_str()],
-            |row| row.get::<_, String>(0),
         )
-        .optional()
         .db()?
         .and_then(|json| serde_json::from_str::<SessionConfig>(&json).ok())
         .filter(|config| config.validate().is_ok());
@@ -222,13 +221,11 @@ pub(crate) fn get_in(
 ) -> rusqlite::Result<Option<ConfigMutation>> {
     let (kind, config_id, _) = columns(choice);
     Ok(connection
-        .query_row(
+        .maybe::<String>(
             "SELECT value_json FROM acp_session_config_choices
              WHERE session_id=?1 AND kind=?2 AND config_id=?3",
             params![session.as_str(), kind, config_id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
+        )?
         .and_then(|value_json| from_columns(kind, config_id.to_owned(), &value_json)))
 }
 
@@ -379,13 +376,7 @@ pub fn load(
     )?;
     let rows = statement.query_map(
         params![session.as_str(), SESSION_CONFIG_CHOICES_PER_SESSION as i64],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        },
+        |row| <(String, String, String)>::try_from(row),
     )?;
     let mut choices = Vec::new();
     for row in rows {

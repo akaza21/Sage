@@ -120,6 +120,7 @@ pub(super) fn render_policies_row(
                 )
                 .child(ui::switch_control(
                     format!("remote-host-idle-{idx}"),
+                    "Keep remote daemon alive",
                     keep_alive,
                     p,
                     cx.listener(move |this, _, _, cx| {

@@ -11,10 +11,10 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::{EditorSettings, EditorValue, default_editor_settings};
 
 use super::editor_choices::{EditorOption, GROUPS, OPTIONS};
-use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
+use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker, closing};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{ContextMenu, ContextMenuItem};
+use crate::ui::{ContextMenu, ContextMenuItem, follow_keyboard};
 
 const MODIFIED: &str = "@modified";
 const NARROW_PX: f32 = 640.0;
@@ -316,25 +316,9 @@ impl EditorOptions {
                 )
             }
         };
-        let closes = cx.weak_entity();
-        let menu = ContextMenu {
-            id,
-            width: 200.0,
-            groups,
-            at,
-            host_bounds: &self.bounds,
-        };
-        Some(menu.render(
-            palette,
-            window,
-            move |cx| {
-                let _ = closes.update(cx, |options, cx| {
-                    options.menu = None;
-                    cx.notify();
-                });
-            },
-            cx,
-        ))
+        let menu = ContextMenu::new(id, at, groups).width(200.0);
+        let close = closing(&cx.entity(), |options| options.menu.take().is_some());
+        Some(menu.render(palette, window, close, cx))
     }
 }
 
@@ -387,12 +371,9 @@ impl Render for EditorOptions {
                             .relative()
                             .flex_1()
                             .min_w_0()
-                            .child(
+                            .child(follow_keyboard(
                                 v_flex()
-                                    .id("editor-options-scroll")
                                     .size_full()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&tab.scroll)
                                     .pt(px(12.0))
                                     .pb(px(300.0))
                                     .children(groups)
@@ -404,7 +385,9 @@ impl Render for EditorOptions {
                                                 .child("No Settings Found"),
                                         )
                                     }),
-                            )
+                                "editor-options-scroll",
+                                &tab.scroll,
+                            ))
                             .child(Scrollbar::vertical(&tab.scroll)),
                     ),
             )
@@ -417,7 +400,6 @@ pub(super) fn option_box(palette: SagePalette) -> gpui::Div {
         .mt(px(9.0))
         .h(px(30.0))
         .px(px(8.0))
-        .items_center()
         .rounded(px(6.0))
         .bg(palette.input_bg)
         .border_1()

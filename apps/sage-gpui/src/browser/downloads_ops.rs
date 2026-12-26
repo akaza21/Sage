@@ -3,24 +3,37 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
 
 use sage_browser::{
     DownloadDeadline, DownloadPublishMode, admit_download_folder_before, is_dangerous,
     is_unc_download_path, publish_staged, sanitize_file_name, submit_download,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use std::time::{Duration, Instant};
 
 use super::downloads::{
     DownloadMeta, DownloadsInner, HOST_DOWNLOAD_TAB_ID, IO_DEADLINE,
-    admit_or_default_download_folder, bump_revision, fail_download, lock_downloads,
-    note_download_began, update_copy_progress,
+    admit_or_default_download_folder, bump_revision, cancel_in_browser, fail_download,
+    lock_downloads, note_download_began, push_bounded, update_copy_progress,
 };
 
 const MAX_RECENT_AUTO_EVENTS: usize = 32;
+const SAVE_LINK_WAIT: Duration = Duration::from_secs(30);
+
+pub(super) fn note_link_to_save_as(tab_key: &str) {
+    let link = (tab_key.to_owned(), Instant::now());
+    push_bounded(&mut lock_downloads().links_to_save_as, 32, link);
+}
+
+fn take_link_to_save_as(g: &mut DownloadsInner, tab_key: &str) -> bool {
+    let links = &mut g.links_to_save_as;
+    links.retain(|(_, at)| at.elapsed() <= SAVE_LINK_WAIT);
+    let at = links.iter().position(|(tab, _)| tab == tab_key);
+    at.and_then(|at| links.remove(at)).is_some()
+}
 
 fn check_auto_download_allowed(g: &mut DownloadsInner, tab_key: &str, bucket: &str) -> bool {
     let now = Instant::now();
@@ -41,10 +54,8 @@ fn check_auto_download_allowed(g: &mut DownloadsInner, tab_key: &str, bucket: &s
     {
         return false;
     }
-    if g.recent_auto_starts.len() >= MAX_RECENT_AUTO_EVENTS {
-        g.recent_auto_starts.pop_front();
-    }
-    g.recent_auto_starts.push_back((bucket.to_owned(), now));
+    let start = (bucket.to_owned(), now);
+    push_bounded(&mut g.recent_auto_starts, MAX_RECENT_AUTO_EVENTS, start);
     true
 }
 
@@ -93,12 +104,13 @@ fn on_download_will_begin(guid: &str, frame_id: &str, url: &str, suggested: &str
     } else {
         ""
     };
-    let cancel_bus = {
+    let refused = {
         let mut g = lock_downloads();
         g.ensure_user_provenance();
         let tab_key = g.resolve_gesture_tab_key(frame_id.trim()).to_owned();
         let bucket = super::clear_data::origin_of_url(source_url)
             .map_or_else(|| format!("opaque:{tab_key}"), |o| format!("{tab_key}|{o}"));
+        let asks_where = take_link_to_save_as(&mut g, &tab_key);
         let reject = if !check_auto_download_allowed(&mut g, &tab_key, &bucket) {
             Some("Blocked multiple automatic downloads from this site.".to_owned())
         } else {
@@ -122,6 +134,7 @@ fn on_download_will_begin(guid: &str, frame_id: &str, url: &str, suggested: &str
                             guid: guid.to_owned(),
                             staging_path,
                             dangerous,
+                            asks_where,
                             ..Default::default()
                         },
                     );
@@ -136,13 +149,13 @@ fn on_download_will_begin(guid: &str, frame_id: &str, url: &str, suggested: &str
                 Err(err) => Some(format!("Download blocked: {err}")),
             }
         };
-        reject.and_then(|msg| {
+        reject.map(|msg| {
             g.push_toast_bounded(msg, true);
-            g.host_bus.as_ref().and_then(Weak::upgrade)
+            g.host_bus.clone()
         })
     };
-    if let Some(bus) = cancel_bus {
-        let _ = bus.send_command_async(None, "Browser.cancelDownload", json!({ "guid": guid }));
+    if let Some(host_bus) = refused {
+        cancel_in_browser(host_bus, guid);
     }
     bump_revision();
 }
@@ -159,16 +172,12 @@ fn on_download_progress(guid: &str, received: u64, total: Option<u64>, state: &s
         match state {
             "inProgress" => {}
             "canceled" => {
-                if let Some(meta) = g.meta.get_mut(&id) {
-                    meta.cancel_flag.store(true, Ordering::Release);
-                    remove_path = Some(meta.staging_path.clone());
-                    meta.clear_pending();
-                }
+                remove_path = g.meta.get_mut(&id).map(DownloadMeta::cancel);
                 let _ = g.registry.settle(id, "canceled");
             }
             "completed" => {
                 let dangerous = g.meta.get(&id).is_some_and(|m| m.dangerous);
-                if dangerous || g.ask_download {
+                if dangerous || g.asks_where(id) {
                     if let Some(meta) = g.meta.get_mut(&id) {
                         meta.awaiting_dangerous = dangerous;
                         meta.awaiting_save_as = !dangerous;
@@ -188,9 +197,7 @@ fn on_download_progress(guid: &str, received: u64, total: Option<u64>, state: &s
         }
     }
     if let Some(path) = remove_path {
-        let _ = submit_download(move || {
-            let _ = std::fs::remove_file(path);
-        });
+        remove_file_async(path);
     }
     if let Some(job) = publish_job {
         schedule_publish(job);
@@ -207,27 +214,34 @@ pub(super) struct PublishJob {
     pub cancel: Arc<AtomicBool>,
 }
 
-pub(super) fn prepare_default_publish_job(
-    g: &mut super::downloads::DownloadsInner,
+pub(super) fn prepare_default_publish_job(g: &mut DownloadsInner, id: u64) -> Option<PublishJob> {
+    let (folder, file_name) = (g.download_dir.clone(), g.file_name(id));
+    publish_job(g, id, folder, &file_name, DownloadPublishMode::Unique)
+}
+
+fn publish_job(
+    g: &mut DownloadsInner,
     id: u64,
+    folder: Option<PathBuf>,
+    file_name: &str,
+    mode: DownloadPublishMode,
 ) -> Option<PublishJob> {
-    let file_name = g
-        .registry
-        .entries
-        .get(&id)
-        .map(|e| sanitize_file_name(&e.file_name))
-        .unwrap_or_else(|| "download".to_owned());
-    let folder = g.download_dir.clone();
     let meta = g.meta.get_mut(&id)?;
     meta.begin_publish();
     Some(PublishJob {
         id,
         staging_path: meta.staging_path.clone(),
         folder,
-        file_name,
-        mode: DownloadPublishMode::Unique,
+        file_name: sanitize_file_name(file_name),
+        mode,
         cancel: Arc::clone(&meta.cancel_flag),
     })
+}
+
+pub(super) fn remove_file_async(path: PathBuf) {
+    let _ = submit_download(move || {
+        let _ = std::fs::remove_file(path);
+    });
 }
 
 enum PublishOutcome {
@@ -381,30 +395,21 @@ pub fn complete_save_as_download(id: u64, chosen_path: &Path) -> Result<(), Stri
         .parent()
         .ok_or_else(|| "Choose a local folder for the download.".to_owned())?
         .to_path_buf();
-    let file_name = sanitize_file_name(
-        chosen_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("download"),
-    );
-    let (staging_path, cancel) = {
+    let file_name = chosen_path.file_name().and_then(|name| name.to_str());
+    let job = {
         let mut g = lock_downloads();
-        let meta = g
-            .meta
-            .get_mut(&id)
-            .ok_or_else(|| "Download entry not found.".to_owned())?;
-        meta.begin_publish();
-        meta.retry_save_as_dest = Some(chosen_path.to_path_buf());
-        (meta.staging_path.clone(), Arc::clone(&meta.cancel_flag))
+        let (file_name, mode) = (
+            file_name.unwrap_or("download"),
+            DownloadPublishMode::ReplaceConfirmed,
+        );
+        let job = publish_job(&mut g, id, Some(parent), file_name, mode)
+            .ok_or("Download entry not found.")?;
+        if let Some(meta) = g.meta.get_mut(&id) {
+            meta.retry_save_as_dest = Some(chosen_path.to_path_buf());
+        }
+        job
     };
-    if !schedule_publish(PublishJob {
-        id,
-        staging_path,
-        folder: Some(parent),
-        file_name,
-        mode: DownloadPublishMode::ReplaceConfirmed,
-        cancel,
-    }) {
+    if !schedule_publish(job) {
         return Err("Download worker queue is full.".to_owned());
     }
     bump_revision();

@@ -3,14 +3,14 @@
 
 mod actions;
 mod attachment_io;
-pub(in crate::agent) mod attachment_names;
 mod attachments;
 mod branch_menu;
 mod branch_ops;
+mod busy_send;
 mod carried_summary;
 mod citation_chips;
 mod citation_popover;
-mod context_popover;
+pub(super) mod context_popover;
 pub(crate) mod dispatch;
 mod footer;
 mod inline_popovers;
@@ -21,6 +21,7 @@ mod model_menu;
 mod model_menu_parts;
 pub(super) mod outdated_banner;
 mod pill;
+mod pill_props;
 mod pill_tail;
 mod popover_router;
 mod popovers;
@@ -53,7 +54,9 @@ pub use self::footer::{FooterLayoutSpec, resolve_footer_layout};
 pub use self::inline_popovers::ranked_slash_entries;
 pub use self::model_flyouts::composer_bar_harnesses;
 pub(in crate::agent) use self::project_menu::render_hero_project_popover;
-pub(in crate::agent) use self::voice_bar::render_scrolling_waveform;
+pub(in crate::agent) use self::voice_bar::{
+    dictated_words, redraw_while_dictating, render_scrolling_waveform, round_button,
+};
 pub use self::voice_bar::{split_voice_display_segments, voice_active_word_color};
 
 pub(in crate::agent) type EditCitationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -88,6 +91,7 @@ pub(crate) struct ComposerView {
     pub(super) slot: ChatSlot,
     pane: WeakEntity<ChatPane>,
     pub(super) focus_handle: FocusHandle,
+    pub(super) menu_focus: FocusHandle,
     pub(super) textarea: Entity<TextareaState>,
     pub(super) project_filter_input: Entity<InputState>,
     pub(super) branch_filter_input: Entity<InputState>,
@@ -168,20 +172,11 @@ impl ComposerView {
                 |this, _, ev, win, cx| match ev {
                     InputEvent::Change => cx.notify(),
                     InputEvent::PressEnter { .. } => {
-                        let needle = this
-                            .project_filter_input
-                            .read(cx)
-                            .value()
-                            .trim()
-                            .to_lowercase();
-                        let top_pid = this
-                            .state
-                            .read(cx)
-                            .projects
-                            .iter()
-                            .find(|p| project_matches_query(p, &needle))
-                            .map(|p| p.id.clone());
-                        if let Some(pid) = top_pid {
+                        let needle = this.project_filter_input.read(cx).value();
+                        let needle = needle.trim().to_lowercase();
+                        let mut projects = this.state.read(cx).projects.iter();
+                        let top = projects.find(|p| project_matches_query(p, &needle));
+                        if let Some(pid) = top.map(|p| p.id.clone()) {
                             this.choose_project(Some(&pid), cx);
                             this.close_popover(win, cx);
                         }
@@ -233,12 +228,8 @@ impl ComposerView {
                 this.focused = false;
                 let slot_tag = this.slot.tag();
                 this.state.update(cx, |s, _| {
-                    if s.focused_composer_handle
-                        .as_ref()
-                        .is_some_and(|(tag, _)| *tag == slot_tag)
-                    {
-                        s.focused_composer_handle = None;
-                    }
+                    let focused = &mut s.focused_composer_handle;
+                    focused.take_if(|(tag, _)| *tag == slot_tag);
                 });
                 cx.notify();
             }
@@ -264,6 +255,7 @@ impl ComposerView {
             slot,
             pane,
             focus_handle: cx.focus_handle(),
+            menu_focus: cx.focus_handle(),
             textarea,
             project_filter_input,
             branch_filter_input,
@@ -304,8 +296,18 @@ impl ComposerView {
                 new_branch_sub,
                 input_sub,
                 key_sub,
+                cx.on_focus_lost(window, Self::keep_keyboard),
             ],
         }
+    }
+
+    fn chat_key(&self, cx: &App) -> String {
+        slot_chat_key(self.state.read(cx), self.slot)
+    }
+
+    fn focus_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.textarea.focus_handle(cx);
+        window.focus(&text, cx);
     }
 
     pub(crate) fn textarea_focus_handle(&self, cx: &gpui::App) -> FocusHandle {
@@ -342,8 +344,7 @@ impl ComposerView {
         let next = format!("{cur}{text}");
         set_textarea_value_at_end(&self.textarea, next, window, cx);
         self.persist_current_draft(cx);
-        let fh = self.textarea.focus_handle(cx);
-        window.focus(&fh, cx);
+        self.focus_text(window, cx);
     }
 
     pub(super) fn focus_slot_chat(&self, cx: &mut Context<Self>) {
@@ -360,7 +361,7 @@ impl ComposerView {
     ) {
         if text.is_empty() {
             let old_key = self.active_chat_key.clone();
-            let cur_key = slot_chat_key(self.state.read(cx), self.slot);
+            let cur_key = self.chat_key(cx);
             self.active_chat_key = cur_key.clone();
             self.state.update(cx, |s, _| {
                 s.composer_drafts.remove(&old_key);
@@ -395,11 +396,15 @@ impl ComposerView {
 
     pub(super) fn close_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_popover_silent(cx);
-        let fh = self.textarea.focus_handle(cx);
-        window.focus(&fh, cx);
+        self.focus_text(window, cx);
     }
 
     pub(super) fn close_popover_silent(&mut self, cx: &mut Context<Self>) {
+        self.reset_menus();
+        cx.notify();
+    }
+
+    fn reset_menus(&mut self) {
         self.active_popover = None;
         self.browsing_harness_id = None;
         self.project_anchor_hero = false;
@@ -408,7 +413,6 @@ impl ComposerView {
         self.confirm_full_access = false;
         self.inline_selected_idx = 0;
         self.inline_navigated = false;
-        cx.notify();
     }
 
     pub(super) fn dismiss_popover_silent_if_open(&mut self, cx: &mut Context<Self>) -> bool {

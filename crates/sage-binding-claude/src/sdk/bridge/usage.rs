@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{BridgeEvent, Inbound, SdkBridge};
-use sage_acp_core::NativeRpcReply;
+use sage_acp_core::{MessageFields, NativeRpcReply};
 use sage_acp_protocol::usage::{TurnSpendReport, UsageSnapshot};
 
 const FIVE_HOURS: i64 = 5 * 60;
@@ -43,7 +43,7 @@ impl SdkBridge {
 }
 
 fn count(usage: &Value, key: &str) -> u64 {
-    usage.get(key).and_then(Value::as_u64).unwrap_or(0)
+    usage.number(key).unwrap_or(0)
 }
 
 fn prompt_tokens(usage: &Value) -> Option<u64> {
@@ -69,7 +69,7 @@ pub(super) fn context_window(sdk: &Value) -> Option<u64> {
     sdk.get("modelUsage")?
         .as_object()?
         .values()
-        .filter_map(|usage| usage.get("contextWindow").and_then(Value::as_u64))
+        .filter_map(|usage| usage.number("contextWindow"))
         .max()
 }
 
@@ -91,7 +91,7 @@ pub(super) fn turn_spend(sdk: &Value, high_water: &mut SpendHighWater) -> Option
     let mut primary_model: Option<(String, u64, f64)> = None;
     let mut model_totals: Option<(u64, u64, u64, u64)> = None;
 
-    if let Some(models) = sdk.get("modelUsage").and_then(Value::as_object) {
+    if let Some(models) = sdk.object("modelUsage") {
         let mut model_in = 0_u64;
         let mut model_out = 0_u64;
         let mut model_cr = 0_u64;
@@ -232,10 +232,7 @@ pub(super) fn answered(reply: Option<&Value>, inbound: &mut Inbound) {
 }
 
 fn usage_reply(reply: &Value) -> Option<UsageReply> {
-    match reply
-        .get("rate_limits_available")
-        .and_then(Value::as_bool)?
-    {
+    match reply.flag("rate_limits_available")? {
         false => Some(UsageReply::Unsupported),
         true => limits(reply).map(UsageReply::Limits),
     }
@@ -244,7 +241,7 @@ fn usage_reply(reply: &Value) -> Option<UsageReply> {
 fn limits(reply: &Value) -> Option<UsageSnapshot> {
     let limits = reply.get("rate_limits")?.as_object()?;
     let mut snapshot = UsageSnapshot::default();
-    if let Some(plan) = reply.get("subscription_type").and_then(Value::as_str) {
+    if let Some(plan) = reply.text("subscription_type") {
         snapshot.set_plan(plan);
     }
     let named = WINDOWS
@@ -253,8 +250,7 @@ fn limits(reply: &Value) -> Option<UsageSnapshot> {
             Some((limits.get(key)?, label, minutes, plan_wide))
         });
     let scoped = limits
-        .get("model_scoped")
-        .and_then(Value::as_array)
+        .list("model_scoped")
         .into_iter()
         .flatten()
         .filter_map(|window| {
@@ -270,21 +266,15 @@ fn limits(reply: &Value) -> Option<UsageSnapshot> {
         };
         snapshot.limit_reached |= plan_wide && used >= 100.0;
         let resets_at = window
-            .get("resets_at")
-            .and_then(Value::as_str)
+            .text("resets_at")
             .and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok())
             .map(OffsetDateTime::unix_timestamp);
         snapshot.push(label, used.floor() as i64, Some(minutes), resets_at);
     }
     // Claude Code 2.1.346+ also emits structured `rate_limits.limits[]` entries (`session`,
     // `weekly_all`, `weekly_scoped` with `scope.model.display_name`). Fill any missing windows.
-    for entry in limits
-        .get("limits")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(kind) = entry.get("kind").and_then(Value::as_str) else {
+    for entry in limits.list("limits").into_iter().flatten() {
+        let Some(kind) = entry.text("kind") else {
             continue;
         };
         let (label, minutes, plan_wide): (Option<&str>, i64, bool) = match kind {
@@ -314,8 +304,7 @@ fn limits(reply: &Value) -> Option<UsageSnapshot> {
         };
         snapshot.limit_reached |= plan_wide && used >= 100.0;
         let resets_at = entry
-            .get("resets_at")
-            .and_then(Value::as_str)
+            .text("resets_at")
             .and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok())
             .map(OffsetDateTime::unix_timestamp);
         snapshot.push(label, used.floor() as i64, Some(minutes), resets_at);
@@ -332,9 +321,7 @@ mod tests {
     use super::{parse_usage_probe_outcome, parse_usage_snapshot};
 
     #[test]
-    fn parses_claude_2_1_346_limits_array_model_scoped_and_unavailable_cases() {
-        // Real 2.1.346 reply shape: Fable appears in both `model_scoped` and `limits[]`,
-        // legacy `five_hour` matches `session` — must deduplicate cleanly to 3 windows.
+    fn a_limit_reported_twice_shows_once_and_missing_limits_are_told_apart() {
         let reply = json!({
             "rate_limits_available": true,
             "subscription_type": "max",
@@ -358,28 +345,30 @@ mod tests {
         });
         let snap = parse_usage_snapshot(&reply).expect("parse claude limits");
         assert_eq!(snap.plan.as_deref(), Some("Max"));
-        assert_eq!(snap.windows.len(), 3);
-        assert_eq!(snap.windows[0].used_percent, 14);
-        assert_eq!(snap.windows[1].used_percent, 41);
-        assert_eq!(snap.windows[2].label.as_deref(), Some("Fable"));
-        assert_eq!(snap.windows[2].used_percent, 65);
+        let windows: Vec<_> = snap
+            .windows
+            .iter()
+            .map(|window| (window.label.as_deref(), window.used_percent))
+            .collect();
+        assert_eq!(windows.len(), 3);
+        assert_eq!((windows[0].1, windows[1].1), (14, 41));
+        assert_eq!(windows[2], (Some("Fable"), 65));
 
-        assert_eq!(
-            parse_usage_probe_outcome(&json!({ "rate_limits_available": false })),
-            UsageProbeOutcome::Unavailable
-        );
-        assert_eq!(
-            parse_usage_probe_outcome(
-                &json!({ "rate_limits_available": true, "rate_limits": null })
+        for (reply, expected) in [
+            (
+                json!({ "rate_limits_available": false }),
+                UsageProbeOutcome::Unavailable,
             ),
-            UsageProbeOutcome::TransientFailure
-        );
-        assert_eq!(
-            parse_usage_probe_outcome(&json!({
-                "rate_limits_available": true,
-                "rate_limits": { "five_hour": null, "seven_day": null }
-            })),
-            UsageProbeOutcome::TransientFailure
-        );
+            (
+                json!({ "rate_limits_available": true, "rate_limits": null }),
+                UsageProbeOutcome::TransientFailure,
+            ),
+            (
+                json!({ "rate_limits_available": true, "rate_limits": { "five_hour": null } }),
+                UsageProbeOutcome::TransientFailure,
+            ),
+        ] {
+            assert_eq!(parse_usage_probe_outcome(&reply), expected, "{reply}");
+        }
     }
 }

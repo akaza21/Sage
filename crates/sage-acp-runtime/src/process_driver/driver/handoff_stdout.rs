@@ -1,21 +1,11 @@
 use crate::AdapterBatchJournal;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::ProcessAdapterDriver;
 use crate::process_driver::{
-    DispatchSource, DriverError, DriverMailbox, DriverProgress, ProcessTreeControl, StdinTransport,
-    TreeLeaseOwner,
+    DriverError, DriverMailbox, DriverProgress, HarnessProcess, TreeLeaseOwner,
 };
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     pub(crate) async fn read_handoff_stdout(
         &mut self,
         mailbox: &DriverMailbox,
@@ -38,38 +28,21 @@ where
                 break;
             };
             read = true;
-            let mut produced = match self
+            let mut accepted = self
                 .pump
                 .push_stdout_chunk_deferred(&chunk, now_millis)
-                .await
-            {
-                Ok(produced) => produced,
-                Err(error) => return Err(self.pump_error(error)),
-            };
-            loop {
-                if produced {
-                    progress.accepted_frames += 1;
-                    self.flush_all_ingress(DispatchSource::Ingress, now_millis, &mut progress)
-                        .await?;
-                }
-                if !self.pump.has_pending_stdout_input() {
-                    break;
-                }
-                produced = match self.pump.drain_stdout_deferred(now_millis).await {
-                    Ok(produced) => produced,
-                    Err(error) => return Err(self.pump_error(error)),
-                };
-                if !produced {
-                    break;
-                }
+                .await;
+            while accepted.map_err(|error| self.pump_error(error))? {
+                self.flush_all_ingress(now_millis, &mut progress).await?;
+                accepted = self.pump.drain_stdout_deferred(now_millis).await;
             }
         }
         if read {
-            if let Err(error) = self.pump.flush_deferred().await {
-                return Err(self.pump_error(error));
-            }
-            self.flush_all_ingress(DispatchSource::Ingress, now_millis, &mut progress)
-                .await?;
+            self.pump
+                .flush_deferred()
+                .await
+                .map_err(|error| self.pump_error(error))?;
+            self.flush_all_ingress(now_millis, &mut progress).await?;
         }
         Ok(read)
     }

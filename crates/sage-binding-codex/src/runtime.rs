@@ -1,6 +1,6 @@
 use sage_acp_core::{
     AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressToken, HeldOutput, OutboundFrame,
+    EgressToken, HeldOutput, OrAdapterError, OutboundFrame,
 };
 use sage_acp_protocol::declared_test::DeclaredTestCommands;
 
@@ -70,20 +70,6 @@ pub struct CodexRuntime {
 }
 
 impl CodexRuntime {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn enable_observed_goal_for_test(&mut self) {
-        self.inner.enable_observed_goal_for_test();
-        self.inner.goal_updated(&serde_json::json!({
-            "objective":"Continue bounded work","status":"active",
-            "tokensUsed":0,"timeUsedSeconds":0,"createdAt":1795300000,"updatedAt":1795300005
-        }));
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn learn_child_for_test(&mut self, child: &str) {
-        self.inner.learn_child_for_test(child);
-    }
-
     fn translate(
         &mut self,
         disposition: IngressDisposition,
@@ -112,8 +98,7 @@ impl CodexRuntime {
                         None
                     };
                     if let IncomingEvent::HostToolReply { bytes } = event {
-                        let frame =
-                            OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+                        let frame = OutboundFrame::new(bytes).or_frame()?;
                         self.held
                             .push_egress(
                                 &mut batch,
@@ -194,7 +179,7 @@ impl CodexRuntime {
                 denial: Some(bytes),
             } => Self::duplicate_server_request_batch(bytes),
             IngressDisposition::AutoDeclineServerRequest { bytes } => {
-                let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+                let frame = OutboundFrame::new(bytes).or_frame()?;
                 AdapterBatch::new(
                     vec![AdapterEvent::IgnoredLate],
                     vec![AdapterEgress::new(

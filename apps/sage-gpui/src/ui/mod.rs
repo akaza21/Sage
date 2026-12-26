@@ -4,12 +4,15 @@
 //! uses.
 
 mod cached_view;
+mod can_disable;
 mod context_menu;
 mod controls;
 mod dialog;
 mod icon_button;
 mod key_caps;
+mod keyboard_stop;
 mod menu;
+mod menu_scroll;
 mod motion;
 mod project_mark;
 mod section_heading;
@@ -17,19 +20,23 @@ mod status;
 mod toast;
 
 pub use cached_view::cached_unless_screen_reader;
+pub use can_disable::{CanDisable, ReadAsDisabled};
 pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
-    SegmentSize, action_button, check_mark, confirm_buttons, divider, first_click, inline_pill,
-    outlined_button, section_header, segment_pill, segmented_bar, status_badge, switch_control,
-    switch_track, text_button,
+    SegmentSize, action_button, change_counts, check_mark, confirm_buttons, divider, first_click,
+    fold_icon, inline_pill, outlined_button, section_header, segment_pill, segmented_bar,
+    status_badge, switch_control, switch_track, text_button, tinted_icon, words,
 };
 pub use dialog::{ButtonTone, Dialog, DialogButton, dialog_over_window, modal_card, over_window};
 pub use icon_button::{Labeled, ghost_icon_button, icon_button, panel_icon_button, quiet_button};
 pub use key_caps::key_caps;
-pub(crate) use menu::step_menu_focus;
+pub use keyboard_stop::{KeyboardStop, Named, follow_keyboard, keyboard_ring, on_reached};
+pub(crate) use menu::with_menu_keys;
 pub use menu::{
-    MenuRow, context_menu_separator, context_menu_surface, menu_caption, menu_separator,
+    MenuRow, asks_for_menu, context_menu_separator, context_menu_surface, menu_caption,
+    menu_separator, picks,
 };
+pub use menu_scroll::MenuScroll;
 pub use motion::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH, apply_reduced_motion};
 pub use project_mark::{project_letter_and_color, project_mark};
 pub use section_heading::section_heading;

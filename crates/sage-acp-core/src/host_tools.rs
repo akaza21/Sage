@@ -1,6 +1,5 @@
+use sage_core::artifacts::ArtifactKind;
 use serde_json::Value;
-
-use crate::artifact_types::ArtifactStreamEventV1;
 
 pub const ARTIFACT_TOOL_NAMES: [&str; 5] = [
     "sage_create_artifact",
@@ -17,12 +16,38 @@ pub enum ArtifactToolError {
     Unavailable(String),
 }
 
+impl std::fmt::Display for ArtifactToolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::InvalidParams(message) | Self::Capacity(message) | Self::Unavailable(message)) =
+            self;
+        f.write_str(message)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsavedArtifact {
+    pub tool_call_id: String,
+    pub artifact_id: Option<String>,
+    pub title: Option<String>,
+    pub kind: Option<ArtifactKind>,
+    pub language: Option<String>,
+    pub content: String,
+    pub open: bool,
+    pub is_patch: bool,
+}
+
 pub trait ArtifactCapability: Send + Sync {
     fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError>;
 
-    fn emit_stream(&self, _event: ArtifactStreamEventV1) {}
+    fn show_unsaved(&self, _artifact: UnsavedArtifact) {}
 
-    fn read_latest_content(&self, _artifact_id: &str) -> Option<String> {
+    fn patched_content(
+        &self,
+        _artifact_id: &str,
+        _find: Option<&str>,
+        _replace: Option<&str>,
+        _append: Option<&str>,
+    ) -> Option<String> {
         None
     }
 }
@@ -61,14 +86,15 @@ pub const AGENTS_TOOL_NAMES: &[&str] = &[
 
 pub const HELPER_ARGUMENT: &str = "--sage-browser-mcp-stdio";
 
+pub(crate) fn ends_with_tool(name: &str, tool: &str, separators: &[char]) -> bool {
+    name.strip_suffix(tool)
+        .is_some_and(|server| server.is_empty() || server.ends_with(separators))
+}
+
 pub fn is_agents_tool(name: &str) -> bool {
-    AGENTS_TOOL_NAMES.iter().any(|candidate| {
-        name == *candidate
-            || name.ends_with(&format!("__{candidate}"))
-            || name.ends_with(&format!("_{candidate}"))
-            || name.ends_with(&format!("/{candidate}"))
-            || name.ends_with(&format!(":{candidate}"))
-    })
+    AGENTS_TOOL_NAMES
+        .iter()
+        .any(|tool| ends_with_tool(name, tool, &['_', '/', ':']))
 }
 
 #[cfg(test)]

@@ -1,4 +1,6 @@
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken};
+use sage_acp_core::{
+    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OrAdapterError,
+};
 use sage_acp_protocol::{
     contract::SageServerRequestId, intent::ExternalId, permissions::PermissionDecision,
 };
@@ -24,7 +26,7 @@ impl StandardAcpRuntime {
                 record.reply == PermissionReply::AwaitUser
                     && record.state == PermissionState::Pending
             })
-            .ok_or(AdapterRuntimeError::LaterPermissionMiss)?;
+            .or_later_permission_miss()?;
         let reply = match decision {
             PermissionDecision::AllowOnce => {
                 if record.allow_once_option_id.is_none() {
@@ -42,8 +44,8 @@ impl StandardAcpRuntime {
             PermissionDecision::Ask => return Err(AdapterRuntimeError::Operation),
             PermissionDecision::Answer(_) => return Err(AdapterRuntimeError::UnsupportedCommand),
         };
-        let external = ExternalId::new("permissionRequest", request_id.as_str())
-            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
+        let external =
+            ExternalId::new("permissionRequest", request_id.as_str()).or_later_permission_miss()?;
         let egress = permission_egress(
             &external,
             &record.wire_id,
@@ -70,8 +72,8 @@ impl StandardAcpRuntime {
                     && record.state == PermissionState::Pending
             })
             .ok_or(AdapterRuntimeError::UnsupportedCommand)?;
-        let external = ExternalId::new("permissionRequest", request_id.as_str())
-            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
+        let external =
+            ExternalId::new("permissionRequest", request_id.as_str()).or_later_permission_miss()?;
         let egress = AdapterEgress::new(
             super::outbound(serde_json::json!({
                 "jsonrpc": "2.0",
@@ -94,9 +96,7 @@ impl StandardAcpRuntime {
             }
             return self.commit_permission_deny(request_id, false);
         }
-        let (request_id, replay) = token
-            .deny_request()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let (request_id, replay) = token.deny_request().or_egress_intent()?;
         if !replay && let Some(result) = self.settle_elicitation(request_id, None) {
             return result;
         }
@@ -112,21 +112,18 @@ impl StandardAcpRuntime {
             .permissions
             .get_mut(request_id)
             .filter(|record| record.reply == PermissionReply::Deny)
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+            .or_teardown()?;
         if replay {
             return (record.state == PermissionState::Written)
                 .then_some(())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown);
+                .or_teardown();
         }
         if record.state == PermissionState::Pending {
-            let active = self
-                .active
-                .as_mut()
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+            let active = self.active.as_mut().or_teardown()?;
             let event = active
                 .translator
                 .permission_decline_committed(&record.translator_id)
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+                .or_teardown()?;
             self.deferred.push(event);
             record.state = PermissionState::Committed;
         }
@@ -190,23 +187,15 @@ impl StandardAcpRuntime {
             }
             return Ok(());
         }
-        let id = token
-            .request_id()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let id = token.request_id().or_egress_intent()?;
         if self.title_read_write(id, resolution) || self.native_read_write(id, resolution) {
             return Ok(());
         }
         if !self.pending.contains_key(&id) || self.delivery_unknown.is_some() {
             return Err(AdapterRuntimeError::EgressIntent);
         }
-        if matches!(
-            resolution,
-            EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes
-        ) {
-            let pending = self
-                .pending
-                .remove(&id)
-                .ok_or(AdapterRuntimeError::EgressIntent)?;
+        if resolution.is_unsent() {
+            let pending = self.pending.remove(&id).or_egress_intent()?;
             match pending {
                 PendingRequest::Prompt => self.rollback_prompt(id)?,
                 PendingRequest::SetMode => self.pending_prompt = None,
@@ -238,12 +227,12 @@ impl StandardAcpRuntime {
             .permissions
             .get_mut(request_id)
             .filter(|record| record.reply == PermissionReply::Deny)
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+            .or_teardown()?;
         if replay {
             return (record.state == PermissionState::Written
                 && resolution == EgressResolution::Written)
                 .then_some(())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown);
+                .or_teardown();
         }
         record.state = match (record.state, resolution) {
             (PermissionState::Committed, EgressResolution::Queued)
@@ -269,7 +258,7 @@ impl StandardAcpRuntime {
                     PermissionReply::AllowOnce | PermissionReply::AllowAlways
                 )
             })
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+            .or_egress_intent()?;
         record.state = match (record.state, resolution) {
             (PermissionState::Pending, EgressResolution::Queued)
             | (PermissionState::Queued, EgressResolution::Queued) => PermissionState::Queued,
@@ -290,10 +279,7 @@ impl StandardAcpRuntime {
     }
 
     fn rollback_prompt(&mut self, request_id: u64) -> Result<(), AdapterRuntimeError> {
-        let active = self
-            .active
-            .as_mut()
-            .ok_or(AdapterRuntimeError::EgressIntent)?;
+        let active = self.active.as_mut().or_egress_intent()?;
         if active.turn.as_ref().map(|turn| turn.request_id) != Some(request_id) {
             return Err(AdapterRuntimeError::EgressIntent);
         }

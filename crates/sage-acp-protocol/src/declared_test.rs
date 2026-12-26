@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use sage_core::limits::PREVIEW_LIMITS;
+use sage_core::limits::PACKAGE_SCRIPT_BYTES;
 
 /// The only retained command classification. It deliberately says nothing
 /// about a process exit code or test reporter output.
@@ -35,9 +35,7 @@ impl DeclaredTestCommands {
             .and_then(serde_json::Value::as_object)
             .and_then(|scripts| scripts.get("test"))
             .and_then(serde_json::Value::as_str)
-            .filter(|script| {
-                script.len() <= PREVIEW_LIMITS.script_bytes as usize && !script.contains('\0')
-            })
+            .filter(|script| script.len() <= PACKAGE_SCRIPT_BYTES && !script.contains('\0'))
         else {
             return DeclaredTestCommands::default();
         };

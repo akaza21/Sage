@@ -268,7 +268,6 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
         s.cache_remote_bootstrap(
             iid,
             &BootstrapSnapshot {
-                transition_epoch: 0,
                 projects: vec![ProjectListItem {
                     id: "rem-p1".into(),
                     name: "Remote Repo".into(),
@@ -288,21 +287,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
                     }],
                     rail_archived: Vec::new(),
                 }],
-                unscoped_chats: Vec::new(),
-                project: None,
-                tabs: Vec::new(),
-                archived_chats: Vec::new(),
-                active_tab_id: None,
-                selected_root_id: None,
-                selected_resource: None,
-                harnesses: Vec::new(),
-                session_id: None,
-                selected_harness_id: None,
-                selected_model_id: None,
-                messages: Vec::new(),
-                turn_changes: Vec::new(),
-                recovered_buffers: Vec::new(),
-                recovery_notice: None,
+                ..BootstrapSnapshot::default()
             },
         );
         s.pending_send_turns.insert(
@@ -501,7 +486,6 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
     let cid = SageChatId::parse("rem-c1").unwrap();
     let snap = ResyncSnapshot {
         bootstrap: BootstrapSnapshot {
-            transition_epoch: 0,
             projects: vec![ProjectListItem {
                 id: "rem-p1".into(),
                 name: "Remote Repo".into(),
@@ -521,26 +505,15 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
                 }],
                 rail_archived: Vec::new(),
             }],
-            unscoped_chats: Vec::new(),
             project: Some(ProjectSummary {
                 is_internal: false,
                 id: "rem-p1".into(),
                 name: "Remote Repo".into(),
                 roots: Vec::new(),
             }),
-            tabs: Vec::new(),
-            archived_chats: Vec::new(),
             active_tab_id: Some("rem-c1".into()),
-            selected_root_id: None,
-            selected_resource: None,
-            harnesses: Vec::new(),
-            session_id: None,
             selected_harness_id: Some("codex".into()),
-            selected_model_id: None,
-            messages: Vec::new(),
-            turn_changes: Vec::new(),
-            recovered_buffers: Vec::new(),
-            recovery_notice: None,
+            ..BootstrapSnapshot::default()
         },
         open_requests: Vec::new(),
         visible_pages: Vec::new(),
@@ -622,11 +595,13 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
             .expect("remote dispatch");
 
         let target = PermissionTarget {
-            project_id: pid,
-            chat_id: cid,
-            session_id: owner.session_id.clone(),
+            owner: sage_acp_protocol::scheduler::RuntimeOwner {
+                project_id: pid,
+                chat_id: cid,
+                session_id: owner.session_id.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            },
             turn_id: owner.turn_id.clone(),
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
             request_id: SageServerRequestId::parse("req-1").unwrap(),
             accepts_deny_reason: false,
             is_plan_approval: false,

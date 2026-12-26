@@ -23,7 +23,7 @@ impl WorkbenchState {
                 .dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt.clone(), plan_mode, cx)
                 .is_ok(),
             Some(false) => self
-                .enqueue_prompt(chat_id, prompt.clone(), plan_mode, Vec::new(), cx)
+                .enqueue_prompt(chat_id, prompt.clone(), plan_mode, Vec::new(), None, cx)
                 .map(|id| self.steer_when_declined(chat_id.to_owned(), id, Vec::new(), cx))
                 .is_some(),
             None => {

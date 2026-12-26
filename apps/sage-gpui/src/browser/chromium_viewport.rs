@@ -13,6 +13,8 @@ use super::dom_scripts::{
 };
 use super::viewport_hygiene::emulated_color_scheme_params;
 
+const READY_POLL: Duration = Duration::from_millis(120);
+
 impl ChromiumSession {
     pub(super) fn set_viewport(
         &mut self,
@@ -25,10 +27,6 @@ impl ChromiumSession {
         self.display_scale = vp.display_scale.clamp(1.0, 4.0);
         self.device_scale = vp.device_scale.clamp(0.5, 4.0);
         self.mobile = vp.mobile;
-        // PR03-LIVE-D1: settle with the screencast stopped (no capture echoes), then restart it at
-        // the new max size and drop its forced redraw and repeats (`is_settle_echo`). Above 100%
-        // zoom screencast frames are at host DSF (`W57-P2-2`), so they painted a 1/1.5 frame over
-        // the sharp settle capture and left a static page upscaled.
         let streaming = self.screencast_active;
         let _ = self.stop_screencast();
         if !self.frozen {
@@ -47,8 +45,7 @@ impl ChromiumSession {
         } else {
             thread::sleep(Duration::from_millis(80));
         }
-        let snap = self.capture_frame()?;
-        self.settle_capture_at = Some(Instant::now());
+        let snap = self.capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT)?;
         if streaming {
             let _ = self.start_screencast();
         }
@@ -57,7 +54,7 @@ impl ChromiumSession {
 
     pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
         self.dark_mode = dark_mode;
-        self.send_cdp(
+        self.send_cdp_async(
             "Emulation.setEmulatedMedia",
             emulated_color_scheme_params(dark_mode),
         )?;
@@ -130,7 +127,6 @@ impl ChromiumSession {
     /// or wheel handling), so the woken pane froze on an upscaled compositor-only frame.
     pub(super) fn set_frozen(&mut self, frozen: bool) {
         self.frozen = frozen;
-        self.settle_capture_at = None;
         if frozen {
             let _ = self.stop_screencast();
         } else {
@@ -143,9 +139,10 @@ impl ChromiumSession {
     }
 
     pub(super) fn wait_for_ready_for(&mut self, nav_frame_id: Option<&str>, same_document: bool) {
-        self.settle_capture_at = None;
         let mut deadline = Instant::now() + Duration::from_millis(1200);
         let mut saw_dcl = false;
+        let page_before = self.audio.top_frame_nav_gen;
+        let mut last_asked = Instant::now();
         let mut queued = self.bus.drain_session_events(&self.session_id).into_iter();
         loop {
             let msg = match queued.next() {
@@ -154,17 +151,33 @@ impl ChromiumSession {
                     let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
                         return;
                     };
-                    match self.bus.try_recv_session_event(
-                        &self.session_id,
-                        rem.min(Duration::from_millis(120)),
-                    ) {
+                    match self
+                        .bus
+                        .try_recv_session_event(&self.session_id, rem.min(READY_POLL))
+                    {
                         Ok(m) => m,
                         Err(_) => return,
                     }
                 }
             };
+            let msg = match msg {
+                Some(frame) if frame["method"] == "Page.screencastFrame" => {
+                    let _ = super::media_guard::ack_screencast_frame(
+                        &self.bus,
+                        &self.session_id,
+                        &frame,
+                    );
+                    self.audio.pending_screencast = Some(frame);
+                    if last_asked.elapsed() < READY_POLL {
+                        continue;
+                    }
+                    None
+                }
+                other => other,
+            };
             let Some(msg) = msg else {
-                match self.eval_value("document.readyState") {
+                last_asked = Instant::now();
+                match self.ready_state() {
                     Ok(v) if v.as_str() == Some("complete") => return,
                     Ok(v) if v.as_str() == Some("interactive") => {
                         if std::mem::replace(&mut saw_dcl, true) {
@@ -173,16 +186,14 @@ impl ChromiumSession {
                         deadline = deadline.min(Instant::now() + Duration::from_millis(80));
                     }
                     Err(err) if err.is_transport() => return,
+                    Err(CdpError::Timeout(_)) if self.audio.top_frame_nav_gen == page_before => {
+                        return;
+                    }
                     _ => {}
                 }
                 continue;
             };
             let m = msg["method"].as_str().unwrap_or("");
-            if m == "Page.screencastFrame" {
-                let _ = super::media_guard::ack_screencast_frame(&self.bus, &self.session_id, &msg);
-                self.audio.pending_screencast = Some(msg);
-                continue;
-            }
             let top = nav_frame_id.or(self.audio.top_frame_id.as_deref());
             let fid = msg.pointer("/params/frameId").and_then(Value::as_str);
             let same_top = top.is_some() && fid == top;
@@ -198,6 +209,16 @@ impl ChromiumSession {
                 return;
             }
         }
+    }
+
+    fn ready_state(&self) -> Result<Value, CdpError> {
+        let state = self.bus.send_command_timeout(
+            Some(&self.session_id),
+            "Runtime.evaluate",
+            json!({ "expression": "document.readyState", "returnByValue": true }),
+            super::cdp_pipe::PAGE_ANSWER_TIMEOUT,
+        )?;
+        Ok(state["result"]["value"].clone())
     }
 
     pub(super) fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {

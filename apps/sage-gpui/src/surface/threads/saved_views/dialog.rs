@@ -7,19 +7,23 @@ use gpui::{
 use gpui_base::FocusTrapElement as _;
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, IconNamed, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::SavedThreadView;
 
 use super::super::ThreadsPage;
 use super::super::board::Grouping;
 use super::super::filter::{HostFilter, ProjectFilter};
-use super::super::menus::OpenMenu;
+use super::super::menus::SAVED_VIEWS;
 use super::Rename;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::shell::DismissOverlay;
+use crate::surface::page_menu::menu_id;
+use crate::surface::row_list::ListPage as _;
 use crate::theme::SagePalette;
-use crate::ui::{action_button, confirm_buttons, icon_button};
+use crate::ui::{
+    KeyboardStop as _, Named as _, action_button, confirm_buttons, icon_button, tinted_icon, words,
+};
 
 const DIALOG_PX: f32 = 578.0;
 const DIALOG_TOP_PX: f32 = 182.0;
@@ -56,7 +60,6 @@ impl ThreadsPage {
         let top = DIALOG_TOP_PX.min(f32::from(page.height) * 0.2);
         let name = self.saved_views.name.read(cx).value();
         let current = self.describe_filters(&self.current_view(name.to_string(), cx));
-        let retry = cx.weak_entity();
         let card = popover_surface(&palette)
             .id("saved-views")
             .w(px(width))
@@ -96,13 +99,12 @@ impl ThreadsPage {
                     .px(px(16.0))
                     .pb(px(16.0))
                     .child(self.render_view_rows(palette, cx))
-                    .children(self.saved_views.error.clone().map(|error| {
-                        div()
-                            .mt(px(12.0))
-                            .text_size(px(12.0))
-                            .text_color(palette.danger)
-                            .child(error)
-                    }))
+                    .children(
+                        self.saved_views
+                            .error
+                            .clone()
+                            .map(|error| words(12.0, palette.danger, error).mt(px(12.0))),
+                    )
                     .when(self.saved_views.can_retry(), |body| {
                         body.child(
                             action_button(
@@ -111,11 +113,9 @@ impl ThreadsPage {
                                 IconName::Undo2,
                                 false,
                                 palette,
-                                move |_, window, cx| {
-                                    let _ = retry.update(cx, |this, cx| {
-                                        this.load_saved_views(window, cx);
-                                    });
-                                },
+                                cx.listener(|this, _, window, cx| {
+                                    this.load_saved_views(window, cx);
+                                }),
                             )
                             .self_start()
                             .mt(px(8.0))
@@ -123,25 +123,19 @@ impl ThreadsPage {
                         )
                     })
                     .child(
-                        div()
+                        words(13.0, palette.text_primary, "Save current filters")
                             .mt(px(18.0))
-                            .text_size(px(13.0))
-                            .font_medium()
-                            .text_color(palette.text_primary)
-                            .child("Save current filters"),
+                            .font_medium(),
                     )
                     .child(
-                        div()
+                        words(12.0, palette.text_muted, current)
                             .mt(px(3.0))
                             .mb(px(10.0))
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(palette.text_muted)
-                            .child(current),
+                            .truncate(),
                     )
                     .child(self.render_save_row(palette, cx)),
             )
-            .focus_trap("saved-views-focus", &self.menu_focus);
+            .focus_trap("saved-views-focus", &self.list.menu_focus);
         let page = cx.weak_entity();
         let scrim = anchored().position(point(px(0.0), px(0.0))).child(
             div()
@@ -155,7 +149,7 @@ impl ThreadsPage {
             .inset_0()
             .child(deferred(scrim).with_priority(2))
             .child(render_anchored_popover(
-                OpenMenu::SavedViews.popover_id(),
+                menu_id(SAVED_VIEWS),
                 div().absolute().left(px(left)).top(px(top)),
                 card.into_any_element(),
                 move |cx| {
@@ -169,20 +163,18 @@ impl ThreadsPage {
 
     fn render_save_row(&self, palette: SagePalette, cx: &Context<Self>) -> Div {
         let saved = &self.saved_views;
-        let (view, cancel) = (cx.weak_entity(), cx.weak_entity());
         if let Some(taken) = &saved.replace {
+            let (view, cancel) = (cx.weak_entity(), cx.weak_entity());
+            let question = format!("Replace “{}” with these filters?", taken.name);
             return h_flex()
                 .min_h(px(36.0))
                 .gap(px(9.0))
                 .justify_between()
                 .child(
-                    div()
+                    words(13.0, palette.text_primary, question)
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_size(px(13.0))
-                        .text_color(palette.text_primary)
-                        .child(format!("Replace “{}” with these filters?", taken.name)),
+                        .truncate(),
                 )
                 .child(confirm_buttons(
                     "saved-views-replace",
@@ -234,13 +226,8 @@ impl ThreadsPage {
                     IconName::Plus,
                     name.trim().is_empty(),
                     palette,
-                    move |_, window, cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            this.save_current_view(window, cx);
-                        });
-                    },
+                    cx.listener(|this, _, window, cx| this.save_current_view(window, cx)),
                 )
-                .debug_selector(|| "saved-views-save".to_owned())
                 .h(px(36.0))
                 .tab_index(0)
                 .focus_visible(move |style| style.border_color(palette.accent)),
@@ -255,17 +242,14 @@ impl ThreadsPage {
             } else {
                 ""
             };
-            return div()
+            return words(13.0, palette.text_secondary, text)
                 .px(px(6.0))
                 .py(px(12.0))
-                .text_size(px(13.0))
-                .text_color(palette.text_secondary)
-                .child(text)
                 .into_any_element();
         }
         let rows = saved.views.iter().map(|view| {
             let filters = self.describe_filters(view);
-            let icon = if Grouping::from_label(&view.layout).is_some() {
+            let icon = if Grouping::parse(&view.layout).is_some() {
                 AssetIcon::Columns2
             } else {
                 AssetIcon::ListTree
@@ -278,21 +262,14 @@ impl ThreadsPage {
                 .items_center()
                 .border_1()
                 .border_color(transparent_black())
-                .child(
-                    Icon::new(icon)
-                        .size(px(15.0))
-                        .flex_shrink_0()
-                        .text_color(palette.text_muted),
-                );
+                .child(tinted_icon(icon, 15.0, palette.text_muted).flex_shrink_0());
             if let Some(rename) = saved.rename.as_ref().filter(|r| r.view == view.name) {
                 return row
                     .child(render_new_name(rename, palette))
                     .into_any_element();
             }
-            let selector = format!("saved-view-{}", view.name);
             let [show, rename, delete] = [(); 3].map(|()| view.name.clone());
-            row.id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
+            row.named(format!("saved-view-{}", view.name))
                 .role(Role::Button)
                 .aria_label(view.name.clone())
                 .tab_index(0)
@@ -307,21 +284,12 @@ impl ThreadsPage {
                         .flex_1()
                         .min_w_0()
                         .child(
-                            div()
+                            words(13.5, palette.text_primary, view.name.clone())
                                 .truncate()
-                                .text_size(px(13.5))
                                 .line_height(px(20.0))
-                                .font_medium()
-                                .text_color(palette.text_primary)
-                                .child(view.name.clone()),
+                                .font_medium(),
                         )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(12.0))
-                                .text_color(palette.text_muted)
-                                .child(filters),
-                        ),
+                        .child(words(12.0, palette.text_muted, filters).truncate()),
                 )
                 .child(
                     dialog_icon_button(
@@ -368,32 +336,21 @@ fn render_new_name(rename: &Rename, palette: SagePalette) -> Div {
                 .debug_selector(|| "saved-view-new-name".to_owned())
                 .child(Input::new(&rename.name).small()),
         )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(palette.text_muted)
-                .child("Enter to save"),
-        )
+        .child(words(11.0, palette.text_muted, "Enter to save"))
 }
 
 fn dialog_icon_button(
     id: String,
-    icon: impl IconNamed,
+    icon: impl Into<Icon>,
     label: &'static str,
     palette: SagePalette,
 ) -> Stateful<Div> {
-    let selector = id.clone();
     icon_button(
         SharedString::from(id),
-        Icon::new(icon)
-            .size(px(13.0))
-            .text_color(palette.text_muted),
+        tinted_icon(icon, 13.0, palette.text_muted),
         label,
     )
-    .debug_selector(move || selector.clone())
     .tab_index(0)
-    .border_1()
-    .border_color(transparent_black())
+    .keyboard_outline(&palette)
     .hover(move |style| style.bg(palette.fill_soft))
-    .focus_visible(move |style| style.border_color(palette.accent))
 }

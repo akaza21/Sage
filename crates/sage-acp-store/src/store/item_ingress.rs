@@ -2,28 +2,26 @@ use rusqlite::{Transaction, params};
 
 use sage_acp_core::PayloadWriter;
 use sage_acp_protocol::{
-    contract::{
-        EntityRevision, ProjectionRevision, RuntimeEpoch, SageActivityId, SageAgentSessionId,
-        SageChatId, SageItemId, SageProjectId, SageTurnId,
-    },
+    contract::{EntityRevision, SageActivityId, SageItemId, SageTurnId},
     intent::{ExternalId, NormalizedPayload},
     lifecycle::{ItemLifecycle, ToolState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
 use super::{
-    EntityMutation, MutationDisposition, StoreError,
-    facts::{entity_revision_from_i64, next_projection_revision, publish_projection},
-    state::{item_lifecycle_text, tool_state_text},
+    EntityMutation, StoreError, StoredName,
+    facts::{SessionWrite, commit, turn_params},
+    rows::{Rows, row},
+    store_error::{at_most_one, require},
+    terminal::{applied, duplicate as duplicate_entity},
+    turn_admission::turn_is_live,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemIngressCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
-    pub runtime_epoch: RuntimeEpoch,
     pub external_item_id: ExternalId,
     pub activity_id: Option<SageActivityId>,
     pub payload: NormalizedPayload,
@@ -40,20 +38,8 @@ pub struct EncodedItemPayload {
     digest: String,
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static ENCODE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(super) fn encode_count() -> usize {
-    ENCODE_COUNT.with(std::cell::Cell::get)
-}
-
 impl EncodedItemPayload {
     pub fn encode(payload: &NormalizedPayload) -> Result<Self, StoreError> {
-        #[cfg(test)]
-        ENCODE_COUNT.with(|count| count.set(count.get().saturating_add(1)));
         let mut writer = PayloadWriter::new(LIMITS.wire.normalized_item_bytes as usize, true);
         serde_json::to_writer(&mut writer, payload).map_err(|error| {
             if error.is_io() {
@@ -100,9 +86,7 @@ pub fn apply_item_ingress(
 ) -> Result<ItemIngressMutation, StoreError> {
     let transaction = connection.transaction()?;
     let result = apply_item_ingress_in(&transaction, &command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(result)
 }
 
@@ -158,30 +142,13 @@ fn apply_ingress_in(
     }
     let ordinal = super::item_usage::ensure_capacity(transaction, command, 1, bytes)?;
     if let Some(activity) = &command.activity_id {
-        let valid: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM session_activities WHERE id=?1 AND project_id=?2
-             AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6)",
-            params![
-                activity.as_str(),
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-                command.turn_id.as_str(),
-                command.runtime_epoch.get() as i64
-            ],
-            |row| row.get(0),
+        super::activity_ingress::require_activity(
+            transaction,
+            turn_params![command, activity.as_str()],
+            "activity",
         )?;
-        if !valid {
-            return Err(StoreError::Conflict {
-                resource: "activity",
-            });
-        }
     }
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let write = SessionWrite::begin(transaction, command, command.now_millis)?;
     let item_id = SageItemId::new();
     let terminal = command
         .lifecycle
@@ -192,13 +159,9 @@ fn apply_ingress_in(
          origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
          payload_digest,revision,created_at,updated_at,terminal_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,0,?17,?17,?18)",
-        params![
-            item_id.as_str(),
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64,
+        turn_params![
+            [item_id.as_str()],
+            command,
             ordinal,
             if command.activity_id.is_some() {
                 "harnessActivity"
@@ -206,9 +169,9 @@ fn apply_ingress_in(
                 "primary"
             },
             command.activity_id.as_ref().map(|value| value.as_str()),
-            kind_text(command.payload.kind()),
-            item_lifecycle_text(command.lifecycle),
-            command.tool_state.map(tool_state_text),
+            command.payload.kind().as_str(),
+            command.lifecycle.as_str(),
+            command.tool_state.map(ToolState::as_str),
             command.external_item_id.as_str(),
             payload,
             bytes,
@@ -217,83 +180,51 @@ fn apply_ingress_in(
             terminal
         ],
     )?;
-    super::item_usage::update(transaction, command, 1, bytes)?;
-    super::item_usage::append_fact(transaction, command, &item_id, projection)?;
-    publish_projection(
+    super::usage::record(
         transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
+        command.owner.session_id.as_str(),
+        super::usage::Growth::items(1, bytes),
     )?;
+    write.state_fact("itemIngress", item_id.as_str(), command.lifecycle.as_str())?;
+    write.publish()?;
     Ok(ItemIngressMutation {
         item_id,
-        entity: EntityMutation {
-            revision: EntityRevision::ZERO,
-            projection_revision: projection,
-            disposition: MutationDisposition::Applied,
-        },
+        entity: applied(EntityRevision::ZERO, write.projection),
     })
 }
 
-struct ExistingItem {
-    item_id: String,
-    project_id: String,
-    chat_id: String,
-    turn_id: String,
-    lifecycle: String,
-    tool_state: Option<String>,
-    activity_id: Option<String>,
-    payload_digest: String,
-    payload_bytes: i64,
-    revision: i64,
+row! {
+    struct ExistingItem {
+        item_id: String,
+        project_id: String,
+        chat_id: String,
+        turn_id: String,
+        lifecycle: String,
+        tool_state: Option<String>,
+        activity_id: Option<String>,
+        payload_digest: String,
+        payload_bytes: i64,
+        revision: i64,
+    }
 }
 fn existing_item(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
 ) -> Result<Option<ExistingItem>, StoreError> {
-    let mut statement = transaction.prepare(
+    let matches = transaction.rows(
         "SELECT id,project_id,chat_id,turn_id,lifecycle,tool_state,activity_id,payload_digest,
                 payload_bytes,revision FROM items WHERE session_id=?1 AND runtime_epoch=?2
          AND kind=?3 AND external_item_id=?4 LIMIT 2",
-    )?;
-    let rows = statement.query_map(
         params![
-            command.session_id.as_str(),
-            command.runtime_epoch.get() as i64,
-            kind_text(command.payload.kind()),
+            command.owner.session_id.as_str(),
+            command.owner.runtime_epoch.get() as i64,
+            command.payload.kind().as_str(),
             command.external_item_id.as_str()
         ],
-        |r| {
-            Ok(ExistingItem {
-                item_id: r.get(0)?,
-                project_id: r.get(1)?,
-                chat_id: r.get(2)?,
-                turn_id: r.get(3)?,
-                lifecycle: r.get(4)?,
-                tool_state: r.get(5)?,
-                activity_id: r.get(6)?,
-                payload_digest: r.get(7)?,
-                payload_bytes: r.get(8)?,
-                revision: r.get(9)?,
-            })
-        },
     )?;
-    let mut matches = Vec::with_capacity(2);
-    for row in rows {
-        matches.push(row?);
-    }
-    if matches.len() > 1 {
-        return Err(StoreError::Conflict {
-            resource: "itemIdentity",
-        });
-    }
-    Ok(matches.pop())
+    at_most_one(matches, "itemIdentity")
 }
 
-#[cfg(test)]
-mod tests;
 pub(crate) mod update;
 use update::update_existing;
 
@@ -307,14 +238,10 @@ fn validate_lifecycle(command: &ItemIngressCommand) -> Result<(), StoreError> {
             .tool_state
             .is_some_and(|tool| tool.is_terminal() != command.lifecycle.is_terminal())
     {
-        return Err(StoreError::InvalidTransition {
-            resource: "itemShape",
-        });
+        return Err(StoreError::InvalidTransition("itemShape"));
     }
     if matches!(command.payload, NormalizedPayload::PermissionRequest { .. }) {
-        return Err(StoreError::InvalidTransition {
-            resource: "permissionAtomicIngress",
-        });
+        return Err(StoreError::InvalidTransition("permissionAtomicIngress"));
     }
     Ok(())
 }
@@ -322,52 +249,20 @@ fn verify_turn_owner(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
 ) -> Result<(), StoreError> {
-    let valid: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns t
-         JOIN agent_sessions s ON s.id=t.session_id
-         JOIN session_runtime_epochs e ON e.session_id=t.session_id
-           AND e.runtime_epoch=t.runtime_epoch
-         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
-           AND t.runtime_epoch=?5 AND t.state NOT IN (
-             'completed','interrupted','cancelled','failed','deliveryUnknown'
-           ) AND s.state IN ('ready','active') AND e.state='running')",
-        params![
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64
-        ],
-        |row| row.get(0),
-    )?;
-    if valid {
-        Ok(())
-    } else {
-        Err(StoreError::Conflict {
-            resource: "itemOwner",
-        })
-    }
+    let live = turn_is_live(transaction, &command.owner, command.turn_id.as_str(), None)?;
+    require(live, "itemOwner")
 }
 fn duplicate(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
     existing: ExistingItem,
 ) -> Result<ItemIngressMutation, StoreError> {
-    let projection: i64 = transaction.query_row(
-        "SELECT projection_revision FROM agent_sessions WHERE id=?1",
-        [command.session_id.as_str()],
-        |r| r.get(0),
-    )?;
     Ok(ItemIngressMutation {
         item_id: SageItemId::parse(existing.item_id).map_err(|_| StoreError::Corrupt("item id"))?,
-        entity: EntityMutation {
-            revision: entity_revision_from_i64(existing.revision)?,
-            projection_revision: ProjectionRevision::new(projection as u64)
-                .map_err(|_| StoreError::Corrupt("projection revision"))?,
-            disposition: MutationDisposition::Duplicate,
-        },
+        entity: duplicate_entity(
+            transaction,
+            command.owner.session_id.as_str(),
+            existing.revision,
+        )?,
     })
-}
-fn kind_text(value: sage_acp_protocol::lifecycle::ItemKind) -> &'static str {
-    value.as_str()
 }

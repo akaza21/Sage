@@ -8,23 +8,23 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_ui_model::EditorChatPopoverMode;
 
 use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
-use crate::shell::{NewChat, OpenChatSearch, ToggleOverview, ToggleTerminal, with_keys};
+use crate::shell::{NewChat, OpenChatSearch, ToggleRightPane, ToggleTerminal, with_keys};
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
-use crate::theme::{SagePalette, sage_mark_icon};
-use crate::ui::Labeled as _;
+use crate::theme::{SagePalette, sage_icon};
+use crate::ui::{Labeled as _, picks, tinted_icon};
 
 use super::editor_menus::{ALL_TITLES_VIEWPORT, EditorMenus};
 use super::notch::{Notch, NotchRoom, notch_room};
-pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    SHRINKS_BEFORE_THE_PROJECT, chat_button, chrome_icon_btn, history_buttons, layout_button,
-    render_mode_toggle, render_recording_sign, render_window_controls, right_side_icon,
-    sidebar_button, svg_chrome_btn,
+    bar_button, history_buttons, panel_button, render_mode_toggle, render_recording_sign,
+    render_window_controls, right_side_button, sidebar_button,
 };
 
+const SHRINKS_BEFORE_THE_PROJECT: f32 = 1_000.0;
 const LAYOUT_BUTTONS_VIEWPORT: f32 = 860.0;
 
 fn render_left(
@@ -50,30 +50,22 @@ fn render_left(
     } else {
         snap.thread_title(snap.active_chat_id.as_deref())
     };
-    let (search_st, new_st) = (state.clone(), state.clone());
     h_flex()
         .flex_1()
         .max_w(px(max_width))
         .min_w_0()
         .overflow_hidden()
         .h_full()
-        .items_center()
         .pl(px(8.0))
         .child(
             h_flex()
                 .flex_shrink_0()
-                .items_center()
                 .gap(px(2.0))
                 .occlude()
                 .map(|row| {
                     if is_editor {
-                        row.child(
-                            h_flex()
-                                .w(px(28.0))
-                                .justify_center()
-                                .child(sage_mark_icon(16.0, palette.text_secondary)),
-                        )
-                        .child(menus.clone())
+                        row.child(h_flex().w(px(28.0)).justify_center().child(sage_icon(16.0)))
+                            .child(menus.clone())
                     } else {
                         row.child(sidebar_button(state, snap, palette, cx))
                             .children(history_buttons(state, snap, true, palette, cx))
@@ -81,37 +73,24 @@ fn render_left(
                 })
                 .when(is_agent && collapsed, |row| {
                     row.child(
-                        chrome_icon_btn(
+                        bar_button(
                             "titlebar-chat-search",
                             Icon::new(IconName::Search).size(px(15.0)),
-                            palette.text_secondary,
-                            false,
-                            false,
                             with_keys("Search chats", &OpenChatSearch, cx),
-                            palette,
+                            palette.text_secondary,
                         )
-                        .on_click(move |_, _, cx| {
-                            search_st.update(cx, |s, cx| {
-                                s.overlay = Some(ActiveOverlay::ChatSearch);
-                                cx.notify();
-                            });
-                        }),
+                        .on_click(picks(state, |s, _, cx| {
+                            s.show_overlay(ActiveOverlay::ChatSearch, cx);
+                        })),
                     )
                     .child(
-                        chrome_icon_btn(
+                        bar_button(
                             "titlebar-new-chat",
                             Icon::new(AssetIcon::SquarePen).size(px(15.0)),
-                            palette.text_secondary,
-                            false,
-                            false,
                             with_keys("New chat", &NewChat, cx),
-                            palette,
+                            palette.text_secondary,
                         )
-                        .on_click(move |_, _, cx| {
-                            new_st.update(cx, |s, cx| {
-                                s.create_new_chat(cx);
-                            });
-                        }),
+                        .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
                     )
                 }),
         )
@@ -141,7 +120,7 @@ fn render_left(
                     .gap(px(7.0))
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(sage_mark_icon(14.0, palette.text_secondary))
+                    .child(sage_icon(14.0))
                     .child("Sage"),
             )
         })
@@ -152,7 +131,6 @@ fn render_left(
                     .ml(px(8.0))
                     .min_w_0()
                     .gap(px(7.0))
-                    .items_center()
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.text_secondary)
@@ -193,21 +171,19 @@ fn render_right(
         mode == WorkbenchWindowMode::Editor && viewport >= LAYOUT_BUTTONS_VIEWPORT;
     let has_threads = snap.has_threads();
     let is_agent = mode == WorkbenchWindowMode::Agent;
-    let ov_open = snap.overview_visible();
     let right_open = snap.right_pane_open;
     let has_res = !snap.active_chat_edited_files(false).is_empty();
-    let terminal_open = snap.terminal_open;
     let shows_new_thread =
         mode == WorkbenchWindowMode::Surface && snap.surface_page != SurfacePage::Now;
-    let (ov_st, pane_st, term_st, new_st) =
-        (state.clone(), state.clone(), state.clone(), state.clone());
-
-    let right_svg = right_side_icon(right_open);
+    let pane_label = if right_open {
+        "Hide files & preview"
+    } else {
+        "Show files & preview"
+    };
     let controls = h_flex()
         .relative()
         .flex_shrink_0()
         .h_full()
-        .items_center()
         .gap(px(4.0))
         .pr(px(4.0))
         .occlude()
@@ -216,51 +192,15 @@ fn render_right(
         })
         .when(is_agent, |this| {
             this.child(
-                div().debug_selector(|| "titlebar-overview".into()).child(
-                    svg_chrome_btn(
-                        "titlebar-overview",
-                        "chrome/chat-resources.svg",
-                        16.0,
-                        ov_open,
-                        with_keys("Overview", &ToggleOverview, cx),
-                        palette,
-                    )
-                    .on_click(move |_, window, cx| {
-                        let was_open = ov_st.read(cx).overview_dock.popover_open;
-                        let open_if_collapsed =
-                            crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                                "overview-popover",
-                                was_open,
-                                window,
-                                cx,
-                            );
-                        ov_st.update(cx, |s, cx| s.toggle_overview_with(open_if_collapsed, cx));
-                    }),
-                ),
-            )
-            .child(
                 div()
                     .relative()
-                    .child(
-                        svg_chrome_btn(
-                            "titlebar-right-pane",
-                            right_svg,
-                            16.0,
-                            right_open,
-                            if right_open {
-                                "Hide files & preview"
-                            } else {
-                                "Show files & preview"
-                            },
-                            palette,
-                        )
-                        .on_click(move |_, _, cx| {
-                            pane_st.update(cx, |s, cx| {
-                                let next_open = !s.right_pane_open;
-                                s.set_right_pane(next_open, false, cx);
-                            });
-                        }),
-                    )
+                    .child(right_side_button(
+                        "titlebar-right-pane",
+                        pane_label,
+                        right_open,
+                        state,
+                        palette,
+                    ))
                     .when(!right_open && has_res, |wrap| {
                         wrap.child(
                             div()
@@ -275,25 +215,38 @@ fn render_right(
             )
         })
         .when(shows_layout_buttons, |this| {
-            this.children((viewport >= ALL_TITLES_VIEWPORT).then(|| layout_button(state, palette)))
+            let layout = bar_button(
+                "titlebar-layout",
+                Icon::new(AssetIcon::LayoutPanelLeft).size(px(16.0)),
+                "Customize Layout…",
+                palette.text_secondary,
+            )
+            .debug_selector(|| "titlebar-layout".into())
+            .on_click(picks(state, |s, _, cx| {
+                s.show_overlay(ActiveOverlay::CustomizeLayout, cx);
+            }));
+            let chat = snap.editor_chat().map(|(_, mode)| {
+                right_side_button(
+                    "titlebar-toggle-chat",
+                    with_keys("Toggle chat", &ToggleRightPane, cx),
+                    mode == EditorChatPopoverMode::Docked,
+                    state,
+                    palette,
+                )
+            });
+            this.children((viewport >= ALL_TITLES_VIEWPORT).then_some(layout))
                 .child(sidebar_button(state, snap, palette, cx))
                 .child(
-                    svg_chrome_btn(
+                    panel_button(
                         "titlebar-toggle-bottom-panel",
                         "chrome/panel-bottom.svg",
-                        16.0,
-                        terminal_open,
                         with_keys("Toggle Bottom Panel", &ToggleTerminal, cx),
+                        snap.terminal_open,
                         palette,
                     )
-                    .on_click(move |_, _, cx| {
-                        term_st.update(cx, |s, cx| {
-                            s.terminal_open = !s.terminal_open;
-                            cx.notify();
-                        });
-                    }),
+                    .on_click(picks(state, |s, _, cx| s.toggle_terminal(cx))),
                 )
-                .children(chat_button(state, snap, palette, cx))
+                .children(chat)
         })
         .when(shows_new_thread, |this| {
             this.child(
@@ -307,15 +260,13 @@ fn render_right(
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .labeled(with_keys("New thread", &NewChat, cx))
-                    .child(
-                        Icon::new(AssetIcon::SquarePen)
-                            .size(px(15.0))
-                            .text_color(palette.text_primary),
-                    )
+                    .child(tinted_icon(
+                        AssetIcon::SquarePen,
+                        15.0,
+                        palette.text_primary,
+                    ))
                     .child(div().text_color(palette.text_primary).child("New thread"))
-                    .on_click(move |_, _, cx| {
-                        new_st.update(cx, |s, cx| s.create_new_chat(cx));
-                    }),
+                    .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
             )
         })
         .child(render_mode_toggle(state, mode, has_threads, palette, cx))
@@ -323,12 +274,7 @@ fn render_right(
 
     // Keep the outer spacer non-occluding so the empty right half of the
     // TitleBar remains draggable and double-click maximizable.
-    h_flex()
-        .flex_1()
-        .h_full()
-        .items_center()
-        .justify_end()
-        .child(controls)
+    h_flex().flex_1().h_full().justify_end().child(controls)
 }
 
 fn track_buttons(notch: &Entity<Notch>, buttons: &BoundsCell) -> impl IntoElement {
@@ -365,7 +311,6 @@ pub(crate) fn render_titlebar(
         .flex_shrink_0()
         .w_full()
         .h(px(chrome.height_px))
-        .items_center()
         .bg(palette.window)
         .pl(px(chrome.left_inset_px))
         .child(
@@ -374,7 +319,6 @@ pub(crate) fn render_titlebar(
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .items_center()
                 .justify_between()
                 .window_control_area(WindowControlArea::Drag)
                 .on_mouse_down(MouseButton::Left, |ev, window, _| {

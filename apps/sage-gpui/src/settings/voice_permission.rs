@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, prelude::FluentBuilder, px};
+use gpui::{Context, Div, ParentElement, Styled, prelude::FluentBuilder, px};
 use gpui_component::{IconName, h_flex};
 use sage_voice::{
     MicrophonePermissionStatus as MicPerm, VoicePaths, current_ort_runtime_spec,
@@ -16,15 +16,18 @@ use crate::ui::toast;
 
 #[derive(Debug, Clone)]
 pub(in crate::settings) struct VoiceRuntimeStatus {
-    pub(super) ort_platform: Option<&'static str>,
-    pub(super) ort_library: Option<&'static str>,
-    pub(super) ready: bool,
+    is_supported: bool,
+    pub(in crate::settings) ready: bool,
     pub(super) installed_bytes: u64,
     pub(super) expected_bytes: u64,
     pub(super) mic_permission: MicPerm,
 }
 
 impl VoiceRuntimeStatus {
+    pub(in crate::settings) fn is_supported(&self) -> bool {
+        self.is_supported
+    }
+
     pub(in crate::settings) fn probe(profile_dir: &Path) -> Self {
         let ort = current_ort_runtime_spec();
         let paths = VoicePaths::new(profile_dir.join("voice"));
@@ -32,8 +35,7 @@ impl VoiceRuntimeStatus {
             (paths.is_ready_fast(s), paths.installed_bytes(s))
         });
         Self {
-            ort_platform: ort.map(|s| s.platform_id),
-            ort_library: ort.map(|s| s.library_filename),
+            is_supported: ort.is_some(),
             ready,
             installed_bytes,
             expected_bytes: total_disk_bytes(ort),
@@ -46,7 +48,7 @@ pub(super) fn render_permission_row(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let perm = view
         .voice_probe
         .as_ref()
@@ -72,7 +74,6 @@ pub(super) fn render_permission_row(
         _ => None,
     };
     let controls = h_flex()
-        .items_center()
         .flex_wrap()
         .gap(px(8.0))
         .child(status_badge(perm.badge_label(), bg, fg))
@@ -93,7 +94,7 @@ pub(super) fn render_permission_row(
                 on_click,
             ))
         });
-    setting_row("Microphone Access", desc, palette, controls).into_any_element()
+    setting_row("Microphone Access", desc, palette, controls)
 }
 
 impl SettingsView {

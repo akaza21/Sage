@@ -59,11 +59,6 @@ impl DatabaseError {
     pub fn new(error: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self(Box::new(error))
     }
-
-    /// The driver's error, for callers that tell SQLite failures apart.
-    pub fn downcast_ref<E: std::error::Error + 'static>(&self) -> Option<&E> {
-        self.0.downcast_ref()
-    }
 }
 
 impl std::fmt::Display for DatabaseError {
@@ -165,7 +160,7 @@ impl AppError {
 
     pub fn public_message(&self) -> String {
         match self {
-            Self::InvalidRequest(message) => message.clone(),
+            Self::InvalidRequest(message) | Self::ResourceLimit(message) => message.clone(),
             Self::TaskInterrupted(_) => "Sage could not finish this change; try again.".into(),
             Self::Database(_) => "Sage could not save this change; try again.".into(),
             Self::GitTimedOut {
@@ -210,6 +205,10 @@ impl AppError {
 
 pub type AppResult<T> = Result<T, AppError>;
 
+pub fn refuse<T>(reason: impl Into<String>) -> AppResult<T> {
+    Err(AppError::InvalidRequest(reason.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,7 +240,7 @@ mod tests {
         assert!(!database.public_message().contains("chat_tabs"));
         assert!(database.hides_detail() && interrupted.hides_detail());
         let limit = AppError::ResourceLimit("too many Chats".into());
-        assert_eq!(limit.public_message(), limit.to_string());
+        assert_eq!(limit.public_message(), "too many Chats");
         assert!(!limit.hides_detail() && !refusal.hides_detail());
         let layout = AppError::RepositoryOutsideRoot(RepositoryLayout::NestedRoot);
         assert_eq!(

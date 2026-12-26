@@ -46,10 +46,6 @@ impl HarnessCatalog {
     ) -> Option<HarnessInstallState> {
         match harness_id {
             SIMULATOR_ID => simulator_admission(simulator_in_catalog),
-            #[cfg(all(windows, feature = "fixture"))]
-            "sage-characterization" if self.characterization_available && simulator_in_catalog => {
-                Some(HarnessInstallState::Available)
-            }
             "codex" => Some(self.codex_install_state()),
             custom if sage_acp_core::custom_acp_number(custom).is_some() => {
                 self.custom_acp_install_state(custom)

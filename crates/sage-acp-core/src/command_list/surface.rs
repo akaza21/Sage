@@ -3,22 +3,11 @@ use super::{
 };
 use crate::adapter::AdapterRuntimeError;
 use serde_json::Value;
-use std::sync::Arc;
 
 pub fn update_commands(
     value: &Value,
     session: &str,
-    commands: &mut Arc<CommandState>,
-) -> Result<bool, AdapterRuntimeError> {
-    update_commands_with(value, session, commands, &[], |command| command)
-}
-
-fn update_commands_with(
-    value: &Value,
-    session: &str,
     commands: &CommandState,
-    first: &[AvailableCommand],
-    decorate: impl Fn(Vec<AvailableCommand>) -> Vec<AvailableCommand>,
 ) -> Result<bool, AdapterRuntimeError> {
     if value["params"]["update"]["sessionUpdate"] != "available_commands_update" {
         return Ok(false);
@@ -32,30 +21,7 @@ fn update_commands_with(
     {
         return Err(AdapterRuntimeError::Frame);
     }
-    let parsed = parse_acp(&value["params"]["update"]["availableCommands"]);
-    commands.replace(parsed.map(|listed| {
-        let mut listed = listed;
-        if first.is_empty() {
-            return decorate(listed);
-        }
-        let routed: Vec<_> = first
-            .iter()
-            .map(|own| {
-                let builtin = listed.iter().position(|harness| {
-                    harness.name == own.name && harness.source == CommandSource::Builtin
-                });
-                match builtin {
-                    Some(index) => AvailableCommand {
-                        dispatch: own.dispatch.clone(),
-                        input_hint: own.input_hint.clone(),
-                        ..listed.remove(index)
-                    },
-                    None => own.clone(),
-                }
-            })
-            .collect();
-        decorate(routed.into_iter().chain(listed).collect())
-    }))?;
+    commands.replace(parse_acp(&value["params"]["update"]["availableCommands"]))?;
     Ok(true)
 }
 

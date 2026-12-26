@@ -12,7 +12,7 @@ use super::shape::is_narrow;
 use super::{Layer, Mode, Notch};
 use crate::requests::{RequestCard, RequestChoice, allows, choice_surface, notes_beside, tick};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark};
-use crate::ui::{Status, quiet_button, text_button};
+use crate::ui::{Status, quiet_button, text_button, words};
 
 const MAX_LINE_BYTES: usize = 400;
 
@@ -43,21 +43,15 @@ impl Notch {
             .gap(px(8.0))
             .child(render_status(layer.seq, palette))
             .child(
-                div()
+                words(13.0, palette.text_primary, card.title.clone())
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0))
-                    .font_medium()
-                    .text_color(palette.text_primary)
-                    .child(card.title.clone()),
+                    .font_medium(),
             )
             .child(
-                div()
+                words(12.0, palette.text_muted, place)
                     .min_w(px(40.0))
-                    .truncate()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(place),
+                    .truncate(),
             )
             .child(harness_mark(&card.mark, 12.0, palette))
             .child(div().flex_1())

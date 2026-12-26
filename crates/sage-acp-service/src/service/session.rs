@@ -1,18 +1,19 @@
-use crate::bindings::runtime::NativeRuntime;
-use sage_acp_core::ActivationMode;
+use sage_acp_core::{ActivationMode, ChatRuntimeRelease};
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{ExternalId, ModelId},
     scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::ActivationIntent;
-use sage_acp_store::{ActivateSessionCommand, SessionMutation, StartSessionCommand};
+use sage_acp_store::{
+    ActivateSessionCommand, DurableSessionRow, SessionMutation, StartSessionCommand,
+};
 
 use super::{AcpService, CodexSessionError};
 
 pub(super) struct PreparedActivation {
     pub(super) owner: RuntimeOwner,
-    pub(super) runtime: NativeRuntime,
+    pub(super) runtime: sage_acp_core::NativeRuntime,
     pub(super) intent: ActivationIntent,
     pub(super) launched_full_access: bool,
     pub(super) browser_mcp_guard: Option<super::host::McpListenerGuard>,
@@ -22,24 +23,25 @@ pub(super) struct PreparedActivation {
     pub(super) harness_version: String,
 }
 
-struct DurableSession {
-    binding_id: String,
-    binding_digest: String,
-    harness_version: Option<String>,
-    model_id: Option<String>,
-    external_session_id: Option<String>,
-    resumed_thread: Option<String>,
-    state: String,
-    residency: String,
-}
-
 impl AcpService {
-    fn admit_session_model(
+    fn admit_session_start(
         &self,
         admitted: &crate::service::registry::AdmittedBindingRecord<'_>,
         project_root: &crate::service::registry::BindingProjectRoot,
-        command: &StartSessionCommand,
+        command: &mut StartSessionCommand,
     ) -> Result<(), CodexSessionError> {
+        let identity = admitted.identity();
+        if command.binding_id.as_str() != admitted.binding_id() {
+            return Err(CodexSessionError::Intent);
+        }
+        project_root
+            .revalidate()
+            .map_err(|_| CodexSessionError::Intent)?;
+        command.binding_digest = identity.binding_digest_hex.to_owned();
+        command.harness_version = (!identity.harness_version.is_empty())
+            .then(|| SafeText::new("harnessVersion", identity.harness_version))
+            .transpose()
+            .map_err(|_| CodexSessionError::Intent)?;
         let model = command.model_id.as_ref();
         if !admitted
             .has_model_discovery()
@@ -64,19 +66,7 @@ impl AcpService {
         project_root: &crate::service::registry::BindingProjectRoot,
         mut command: StartSessionCommand,
     ) -> Result<SessionMutation, CodexSessionError> {
-        let identity = admitted.identity();
-        if command.binding_id.as_str() != admitted.binding_id() {
-            return Err(CodexSessionError::Intent);
-        }
-        project_root
-            .revalidate()
-            .map_err(|_| CodexSessionError::Intent)?;
-        self.admit_session_model(&admitted, project_root, &command)?;
-        command.binding_digest = identity.binding_digest_hex.to_owned();
-        command.harness_version = (!identity.harness_version.is_empty())
-            .then(|| SafeText::new("harnessVersion", identity.harness_version))
-            .transpose()
-            .map_err(|_| CodexSessionError::Intent)?;
+        self.admit_session_start(&admitted, project_root, &mut command)?;
         self.session_starts
             .start_session(command)
             .await
@@ -164,24 +154,14 @@ impl AcpService {
     ) -> Result<PreparedActivation, CodexSessionError> {
         let registered_binding_id = admitted.binding_id();
         let identity = admitted.identity();
-        if !project_root.project_matches(&command.project_id) {
+        if !project_root.project_matches(&command.owner.project_id) {
             return Err(CodexSessionError::Intent);
         }
         project_root.revalidate().map_err(|_| {
             CodexSessionError::LaunchSetup(super::CodexLaunchSetupError::ProjectRoot)
         })?;
-        let owner = RuntimeOwner {
-            project_id: command.project_id.clone(),
-            chat_id: command.chat_id.clone(),
-            session_id: command.session_id.clone(),
-            runtime_epoch: command.runtime_epoch,
-        };
-        let session = load_durable_session(
-            &self.database,
-            &owner.project_id,
-            &owner.chat_id,
-            &owner.session_id,
-        )?;
+        let owner = command.owner.clone();
+        let session = load_durable_session(&self.database, &owner)?;
         validate_session_identity(
             &session,
             registered_binding_id,
@@ -206,10 +186,7 @@ impl AcpService {
         let intent = ActivationIntent {
             binding_digest: identity.binding_digest,
             artifact_digest: command.artifact_digest.clone(),
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
+            owner: owner.clone(),
             mode,
             curated_ceiling: ceiling.clone(),
             sage_policy: ceiling,
@@ -261,8 +238,7 @@ impl AcpService {
         let runtime = admitted
             .into_factory_with_full_access(project_root, mcp, launched_full_access)
             .construct(owner.runtime_epoch, owner.session_id.clone())
-            .map_err(CodexSessionError::from_launch_preparation)?
-            .into_lanes();
+            .map_err(CodexSessionError::from_launch_preparation)?;
         Ok(PreparedActivation {
             owner,
             runtime,
@@ -277,30 +253,36 @@ impl AcpService {
     }
 }
 
+pub(super) fn binding_of(
+    database: &sage_db::database::Database,
+    owner: &RuntimeOwner,
+) -> Option<String> {
+    load_durable_session(database, owner)
+        .ok()
+        .map(|session| session.binding_id)
+}
+
 fn load_durable_session(
     database: &sage_db::database::Database,
-    project_id: &sage_acp_protocol::contract::SageProjectId,
-    chat_id: &sage_acp_protocol::contract::SageChatId,
-    session_id: &sage_acp_protocol::contract::SageAgentSessionId,
-) -> Result<DurableSession, CodexSessionError> {
-    let row = sage_acp_store::durable_session_row(
+    owner: &RuntimeOwner,
+) -> Result<DurableSessionRow, CodexSessionError> {
+    sage_acp_store::durable_session_row(
         database,
-        project_id.as_str(),
-        chat_id.as_str(),
-        session_id.as_str(),
+        owner.project_id.as_str(),
+        owner.chat_id.as_str(),
+        owner.session_id.as_str(),
     )
     .map_err(|_| CodexSessionError::Intent)?
-    .ok_or(CodexSessionError::Intent)?;
-    Ok(DurableSession {
-        binding_id: row.binding_id,
-        binding_digest: row.binding_digest,
-        harness_version: row.harness_version,
-        model_id: row.model_id,
-        external_session_id: row.external_session_id,
-        state: row.state,
-        residency: row.residency,
-        resumed_thread: row.resumed_thread,
-    })
+    .ok_or(CodexSessionError::Intent)
+}
+
+fn release_refusal(release: ChatRuntimeRelease, running: &'static str) -> CodexSessionError {
+    match release {
+        ChatRuntimeRelease::TurnRunning => CodexSessionError::PromptRefused(running),
+        ChatRuntimeRelease::LaneBusy
+        | ChatRuntimeRelease::ControlRunning
+        | ChatRuntimeRelease::Unsettled => CodexSessionError::Recovery,
+    }
 }
 
 fn pending_cut(
@@ -316,7 +298,7 @@ fn pending_cut(
 }
 
 fn activation_mode(
-    session: DurableSession,
+    session: DurableSessionRow,
     native_root: String,
     model: Option<ModelId>,
     rewind_at: Option<String>,
@@ -350,7 +332,7 @@ fn activation_mode(
 }
 
 fn validate_session_identity(
-    session: &DurableSession,
+    session: &DurableSessionRow,
     binding_id: &str,
     binding_digest: &str,
     harness_version: &str,
@@ -361,17 +343,29 @@ fn validate_session_identity(
     {
         return Ok(());
     }
-    if session.binding_id != binding_id
-        || session.binding_digest != binding_digest
-        || session.harness_version.as_deref().unwrap_or_default() != harness_version
-    {
+    if session.binding_id != binding_id {
         return Err(CodexSessionError::Intent);
     }
-    Ok(())
+    let used = session.harness_version.as_deref().unwrap_or_default();
+    if session.binding_digest == binding_digest && used == harness_version {
+        return Ok(());
+    }
+    if session.external_session_id.is_none() && session.resumed_thread.is_none() {
+        return Err(CodexSessionError::LaunchSetup(
+            super::CodexLaunchSetupError::RunnerStartSessionNotFound,
+        ));
+    }
+    if head_continuation::precedes(harness_version, used) {
+        return Err(CodexSessionError::OlderAgent {
+            used: used.to_owned(),
+            installed: harness_version.to_owned(),
+        });
+    }
+    Err(CodexSessionError::OtherAgentCopy)
 }
 
 mod access_recycle;
 pub(in crate::service) use access_recycle::run_async_in_place;
 mod head_continuation;
 mod switch;
-pub(super) use head_continuation::{next_runtime_epoch, store_error};
+pub(super) use head_continuation::next_runtime_epoch;

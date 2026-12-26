@@ -39,8 +39,9 @@ impl WorkbenchState {
             return;
         }
         let outgoing_id = self.hosts.active_host_id;
-        let outgoing_chat_id = self.active_chat_id.clone();
-        self.save_right_pane_tabs_for_chat(outgoing_chat_id.as_deref());
+        if let Some(outgoing_chat_id) = self.active_chat_id.clone() {
+            self.save_right_pane_tabs(outgoing_chat_id);
+        }
         let outgoing_snap = self.take_active_host_workspace();
         self.hosts.workspaces.insert(outgoing_id, outgoing_snap);
 
@@ -55,8 +56,7 @@ impl WorkbenchState {
         self.async_refresh.repo_project = None;
         self.async_refresh.repo_generation = 0;
 
-        self.sync_right_pane_browser_tabs_for_active_project();
-        self.restore_right_pane_tabs_for_chat(self.active_chat_id.clone().as_deref());
+        self.sync_right_pane_tabs();
         self.rail_revision = self.rail_revision.wrapping_add(1);
         self.projection_revision = self.projection_revision.wrapping_add(1);
         self.git_revision = self.git_revision.wrapping_add(1);
@@ -104,7 +104,7 @@ impl WorkbenchState {
             editor_tabs: std::mem::take(&mut self.editor_tabs),
             active_editor_tab_id: self.active_editor_tab_id.take(),
             browser_tabs: std::mem::take(&mut self.browser_tabs),
-            right_pane_tabs_by_chat: std::mem::take(&mut self.right_pane_tabs_by_chat),
+            chat_right_pane_tabs: std::mem::take(&mut self.chat_right_pane_tabs),
         }
     }
 
@@ -130,7 +130,7 @@ impl WorkbenchState {
         self.editor_tabs = snap.editor_tabs;
         self.active_editor_tab_id = snap.active_editor_tab_id;
         self.browser_tabs = snap.browser_tabs;
-        self.right_pane_tabs_by_chat = snap.right_pane_tabs_by_chat;
+        self.chat_right_pane_tabs = snap.chat_right_pane_tabs;
     }
 
     pub fn select_or_connect_saved_host(&mut self, host_id: String, cx: &mut Context<Self>) {

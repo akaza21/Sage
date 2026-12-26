@@ -1,34 +1,29 @@
 mod items;
-mod level;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    transparent_black,
+    AnyElement, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
-use self::items::{Contents, MenuItem, Run, TITLES};
-use self::level::{Level, ROW_HEIGHT};
+use self::items::{Contents, TITLES, submenu};
 use crate::editor::EditorView;
 use crate::popover::{
-    BoundsCell, PopoverDismissRegistry, PopoverPlacement, anchor_from_button_bounds,
-    bounds_tracker, clamp_popover_rect, render_anchored_popover,
+    BoundsCell, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker, closing,
 };
 use crate::state::WorkbenchState;
 use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, MenuRow, context_menu_separator, context_menu_surface};
+use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _};
 
-const POPOVER: &str = "editor-menu";
-const SUBMENU_OVERLAP: f32 = 5.0;
-const WINDOW_MARGIN: f32 = 8.0;
 pub(super) const ALL_TITLES_VIEWPORT: f32 = 1240.0;
 
 struct OpenMenu {
     title: Option<usize>,
-    levels: Vec<Level>,
+    groups: Vec<Vec<ContextMenuItem>>,
+    picks_first: bool,
+    focus_before: Option<FocusHandle>,
 }
 
 pub(super) struct EditorMenus {
@@ -36,9 +31,6 @@ pub(super) struct EditorMenus {
     editor: Entity<EditorView>,
     terminal: Entity<TerminalDock>,
     open: Option<OpenMenu>,
-    focus: FocusHandle,
-    focus_before: Option<FocusHandle>,
-    bar: BoundsCell,
     buttons: [BoundsCell; TITLES.len()],
 }
 
@@ -47,22 +39,18 @@ impl EditorMenus {
         state: Entity<WorkbenchState>,
         editor: Entity<EditorView>,
         terminal: Entity<TerminalDock>,
-        cx: &mut Context<Self>,
     ) -> Self {
         Self {
             state,
             editor,
             terminal,
             open: None,
-            focus: cx.focus_handle(),
-            focus_before: None,
-            bar: BoundsCell::default(),
             buttons: Default::default(),
         }
     }
 
     pub(super) fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.close(cx) {
+        if !self.close(window, cx) {
             let title = shows_all_titles(window).then_some(0);
             self.open(title, true, window, cx);
         }
@@ -75,139 +63,46 @@ impl EditorMenus {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.open.is_none() {
-            self.focus_before = window.focused(cx);
-        }
+        self.close(window, cx);
+        let focus_before = window.focused(cx);
         let contents = Contents {
             state: &self.state,
             editor: &self.editor,
             terminal: &self.terminal,
             targets: [
-                self.focus_before.clone(),
+                focus_before.clone(),
                 self.editor.read(cx).code_focus(cx),
                 self.state.read(cx).root_focus_handle.clone(),
             ],
             window,
             cx,
         };
-        let items = match title {
+        let groups = match title {
             Some(title) => contents.of(title),
-            None => TITLES
-                .iter()
-                .enumerate()
-                .map(|(title, name)| MenuItem::submenu(*name, contents.of(title)))
-                .collect(),
+            None => {
+                let titles = TITLES.iter().enumerate();
+                let titles = titles.map(|(title, name)| submenu(name, contents.of(title)));
+                vec![titles.collect()]
+            }
         };
         self.open = Some(OpenMenu {
             title,
-            levels: vec![Level::new(items, 0.0, picks_first)],
+            groups,
+            picks_first,
+            focus_before,
         });
-        window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) -> bool {
-        PopoverDismissRegistry::unregister(POPOVER, cx);
-        cx.notify();
-        self.open.take().is_some()
-    }
-
-    fn give_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open.is_none()
-            && let Some(before) = self.focus_before.take()
-            && self.focus.is_focused(window)
-        {
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.open.take() else {
+            return false;
+        };
+        if let Some(before) = open.focus_before {
             window.focus(&before, cx);
         }
-    }
-
-    fn point_at(&mut self, depth: usize, index: usize, cx: &mut Context<Self>) {
-        let Some(open) = &mut self.open else {
-            return;
-        };
-        if open
-            .levels
-            .get(depth)
-            .is_none_or(|level| level.at == Some(index))
-        {
-            return;
-        }
-        open.levels.truncate(depth + 1);
-        let level = &mut open.levels[depth];
-        level.at = Some(index);
-        let submenu = level.submenu(index, false);
-        open.levels.extend(submenu);
         cx.notify();
-    }
-
-    fn activate(
-        &mut self,
-        depth: usize,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(open) = &mut self.open else {
-            return;
-        };
-        let Some(level) = open.levels.get(depth) else {
-            return;
-        };
-        if let Some(submenu) = level.submenu(index, true) {
-            open.levels.truncate(depth + 1);
-            open.levels.push(submenu);
-            return cx.notify();
-        }
-        let Some(MenuItem::Row {
-            enabled: true,
-            run: Run::Command(run),
-            ..
-        }) = level.items.get(index)
-        else {
-            return;
-        };
-        let run = run.clone();
-        self.close(cx);
-        self.give_focus_back(window, cx);
-        window.defer(cx, move |window, cx| run(window, cx));
-    }
-
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = &mut self.open else {
-            return;
-        };
-        let depth = open.levels.len() - 1;
-        let level = &mut open.levels[depth];
-        let at = level.at;
-        let beside = |step: usize| Some((open.title? + step) % TITLES.len());
-        match event.keystroke.key.as_str() {
-            key @ ("down" | "up") => level.step(key == "down"),
-            "enter" | "space" => {
-                if let Some(index) = at {
-                    self.activate(depth, index, window, cx);
-                }
-            }
-            "right" => match at.and_then(|index| level.submenu(index, true)) {
-                Some(submenu) => open.levels.push(submenu),
-                None => {
-                    if let Some(next) = beside(1) {
-                        self.open(Some(next), true, window, cx);
-                    }
-                }
-            },
-            "left" if depth > 0 => open.levels.truncate(depth),
-            "left" => {
-                if let Some(previous) = beside(TITLES.len() - 1) {
-                    self.open(Some(previous), true, window, cx);
-                }
-            }
-            "tab" => {
-                self.close(cx);
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
-        cx.notify();
+        true
     }
 
     fn render_button(
@@ -228,7 +123,7 @@ impl EditorMenus {
             .role(Role::MenuItem)
             .aria_expanded(is_open)
             .tab_index(0)
-            .h(px(ROW_HEIGHT))
+            .h(px(24.0))
             .px(px(8.0))
             .flex_shrink_0()
             .rounded(px(5.0))
@@ -258,10 +153,15 @@ impl EditorMenus {
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     let is_open = this.open.is_some();
-                    if PopoverDismissRegistry::should_open_on_toggle(POPOVER, is_open, window, cx) {
+                    if PopoverDismissRegistry::should_open_on_toggle(
+                        &popover_id(title),
+                        is_open,
+                        window,
+                        cx,
+                    ) {
                         this.open(title, event.is_keyboard(), window, cx);
                     } else {
-                        this.close(cx);
+                        this.close(window, cx);
                     }
                 }),
             );
@@ -273,109 +173,35 @@ impl EditorMenus {
         }
     }
 
-    fn render_level(
-        &self,
-        depth: usize,
-        level: &Level,
-        overlap: f32,
-        palette: SagePalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let rows = level.items.iter().enumerate().map(|(index, item)| {
-            let MenuItem::Row {
-                label,
-                keys,
-                enabled,
-                checked,
-                run,
-            } = item
-            else {
-                return context_menu_separator(&palette).into_any_element();
-            };
-            let row = MenuRow::new(format!("editor-menu-{label}"), label.clone())
-                .disabled(!enabled)
-                .submenu(matches!(run, Run::Submenu(_)));
-            let row = match checked {
-                Some(true) => row.checked(true).icon(IconName::Check),
-                Some(false) => row.checked(false),
-                None => row,
-            };
-            let row = match keys {
-                Some(keys) => row.shortcut(keys.clone()),
-                None => row,
-            };
-            row.build_compact(&palette)
-                .when(level.at == Some(index), |row| row.bg(palette.row_pressed))
-                .on_hover(cx.listener(move |this, hovered, _, cx| {
-                    if *hovered {
-                        this.point_at(depth, index, cx);
-                    }
-                }))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.activate(depth, index, window, cx);
-                }))
-                .into_any_element()
-        });
-        context_menu_surface(&palette)
-            .id(("editor-menu-level", depth))
-            .role(Role::Menu)
-            .w(px(level.width()))
-            .mt(px(level.top))
-            .when(depth > 0, |menu| menu.ml(px(-overlap)))
-            .children(rows)
-    }
-
     fn render_open(
         &self,
         palette: SagePalette,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let open = self.open.as_ref()?;
-        let bar = self.bar.get()?.origin;
-        let viewport = window.viewport_size();
-        let bottom = |level: &Level| level.top + level.height_above(level.items.len()) + 10.0;
-        let submenus = (open.levels.len() - 1) as f32;
-        let widths: f32 = open.levels.iter().map(Level::width).sum();
-        let too_wide = widths + WINDOW_MARGIN - f32::from(viewport.width);
-        let overlap = SUBMENU_OVERLAP.max(too_wide / submenus.max(1.0));
-        let placed = clamp_popover_rect(PopoverPlacement {
-            anchor: anchor_from_button_bounds(&self.buttons[open.title.unwrap_or(0)], bar),
-            width: overlap.mul_add(-submenus, widths),
-            height: open.levels.iter().map(bottom).fold(0.0, f32::max),
-            viewport_w: f32::from(viewport.width),
-            viewport_h: f32::from(viewport.height),
-            container_origin: (f32::from(bar.x), f32::from(bar.y)),
-            min_left: -f32::from(bar.x),
-            prefer_below: true,
-            center_horizontally: false,
-            gap_above: 0.0,
-            gap_below: 2.0,
-        });
-        let levels = open.levels.iter().enumerate();
-        let levels: Vec<_> = levels
-            .map(|(depth, level)| self.render_level(depth, level, overlap, palette, cx))
-            .collect();
-        let content = h_flex()
-            .items_start()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.close(cx);
-                }),
-            )
-            .children(levels);
-        let view = cx.weak_entity();
-        Some(render_anchored_popover(
-            POPOVER,
-            div().absolute().left(px(placed.left)).top(px(placed.top)),
-            content.into_any_element(),
-            move |cx: &mut App| view.update(cx, Self::close).unwrap_or(false),
-            cx,
-        ))
+        let title = open.title;
+        let button = &self.buttons[title.unwrap_or(0)];
+        let at = anchor_from_button_bounds(button, window.mouse_position());
+        let menus = cx.weak_entity();
+        let menu = ContextMenu::new(popover_id(title), at, open.groups.clone())
+            .picks_first(open.picks_first)
+            .beside(move |forward, window, cx| {
+                let Some(title) = title else { return };
+                let step = if forward { 1 } else { TITLES.len() - 1 };
+                let next = Some((title + step) % TITLES.len());
+                let _ = menus.update(cx, |menus, cx| menus.open(next, true, window, cx));
+            });
+        let close = closing(&cx.entity(), |menus| menus.open.take().is_some());
+        Some(menu.render(palette, window, close, cx))
     }
+}
+
+fn popover_id(title: Option<usize>) -> String {
+    format!(
+        "editor-menu-popover-{}",
+        title.map_or("all", |title| TITLES[title])
+    )
 }
 
 fn shows_all_titles(window: &Window) -> bool {
@@ -384,7 +210,6 @@ fn shows_all_titles(window: &Window) -> bool {
 
 impl Render for EditorMenus {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.give_focus_back(window, cx);
         let palette = self.state.read(cx).palette();
         let titles = if shows_all_titles(window) {
             (0..TITLES.len()).map(Some).collect()
@@ -400,7 +225,6 @@ impl Render for EditorMenus {
             .flex_shrink_0()
             .id("editor-menu-bar")
             .role(Role::MenuBar)
-            .child(bounds_tracker(self.bar.clone()))
             .children(buttons)
             .children(self.render_open(palette, window, cx))
     }

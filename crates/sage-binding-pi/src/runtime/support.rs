@@ -1,5 +1,6 @@
 use sage_acp_core::{
     AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
+    OrAdapterError,
 };
 use sage_acp_protocol::{
     contract::SafeText,
@@ -244,19 +245,16 @@ impl PiRuntime {
             AdapterOutput::ThoughtDelta { text } => {
                 let (id, snapshot) = self.append_thought(&text)?;
                 (
-                    Some(
-                        self.item(
-                            id,
-                            ItemLifecycle::Streaming,
-                            None,
-                            NormalizedPayload::ThoughtSummary {
-                                summary: SafeText::new("thoughtSummary", snapshot)
-                                    .map_err(|_| AdapterRuntimeError::Frame)?,
-                                duration_ms: None,
-                                estimated_tokens: None,
-                            },
-                        )?,
-                    ),
+                    Some(self.item(
+                        id,
+                        ItemLifecycle::Streaming,
+                        None,
+                        NormalizedPayload::ThoughtSummary {
+                            summary: SafeText::new("thoughtSummary", snapshot).or_frame()?,
+                            duration_ms: None,
+                            estimated_tokens: None,
+                        },
+                    )?),
                     None,
                 )
             }

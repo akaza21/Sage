@@ -1,10 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    chat::{ArchivedChatSummary, ChatMessage, ProjectLayoutRequest, WorkbenchTab},
-    editor::RecoveredEditorBuffer,
-    harness::HarnessDefinition,
-    repository::FileChange,
+    chat::{ArchivedChatSummary, ProjectLayoutRequest, WorkbenchTab},
     resource::ResourceRef,
 };
 
@@ -96,10 +93,9 @@ pub struct ProjectSwitchRequest {
     pub current_layout: Option<ProjectLayoutRequest>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapSnapshot {
-    pub transition_epoch: u64,
     pub projects: Vec<ProjectListItem>,
     #[serde(default)]
     pub unscoped_chats: Vec<ProjectListItem>,
@@ -109,12 +105,7 @@ pub struct BootstrapSnapshot {
     pub active_tab_id: Option<String>,
     pub selected_root_id: Option<String>,
     pub selected_resource: Option<ResourceRef>,
-    pub harnesses: Vec<HarnessDefinition>,
     pub session_id: Option<String>,
     pub selected_harness_id: Option<String>,
     pub selected_model_id: Option<String>,
-    pub messages: Vec<ChatMessage>,
-    pub turn_changes: Vec<FileChange>,
-    pub recovered_buffers: Vec<RecoveredEditorBuffer>,
-    pub recovery_notice: Option<String>,
 }

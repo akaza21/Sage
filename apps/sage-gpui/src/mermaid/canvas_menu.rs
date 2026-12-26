@@ -1,384 +1,180 @@
-//! Shared `popover.rs` diagram/media `…` dropdown (`Copy as code`, `Download image` [PNG / SVG],
-//! optional `Show code` / `Show diagram`, optional `Open in Artifacts`) used by both inline
-//! `DiagramCanvas` (diagram + code views) and the fullscreen Lightbox (`U5`).
-
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Entity, Image, IntoElement, ParentElement as _, RenderImage, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Entity, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, prelude::FluentBuilder as _, px,
 };
 use gpui_component::IconName;
 
-use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode, format_pill};
-use super::card::DiagramEntryState;
-use super::export::{
-    export_diagram_png, export_diagram_png_from_source, export_diagram_svg, export_raw_bytes,
-};
+use super::canvas_header::{DiagramCard, DiagramMode, format_pill};
+use super::export::{SavedPicture, export_diagram_svg};
 use crate::popover::{
-    BoundsCell, PopoverPlacement, anchor_from_button_bounds, clamp_popover_rect, popover_surface,
-    render_anchored_popover,
+    BoundsCell, anchor_from_button_bounds, closing, popover_surface, render_popover_at,
 };
-use crate::state::{PendingArtifactFocus, RightPaneLens, WorkbenchState};
+use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{MenuRow, copy_and_toast, menu_separator};
 
 const MENU_WIDTH_PX: f32 = 224.0;
 
-pub(super) struct DiagramMenuCtx<'a> {
-    pub opts: &'a DiagramCanvasOptions,
-    pub mode: DiagramMode,
-    pub rendered: &'a DiagramEntryState,
-    pub cs: &'a Entity<DiagramCanvasState>,
-    pub wb: &'a Entity<WorkbenchState>,
-    pub palette: SagePalette,
-}
-
-pub(crate) enum DiagramDownloadKind {
-    Diagram {
-        source: String,
-        is_raw_svg: bool,
-        stem: String,
-        cached_png: Option<Arc<RenderImage>>,
-    },
-    RenderImage {
-        image: Arc<RenderImage>,
-        stem: String,
-    },
-    EncodedImage {
-        image: Arc<Image>,
-        stem: String,
-    },
-    None,
-}
-
-type AppAction = Rc<dyn Fn(&mut App)>;
+type Toggle = Rc<dyn Fn(&mut App)>;
 type WindowAction = Rc<dyn Fn(&Window, &mut App)>;
 
-/// Shared menu specification for both inline `DiagramCanvas` and fullscreen `Lightbox` `…` menus.
-pub(crate) struct DiagramActionsMenuSpec {
+pub(crate) struct DiagramMenu {
     pub menu_id: SharedString,
     pub id_prefix: String,
-    pub container_bounds: BoundsCell,
     pub button_bounds: BoundsCell,
     pub copy_label: &'static str,
-    pub copy_payload: String,
-    pub copy_toast_msg: &'static str,
-    pub download: DiagramDownloadKind,
-    pub mode_toggle: Option<(&'static str, AppAction)>,
-    pub artifacts_source: Option<(String, bool)>,
-    pub wb: Entity<WorkbenchState>,
+    pub copied: String,
+    pub copied_message: &'static str,
+    pub picture: Option<SavedPicture>,
+    pub stem: String,
+    pub mode_toggle: Option<(&'static str, Toggle)>,
+    pub artifact_source: Option<String>,
+    pub state: Entity<WorkbenchState>,
     pub palette: SagePalette,
-    pub on_close: AppAction,
-    pub on_dismiss: Box<dyn Fn(&mut App) -> bool>,
+    pub close: Rc<dyn Fn(&mut App) -> bool>,
 }
 
-struct DiagramDownloadRowArgs<'a> {
-    id_prefix: &'a str,
-    source: String,
-    raw: bool,
-    stem: String,
-    cached_png: Option<Arc<RenderImage>>,
-    wb: Entity<WorkbenchState>,
-    palette: SagePalette,
-    on_close: AppAction,
-}
+impl DiagramMenu {
+    pub(crate) fn render(self, window: &Window, cx: &mut App) -> AnyElement {
+        let (p, state) = (self.palette, self.state);
+        let anchor = anchor_from_button_bounds(&self.button_bounds, window.mouse_position());
+        let has_lower = self.mode_toggle.is_some() || self.artifact_source.is_some();
 
-/// Shared `"Download image"` menu row with both `PNG` and `SVG` pills (works identically in
-/// Diagram view, Code view, and Lightbox, rasterizing on demand when no cached image is present).
-fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> gpui::Stateful<gpui::Div> {
-    let DiagramDownloadRowArgs {
-        id_prefix,
-        source,
-        raw,
-        stem,
-        cached_png,
-        wb,
-        palette: p,
-        on_close,
-    } = args;
-    let dark = p.is_dark;
-    let trigger_png: WindowAction = {
-        let (src, stem, wb, close) = (source.clone(), stem.clone(), wb.clone(), on_close.clone());
-        Rc::new(move |window: &Window, cx: &mut App| {
-            close(cx);
-            if let Some(ri) = cached_png.clone() {
-                export_diagram_png(ri, &stem, wb.clone(), window, cx);
-            } else {
-                export_diagram_png_from_source(
-                    src.clone(),
-                    raw,
-                    dark,
-                    &stem,
-                    wb.clone(),
-                    window,
-                    cx,
-                );
-            }
-        })
-    };
-    let png_row = trigger_png.clone();
-    MenuRow::new(format!("{id_prefix}-download"), "Download image")
-        .icon(IconName::ArrowDown)
-        .build(&p)
-        .on_click(move |_, window, cx| png_row(window, cx))
-        .child(
-            format_pill(format!("{id_prefix}-dl-png"), "PNG", p).on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                trigger_png(window, cx);
-            }),
-        )
-        .child(
-            format_pill(format!("{id_prefix}-dl-svg"), "SVG", p).on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                on_close(cx);
-                export_diagram_svg(source.clone(), raw, dark, &stem, wb.clone(), window, cx);
-            }),
-        )
-}
+        let closing = |run: WindowAction| -> WindowAction {
+            let close = self.close.clone();
+            Rc::new(move |window, cx| {
+                close(cx);
+                run(window, cx);
+            })
+        };
+        let row = |name: &str, label: &'static str, icon: IconName, run: WindowAction| {
+            let run = closing(run);
+            MenuRow::new(format!("{}-{name}", self.id_prefix), label)
+                .icon(icon)
+                .build(&p)
+                .on_click(move |_, window, cx| run(window, cx))
+        };
+        let pill = |label: &'static str, run: WindowAction| {
+            let (id, run) = (label.to_ascii_lowercase(), closing(run));
+            format_pill(format!("{}-dl-{id}", self.id_prefix), label, p).on_click(
+                move |_, window, cx| {
+                    cx.stop_propagation();
+                    run(window, cx);
+                },
+            )
+        };
 
-/// Renders one unified, anchored `…` actions popover shared by `DiagramCanvas` and `Lightbox`.
-pub(crate) fn render_diagram_actions_menu(
-    spec: DiagramActionsMenuSpec,
-    window: &Window,
-    cx: &mut App,
-) -> AnyElement {
-    let p = spec.palette;
-    let container_origin = spec
-        .container_bounds
-        .get()
-        .map(|b| (f32::from(b.origin.x), f32::from(b.origin.y)))
-        .unwrap_or((0.0, 0.0));
-    let anchor = anchor_from_button_bounds(&spec.button_bounds, window.mouse_position());
-    let mut rows = 1usize;
-    if !matches!(spec.download, DiagramDownloadKind::None) {
-        rows += 1;
-    }
-    let has_lower = spec.mode_toggle.is_some() || spec.artifacts_source.is_some();
-    if spec.mode_toggle.is_some() {
-        rows += 1;
-    }
-    if spec.artifacts_source.is_some() {
-        rows += 1;
-    }
-    let est_h = (rows as f32) * 32.0 + if has_lower { 18.0 } else { 10.0 };
-    let vp = window.viewport_size();
-    let pos = clamp_popover_rect(PopoverPlacement {
-        anchor,
-        width: MENU_WIDTH_PX,
-        height: est_h,
-        viewport_w: f32::from(vp.width),
-        viewport_h: f32::from(vp.height),
-        container_origin,
-        min_left: 4.0,
-        prefer_below: true,
-        center_horizontally: false,
-        gap_above: 4.0,
-        gap_below: 4.0,
-    });
-
-    let (copy_payload, copy_msg, copy_wb, copy_close) = (
-        spec.copy_payload,
-        spec.copy_toast_msg,
-        spec.wb.clone(),
-        spec.on_close.clone(),
-    );
-    let copy_row = MenuRow::new(format!("{}-copy", spec.id_prefix), spec.copy_label)
-        .icon(IconName::Copy)
-        .build(&p)
-        .on_click(move |_, _, cx| {
-            copy_close(cx);
-            copy_and_toast(&copy_wb, copy_payload.clone(), copy_msg, cx);
+        let (copied, message, toasts) = (self.copied, self.copied_message, state.clone());
+        let copy = Rc::new(move |_: &Window, cx: &mut App| {
+            copy_and_toast(&toasts, copied.clone(), message, cx);
+        });
+        let download = self.picture.map(|picture| {
+            let (stem, wb, shown) = (self.stem.clone(), state.clone(), picture.clone());
+            let save: WindowAction =
+                Rc::new(move |window, cx| shown.save(&stem, p.is_dark, &wb, window, cx));
+            let row = row(
+                "download",
+                "Download image",
+                IconName::ArrowDown,
+                save.clone(),
+            );
+            let SavedPicture::Drawing {
+                source, is_raw_svg, ..
+            } = picture
+            else {
+                return row;
+            };
+            let (stem, wb) = (self.stem.clone(), state.clone());
+            let save_svg = Rc::new(move |window: &Window, cx: &mut App| {
+                export_diagram_svg((&source, is_raw_svg, p.is_dark), &stem, &wb, window, cx);
+            });
+            row.child(pill("PNG", save)).child(pill("SVG", save_svg))
+        });
+        let mode = self.mode_toggle.map(|(label, toggle)| {
+            row(
+                "code",
+                label,
+                IconName::File,
+                Rc::new(move |_, cx| toggle(cx)),
+            )
+        });
+        let artifact = self.artifact_source.map(|source| {
+            let open = Rc::new(move |_: &Window, cx: &mut App| {
+                let shown = PendingArtifactFocus::DiagramSource(source.clone());
+                state.update(cx, |state, cx| {
+                    state.close_lightbox(cx);
+                    state.open_artifact_in_right_pane(Some(shown), cx);
+                });
+            });
+            row("artifacts", "Open in Artifacts", IconName::PanelRight, open)
         });
 
-    let download_row = match spec.download {
-        DiagramDownloadKind::Diagram {
-            source,
-            is_raw_svg,
-            stem,
-            cached_png,
-        } => Some(render_diagram_download_row(DiagramDownloadRowArgs {
-            id_prefix: &spec.id_prefix,
-            source,
-            raw: is_raw_svg,
-            stem,
-            cached_png,
-            wb: spec.wb.clone(),
-            palette: p,
-            on_close: spec.on_close.clone(),
-        })),
-        DiagramDownloadKind::RenderImage { image, stem } => {
-            let (wb, close) = (spec.wb.clone(), spec.on_close.clone());
-            Some(
-                MenuRow::new(format!("{}-download", spec.id_prefix), "Download image")
-                    .icon(IconName::ArrowDown)
-                    .build(&p)
-                    .on_click(move |_, window, cx| {
-                        close(cx);
-                        export_diagram_png(image.clone(), &stem, wb.clone(), window, cx);
-                    }),
-            )
-        }
-        DiagramDownloadKind::EncodedImage { image, stem } => {
-            let (wb, close) = (spec.wb.clone(), spec.on_close.clone());
-            Some(
-                MenuRow::new(format!("{}-download", spec.id_prefix), "Download image")
-                    .icon(IconName::ArrowDown)
-                    .build(&p)
-                    .on_click(move |_, window, cx| {
-                        close(cx);
-                        let name = format!("{stem}.{}", image.format().extension());
-                        export_raw_bytes(
-                            image.bytes().to_vec(),
-                            &name,
-                            "image",
-                            wb.clone(),
-                            window,
-                            cx,
-                        );
-                    }),
-            )
-        }
-        DiagramDownloadKind::None => None,
-    };
-
-    let mode_row = spec.mode_toggle.map(|(label, on_toggle)| {
-        MenuRow::new(format!("{}-code", spec.id_prefix), label)
-            .icon(IconName::File)
-            .build(&p)
-            .on_click(move |_, _, cx| on_toggle(cx))
-    });
-
-    let art_row = spec.artifacts_source.map(|(src_a, close_lightbox)| {
-        let (wb_a, close_a) = (spec.wb.clone(), spec.on_close.clone());
-        MenuRow::new(format!("{}-artifacts", spec.id_prefix), "Open in Artifacts")
-            .icon(IconName::PanelRight)
-            .build(&p)
-            .on_click(move |_, _, cx| {
-                close_a(cx);
-                let target = PendingArtifactFocus::DiagramSource(src_a.clone());
-                wb_a.update(cx, |s, cx| {
-                    if close_lightbox {
-                        let _ = s.close_lightbox(cx);
-                    }
-                    s.open_artifact_in_right_pane(Some(target), cx);
-                    if close_lightbox {
-                        s.open_right_pane_lens(RightPaneLens::Artifacts, cx);
-                    }
-                });
-            })
-    });
-
-    let card = popover_surface(&p)
-        .w(px(MENU_WIDTH_PX))
-        .p(px(4.0))
-        .child(copy_row)
-        .when_some(download_row, |c, r| c.child(r))
-        .when(has_lower, |c| c.child(menu_separator(&p)))
-        .when_some(mode_row, |c, r| c.child(r))
-        .when_some(art_row, |c, r| c.child(r))
-        .into_any_element();
-
-    let on_dismiss = spec.on_dismiss;
-    render_anchored_popover(
-        spec.menu_id,
-        div().absolute().left(px(pos.left)).top(px(pos.top)),
-        card,
-        move |cx| on_dismiss(cx),
-        cx,
-    )
+        let card = popover_surface(&p)
+            .w(px(MENU_WIDTH_PX))
+            .p(px(4.0))
+            .child(row("copy", self.copy_label, IconName::Copy, copy))
+            .children(download)
+            .when(has_lower, |card| card.child(menu_separator(&p)))
+            .children(mode)
+            .children(artifact)
+            .into_any_element();
+        let close = self.close.clone();
+        let size = (MENU_WIDTH_PX, 4.0);
+        render_popover_at(
+            self.menu_id,
+            anchor,
+            size,
+            card,
+            move |cx| close(cx),
+            window,
+            cx,
+        )
+    }
 }
 
-/// Renders the shared `popover.rs` dropdown anchored to an inline diagram's `…` button.
-pub(super) fn render_diagram_more_popover(
-    ctx: DiagramMenuCtx<'_>,
-    window: &Window,
-    cx: &mut App,
-) -> AnyElement {
-    let (opts, mode, rendered, cs, wb, p) = (
-        ctx.opts,
-        ctx.mode,
-        ctx.rendered,
-        ctx.cs,
-        ctx.wb,
-        ctx.palette,
-    );
-    let id = &opts.id;
-    let raw = opts.is_raw_svg;
-    let (container_bounds, button_bounds) = {
-        let st = cs.read(cx);
-        (st.bounds.clone(), st.more_btn_bounds.clone())
-    };
-    let png_image = match rendered {
-        DiagramEntryState::Ready(Ok(e)) if e.text_overlay.is_none() => Some(e.render_image.clone()),
-        _ => None,
-    };
-    let next_mode = match mode {
-        DiagramMode::Diagram => DiagramMode::Source,
-        DiagramMode::Source => DiagramMode::Diagram,
-    };
-    let toggle_label = match mode {
-        DiagramMode::Diagram => "Show code",
-        DiagramMode::Source => "Show diagram",
-    };
-    let cs_close = cs.clone();
-    let cs_mode = cs.clone();
-    let cs_dismiss = cs.clone();
-    render_diagram_actions_menu(
-        DiagramActionsMenuSpec {
-            menu_id: SharedString::from(format!("diag-more-menu-{id}")),
+impl DiagramCard<'_> {
+    pub(super) fn render_menu(
+        &self,
+        mode: DiagramMode,
+        window: &Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let (opts, id, canvas) = (self.opts, &self.opts.id, self.canvas.clone());
+        let whole_picture = self
+            .entry
+            .drawn()
+            .filter(|drawn| drawn.text_overlay.is_none());
+        let (label, other_mode) = match mode {
+            DiagramMode::Diagram => ("Show code", DiagramMode::Source),
+            DiagramMode::Source => ("Show diagram", DiagramMode::Diagram),
+        };
+        DiagramMenu {
+            menu_id: self.menu_id(),
             id_prefix: format!("{id}-m"),
-            container_bounds,
-            button_bounds,
+            button_bounds: canvas.read(cx).more_btn_bounds.clone(),
             copy_label: "Copy as code",
-            copy_payload: opts.source.clone(),
-            copy_toast_msg: if raw {
+            copied: opts.source.clone(),
+            copied_message: if opts.is_raw_svg {
                 "Copied SVG code"
             } else {
                 "Copied Mermaid code"
             },
-            download: DiagramDownloadKind::Diagram {
+            picture: Some(SavedPicture::Drawing {
                 source: opts.source.clone(),
-                is_raw_svg: raw,
-                stem: opts.suggested_stem.clone(),
-                cached_png: png_image,
-            },
-            mode_toggle: Some((
-                toggle_label,
-                Rc::new(move |cx| {
-                    cs_mode.update(cx, |s, cx| {
-                        s.menu_open = false;
-                        s.mode = next_mode;
-                        cx.notify();
-                    });
-                }),
-            )),
-            artifacts_source: opts
-                .show_open_in_artifacts
-                .then(|| (opts.source.clone(), false)),
-            wb: wb.clone(),
-            palette: p,
-            on_close: Rc::new(move |cx| close_menu(&cs_close, cx)),
-            on_dismiss: Box::new(move |cx| {
-                cs_dismiss.update(cx, |s, cx| {
-                    if std::mem::take(&mut s.menu_open) {
-                        cx.notify();
-                        true
-                    } else {
-                        false
-                    }
-                })
+                is_raw_svg: opts.is_raw_svg,
+                shown: whole_picture.map(|drawn| drawn.render_image.clone()),
             }),
-        },
-        window,
-        cx,
-    )
-}
-
-fn close_menu(cs: &Entity<DiagramCanvasState>, cx: &mut App) {
-    cs.update(cx, |s, cx| {
-        s.menu_open = false;
-        cx.notify();
-    });
+            stem: opts.stem.clone(),
+            mode_toggle: Some((label, self.shows(other_mode))),
+            artifact_source: opts.frameless.then(|| opts.source.clone()),
+            state: self.state.clone(),
+            palette: self.palette,
+            close: Rc::new(closing(self.canvas, |canvas| {
+                std::mem::take(&mut canvas.menu_open)
+            })),
+        }
+        .render(window, cx)
+    }
 }

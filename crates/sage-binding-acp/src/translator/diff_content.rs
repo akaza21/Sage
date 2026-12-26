@@ -15,7 +15,7 @@ use super::diff_records::{DiffFacts, DiffObservation, DiffRecord, FrameState};
 use super::{
     AdapterEvent, MAX_EVENTS_PER_FRAME, ResourceMapper, StandardAcpTranslator, TranslationError,
 };
-use sage_acp_core::sanitized_command_output;
+use sage_acp_core::{MessageFields, sanitized_command_output};
 
 #[derive(Default)]
 pub(super) struct ContentOutcome {
@@ -32,21 +32,17 @@ impl StandardAcpTranslator {
         resources: &impl ResourceMapper,
         frame: FrameState,
     ) -> Result<ContentOutcome, TranslationError> {
-        let Some(content) = update.get("content").and_then(Value::as_array) else {
+        let Some(content) = update.list("content") else {
             return Ok(ContentOutcome::default());
         };
         let mut sink = ContentOutcome::default();
         for (index, entry) in content.iter().take(MAX_EVENTS_PER_FRAME).enumerate() {
-            match entry
-                .get("type")
-                .and_then(Value::as_str)
-                .and_then(ToolCallContentKind::parse)
-            {
+            match entry.text("type").and_then(ToolCallContentKind::parse) {
                 Some(ToolCallContentKind::Diff) => {
                     self.diff_events(id, index, entry, resources, frame, &mut sink)?;
                 }
                 Some(ToolCallContentKind::Terminal) => {
-                    if let Some(output) = entry.get("output").and_then(Value::as_str) {
+                    if let Some(output) = entry.text("output") {
                         let (_, unwrapped) = super::tool_snapshots::unwrap_command_envelope(output);
                         sink.terminal_output = Some(sanitized_command_output(unwrapped)?);
                     }
@@ -83,10 +79,7 @@ impl StandardAcpTranslator {
         frame: FrameState,
         sink: &mut ContentOutcome,
     ) -> Result<(), TranslationError> {
-        let path = entry
-            .get("path")
-            .and_then(Value::as_str)
-            .ok_or(TranslationError::MalformedFrame)?;
+        let path = entry.text("path").ok_or(TranslationError::MalformedFrame)?;
         let (old_text, operation) = match entry.get("oldText") {
             None | Some(Value::Null) => ("", FileChangeOperation::Created),
             Some(value) => (
@@ -95,8 +88,7 @@ impl StandardAcpTranslator {
             ),
         };
         let new_text = entry
-            .get("newText")
-            .and_then(Value::as_str)
+            .text("newText")
             .ok_or(TranslationError::MalformedFrame)?;
         let external_key: ExternalId =
             RequiredText::new("externalItemId", format!("{}:diff:{index}", id.as_str()))?;

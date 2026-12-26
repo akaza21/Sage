@@ -3,63 +3,6 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use super::attached_context::AttachedContexts;
 use sage_acp_protocol::contract::{ContractError, RequiredText, has_unsafe_display_character};
 
-pub(crate) fn assistant_text(payload_json: &str) -> Option<String> {
-    use sage_acp_protocol::intent::NormalizedPayload;
-    use sage_acp_store::TextRole;
-    match sage_acp_store::decode_payload(payload_json).ok()? {
-        (NormalizedPayload::Text { text, .. }, None | Some(TextRole::Assistant)) => {
-            Some(text.as_str().to_owned())
-        }
-        _ => None,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct QuoteSourceMismatch;
-
-impl From<QuoteSourceMismatch> for super::ipc::AcpIpcError {
-    fn from(_: QuoteSourceMismatch) -> Self {
-        Self::InvalidRequest {
-            message: sage_acp_protocol::contract::SafeText::new(
-                "message",
-                "An annotation no longer matches its source answer.",
-            )
-            .expect("static ACP message is bounded"),
-        }
-    }
-}
-
-pub fn validate_quote_sources<E>(
-    contexts: &AttachedContexts,
-    mut source_payload: impl FnMut(&str, &str) -> Result<Option<String>, E>,
-) -> Result<(), QuoteSourceMismatch> {
-    contexts
-        .as_slice()
-        .iter()
-        .try_for_each(|context| match context {
-            super::attached_context::AttachedContext::TranscriptQuote(quote) => {
-                let payload = source_payload(&quote.source_turn_id, &quote.source_item_id)
-                    .map_err(|_| QuoteSourceMismatch)?;
-                validate_quote_payload(payload.as_deref(), quote)
-            }
-            _ => Ok(()),
-        })
-}
-
-pub(crate) fn validate_quote_payload(
-    payload: Option<&str>,
-    quote: &TranscriptQuoteContext,
-) -> Result<(), QuoteSourceMismatch> {
-    let text = payload
-        .and_then(assistant_text)
-        .ok_or(QuoteSourceMismatch)?;
-    let length = text.encode_utf16().count() as u64;
-    if quote.end_offset > length {
-        return Err(QuoteSourceMismatch);
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QuoteKind {
     #[serde(rename = "transcriptQuote")]
@@ -143,17 +86,6 @@ fn prompt_context(display: String, attached: &AttachedContexts) -> Box<PromptCon
             .flatten(),
         display,
     })
-}
-
-pub(crate) fn with_context(
-    prompt: Prompt,
-    original: &Prompt,
-    context: &AttachedContexts,
-) -> Prompt {
-    Prompt {
-        context: Some(prompt_context(original.as_str().to_owned(), context)),
-        ..prompt
-    }
 }
 
 pub(crate) fn with_preamble(prompt: Prompt, preamble: &str) -> Result<Prompt, ContractError> {

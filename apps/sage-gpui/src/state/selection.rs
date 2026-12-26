@@ -70,6 +70,18 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn refresh_usage_of(&self, harness_id: &str) {
+        if !sage_acp_core::known_harness_spec(harness_id)
+            .is_some_and(|spec| spec.usage_probe_on_demand_only)
+        {
+            self.runtime.spawn_quota_probe_with_trigger(
+                sage_acp_service::QuotaProbeTrigger::OnDemand {
+                    harness_id: harness_id.to_owned(),
+                },
+            );
+        }
+    }
+
     pub fn harness_for_chat(&self, chat_key: &str) -> Option<&HarnessDefinition> {
         let sel = self.selection_for_chat(chat_key);
         sel.harness_id
@@ -122,12 +134,7 @@ impl WorkbenchState {
         page: &AcpChatPage,
         read_persisted: bool,
     ) -> Option<ChatComposerSelection> {
-        let sessions = page.sessions.as_slice();
-        let session = page
-            .current_session_id
-            .as_ref()
-            .and_then(|sid| sessions.iter().find(|s| &s.id == sid))
-            .or_else(|| sessions.last())?;
+        let session = page.current_or_last_session()?;
         let harness_id = super::composer::resolve_harness_id_for_binding(
             &self.harnesses,
             session.binding_id.as_str(),
@@ -331,15 +338,7 @@ impl WorkbenchState {
             self.selected_access_mode = next_access;
         }
         cx.notify();
-        if !sage_acp_core::known_harness_spec(&harness_id)
-            .is_some_and(|spec| spec.usage_probe_on_demand_only)
-        {
-            self.runtime.spawn_quota_probe_with_trigger(
-                sage_acp_service::QuotaProbeTrigger::OnDemand {
-                    harness_id: harness_id.clone(),
-                },
-            );
-        }
+        self.refresh_usage_of(&harness_id);
         self.request_harness_models_async(harness_id, cx);
         notice
     }

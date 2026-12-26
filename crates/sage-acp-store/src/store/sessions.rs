@@ -1,24 +1,20 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::params;
 
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, EntityRevision, ProjectionRevision, RuntimeEpoch, SafeText,
-        SageAgentSessionId, SageChatId, SageProjectId, admits_projection,
+        ClientIntentId, ProjectionRevision, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
     },
     intent::{BindingId, ModelId},
-    lifecycle::SessionState,
+    lifecycle::{Residency, SessionState},
+    scheduler::RuntimeOwner,
 };
-use sage_core::limits::LIMITS;
-
-pub const PENDING_CAPABILITIES_JSON: &str = r#"{"schemaVersion":1,"protocolVersion":"pending","newSession":false,"resumeSession":false,"loadSession":false,"closeSession":false,"prompt":false,"cancel":false,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
 
 use super::{
-    MutationDisposition, StoreError,
-    facts::{
-        append_fact_payload, check_add, entity_revision_from_i64, next_projection_revision,
-        projection_from_i64,
-    },
-    session_head::{HeadSession, install_head_session},
+    StoreError,
+    chat_change::{ChatChange, SessionMutation, StoredSession},
+    facts::{commit, owner_params},
+    rows::Rows,
+    session_head::{HeadSession, install_head},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,35 +32,19 @@ pub struct StartSessionCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivateSessionCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
+    pub owner: RuntimeOwner,
     pub expected_projection_revision: ProjectionRevision,
     pub client_intent_id: ClientIntentId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
     pub artifact_digest: String,
     pub now_millis: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloseSessionCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
+    pub owner: RuntimeOwner,
     pub expected_projection_revision: ProjectionRevision,
     pub client_intent_id: ClientIntentId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
     pub now_millis: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionMutation {
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: Option<RuntimeEpoch>,
-    pub state: SessionState,
-    pub revision: EntityRevision,
-    pub projection_revision: ProjectionRevision,
-    pub disposition: MutationDisposition,
 }
 
 pub fn start_session(
@@ -76,31 +56,20 @@ pub fn start_session(
     if let Some(duplicate) = super::session_duplicates::start_duplicate(&transaction, &command)? {
         return Ok(duplicate);
     }
-    validate_chat_revision(
+    let change = ChatChange::begin_on_view(
         &transaction,
         &command.project_id,
         &command.chat_id,
         command.expected_projection_revision,
+        command.now_millis,
     )?;
-    ensure_session_capacity(&transaction, &command.project_id, &command.chat_id)?;
     let (project, chat) = (command.project_id.as_str(), command.chat_id.as_str());
-    let occupied: bool = transaction.query_row(
+    let occupied: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2)",
         params![project, chat],
-        |row| row.get(0),
     )?;
     if occupied {
-        return Err(StoreError::Conflict {
-            resource: "chatSessionHead",
-        });
-    }
-    let ordinal: i64 = transaction.query_row(
-        "SELECT COALESCE(MAX(ordinal),-1)+1 FROM agent_sessions WHERE chat_id=?1",
-        [chat],
-        |row| row.get(0),
-    )?;
-    if ordinal < 0 {
-        return Err(StoreError::CounterExhausted);
+        return Err(StoreError::Conflict("chatSessionHead"));
     }
     let ended = super::session_head::ended_head(&transaction, project, chat)?;
     let resumed = super::session_head::resumable_conversation(
@@ -108,27 +77,8 @@ pub fn start_session(
         project,
         chat,
         command.binding_id.as_str(),
-        ordinal,
     )?;
-    let projection = next_projection_revision(&transaction, project, chat)?;
-    let session_id = install_head_session(
-        &transaction,
-        HeadSession {
-            project,
-            chat,
-            ordinal,
-            binding_id: command.binding_id.as_str(),
-            binding_digest: &command.binding_digest,
-            harness_version: command.harness_version.as_ref().map(|v| v.as_str()),
-            model_id: command.model_id.as_ref().map(|v| v.as_str()),
-            external_session_id: None,
-            resumes_session_id: resumed.as_deref(),
-            capabilities_json: PENDING_CAPABILITIES_JSON,
-            state: "created",
-        },
-        projection,
-        command.now_millis,
-    )?;
+    let session_id = install_start(&change, &command, resumed.as_deref())?;
     // The Chat goes on from the session it ran last, so on the same binding
     // and model the new session takes over its confirmed config choices.
     if let Some(ended) = ended.filter(|ended| {
@@ -137,35 +87,37 @@ pub fn start_session(
     }) {
         crate::session_config::choices::copy(&transaction, &ended.session_id, &session_id)?;
     }
-    append_intent_fact(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        &session_id,
-        None,
-        "sessionStartIntent",
-        &command.client_intent_id,
-        projection,
-        command.now_millis,
-    )?;
-    update_chat(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        projection,
-        command.now_millis,
-    )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
-    Ok(SessionMutation {
-        session_id,
-        runtime_epoch: None,
-        state: SessionState::Created,
-        revision: EntityRevision::ZERO,
-        projection_revision: projection,
-        disposition: MutationDisposition::Applied,
-    })
+    let started = finish_start(&change, &command, &session_id)?;
+    commit(transaction)?;
+    Ok(started)
+}
+
+pub(super) fn install_start(
+    change: &ChatChange<'_>,
+    start: &StartSessionCommand,
+    resumes_session_id: Option<&str>,
+) -> Result<SageAgentSessionId, StoreError> {
+    install_head(
+        change,
+        HeadSession {
+            binding_id: start.binding_id.as_str(),
+            binding_digest: &start.binding_digest,
+            harness_version: start.harness_version.as_ref().map(|v| v.as_str()),
+            model_id: start.model_id.as_ref().map(|v| v.as_str()),
+            native: None,
+            resumes_session_id,
+        },
+    )
+}
+
+pub(super) fn finish_start(
+    change: &ChatChange<'_>,
+    start: &StartSessionCommand,
+    session: &SageAgentSessionId,
+) -> Result<SessionMutation, StoreError> {
+    change.record_intent(session, None, "sessionStartIntent", &start.client_intent_id)?;
+    change.publish()?;
+    Ok(change.created(session))
 }
 
 pub fn activate_session(
@@ -179,89 +131,61 @@ pub fn activate_session(
     if let Some(value) = super::session_duplicates::activation_duplicate(&transaction, &command)? {
         return Ok(value);
     }
-    validate_chat_revision(
+    let change = ChatChange::begin_on_view(
         &transaction,
-        &command.project_id,
-        &command.chat_id,
+        &command.owner.project_id,
+        &command.owner.chat_id,
         command.expected_projection_revision,
+        command.now_millis,
     )?;
-    let (state,revision):(String,i64)=transaction.query_row("SELECT state,revision FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",params![command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str()],|row|Ok((row.get(0)?,row.get(1)?))).optional()?.ok_or(StoreError::Conflict{resource:"session"})?;
-    let target = match state.as_str() {
-        "created" => "starting",
-        "ready" => "recovering",
-        _ => {
-            return Err(StoreError::InvalidTransition {
-                resource: "sessionActivation",
-            });
-        }
+    let stored = StoredSession::load(&transaction, &command.owner)?;
+    let target = match stored.state {
+        SessionState::Created => SessionState::Starting,
+        SessionState::Ready => SessionState::Recovering,
+        _ => return Err(StoreError::InvalidTransition("sessionActivation")),
     };
-    let head:bool=transaction.query_row("SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",params![command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str()],|row|row.get(0))?;
+    let head:bool=transaction.one("SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",params![command.owner.project_id.as_str(),command.owner.chat_id.as_str(),command.owner.session_id.as_str()])?;
     // Bounded concurrency: at most `operational_live_trees` live
     // epochs exist at once, and never two for one session.
-    let (open, open_for_session): (i64, i64) = transaction.query_row(
+    let (open, open_for_session): (i64, i64) = transaction.one(
         "SELECT COUNT(*), COALESCE(SUM(session_id=?1),0) FROM session_runtime_epochs
          WHERE state IN ('starting','running','terminating')",
-        [command.session_id.as_str()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        [command.owner.session_id.as_str()],
     )?;
     let capacity_available = open_for_session == 0
         && open < sage_core::limits::LIMITS.process.operational_live_trees as i64;
-    let maximum: i64 = transaction.query_row(
+    let maximum: i64 = transaction.one(
         "SELECT COALESCE(MAX(runtime_epoch),0) FROM session_runtime_epochs WHERE session_id=?1",
-        [command.session_id.as_str()],
-        |row| row.get(0),
+        [command.owner.session_id.as_str()],
     )?;
     if !head
         || !capacity_available
-        || maximum.checked_add(1) != Some(command.runtime_epoch.get() as i64)
+        || maximum.checked_add(1) != Some(command.owner.runtime_epoch.get() as i64)
     {
-        return Err(StoreError::Conflict {
-            resource: "runtimeEpoch",
-        });
+        return Err(StoreError::Conflict("runtimeEpoch"));
     }
-    let projection = next_projection_revision(
-        &transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
+    transaction.execute("INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind) VALUES(?1,?2,?3,?4,'starting',?5,?6,NULL,NULL)",owner_params![command.owner, command.artifact_digest, command.now_millis])?;
+    let revision = change.move_session(
+        &command.owner.session_id,
+        stored.revision,
+        target,
+        Residency::Hot,
     )?;
-    transaction.execute("INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind) VALUES(?1,?2,?3,?4,'starting',?5,?6,NULL,NULL)",params![command.project_id.as_str(),command.chat_id.as_str(),command.session_id.as_str(),command.runtime_epoch.get() as i64,command.artifact_digest,command.now_millis])?;
-    let next = entity_revision_from_i64(revision)?
-        .next()
-        .map_err(|_| StoreError::CounterExhausted)?;
-    ensure_one(transaction.execute("UPDATE agent_sessions SET state=?2,residency='hot',revision=?3,projection_revision=?4,updated_at=?5 WHERE id=?1",params![command.session_id.as_str(),target,next.get() as i64,projection.get() as i64,command.now_millis])?,"session")?;
-    append_intent_fact(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        &command.session_id,
-        Some(command.runtime_epoch),
+    change.record_intent(
+        &command.owner.session_id,
+        Some(command.owner.runtime_epoch),
         "sessionActivateIntent",
         &command.client_intent_id,
-        projection,
-        command.now_millis,
     )?;
-    update_chat(
-        &transaction,
-        &command.project_id,
-        &command.chat_id,
-        projection,
-        command.now_millis,
-    )?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
-    Ok(SessionMutation {
-        session_id: command.session_id,
-        runtime_epoch: Some(command.runtime_epoch),
-        state: if target == "starting" {
-            SessionState::Starting
-        } else {
-            SessionState::Recovering
-        },
-        revision: next,
-        projection_revision: projection,
-        disposition: MutationDisposition::Applied,
-    })
+    change.publish()?;
+    let activated = change.applied(
+        &command.owner.session_id,
+        Some(command.owner.runtime_epoch),
+        target,
+        revision,
+    );
+    commit(transaction)?;
+    Ok(activated)
 }
 
 pub(super) fn validate_start(command: &StartSessionCommand) -> Result<(), StoreError> {
@@ -269,144 +193,6 @@ pub(super) fn validate_start(command: &StartSessionCommand) -> Result<(), StoreE
         return Err(StoreError::Corrupt("session binding"));
     }
     Ok(())
-}
-
-/// Admits an intent built on the `expected` view of the chat. The view stays
-/// current across session-neutral changes (notices, titles, activity rows)
-/// but not across the latest send-relevant one, and may not be ahead.
-pub(super) fn validate_chat_revision(
-    transaction: &Transaction<'_>,
-    project: &SageProjectId,
-    chat: &SageChatId,
-    expected: ProjectionRevision,
-) -> Result<(), StoreError> {
-    let (intent, current): (i64, i64) = transaction
-        .query_row(
-            "SELECT intent_revision,projection_revision FROM chats WHERE project_id=?1 AND id=?2",
-            params![project.as_str(), chat.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?
-        .ok_or(StoreError::Conflict { resource: "chat" })?;
-    if !admits_projection(
-        projection_from_i64(intent)?,
-        projection_from_i64(current)?,
-        expected,
-    ) {
-        return Err(StoreError::Conflict {
-            resource: "projectionRevision",
-        });
-    }
-    Ok(())
-}
-
-pub(super) fn ensure_session_capacity(
-    transaction: &Transaction<'_>,
-    project: &SageProjectId,
-    chat: &SageChatId,
-) -> Result<(), StoreError> {
-    let chat_count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM agent_sessions WHERE chat_id=?1",
-        [chat.as_str()],
-        |r| r.get(0),
-    )?;
-    let project_count: i64 = transaction.query_row(
-        "SELECT session_count FROM acp_project_usage WHERE project_id=?1",
-        [project.as_str()],
-        |r| r.get(0),
-    )?;
-    let global: i64 = transaction.query_row(
-        "SELECT session_count FROM acp_store_usage WHERE singleton=1",
-        [],
-        |r| r.get(0),
-    )?;
-    check_add(
-        chat_count,
-        1,
-        LIMITS.durable.sessions_per_chat,
-        "chatSessions",
-    )?;
-    check_add(
-        project_count,
-        1,
-        LIMITS.durable.sessions_per_project,
-        "projectSessions",
-    )?;
-    check_add(global, 1, LIMITS.durable.sessions_global, "globalSessions")
-}
-
-#[expect(clippy::too_many_arguments, reason = "one input per fact column")]
-pub(super) fn append_intent_fact(
-    transaction: &Transaction<'_>,
-    project: &SageProjectId,
-    chat: &SageChatId,
-    session: &SageAgentSessionId,
-    epoch: Option<RuntimeEpoch>,
-    kind: &str,
-    intent: &ClientIntentId,
-    projection: ProjectionRevision,
-    now: i64,
-) -> Result<(), StoreError> {
-    let payload=serde_json::to_string(&serde_json::json!({"kind":kind,"entityId":session.as_str(),"state":"committed","clientIntentId":intent.as_str(),"runtimeEpoch":epoch.map(|v|v.get())})).map_err(|_|StoreError::Corrupt("session intent serialization"))?;
-    append_fact_payload(
-        transaction,
-        project.as_str(),
-        chat.as_str(),
-        session.as_str(),
-        None,
-        kind,
-        &payload,
-        projection,
-        now,
-    )
-}
-
-pub(super) fn update_chat(
-    transaction: &Transaction<'_>,
-    project: &SageProjectId,
-    chat: &SageChatId,
-    projection: ProjectionRevision,
-    now: i64,
-) -> Result<(), StoreError> {
-    ensure_one(
-        transaction.execute(
-            "UPDATE chats SET projection_revision=?3,updated_at=?4 WHERE project_id=?1 AND id=?2",
-            params![
-                project.as_str(),
-                chat.as_str(),
-                projection.get() as i64,
-                now
-            ],
-        )?,
-        "chat",
-    )
-}
-
-/// Advances `projection_revision` for non-conversation lifecycle housekeeping
-/// (parking, closing, resuming, activation) without overwriting `updated_at`,
-/// so sidebar relative times reflect actual conversation activity and never
-/// jump backwards when an idle session parks.
-pub(super) fn update_chat_projection(
-    transaction: &Transaction<'_>,
-    project: &SageProjectId,
-    chat: &SageChatId,
-    projection: ProjectionRevision,
-) -> Result<(), StoreError> {
-    ensure_one(
-        transaction.execute(
-            "UPDATE chats SET projection_revision=?3 WHERE project_id=?1 AND id=?2",
-            params![project.as_str(), chat.as_str(), projection.get() as i64],
-        )?,
-        "chat",
-    )
-}
-
-pub(super) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::Corrupt(resource))
-    }
 }
 
 pub(super) fn valid_digest(value: &str) -> bool {

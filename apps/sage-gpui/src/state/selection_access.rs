@@ -60,7 +60,6 @@ impl WorkbenchState {
         }
         self.runtime.clamp_access_mode_for_host(host_id, mode)
     }
-
     pub fn effective_access_mode_for(&self, chat_key: &str, plan_mode: bool) -> SessionAccessMode {
         let sel = self.selection_for_chat(chat_key);
         let admitted = self

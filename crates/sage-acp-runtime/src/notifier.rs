@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -100,8 +101,6 @@ struct Inner {
     wake: Notify,
     recovery_wake: Notify,
     sink: Arc<dyn NotificationSink>,
-    #[cfg(any(test, feature = "test-support"))]
-    scheduled_wakes: std::sync::atomic::AtomicUsize,
 }
 
 pub struct ProjectionNotifier {
@@ -124,8 +123,6 @@ impl ProjectionNotifier {
             wake: Notify::new(),
             recovery_wake: Notify::new(),
             sink,
-            #[cfg(any(test, feature = "test-support"))]
-            scheduled_wakes: std::sync::atomic::AtomicUsize::new(0),
         });
         let worker_inner = Arc::clone(&inner);
         let worker = spawn(Box::pin(async move { run(worker_inner).await }));
@@ -218,10 +215,6 @@ impl ProjectionNotifier {
             }
         };
         if notify {
-            #[cfg(any(test, feature = "test-support"))]
-            self.inner
-                .scheduled_wakes
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.inner.wake.notify_one();
         }
         if outcome == PublishOutcome::BootstrapRequired {
@@ -250,21 +243,6 @@ impl ProjectionNotifier {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn recovery(&self) -> Option<NotificationRecovery> {
-        match lock(&self.inner.state).lifecycle {
-            Lifecycle::RecoveryRequired(reason) => Some(reason),
-            Lifecycle::Running | Lifecycle::Shutdown => None,
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn scheduled_wakes(&self) -> usize {
-        self.inner
-            .scheduled_wakes
-            .load(std::sync::atomic::Ordering::SeqCst)
-    }
-
     pub fn acknowledge_authoritative_bootstrap(&self) -> bool {
         let mut state = lock(&self.inner.state);
         if !matches!(state.lifecycle, Lifecycle::RecoveryRequired(_)) {
@@ -289,41 +267,29 @@ impl ProjectionNotifier {
     }
 
     pub async fn shutdown_with_timeout(&self, timeout: Duration) -> bool {
+        match self.stop() {
+            Some(worker) => tokio::time::timeout(timeout, worker).await.is_ok(),
+            None => true,
+        }
+    }
+
+    fn stop(&self) -> Option<JoinHandle<()>> {
         {
             let mut state = lock(&self.inner.state);
-            state.lifecycle = Lifecycle::Shutdown;
-            state.pending.clear();
-            state.active_project = None;
-            state.active_stream_project = None;
-            state.greatest_revisions.clear();
-            state.bootstrap_ack_pending = false;
-            state.wake_scheduled = false;
+            *state = State {
+                lifecycle: Lifecycle::Shutdown,
+                in_flight: state.in_flight,
+                ..State::default()
+            };
         }
         self.inner.recovery_wake.notify_one();
-        let worker = lock(&self.worker).take();
-        if let Some(worker) = worker {
-            worker.abort();
-            return tokio::time::timeout(timeout, worker).await.is_ok();
-        }
-        true
+        lock(&self.worker).take().inspect(|worker| worker.abort())
     }
 }
 
 impl Drop for ProjectionNotifier {
     fn drop(&mut self) {
-        {
-            let mut state = lock(&self.inner.state);
-            state.lifecycle = Lifecycle::Shutdown;
-            state.pending.clear();
-            state.active_project = None;
-            state.active_stream_project = None;
-            state.greatest_revisions.clear();
-            state.bootstrap_ack_pending = false;
-            state.wake_scheduled = false;
-        }
-        if let Some(worker) = lock(&self.worker).take() {
-            worker.abort();
-        }
+        self.stop();
     }
 }
 
@@ -402,10 +368,4 @@ fn finish_authoritative_bootstrap(state: &mut State) {
     state.active_stream_project = None;
     state.greatest_revisions.clear();
     state.bootstrap_ack_pending = false;
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

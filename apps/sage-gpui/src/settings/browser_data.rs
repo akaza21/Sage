@@ -4,17 +4,19 @@
 //! a non-All-time range is selected (`BROWSER-PARITY-SPEC.md` d3/e11).
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
+    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement,
+    ParentElement, Role, StatefulInteractiveElement, Styled, Task, Toggled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, input::InputState, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, input::InputState, v_flex};
 use sage_workbench_store::Visit;
 
 use super::SettingsView;
+use super::rows::{choice_chips, muted_text, row_title};
 use super::ui::{action_button, card_row, card_section, divider, linear_card, setting_row};
 use crate::browser::ClearTimeRange;
 use crate::theme::SagePalette;
+use crate::ui::{KeyboardStop as _, ReadAsDisabled as _, tinted_icon, words};
 
 pub(super) struct BrowserDataState {
     pub clear_modal_open: bool,
@@ -66,7 +68,7 @@ pub(super) fn render_browser_privacy_section(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let bd = &view.browser_data;
     let all_time = bd.clear_range.allows_cookies_and_cache();
     let can_clear = !bd.clear_busy
@@ -78,50 +80,37 @@ pub(super) fn render_browser_privacy_section(
         "Clear browsing data",
         "Remove browsing history by time range, or clear all cookies, sign-ins, and cached files.",
         palette,
-        div()
-            .debug_selector(|| "browser-open-clear-data".into())
-            .child(action_button(
-                "browser-open-clear-data",
-                if bd.clear_modal_open {
-                    "Close"
-                } else {
-                    "Clear browsing data…"
-                },
-                IconName::Delete,
-                bd.clear_busy,
-                palette,
-                cx.listener(|this, _, _, cx| {
-                    this.browser_data.clear_modal_open = !this.browser_data.clear_modal_open;
-                    cx.notify();
-                }),
-            )),
+        action_button(
+            "browser-open-clear-data",
+            if bd.clear_modal_open {
+                "Close"
+            } else {
+                "Clear browsing data…"
+            },
+            IconName::Delete,
+            bd.clear_busy,
+            palette,
+            cx.listener(|this, _, _, cx| {
+                this.browser_data.clear_modal_open = !this.browser_data.clear_modal_open;
+                cx.notify();
+            }),
+        ),
     ));
 
     if bd.clear_modal_open {
-        let mut range_pills = h_flex().flex_wrap().items_center().gap(px(4.0));
-        for range in ClearTimeRange::ALL {
-            let rid = range.id();
-            range_pills = range_pills.child(
-                div()
-                    .debug_selector(move || format!("browser-clear-range-{rid}"))
-                    .child(crate::popover::filter_chip(
-                        SharedString::from(format!("browser-clear-range-{rid}")),
-                        range.label(),
-                        bd.clear_range == range,
-                        !bd.clear_busy,
-                        &palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.browser_data.clear_range = range;
-                            cx.notify();
-                        }),
-                    )),
-            );
-        }
-        let well_bg = if palette.is_dark {
-            palette.card
-        } else {
-            palette.window
-        };
+        let ranges = choice_chips(
+            ClearTimeRange::ALL.map(|range| {
+                let id = format!("browser-clear-range-{}", range.id());
+                (id, range.label(), range)
+            }),
+            bd.clear_range,
+            palette,
+            cx,
+            |this, range, cx| {
+                this.browser_data.clear_range = range;
+                cx.notify();
+            },
+        );
         let (btn_bg, btn_border, btn_fg) = if can_clear {
             (palette.danger_surface, palette.danger, palette.danger)
         } else {
@@ -132,20 +121,16 @@ pub(super) fn render_browser_privacy_section(
             .p(px(12.0))
             .gap(px(10.0))
             .rounded(px(8.0))
-            .bg(well_bg)
+            .bg(palette.well())
             .border_1()
             .border_color(palette.hairline_strong)
             .child(
                 v_flex()
                     .gap(px(6.0))
                     .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_medium()
-                            .text_color(palette.text_secondary)
-                            .child("Time range"),
+                        words(12.0, palette.text_secondary, "Time range").font_medium(),
                     )
-                    .child(range_pills),
+                    .child(ranges),
             )
             .child(v_flex().gap(px(6.0)).children(
                 [
@@ -235,13 +220,17 @@ pub(super) fn render_browser_privacy_section(
                             .text_size(px(12.0))
                             .font_medium()
                             .text_color(btn_fg)
+                            .role(Role::Button)
+                            .aria_label("Clear data")
                             .when(can_clear, |el| {
                                 el.cursor_pointer()
+                                    .keyboard_stop(&palette)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.run_clear_browsing_data(cx);
                                     }))
                             })
-                            .child(if bd.clear_busy { "Clearing…" } else { "Clear data" }),
+                            .child(if bd.clear_busy { "Clearing…" } else { "Clear data" })
+                            .read_as_disabled(!can_clear),
                     ),
             );
         card = card.child(divider(palette)).child(card_row().child(modal));
@@ -253,7 +242,6 @@ pub(super) fn render_browser_privacy_section(
         card,
         palette,
     )
-    .into_any_element()
 }
 
 fn data_type_checkbox(
@@ -278,7 +266,14 @@ fn data_type_checkbox(
         .items_start()
         .gap(px(8.0))
         .py(px(2.0))
-        .when(enabled, |el| el.cursor_pointer().on_click(on_click))
+        .role(Role::CheckBox)
+        .aria_label(title)
+        .aria_toggled(Toggled::from(checked))
+        .when(enabled, |el| {
+            el.cursor_pointer()
+                .keyboard_stop(&palette)
+                .on_click(on_click)
+        })
         .when(!enabled, |el| el.opacity(0.55))
         .child(
             div()
@@ -292,11 +287,7 @@ fn data_type_checkbox(
                 .items_center()
                 .justify_center()
                 .when(checked && enabled, |el| {
-                    el.child(
-                        Icon::new(IconName::Check)
-                            .size(px(10.0))
-                            .text_color(palette.accent_text),
-                    )
+                    el.child(tinted_icon(IconName::Check, 10.0, palette.accent_text))
                 }),
         )
         .child(
@@ -304,19 +295,9 @@ fn data_type_checkbox(
                 .flex_1()
                 .min_w_0()
                 .gap(px(1.0))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_medium()
-                        .text_color(palette.text_primary)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_muted)
-                        .child(subtitle),
-                ),
+                .child(row_title(title, palette).text_size(px(12.5)))
+                .child(muted_text(px(11.0), subtitle, palette)),
         )
+        .read_as_disabled(!enabled)
         .into_any_element()
 }

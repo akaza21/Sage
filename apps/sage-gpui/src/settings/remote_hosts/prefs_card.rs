@@ -29,6 +29,7 @@ pub(super) fn render_global_prefs(
                 p,
                 ui::switch_control(
                     "remote-pref-autoconnect",
+                    "Auto-connect saved hosts on launch",
                     all_auto,
                     p,
                     cx.listener(move |this, _, _, cx| this.toggle_all_auto_connect(!all_auto, cx)),
@@ -41,6 +42,7 @@ pub(super) fn render_global_prefs(
                 p,
                 ui::switch_control(
                     "remote-pref-ssh-discover",
+                    "Discover ~/.ssh/config aliases",
                     prefs.auto_import_ssh_config,
                     p,
                     cx.listener(move |this, _, _, cx| {
@@ -57,6 +59,7 @@ pub(super) fn render_global_prefs(
                 p,
                 ui::switch_control(
                     "remote-pref-ts-discover",
+                    "Discover Tailscale peers",
                     prefs.auto_discover_tailscale,
                     p,
                     cx.listener(move |this, _, _, cx| {

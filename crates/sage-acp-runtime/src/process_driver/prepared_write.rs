@@ -1,11 +1,12 @@
+use crate::CoordinatorZeroToken;
+use crate::SqliteAdapterBatchJournal;
 use crate::{AdapterBatchJournal, CoordinatorError, HostCancelIntent};
 use sage_acp_core::Prompt;
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_store::{AdapterTurnCursor, SendObservation};
 
 use super::{
-    CancelIntent, CompletedDriverParts, CoordinatorZeroToken, DriverError, DriverMailbox,
-    PreparedDriverTurn, ProcessTreeControl, RebindFailure, StdinTransport, WriteFenceError,
+    CancelIntent, CompletedDriverParts, DriverError, DriverMailbox, HarnessProcess,
+    PreparedDriverTurn, WriteFenceError,
 };
 
 mod cancel;
@@ -28,11 +29,6 @@ pub enum PreparedWriteError {
     Fence(#[from] WriteFenceError),
 }
 
-pub struct PreparedWriteFailure<S> {
-    pub state: S,
-    pub error: PreparedWriteError,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CancelWireState {
     NotAttempted,
@@ -40,15 +36,11 @@ enum CancelWireState {
     Teardown,
 }
 
-pub struct PreparedProcessWrite<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
-    pub turn: PreparedDriverTurn<A, J, R, T, C>,
+pub struct PreparedProcessWrite<
+    H: HarnessProcess,
+    J: AdapterBatchJournal = SqliteAdapterBatchJournal,
+> {
+    pub turn: PreparedDriverTurn<H, J>,
     delivery: PromptDelivery,
     cancel_intent: Option<HostCancelIntent>,
     cancel_wire: CancelWireState,
@@ -57,16 +49,9 @@ where
     pending_steer: Option<PendingSteer>,
 }
 
-impl<A, J, R, T, C> PreparedProcessWrite<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-{
+impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
     pub fn new(
-        turn: PreparedDriverTurn<A, J, R, T, C>,
+        turn: PreparedDriverTurn<H, J>,
         prompt: Prompt,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Self {
@@ -75,9 +60,19 @@ where
             turn.driver.runtime_owner().runtime_epoch,
             sage_acp_protocol::contract::RuntimeEpoch::ZERO
         );
+        let delivery = PromptDelivery::new(turn_id.clone(), prompt, access_mode);
+        Self::with_delivery(turn, delivery)
+    }
+
+    pub(crate) fn started_by_harness(turn: PreparedDriverTurn<H, J>) -> Self {
+        let delivery = PromptDelivery::delivered(turn.dispatch.turn_id().clone());
+        Self::with_delivery(turn, delivery)
+    }
+
+    fn with_delivery(turn: PreparedDriverTurn<H, J>, delivery: PromptDelivery) -> Self {
         Self {
-            delivery: PromptDelivery::new(turn_id.clone(), prompt, access_mode),
             turn,
+            delivery,
             cancel_intent: None,
             cancel_wire: CancelWireState::NotAttempted,
             cancel_attempts: 0,
@@ -86,22 +81,9 @@ where
         }
     }
 
-    pub(crate) fn started_by_harness(turn: PreparedDriverTurn<A, J, R, T, C>) -> Self {
-        Self {
-            delivery: PromptDelivery::delivered(turn.dispatch.turn_id().clone()),
-            turn,
-            cancel_intent: None,
-            cancel_wire: CancelWireState::NotAttempted,
-            cancel_attempts: 0,
-            durable_mutation_unknown: false,
-            pending_steer: None,
-        }
-    }
-
-    pub(crate) fn mark_durable_mutation_unknown(mut self) -> Self {
+    pub(crate) fn mark_durable_mutation_unknown(&mut self) {
         self.durable_mutation_unknown = true;
         let _ = self.turn.driver.request_host_termination();
-        self
     }
 
     pub(crate) fn durable_mutation_unknown(&self) -> bool {
@@ -109,67 +91,35 @@ where
     }
 
     pub(crate) async fn reconcile_durable_mutation_unknown(
-        mut self,
+        &mut self,
         now_millis: i64,
-    ) -> Result<(Self, sage_acp_store::TurnMutation), Box<PreparedWriteFailure<Self>>> {
+    ) -> Result<sage_acp_store::TurnMutation, PreparedWriteError> {
         if !self.durable_mutation_unknown {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(PreparedWriteError::Intent);
         }
-        let mutation = match self
+        let mutation = self
             .turn
             .dispatch
             .reconcile_commit_unknown(now_millis)
-            .await
-        {
-            Ok(mutation) => mutation,
-            Err(error) => {
-                return Err(Box::new(PreparedWriteFailure {
-                    state: self,
-                    error: error.into(),
-                }));
-            }
-        };
+            .await?;
         self.durable_mutation_unknown = false;
-        Ok((self, mutation))
+        Ok(mutation)
     }
 
     pub async fn observe(
-        mut self,
+        &mut self,
         observation: SendObservation,
         now_millis: i64,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
+    ) -> Result<(), PreparedWriteError> {
         if self.durable_mutation_unknown {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(PreparedWriteError::Intent);
         }
-        let turn_id = self.turn.dispatch.turn_id().clone();
         let terminal_reason = self.turn.driver.terminal_outcome();
-        let durable = self
-            .turn
+        self.turn
             .dispatch
             .observe(observation, terminal_reason, now_millis)
-            .await;
-        if let Err(error) = durable {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
-        }
-        if let Err(error) = self.delivery.accept_observation(&turn_id, observation) {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
-        }
-        if observation == SendObservation::CompleteBytes {
-            self.turn.driver.title_started();
-        }
-        Ok(self)
+            .await?;
+        self.accept_observation(observation)
     }
 
     pub(crate) fn projection_retry_pending(&self) -> bool {
@@ -177,102 +127,54 @@ where
     }
 
     pub(crate) fn retry_observation_projection(
-        mut self,
+        &mut self,
         observation: SendObservation,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
-        let turn_id = self.turn.dispatch.turn_id().clone();
-        if let Err(error) = self.turn.dispatch.retry_projection() {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
-        }
-        if let Err(error) = self.delivery.accept_observation(&turn_id, observation) {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
-        }
+    ) -> Result<(), PreparedWriteError> {
+        self.turn.dispatch.retry_projection()?;
+        self.accept_observation(observation)
+    }
+
+    fn accept_observation(
+        &mut self,
+        observation: SendObservation,
+    ) -> Result<(), PreparedWriteError> {
+        self.delivery
+            .accept_observation(self.turn.dispatch.turn_id(), observation)?;
         if observation == SendObservation::CompleteBytes {
             self.turn.driver.title_started();
         }
-        Ok(self)
+        Ok(())
     }
 
     pub(crate) fn accept_terminal(
-        mut self,
+        &mut self,
         cursor: &AdapterTurnCursor,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
+    ) -> Result<(), PreparedWriteError> {
         if !cursor.state().is_terminal() || cursor.turn_id() != self.turn.dispatch.turn_id() {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: PreparedWriteError::Intent,
-            }));
+            return Err(PreparedWriteError::Intent);
         }
-        if let Err(error) = self.turn.dispatch.accept_adapter_commit(cursor) {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
-        }
-        Ok(self)
+        self.turn.dispatch.accept_adapter_commit(cursor)?;
+        Ok(())
     }
 
-    pub(crate) fn accept_latest_durable_terminal(
-        mut self,
-    ) -> Result<Self, Box<PreparedWriteFailure<Self>>> {
-        let Some(cursor) = self.turn.driver.latest_durable_turn_cursor().cloned() else {
-            return Ok(self);
-        };
-        if !cursor.state().is_terminal() {
-            return Ok(self);
+    pub(crate) fn accept_latest_durable_terminal(&mut self) -> Result<(), PreparedWriteError> {
+        if let Some(cursor) = self.turn.driver.latest_durable_turn_cursor()
+            && cursor.state().is_terminal()
+        {
+            self.turn.dispatch.accept_adapter_commit(cursor)?;
         }
-        if let Err(error) = self.turn.dispatch.accept_adapter_commit(&cursor) {
-            return Err(Box::new(PreparedWriteFailure {
-                state: self,
-                error: error.into(),
-            }));
-        }
-        Ok(self)
+        Ok(())
     }
 
-    #[expect(
-        clippy::type_complexity,
-        reason = "spells out the generic driver types used only at this site"
-    )]
     pub(crate) fn try_into_completed(
-        self,
+        mut self,
         mailbox: &DriverMailbox,
-    ) -> Result<
-        CompletedDriverParts<A, J, R, T, C, crate::SessionTreeLease>,
-        Box<PreparedWriteFailure<Self>>,
-    > {
-        let Self {
-            turn,
-            delivery,
-            cancel_intent,
-            cancel_wire,
-            cancel_attempts,
-            durable_mutation_unknown,
-            pending_steer,
-        } = self;
-        let PreparedDriverTurn { driver, dispatch } = turn;
-        match driver.try_complete_turn(mailbox) {
+    ) -> Result<CompletedDriverParts<H, J>, Box<(Self, DriverError)>> {
+        match self.turn.driver.try_complete_turn(mailbox) {
             Ok(completed) => Ok(completed),
             Err(failure) => {
-                let RebindFailure { driver, error } = *failure;
-                Err(Box::new(PreparedWriteFailure {
-                    state: Self {
-                        turn: PreparedDriverTurn { driver, dispatch },
-                        delivery,
-                        cancel_intent,
-                        cancel_wire,
-                        cancel_attempts,
-                        durable_mutation_unknown,
-                        pending_steer,
-                    },
-                    error: PreparedWriteError::Driver(error),
-                }))
+                self.turn.driver = failure.driver;
+                Err(Box::new((self, failure.error)))
             }
         }
     }
@@ -305,34 +207,13 @@ where
         let _ = self.turn.driver.dispatch_close_session();
     }
 
-    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken)
-    where
-        C::ZeroProof: CoordinatorZeroToken,
-    {
-        let owner = self.turn.driver.owner.clone();
-        let Ok(proof) = token.try_into_coordinator_proof(owner.clone()) else {
+    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken) {
+        let Ok(proof) = token.coordinator_proof(self.turn.driver.owner.clone()) else {
             return;
         };
         let Some(lease) = self.turn.driver.lease.as_mut() else {
             return;
         };
-        let Ok(exit_kind) =
-            sage_acp_protocol::contract::RequiredText::new("exitKind", "hostShutdown")
-        else {
-            return;
-        };
-        let _ = lease
-            .park_after_zero_process(
-                sage_acp_store::ParkSessionCommand {
-                    project_id: owner.project_id.clone(),
-                    chat_id: owner.chat_id.clone(),
-                    session_id: owner.session_id.clone(),
-                    runtime_epoch: owner.runtime_epoch,
-                    exit_kind,
-                    now_millis: sage_core::time::now_millis(),
-                },
-                proof,
-            )
-            .await;
+        let _ = lease.park_after_shutdown(&proof).await;
     }
 }

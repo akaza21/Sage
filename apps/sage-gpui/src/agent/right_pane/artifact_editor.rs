@@ -1,5 +1,3 @@
-//! Harness-agnostic editable artifact draft state, UI state ops, and sync.
-
 use std::collections::{HashMap, VecDeque};
 
 use gpui::{Context, Entity, Task, Window};
@@ -8,9 +6,12 @@ use gpui_component::input::{InputState, TextareaState};
 use crate::agent::chat_pane::selectable_md::SelectionCapture;
 
 use super::AgentRightPane;
+use super::artifact_menus::artifact_menu_popover_id;
 pub(super) use super::artifact_model::{
     ArtifactComment, ArtifactMenuKind, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES,
 };
+use super::artifact_model::{ArtifactOrigin, suggest_artifact_path_for};
+use crate::popover::PopoverDismissRegistry;
 use crate::ui::toast;
 
 pub(super) const MAX_COMMENTS: usize = 32;
@@ -49,7 +50,6 @@ pub(super) struct ArtifactEditorState {
     pub(super) comment_input: Entity<InputState>,
     pub(super) save_path_input: Entity<InputState>,
     pub(super) commenting_target: Option<(CommentSide, usize)>,
-    pub(super) commenting_quote: Option<String>,
     pub(super) open_menu: Option<ArtifactMenuKind>,
     pub(super) comments_open: bool,
     pub(super) code_gutter_open: bool,
@@ -74,71 +74,67 @@ impl ArtifactEditorState {
     }
 
     pub(super) fn touch_draft_order(&mut self, key: &DraftKey) {
-        if let Some(pos) = self.draft_order.iter().position(|k| k == key) {
-            if let Some(existing) = self.draft_order.remove(pos) {
-                self.draft_order.push_back(existing);
-            }
-        } else if self.drafts.contains_key(key) {
-            self.draft_order.push_back(key.clone());
-        }
+        self.draft_order.retain(|k| k != key);
+        self.draft_order.push_back(key.clone());
     }
 
-    pub(super) fn ensure_active_draft(
+    fn ensure_active_draft(
         &mut self,
-        chat_id: &str,
-        art_id: &str,
+        key: &DraftKey,
         markdown: &str,
         suggested_path: String,
     ) -> Result<(), &'static str> {
-        let key = (chat_id.to_owned(), art_id.to_owned());
-        let switched = self.active_key.as_ref() != Some(&key);
-        let mut cap_err = None;
-        if let Some(existing) = self.drafts.get_mut(&key) {
-            if existing.source_markdown != markdown {
-                let untouched =
-                    !existing.is_dirty() && existing.original == existing.source_markdown;
-                existing.source_markdown = markdown.to_owned();
+        let switched = self.active_key.as_ref() != Some(key);
+        let mut room = Ok(());
+        if let Some(draft) = self.drafts.get_mut(key) {
+            if draft.source_markdown != markdown {
+                let untouched = !draft.is_dirty() && draft.original == draft.source_markdown;
+                markdown.clone_into(&mut draft.source_markdown);
                 if untouched {
-                    existing.original = markdown.to_owned();
-                    existing.edited = markdown.to_owned();
+                    markdown.clone_into(&mut draft.original);
+                    markdown.clone_into(&mut draft.edited);
                     if !switched {
                         self.pending_sync_editor = Some(markdown.to_owned());
                     }
                 }
             }
-            self.touch_draft_order(&key);
-        } else if let Err(err) = evict_oldest_clean_draft(&mut self.drafts, &mut self.draft_order) {
-            cap_err = Some(err);
+            self.touch_draft_order(key);
         } else {
-            let md = markdown.to_owned();
-            self.draft_order.push_back(key.clone());
-            self.drafts.insert(
-                key.clone(),
-                ArtifactDraft {
-                    source_markdown: md.clone(),
-                    original: md.clone(),
-                    edited: md,
+            room = self.evict_oldest_clean_draft();
+            if room.is_ok() {
+                let draft = ArtifactDraft {
+                    source_markdown: markdown.to_owned(),
+                    original: markdown.to_owned(),
+                    edited: markdown.to_owned(),
                     comments: Vec::new(),
-                },
-            );
+                };
+                self.drafts.insert(key.clone(), draft);
+                self.touch_draft_order(key);
+            }
         }
         if switched {
-            let edited = self
-                .drafts
-                .get(&key)
-                .map_or_else(|| markdown.to_owned(), |d| d.edited.clone());
-            self.active_key = Some(key);
+            let edited = self.drafts.get(key).map_or(markdown, |d| &d.edited);
+            self.pending_sync_editor = Some(edited.to_owned());
+            self.pending_sync_save_path = Some(suggested_path);
+            self.active_key = Some(key.clone());
             self.commenting_target = None;
-            self.commenting_quote = None;
             self.open_menu = None;
             self.active_selection = None;
             self.selected_version = None;
             self.save_form_open = false;
             self.pending_overwrite_path = None;
-            self.pending_sync_editor = Some(edited);
-            self.pending_sync_save_path = Some(suggested_path);
         }
-        cap_err.map_or(Ok(()), Err)
+        room
+    }
+
+    fn evict_oldest_clean_draft(&mut self) -> Result<(), &'static str> {
+        while self.drafts.len() >= MAX_DRAFTS {
+            let clean = |key: &DraftKey| self.drafts.get(key).is_none_or(|d| !d.has_feedback());
+            let at = self.draft_order.iter().position(clean);
+            let evicted = at.and_then(|at| self.draft_order.remove(at));
+            self.drafts.remove(&evicted.ok_or(DRAFT_CAP_ERR)?);
+        }
+        Ok(())
     }
 
     pub(super) fn update_active_edited(&mut self, next: String) {
@@ -151,48 +147,14 @@ impl ArtifactEditorState {
     }
 }
 
-pub(super) fn evict_oldest_clean_draft(
-    drafts: &mut HashMap<DraftKey, ArtifactDraft>,
-    order: &mut VecDeque<DraftKey>,
-) -> Result<(), &'static str> {
-    while drafts.len() >= MAX_DRAFTS {
-        let Some(pos) = order
-            .iter()
-            .position(|k| drafts.get(k).is_none_or(|d| !d.has_feedback()))
-        else {
-            return Err(DRAFT_CAP_ERR);
-        };
-        if let Some(evicted) = order.remove(pos) {
-            drafts.remove(&evicted);
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn extract_comment_quote(
-    original: &str,
-    edited: &str,
-    side: CommentSide,
-    line: usize,
-) -> String {
-    let src = if side == CommentSide::Old {
-        original
+pub(super) fn quote_line(text: &str, line: usize) -> String {
+    let line = text.lines().nth(line.saturating_sub(1)).unwrap_or_default();
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX_QUOTE_CHARS {
+        line
     } else {
-        edited
-    };
-    line.checked_sub(1)
-        .and_then(|i| src.lines().nth(i))
-        .map(|l| clamp_quote(l.trim()))
-        .unwrap_or_default()
-}
-
-pub(super) fn clamp_quote(line: &str) -> String {
-    let single_line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if single_line.chars().count() <= MAX_QUOTE_CHARS {
-        single_line
-    } else {
-        let prefix: String = single_line.chars().take(MAX_QUOTE_CHARS - 1).collect();
-        format!("{prefix}…")
+        let start: String = line.chars().take(MAX_QUOTE_CHARS - 1).collect();
+        format!("{start}…")
     }
 }
 
@@ -201,19 +163,12 @@ impl AgentRightPane {
         if self.selected_artifact_id.is_some() {
             return;
         }
-        let active_id = self
-            .artifact_editor
-            .active_key
-            .as_ref()
-            .and_then(|(cid, aid)| {
-                (self.state.read(cx).active_chat_id.as_deref() == Some(cid.as_str()))
-                    .then(|| aid.clone())
-            });
-        if let Some(aid) = active_id {
-            self.selected_artifact_id = Some(aid);
-        } else if let Some((_, art)) = self.resolve_active_artifact(cx) {
-            self.selected_artifact_id = Some(art.id);
-        }
+        let state = self.state.read(cx);
+        let active = self.artifact_editor.active_key.as_ref();
+        let active = active.filter(|(chat, _)| state.active_chat_id.as_ref() == Some(chat));
+        self.selected_artifact_id = active
+            .map(|(_, id)| id.clone())
+            .or_else(|| self.resolve_active_artifact(cx).map(|(_, art)| art.id));
     }
 
     pub(super) fn select_artifact(&mut self, id: String, cx: &mut Context<Self>) {
@@ -245,17 +200,10 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         let open = self.artifact_editor.open_menu == Some(menu);
-        let id = super::artifact_menus::artifact_menu_popover_id(menu);
+        let id = artifact_menu_popover_id(menu);
         self.artifact_editor.open_menu =
-            crate::popover::PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx)
-                .then_some(menu);
+            PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx).then_some(menu);
         cx.notify();
-    }
-
-    pub(super) fn close_artifact_menus(&mut self, cx: &mut Context<Self>) {
-        if self.artifact_editor.open_menu.take().is_some() {
-            cx.notify();
-        }
     }
 
     pub(super) fn toggle_artifact_comments(&mut self, cx: &mut Context<Self>) {
@@ -287,36 +235,32 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    pub(super) fn sync_artifact_editor(
-        &mut self,
-        active: Option<(String, String, String, String)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some((chat_id, art_id, markdown, suggested_path)) = active {
-            if self
-                .artifact_editor
-                .active_key
-                .as_ref()
-                .is_some_and(|(prev_chat, _)| prev_chat != &chat_id)
-                && self.selected_artifact_id.as_deref() != Some(art_id.as_str())
-            {
+    pub(super) fn open_comments_on(&self, chat_id: &str, artifact_id: &str) -> usize {
+        let draft = self.artifact_editor.draft_for(chat_id, artifact_id);
+        draft.map_or(0, |d| d.comments.len())
+            + self.artifact_annotations.open_count_for(artifact_id)
+    }
+
+    pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_db_artifacts_async(cx);
+        if let Some((chat_id, art)) = self.resolve_active_artifact(cx)
+            && !matches!(art.origin, ArtifactOrigin::Writing { .. })
+        {
+            let chat_changed = (self.artifact_editor.active_key.as_ref())
+                .is_some_and(|(previous, _)| *previous != chat_id);
+            if chat_changed && self.selected_artifact_id.as_ref() != Some(&art.id) {
                 self.selected_artifact_id = None;
             }
-            let key = (chat_id.clone(), art_id.clone());
-            match self.artifact_editor.ensure_active_draft(
-                &chat_id,
-                &art_id,
-                &markdown,
-                suggested_path,
-            ) {
-                Ok(()) => self.artifact_editor.draft_cap_warned_key = None,
-                Err(msg) => {
-                    if self.artifact_editor.draft_cap_warned_key.as_ref() != Some(&key) {
-                        self.artifact_editor.draft_cap_warned_key = Some(key);
-                        toast(&self.state, msg, true, cx);
-                    }
+            let suggested = suggest_artifact_path_for(&art.title, &art.lang);
+            let key = (chat_id, art.id);
+            let editor = &mut self.artifact_editor;
+            match editor.ensure_active_draft(&key, &art.markdown, suggested) {
+                Ok(()) => editor.draft_cap_warned_key = None,
+                Err(msg) if editor.draft_cap_warned_key.as_ref() != Some(&key) => {
+                    editor.draft_cap_warned_key = Some(key);
+                    toast(&self.state, msg, true, cx);
                 }
+                Err(_) => {}
             }
         }
         let ed = &mut self.artifact_editor;

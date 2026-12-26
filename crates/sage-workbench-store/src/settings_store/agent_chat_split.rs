@@ -1,8 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
-use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use rusqlite::{Connection, params};
+use sage_core::error::{AppResult, refuse};
+use sage_db::query::Query;
 use sage_domain::chat::{AgentChatSplit, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT};
 
 use super::SettingsStore;
@@ -12,14 +12,12 @@ const MAX_ID_BYTES: usize = 512;
 
 fn validate_id(label: &str, value: &str) -> AppResult<()> {
     if value.is_empty() || value.len() > MAX_ID_BYTES {
-        return Err(AppError::InvalidRequest(format!(
+        return refuse(format!(
             "{label} must be between 1 and {MAX_ID_BYTES} bytes"
-        )));
+        ));
     }
     if value.chars().any(char::is_control) {
-        return Err(AppError::InvalidRequest(format!(
-            "{label} contains control characters"
-        )));
+        return refuse(format!("{label} contains control characters"));
     }
     Ok(())
 }
@@ -27,9 +25,7 @@ fn validate_id(label: &str, value: &str) -> AppResult<()> {
 fn validate_persistent_chat_id(label: &str, value: &str) -> AppResult<()> {
     validate_id(label, value)?;
     if value.starts_with("side-") || value.starts_with("sub-") {
-        return Err(AppError::InvalidRequest(format!(
-            "{label} cannot be a temporary or delegated chat"
-        )));
+        return refuse(format!("{label} cannot be a temporary or delegated chat"));
     }
     Ok(())
 }
@@ -42,9 +38,8 @@ fn now_millis() -> i64 {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS agent_chat_splits (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS agent_chat_splits (
            project_id TEXT PRIMARY KEY CHECK (length(project_id) BETWEEN 1 AND 512),
            primary_chat_id TEXT NOT NULL CHECK (length(primary_chat_id) BETWEEN 1 AND 512),
            secondary_chat_id TEXT NOT NULL CHECK (
@@ -54,35 +49,27 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            split_percent INTEGER NOT NULL DEFAULT 50 CHECK (split_percent BETWEEN 30 AND 70),
            updated_at INTEGER NOT NULL
          ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 impl SettingsStore {
     pub fn agent_chat_split(&self, project_id: &str) -> AppResult<Option<AgentChatSplit>> {
         validate_id("project_id", project_id)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .query_row(
-                "SELECT project_id, primary_chat_id, secondary_chat_id, split_percent
+        let connection = self.lock();
+        connection.maybe(
+            "SELECT project_id, primary_chat_id, secondary_chat_id, split_percent
                  FROM agent_chat_splits
                  WHERE project_id = ?1",
-                params![project_id],
-                |row| {
-                    Ok(AgentChatSplit {
-                        project_id: row.get(0)?,
-                        primary_chat_id: row.get(1)?,
-                        secondary_chat_id: row.get(2)?,
-                        split_percent: row.get(3)?,
-                    })
-                },
-            )
-            .optional()
-            .db()
+            params![project_id],
+            |row| {
+                Ok(AgentChatSplit {
+                    project_id: row.get(0)?,
+                    primary_chat_id: row.get(1)?,
+                    secondary_chat_id: row.get(2)?,
+                    split_percent: row.get(3)?,
+                })
+            },
+        )
     }
 
     pub fn set_agent_chat_split(&self, mut record: AgentChatSplit) -> AppResult<AgentChatSplit> {
@@ -90,29 +77,20 @@ impl SettingsStore {
         validate_persistent_chat_id("primary_chat_id", &record.primary_chat_id)?;
         validate_persistent_chat_id("secondary_chat_id", &record.secondary_chat_id)?;
         if record.primary_chat_id == record.secondary_chat_id {
-            return Err(AppError::InvalidRequest(
-                "split chats must be distinct".into(),
-            ));
+            return refuse("split chats must be distinct");
         }
         record.split_percent = record
             .split_percent
             .clamp(MIN_SPLIT_PERCENT, MAX_SPLIT_PERCENT);
 
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let latest: i64 = connection
-            .query_row(
-                "SELECT COALESCE(MAX(updated_at), 0) FROM agent_chat_splits",
-                [],
-                |row| row.get(0),
-            )
-            .db()?;
+        let connection = self.lock();
+        let latest: i64 = connection.value(
+            "SELECT COALESCE(MAX(updated_at), 0) FROM agent_chat_splits",
+            [],
+        )?;
         let updated_at = now_millis().max(latest.saturating_add(1));
-        connection
-            .execute(
-                "INSERT INTO agent_chat_splits (
+        connection.run(
+            "INSERT INTO agent_chat_splits (
                    project_id, primary_chat_id, secondary_chat_id, split_percent, updated_at
                  ) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(project_id) DO UPDATE SET
@@ -120,41 +98,33 @@ impl SettingsStore {
                    secondary_chat_id = excluded.secondary_chat_id,
                    split_percent = excluded.split_percent,
                    updated_at = excluded.updated_at",
-                params![
-                    record.project_id,
-                    record.primary_chat_id,
-                    record.secondary_chat_id,
-                    record.split_percent,
-                    updated_at,
-                ],
-            )
-            .db()?;
-        connection
-            .execute(
-                "DELETE FROM agent_chat_splits
+            params![
+                record.project_id,
+                record.primary_chat_id,
+                record.secondary_chat_id,
+                record.split_percent,
+                updated_at,
+            ],
+        )?;
+        connection.run(
+            "DELETE FROM agent_chat_splits
                  WHERE project_id NOT IN (
                    SELECT project_id FROM agent_chat_splits
                    ORDER BY updated_at DESC, project_id ASC
                    LIMIT ?1
                  )",
-                params![MAX_AGENT_CHAT_SPLITS as i64],
-            )
-            .db()?;
+            params![MAX_AGENT_CHAT_SPLITS as i64],
+        )?;
         Ok(record)
     }
 
     pub fn clear_agent_chat_split(&self, project_id: &str) -> AppResult<()> {
         validate_id("project_id", project_id)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "DELETE FROM agent_chat_splits WHERE project_id = ?1",
-                params![project_id],
-            )
-            .db()?;
+        let connection = self.lock();
+        connection.run(
+            "DELETE FROM agent_chat_splits WHERE project_id = ?1",
+            params![project_id],
+        )?;
         Ok(())
     }
 }

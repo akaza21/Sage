@@ -1,8 +1,6 @@
-use crate::adapter::AdapterRuntimeError;
-use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
-    scheduler::RuntimeOwner,
-};
+use crate::{adapter::AdapterRuntimeError, owner_channel::OwnerChannel};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_core::sync::lock;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
@@ -106,11 +104,6 @@ impl CommandList {
             .then(|| self.commands.iter().find(|c| c.name == name))
             .flatten()
     }
-    pub fn validate(&self, revision: u64, text: &str) -> Result<(), AdapterRuntimeError> {
-        self.find(revision, text)
-            .map(|_| ())
-            .ok_or(AdapterRuntimeError::UnsupportedCommand)
-    }
 }
 
 pub struct CommandState(Mutex<Option<CommandList>>);
@@ -125,10 +118,7 @@ impl CommandState {
         metadata: &'static placement::TerminalMetadata,
         session: Option<&str>,
     ) {
-        let mut list = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut list = lock(&self.0);
         if let Some(list) = list.as_mut() {
             metadata.update(&mut list.terminal_handoff, session);
         }
@@ -141,25 +131,13 @@ impl CommandState {
         &self,
         parsed: Result<Vec<AvailableCommand>, AdapterRuntimeError>,
     ) -> Result<(), AdapterRuntimeError> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
             .as_mut()
             .ok_or(AdapterRuntimeError::Operation)?
             .replace(parsed)
     }
-    pub fn replace_if_changed(
-        &self,
-        commands: Vec<AvailableCommand>,
-    ) -> Result<(), AdapterRuntimeError> {
-        self.replace(Ok(commands))
-    }
     pub fn snapshot(&self) -> CommandList {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-            .unwrap_or_default()
+        lock(&self.0).clone().unwrap_or_default()
     }
     pub fn recompute_placement(
         &self,
@@ -167,10 +145,7 @@ impl CommandState {
         running: Option<&crate::release_version::ReleaseVersion>,
         supports: &dyn Fn(placement::NativeControl) -> bool,
     ) -> Result<(), AdapterRuntimeError> {
-        let mut list = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut list = lock(&self.0);
         let list = list.as_mut().ok_or(AdapterRuntimeError::Operation)?;
         if placement::recompute_placement(&mut list.commands, table, running, supports) {
             list.next_revision()?;
@@ -178,167 +153,71 @@ impl CommandState {
         Ok(())
     }
     pub fn has(&self, name: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
             .as_ref()
             .is_some_and(|list| list.commands.iter().any(|command| command.name == name))
     }
     pub fn revision(&self) -> Option<u64> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|list| list.revision)
+        lock(&self.0).as_ref().map(|list| list.revision)
     }
     pub fn validate(&self, revision: u64, text: &str) -> Result<(), AdapterRuntimeError> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .ok_or(AdapterRuntimeError::Operation)?
-            .validate(revision, text)
+        self.command(revision, text).map(drop)
     }
     pub fn command(
         &self,
         revision: u64,
         text: &str,
     ) -> Result<AvailableCommand, AdapterRuntimeError> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
             .as_ref()
             .ok_or(AdapterRuntimeError::Operation)?
             .find(revision, text)
             .cloned()
             .ok_or(AdapterRuntimeError::UnsupportedCommand)
     }
-    fn close(&self) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CommandsChangedV1 {
-    pub schema_version: u8,
-    pub sage_project_id: SageProjectId,
-    pub sage_chat_id: SageChatId,
-    pub sage_agent_session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
-    pub revision: u64,
-}
-
-pub type CommandNoticeSink = Arc<dyn Fn(CommandsChangedV1) + Send + Sync>;
-
-struct Slot {
-    owner: RuntimeOwner,
+#[derive(Default)]
+pub struct ListedCommands {
     state: Arc<CommandState>,
     announced: u64,
 }
 
-#[derive(Default)]
-pub struct CommandChannel {
-    slot: Mutex<Option<Slot>>,
-    sink: Mutex<Option<CommandNoticeSink>>,
+impl Drop for ListedCommands {
+    fn drop(&mut self) {
+        lock(&self.state.0).take();
+    }
 }
+
+#[derive(Default)]
+pub struct CommandChannel(OwnerChannel<ListedCommands>);
+
+impl std::ops::Deref for CommandChannel {
+    type Target = OwnerChannel<ListedCommands>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 impl CommandChannel {
-    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Slot>> {
-        self.slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-    pub fn set_sink(&self, sink: CommandNoticeSink) {
-        *self
-            .sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
-    }
-    pub fn reserve(&self, owner: RuntimeOwner) {
-        let mut slot = self.slot();
-        if let Some(previous) = slot.take() {
-            previous.state.close();
-        }
-        *slot = Some(Slot {
-            owner,
-            state: Arc::default(),
-            announced: 0,
+    pub fn update(&self, owner: &RuntimeOwner, state: Arc<CommandState>) {
+        self.change(owner, |listed| {
+            if !Arc::ptr_eq(&listed.state, &state) {
+                let announced = 0;
+                *listed = ListedCommands { state, announced };
+            }
+            let revision = listed.state.revision().unwrap_or(0);
+            revision != 0 && std::mem::replace(&mut listed.announced, revision) != revision
         });
     }
-    pub fn update(&self, owner: &RuntimeOwner, list: Arc<CommandState>) {
-        let revision = {
-            let mut slot = self.slot();
-            let Some(current) = slot.as_mut().filter(|s| &s.owner == owner) else {
-                return;
-            };
-            if !Arc::ptr_eq(&current.state, &list) {
-                current.state.close();
-                current.state = list;
-                current.announced = 0;
-            }
-            match current.state.revision() {
-                Some(revision) if revision != 0 && revision != current.announced => {
-                    current.announced = revision;
-                    revision
-                }
-                _ => return,
-            }
-        };
-        self.emit(owner, revision);
-    }
     pub fn publish(&self, owner: &RuntimeOwner) {
-        let revision = {
-            let mut slot = self.slot();
-            let Some(current) = slot.as_mut().filter(|s| &s.owner == owner) else {
-                return;
-            };
-            match current.state.revision() {
-                Some(revision) if revision != 0 => {
-                    current.announced = revision;
-                    revision
-                }
-                _ => return,
-            }
-        };
-        self.emit(owner, revision);
-    }
-    fn emit(&self, owner: &RuntimeOwner, revision: u64) {
-        let sink = self
-            .sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        if let Some(sink) = sink {
-            sink(CommandsChangedV1 {
-                schema_version: 1,
-                sage_project_id: owner.project_id.clone(),
-                sage_chat_id: owner.chat_id.clone(),
-                sage_agent_session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
-                revision,
-            });
-        }
+        self.change(owner, |listed| {
+            listed.announced = listed.state.revision().unwrap_or(0);
+            listed.announced != 0
+        });
     }
     pub fn snapshot(&self, owner: &RuntimeOwner) -> Option<Arc<CommandState>> {
-        self.slot()
-            .as_ref()
-            .filter(|s| &s.owner == owner)
-            .map(|s| Arc::clone(&s.state))
-    }
-    pub fn clear(&self, owner: &RuntimeOwner) {
-        let mut slot = self.slot();
-        if slot.as_ref().is_some_and(|s| &s.owner == owner)
-            && let Some(previous) = slot.take()
-        {
-            previous.state.close();
-        }
-    }
-    pub fn clear_all(&self) {
-        if let Some(previous) = self.slot().take() {
-            previous.state.close();
-        }
+        self.read(owner, |listed| Arc::clone(&listed.state))
     }
 }

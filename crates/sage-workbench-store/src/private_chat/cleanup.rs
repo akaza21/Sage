@@ -1,4 +1,6 @@
 use super::*;
+use sage_core::error::refuse;
+use sage_db::query::Query;
 use std::path::Path;
 
 const MAX_ENTRIES: usize = 200_000;
@@ -7,32 +9,24 @@ const MAX_DEPTH: usize = 64;
 pub(super) fn require_empty_folder(folder: &Path) -> AppResult<()> {
     ordinary_directory(folder)?;
     if fs::read_dir(folder)?.next().transpose()?.is_some() {
-        return Err(AppError::InvalidRequest(
-            "This chat's folder has files. Start a new chat in the project instead.".into(),
-        ));
+        return refuse("This chat's folder has files. Start a new chat in the project instead.");
     }
     Ok(())
 }
 
 pub(super) fn empty_projects(database: &Database) -> AppResult<()> {
-    let storage = lock_storage();
-    empty_projects_with_storage(database, &storage, |_| {})
+    empty_projects_with_storage(database, &lock_storage())
 }
 
 pub(super) fn empty_projects_with_storage(
     database: &Database,
     _storage: &MutexGuard<'_, ()>,
-    mut before_remove: impl FnMut(&Path),
 ) -> AppResult<()> {
-    let ids = {
-        let connection = database.connection();
-        let mut statement = connection.prepare("SELECT id FROM projects p WHERE kind='privateChat' AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=p.id) ORDER BY updated_at,id LIMIT 64").db()?;
-        statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?
-    };
+    let ids: Vec<String> = database.connection().values(
+        "SELECT id FROM projects p WHERE kind='privateChat' AND NOT EXISTS(SELECT 1 FROM chats
+            WHERE project_id=p.id) ORDER BY updated_at,id LIMIT 64",
+        [],
+    )?;
     if ids.is_empty() {
         return Ok(());
     }
@@ -53,45 +47,35 @@ pub(super) fn empty_projects_with_storage(
     for id in ids {
         let folder = base.join(&id);
 
-        let claim = {
-            let mut connection = database.write_connection()?;
-            let transaction = connection.transaction().db()?;
-            let empty: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM projects p WHERE id=?1 AND kind='privateChat' AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=p.id))", [&id], |row| row.get(0)).db()?;
-            if !empty {
-                continue;
-            }
-            transaction.execute("UPDATE projects SET updated_at=(SELECT MAX(updated_at)+1 FROM projects) WHERE id=?1", [&id]).db()?;
-            let revision: i64 = transaction
-                .query_row(
-                    "SELECT updated_at FROM projects WHERE id=?1",
+        let claim: Option<AppResult<i64>> =
+            database.change(|transaction| {
+                let revision = transaction.maybe(
+                    "UPDATE projects SET updated_at=(SELECT MAX(updated_at)+1 FROM projects)
+                    WHERE id=?1 AND kind='privateChat'
+                    AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=?1)
+                    RETURNING updated_at",
                     [&id],
                     |row| row.get(0),
-                )
-                .db()?;
-            let admitted = require_unreferenced(&transaction, &id, &folder);
-            transaction.commit().db()?;
-            admitted.map(|()| revision)
+                )?;
+                AppResult::Ok(revision.map(|revision| {
+                    require_unreferenced(transaction, &id, &folder).map(|()| revision)
+                }))
+            })?;
+        let Some(claim) = claim else {
+            continue;
         };
         let result = (|| {
             let revision = claim?;
             if !Uuid::parse_str(&id).is_ok_and(|uuid| uuid.to_string() == id) {
-                return Err(AppError::InvalidRequest(
-                    "invalid private Chat folder identity".into(),
-                ));
+                return refuse("invalid private Chat folder identity");
             }
 
-            before_remove(&folder);
-
-            if fs::symlink_metadata(&folder)
-                .map(|_| true)
-                .or_else(|error| {
-                    if error.kind() == std::io::ErrorKind::NotFound {
-                        Ok(false)
-                    } else {
-                        Err(error)
-                    }
-                })?
-            {
+            let stored = match fs::symlink_metadata(&folder) {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error.into()),
+            };
+            if stored {
                 #[cfg(windows)]
                 remove_tree(&folder, &mut seen, 0)?;
                 #[cfg(unix)]
@@ -103,15 +87,19 @@ pub(super) fn empty_projects_with_storage(
                     remove_at(_base_guard.as_raw_fd(), &name, &mut seen, 0)?;
                 }
             }
-            let mut connection = database.write_connection()?;
-            let transaction = connection.transaction().db()?;
-            let owned: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM projects p WHERE id=?1 AND kind='privateChat' AND updated_at=?2 AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=p.id))", params![id, revision], |row| row.get(0)).db()?;
-            if owned {
-                require_unreferenced(&transaction, &id, &folder)?;
-                forget_empty(&transaction, &id)?;
-            }
-            transaction.commit().db()?;
-            Ok(())
+            database.change(|transaction| {
+                let owned: bool = transaction.value(
+                    "SELECT EXISTS(SELECT 1 FROM projects p
+                    WHERE id=?1 AND kind='privateChat' AND updated_at=?2 AND NOT EXISTS(SELECT 1
+                    FROM chats WHERE project_id=p.id))",
+                    params![id, revision],
+                )?;
+                if owned {
+                    require_unreferenced(transaction, &id, &folder)?;
+                    forget_empty(transaction, &id)?;
+                }
+                Ok(())
+            })
         })();
         if let Err(error) = result {
             failure.get_or_insert(error);
@@ -146,9 +134,7 @@ fn require_unreferenced(
             let root = std::path::PathBuf::from(conservative_overlap_key(&root));
 
             if root.starts_with(&folder) {
-                return Err(AppError::InvalidRequest(
-                    "private Chat folder overlaps another project root".into(),
-                ));
+                return refuse("private Chat folder overlaps another project root");
             }
         }
     }
@@ -156,14 +142,21 @@ fn require_unreferenced(
 }
 
 fn forget_empty(transaction: &rusqlite::Transaction<'_>, id: &str) -> AppResult<()> {
-    transaction
-        .execute(
-            "UPDATE app_state SET active_project_id=NULL WHERE active_project_id=?1",
-            [id],
-        )
-        .db()?;
-    transaction.execute("DELETE FROM acp_project_usage WHERE project_id=?1 AND chat_count=0 AND session_count=0 AND turn_count=0 AND item_count=0 AND fact_count=0 AND payload_bytes=0", [id]).db()?;
-    transaction.execute("DELETE FROM projects WHERE id=?1 AND kind='privateChat' AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=?1)", [id]).db()?;
+    transaction.run(
+        "UPDATE app_state SET active_project_id=NULL WHERE active_project_id=?1",
+        [id],
+    )?;
+    transaction.run(
+        "DELETE FROM acp_project_usage
+            WHERE project_id=?1 AND chat_count=0 AND session_count=0 AND turn_count=0
+            AND item_count=0 AND fact_count=0 AND payload_bytes=0",
+        [id],
+    )?;
+    transaction.run(
+        "DELETE FROM projects WHERE id=?1 AND kind='privateChat'
+            AND NOT EXISTS(SELECT 1 FROM chats WHERE project_id=?1)",
+        [id],
+    )?;
     Ok(())
 }
 
@@ -179,26 +172,22 @@ pub(super) fn admit_base(path: &Path) -> AppResult<()> {
         .map(sage_core::win32_path::authority_path_key)
         != Some(sage_core::win32_path::authority_path_key(&parent))
     {
-        return Err(AppError::InvalidRequest(
-            "private Chat storage escaped its profile".into(),
-        ));
+        return refuse("private Chat storage escaped its profile");
     }
     Ok(())
 }
 
+fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    return std::os::windows::fs::MetadataExt::file_attributes(metadata) & 0x400 != 0;
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}
+
 fn ordinary_directory(path: &Path) -> AppResult<()> {
     let metadata = fs::symlink_metadata(path)?;
-    #[cfg(windows)]
-    let link = {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
-    };
-    #[cfg(not(windows))]
-    let link = metadata.file_type().is_symlink();
-    if link || !metadata.is_dir() {
-        return Err(AppError::InvalidRequest(
-            "private Chat cleanup refuses linked directories".into(),
-        ));
+    if is_link(&metadata) || !metadata.is_dir() {
+        return refuse("private Chat cleanup refuses linked directories");
     }
     Ok(())
 }
@@ -222,14 +211,7 @@ fn remove_tree(path: &Path, seen: &mut usize, depth: usize) -> AppResult<()> {
         }
         let entry = entry?;
         let metadata = fs::symlink_metadata(entry.path())?;
-        #[cfg(windows)]
-        let link = {
-            use std::os::windows::fs::MetadataExt;
-            metadata.file_attributes() & 0x400 != 0
-        };
-        #[cfg(not(windows))]
-        let link = metadata.file_type().is_symlink();
-        if link {
+        if is_link(&metadata) {
             use std::os::windows::fs::MetadataExt;
             if metadata.file_attributes() & 0x10 != 0 {
                 fs::remove_dir(entry.path())?;
@@ -241,15 +223,11 @@ fn remove_tree(path: &Path, seen: &mut usize, depth: usize) -> AppResult<()> {
         } else if metadata.is_file() {
             fs::remove_file(entry.path())?;
         } else {
-            return Err(AppError::InvalidRequest(
-                "private Chat cleanup refuses special files".into(),
-            ));
+            return refuse("private Chat cleanup refuses special files");
         }
     }
     if sage_workspace::root_identity_path(path)? != identity {
-        return Err(AppError::InvalidRequest(
-            "private Chat folder changed during cleanup".into(),
-        ));
+        return refuse("private Chat folder changed during cleanup");
     }
     drop(guard);
     fs::remove_dir(path)?;
@@ -361,9 +339,7 @@ fn remove_at(
                 return Err(std::io::Error::last_os_error().into());
             }
         } else {
-            return Err(AppError::InvalidRequest(
-                "private Chat cleanup refuses links and special files".into(),
-            ));
+            return refuse("private Chat cleanup refuses links and special files");
         }
     }
     // SAFETY: the caller keeps `parent` open and `name` is a NUL-terminated CStr.

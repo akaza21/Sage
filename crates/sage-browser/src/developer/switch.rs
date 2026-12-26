@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::sync::{
     Mutex, MutexGuard,
     atomic::{AtomicU64, Ordering},
@@ -33,10 +34,7 @@ impl Switch {
     }
 
     fn begin(&self) -> Transition<'_> {
-        let serial = self
-            .serial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let serial = lock(&self.serial);
         self.generation.fetch_add(1, Ordering::SeqCst);
         Transition {
             switch: self,

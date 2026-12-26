@@ -1,331 +1,279 @@
-//! Bounded raster image decoding and caching for viewed turn images and user attachments (`S-73`).
+//! The pictures of a chat, decoded once and kept while the chat is open.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
 use base64::Engine as _;
-use gpui::{Context, Image, ImageFormat};
+use gpui::{AppContext as _, Context, Image, ImageFormat};
 use sage_acp_protocol::contract::SageItemId;
-use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::resource::ResourceRef;
 
 use super::ChatPane;
-use crate::state::WorkbenchState;
+use super::format::file_to_open;
+use crate::runtime::BackendRuntime;
+use crate::state::LightboxImageItem;
 
 const MAX_VIEWED_IMAGES: usize = 16;
-const MAX_IMAGE_CACHE: usize = 48;
+const MAX_NAMES: usize = 256;
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_KEPT_BYTES: usize = 256 * 1024 * 1024;
 
-pub(super) struct CollectedImage {
-    pub cache_key: String,
-    pub label: String,
-    pub caption: String,
-    pub data_url: Option<String>,
-    pub resource: Option<ResourceRef>,
+fn raster_format(kind: &str) -> Option<ImageFormat> {
+    Some(match kind.trim().to_ascii_lowercase().as_str() {
+        "png" => ImageFormat::Png,
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "webp" => ImageFormat::Webp,
+        "gif" => ImageFormat::Gif,
+        "bmp" => ImageFormat::Bmp,
+        _ => return None,
+    })
 }
 
-fn raster_format_for_ext(path: &str) -> Option<ImageFormat> {
-    let ext = std::path::Path::new(path)
-        .extension()?
-        .to_str()?
-        .to_ascii_lowercase();
-    match ext.as_str() {
-        "png" => Some(ImageFormat::Png),
-        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
-        "webp" => Some(ImageFormat::Webp),
-        "gif" => Some(ImageFormat::Gif),
-        "bmp" => Some(ImageFormat::Bmp),
-        _ => None,
-    }
+fn format_of_file(path: &str) -> Option<ImageFormat> {
+    raster_format(Path::new(path).extension()?.to_str()?)
 }
 
-fn raster_format_for_mime(mime: &str) -> Option<ImageFormat> {
-    match mime.trim().to_ascii_lowercase().as_str() {
-        "image/png" => Some(ImageFormat::Png),
-        "image/jpeg" | "image/jpg" => Some(ImageFormat::Jpeg),
-        "image/webp" => Some(ImageFormat::Webp),
-        "image/gif" => Some(ImageFormat::Gif),
-        "image/bmp" => Some(ImageFormat::Bmp),
-        _ => None,
-    }
+fn image(format: ImageFormat, bytes: Vec<u8>) -> Option<Arc<Image>> {
+    let fits = !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES;
+    fits.then(|| Arc::new(Image::from_bytes(format, bytes)))
 }
 
 pub(crate) fn decode_data_url_image(data_url: &str) -> Option<Arc<Image>> {
-    let (meta, b64) = data_url.strip_prefix("data:")?.split_once(";base64,")?;
-    let fmt = raster_format_for_mime(meta)?;
-    if b64.len() > (MAX_IMAGE_BYTES * 4) / 3 {
+    let (kind, encoded) = data_url.strip_prefix("data:")?.split_once(";base64,")?;
+    let (group, kind) = kind.split_once('/')?;
+    let format = raster_format(kind).filter(|_| group.trim().eq_ignore_ascii_case("image"))?;
+    if encoded.len() > (MAX_IMAGE_BYTES * 4) / 3 {
         return None;
     }
-    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-    (!bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES)
-        .then(|| Arc::new(Image::from_bytes(fmt, bytes)))
+    let decoder = base64::engine::general_purpose::STANDARD;
+    image(format, decoder.decode(encoded).ok()?)
 }
 
 pub(crate) fn decode_workspace_image(
-    state: &WorkbenchState,
+    runtime: &BackendRuntime,
     project_id: &str,
-    resource: &ResourceRef,
+    file: &ResourceRef,
 ) -> Option<Arc<Image>> {
-    let fmt = raster_format_for_ext(&resource.relative_path)?;
-    let bytes = state.runtime.read_image_file(project_id, resource).ok()?;
-    (!bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES)
-        .then(|| Arc::new(Image::from_bytes(fmt, bytes)))
+    let format = format_of_file(&file.relative_path)?;
+    image(format, runtime.read_image_file(project_id, file).ok()?)
 }
 
-/// Collects viewed raster images referenced in a turn (excluding user-attached images already
-/// rendered as chips inside the user bubble, bounded to `MAX_VIEWED_IMAGES`).
-/// Decodes inline `data_url` images directly into `image_cache` on miss without cloning the
-/// base64 URL on cached render frames (`S-73`).
-pub(super) fn collect_turn_images_cached(
-    items: &[ItemProjection],
-    attachment_ids: &[SageItemId],
-    image_cache: &mut HashMap<String, Option<Arc<Image>>>,
-    image_cache_order: &mut VecDeque<String>,
-) -> Vec<CollectedImage> {
-    let mut out: Vec<CollectedImage> = Vec::new();
-    for item in items {
-        if out.len() >= MAX_VIEWED_IMAGES {
-            break;
+pub(super) fn picture(
+    label: String,
+    caption: String,
+    decoded: Option<Arc<Image>>,
+) -> LightboxImageItem {
+    LightboxImageItem {
+        label,
+        caption,
+        decoded,
+        data_url: None,
+        resource: None,
+        render_image: None,
+        diagram_source: None,
+        text_overlay: None,
+        hit_index: None,
+    }
+}
+
+pub(super) struct SentPicture {
+    pub name: Option<String>,
+    pub decoded: Option<Arc<Image>>,
+}
+
+#[derive(Default)]
+pub(super) struct TurnImages {
+    pub viewed: Vec<LightboxImageItem>,
+    pub viewed_in_all: usize,
+    pub sent: Vec<SentPicture>,
+}
+
+/// The pictures of the loaded turns. One that could not be decoded or no longer fits stays as
+/// `None`, so it is tried only once.
+#[derive(Default)]
+pub(super) struct ImageCache {
+    images: HashMap<String, Option<Arc<Image>>>,
+    last_drawn: HashMap<String, Option<Arc<Image>>>,
+    names: HashMap<String, Option<String>>,
+}
+
+impl ImageCache {
+    fn kept(&mut self, key: &str) -> Option<Option<Arc<Image>>> {
+        if let Some((key, image)) = self.last_drawn.remove_entry(key) {
+            self.images.insert(key, image);
         }
-        match &item.content {
-            ItemContent::Image {
-                media_type,
-                data_url,
-                ..
-            } => {
-                if attachment_ids.iter().any(|aid| aid == &item.id) {
-                    continue;
-                }
-                let ext = media_type.as_str().rsplit('/').next().unwrap_or("img");
-                let key = format!("img-item-{}", item.id.as_str());
-                let _ = resolve_cached_data_url_in(
-                    image_cache,
-                    image_cache_order,
-                    &key,
-                    data_url.as_str(),
-                );
-                out.push(CollectedImage {
-                    cache_key: key,
-                    label: format!("image-{}.{ext}", out.len() + 1),
-                    caption: "Viewed image".to_owned(),
-                    data_url: None,
-                    resource: None,
-                });
-            }
-            ItemContent::ToolCall {
-                presentation:
-                    ToolPresentation::ImageView { label, resources }
-                    | ToolPresentation::Read {
-                        label, resources, ..
-                    },
-                ..
-            } => {
-                for loc in resources.as_slice() {
-                    if out.len() >= MAX_VIEWED_IMAGES {
-                        break;
+        self.images.get(key).cloned()
+    }
+
+    fn fitting(&self, image: Option<Arc<Image>>) -> Option<Arc<Image>> {
+        let kept = self.images.values().chain(self.last_drawn.values());
+        let kept_bytes: usize = kept.flatten().map(|image| image.bytes().len()).sum();
+        image.filter(|image| kept_bytes + image.bytes().len() <= MAX_KEPT_BYTES)
+    }
+
+    fn decoded(&mut self, key: String, data_url: &str) -> Option<Arc<Image>> {
+        if let Some(image) = self.kept(&key) {
+            return image;
+        }
+        let image = self.fitting(decode_data_url_image(data_url));
+        self.images.insert(key, image.clone());
+        image
+    }
+
+    fn sent(&mut self, id: &SageItemId, data_url: &str, runtime: &BackendRuntime) -> SentPicture {
+        let decoded = self.decoded(format!("att-img-{}", id.as_str()), data_url);
+        if let Some(name) = self.names.get(id.as_str()) {
+            let name = name.clone();
+            return SentPicture { name, decoded };
+        }
+        let name = match &decoded {
+            Some(image) => runtime.attached_image_name(image.bytes()),
+            None => runtime.attached_image_name_for_data_url(data_url),
+        };
+        if self.names.len() >= MAX_NAMES {
+            self.names.clear();
+        }
+        self.names.insert(id.as_str().to_owned(), name.clone());
+        SentPicture { name, decoded }
+    }
+
+    /// The first pictures an agent looked at, and how many it looked at in all. An agent that
+    /// reads a file can also send the picture itself. Files that were not read before are added
+    /// to `unread`.
+    fn viewed(
+        &mut self,
+        items: &[ItemProjection],
+        sent: &[SageItemId],
+        unread: &mut Vec<(String, ResourceRef)>,
+    ) -> (Vec<LightboxImageItem>, usize) {
+        let mut viewed = Vec::new();
+        let (mut pictures, mut files_seen) = (HashSet::new(), HashSet::new());
+        let (mut copies_to_come, mut left_out) = (0_usize, 0);
+        let mut is_new = |decoded: &Option<Arc<Image>>| {
+            (decoded.as_ref()).is_none_or(|image| pictures.insert(image.id))
+        };
+        for item in items {
+            match &item.content {
+                ItemContent::Image {
+                    media_type,
+                    data_url,
+                    ..
+                } if !sent.contains(&item.id) => {
+                    let is_copy = copies_to_come > 0;
+                    copies_to_come = copies_to_come.saturating_sub(1);
+                    if viewed.len() >= MAX_VIEWED_IMAGES {
+                        left_out += usize::from(!is_copy);
+                        continue;
                     }
-                    if let SafeResourceLocation::Resource { resource } = loc {
-                        let rel = resource.relative_path.as_str();
-                        if raster_format_for_ext(rel).is_some() {
-                            let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
-                            out.push(CollectedImage {
-                                cache_key: format!("img-res-{}:{rel}", resource.root_id.as_str()),
-                                label: name,
-                                caption: label.as_str().to_owned(),
-                                data_url: None,
-                                resource: Some(ResourceRef {
-                                    root_id: resource.root_id.as_str().to_owned(),
-                                    relative_path: rel.to_owned(),
-                                }),
+                    let ending = media_type.as_str().rsplit('/').next().unwrap_or("img");
+                    let label = format!("image-{}.{ending}", viewed.len() + 1);
+                    let key = format!("img-item-{}", item.id.as_str());
+                    let decoded = self.decoded(key, data_url.as_str());
+                    if is_new(&decoded) {
+                        viewed.push(picture(label, "Viewed image".to_owned(), decoded));
+                    }
+                }
+                ItemContent::ToolCall {
+                    presentation:
+                        ToolPresentation::ImageView { label, resources }
+                        | ToolPresentation::Read {
+                            label, resources, ..
+                        },
+                    ..
+                } => {
+                    let files = resources.as_slice().iter().filter_map(file_to_open);
+                    for file in files.filter(|f| format_of_file(&f.relative_path).is_some()) {
+                        copies_to_come += 1;
+                        let path = file.relative_path.as_str();
+                        let key = format!("img-res-{}:{path}", file.root_id);
+                        if !files_seen.insert(key.clone()) {
+                            continue;
+                        }
+                        if viewed.len() >= MAX_VIEWED_IMAGES {
+                            left_out += 1;
+                            continue;
+                        }
+                        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+                        let decoded = self.kept(&key).unwrap_or_else(|| {
+                            self.images.insert(key.clone(), None);
+                            unread.push((key, file.clone()));
+                            None
+                        });
+                        if is_new(&decoded) {
+                            viewed.push(LightboxImageItem {
+                                resource: Some(file),
+                                ..picture(name, label.as_str().to_owned(), decoded)
                             });
                         }
                     }
                 }
+                _ => {}
             }
-            _ => {}
         }
+        let total = viewed.len() + left_out;
+        (viewed, total)
     }
-    out
 }
 
-fn insert_cached_image_in(
-    image_cache: &mut HashMap<String, Option<Arc<Image>>>,
-    image_cache_order: &mut VecDeque<String>,
-    key: String,
-    val: Option<Arc<Image>>,
-) {
-    while image_cache.len() >= MAX_IMAGE_CACHE {
-        if let Some(oldest) = image_cache_order.pop_front() {
-            image_cache.remove(&oldest);
-        } else {
-            break;
-        }
-    }
-    image_cache.insert(key.clone(), val);
-    image_cache_order.push_back(key);
-}
-
-pub(super) fn resolve_cached_data_url_in(
-    image_cache: &mut HashMap<String, Option<Arc<Image>>>,
-    image_cache_order: &mut VecDeque<String>,
-    key: &str,
-    data_url: &str,
-) -> Option<Arc<Image>> {
-    if let Some(hit) = image_cache.get(key) {
-        return hit.clone();
-    }
-    let decoded = decode_data_url_image(data_url);
-    insert_cached_image_in(
-        image_cache,
-        image_cache_order,
-        key.to_owned(),
-        decoded.clone(),
-    );
-    decoded
-}
-
-pub(super) fn resolve_cached_image(
-    pane: &mut ChatPane,
-    item: &CollectedImage,
-    project_id: Option<&str>,
-    cx: &mut Context<ChatPane>,
-) -> Option<Arc<Image>> {
-    if let Some(hit) = pane.image_cache.get(&item.cache_key) {
-        return hit.clone();
-    }
-    if let Some(url) = item.data_url.as_deref() {
-        return resolve_cached_data_url_in(
-            &mut pane.image_cache,
-            &mut pane.image_cache_order,
-            &item.cache_key,
-            url,
-        );
-    }
-    if let (Some(pid), Some(res)) = (project_id, item.resource.as_ref())
-        && let Some(fmt) = raster_format_for_ext(&res.relative_path)
-    {
-        let key = item.cache_key.clone();
-        insert_cached_image_in(
-            &mut pane.image_cache,
-            &mut pane.image_cache_order,
-            key.clone(),
-            None,
-        );
-        let runtime = pane.state.read(cx).runtime.clone();
-        let pid = pid.to_owned();
-        let res = res.clone();
-        cx.spawn(async move |this, cx| {
-            let decoded = cx
-                .background_executor()
-                .spawn(async move {
-                    let bytes = runtime.read_image_file(&pid, &res).ok()?;
-                    (!bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES)
-                        .then(|| Arc::new(Image::from_bytes(fmt, bytes)))
-                })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                if let std::collections::hash_map::Entry::Occupied(mut entry) =
-                    pane.image_cache.entry(key)
-                {
-                    entry.insert(decoded);
-                    cx.notify();
-                }
+impl ChatPane {
+    /// The pictures of every loaded turn, oldest turn first.
+    pub(super) fn turn_images(
+        &mut self,
+        chat_id: Option<&str>,
+        project_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Vec<TurnImages> {
+        let state = self.state.clone();
+        let state = state.read(cx);
+        let Some(chat) = chat_id.and_then(|id| state.chat_pages.get(id)) else {
+            return Vec::new();
+        };
+        let (cache, runtime) = (&mut self.images, state.runtime.clone());
+        cache.last_drawn = std::mem::take(&mut cache.images);
+        let mut unread = Vec::new();
+        let turns = self.earlier_turns.chronological_turns(chat).into_iter();
+        let turns = turns.map(|(vm, turn, _)| {
+            let (items, sent_ids) = (turn.items.as_slice(), vm.attachment_item_ids.as_slice());
+            let (viewed, viewed_in_all) = cache.viewed(items, sent_ids, &mut unread);
+            let sent = sent_ids.iter().filter_map(|id| {
+                let item = items.iter().find(|item| &item.id == id)?;
+                let ItemContent::Image { data_url, .. } = &item.content else {
+                    return None;
+                };
+                Some(cache.sent(id, data_url.as_str(), &runtime))
             });
-        })
-        .detach();
-        return None;
-    }
-    insert_cached_image_in(
-        &mut pane.image_cache,
-        &mut pane.image_cache_order,
-        item.cache_key.clone(),
-        None,
-    );
-    None
-}
-
-pub(super) struct ResolvedTurnMedia {
-    pub viewed_images: Vec<Vec<CollectedImage>>,
-    pub resolved_images: Vec<Vec<Option<Arc<Image>>>>,
-    pub attachments: Vec<Vec<Option<Arc<Image>>>>,
-    pub attachment_names: Vec<Vec<Option<String>>>,
-}
-
-/// Pre-resolves viewed images, decoded attachment thumbnails, and cached attachment filenames
-/// across all loaded chronological turns with zero per-frame data URL cloning (`S-73`).
-pub(super) fn resolve_chronological_turn_media(
-    pane_ref: &mut ChatPane,
-    chat_id: Option<&str>,
-    active_pid: Option<&str>,
-    cx: &mut Context<ChatPane>,
-) -> ResolvedTurnMedia {
-    let state_handle = pane_ref.state.clone();
-    let mut viewed_images: Vec<Vec<CollectedImage>> = Vec::new();
-    let mut attachments: Vec<Vec<Option<Arc<Image>>>> = Vec::new();
-    let mut attachment_names: Vec<Vec<Option<String>>> = Vec::new();
-
-    {
-        let s = state_handle.read(cx);
-        if let Some(chat) = chat_id.and_then(|id| s.chat_pages.get(id)) {
-            let earlier = &pane_ref.earlier_turns;
-            let image_cache = &mut pane_ref.image_cache;
-            let image_cache_order = &mut pane_ref.image_cache_order;
-            let name_cache = &mut pane_ref.attachment_name_cache;
-
-            for (vm, proj, _) in earlier.chronological_turns(chat) {
-                let imgs = collect_turn_images_cached(
-                    proj.items.as_slice(),
-                    vm.attachment_item_ids.as_slice(),
-                    image_cache,
-                    image_cache_order,
-                );
-                let mut turn_atts = Vec::with_capacity(vm.attachment_item_ids.len());
-                let mut turn_names = Vec::with_capacity(vm.attachment_item_ids.len());
-                for (idx, aid) in vm.attachment_item_ids.iter().enumerate() {
-                    let Some(item) = proj.items.as_slice().iter().find(|it| &it.id == aid) else {
-                        continue;
-                    };
-                    let ItemContent::Image { data_url, .. } = &item.content else {
-                        continue;
-                    };
-                    let url_str = data_url.as_str();
-                    let cache_key = format!("att-img-{}", aid.as_str());
-                    let decoded = resolve_cached_data_url_in(
-                        image_cache,
-                        image_cache_order,
-                        &cache_key,
-                        url_str,
-                    );
-                    let name =
-                        name_cache.resolve_or_insert(aid.as_str(), idx, url_str.len(), || {
-                            match decoded.as_ref() {
-                                Some(img) => s.runtime.attached_image_name(img.bytes()),
-                                None => s.runtime.attached_image_name_for_data_url(url_str),
-                            }
-                        });
-                    turn_atts.push(decoded);
-                    turn_names.push(name);
-                }
-                viewed_images.push(imgs);
-                attachments.push(turn_atts);
-                attachment_names.push(turn_names);
+            TurnImages {
+                sent: sent.collect(),
+                viewed,
+                viewed_in_all,
             }
+        });
+        let turns = turns.collect();
+        cache.last_drawn.clear();
+        let Some(project_id) = project_id else {
+            return turns;
+        };
+        for (key, file) in unread {
+            let (runtime, project_id) = (runtime.clone(), project_id.to_owned());
+            let read =
+                cx.background_spawn(
+                    async move { decode_workspace_image(&runtime, &project_id, &file) },
+                );
+            cx.spawn(async move |pane, cx| {
+                let image = read.await;
+                let _ = pane.update(cx, |pane, cx| {
+                    let image = pane.images.fitting(image);
+                    if let Entry::Occupied(mut entry) = pane.images.images.entry(key) {
+                        entry.insert(image);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
-    }
-
-    let resolved_images: Vec<Vec<Option<Arc<Image>>>> = viewed_images
-        .iter()
-        .map(|imgs| {
-            imgs.iter()
-                .map(|img_item| resolve_cached_image(pane_ref, img_item, active_pid, cx))
-                .collect()
-        })
-        .collect();
-    ResolvedTurnMedia {
-        viewed_images,
-        resolved_images,
-        attachments,
-        attachment_names,
+        turns
     }
 }

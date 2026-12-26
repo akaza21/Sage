@@ -2,9 +2,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use sage_acp_core::{Frame, FrameWriteOutcome, OutboundFrame, ZeroProcessToken};
+use sage_acp_core::{Frame, FrameWriteOutcome, MessageFields, OutboundFrame, ZeroProcessToken};
 
 use super::{CodexDiscoveryContent, CodexDiscoveryError, CodexDiscoveryProtocol, ProtocolProgress};
+use crate::admission::CodexAdmissionUnavailable;
 
 const DISCOVERY_MODEL_PAGE_LIMIT: u32 = 4;
 const DISCOVERY_INTERLEAVED_NOTIFICATION_LIMIT: usize = 16;
@@ -157,6 +158,16 @@ pub enum CodexDiscoveryRunError {
     Cleanup,
 }
 
+impl From<CodexAdmissionUnavailable> for CodexDiscoveryRunError {
+    fn from(error: CodexAdmissionUnavailable) -> Self {
+        match error {
+            CodexAdmissionUnavailable::Drift => Self::Drift,
+            CodexAdmissionUnavailable::Projection(_) => Self::CapabilityProjectionUnavailable,
+            CodexAdmissionUnavailable::IndependentAdmission => Self::BindingUnavailable,
+        }
+    }
+}
+
 impl From<CodexDiscoveryError> for CodexDiscoveryRunError {
     fn from(_: CodexDiscoveryError) -> Self {
         Self::Protocol
@@ -182,10 +193,7 @@ impl DiscoveryZeroProcess {
         self.runtime_epoch
     }
 
-    #[cfg(any(
-        any(test, feature = "test-support"),
-        all(windows, feature = "fixture", debug_assertions)
-    ))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn fixture(runtime_epoch: u64) -> Self {
         Self { runtime_epoch }
     }
@@ -313,7 +321,7 @@ pub(super) fn execute(
 fn response_id(frame: &Frame) -> Result<u64, CodexDiscoveryRunError> {
     let response_id = serde_json::from_slice::<Value>(frame.as_bytes())
         .ok()
-        .and_then(|value| value.get("id").and_then(Value::as_u64))
+        .and_then(|value| value.number("id"))
         .ok_or(CodexDiscoveryRunError::Protocol)?;
     tracing::info!(
         json_rpc_response_id = response_id,
@@ -349,7 +357,7 @@ pub(super) fn is_interleaved_notification(frame: &Frame) -> bool {
     let Some(object) = value.as_object() else {
         return false;
     };
-    let Some(method) = object.get("method").and_then(Value::as_str) else {
+    let Some(method) = object.text("method") else {
         return false;
     };
     let notification = object.keys().all(|key| {

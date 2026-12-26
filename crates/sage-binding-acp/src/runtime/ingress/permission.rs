@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::{AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError};
+use sage_acp_core::{
+    AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError, MessageFields, OrAdapterError,
+};
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, contract::SafeText, intent::NormalizedPayload,
 };
@@ -23,7 +25,7 @@ impl StandardAcpRuntime {
         request_digest: [u8; 32],
         compacted: bool,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        if value.get("method").and_then(Value::as_str) != Some("session/request_permission") {
+        if value.text("method") != Some("session/request_permission") {
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
         let (wire_request_id, translator_id, wire_id) = permission_identity(value.get("id"))?;
@@ -36,7 +38,7 @@ impl StandardAcpRuntime {
             .pointer("/params/toolCall/toolCallId")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty() && id.len() <= 512)
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?
+            .or_teardown()?
             .to_owned();
         if let Some(existing) = self.permissions.get(request_id.as_str()) {
             if existing.request_digest != request_digest {
@@ -59,15 +61,8 @@ impl StandardAcpRuntime {
         }
         let allow_once_option_id = offered_option_id(&value, "allow_once");
         let allow_always_option_id = offered_option_id(&value, "allow_always");
-        let active = self
-            .active
-            .as_mut()
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
-        let access_mode = active
-            .turn
-            .as_ref()
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?
-            .access_mode;
+        let active = self.active.as_mut().or_teardown()?;
+        let access_mode = active.turn.as_ref().or_teardown()?.access_mode;
         let turn_request_id = active.turn.as_ref().expect("active turn").request_id;
         let approved_path = workspace_edit_path(&value, &self.workspace_root);
         let created_file_content = created_file_content(&value, approved_path.as_deref());
@@ -191,10 +186,7 @@ impl StandardAcpRuntime {
         if !coalesced.is_empty() {
             published.extend(self.translate_events(coalesced)?);
         }
-        let active = self
-            .active
-            .as_mut()
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+        let active = self.active.as_mut().or_teardown()?;
         if reply != PermissionReply::Deny {
             let translated = match active
                 .translator

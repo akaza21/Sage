@@ -22,6 +22,7 @@ use crate::{
 };
 
 use super::{
+    WorkspaceSearchOptions,
     engine::SearchEngine,
     file_scan::{FileScan, ScanQuery},
     path_filter::path_is_admitted,
@@ -81,13 +82,8 @@ struct Job {
     directory: PathBuf,
     relative: String,
     parent_rules: FolderChain,
-    phase_deadline: Option<Instant>,
-    reads: Option<ReadBudget>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct ReadBudget {
-    pub(super) bytes_left: u64,
+    deadline: Option<Instant>,
+    bytes_left: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -96,8 +92,7 @@ pub(super) struct WalkContext<'a> {
     pub(super) workspace: &'a Workspace,
     pub(super) rules: &'a IgnoreRules,
     pub(super) excluded: &'a PathGlobs,
-    pub(super) include_patterns: &'a [String],
-    pub(super) exclude_patterns: &'a [String],
+    pub(super) options: &'a WorkspaceSearchOptions,
     pub(super) query: ScanQuery<'a>,
 }
 
@@ -138,10 +133,7 @@ impl Prefetch {
             let stop = Arc::clone(&stop);
             scope.spawn(move || {
                 loop {
-                    let job = job_queue
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .recv();
+                    let job = sage_core::sync::lock(&job_queue).recv();
                     let Ok(job) = job else {
                         break;
                     };
@@ -174,8 +166,8 @@ impl Prefetch {
         &mut self,
         queue: &VecDeque<QueuedFolder>,
         front: u64,
-        phase_deadline: Option<Instant>,
-        reads: Option<ReadBudget>,
+        deadline: Option<Instant>,
+        bytes_left: u64,
     ) {
         let Some(jobs) = &self.jobs else {
             return;
@@ -190,8 +182,8 @@ impl Prefetch {
                 directory: folder.path.clone(),
                 relative: folder.relative.clone(),
                 parent_rules: folder.parent_rules.clone(),
-                phase_deadline,
-                reads,
+                deadline,
+                bytes_left,
             };
             if jobs.try_send(job).is_err() {
                 break;
@@ -231,7 +223,7 @@ fn read_folder(
         stop.load(Ordering::Relaxed)
             || context.engine.control.is_cancelled()
             || job
-                .phase_deadline
+                .deadline
                 .is_some_and(|deadline| context.engine.now() >= deadline)
     };
     if stopped() {
@@ -264,14 +256,6 @@ fn read_folder(
     let folder_rules = context
         .rules
         .enter(&job.parent_rules, &job.relative, rule_files);
-    let Some(reads) = job.reads else {
-        deliver(Listing {
-            entries,
-            folder_rules,
-            scans: FolderScans::none(),
-        });
-        return;
-    };
     let mut named = entries
         .iter()
         .filter_map(|entry| entry.as_ref().ok())
@@ -296,19 +280,17 @@ fn read_folder(
         if stopped() {
             return;
         }
-        if found >= max_results || bytes > reads.bytes_left {
+        if found >= max_results || bytes > job.bytes_left {
             break;
         }
         let Some(relative) = searchable_file(entry, &name, &job.relative, &context, &folder_rules)
         else {
             continue;
         };
-        let scan = context.engine.scan_file(
-            context.workspace,
-            &relative,
-            context.query,
-            reads.bytes_left,
-        );
+        let scan =
+            context
+                .engine
+                .scan_file(context.workspace, &relative, context.query, job.bytes_left);
         if let FileScan::Opened { byte_len, body } = &scan {
             bytes = bytes.saturating_add(*byte_len);
             found += body.match_count();
@@ -330,14 +312,14 @@ fn searchable_file(
         return None;
     }
     let relative = contract_join(folder, name);
-    let file_type = context.engine.entry_file_type(entry).ok()?;
+    let file_type = entry.file_type().ok()?;
     let admitted = relative.len() <= MAX_RESOURCE_PATH_BYTES
         && file_type.is_file()
         && !context.excluded.matches(&relative)
         && path_is_admitted(
             &relative,
-            context.include_patterns,
-            context.exclude_patterns,
+            &context.options.include_patterns,
+            &context.options.exclude_patterns,
         )
         && !context.rules.is_ignored(folder_rules, &relative, false);
     admitted.then_some(relative)

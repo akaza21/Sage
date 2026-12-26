@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use crate::service::registry::{AuthProvider, ModelProvider};
+use crate::service::registry::AuthProvider;
 use sage_acp_core::RuntimeFactory;
 use sage_acp_protocol::{
-    contract::{BoundedVec, RequiredText, SafeText, SchemaVersionV1},
+    contract::{BoundedVec, RequiredText, SafeText},
     intent::CapabilitySnapshotV1,
     session_config::{Choice, Choices, ConfigId, ConfigKind, ConfigOption, Label},
 };
@@ -16,7 +16,7 @@ use super::{
 };
 use sage_acp_core::CustomAcpAgent;
 
-pub(super) fn launch_factory(
+fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
     mcp: sage_acp_core::McpAdmission,
@@ -49,7 +49,7 @@ pub(super) fn launch_factory_with_full_access(
     )
 }
 
-pub(super) fn capabilities(
+fn capabilities(
     binding: &AdmittedBinding,
 ) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable> {
     let AdmittedBinding::StandardAcp { binding, .. } = binding else {
@@ -57,57 +57,53 @@ pub(super) fn capabilities(
     };
     let ceiling = binding.profile().capability_ceiling;
     Ok(CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", "1")
-            .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
-        new_session: true,
         resume_session: ceiling.resume_session,
         load_session: ceiling.load_session,
         close_session: true,
-        prompt: true,
-        cancel: true,
         rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
         native_session_compact: ceiling.native_session_compact,
         native_session_import: ceiling.native_session_import,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
         goal: sage_acp_protocol::intent::GoalCapabilities {
             set: ceiling.goal_set,
             ..Default::default()
         },
         active_turn_steer: ceiling.active_turn_steer,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
         collaboration_event_projection: ceiling.collaboration_event_projection,
-        multi_root_extension_schema_id: None,
         model_count: if ceiling.dynamic_config { 128 } else { 0 },
         prompt_resources: true,
         prompt_images: ceiling.prompt_images,
         config_count: if ceiling.dynamic_config { 16 } else { 0 },
+        ..CapabilitySnapshotV1::new(
+            RequiredText::new("protocolVersion", "1")
+                .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
+        )
     })
 }
 
 pub(super) fn custom_record(registration: Arc<CustomAcpRegistration>) -> BindingRecord {
     let profile = registration.profile();
     BindingRecord {
-        harness_id: profile.harness_id,
-        binding_id: profile.binding_id,
-        wire: None,
-        root_policy: RootPolicy::StandardAcp,
-        session_operations_enabled: true,
-        admission: Admission::CustomAcp(registration),
-        launch_factory,
-        supported_capabilities: capabilities,
-        turn_dispatch: crate::service::AcpService::send_session_turn,
-        cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-        close_dispatch: crate::service::AcpService::close_session,
-        launch_effort: None,
-        model_provider: ModelProvider::NoAccountModels,
         auth_provider: AuthProvider::StandardAcp,
+        ..record(
+            profile.harness_id,
+            profile.binding_id,
+            Admission::CustomAcp(registration),
+        )
     }
+}
+
+pub(super) fn record(
+    harness_id: &'static str,
+    binding_id: &'static str,
+    admission: Admission,
+) -> BindingRecord {
+    BindingRecord::new(
+        (harness_id, binding_id),
+        RootPolicy::StandardAcp,
+        admission,
+        launch_factory,
+        capabilities,
+    )
 }
 
 pub(super) fn launch_effort_option(model: &ModelOption, effort: &str) -> Option<ConfigOption> {

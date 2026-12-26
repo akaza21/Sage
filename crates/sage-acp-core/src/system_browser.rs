@@ -21,13 +21,6 @@ pub const fn available() -> bool {
     cfg!(any(windows, target_os = "macos", target_os = "linux"))
 }
 
-pub fn open_dev_bridge(url: &url::Url) -> Result<(), BrowserError> {
-    if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") {
-        return Err(BrowserError::Failed);
-    }
-    open(url.as_str())
-}
-
 fn validate_local_path(path: &Path) -> Result<&str, BrowserError> {
     let raw = path.to_str().ok_or(BrowserError::Failed)?;
     if !path.is_absolute()
@@ -56,26 +49,35 @@ pub fn reveal_local_path(path: &Path) -> Result<(), BrowserError> {
 
 #[cfg(windows)]
 fn open(url: &str) -> Result<(), BrowserError> {
-    use windows::{Win32::UI::Shell::ShellExecuteW, core::PCWSTR};
+    shell_open(url, None)
+}
 
-    let operation = "open\0".encode_utf16().collect::<Vec<_>>();
-    let target = format!("{url}\0").encode_utf16().collect::<Vec<_>>();
-    // SAFETY: both pointers reference NUL-terminated UTF-16 buffers for the synchronous ShellExecuteW call, and no arguments or shell command text are supplied.
+#[cfg(windows)]
+fn shell_open(target: &str, parameters: Option<&str>) -> Result<(), BrowserError> {
+    use windows::{
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        core::{HSTRING, PCWSTR, w},
+    };
+
+    let target = HSTRING::from(target);
+    let parameters = parameters.map(HSTRING::from);
+    let parameters = parameters
+        .as_ref()
+        .map_or(PCWSTR::null(), |text| PCWSTR(text.as_ptr()));
+    // SAFETY: every pointer is null or a NUL-terminated string that outlives this synchronous call, and callers refuse control characters and quotes.
     let result = unsafe {
         ShellExecuteW(
             None,
-            PCWSTR(operation.as_ptr()),
-            PCWSTR(target.as_ptr()),
+            w!("open"),
+            &target,
+            parameters,
             PCWSTR::null(),
-            PCWSTR::null(),
-            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+            SW_SHOWNORMAL,
         )
     };
-    if result.0 as isize <= 32 {
-        Err(BrowserError::Failed)
-    } else {
-        Ok(())
-    }
+    (result.0 as isize > 32)
+        .then_some(())
+        .ok_or(BrowserError::Failed)
 }
 
 /// Resolves the absolute `%SystemRoot%\explorer.exe` path via Windows Known Folders
@@ -107,33 +109,9 @@ fn resolved_windows_explorer_path() -> Result<std::path::PathBuf, BrowserError> 
 
 #[cfg(windows)]
 fn reveal(_path: &Path, raw: &str) -> Result<(), BrowserError> {
-    use windows::{Win32::UI::Shell::ShellExecuteW, core::PCWSTR};
-
     let explorer = resolved_windows_explorer_path()?;
-    let explorer_str = explorer.to_str().ok_or(BrowserError::Failed)?;
-    let operation = "open\0".encode_utf16().collect::<Vec<_>>();
-    let program = format!("{explorer_str}\0")
-        .encode_utf16()
-        .collect::<Vec<_>>();
-    let params = format!("/select,\"{raw}\"\0")
-        .encode_utf16()
-        .collect::<Vec<_>>();
-    // SAFETY: all pointers reference NUL-terminated UTF-16 buffers valid for the synchronous ShellExecuteW call.
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            PCWSTR(operation.as_ptr()),
-            PCWSTR(program.as_ptr()),
-            PCWSTR(params.as_ptr()),
-            PCWSTR::null(),
-            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-        )
-    };
-    if result.0 as isize <= 32 {
-        Err(BrowserError::Failed)
-    } else {
-        Ok(())
-    }
+    let explorer = explorer.to_str().ok_or(BrowserError::Failed)?;
+    shell_open(explorer, Some(&format!("/select,\"{raw}\"")))
 }
 
 #[cfg(target_os = "macos")]

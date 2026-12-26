@@ -4,8 +4,9 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::Connection;
-use sage_core::error::AppResult;
+use rusqlite::{Connection, Transaction};
+use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 
 pub use crate::read_pool::PathAnchor;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
@@ -18,11 +19,10 @@ use crate::read_pool::ReadPool;
 use crate::database_guards::ReadConnectionInner;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 pub use crate::database_guards::{ReadConnection, SearchReaderGuard, WriteConnection};
-#[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
-use crate::physical_storage::WalConvergenceReceipt;
 use crate::{
     error::SqliteResultExt,
     physical_storage::{PhysicalStorage, StorageLimits},
+    query::Query,
 };
 
 /// How `Database::open` sets up the connections it hands out.
@@ -161,24 +161,6 @@ impl Database {
             })
     }
 
-    pub fn shrink_memory(&self) {
-        if let Ok(conn) = self.connection.try_lock() {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
-        if let Some(pool) = &self.read_pool {
-            pool.shrink_memory();
-        }
-        if let Some(reader) = &self.search_reader
-            && let Ok(guard) = reader.try_lock()
-            && let Some(conn) = guard.as_ref()
-        {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
-        self.provider_usage.shrink_memory();
-        self.artifacts.shrink_memory();
-        self.chat_search_index.shrink_memory();
-    }
-
     /// Closes all pooled read-only connections and checkpoints/truncates the WAL
     /// before switching to DELETE mode so clean app exit leaves no `sage.db-wal`.
     pub fn checkpoint_and_close(&self) -> AppResult<()> {
@@ -186,43 +168,20 @@ impl Database {
             pool.close();
         }
         if let Some(reader) = &self.search_reader {
-            let mut guard = reader
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = lock(reader);
             guard.take();
         }
         if self.physical_storage.path().is_some() {
             self.chat_search_index.checkpoint_and_close();
             let connection = self.lock_connection();
-            let _: (i64, i64, i64) = connection
-                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
-                .db()?;
+            let _: (i64, i64, i64) =
+                connection.one("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.try_into())?;
             // Switching journal_mode to DELETE removes `-wal` and `-shm`
             // immediately while the writer handle is still open. Next launch
             // re-enables WAL in `Database::open`.
             let _ = connection.pragma_update(None, "journal_mode", "DELETE");
         }
         Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn connection_ownership_probe(&self) -> std::sync::Weak<Mutex<Connection>> {
-        Arc::downgrade(&self.connection)
-    }
-
-    /// Whether the physical storage gate holds writes until the WAL
-    /// converges.
-    #[cfg(feature = "test-support")]
-    pub fn storage_recovery_required(&self) -> bool {
-        self.physical_storage.recovery_required()
-    }
-
-    #[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
-    pub fn converge_wal_for_observation(&self) -> AppResult<WalConvergenceReceipt> {
-        let connection = self.lock_connection();
-        self.physical_storage.converge_for_observation(&connection)
     }
 
     pub fn backfill_provider_usage(&self, now_ms: i64) {
@@ -253,16 +212,12 @@ impl Database {
         )
         .db()?;
         self.live_path_anchor.verify_path(path)?;
-        reader
-            .execute_batch("BEGIN; SELECT count(*) FROM sqlite_schema;")
-            .db()?;
+        reader.script("BEGIN; SELECT count(*) FROM sqlite_schema;")?;
         Ok(Some(reader))
     }
 
     fn lock_connection(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.connection)
     }
 }
 
@@ -309,18 +264,11 @@ impl Database {
         }))
     }
 
-    pub fn chat_search_reader(&self) -> AppResult<Option<SearchReaderGuard<'_>>> {
-        let Some(reader) = self.search_reader.as_ref() else {
-            return Ok(None);
-        };
-        let guard = reader.try_lock().map_err(|_| {
-            sage_core::error::AppError::ResourceLimit(
-                "Chat search is already reading a snapshot".into(),
-            )
-        })?;
-        Ok(guard
+    pub fn chat_search_reader(&self) -> Option<SearchReaderGuard<'_>> {
+        let connection = lock(self.search_reader.as_ref()?);
+        connection
             .is_some()
-            .then_some(SearchReaderGuard { connection: guard }))
+            .then_some(SearchReaderGuard { connection })
     }
 
     pub fn write_connection(&self) -> AppResult<WriteConnection<'_>> {
@@ -330,5 +278,16 @@ impl Database {
             connection,
             physical_storage: &self.physical_storage,
         })
+    }
+
+    pub fn change<T, E: From<AppError>>(
+        &self,
+        change: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut connection = self.write_connection()?;
+        let transaction = connection.transaction().db()?;
+        let changed = change(&transaction)?;
+        transaction.commit().db()?;
+        Ok(changed)
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::or_adapter_error::OrAdapterError as _;
 pub use sage_core::limits::BATCH_REPLY_EGRESS_BYTES;
 
 impl AdapterBatchBuilder {
@@ -6,32 +7,41 @@ impl AdapterBatchBuilder {
         Self::default()
     }
 
-    /// Whether `event` fits in what is left of this batch.
-    pub(crate) fn fits_event(&self, event: &AdapterEvent) -> Result<bool, AdapterRuntimeError> {
-        let bytes = event_bytes(event).ok_or(AdapterRuntimeError::BatchBytes)?;
-        Ok(
-            self.events.len() < LIMITS.queues.journal_facts_per_transaction as usize
-                && self.event_bytes.checked_add(bytes).is_some_and(|next| {
-                    next <= LIMITS.queues.journal_bytes_per_transaction as usize
-                }),
-        )
+    fn event_total(&self, event: &AdapterEvent) -> Result<Option<usize>, AdapterRuntimeError> {
+        let bytes = event_bytes(event).or_batch_bytes()?;
+        Ok(self
+            .event_bytes
+            .checked_add(bytes)
+            .filter(|total| *total <= LIMITS.queues.journal_bytes_per_transaction as usize))
     }
 
-    /// Whether `egress` fits in what is left of this batch.
-    pub(crate) fn fits_egress(&self, egress: &AdapterEgress) -> bool {
-        let frame_bytes = egress.frame().wire_len();
+    fn egress_total(&mut self, egress: &AdapterEgress) -> (&mut usize, Option<usize>) {
         let (used, cap) = if egress.token().is_reply() {
-            (self.reply_egress_bytes, BATCH_REPLY_EGRESS_BYTES)
+            (&mut self.reply_egress_bytes, BATCH_REPLY_EGRESS_BYTES)
         } else {
             (
-                self.control_egress_bytes,
+                &mut self.control_egress_bytes,
                 LIMITS.queues.egress_control_bytes_inside_total as usize,
             )
         };
-        self.egress.len() < LIMITS.queues.egress_control_frames_inside_total as usize
-            && used
-                .checked_add(frame_bytes)
-                .is_some_and(|next| next <= cap)
+        let total = used.checked_add(egress.frame().wire_len());
+        (used, total.filter(|total| *total <= cap))
+    }
+
+    fn full_of_events(&self) -> bool {
+        self.events.len() >= LIMITS.queues.journal_facts_per_transaction as usize
+    }
+
+    fn full_of_egress(&self) -> bool {
+        self.egress.len() >= LIMITS.queues.egress_control_frames_inside_total as usize
+    }
+
+    pub(crate) fn fits_event(&self, event: &AdapterEvent) -> Result<bool, AdapterRuntimeError> {
+        Ok(self.event_total(event)?.is_some() && !self.full_of_events())
+    }
+
+    pub(crate) fn fits_egress(&mut self, egress: &AdapterEgress) -> bool {
+        self.egress_total(egress).1.is_some() && !self.full_of_egress()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -39,53 +49,21 @@ impl AdapterBatchBuilder {
     }
 
     pub fn push_event(&mut self, event: AdapterEvent) -> Result<(), AdapterRuntimeError> {
-        if self.events.len() >= LIMITS.queues.journal_facts_per_transaction as usize {
+        if self.full_of_events() {
             return Err(AdapterRuntimeError::BatchCount);
         }
-        let next = self
-            .event_bytes
-            .checked_add(event_bytes(&event).ok_or(AdapterRuntimeError::BatchBytes)?)
-            .ok_or(AdapterRuntimeError::BatchBytes)?;
-        if next > LIMITS.queues.journal_bytes_per_transaction as usize {
-            return Err(AdapterRuntimeError::BatchBytes);
-        }
-        self.events
-            .try_reserve_exact(1)
-            .map_err(|_| AdapterRuntimeError::BatchBytes)?;
+        self.event_bytes = self.event_total(&event)?.or_batch_bytes()?;
         self.events.push(event);
-        self.event_bytes = next;
         Ok(())
     }
 
     pub fn push_egress(&mut self, egress: AdapterEgress) -> Result<(), AdapterRuntimeError> {
-        if self.egress.len() >= LIMITS.queues.egress_control_frames_inside_total as usize {
+        if self.full_of_egress() {
             return Err(AdapterRuntimeError::BatchCount);
         }
-        let frame_bytes = egress.frame().wire_len();
-        let is_reply = egress.token().is_reply();
-        let (used, cap) = if is_reply {
-            (self.reply_egress_bytes, BATCH_REPLY_EGRESS_BYTES)
-        } else {
-            (
-                self.control_egress_bytes,
-                LIMITS.queues.egress_control_bytes_inside_total as usize,
-            )
-        };
-        let next = used
-            .checked_add(frame_bytes)
-            .ok_or(AdapterRuntimeError::BatchBytes)?;
-        if next > cap {
-            return Err(AdapterRuntimeError::BatchBytes);
-        }
-        self.egress
-            .try_reserve_exact(1)
-            .map_err(|_| AdapterRuntimeError::BatchBytes)?;
+        let (used, total) = self.egress_total(&egress);
+        *used = total.or_batch_bytes()?;
         self.egress.push(egress);
-        if is_reply {
-            self.reply_egress_bytes = next;
-        } else {
-            self.control_egress_bytes = next;
-        }
         Ok(())
     }
 
@@ -107,8 +85,8 @@ impl AdapterBatch {
         for event in events {
             builder.push_event(event)?;
         }
-        for value in egress {
-            builder.push_egress(value)?;
+        for frame in egress {
+            builder.push_egress(frame)?;
         }
         Ok(builder.finish())
     }

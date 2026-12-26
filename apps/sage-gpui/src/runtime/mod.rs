@@ -21,11 +21,12 @@ mod workspace;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use sage_acp_service::ProviderUsageSummaryDto;
 use sage_core::error::AppResult;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::BootstrapSnapshot;
-use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
+use sage_host_protocol::event::{
+    HostEvent, HostEventEnvelope, WireArtifactChange, WireArtifactsNotice,
+};
 use sage_host_protocol::id::HostId;
 use sage_host_runtime::{HostRunMode, InProcessHostBackend, LocalHostEngine};
 use sage_remote_transport::host_manager::HostManager;
@@ -50,16 +51,17 @@ pub use self::passwords::{
 pub use self::preferences::default_os_sage_profile_dir;
 pub use self::remote_hosts::{HostTestOutcome, to_store_arch, to_store_os, to_wire_route};
 pub use self::voice::VoiceProgressDto;
+#[cfg(windows)]
 pub(crate) use self::voice::shutdown_limit;
 pub use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,
     CreateArtifactInput,
 };
 pub use sage_host_runtime::{
-    AGENT_IS_WORKING, ChatTurn, ChildTranscriptRequest, EffortSelection, FileQuery,
-    HarnessSignInAction, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ModelSelection,
-    Picture, ReplaceReport, ReplacedFile, SaveFirst, SearchHit, SendPromptRequest,
-    SessionReusePlan, SlashCommandEntry, SteerTurnRequest, VerifiedHarnessBinary, WorktreeUsers,
+    AGENT_IS_WORKING, ChatTurn, EffortSelection, FileQuery, HarnessSignInAction,
+    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ModelSelection, Picture,
+    ReplaceReport, ReplacedFile, SaveFirst, SearchHit, SendPromptRequest, SessionReusePlan,
+    SlashCommandEntry, SteerTurnRequest, VerifiedHarnessBinary, WorktreeUsers,
     build_command_prompt, next_file_search, plan_session_reuse, same_binding, select_effort_option,
     select_model_option, validate_safe_svg_bytes,
 };
@@ -77,6 +79,7 @@ pub enum BackendEvent {
         project_id: String,
         chat_id: String,
     },
+    ArtifactsNotice(sage_acp_service::ArtifactsNotice),
     SubthreadsChanged {
         project_id: String,
         parent_chat_id: String,
@@ -96,9 +99,9 @@ pub enum BackendEvent {
     RepoStateChanged {
         project_id: Option<String>,
     },
-    QuotaUpdated(ProviderUsageSummaryDto),
+    QuotaUpdated(sage_db::provider_usage::ProviderUsageSummary),
     QuotaProbeFinished {
-        summary: Option<ProviderUsageSummaryDto>,
+        summary: Option<sage_db::provider_usage::ProviderUsageSummary>,
         error: Option<String>,
     },
     VoiceProgress(VoiceProgressDto),
@@ -183,9 +186,10 @@ impl BackendRuntime {
         let backend = Arc::new(InProcessHostBackend::new(Arc::clone(&engine)));
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         let (runtime_events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
-        let passwords = sage_browser::PasswordsState::new(&profile_dir);
-        let browsing_history =
-            sage_browser::BrowsingHistory::open(profile_dir.join("browsing-history.db"));
+        let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
+        let browsing_history = sage_browser::BrowsingHistory::open(
+            profile_dir.join(sage_browser::BROWSING_HISTORY_FILE_NAME),
+        );
         let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
         let attachment_names = attachment_names::ProfileAttachmentNames::default();
         let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
@@ -315,11 +319,47 @@ impl BackendRuntime {
     }
 }
 
+pub(crate) fn wire_to_artifacts_notice(
+    notice: WireArtifactsNotice,
+) -> sage_acp_service::ArtifactsNotice {
+    let change = match notice.change {
+        WireArtifactChange::Writing { artifact } => {
+            sage_acp_service::ArtifactChange::Writing(sage_acp_core::UnsavedArtifact {
+                tool_call_id: artifact.tool_call_id,
+                artifact_id: artifact.artifact_id,
+                title: artifact.title,
+                kind: artifact
+                    .kind
+                    .as_deref()
+                    .and_then(|k| ArtifactKind::parse(k).ok()),
+                language: artifact.language,
+                content: artifact.content,
+                open: artifact.open,
+                is_patch: artifact.is_patch,
+            })
+        }
+        WireArtifactChange::Saved {
+            artifact_id,
+            version,
+        } => sage_acp_service::ArtifactChange::Saved {
+            artifact_id,
+            version,
+        },
+        WireArtifactChange::Refused => sage_acp_service::ArtifactChange::Refused,
+    };
+    sage_acp_service::ArtifactsNotice {
+        project_id: notice.project_id,
+        chat_id: notice.chat_id,
+        change,
+    }
+}
+
 fn map_host_event(engine: &LocalHostEngine, event: HostEvent) -> Option<BackendEvent> {
     macro_rules! same {
         ($($v:ident { $($f:ident),* }),* $(,)?) => {
             match event {
                 $(HostEvent::$v { $($f),* } => Some(BackendEvent::$v { $($f),* }),)*
+                HostEvent::ArtifactsNotice(wire) => Some(BackendEvent::ArtifactsNotice(wire_to_artifacts_notice(wire))),
                 HostEvent::OpenRequestsChanged => Some(BackendEvent::OpenRequestsChanged),
                 HostEvent::Resync => Some(BackendEvent::Resync),
                 HostEvent::HarnessesUpdated => Some(BackendEvent::HarnessesUpdated),

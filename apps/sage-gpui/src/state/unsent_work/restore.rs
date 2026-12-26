@@ -48,6 +48,10 @@ impl WorkbenchState {
                 None => restored.push((chat, row.part.as_str(), body)),
             }
         }
+        restored.sort_by_key(|(_, part, _)| {
+            let id = part.strip_prefix(QUEUED);
+            id.and_then(|id| id.parse::<u64>().ok())
+        });
         for (chat, part, body) in restored {
             let id = part.strip_prefix(QUEUED).unwrap_or_default();
             let images = images.remove(&(chat, id)).unwrap_or_default();

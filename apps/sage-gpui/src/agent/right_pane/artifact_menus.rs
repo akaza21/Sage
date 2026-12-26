@@ -1,85 +1,176 @@
-//! Floating Claude Artifacts header popovers: Versions and TOC, plus the shared overlay
-//! host for the `Copy ⌄` menu (`artifact_export_menu`). Every card is clamped to the pane width
-//! so a narrow pane never pushes a menu past its edge.
-
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
-    prelude::*, px,
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName};
+use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::popover::{popover_surface, render_anchored_popover};
+use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
+use crate::ui::{MenuRow, toast, words};
 
 use super::AgentRightPane;
-use super::artifact_model::{ArtifactMenuKind, extract_markdown_headings};
+use super::artifact_model::{ArtifactMenuKind, extract_markdown_headings, is_media};
+use super::artifact_toolbar::{ArtifactHeader, HeaderTier, artifact_pane_width, header_tier};
 use super::artifacts::ChatArtifact;
-use crate::ui::toast;
-
-pub(super) struct HeaderMenuCtx<'a> {
-    pub menu: ArtifactMenuKind,
-    pub selected: &'a ChatArtifact,
-    pub current: &'a str,
-    pub show_toc: bool,
-    /// `Version history (vN)` row label when the header folded its version pill into the menu.
-    pub version_row: Option<String>,
-    /// Whether the header folded Reset into the menu.
-    pub show_reset: bool,
-    /// Widest card (px) that fits inside the pane.
-    pub card_max_w: f32,
-}
 
 pub(super) fn artifact_menu_popover_id(menu: ArtifactMenuKind) -> String {
     format!("rp-art-menu-{menu:?}")
 }
 
+fn menu_card(id: &'static str, width: f32, p: &SagePalette) -> Stateful<Div> {
+    popover_surface(p)
+        .w(px(width))
+        .max_h(px(280.0))
+        .p(px(4.0))
+        .gap(px(2.0))
+        .id(id)
+        .debug_selector(move || id.into())
+}
+
 pub(super) fn render_header_menu_overlay(
     pane: &AgentRightPane,
-    ctx: &HeaderMenuCtx<'_>,
+    menu: ArtifactMenuKind,
+    sel: &ChatArtifact,
+    current: &str,
+    header: &ArtifactHeader,
     p: &SagePalette,
     cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
-    let max_w = px(ctx.card_max_w);
-    let card = match ctx.menu {
-        ArtifactMenuKind::Versions => render_versions_menu(pane, ctx.selected, max_w, p, cx),
-        ArtifactMenuKind::Toc => render_toc_menu(ctx.current, max_w, p, cx),
+    let pane_width = artifact_pane_width(pane);
+    let max_width = px(if pane_width > 0.0 {
+        (pane_width - 16.0).max(160.0)
+    } else {
+        320.0
+    });
+    let card = match menu {
+        ArtifactMenuKind::Versions => render_versions_menu(pane, sel, max_width, p, cx),
+        ArtifactMenuKind::Toc => render_toc_menu(current, max_width, p, cx),
         ArtifactMenuKind::Export => {
-            super::artifact_export_menu::render_export_menu(pane, ctx, p, cx)
+            let folded = header_tier(pane) == HeaderTier::UltraCompact;
+            render_export_menu(sel, header, folded, max_width, p, cx)
         }
     };
-    let align_left = ctx.menu == ArtifactMenuKind::Versions;
-    let anchor = div()
-        .absolute()
-        .top(px(4.0))
-        .when(align_left, |d| d.left(px(8.0)))
-        .when(!align_left, |d| d.right(px(8.0)));
-    let dismiss_ent = cx.entity();
+    let anchor = div().absolute().top(px(4.0));
+    let anchor = if menu == ArtifactMenuKind::Versions {
+        anchor.left(px(8.0))
+    } else {
+        anchor.right(px(8.0))
+    };
     render_anchored_popover(
-        artifact_menu_popover_id(ctx.menu),
+        artifact_menu_popover_id(menu),
         anchor,
         card,
-        move |cx| {
-            dismiss_ent.update(cx, |t, cx| {
-                if t.artifact_editor.open_menu.take().is_some() {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
-        },
+        closing(&cx.entity(), |pane| {
+            pane.artifact_editor.open_menu.take().is_some()
+        }),
         cx,
     )
 }
 
-pub(super) fn menu_row(id: impl Into<ElementId>, selected: bool, p: &SagePalette) -> Stateful<Div> {
-    crate::popover::popover_menu_row_shell(id, p)
-        .h_auto()
-        .py(px(5.5))
-        .w_full()
-        .when(selected, |d| d.bg(p.row_selected))
+fn render_export_menu(
+    sel: &ChatArtifact,
+    header: &ArtifactHeader,
+    folded: bool,
+    max_width: Pixels,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    type Run = fn(&mut AgentRightPane, &mut Window, &mut Context<AgentRightPane>);
+    let view = cx.entity();
+    let row = |id, icon: Icon, label: &str, run: Run| {
+        MenuRow::new(id, label.to_owned())
+            .icon(icon)
+            .on_pick(p, &view, run)
+    };
+    let save = row(
+        "rp-art-export-save-ws",
+        AssetIcon::Folder.into(),
+        "Save to workspace…",
+        |t, _, cx| t.open_artifact_save_form(cx),
+    );
+    let export = row(
+        "rp-art-export-file",
+        AssetIcon::Download.into(),
+        "Export file…",
+        |t, window, cx| t.export_artifact_file(window, cx),
+    );
+    let reference = (!is_media(sel.kind)).then(|| {
+        row(
+            "rp-art-export-reference",
+            IconName::Plus.into(),
+            "Reference in chat",
+            |t, _, cx| t.reference_artifact_in_chat(cx),
+        )
+    });
+    let jump = sel.origin_turn.as_ref().map(|(turn_id, _)| {
+        let (turn_id, anchor) = (turn_id.clone(), sel.origin_anchor.clone());
+        MenuRow::new("rp-art-export-jump", "Jump to message")
+            .icon(AssetIcon::CornerUpLeft)
+            .on_pick(p, &view, move |t, _, cx| {
+                t.artifact_editor.open_menu = None;
+                t.state.update(cx, |s, cx| {
+                    if let Some(chat_id) = s.active_chat_id.clone() {
+                        s.jump_to_chat_turn(chat_id, turn_id.clone(), anchor.clone(), cx);
+                    }
+                });
+            })
+    });
+    let versions = header.version_label.as_ref().filter(|_| folded);
+    let versions = versions.map(|version| {
+        row(
+            "rp-art-export-versions",
+            AssetIcon::Layers.into(),
+            &format!("Version history ({version})"),
+            |t, _, cx| {
+                t.artifact_editor.open_menu = Some(ArtifactMenuKind::Versions);
+                cx.notify();
+            },
+        )
+    });
+    let outline = header.show_toc.then(|| {
+        row(
+            "rp-art-export-toc",
+            AssetIcon::ListTree.into(),
+            "Table of contents",
+            |t, _, cx| {
+                t.artifact_editor.open_menu = Some(ArtifactMenuKind::Toc);
+                cx.notify();
+            },
+        )
+    });
+    let catalog = row(
+        "rp-art-export-catalog",
+        AssetIcon::LayoutGrid.into(),
+        "Browse all artifacts",
+        |t, _, cx| {
+            t.artifact_editor.open_menu = None;
+            t.artifact_explorer.open = true;
+            cx.notify();
+        },
+    );
+    let reset = (folded && header.can_reset).then(|| {
+        row(
+            "rp-art-export-reset",
+            IconName::Undo2.into(),
+            "Reset edits and comments",
+            |t, _, cx| {
+                t.artifact_editor.open_menu = None;
+                t.reset_artifact_draft(cx);
+            },
+        )
+    });
+    menu_card("rp-art-export-menu", 220.0, p)
+        .max_w(max_width)
+        .children([save, export])
+        .children(reference)
+        .children(jump)
+        .children(versions)
+        .children(outline)
+        .child(catalog)
+        .children(reset)
+        .into_any_element()
 }
 
 fn render_versions_menu(
@@ -95,37 +186,24 @@ fn render_versions_menu(
         .unwrap_or(sel.version)
         .max(1);
     let total = sel.version_count.max(active_v);
-    let mut list = popover_surface(p)
-        .w(px(180.0))
-        .max_w(max_w)
-        .max_h(px(280.0))
-        .p(px(4.0))
-        .gap(px(2.0))
-        .id("rp-art-versions-menu")
-        .debug_selector(|| "rp-art-versions-menu".into())
-        .overflow_y_scrollbar();
-    for v in (1..=total).rev() {
-        let is_cur = v == active_v;
+    let rows = (1..=total).rev().map(|v| {
         let label = if v == total {
             format!("v{v} (latest)")
         } else {
             format!("v{v}")
         };
-        list = list.child(
-            menu_row(SharedString::from(format!("rp-art-ver-{v}")), is_cur, p)
-                .justify_between()
-                .on_click(cx.listener(move |t, _, _, cx| t.select_artifact_version(v, cx)))
-                .child(div().text_xs().text_color(p.text_primary).child(label))
-                .when(is_cur, |d| {
-                    d.child(
-                        Icon::new(IconName::Check)
-                            .size(px(12.0))
-                            .text_color(p.accent),
-                    )
-                }),
-        );
-    }
-    list.into_any_element()
+        MenuRow::new(format!("rp-art-ver-{v}"), label)
+            .checked(v == active_v)
+            .on_pick(p, &cx.entity(), move |t, _, cx| {
+                t.select_artifact_version(v, cx)
+            })
+            .when(v == active_v, |row| row.bg(p.row_selected))
+    });
+    menu_card("rp-art-versions-menu", 180.0, p)
+        .max_w(max_w)
+        .overflow_y_scrollbar()
+        .children(rows)
+        .into_any_element()
 }
 
 fn render_toc_menu(
@@ -135,60 +213,47 @@ fn render_toc_menu(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let headings = extract_markdown_headings(current);
-    let mut card = popover_surface(p)
-        .w(px(248.0))
+    let rows = headings.iter().enumerate().map(|(idx, heading)| {
+        let indent = f32::from(heading.level.saturating_sub(1)) * 10.0;
+        let line = format!("L{}", heading.line);
+        let found = format!("Section {line}: {}", heading.text);
+        popover_menu_row_shell(("rp-art-toc-item", idx), p)
+            .h_auto()
+            .w_full()
+            .pl(px(8.0 + indent))
+            .py(px(4.0))
+            .on_click(cx.listener(move |t, _, _, cx| {
+                t.artifact_editor.open_menu = None;
+                toast(&t.state, found.clone(), false, cx);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(p.text_primary)
+                    .child(heading.text.clone()),
+            )
+            .child(words(10.0, p.text_dim, line).flex_shrink_0())
+    });
+    let empty = div()
+        .px(px(8.0))
+        .py(px(6.0))
+        .text_xs()
+        .text_color(p.text_muted)
+        .child("No Markdown headings in this artifact.");
+    menu_card("rp-art-toc-menu", 248.0, p)
         .max_w(max_w)
-        .max_h(px(280.0))
-        .p(px(4.0))
-        .gap(px(2.0))
-        .id("rp-art-toc-menu")
         .overflow_y_scrollbar()
         .child(
-            div()
+            words(10.5, p.text_muted, "Outline")
                 .px(px(8.0))
                 .py(px(4.0))
-                .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_muted)
-                .child("Outline"),
-        );
-    if headings.is_empty() {
-        card = card.child(
-            div()
-                .px(px(8.0))
-                .py(px(6.0))
-                .text_xs()
-                .text_color(p.text_muted)
-                .child("No Markdown headings in this artifact."),
-        );
-    } else {
-        for (idx, h) in headings.iter().enumerate() {
-            let indent = f32::from(h.level.saturating_sub(1)) * 10.0;
-            let (text, ln) = (h.text.clone(), h.line);
-            let title = div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_xs()
-                .text_color(p.text_primary)
-                .child(h.text.clone());
-            let badge = div()
-                .text_size(px(10.0))
-                .text_color(p.text_dim)
-                .flex_shrink_0()
-                .child(format!("L{ln}"));
-            card = card.child(
-                menu_row(("rp-art-toc-item", idx), false, p)
-                    .pl(px(8.0 + indent))
-                    .py(px(4.0))
-                    .on_click(cx.listener(move |t, _, _, cx| {
-                        t.close_artifact_menus(cx);
-                        toast(&t.state, format!("Section L{ln}: {text}"), false, cx);
-                    }))
-                    .child(title)
-                    .child(badge),
-            );
-        }
-    }
-    card.into_any_element()
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .children(rows)
+        .when(headings.is_empty(), |card| card.child(empty))
+        .into_any_element()
 }

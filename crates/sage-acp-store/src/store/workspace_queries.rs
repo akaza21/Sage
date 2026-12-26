@@ -1,15 +1,23 @@
 use rusqlite::{Connection, params};
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
 
-use super::StoreError;
+use super::{
+    StoreError,
+    facts::owner_params,
+    owner::Owner,
+    rows::{Rows, row},
+};
 
 pub type ActiveWorkspaceCapture = (Vec<PendingWorkspaceCaptureRow>, Option<TurnEditScopeInputs>);
 
-pub struct PendingWorkspaceCaptureRow {
-    pub client_intent_id: String,
-    pub root_path: String,
-    pub baseline_json: Option<String>,
-    pub ambiguous: bool,
+row! {
+    pub struct PendingWorkspaceCaptureRow {
+        pub client_intent_id: String,
+        pub root_path: String,
+        pub baseline_json: Option<String>,
+        pub ambiguous: bool,
+    }
 }
 
 pub struct TurnEditScopeInputs {
@@ -24,12 +32,10 @@ fn edit_scope_inputs_in(
     session_id: &str,
     turn_id: &str,
 ) -> Result<TurnEditScopeInputs, StoreError> {
-    let has_structured_diff: bool = connection.query_row(
+    let has_structured_diff: bool = connection.one(
         "SELECT EXISTS(SELECT 1 FROM items d WHERE d.project_id=?1 AND d.chat_id=?2 AND d.session_id=?3 AND d.turn_id=?4 AND d.kind = 'fileChangeDiff')",
-        params![project_id, chat_id, session_id, turn_id],
-        |row| row.get(0),
-    )?;
-    let mut statement = connection.prepare(
+        params![project_id, chat_id, session_id, turn_id])?;
+    let tool_rows = connection.rows(
         "SELECT
             CASE
                 WHEN (
@@ -73,12 +79,8 @@ fn edit_scope_inputs_in(
          WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
            AND i.kind IN ('toolCall', 'toolUpdateResult')
            AND COALESCE(i.tool_state, '') NOT IN ('declined', 'cancelled')",
+        params![project_id, chat_id, session_id, turn_id],
     )?;
-    let tool_rows = statement
-        .query_map(params![project_id, chat_id, session_id, turn_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
     Ok(TurnEditScopeInputs {
         has_structured_diff,
         tool_rows,
@@ -87,29 +89,28 @@ fn edit_scope_inputs_in(
 
 pub fn pending_workspace_captures_for_active_turn(
     database: &Database,
-    project: &str,
-    chat: &str,
-    session: &str,
-    epoch: u64,
+    owner: &RuntimeOwner,
     turn: Option<&str>,
 ) -> Result<Option<ActiveWorkspaceCapture>, StoreError> {
+    let Owner {
+        project,
+        chat,
+        session,
+        ..
+    } = owner.into();
     let connection = database.connection();
-    let active: bool = connection.query_row(
+    let active: bool = connection.one(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND (?5 IS NULL OR id=?5) AND terminal_at IS NULL)",
-        params![project, chat, session, epoch as i64, turn],
-        |row| row.get(0),
-    )?;
+        owner_params![owner, turn])?;
     if !active {
         return Ok(None);
     }
     let rows = pending_workspace_captures(&connection, session)?;
     let scope_inputs = match turn {
         Some(turn_id)
-            if connection.query_row(
+            if connection.one::<bool>(
                 "SELECT EXISTS(SELECT 1 FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND kind IN ('toolCall', 'toolUpdateResult', 'fileChangeDiff'))",
-                params![project, chat, session, turn_id],
-                |row| row.get::<_, bool>(0),
-            )? =>
+                params![project, chat, session, turn_id])? =>
         {
             Some(edit_scope_inputs_in(&connection, project, chat, session, turn_id)?)
         }
@@ -122,19 +123,10 @@ pub fn pending_workspace_captures(
     connection: &Connection,
     session: &str,
 ) -> Result<Vec<PendingWorkspaceCaptureRow>, StoreError> {
-    let mut statement = connection.prepare(
+    let rows: Vec<PendingWorkspaceCaptureRow> = connection.rows(
         "SELECT w.client_intent_id,w.root_path,w.baseline_json,w.ambiguous FROM acp_turn_workspace_changes w JOIN turns t ON t.session_id=w.session_id AND t.client_intent_id=w.client_intent_id WHERE w.session_id=?1 AND w.result_json IS NULL AND t.terminal_at IS NULL LIMIT 2",
+        [session],
     )?;
-    let rows = statement
-        .query_map([session], |row| {
-            Ok(PendingWorkspaceCaptureRow {
-                client_intent_id: row.get(0)?,
-                root_path: row.get(1)?,
-                baseline_json: row.get(2)?,
-                ambiguous: row.get(3)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
     if rows.len() > 1 {
         return Err(StoreError::Corrupt("multiple active workspace captures"));
     }
@@ -160,15 +152,15 @@ pub fn save_terminal_workspace_json(
 
 pub fn discard_terminal_workspace_staging_scopes<'a>(
     database: &Database,
-    scopes: impl IntoIterator<Item = (&'a str, &'a str, &'a str, u64, Option<&'a str>)>,
+    scopes: impl IntoIterator<Item = (&'a RuntimeOwner, Option<&'a str>)>,
 ) {
     let Ok(connection) = database.write_connection() else {
         return;
     };
-    for (project, chat, session, epoch, turn) in scopes {
+    for (owner, turn) in scopes {
         let _ = connection.execute(
             "UPDATE acp_turn_workspace_changes SET terminal_json=NULL WHERE session_id=?3 AND result_json IS NULL AND terminal_json IS NOT NULL AND EXISTS(SELECT 1 FROM turns t WHERE t.session_id=acp_turn_workspace_changes.session_id AND t.client_intent_id=acp_turn_workspace_changes.client_intent_id AND t.project_id=?1 AND t.chat_id=?2 AND t.runtime_epoch=?4 AND (?5 IS NULL OR t.id=?5) AND t.terminal_at IS NULL)",
-            params![project, chat, session, epoch as i64, turn],
+            owner_params![owner, turn],
         );
     }
 }

@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use serde_json::Value;
 
-use sage_acp_core::Frame;
+use sage_acp_core::{Frame, MessageFields};
 
 use super::{CodexAuthError, CodexAuthNotification, CodexAuthProtocol};
 
@@ -35,7 +35,7 @@ impl AuthFrameRouter {
         let value: Value =
             serde_json::from_slice(frame.as_bytes()).map_err(|_| CodexAuthError::Protocol)?;
         let object = value.as_object().ok_or(CodexAuthError::Protocol)?;
-        if let Some(id) = object.get("id").and_then(Value::as_u64) {
+        if let Some(id) = object.number("id") {
             return Ok(RoutedFrame::Response { id, frame });
         }
         let notification = protocol.accept_notification(&frame)?;

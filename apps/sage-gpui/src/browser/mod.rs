@@ -48,6 +48,7 @@ mod site_info;
 pub mod snapshot_cache;
 mod snapshot_disk;
 mod snapshot_surface;
+mod started_navigation;
 mod target_handle;
 mod toolbar;
 pub mod viewport_hygiene;
@@ -57,9 +58,7 @@ mod worker_dispatch;
 
 pub(crate) use self::profile::remove_legacy_profile;
 pub use cdp_wire::extract_top_level_cdp_id;
-pub use chromium_launch::{
-    build_chromium_launch_args_for_mode, build_chromium_launch_args_with_scale,
-};
+pub use chromium_launch::build_chromium_launch_args_for_mode;
 pub use clear_data::{
     ClearBrowsingDataReport, ClearBrowsingDataRequest, ClearTimeRange, clear_browsing_data,
     clear_site_data_for_origin, origin_of_url,
@@ -90,7 +89,7 @@ pub use keys::{
 };
 pub use lifecycle::{
     AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
-    MAX_BROWSER_TABS_PER_PROJECT,
+    MAX_BROWSER_TABS_PER_CHAT,
 };
 pub(crate) use ntp::render_browser_tab_icon;
 pub use ntp::{MAX_NTP_RECENT_ORIGINS, RecentOriginEntry, load_recent_origins};
@@ -174,7 +173,6 @@ pub struct BrowserPane {
     pub(super) downloads_open: bool,
     nav_history_menu: Option<context_menu::NavHistoryMenu>,
     page_context_menu: Option<context_menu::PageContextMenuState>,
-    pub(super) page_context_seq: u64,
     pub(super) last_downloads_rev: u64,
     pub(super) downloads_watch_task: Option<Task<()>>,
     pub(super) find_open: bool,
@@ -229,6 +227,9 @@ pub struct BrowserPane {
     pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
     pub(super) menu_trigger_focus: FocusHandle,
+    pub(super) site_info_focus: FocusHandle,
+    pub(super) menu_focus: FocusHandle,
+    pub(super) menu_opener: FocusHandle,
     pub(super) pending_preview_focus: bool,
     pub(super) pointer_selecting: bool,
     pub(super) pointer_presses: u64,
@@ -330,6 +331,10 @@ impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.display_scale = f64::from(window.scale_factor()).clamp(1.0, 4.0);
         self.sync_render_inputs(window, cx);
+        let menu_is_open = self.menu_open || self.omnibox.site_info_open;
+        if !menu_is_open && self.menu_focus.contains_focused(window, cx) {
+            window.focus(&self.menu_opener, cx);
+        }
         self.sync_color_scheme(cx);
         self.sync_desktop_viewport_if_needed(cx);
         let palette = self.state.read(cx).palette();
@@ -365,16 +370,14 @@ impl Render for BrowserPane {
                             this.focus_address_bar(window, cx);
                         }),
                     )
+                    .on_action(cx.listener(|this, _: &keys::BrowserFindInPage, w, cx| {
+                        this.open_find_bar(w, cx);
+                    }))
                     .on_action(
-                        cx.listener(|this, _: &keys::BrowserFindInPage, window, cx| {
-                            this.open_find_bar(window, cx);
+                        cx.listener(|this, _: &keys::BrowserToggleCommentMode, w, cx| {
+                            this.toggle_comment_mode(w, cx);
                         }),
                     )
-                    .on_action(cx.listener(
-                        |this, _: &keys::BrowserToggleCommentMode, window, cx| {
-                            this.toggle_comment_mode(window, cx);
-                        },
-                    ))
                     .on_action(cx.listener(|this, _: &keys::BrowserToggleConsole, _, cx| {
                         this.toggle_console_drawer(cx);
                     }))
@@ -385,8 +388,8 @@ impl Render for BrowserPane {
                             }
                         }),
                     )
-                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                        this.handle_pane_escape(ev, window, cx);
+                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, w, cx| {
+                        this.handle_pane_escape(ev, w, cx);
                     }))
                     .child(toolbar::render_toolbar(self, palette, window, cx))
                     .when(self.device_toolbar_open, |el| {
@@ -408,7 +411,7 @@ impl Render for BrowserPane {
                 el.child(console_drawer::render_console_drawer(self, palette, cx))
             })
             .when(!sandbox, |el| {
-                el.children(site_info::render_pane_popovers(self, palette, cx))
+                el.children(site_info::render_pane_popovers(self, palette, window, cx))
             })
     }
 }

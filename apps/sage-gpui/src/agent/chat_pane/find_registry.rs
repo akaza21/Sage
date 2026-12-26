@@ -1,214 +1,151 @@
-//! Live renderer-backed Find-in-chat registry (`S-62`, `S-102`) and UTF-8 case-insensitive finder.
-
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{App, Entity, Global, WeakEntity};
+use gpui::{App, Entity, EntityId, Global, WeakEntity};
 use gpui_component::text::TextViewState;
 
 use super::selection_scope::SelectionScope;
 
 const PRUNE_EVERY_REGISTRATIONS: usize = 64;
 
-/// Finds all non-overlapping case-insensitive UTF-8 byte ranges of `needle_lower` in `haystack`.
-///
-/// Maps each lowercased match back to valid byte boundaries in the original `haystack` so
-/// Unicode characters whose lowercase expands in UTF-8 length never slice mid-char.
+/// The ranges of `needle_lower` in `haystack`, whatever their case. They follow `haystack`, also
+/// where a letter gets longer in lower case.
 pub fn find_case_insensitive_ranges(haystack: &str, needle_lower: &str) -> Vec<Range<usize>> {
     if needle_lower.is_empty() || haystack.is_empty() {
         return Vec::new();
     }
-    if haystack.is_ascii() && needle_lower.is_ascii() {
+    if haystack.is_ascii() {
         let lower = haystack.to_ascii_lowercase();
-        let mut out = Vec::new();
-        let mut pos = 0usize;
-        while let Some(rel) = lower[pos..].find(needle_lower) {
-            let start = pos + rel;
-            let end = start + needle_lower.len();
-            out.push(start..end);
-            pos = end;
-        }
-        return out;
+        let found = lower.match_indices(needle_lower);
+        return found.map(|(at, text)| at..at + text.len()).collect();
     }
-    let mut lowered = String::with_capacity(haystack.len());
-    let mut byte_map: Vec<usize> = Vec::with_capacity(haystack.len() + 1);
-    for (orig_idx, ch) in haystack.char_indices() {
-        for lc in ch.to_lowercase() {
-            let start_len = lowered.len();
-            lowered.push(lc);
-            for _ in start_len..lowered.len() {
-                byte_map.push(orig_idx);
-            }
-        }
+    let mut lower = String::with_capacity(haystack.len());
+    let mut origins = Vec::with_capacity(haystack.len() + 1);
+    for (at, ch) in haystack.char_indices() {
+        lower.extend(ch.to_lowercase());
+        origins.resize(lower.len(), at);
     }
-    byte_map.push(haystack.len());
-
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    while let Some(rel) = lowered[pos..].find(needle_lower) {
-        let l_start = pos + rel;
-        let l_end = l_start + needle_lower.len();
-        let o_start = byte_map[l_start];
-        let o_end = byte_map[l_end];
-        if o_start < o_end && haystack.is_char_boundary(o_start) && haystack.is_char_boundary(o_end)
-        {
-            out.push(o_start..o_end);
-        }
-        pos = l_end;
-    }
-    out
+    origins.push(haystack.len());
+    let found = lower.match_indices(needle_lower);
+    found
+        .map(|(at, text)| origins[at]..origins[at + text.len()])
+        .filter(|range| !range.is_empty())
+        .collect()
 }
 
-type SegmentViewList = Vec<(usize, WeakEntity<TextViewState>)>;
+type ItemViews = BTreeMap<usize, WeakEntity<TextViewState>>;
 type FindInvalidator = Rc<dyn Fn(&mut App)>;
 
-/// Live registry mapping `(SelectionScope, item_id)` -> mounted `(seg_idx, WeakEntity<TextViewState>)`
-/// so Find-in-chat counts matches on the exact `RenderedText` produced by `TextViewState` (`S-62`).
+/// The text views of the transcripts, by item and part, so that Find counts what they show.
 #[derive(Default)]
 pub struct RenderedFindRegistry {
-    views: HashMap<(SelectionScope, String), SegmentViewList>,
+    views: HashMap<(SelectionScope, String), ItemViews>,
     invalidators: HashMap<SelectionScope, FindInvalidator>,
     registrations_since_prune: usize,
+    resting: HashMap<SelectionScope, HashSet<EntityId>>,
 }
 
 impl Global for RenderedFindRegistry {}
 
 impl RenderedFindRegistry {
-    fn ensure(cx: &mut App) -> &mut Self {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-        cx.global_mut::<Self>()
+    pub(super) fn set_invalidator(scope: SelectionScope, callback: FindInvalidator, cx: &mut App) {
+        let registry = cx.default_global::<Self>();
+        registry.invalidators.insert(scope, callback);
     }
 
-    pub fn set_invalidator(scope: SelectionScope, callback: Rc<dyn Fn(&mut App)>, cx: &mut App) {
-        Self::ensure(cx).invalidators.insert(scope, callback);
-    }
-
-    fn prune_scope_in_place(reg: &mut Self, scope: SelectionScope) {
-        reg.views.retain(|(sc, _), list| {
-            if *sc == scope {
-                list.retain(|(_, w)| w.upgrade().is_some());
-                !list.is_empty()
-            } else {
-                true
-            }
-        });
-        reg.registrations_since_prune = 0;
-    }
-
-    pub fn register_view(
+    pub(super) fn register_view(
         scope: SelectionScope,
         item_id: &str,
-        seg_idx: usize,
+        segment: usize,
         view: WeakEntity<TextViewState>,
         notify_if_changed: bool,
         cx: &mut App,
     ) {
-        let target_id = view.entity_id();
-        let (changed, cb) = {
-            let reg = Self::ensure(cx);
-            reg.registrations_since_prune = reg.registrations_since_prune.saturating_add(1);
-            if reg.registrations_since_prune >= PRUNE_EVERY_REGISTRATIONS {
-                Self::prune_scope_in_place(reg, scope);
-            }
-            let entry = reg.views.entry((scope, item_id.to_owned())).or_default();
-            entry.retain(|(_, w)| w.upgrade().is_some());
-            let mut changed = false;
-            if let Some(slot) = entry.iter_mut().find(|(idx, _)| *idx == seg_idx) {
-                if slot.1.entity_id() != target_id {
-                    slot.1 = view;
-                    changed = true;
-                }
-            } else {
-                entry.push((seg_idx, view));
-                entry.sort_by_key(|(idx, _)| *idx);
-                changed = true;
-            }
-            let cb = (changed && notify_if_changed)
-                .then(|| reg.invalidators.get(&scope).cloned())
-                .flatten();
-            (changed, cb)
-        };
-        if changed && let Some(cb) = cb {
-            cb(cx);
+        let registry = cx.default_global::<Self>();
+        registry.registrations_since_prune += 1;
+        if registry.registrations_since_prune >= PRUNE_EVERY_REGISTRATIONS {
+            registry.registrations_since_prune = 0;
+            registry.views.retain(|_, views| {
+                views.retain(|_, view| view.upgrade().is_some());
+                !views.is_empty()
+            });
+        }
+        let id = view.entity_id();
+        let views = registry.views.entry((scope, item_id.to_owned()));
+        let views = views.or_default();
+        views.retain(|_, view| view.upgrade().is_some());
+        let last = views.insert(segment, view);
+        if notify_if_changed && last.is_none_or(|last| last.entity_id() != id) {
+            Self::notify_scope_dirty(scope, cx);
         }
     }
 
-    pub fn scope_entry_count(scope: SelectionScope, cx: &App) -> usize {
-        cx.try_global::<Self>().map_or(0, |reg| {
-            reg.views.keys().filter(|(sc, _)| *sc == scope).count()
-        })
+    pub(super) fn set_resting_views(scope: SelectionScope, views: HashSet<EntityId>, cx: &mut App) {
+        cx.default_global::<Self>().resting.insert(scope, views);
     }
 
     pub(super) fn notify_scope_dirty(scope: SelectionScope, cx: &mut App) {
-        let cb = cx
-            .try_global::<Self>()
-            .and_then(|reg| reg.invalidators.get(&scope).cloned());
-        if let Some(cb) = cb {
-            cb(cx);
+        let registry = cx.try_global::<Self>();
+        let callback = registry.and_then(|registry| registry.invalidators.get(&scope).cloned());
+        if let Some(callback) = callback {
+            callback(cx);
         }
     }
 
-    pub fn clear_scope(scope: SelectionScope, cx: &mut App) {
-        if cx.has_global::<Self>() {
-            cx.global_mut::<Self>()
-                .views
-                .retain(|(sc, _), _| *sc != scope);
-        }
+    pub(super) fn clear_scope(scope: SelectionScope, cx: &mut App) {
+        let registry = cx.default_global::<Self>();
+        registry.views.retain(|(of, _), _| *of != scope);
     }
 
-    /// Returns all currently mounted `(seg_idx, Entity<TextViewState>)` for `(scope, item_id)`
-    /// ordered by `seg_idx`.
+    /// The views of one item, in the order of its parts.
     pub fn views_for_item(
         scope: SelectionScope,
         item_id: &str,
         cx: &App,
     ) -> Vec<(usize, Entity<TextViewState>)> {
-        let Some(reg) = cx.try_global::<Self>() else {
-            return Vec::new();
-        };
-        let Some(list) = reg.views.get(&(scope, item_id.to_owned())) else {
-            return Vec::new();
-        };
-        list.iter()
-            .filter_map(|(idx, w)| w.upgrade().map(|e| (*idx, e)))
+        cx.try_global::<Self>()
+            .and_then(|registry| registry.views.get(&(scope, item_id.to_owned())))
+            .into_iter()
+            .flatten()
+            .filter_map(|(ix, view)| Some((*ix, view.upgrade()?)))
             .collect()
     }
 
-    /// Returns all currently mounted `(item_id, seg_idx, Entity<TextViewState>)` in `scope`.
-    pub fn all_views_in_scope(
+    pub(super) fn view_of(
+        scope: SelectionScope,
+        item_id: &str,
+        segment: usize,
+        cx: &App,
+    ) -> Option<Entity<TextViewState>> {
+        let registry = cx.try_global::<Self>()?;
+        let views = registry.views.get(&(scope, item_id.to_owned()))?;
+        views.get(&segment)?.upgrade()
+    }
+
+    /// The views that are drawn now, without those of turns far out of sight.
+    pub(super) fn all_views_in_scope(
         scope: SelectionScope,
         cx: &App,
     ) -> Vec<(String, usize, Entity<TextViewState>)> {
-        let Some(reg) = cx.try_global::<Self>() else {
+        let Some(registry) = cx.try_global::<Self>() else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        for ((sc, item_id), list) in &reg.views {
-            if *sc != scope {
-                continue;
-            }
-            for (seg_idx, weak) in list {
-                if let Some(tv) = weak.upgrade() {
-                    out.push((item_id.clone(), *seg_idx, tv));
-                }
-            }
-        }
-        out
+        let resting = registry.resting.get(&scope);
+        (registry.views.iter())
+            .filter(|((of, _), _)| *of == scope)
+            .flat_map(|((_, item_id), views)| views.iter().map(move |view| (item_id, view)))
+            .filter(|(_, (_, view))| !resting.is_some_and(|ids| ids.contains(&view.entity_id())))
+            .filter_map(|(item_id, (ix, view))| Some((item_id.clone(), *ix, view.upgrade()?)))
+            .collect()
     }
 }
 
-/// Counts case-insensitive Find matches directly from `gpui-base`'s `TextViewState` rendered text.
 pub fn count_text_view_find_matches(
-    tv_state: &Entity<TextViewState>,
+    view: &Entity<TextViewState>,
     needle_lower: &str,
     cx: &App,
 ) -> usize {
-    if needle_lower.is_empty() {
-        return 0;
-    }
-    let rendered = tv_state.read(cx).rendered_text();
-    find_case_insensitive_ranges(rendered.as_str(), needle_lower).len()
+    let shown = view.read(cx).rendered_text();
+    find_case_insensitive_ranges(shown.as_str(), needle_lower).len()
 }

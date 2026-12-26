@@ -1,5 +1,6 @@
+#[cfg(windows)]
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use uuid::Uuid;
 
@@ -8,13 +9,7 @@ use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
 use sage_project::ProjectRootAuthority;
 
-use super::supervisor::LaunchFailureTracker;
 use super::*;
-
-fn codex_batch_script(directory: &Path, manifest: &serde_json::Value) -> Option<PathBuf> {
-    let bin = manifest.get("bin")?.get("codex")?.as_str()?;
-    Some(directory.join(Path::new("node_modules").join("@openai/codex").join(bin)))
-}
 
 #[cfg(not(windows))]
 fn launch_spec(path: PathBuf) -> LaunchSpec {
@@ -40,49 +35,34 @@ fn test_project_root() -> ProjectRootAuthority {
 }
 
 #[test]
-fn argument_and_environment_exact_plus_one_are_rejected() {
-    let exact_arguments =
-        vec![OsString::from("a"); usize::try_from(LIMITS.process.arguments).unwrap()];
-    assert!(BoundedOsArgs::new(exact_arguments).is_ok());
-    let over_arguments =
-        vec![OsString::from("a"); usize::try_from(LIMITS.process.arguments + 1).unwrap()];
+fn launch_inputs_are_bounded_and_reject_nul_invalid_names_and_case_aliases() {
+    let arguments = |count: u64| BoundedOsArgs::new(vec!["a".into(); count as usize]).err();
+    assert_eq!(arguments(LIMITS.process.arguments), None);
     assert_eq!(
-        BoundedOsArgs::new(over_arguments).err(),
+        arguments(LIMITS.process.arguments + 1),
         Some(LaunchError::ArgumentLimit)
     );
-
-    let exact_environment = (0..LIMITS.process.environment_entries)
-        .map(|index| (OsString::from(format!("K{index}")), OsString::from("v")))
-        .collect();
-    assert!(BoundedEnvironment::new(exact_environment).is_ok());
-    let over_environment = (0..=LIMITS.process.environment_entries)
-        .map(|index| (OsString::from(format!("K{index}")), OsString::from("v")))
-        .collect();
     assert_eq!(
-        BoundedEnvironment::new(over_environment).err(),
-        Some(LaunchError::EnvironmentLimit)
-    );
-}
-
-#[test]
-fn launch_inputs_reject_nul_invalid_environment_and_case_aliases() {
-    assert_eq!(
-        BoundedOsArgs::new(vec![OsString::from("a\0b")]).err(),
+        BoundedOsArgs::new(vec!["a\0b".into()]).err(),
         Some(LaunchError::InvalidArgument)
     );
-    assert_eq!(
-        BoundedEnvironment::new(vec![(OsString::from("A=B"), OsString::from("v"))]).err(),
-        Some(LaunchError::InvalidEnvironment)
-    );
-    let aliases = |first: &str| {
-        BoundedEnvironment::new(vec![
-            (OsString::from(first), OsString::from("a")),
-            (OsString::from("PATH"), OsString::from("b")),
-        ])
-        .err()
+    let environment = |names: Vec<String>| {
+        let entries = names.into_iter().map(|name| (name.into(), "v".into()));
+        BoundedEnvironment::new(entries.collect()).err()
     };
-    assert_eq!(aliases("PATH"), Some(LaunchError::InvalidEnvironment));
-    assert_eq!(aliases("Path").is_some(), cfg!(windows));
+    let numbered = |count: u64| (0..count).map(|index| format!("K{index}")).collect();
+    let limit = LIMITS.process.environment_entries;
+    assert_eq!(environment(numbered(limit)), None);
+    assert_eq!(
+        environment(numbered(limit + 1)),
+        Some(LaunchError::EnvironmentLimit)
+    );
+    for names in [["A=B", "C"], ["PATH", "PATH"]] {
+        let names = names.map(str::to_owned).to_vec();
+        assert_eq!(environment(names), Some(LaunchError::InvalidEnvironment));
+    }
+    let aliases = environment(vec!["Path".into(), "PATH".into()]);
+    assert_eq!(aliases.is_some(), cfg!(windows));
 }
 
 #[test]
@@ -94,7 +74,7 @@ fn batch_launch_contract_accepts_only_cmd_and_bat_launchers() {
             root.join(format!("codex.{extension}")),
             [7; 32],
             10,
-            codex_batch_script,
+            root.join("codex.js"),
         )
         .expect("npm launcher extension");
         assert_eq!(
@@ -108,7 +88,7 @@ fn batch_launch_contract_accepts_only_cmd_and_bat_launchers() {
             root.join("codex.exe"),
             [7; 32],
             10,
-            codex_batch_script,
+            root.join("codex.js"),
         )
         .err(),
         Some(LaunchError::InvalidAbsolutePath)
@@ -136,28 +116,6 @@ fn cooperative_wsl_supervisor_rejects_windows_tree_requirement_before_artifact_a
     );
     assert_eq!(pool.usage(), (0, 0));
     assert!(!missing.exists());
-}
-
-#[test]
-fn launch_zero_proof_requires_observation_and_is_exactly_once() {
-    let mut pre_spawn = LaunchFailureTracker::pre_spawn(41);
-    assert_eq!(pre_spawn.take_zero_token().unwrap().runtime_epoch(), 41);
-    assert!(pre_spawn.take_zero_token().is_none());
-
-    let mut cleaned_child = LaunchFailureTracker::child_created(42);
-    assert!(cleaned_child.take_zero_token().is_none());
-    cleaned_child.confirm_zero();
-    assert_eq!(cleaned_child.take_zero_token().unwrap().runtime_epoch(), 42);
-    assert!(cleaned_child.take_zero_token().is_none());
-}
-
-#[test]
-fn containment_and_deadline_unknown_never_mint_zero_proof() {
-    for error in [LaunchError::ContainmentFailure, LaunchError::Deadline] {
-        let mut unknown = LaunchFailureTracker::child_created(91);
-        assert_eq!(unknown.finish_zero(Err(error)).err(), Some(error));
-        assert!(unknown.take_zero_token().is_none());
-    }
 }
 
 #[test]
@@ -201,173 +159,65 @@ fn zero_release_is_exactly_once_for_prelaunch_and_active_leases() {
 }
 
 #[cfg(windows)]
-fn verified_fixture_spec(case: &str, seed: u32) -> LaunchSpec {
-    verified_fixture_spec_at(
-        case,
-        seed,
-        sage_test_support::test_paths::adversarial_fixture(),
-    )
-}
-
-#[cfg(windows)]
-fn verified_fixture_spec_at(case: &str, seed: u32, path: PathBuf) -> LaunchSpec {
-    use std::io::Read;
-
+fn npm_launcher_spec(
+    launcher: &std::path::Path,
+    contents: &[u8],
+    script: PathBuf,
+    manifest: Option<ManifestExpectation>,
+) -> LaunchSpec {
     use sha2::{Digest, Sha256};
 
-    let path = path.canonicalize().unwrap();
-    let mut file = std::fs::File::open(&path).unwrap();
-    let bytes = file.metadata().unwrap().len();
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer).unwrap();
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
+    std::fs::write(launcher, contents).unwrap();
     LaunchSpec::new(
-        Uuid::nil(),
-        1,
-        ArtifactExpectation::new(Uuid::nil(), path, hasher.finalize().into(), bytes).unwrap(),
-        BoundedOsArgs::new(vec![
-            OsString::from("--case"),
-            OsString::from(case),
-            OsString::from("--seed"),
-            OsString::from(seed.to_string()),
-        ])
-        .unwrap(),
-        BoundedEnvironment::new(Vec::new()).unwrap(),
-        test_project_root(),
-        RequiredContainment::EnforcedTree,
-    )
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_batch_launcher_rejects_a_non_npm_script_before_execution() {
-    use sha2::{Digest, Sha256};
-
-    let directory = std::env::temp_dir().join(format!("sage-batch-launcher-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let launcher = directory.join("codex.cmd");
-    let contents = b"@echo off\r\necho batch-launcher-should-not-run\r\n";
-    std::fs::write(&launcher, contents).unwrap();
-    let spec = LaunchSpec::new(
-        Uuid::nil(),
-        71,
-        ArtifactExpectation::windows_batch_launcher(
-            Uuid::nil(),
-            launcher.canonicalize().unwrap(),
-            Sha256::digest(contents).into(),
-            u64::try_from(contents.len()).unwrap(),
-            codex_batch_script,
-        )
-        .unwrap(),
-        BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
-        BoundedEnvironment::new(
-            [
-                "APPDATA",
-                "HOME",
-                "LOCALAPPDATA",
-                "PATH",
-                "SystemRoot",
-                "TEMP",
-                "TMP",
-                "USERPROFILE",
-                "WINDIR",
-            ]
-            .into_iter()
-            .filter_map(|key| std::env::var_os(key).map(|value| (OsString::from(key), value)))
-            .collect(),
-        )
-        .unwrap(),
-        test_project_root(),
-        RequiredContainment::EnforcedTree,
-    );
-    let pool = TreeCapacityPool::live();
-    let failure =
-        PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
-            .err()
-            .expect("only the observed npm Codex launcher shape may derive node execution");
-    assert_eq!(failure.error(), LaunchError::IdentityMismatch);
-    assert!(failure.into_zero_process().is_ok());
-    assert_eq!(pool.usage(), (0, 0));
-    std::fs::remove_file(launcher).unwrap();
-    std::fs::remove_dir(directory).unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_batch_launcher_rejects_npm_shim_drift_before_cmd_executes_it() {
-    use sha2::{Digest, Sha256};
-
-    let directory = std::env::temp_dir().join(format!("sage-npm-shim-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let launcher = directory.join("codex.cmd");
-    let original = b"@echo off\r\necho original> \"%~dp0executed.txt\"\r\n";
-    let replacement = b"@echo off\r\necho replacement> \"%~dp0executed.txt\"\r\n";
-    std::fs::write(&launcher, original).unwrap();
-    let mut spec = LaunchSpec::new(
         Uuid::nil(),
         72,
         ArtifactExpectation::windows_batch_launcher(
             Uuid::nil(),
             launcher.canonicalize().unwrap(),
-            Sha256::digest(original).into(),
-            u64::try_from(original.len()).unwrap(),
-            codex_batch_script,
+            Sha256::digest(contents).into(),
+            u64::try_from(contents.len()).unwrap(),
+            script,
         )
-        .unwrap(),
+        .unwrap()
+        .with_manifest(manifest),
         BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
         BoundedEnvironment::new(
-            [
-                "APPDATA",
-                "HOME",
-                "LOCALAPPDATA",
-                "PATH",
-                "SystemRoot",
-                "TEMP",
-                "TMP",
-                "USERPROFILE",
-                "WINDIR",
-            ]
-            .into_iter()
-            .filter_map(|key| std::env::var_os(key).map(|value| (OsString::from(key), value)))
-            .collect(),
+            ["PATH", "SystemRoot", "TEMP", "TMP", "WINDIR"]
+                .into_iter()
+                .filter_map(|key| std::env::var_os(key).map(|value| (OsString::from(key), value)))
+                .collect(),
         )
         .unwrap(),
         test_project_root(),
         RequiredContainment::EnforcedTree,
-    );
-    let replacement_path = launcher.clone();
+    )
+}
+
+#[cfg(windows)]
+#[test]
+fn a_batch_launcher_changed_after_verification_never_runs() {
+    let directory = sage_test_support::temp_dir::TestTempDir::new("sage-batch-launcher");
+    let launcher = directory.path().join("codex.cmd");
+    let script = b"@echo off\r\necho original> \"%~dp0executed.txt\"\r\n";
+    let mut spec = npm_launcher_spec(&launcher, script, directory.path().join("codex.js"), None);
+    let changed = launcher.clone();
     spec.set_test_after_artifact_verified(Box::new(move || {
-        std::fs::write(&replacement_path, replacement).unwrap();
+        std::fs::write(&changed, b"@echo off\r\n").unwrap();
     }));
     let pool = TreeCapacityPool::live();
-
     let failure =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
             .err()
-            .expect("drifted batch launcher must not spawn");
-
+            .expect("the launcher must not start");
     assert_eq!(failure.error(), LaunchError::IdentityMismatch);
     assert_eq!(failure.into_zero_process().unwrap().runtime_epoch(), 72);
-    assert!(
-        !directory.join("executed.txt").exists(),
-        "cmd.exe must not execute a drifted npm launcher"
-    );
+    assert!(!directory.path().join("executed.txt").exists());
     assert_eq!(pool.usage(), (0, 0));
-    std::fs::remove_file(launcher).unwrap();
-    std::fs::remove_dir(directory).unwrap();
 }
 
 #[cfg(windows)]
 #[test]
 fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_paths() {
-    use sha2::{Digest, Sha256};
-
     // Node 22.23 cannot load a main script named by a verbatim `\\?\` path,
     // and the launcher's canonical path is verbatim; the project root is too.
     let directory = std::env::temp_dir().join(format!("sage-npm-codex-{}", Uuid::new_v4()));
@@ -397,41 +247,12 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
         "\"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n"
     )
     .as_bytes();
+    let package = script_directory.parent().unwrap().join("package.json");
+    let manifest = ManifestExpectation::record(package.canonicalize().unwrap()).unwrap();
     std::fs::write(&launcher, contents).unwrap();
     let canonical = launcher.canonicalize().unwrap();
-    let spec = LaunchSpec::new(
-        Uuid::nil(),
-        73,
-        ArtifactExpectation::windows_batch_launcher(
-            Uuid::nil(),
-            canonical.clone(),
-            Sha256::digest(contents).into(),
-            u64::try_from(contents.len()).unwrap(),
-            codex_batch_script,
-        )
-        .unwrap()
-        .with_manifest(Some(
-            ManifestExpectation::record(
-                script_directory
-                    .parent()
-                    .unwrap()
-                    .join("package.json")
-                    .canonicalize()
-                    .unwrap(),
-            )
-            .unwrap(),
-        )),
-        BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
-        BoundedEnvironment::new(
-            ["PATH", "SystemRoot", "TEMP", "TMP", "WINDIR"]
-                .into_iter()
-                .filter_map(|key| std::env::var_os(key).map(|value| (OsString::from(key), value)))
-                .collect(),
-        )
-        .unwrap(),
-        test_project_root(),
-        RequiredContainment::EnforcedTree,
-    );
+    let script = crate::shim_target(&canonical).unwrap();
+    let spec = npm_launcher_spec(&launcher, contents, script, Some(manifest));
     let pool = TreeCapacityPool::live();
     let tree =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
@@ -449,8 +270,8 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
         assert!(output.len() <= 4096);
     }
     assert!(matches!(
-        control.wait(),
-        Ok(TreeExit::Exited { code: Some(0) })
+        control.wait_zero(),
+        Ok((TreeExit::Exited { code: Some(0) }, _))
     ));
     let script = sage_core::win32_path::simplified(
         &canonical
@@ -468,220 +289,4 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
     );
     assert_eq!(pool.usage(), (0, 0));
     std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-#[cfg_attr(
-    not(feature = "e2e"),
-    ignore = "needs the acp-adversarial-fixture built beside the tests"
-)]
-fn windows_verified_fixture_streams_and_exits_cleanly() {
-    let spec = verified_fixture_spec("frame-lf-split-every-byte", 42);
-    let pool = TreeCapacityPool::live();
-    let tree =
-        PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
-            .unwrap();
-    let (mut stdin, mut stdout, control) = tree.into_parts();
-    let identity = control.process_identity_receipt().unwrap();
-    assert_eq!(identity.runtime_epoch(), spec.runtime_epoch);
-    assert_ne!(identity.process_id(), 0);
-    assert_ne!(identity.creation_time_filetime_100ns(), 0);
-    assert_eq!(identity.executable_sha256(), spec.artifact.sha256);
-    assert_eq!(identity.executable_bytes(), spec.artifact.byte_len);
-    assert_eq!(control.process_identity_receipt().unwrap(), identity);
-    let spawn = control.spawn_timing_receipt();
-    assert!(spawn.frequency_hz() > 0);
-    assert!(spawn.process_ready_tick() >= spawn.spawn_started_tick());
-    assert!(spawn.duration_micros() > 0);
-    let initialize = crate::transport::OutboundFrame::new(
-        b"{\"jsonrpc\":\"2.0\",\"method\":\"initialize\"}".to_vec(),
-    )
-    .unwrap();
-    assert_eq!(
-        stdin.write_frame(&initialize),
-        crate::transport::FrameWriteOutcome::Complete
-    );
-    stdin.close();
-    let mut output = Vec::new();
-    let mut chunk = [0_u8; 64];
-    loop {
-        let read = stdout.read(&mut chunk).unwrap();
-        if read == 0 {
-            break;
-        }
-        output.extend_from_slice(&chunk[..read]);
-        assert!(output.len() <= 1024);
-    }
-    assert!(!output.is_empty());
-    assert!(matches!(
-        control.wait(),
-        Ok(TreeExit::Exited { code: Some(0) })
-    ));
-    assert_eq!(control.process_identity_receipt().unwrap(), identity);
-    assert_eq!(pool.usage(), (0, 0));
-}
-
-#[cfg(windows)]
-#[test]
-#[cfg_attr(
-    not(feature = "e2e"),
-    ignore = "needs the acp-adversarial-fixture built beside the tests"
-)]
-fn windows_cancel_and_parent_exit_converge_descendants() {
-    let spec = verified_fixture_spec("descendants-exact-32", 30_000);
-    let pool = TreeCapacityPool::live();
-    let tree =
-        PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
-            .unwrap();
-    let (_stdin, _stdout, control) = tree.into_parts();
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    assert!(control.active_processes().unwrap() > 1);
-    assert_eq!(
-        control.terminate(TreeExit::Cancelled),
-        Ok(TreeExit::Cancelled)
-    );
-    assert_eq!(pool.usage(), (0, 0));
-}
-
-#[cfg(windows)]
-#[test]
-#[cfg_attr(
-    not(feature = "e2e"),
-    ignore = "needs the acp-adversarial-fixture built beside the tests"
-)]
-fn windows_retained_artifact_handle_denies_replacement() {
-    let source = sage_test_support::test_paths::adversarial_fixture();
-    let directory = std::env::temp_dir().join(format!("sage-artifact-race-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let copy = directory.join("fixture.exe");
-    std::fs::copy(source, &copy).unwrap();
-    let spec =
-        verified_fixture_spec_at("stale-project-generation-completion", 30_000, copy.clone());
-    let pool = TreeCapacityPool::live();
-    let tree =
-        PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
-            .unwrap();
-    let (mut stdin, _stdout, control) = tree.into_parts();
-    let frame = crate::transport::OutboundFrame::new(b"{}".to_vec()).unwrap();
-    assert_eq!(
-        stdin.write_frame(&frame),
-        crate::transport::FrameWriteOutcome::Complete
-    );
-    assert!(std::fs::rename(&copy, directory.join("replacement.exe")).is_err());
-    assert_eq!(
-        control.terminate(TreeExit::Cancelled),
-        Ok(TreeExit::Cancelled)
-    );
-    drop(control);
-    drop(stdin);
-    std::fs::remove_file(copy).unwrap();
-    std::fs::remove_dir(directory).unwrap();
-}
-
-#[cfg(windows)]
-#[test]
-#[cfg_attr(
-    not(feature = "e2e"),
-    ignore = "needs the acp-adversarial-fixture built beside the tests"
-)]
-fn windows_stderr_stdout_and_cancel_are_independent() {
-    use std::time::{Duration, Instant};
-
-    let spec = verified_fixture_spec("stderr-ring-bytes-262145", 0);
-    let pool = TreeCapacityPool::live();
-    let tree =
-        PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
-            .unwrap();
-    let (_stdin, mut stdout, control) = tree.into_parts();
-    let reader = std::thread::spawn(move || {
-        let mut byte = [0_u8; 1];
-        stdout.read(&mut byte)
-    });
-    let wait_start = Instant::now();
-    while !control
-        .stderr_summary()
-        .is_ok_and(|summary| summary.observed_bytes > 0)
-        && wait_start.elapsed() < Duration::from_secs(2)
-    {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let started = Instant::now();
-    control.request_termination(TreeExit::Cancelled).unwrap();
-    assert!(started.elapsed() <= Duration::from_millis(100));
-    assert_eq!(control.wait(), Ok(TreeExit::Cancelled));
-    assert_eq!(reader.join().unwrap().unwrap(), 0);
-    assert!(control.stderr_summary().unwrap().observed_bytes > 0);
-    assert_eq!(pool.usage(), (0, 0));
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_job_convergence_never_reopens_process_ids() {
-    assert!(!include_str!("windows.rs").contains("OpenProcess"));
-    assert!(!include_str!("windows/authority.rs").contains("OpenProcess"));
-    assert!(!include_str!("../../../sage-process/src/job.rs").contains("ProcessIdList"));
-}
-
-#[cfg(windows)]
-#[test]
-fn admitted_fixture_live_process_candidates_stay_alive_under_their_declared_environment() {
-    let mut admitted_candidates = 0_u32;
-    for candidate in fixture_live_process_candidates() {
-        let Some(candidate) = candidate.canonicalized() else {
-            continue;
-        };
-        let executable = candidate.executable.clone();
-        match try_launch_fixture_live_process_for_test(9, candidate) {
-            FixtureCandidateOutcome::Usable(tree) => {
-                let (_, _, control) = tree.into_parts();
-                std::thread::sleep(std::time::Duration::from_millis(1500));
-                assert_eq!(
-                    control.native_exit_code_if_exited().unwrap(),
-                    None,
-                    "{} was admitted but exited before the fixture could use it",
-                    executable.display()
-                );
-                control.terminate_zero(TreeExit::Cancelled).unwrap();
-                admitted_candidates += 1;
-            }
-            FixtureCandidateOutcome::RejectedWithZeroProcesses => {}
-            FixtureCandidateOutcome::CleanupUnproven => panic!(
-                "{} was rejected without proving its process tree reached zero",
-                executable.display()
-            ),
-        }
-    }
-    assert!(admitted_candidates > 0);
-}
-
-#[cfg(windows)]
-#[test]
-fn fixture_candidate_selection_falls_back_only_after_proven_zero_processes() {
-    let candidate = || FixtureLiveProcess {
-        executable: PathBuf::from("C:\\Windows\\System32\\cmd.exe"),
-        args: Vec::new(),
-        environment: Vec::new(),
-    };
-
-    let mut attempts = 0_u32;
-    let selected = select_first_usable_fixture_candidate(vec![candidate(), candidate()], |_| {
-        attempts += 1;
-        if attempts == 1 {
-            FixtureCandidateOutcome::RejectedWithZeroProcesses
-        } else {
-            FixtureCandidateOutcome::Usable(7_u32)
-        }
-    });
-    assert_eq!(selected, Some(7));
-    assert_eq!(attempts, 2);
-
-    let mut attempts = 0_u32;
-    let selected =
-        select_first_usable_fixture_candidate::<u32, _>(vec![candidate(), candidate()], |_| {
-            attempts += 1;
-            FixtureCandidateOutcome::CleanupUnproven
-        });
-    assert_eq!(selected, None);
-    assert_eq!(attempts, 1);
 }

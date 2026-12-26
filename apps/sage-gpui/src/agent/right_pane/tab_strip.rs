@@ -4,165 +4,161 @@
 //! pills), hover-only close buttons on inactive tabs, `+` launcher toggle, conditional
 //! `Follow latest` button (only when >1 tab or split chats), and maximize/restore.
 
+use std::time::Duration;
+
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
+    App, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, ScrollEvent,
+    ScrollHandle, Stateful, StatefulInteractiveElement, Styled, div, hsla, point, prelude::*, px,
 };
 use gpui_component::button::Button;
 use gpui_component::{Icon, IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::HarnessMark;
 
 use super::AgentRightPane;
-use super::header_model::{
-    LensIcon, RightPaneTabSpec, build_right_pane_tabs, lens_icon, right_pane_toolbar_tooltips,
-};
-use crate::state::{RightPaneLens, WorkbenchState};
+use super::header_model::shown_tabs;
+use super::tab_pill::{tab_button, tab_close_button, tab_pill_shell};
+use super::terminal_tabs::render_terminal_tab_pill;
+use crate::browser::{match_pinned_app, render_browser_tab_icon};
+use crate::popover::bounds_tracker;
+use crate::state::{BrowserTabMeta, RightPaneLens, SubagentTranscriptView};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{Labeled as _, ghost_icon_button};
+use crate::ui::{Labeled as _, ghost_icon_button, picks, tinted_icon, words};
 
-fn strip_icon_btn(id: &'static str, icon: IconName, tip: &'static str) -> Button {
-    ghost_icon_button(id, icon, tip).tooltip_show_delay(std::time::Duration::from_millis(180))
+fn strip_icon_btn(id: &'static str, icon: impl Into<Icon>, tip: &'static str) -> Button {
+    ghost_icon_button(id, icon, tip)
+        .debug_selector(move || id.into())
+        .tooltip_show_delay(Duration::from_millis(180))
 }
 
-struct SubagentTabMeta {
-    mark: HarnessMark,
-    tooltip: String,
-    status_dot: Option<gpui::Hsla>,
-}
-
-/// Subagent tab identity mark, R1/R7 hover tooltip, and 6px status dot (running/waiting/stalled).
-fn subagent_tab_meta(s: &WorkbenchState, id: u64, p: &SagePalette) -> Option<SubagentTabMeta> {
-    let v = s.right_pane_subagents.get(id)?;
+/// Running, waiting or stalled, as the color of the dot in a subagent's tab.
+fn subagent_dot(view: &SubagentTranscriptView, p: &SagePalette) -> Option<Hsla> {
     let amber = hsla(0.11, 0.85, if p.is_dark { 0.64 } else { 0.42 }, 1.0);
-    let status_dot = if v.stalled && v.ui_state.is_active() || v.ui_state.is_waiting() {
+    if view.stalled && view.ui_state.is_active() || view.ui_state.is_waiting() {
         Some(amber)
-    } else if v.ui_state.is_running_pulse() {
-        Some(p.accent)
     } else {
-        None
+        view.ui_state.is_running_pulse().then_some(p.accent)
+    }
+}
+
+fn dot(color: Hsla) -> Div {
+    let dot = div().size(px(6.0)).rounded_full();
+    dot.flex_shrink_0().bg(color)
+}
+
+fn scroll_tabs(scroll: &ScrollHandle, event: &ScrollEvent, cx: &mut App) {
+    let max_x = scroll.max_offset().x;
+    if max_x <= px(0.0) {
+        return;
+    }
+    let delta = event.delta.pixel_delta(px(28.0));
+    let step = if delta.x.abs() > px(0.1) {
+        delta.x
+    } else {
+        delta.y
     };
-    Some(SubagentTabMeta {
-        mark: v.identity.mark,
-        tooltip: v.identity.tooltip_for_state(v.ui_state),
-        status_dot,
-    })
+    let next = (scroll.offset().x + step).clamp(-max_x, px(0.0));
+    scroll.set_offset(point(next, px(0.0)));
+    cx.stop_propagation();
 }
 
 pub(super) fn render_tab_strip(
     pane: &AgentRightPane,
-    s: &WorkbenchState,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> impl IntoElement + use<> {
+    let s = pane.state.read(cx);
     let active = s.right_pane_lens;
     let follow = s.right_pane_follow_latest;
     let expanded = s.right_pane_expanded;
-    let browser_titles: Vec<(u64, String)> = s
-        .browser_tabs
-        .iter()
-        .map(|meta| (meta.id, pane.browser_label_for_tab(meta, cx)))
-        .collect();
-    let mut pills = build_right_pane_tabs(
-        &s.right_pane_tabs,
-        active,
-        &browser_titles,
-        pane.focus_tracker.unread_artifacts,
-    );
-    for pill in &mut pills {
-        if let RightPaneLens::Subagent(id) = pill.lens
-            && let Some(view) = s.right_pane_subagents.get(id)
-        {
-            pill.label.clone_from(&view.role_label);
-        }
-    }
-
-    // S-143: Follow-latest only affects Changes diff auto-selection; hide on other tabs.
-    let show_follow = active == RightPaneLens::Changes;
-    let has_open_tabs = !s.right_pane_tabs.is_empty();
-    let tips = right_pane_toolbar_tooltips(expanded, follow);
-    let term_headers = pane.terminal_dock.read(cx).visible_tab_headers();
-
-    let (new_st, follow_st, exp_st, close_st) = (
-        pane.state.clone(),
-        pane.state.clone(),
-        pane.state.clone(),
-        pane.state.clone(),
-    );
-    let new_on = active == RightPaneLens::NewTab;
-    let new_btn = strip_icon_btn("rp-tab-new", IconName::Plus, tips.new_tab)
-        .debug_selector(|| "rp-tab-new".into())
-        .when(new_on, |d| d.bg(p.row_selected))
-        .on_click(move |_, _, cx| {
-            new_st.update(cx, |st, cx| {
-                if st.right_pane_lens == RightPaneLens::NewTab && has_open_tabs {
-                    if let Some(&last) = st.right_pane_tabs.last() {
-                        st.right_pane_lens = last;
-                    }
-                } else {
-                    st.right_pane_lens = RightPaneLens::NewTab;
-                }
-                cx.notify();
-            });
-        });
+    let new_btn = strip_icon_btn("rp-tab-new", IconName::Plus, "New tab")
+        .when(active == RightPaneLens::NewTab, |d| d.bg(p.row_selected))
+        .on_click(picks(&pane.state, |state, _, cx| {
+            let last = state.right_pane_tabs.last().copied();
+            let is_new = state.right_pane_lens == RightPaneLens::NewTab;
+            state.right_pane_lens = last.filter(|_| is_new).unwrap_or(RightPaneLens::NewTab);
+            cx.notify();
+        }));
 
     // S-029: tabs shrink down to `min_w(56px)` and scroll horizontally on wheel/overflow while
     // `+`, expand, and close stay pinned outside the scroll container.
     let strip_scroll = pane.tab_strip_scroll.clone();
-    let mut tabs = h_flex()
+    let terminals = pane.terminal_dock.read(cx).visible_tab_headers();
+    let tabs = shown_tabs(&s.right_pane_tabs, active);
+    let is_alone = tabs.len() == 1;
+    let tabs = tabs.into_iter().flat_map(|lens| {
+        if lens != RightPaneLens::Terminal || terminals.is_empty() {
+            let closable = lens != RightPaneLens::NewTab || !is_alone;
+            let pill = render_tab_pill(pane, lens, lens == active, closable, p, cx);
+            return vec![pill];
+        }
+        let pills = terminals.iter().map(|(id, label, is_shown, _)| {
+            let is_active = active == lens && *is_shown;
+            render_terminal_tab_pill(pane, *id, label.clone(), is_active, p, cx)
+        });
+        pills.collect()
+    });
+    let tabs = h_flex()
         .id("rp-tab-strip-scroll")
         .debug_selector(|| "rp-tab-strip-scroll".into())
         .flex_1()
         .min_w_0()
-        .items_center()
         .gap(px(3.0))
         .overflow_x_scroll()
         .track_scroll(&pane.tab_strip_scroll)
-        .on_scroll(move |ev, _, cx| {
-            let max_x = f32::from(strip_scroll.max_offset().x);
-            if max_x <= 0.0 {
-                return;
-            }
-            let d = ev.delta.pixel_delta(px(28.0));
-            let step = if f32::from(d.x).abs() > 0.1 {
-                f32::from(d.x)
-            } else {
-                f32::from(d.y)
-            };
-            let cur = f32::from(strip_scroll.offset().x);
-            let next = (cur + step).clamp(-max_x, 0.0);
-            strip_scroll.set_offset(gpui::point(px(next), px(0.0)));
-            cx.stop_propagation();
-        });
-    for spec in pills {
-        if spec.lens == RightPaneLens::Terminal && !term_headers.is_empty() {
-            for (tab_id, label, is_active_term, _ended) in &term_headers {
-                tabs = tabs.child(super::browser_tab_ui::render_terminal_tab_pill(
-                    pane,
-                    *tab_id,
-                    label.clone(),
-                    active == RightPaneLens::Terminal && *is_active_term,
-                    p,
-                    cx,
-                ));
-            }
-        } else {
-            tabs = tabs.child(render_tab_pill(pane, spec, p, cx));
-        }
-    }
+        .on_scroll(move |event, _, cx| scroll_tabs(&strip_scroll, event, cx))
+        .children(tabs);
 
-    let active_pid = s.active_project.as_ref().map(|p| p.id.as_str());
-    let hidden_audible_ids: Vec<u64> = s
+    let project_id = s.active_project.as_ref().map(|project| &project.id);
+    let hidden = s
         .browser_tabs
         .iter()
-        .filter(|t| t.project_id.as_deref() != active_pid && t.audible && !t.muted)
-        .map(|t| t.id)
-        .collect();
-    let ent_mute_hidden = cx.entity();
-
+        .filter(|tab| tab.project_id.as_ref() != project_id && tab.audible && !tab.muted);
+    let hidden: Vec<u64> = hidden.map(|tab| tab.id).collect();
+    let mute_hidden = (!hidden.is_empty()).then(|| {
+        let tip = "Audio playing in another project — click to mute";
+        ghost_icon_button("rp-hidden-project-audio", AssetIcon::Volume2, tip)
+            .debug_selector(|| "rp-hidden-project-audio".into())
+            .text_color(p.accent)
+            .on_click(cx.listener(move |pane, _, _, cx| {
+                for id in &hidden {
+                    pane.toggle_browser_tab_mute(*id, cx);
+                }
+            }))
+    });
+    // S-143: Follow-latest only affects Changes diff auto-selection; hide on other tabs.
+    let follow_btn = (active == RightPaneLens::Changes).then(|| {
+        let tip = if follow {
+            "Following latest change (click to pause)"
+        } else {
+            "Follow latest change"
+        };
+        strip_icon_btn("rp-follow-toggle", IconName::Eye, tip)
+            .when(follow, |button| button.text_color(p.accent))
+            .on_click(picks(&pane.state, |state, _, cx| {
+                state.right_pane_follow_latest = !state.right_pane_follow_latest;
+                cx.notify();
+            }))
+    });
+    let (expand_icon, expand_tip) = if expanded {
+        (IconName::Minimize, "Restore pane")
+    } else {
+        (IconName::Maximize, "Expand pane")
+    };
+    let expand_btn = strip_icon_btn("rp-expand-toggle", expand_icon, expand_tip).on_click(picks(
+        &pane.state,
+        |state, _, cx| {
+            state.set_right_pane(state.right_pane_open, !state.right_pane_expanded, cx);
+        },
+    ));
+    let close_btn =
+        strip_icon_btn("rp-drawer-close", IconName::Close, "Close pane")
+            .on_click(picks(&pane.state, |state, _, cx| {
+                state.set_right_pane(false, false, cx)
+            }));
     h_flex()
         .h(px(40.0))
         .flex_shrink_0()
-        .items_center()
         .gap(px(4.0))
         .pl(px(8.0))
         .pr(px(6.0))
@@ -170,228 +166,144 @@ pub(super) fn render_tab_strip(
         .border_color(p.hairline)
         .child(tabs)
         .child(new_btn)
-        .when(!hidden_audible_ids.is_empty(), |bar| {
-            bar.child(super::browser_tab_ui::render_hidden_project_audio_btn(
-                hidden_audible_ids.clone(),
-                ent_mute_hidden.clone(),
-                p,
-            ))
-        })
-        .when(show_follow, |bar| {
-            bar.child(
-                strip_icon_btn("rp-follow-toggle", IconName::Eye, tips.follow)
-                    .when(follow, |b| b.text_color(p.accent))
-                    .on_click(move |_, _, cx| {
-                        follow_st.update(cx, |st, cx| {
-                            st.right_pane_follow_latest = !st.right_pane_follow_latest;
-                            cx.notify();
-                        });
-                    }),
-            )
-        })
-        .child(
-            strip_icon_btn(
-                "rp-expand-toggle",
-                if expanded {
-                    IconName::Minimize
-                } else {
-                    IconName::Maximize
-                },
-                tips.expand,
-            )
-            .on_click(move |_, _, cx| {
-                exp_st.update(cx, |st, cx| {
-                    let next_expanded = !st.right_pane_expanded;
-                    st.set_right_pane(st.right_pane_open, next_expanded, cx);
-                });
-            }),
-        )
-        .child(
-            strip_icon_btn("rp-drawer-close", IconName::Close, tips.close).on_click(
-                move |_, _, cx| {
-                    close_st.update(cx, |st, cx| st.set_right_pane(false, false, cx));
-                },
-            ),
-        )
+        .children(mute_hidden)
+        .children(follow_btn)
+        .child(expand_btn)
+        .child(close_btn)
 }
 
-pub(super) fn tab_pill_shell(
+fn mute_button(
     tag: &str,
-    group_name: SharedString,
-    active: bool,
+    meta: &BrowserTabMeta,
     p: &SagePalette,
-) -> gpui::Stateful<gpui::Div> {
-    let dbg = tag.to_owned();
-    h_flex()
-        .id(SharedString::from(dbg.clone()))
-        .debug_selector(move || dbg.clone())
-        .group(group_name)
-        .h(px(28.0))
-        .flex_1()
-        .min_w(px(56.0))
-        .max_w(px(164.0))
-        .overflow_hidden()
-        .items_center()
-        .rounded(px(7.0))
-        .px(px(7.0))
-        .gap(px(5.0))
-        .cursor_pointer()
-        .when(active, |d| d.bg(p.row_selected))
-        .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
+    cx: &Context<AgentRightPane>,
+) -> Option<Stateful<Div>> {
+    let id = meta.id;
+    let (icon, tip, color) = match (meta.muted, meta.audible) {
+        (true, _) => (AssetIcon::VolumeX, "Unmute tab", p.text_muted),
+        (false, true) => (AssetIcon::Volume2, "Mute tab", p.accent),
+        (false, false) => return None,
+    };
+    let mute = cx.listener(move |pane, _, _, cx| pane.toggle_browser_tab_mute(id, cx));
+    let icon = tinted_icon(icon, 11.0, color);
+    Some(tab_button(tag, "audio", tip, true, icon, p, mute))
+}
+
+fn pin_button(
+    pane: &AgentRightPane,
+    tag: &str,
+    meta: &BrowserTabMeta,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> Option<Stateful<Div>> {
+    let is_page = |url: &&str| url.starts_with("http://") || url.starts_with("https://");
+    let url = meta.url.as_deref().filter(is_page)?.to_owned();
+    let app = match_pinned_app(&pane.pinned_apps_cache, meta.pinned_app_id.as_deref(), &url);
+    let app_id = app.map(|app| app.id.clone());
+    let is_pinned = app_id.is_some();
+    let (icon, tip, color) = if is_pinned {
+        (AssetIcon::PinOff, "Unpin web app", p.accent)
+    } else {
+        (AssetIcon::Pin, "Pin web app", p.text_muted)
+    };
+    let id = meta.id;
+    let pin = cx.listener(move |pane, _, _, cx| {
+        pane.toggle_browser_tab_pin(id, url.clone(), app_id.clone(), cx);
+    });
+    let icon = tinted_icon(icon, 10.5, color);
+    Some(tab_button(tag, "pin", tip, is_pinned, icon, p, pin))
 }
 
 fn render_tab_pill(
     pane: &AgentRightPane,
-    spec: RightPaneTabSpec,
+    lens: RightPaneLens,
+    active: bool,
+    closable: bool,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
-) -> impl IntoElement {
-    let lens = spec.lens;
-    let on = spec.active;
-    let (st_sel, st_cls) = (pane.state.clone(), pane.state.clone());
-    let (ent, ent_hover, ent_mute, ent_pin) = (cx.entity(), cx.entity(), cx.entity(), cx.entity());
-    let hover_browser_id = match lens {
-        RightPaneLens::Browser(id) => Some(id),
-        _ => None,
+) -> Stateful<Div> {
+    let state = pane.state.read(cx);
+    let fg = if active { p.text_primary } else { p.text_muted };
+    let plain = |name: &str, icon: IconName| {
+        let icon = tinted_icon(icon, 13.0, fg).into_any_element();
+        (format!("rp-tab-{lens:?}"), name.to_owned(), icon)
     };
-    let browser_meta = hover_browser_id.and_then(|id| {
-        pane.state.read(cx).browser_tab_meta(id).map(|m| {
+    let mut browser = None;
+    let mut subagent = None;
+    let (tag, label, icon) = match lens {
+        RightPaneLens::Changes => plain("Changes", IconName::Replace),
+        RightPaneLens::Files => plain("Files", IconName::FolderOpen),
+        RightPaneLens::Artifacts => plain("Artifacts", IconName::LayoutDashboard),
+        RightPaneLens::Terminal => plain("Terminal", IconName::SquareTerminal),
+        RightPaneLens::NewTab => plain("New tab", IconName::Plus),
+        RightPaneLens::Browser(id) => {
+            browser = state.browser_tab_meta(id);
+            let (_, new_tab, globe) = plain("New tab", IconName::Globe);
+            let title = browser.map(|meta| pane.browser_label_for_tab(meta, cx));
+            let icon = browser.map_or(globe, |meta| {
+                render_browser_tab_icon(id, meta.loading, true, meta.url.as_deref(), fg, p)
+            });
+            let title = title.map(|title| title.trim().to_owned());
+            let title = title.filter(|title| !title.is_empty());
             (
-                id,
-                m.audible || m.muted,
-                m.muted,
-                m.loading,
-                m.url.clone(),
-                m.pinned_app_id.clone(),
+                format!("rp-tab-browser-{id}"),
+                title.unwrap_or(new_tab),
+                icon,
             )
-        })
-    });
-    let audio_state = browser_meta
-        .as_ref()
-        .and_then(|&(id, has_audio, muted, _, _, _)| has_audio.then_some((id, muted)));
-    let pin_state = browser_meta.as_ref().and_then(|(id, _, _, _, url, pid)| {
-        let u = url
-            .as_deref()
-            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))?;
-        let matched = crate::browser::match_pinned_app(&pane.pinned_apps_cache, pid.as_deref(), u)
-            .map(|app| app.id.clone());
-        Some((*id, u.to_owned(), matched))
-    });
-    let fg = if on { p.text_primary } else { p.text_muted };
-    let tag = match lens {
-        RightPaneLens::Browser(id) => format!("rp-tab-browser-{id}"),
-        RightPaneLens::Subagent(id) => format!("rp-tab-subagent-{id}"),
-        _ => format!("rp-tab-{lens:?}"),
-    };
-    let group_name = SharedString::from(format!("grp-{tag}"));
-    let subagent = match lens {
-        RightPaneLens::Subagent(id) => subagent_tab_meta(pane.state.read(cx), id, p),
-        _ => None,
-    };
-    let subagent_dot = subagent.as_ref().and_then(|m| m.status_dot);
-    let leading_icon = match browser_meta.as_ref() {
-        Some((bid, _, _, loading, url, _)) => {
-            crate::browser::render_browser_tab_icon(*bid, *loading, true, url.as_deref(), fg, p)
         }
-        None => match lens_icon(lens, subagent.as_ref().map(|m| m.mark)) {
-            LensIcon::Mark(mark) => harness_mark(&mark, 12.0, p),
-            LensIcon::Icon(icon) => Icon::new(icon)
-                .size(px(13.0))
-                .text_color(fg)
-                .into_any_element(),
-        },
+        RightPaneLens::Subagent(id) => {
+            subagent = state.right_pane_subagents.get(id);
+            let mark = subagent.map_or_else(
+                || HarnessMark::from_harness(None, "Agent", None),
+                |view| view.identity.mark,
+            );
+            let label = subagent.map_or("Subagent", |view| &view.role_label);
+            let icon = harness_mark(&mark, 12.0, p);
+            (format!("rp-tab-subagent-{id}"), label.to_owned(), icon)
+        }
     };
-
-    let dbg_close = format!("{tag}-x");
-    let tab_bounds =
-        hover_browser_id.and_then(|id| pane.browser_hover.tab_bounds.get(&id).cloned());
-    tab_pill_shell(&tag, group_name.clone(), on, p)
-        .when_some(subagent, |d, meta| d.labeled(meta.tooltip))
-        .relative()
-        .when_some(tab_bounds, |d, cell| {
-            d.child(crate::popover::bounds_tracker(cell))
-        })
-        .when_some(hover_browser_id, |d, bid| {
-            d.on_hover(move |hovered, _, cx| {
-                ent_hover.update(cx, |pane, cx| pane.on_browser_tab_hover(bid, *hovered, cx));
-            })
-        })
-        .on_click(move |_, _, cx| {
-            st_sel.update(cx, |st, cx| {
-                st.open_right_pane_lens(lens, cx);
-            });
-            ent.update(cx, |pane, cx| {
-                pane.open_popover = None;
-                pane.browser_hover.hovered_tab = None;
-                if lens == RightPaneLens::Artifacts {
-                    pane.focus_tracker.unread_artifacts = false;
-                }
+    let is_unread = lens == RightPaneLens::Artifacts && !active;
+    let unread = (is_unread && pane.focus_tracker.unread_artifacts)
+        .then(|| dot(p.accent).id("rp-art-unread-dot"));
+    let close = closable.then(|| {
+        let close = picks(&pane.state, move |state, _, cx| {
+            if lens != RightPaneLens::NewTab {
+                state.close_right_pane_tab(lens, cx);
+            } else if let Some(&last) = state.right_pane_tabs.last() {
+                state.right_pane_lens = last;
                 cx.notify();
-            });
+            }
+        });
+        tab_close_button(&tag, active, p, close)
+    });
+    let tip = subagent.map(|view| view.identity.tooltip_for_state(view.ui_state));
+    let focus = active.then_some(&pane.active_tab_focus);
+    tab_pill_shell(&tag, &label, focus, p)
+        .when_some(tip, |pill, tip| pill.labeled(tip))
+        .relative()
+        .when_some(browser, |pill, meta| {
+            let id = meta.id;
+            let bounds = pane.browser_hover.tab_bounds.get(&id).cloned();
+            pill.children(bounds.map(bounds_tracker))
+                .on_hover(cx.listener(move |pane, hovered, _, cx| {
+                    pane.on_browser_tab_hover(id, *hovered, cx);
+                }))
         })
-        .child(leading_icon)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(fg)
-                .child(spec.label),
-        )
-        .when_some(subagent_dot, |d, dot_color| {
-            d.child(
-                div()
-                    .size(px(6.0))
-                    .rounded_full()
-                    .flex_shrink_0()
-                    .bg(dot_color),
-            )
-        })
-        .when_some(audio_state, |d, (bid, muted)| {
-            d.child(super::browser_tab_ui::render_browser_audio_btn(
-                bid, muted, ent_mute, p,
-            ))
-        })
-        .when(spec.has_unread_badge, |d| {
-            d.child(
-                div()
-                    .id("rp-art-unread-dot")
-                    .size(px(6.0))
-                    .rounded_full()
-                    .flex_shrink_0()
-                    .bg(p.accent),
-            )
-        })
-        .when_some(pin_state, |d, (bid, pin_url, matched_app_id)| {
-            d.child(super::browser_tab_ui::render_browser_tab_pin_btn(
-                bid,
-                pin_url,
-                matched_app_id,
-                group_name.clone(),
-                ent_pin,
-                p,
-            ))
-        })
-        .when(spec.closable, |d| {
-            d.child(super::browser_tab_ui::tab_close_btn(
-                format!("{tag}-x"),
-                Some(dbg_close),
-                on,
-                group_name,
-                p,
-                move |cx| {
-                    st_cls.update(cx, |st, cx| {
-                        if lens == RightPaneLens::NewTab {
-                            if let Some(&last) = st.right_pane_tabs.last() {
-                                st.right_pane_lens = last;
-                                cx.notify();
-                            }
-                        } else {
-                            st.close_right_pane_tab(lens, cx);
-                        }
-                    });
-                },
-            ))
-        })
+        .on_click(cx.listener(move |pane, _, _, cx| {
+            pane.state
+                .update(cx, |state, cx| state.open_right_pane_lens(lens, cx));
+            pane.open_popover = None;
+            pane.browser_hover.hovered_tab = None;
+            if lens == RightPaneLens::Artifacts {
+                pane.focus_tracker.unread_artifacts = false;
+            }
+            cx.notify();
+        }))
+        .child(icon)
+        .child(words(12.0, fg, label).flex_1().min_w_0().truncate())
+        .children(subagent.and_then(|view| subagent_dot(view, p)).map(dot))
+        .children(browser.and_then(|meta| mute_button(&tag, meta, p, cx)))
+        .children(unread)
+        .children(browser.and_then(|meta| pin_button(pane, &tag, meta, p, cx)))
+        .children(close)
 }

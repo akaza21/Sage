@@ -1,32 +1,34 @@
 use std::{sync::Arc, time::Instant};
 
-use crate::{
-    bindings::runtime::NativeRuntime,
-    service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane},
+use crate::service::{
+    CodexLaunchSetupError, CodexSessionError, codex_operation::ActiveCodexOperation,
+    live_lanes::Lane,
 };
-use sage_acp_core::{NativeResourceMapper, TreeExit};
+use sage_acp_core::TreeExit;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{
     ActivationStartFailure, ActivationZeroProcessHandoff, CoordinatorActivationJournal,
-    CoordinatorShutdownHandoff, LiveRunnerHandle, RunnerControl, RuntimeHost, ZeroProcessProof,
+    CoordinatorShutdownHandoff, LiveRunnerHandle, RunnerControl, RuntimeHost, SessionTreeLease,
+    ZeroProcessProof,
 };
 use sage_acp_store::ActivationAbortCategory;
 
 use super::{
     helpers::{map_slot_error, recovery_required},
     shared::CodexStdin,
-    types::{ActivationAbortIntent, CodexActivationDriver, PendingCodexRecovery},
+    types::{
+        AbortedStart, ActivationAbortIntent, CodexActivationDriver, CodexProcess,
+        PendingCodexRecovery,
+    },
 };
 
 impl Lane<'_> {
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
-    pub(super) fn shutdown_journal_after_startup_host(
+    pub(super) fn shutdown_journal(
         &self,
         abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
         journal: CoordinatorActivationJournal,
         proof: sage_acp_core::ZeroProcessToken,
-        _claimed: bool,
     ) -> Result<(), PendingCodexRecovery> {
         match journal.into_shutdown_handoff() {
             CoordinatorShutdownHandoff::Runtime(lease) => {
@@ -34,7 +36,7 @@ impl Lane<'_> {
                 self.shutdown_runtime_after_token(abort.owner, proof)
             }
             CoordinatorShutdownHandoff::Activation(lease) => {
-                self.shutdown_activation_after_token(abort, category, lease, proof)
+                self.shutdown_activation_after_token(AbortedStart { abort, lease }, proof)
             }
         }
     }
@@ -78,64 +80,52 @@ impl Lane<'_> {
     pub(super) async fn abort_failed_launch(
         &self,
         abort: &ActivationAbortIntent,
-        mut session_lease: sage_acp_runtime::SessionTreeLease,
+        lease: SessionTreeLease,
         failure: sage_acp_core::LaunchFailure,
-        category: ActivationAbortCategory,
-    ) -> Result<(), CodexSessionError> {
+    ) -> CodexSessionError {
         let launch_error = failure.error();
+        let start = AbortedStart {
+            abort: abort.after(ActivationAbortCategory::LaunchFailure),
+            lease,
+        };
         let token = match failure.into_zero_process() {
             Ok(token) => token,
             Err(failure) => {
                 let _ = self.runtime.mark_recovery(&abort.owner);
                 if let Ok((_, recovery)) = failure.into_recovery() {
-                    self.retain_codex_recovery(PendingCodexRecovery::Launch {
-                        abort: abort.clone(),
-                        category,
-                        lease: session_lease,
-                        recovery,
-                    });
+                    self.retain_codex_recovery(PendingCodexRecovery::Launch { start, recovery });
                 }
-                return Err(recovery_required("failed launch left processes"));
+                return recovery_required("failed launch left processes");
             }
         };
-        let proof = match sage_acp_runtime::ZeroProcessProof::from_supervisor(
-            abort.owner.clone(),
-            &token,
-        ) {
-            Ok(proof) => proof,
-            Err(_) => {
-                let _ = self.runtime.mark_recovery(&abort.owner);
-                self.retain_codex_recovery(PendingCodexRecovery::ZeroToken {
-                    abort: abort.clone(),
-                    category,
-                    lease: session_lease,
-                    token,
-                });
-                return Err(recovery_required("failed launch proof is foreign"));
-            }
-        };
-        let command = abort.command(category);
-        match session_lease
-            .abort_activation_after_zero_process_retained(command, proof)
-            .await
-        {
-            Ok(_) => {
-                self.runtime
-                    .abort_start(&abort.owner)
-                    .map_err(map_slot_error)?;
-                Err(CodexSessionError::LaunchFailure(launch_error))
-            }
-            Err((_error, proof)) => {
-                let _ = self.runtime.mark_recovery(&abort.owner);
-                self.retain_codex_recovery(PendingCodexRecovery::Abort {
-                    abort: abort.clone(),
-                    category,
-                    lease: session_lease,
-                    proof,
-                });
-                Err(recovery_required("failed launch could not be recorded"))
-            }
+        if let Err(error) = self.record_abort(start, token).await {
+            return error;
         }
+        match self.runtime.abort_start(&abort.owner) {
+            Ok(()) => CodexSessionError::LaunchFailure(launch_error),
+            Err(error) => map_slot_error(error),
+        }
+    }
+
+    async fn record_abort(
+        &self,
+        mut start: AbortedStart,
+        token: sage_acp_core::ZeroProcessToken,
+    ) -> Result<(), CodexSessionError> {
+        let owner = start.abort.owner.clone();
+        let Ok(proof) = ZeroProcessProof::from_supervisor(owner.clone(), &token) else {
+            let recovery = PendingCodexRecovery::ZeroToken { start, token };
+            return Err(self.needs_recovery(&owner, recovery, "stopped start's proof is foreign"));
+        };
+        let command = start.abort.command();
+        let aborted = start
+            .lease
+            .abort_activation_after_zero_process(command, &proof)
+            .await;
+        aborted.map(drop).map_err(|_| {
+            let recovery = PendingCodexRecovery::Abort { start, proof };
+            self.needs_recovery(&owner, recovery, "stopped start could not be recorded")
+        })
     }
 
     #[expect(
@@ -145,242 +135,187 @@ impl Lane<'_> {
     pub(super) async fn abort_pre_runner(
         &self,
         abort: &ActivationAbortIntent,
-        mut session_lease: sage_acp_runtime::SessionTreeLease,
+        session_lease: SessionTreeLease,
         stdin: &mut CodexStdin,
         control: &RunnerControl,
         cleanup_deadline: Instant,
-        category: ActivationAbortCategory,
-        launch_setup: super::super::CodexLaunchSetupError,
+        launch_setup: CodexLaunchSetupError,
         active: Option<ActiveCodexOperation>,
-    ) -> Result<(), CodexSessionError> {
+    ) -> CodexSessionError {
         stdin.close();
-        let token = match control.terminate_zero_before(TreeExit::ParentShutdown, cleanup_deadline)
+        match self
+            .stop_before_runner(abort, session_lease, control, cleanup_deadline)
+            .await
         {
-            Ok((_, token)) => token,
-            Err(_) => {
-                let _ = self.runtime.mark_recovery(&abort.owner);
-                self.retain_codex_recovery(PendingCodexRecovery::PreRunner {
-                    abort: abort.clone(),
-                    category,
-                    lease: session_lease,
-                    control: control.clone(),
-                });
-                settle_cleanup_err(active);
-                return Err(recovery_required("setup abort left processes"));
+            Ok(()) => {
+                settle_cleanup(active);
+                launch_setup_error(launch_setup)
             }
-        };
-        let proof = match sage_acp_runtime::ZeroProcessProof::from_supervisor(
-            abort.owner.clone(),
-            &token,
-        ) {
-            Ok(proof) => proof,
-            Err(_) => {
-                let _ = self.runtime.mark_recovery(&abort.owner);
-                self.retain_codex_recovery(PendingCodexRecovery::ZeroToken {
-                    abort: abort.clone(),
-                    category,
-                    lease: session_lease,
-                    token,
-                });
-                settle_cleanup_err(active);
-                return Err(recovery_required("setup abort proof is foreign"));
+            Err(error) => {
+                drop(active);
+                error
             }
-        };
-        let aborted = session_lease
-            .abort_activation_after_zero_process_retained(abort.command(category), proof)
-            .await;
-        if let Err((_error, proof)) = aborted {
-            let _ = self.runtime.mark_recovery(&abort.owner);
-            self.retain_codex_recovery(PendingCodexRecovery::Abort {
-                abort: abort.clone(),
-                category,
-                lease: session_lease,
-                proof,
-            });
-            settle_cleanup_err(active);
-            return Err(recovery_required("setup abort could not be recorded"));
         }
-        if self.runtime.abort_start(&abort.owner).is_err() {
-            let _ = self.runtime.mark_recovery(&abort.owner);
-            settle_cleanup_err(active);
-            return Err(recovery_required("setup abort kept the runtime slot"));
-        }
-        if let Some(active) = active {
-            active.settle(Ok(()));
-        }
-        Err(launch_setup_error(launch_setup))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "explicit ownership-bearing cleanup inputs"
-    )]
+    async fn stop_before_runner(
+        &self,
+        abort: &ActivationAbortIntent,
+        lease: SessionTreeLease,
+        control: &RunnerControl,
+        cleanup_deadline: Instant,
+    ) -> Result<(), CodexSessionError> {
+        let start = AbortedStart {
+            abort: abort.clone(),
+            lease,
+        };
+        let Ok((_, token)) =
+            control.terminate_zero_before(TreeExit::ParentShutdown, cleanup_deadline)
+        else {
+            let control = control.clone();
+            let recovery = PendingCodexRecovery::PreRunner { start, control };
+            return Err(self.needs_recovery(&abort.owner, recovery, "setup abort left processes"));
+        };
+        self.record_abort(start, token).await?;
+        self.runtime.abort_start(&abort.owner).map_err(|_| {
+            let _ = self.runtime.mark_recovery(&abort.owner);
+            recovery_required("setup abort kept the runtime slot")
+        })
+    }
+
     pub(super) async fn abort_driver_before_runner(
         &self,
         abort: &ActivationAbortIntent,
         mut driver: CodexActivationDriver,
         cleanup_deadline: Instant,
-        category: ActivationAbortCategory,
-        launch_setup: super::super::CodexLaunchSetupError,
+        launch_setup: CodexLaunchSetupError,
         host: Option<(Arc<RuntimeHost>, bool)>,
         active: Option<ActiveCodexOperation>,
-    ) -> Result<(), CodexSessionError> {
+    ) -> CodexSessionError {
         driver.fail_before_runner();
         let handoff = match driver.take_zero_process_handoff_before(cleanup_deadline) {
             Ok(handoff) => handoff,
             Err(failure) => {
-                let _ = self.runtime.mark_recovery(&abort.owner);
-                self.retain_codex_recovery(PendingCodexRecovery::Driver {
+                let recovery = PendingCodexRecovery::Driver {
                     abort: abort.clone(),
-                    category,
                     driver: failure.driver,
-                });
-                settle_cleanup_err(active);
-                return Err(recovery_required("activation abort left processes"));
+                };
+                drop(active);
+                return self.needs_recovery(
+                    &abort.owner,
+                    recovery,
+                    "activation abort left processes",
+                );
             }
         };
-        self.finish_driver_abort(abort, handoff, category, launch_setup, host, active)
+        self.finish_driver_abort(abort, handoff, launch_setup, host, active)
             .await
     }
 
-    pub(super) async fn finish_driver_abort(
+    async fn finish_driver_abort(
         &self,
         abort: &ActivationAbortIntent,
-        handoff: ActivationZeroProcessHandoff<
-            NativeRuntime,
-            CoordinatorActivationJournal,
-            NativeResourceMapper,
-            sage_acp_core::ZeroProcessToken,
-        >,
-        category: ActivationAbortCategory,
-        launch_setup: super::super::CodexLaunchSetupError,
+        handoff: ActivationZeroProcessHandoff<CodexProcess>,
+        launch_setup: CodexLaunchSetupError,
         host: Option<(Arc<RuntimeHost>, bool)>,
         active: Option<ActiveCodexOperation>,
+    ) -> CodexSessionError {
+        match self.release_driver(abort, handoff, host).await {
+            Ok(()) => {
+                settle_cleanup(active);
+                launch_setup_error(launch_setup)
+            }
+            Err(error) => error,
+        }
+    }
+
+    async fn release_driver(
+        &self,
+        abort: &ActivationAbortIntent,
+        handoff: ActivationZeroProcessHandoff<CodexProcess>,
+        host: Option<(Arc<RuntimeHost>, bool)>,
     ) -> Result<(), CodexSessionError> {
-        let (_, journal, _) = handoff.parts.into_parts();
-        let mut lease = match journal.into_teardown_lease() {
+        let owner = &abort.owner;
+        let journal = handoff.parts.journal;
+        let lease = match journal.into_teardown_lease() {
             Ok(lease) => lease,
             Err(journal) => {
-                let _ = self.runtime.mark_recovery(&abort.owner);
-                self.retain_codex_recovery(PendingCodexRecovery::Journal {
+                let recovery = PendingCodexRecovery::Journal {
                     abort: abort.clone(),
-                    category,
                     journal: *journal,
                     proof: handoff.proof,
                     host,
-                });
-                return Err(recovery_required("activation journal kept its lease"));
+                };
+                let reason = "activation journal kept its lease";
+                return Err(self.needs_recovery(owner, recovery, reason));
             }
         };
-        let proof = match ZeroProcessProof::from_supervisor(abort.owner.clone(), &handoff.proof) {
-            Ok(proof) => proof,
-            Err(_) => {
-                let _ = self.runtime.mark_recovery(&abort.owner);
-                self.retain_codex_recovery(PendingCodexRecovery::ZeroToken {
-                    abort: abort.clone(),
-                    category,
-                    lease,
-                    token: handoff.proof,
-                });
-                return Err(recovery_required("activation abort proof is foreign"));
-            }
+        let start = AbortedStart {
+            abort: abort.clone(),
+            lease,
         };
-        if let Err((_error, proof)) = lease
-            .abort_activation_after_zero_process_retained(abort.command(category), proof)
-            .await
-        {
-            let _ = self.runtime.mark_recovery(&abort.owner);
-            self.retain_codex_recovery(PendingCodexRecovery::Abort {
-                abort: abort.clone(),
-                category,
-                lease,
-                proof,
-            });
-            return Err(recovery_required("activation abort could not be recorded"));
+        self.record_abort(start, handoff.proof).await?;
+        let Some((host, claimed)) = host else {
+            return self.runtime.abort_start(owner).map_err(map_slot_error);
+        };
+        if host.abandon_startup().is_err() {
+            let recovery = PendingCodexRecovery::StartupHost {
+                owner: owner.clone(),
+                host,
+                claimed,
+            };
+            return Err(self.needs_recovery(owner, recovery, "startup host could not be released"));
         }
-        if let Some((host, claimed)) = host {
-            if host.abandon_startup().is_err() {
-                let _ = self.runtime.mark_recovery(&abort.owner);
-                self.retain_codex_recovery(PendingCodexRecovery::StartupHost {
-                    owner: abort.owner.clone(),
-                    host,
-                    claimed,
-                });
-                return Err(recovery_required("startup host could not be released"));
-            }
-            if claimed {
-                self.runtime
-                    .abort_claimed_start(&abort.owner, &host)
-                    .map_err(map_slot_error)?;
-            } else {
-                self.runtime
-                    .abort_start(&abort.owner)
-                    .map_err(map_slot_error)?;
-            }
-        } else {
-            self.runtime
-                .abort_start(&abort.owner)
-                .map_err(map_slot_error)?;
-        }
-        if let Some(active) = active {
-            active.settle(Ok(()));
-        }
-        Err(launch_setup_error(launch_setup))
+        self.release_startup_host(owner, &host, claimed)
+            .map_err(map_slot_error)
     }
 
     pub(super) async fn recover_runner_start(
         &self,
         abort: &ActivationAbortIntent,
-        failure: ActivationStartFailure<NativeRuntime, NativeResourceMapper, CodexStdin>,
+        failure: ActivationStartFailure<CodexProcess>,
         host: Arc<RuntimeHost>,
         runner: Arc<LiveRunnerHandle>,
         active: Option<ActiveCodexOperation>,
-    ) -> Result<(), CodexSessionError> {
+    ) -> CodexSessionError {
+        let abort = &abort.after(ActivationAbortCategory::RuntimeHandoffFailure);
+        let (ActivationStartFailure::Teardown { substep, .. }
+        | ActivationStartFailure::Projection { substep, .. }
+        | ActivationStartFailure::Retained { substep, .. }
+        | ActivationStartFailure::OwnedByRunner { substep, .. }) = &failure;
+        let substep = *substep;
+        tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
         match failure {
-            ActivationStartFailure::Teardown {
-                handoff, substep, ..
-            } => {
-                tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
-                self.finish_driver_abort(
-                    abort,
-                    handoff,
-                    ActivationAbortCategory::RuntimeHandoffFailure,
-                    substep.into(),
-                    Some((host, true)),
-                    active,
-                )
-                .await
+            ActivationStartFailure::Teardown { handoff, .. } => {
+                let host = Some((host, true));
+                self.finish_driver_abort(abort, handoff, substep.into(), host, active)
+                    .await
             }
-            ActivationStartFailure::Projection {
-                handoff, substep, ..
-            } => {
-                tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
-                let (_, journal, _) = handoff.parts.into_parts();
+            ActivationStartFailure::Projection { handoff, .. } => {
+                let journal = handoff.parts.journal;
                 self.recover_projection_authorities(abort, journal, handoff.proof, host, active)
             }
-            ActivationStartFailure::Retained {
-                driver, substep, ..
-            } => {
-                tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
-                settle_cleanup_err(active);
+            ActivationStartFailure::Retained { driver, .. } => {
+                drop(active);
                 let _ = self.runtime.mark_recovery(&abort.owner);
                 let _ = host.abandon_startup();
                 self.retain_codex_recovery(PendingCodexRecovery::Driver {
                     abort: abort.clone(),
-                    category: ActivationAbortCategory::RuntimeHandoffFailure,
                     driver,
                 });
-                Err(recovery_required("runner start kept the activation driver"))
+                recovery_required("runner start kept the activation driver")
             }
-            ActivationStartFailure::OwnedByRunner { substep, .. } => {
-                tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
-                settle_cleanup_err(active);
-                let _ = self.runtime.mark_recovery(&abort.owner);
-                self.retain_codex_recovery(PendingCodexRecovery::Runner {
+            ActivationStartFailure::OwnedByRunner { .. } => {
+                drop(active);
+                let recovery = PendingCodexRecovery::Runner {
                     owner: abort.owner.clone(),
                     runner,
-                });
-                Err(recovery_required("runner start left the agent running"))
+                };
+                self.needs_recovery(
+                    &abort.owner,
+                    recovery,
+                    "runner start left the agent running",
+                )
             }
         }
     }
@@ -395,14 +330,14 @@ impl Lane<'_> {
     }
 }
 
-fn settle_cleanup_err(active: Option<ActiveCodexOperation>) {
+fn settle_cleanup(active: Option<ActiveCodexOperation>) {
     if let Some(active) = active {
-        active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
+        active.settle(Ok(()));
     }
 }
 
-fn launch_setup_error(setup: super::super::CodexLaunchSetupError) -> CodexSessionError {
-    if setup == super::super::CodexLaunchSetupError::RunnerStartSignInRequired {
+fn launch_setup_error(setup: CodexLaunchSetupError) -> CodexSessionError {
+    if setup == CodexLaunchSetupError::RunnerStartSignInRequired {
         CodexSessionError::SignInRequired
     } else {
         CodexSessionError::LaunchSetup(setup)

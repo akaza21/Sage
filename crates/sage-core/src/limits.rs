@@ -1,17 +1,13 @@
 use serde::Serialize;
 pub mod preview;
-pub use preview::PREVIEW_LIMITS;
+pub use preview::{PACKAGE_MANIFEST_BYTES, PACKAGE_SCRIPT_BYTES};
 mod browser;
 pub use browser::{BROWSER_LIMITS, BrowserLimits};
 mod egress;
-mod fixture;
 mod images;
 mod invariants;
 pub mod prompt_files;
-#[cfg(test)]
-mod tests;
 pub use egress::*;
-pub use fixture::{FIXTURE_LIMITS, FixtureLimits};
 pub use images::*;
 
 pub const RETAINED_TOOL_OUTPUT_LINES: usize = 200;
@@ -36,7 +32,6 @@ pub struct Limits {
     pub durable: DurableLimits,
     pub native_thread_projection: NativeThreadLimits,
     pub migration: MigrationLimits,
-    pub fixture: FixtureLimits,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -397,5 +392,4 @@ pub const LIMITS: Limits = Limits {
         retained_backups: 1,
         retained_quarantines: 1,
     },
-    fixture: FIXTURE_LIMITS,
 };

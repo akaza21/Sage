@@ -65,30 +65,18 @@ impl SettingsView {
                 .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         }
         self.active_section = section;
-        self.confirm_delete_pinned = None;
+        self.confirm_delete = None;
         self.editing_pinned_app_id = None;
-        self.confirm_delete_credential = None;
-        self.confirm_delete_all_passwords = false;
-        self.confirm_delete_archived = None;
         self.sync_resources_auto_poll(cx);
         match section {
             SettingsSection::Harnesses | SettingsSection::Chats => {
-                let (rt, sig) = {
-                    let s = self.state.read(cx);
-                    (s.runtime.clone(), harness_signature(&s.harnesses))
-                };
-                let defaults = rt.settings().new_chat_defaults().ok();
-                self.configured_default_harness_id =
-                    defaults.as_ref().and_then(|d| d.harness_id.clone());
-                self.configured_default_model_id =
-                    defaults.as_ref().and_then(|d| d.model_id.clone());
-                self.configured_default_effort = defaults.and_then(|d| d.effort);
-                let target_harness = self.effective_default_harness_id(cx);
+                self.reload_new_chat_defaults(cx);
+                let rt = self.state.read(cx).runtime.clone();
                 if section == SettingsSection::Chats {
                     self.transcript_display = self.state.read(cx).transcript_display;
                 }
                 if section == SettingsSection::Harnesses {
-                    self.harness_overrides = rt.harness_overrides();
+                    self.load_harness_overrides(&rt);
                     self.custom_acp_agents = rt.custom_acp_agents();
                     self.harness_update_check =
                         rt.settings().harness_update_check().unwrap_or(true);
@@ -96,11 +84,7 @@ impl SettingsView {
                         self.ui_appearance = app;
                     }
                 }
-                if (!self.harness_models_loaded
-                    || self.harness_models_for != target_harness
-                    || self.harness_signature != sig)
-                    && !self.harness_models_loading
-                {
+                if self.needs_harness_models(cx) {
                     self.refresh_harness_models(cx);
                 } else {
                     cx.notify();
@@ -114,12 +98,7 @@ impl SettingsView {
                 }
             }
             SettingsSection::Browser => {
-                let current_project = self
-                    .state
-                    .read(cx)
-                    .active_project
-                    .as_ref()
-                    .map(|p| p.id.clone());
+                let current_project = self.active_project_id(cx);
                 if !self.browser_data.history_loaded && !self.browser_data.history_loading {
                     self.refresh_browser_history(cx);
                 }
@@ -163,6 +142,25 @@ impl SettingsView {
                 cx.notify();
             }
         }
+    }
+
+    fn reload_new_chat_defaults(&mut self, cx: &Context<Self>) {
+        let defaults = self.settings(cx).new_chat_defaults().unwrap_or_default();
+        self.configured_default_harness_id = defaults.harness_id;
+        self.configured_default_model_id = defaults.model_id;
+        self.configured_default_effort = defaults.effort;
+    }
+
+    fn needs_harness_models(&self, cx: &Context<Self>) -> bool {
+        !self.harness_models_loading
+            && (!self.harness_models_loaded
+                || self.harness_models_for != self.effective_default_harness_id(cx)
+                || self.harness_signature != harness_signature(&self.state.read(cx).harnesses))
+    }
+
+    pub(super) fn active_project_id(&self, cx: &Context<Self>) -> Option<String> {
+        let project = self.state.read(cx).active_project.as_ref();
+        project.map(|p| p.id.clone())
     }
 
     pub(super) fn sync_for_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -224,40 +222,23 @@ impl SettingsView {
         }
         match self.active_section {
             SettingsSection::Harnesses | SettingsSection::Chats => {
-                let (rt, sig) = {
-                    let s = self.state.read(cx);
-                    (s.runtime.clone(), harness_signature(&s.harnesses))
-                };
-                if self.harness_signature != sig {
+                let state = self.state.read(cx);
+                if self.harness_signature != harness_signature(&state.harnesses) {
                     self.rediscovering_harnesses = false;
                 }
-                let defaults = rt.settings().new_chat_defaults().ok();
-                self.configured_default_harness_id =
-                    defaults.as_ref().and_then(|d| d.harness_id.clone());
-                self.configured_default_model_id =
-                    defaults.as_ref().and_then(|d| d.model_id.clone());
-                self.configured_default_effort = defaults.and_then(|d| d.effort);
-                let target_harness = self.effective_default_harness_id(cx);
+                self.reload_new_chat_defaults(cx);
                 if self.active_section == SettingsSection::Harnesses {
-                    self.harness_overrides = rt.harness_overrides();
+                    let rt = self.state.read(cx).runtime.clone();
+                    self.load_harness_overrides(&rt);
                     self.custom_acp_agents = rt.custom_acp_agents();
                 }
-                if (!self.harness_models_loaded
-                    || self.harness_models_for != target_harness
-                    || self.harness_signature != sig)
-                    && !self.harness_models_loading
-                {
+                if self.needs_harness_models(cx) {
                     self.refresh_harness_models(cx);
                     return;
                 }
             }
             SettingsSection::Browser => {
-                let current_project = self
-                    .state
-                    .read(cx)
-                    .active_project
-                    .as_ref()
-                    .map(|p| p.id.clone());
+                let current_project = self.active_project_id(cx);
                 let rev_changed = pinned_rev != self.last_pinned_apps_rev;
                 self.last_pinned_apps_rev = pinned_rev;
                 if (self.pinned_project_id != current_project || rev_changed)
@@ -282,20 +263,14 @@ impl SettingsView {
     }
 
     pub(super) fn set_harness_update_check(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_harness_update_check(enabled) {
-            Ok(saved) => {
-                self.harness_update_check = saved;
-                if !saved {
-                    runtime.forget_published_harness_releases();
-                }
-                cx.notify();
+        let saved = self.settings(cx).set_harness_update_check(enabled);
+        self.keep_saved("update setting", saved, cx, |this, saved, cx| {
+            this.harness_update_check = saved;
+            if !saved {
+                let runtime = &this.state.read(cx).runtime;
+                runtime.forget_published_harness_releases();
             }
-            Err(err) => {
-                let msg = format!("Failed to save update setting: {err}");
-                toast(&self.state, msg, true, cx);
-            }
-        }
+        });
     }
 
     pub(super) fn rediscover_harnesses(&mut self, cx: &mut Context<Self>) {
@@ -319,24 +294,20 @@ impl SettingsView {
 
     pub(super) fn spawn_default_model_probe(
         &mut self,
-        runtime: crate::runtime::BackendRuntime,
         harness_id: String,
         effort: Option<String>,
         seq: u64,
         cx: &mut Context<Self>,
     ) {
-        let probe_rt = runtime.clone();
-        let probe_hid = harness_id.clone();
-        self.models_task = Some(cx.spawn(async move |this, cx| {
-            let models = cx
-                .background_executor()
-                .spawn(async move { probe_rt.models_for_harness(&probe_hid) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        let asked = harness_id.clone();
+        self.models_task = self.in_background(
+            cx,
+            move |runtime| runtime.models_for_harness(&asked),
+            move |this, models, cx| {
                 if this.models_seq != seq {
                     return;
                 }
-                let saved = runtime.settings().new_chat_defaults().ok();
+                let saved = this.settings(cx).new_chat_defaults().ok();
                 let saved_valid = saved
                     .as_ref()
                     .filter(|d| d.harness_id.as_deref() == Some(harness_id.as_str()))
@@ -350,7 +321,6 @@ impl SettingsView {
                 this.harness_models_loaded = true;
                 this.harness_models_loading = false;
                 this.configured_default_model_id = default_model.clone();
-                this.models_task = None;
                 let mut persist_model = None;
                 this.state.update(cx, |s, cx| {
                     if !cached.is_empty() {
@@ -375,8 +345,7 @@ impl SettingsView {
                     };
                     this.save_new_chat_defaults(defaults, "model", cx);
                 }
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 }

@@ -2,6 +2,7 @@
 //! short plain text, counts and closed sets of states. Authorization URLs
 //! stay native.
 
+use sage_core::text::truncate_utf8;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -10,6 +11,8 @@ mod codex_page;
 
 pub use codex_page::CodexMcpPage;
 use codex_page::{CodexServerStatus, Text};
+
+use crate::MessageFields;
 
 /// Additional servers set the truncated flag instead of being listed.
 pub const MAX_LISTED_SERVERS: usize = 64;
@@ -97,8 +100,7 @@ impl McpInventory {
     /// headers, OAuth settings) is never read past an HTTP origin.
     pub fn from_claude(reply: &Value) -> Option<Self> {
         let servers = reply
-            .get("mcpServers")?
-            .as_array()?
+            .list("mcpServers")?
             .iter()
             .filter_map(Value::as_object)
             .filter_map(claude_server)
@@ -156,33 +158,22 @@ impl FromIterator<McpServer> for ServerSelection {
     }
 }
 
-/// The name a harness knows the server by, shown as it is or not at all:
+/// The name a harness knows the server by is shown as it is or not at all:
 /// a cleaned name would act on no server.
-fn exact_name(server: &Map<String, Value>) -> Option<String> {
-    let name = server.get("name")?.as_str()?;
-    is_exact_name(name).then(|| name.to_owned())
-}
-
 fn is_exact_name(name: &str) -> bool {
     clean(name, MAX_NAME_BYTES).as_deref() == Some(name)
 }
 
 fn claude_server(server: &Map<String, Value>) -> Option<McpServer> {
-    let name = exact_name(server)?;
-    let info = server.get("serverInfo").and_then(Value::as_object);
-    let text = |key: &str, max| {
-        info.and_then(|info| info.get(key))
-            .and_then(Value::as_str)
-            .and_then(|value| clean(value, max))
-    };
-    let status = server.get("status").and_then(Value::as_str);
-    let config = server.get("config").and_then(Value::as_object);
-    let remote = config
-        .and_then(|config| config.get("type"))
-        .and_then(Value::as_str)
-        .is_some_and(|kind| matches!(kind, "http" | "sse"));
+    let name = server.text("name").filter(|name| is_exact_name(name))?;
+    let info = server.object("serverInfo");
+    let text = |key: &str, max| clean(info?.text(key)?, max);
+    let status = server.text("status");
+    let remote = server
+        .object("config")
+        .filter(|config| matches!(config.text("type"), Some("http" | "sse")));
     Some(McpServer {
-        title: text("name", MAX_TITLE_BYTES).filter(|title| *title != name),
+        title: text("name", MAX_TITLE_BYTES).filter(|title| title != name),
         version: text("version", MAX_NAME_BYTES),
         connection: match status {
             Some("pending") => McpConnection::Starting,
@@ -198,20 +189,16 @@ fn claude_server(server: &Map<String, Value>) -> Option<McpServer> {
             McpAuth::Unknown
         },
         tools: server
-            .get("tools")
-            .and_then(Value::as_array)
+            .list("tools")
             .map_or(0, |tools| u32::try_from(tools.len()).unwrap_or(u32::MAX)),
         resources: 0,
         error: server
-            .get("error")
-            .and_then(Value::as_str)
+            .text("error")
             .and_then(|error| clean(error, MAX_ERROR_BYTES)),
-        origin: config
-            .filter(|_| remote)
-            .and_then(|config| config.get("url"))
-            .and_then(Value::as_str)
+        origin: remote
+            .and_then(|config| config.text("url"))
             .and_then(origin),
-        name,
+        name: name.to_owned(),
     })
 }
 
@@ -250,20 +237,12 @@ fn codex_server(server: CodexServerStatus) -> Option<McpServer> {
 /// One line of plain text, clipped at a character boundary; `None` when
 /// nothing printable is left.
 fn clean(value: &str, max: usize) -> Option<String> {
-    let mut text: String = value
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect::<String>()
-        .split_whitespace()
+    let mut text = value
+        .split(|c: char| c.is_control() || c.is_whitespace())
+        .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    if text.len() > max {
-        let mut end = max;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-    }
+    truncate_utf8(&mut text, max);
     (!text.is_empty()).then_some(text)
 }
 

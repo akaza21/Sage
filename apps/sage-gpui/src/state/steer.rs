@@ -1,78 +1,27 @@
 //! Default active-turn steering, queued prompt draining, and non-blocking turn cancellation.
 
 mod message_box;
+mod running_turn;
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
 use sage_acp_store::{AcpChatPage, ItemContent};
-use sage_domain::chat::WorkbenchWindowMode;
 
 use super::{PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
 impl WorkbenchState {
     pub(super) fn try_steer_queued_entry(&mut self, chat_id: &str, queue_id: u64) {
-        if !self.has_live_turn(chat_id) {
-            return;
-        }
         let Some(project_id) = self.project_id_for_chat(chat_id) else {
             return;
         };
-        let steer_meta = self.chat_pages.get(chat_id).and_then(|loaded| {
-            let turn_id = loaded
-                .view
-                .cancellable_turn_id
-                .as_ref()?
-                .as_str()
-                .to_owned();
-            let sid = loaded.page.current_session_id.as_ref()?;
-            let session = loaded
-                .page
-                .sessions
-                .as_slice()
-                .iter()
-                .find(|s| &s.id == sid)?;
-            if !session.capabilities.active_turn_steer {
-                return None;
-            }
-            let running_model = self.selection_from_page(&loaded.page, false)?.model_id;
-            Some((
-                sid.as_str().to_owned(),
-                turn_id,
-                session.binding_id.as_str().to_owned(),
-                running_model,
-            ))
-        });
-        let Some((session_id, turn_id, binding_id, running_model)) = steer_meta else {
+        let mut waiting = self.queued_prompts_for(chat_id).iter();
+        let Some(item) = waiting.find(|queued| queued.id == queue_id).cloned() else {
             return;
         };
-        let item_snapshot = self
-            .queued_prompts
-            .get(chat_id)
-            .and_then(|list| list.iter().find(|q| q.id == queue_id))
-            .cloned();
-        let Some(item) = item_snapshot else {
+        let (harness, model) = (item.harness_id.as_deref(), item.model_id.as_deref());
+        let Some(turn) = self.turn_that_reads(chat_id, item.plan_mode, harness, model) else {
             return;
         };
-        if item.plan_mode && self.started_coding(chat_id, &turn_id) {
-            return;
-        }
-        if let Some(req_hid) = item.harness_id.as_deref() {
-            let req_bid = self
-                .harnesses
-                .iter()
-                .find(|h| h.id == req_hid)
-                .and_then(|h| h.binding_id.as_deref());
-            if let Some(rb) = req_bid
-                && !crate::runtime::same_binding(rb, &binding_id)
-            {
-                return;
-            }
-        }
-        if let (Some(req_mid), Some(cur_mid)) = (item.model_id.as_deref(), running_model.as_deref())
-            && req_mid != cur_mid
-        {
-            return;
-        }
         if let Some(entry) = self
             .queued_prompts
             .get_mut(chat_id)
@@ -87,9 +36,9 @@ impl WorkbenchState {
             crate::runtime::SteerTurnRequest {
                 project_id,
                 chat_id: chat_id.to_owned(),
-                session_id,
-                turn_id,
-                binding_id,
+                session_id: turn.session_id,
+                turn_id: turn.turn_id,
+                binding_id: turn.binding_id,
                 queue_id,
                 prompt_text: item.text,
                 images: item.images,
@@ -97,26 +46,6 @@ impl WorkbenchState {
             },
             forget_first,
         );
-    }
-
-    fn started_coding(&self, chat_id: &str, turn_id: &str) -> bool {
-        (self.chat_pages.get(chat_id).into_iter())
-            .flat_map(|loaded| loaded.page.turns.as_slice())
-            .filter(|turn| turn.id.as_str() == turn_id)
-            .flat_map(|turn| turn.items.as_slice())
-            .any(|item| {
-                matches!(
-                    item.content,
-                    ItemContent::PermissionRequest {
-                        is_plan_approval: true,
-                        state: ServerRequestState::AllowPending
-                            | ServerRequestState::AllowCommitted
-                            | ServerRequestState::ResponseQueued
-                            | ServerRequestState::ResolvedAllowed,
-                        ..
-                    }
-                )
-            })
     }
 
     pub(super) fn steer_when_declined(
@@ -355,10 +284,7 @@ impl WorkbenchState {
         };
         let binding_id = loaded
             .page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|se| se.id == *session_id)
+            .session(session_id)
             .map(|se| se.binding_id.as_str().to_owned())
             .or_else(|| {
                 self.harness_for_chat(chat_id)
@@ -388,23 +314,41 @@ impl WorkbenchState {
         prompt: String,
         error: String,
     ) {
-        match self.pending_sends.remove(&chat_id) {
-            Some(message) => self.put_in_message_box(&chat_id, message),
-            None => self.merge_restored_draft(chat_id.clone(), prompt),
+        if !self.shows_message_box_of(&chat_id) {
+            self.push_toast(self.named_unless_shown(&chat_id, &error), true);
         }
+        self.return_failed_send(chat_id, prompt, error);
+    }
+
+    fn shows_message_box_of(&self, chat_id: &str) -> bool {
+        !self.message_box_is_covered()
+            && self.chats_on_screen().iter().any(|id| id == chat_id)
+            && self.subagent_stack_for_chat(chat_id).is_empty()
+    }
+
+    pub(super) fn named_unless_shown(&self, chat_id: &str, message: &str) -> String {
+        let is_shown = self.shows_message_box_of(chat_id);
+        match self.chat_title(chat_id).filter(|_| !is_shown) {
+            Some(title) => format!("{}: {message}", crate::shell::display_chat_title(title)),
+            None => message.to_owned(),
+        }
+    }
+
+    pub(super) fn return_unsent_prompt(&mut self, chat_id: &str, prompt: String) {
+        match self.pending_sends.remove(chat_id) {
+            Some(message) => self.put_in_message_box(chat_id, message),
+            None => self.merge_restored_draft(chat_id.to_owned(), prompt),
+        }
+    }
+
+    pub(super) fn return_failed_send(&mut self, chat_id: String, prompt: String, error: String) {
+        self.return_unsent_prompt(&chat_id, prompt);
         if !self.last_send_errors.contains_key(&chat_id)
             && self.last_send_errors.len() >= 16
             && let Some(evict) = self.last_send_errors.keys().next().cloned()
         {
             self.last_send_errors.remove(&evict);
         }
-        let elsewhere = self.window_mode == WorkbenchWindowMode::Surface
-            || !self.visible_chat_ids().contains(&chat_id);
-        let message = match self.chat_title(&chat_id).filter(|_| elsewhere) {
-            Some(title) => format!("{}: {error}", crate::shell::display_chat_title(title)),
-            None => error.clone(),
-        };
         self.last_send_errors.insert(chat_id, error);
-        self.push_toast(message, true);
     }
 }

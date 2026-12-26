@@ -1,16 +1,12 @@
 use super::*;
+use sage_acp_protocol::contract::RequiredText;
 
 impl SessionTreeLease {
     pub async fn close_session(
         &mut self,
         command: CloseSessionCommand,
     ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.validate(
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
-            command.runtime_epoch,
-        )?;
+        self.validate(&command.owner)?;
         let mutation = self
             .coordinator
             .commit(JournalLane::Control, StoreMutation::CloseSession(command))
@@ -22,153 +18,59 @@ impl SessionTreeLease {
                 .ok_or(SessionCoordinatorError::Converged)?
                 .begin_draining()?;
         }
-        self.coordinator
-            .publish(&self.owner.project_id, &self.owner.chat_id, &mutation)?;
+        self.coordinator.publish_for(&self.owner, &mutation)?;
         Ok(mutation)
     }
 
-    #[cfg(test)]
-    pub async fn finalize_close_after_zero_process(
+    pub(crate) async fn finalize_close_after_zero_process(
         &mut self,
         command: FinalizeCloseCommand,
-        proof: ZeroProcessProof,
+        proof: &ZeroProcessProof,
     ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.finalize_close_after_zero_process_retained(command, proof)
+        self.validate(&command.request.owner)?;
+        self.commit_terminal(StoreMutation::FinalizeClose(command), proof)
             .await
-            .map_err(|(error, _proof)| error)
     }
 
-    pub(crate) async fn finalize_close_after_zero_process_retained(
+    /// Puts the session aside for reuse once its host has shut down.
+    pub(crate) async fn park_after_shutdown(
         &mut self,
-        command: FinalizeCloseCommand,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_proof(&proof) {
-            return Err((error, proof));
-        }
-        if let Err(error) = self.validate(
-            &command.request.project_id,
-            &command.request.chat_id,
-            &command.request.session_id,
-            command.request.runtime_epoch,
-        ) {
-            return Err((error, proof));
-        }
-        let committed = match self
-            .coordinator
-            .commit(JournalLane::Control, StoreMutation::FinalizeClose(command))
-            .await
-        {
-            Ok(committed) => committed,
-            Err(error) => return Err((error, proof)),
-        };
-        if let Err(error) = validate_mutation(&self.owner, &committed) {
-            return Err((error, proof));
-        }
-        #[cfg(feature = "fixture")]
-        if committed.disposition == sage_acp_store::MutationDisposition::Applied
-            && let Some(observation) = &self.characterization_observation
-        {
-            observation.record(sage_acp_core::CharacterizationObservationEvent::CloseCommitted);
-        }
-        if let Err(error) =
-            self.coordinator
-                .publish(&self.owner.project_id, &self.owner.chat_id, &committed)
-        {
-            return Err((error, proof));
-        }
-        let Some(tree) = self.tree.take() else {
-            return Err((SessionCoordinatorError::Converged, proof));
-        };
-        match tree.zero_process_converged_retained() {
-            Ok(()) => Ok(committed),
-            Err((tree, error)) => {
-                self.tree = Some(tree);
-                Err((error.into(), proof))
-            }
-        }
-    }
-
-    pub async fn park_after_zero_process(
-        &mut self,
-        command: ParkSessionCommand,
-        proof: ZeroProcessProof,
+        proof: &ZeroProcessProof,
     ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.park_after_zero_process_retained(command, proof)
-            .await
-            .map_err(|(error, _)| error)
+        let park = StoreMutation::ParkSession(ParkSessionCommand {
+            owner: self.owner.clone(),
+            exit_kind: RequiredText::new("exitKind", "hostShutdown")
+                .map_err(|_| SessionCoordinatorError::Intent)?,
+            now_millis: sage_core::time::now_millis(),
+        });
+        self.commit_terminal(park, proof).await
     }
 
-    pub(crate) async fn park_after_zero_process_retained(
-        &mut self,
-        command: ParkSessionCommand,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_proof(&proof) {
-            return Err((error, proof));
-        }
-        if let Err(error) = self.validate(
-            &command.project_id,
-            &command.chat_id,
-            &command.session_id,
-            command.runtime_epoch,
-        ) {
-            return Err((error, proof));
-        }
-        self.commit_terminal_retained(StoreMutation::ParkSession(command), proof)
-            .await
-    }
-
-    #[cfg(any(test, all(windows, feature = "fixture")))]
     pub(super) async fn commit_terminal(
         &mut self,
         mutation: StoreMutation,
-        proof: ZeroProcessProof,
+        proof: &ZeroProcessProof,
     ) -> Result<SessionMutation, SessionCoordinatorError> {
+        self.validate_proof(proof)?;
         let committed = self
             .coordinator
             .commit(JournalLane::Control, mutation)
             .await?;
-        validate_mutation(&self.owner, &committed)?;
-        let publication =
-            self.coordinator
-                .publish(&self.owner.project_id, &self.owner.chat_id, &committed);
-        self.converge(proof)?;
-        publication?;
-        Ok(committed)
+        self.converge_committed(committed)
     }
 
-    pub(super) async fn commit_terminal_retained(
+    pub(super) fn converge_committed(
         &mut self,
-        mutation: StoreMutation,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        let committed = match self
-            .coordinator
-            .commit(JournalLane::Control, mutation)
-            .await
-        {
-            Ok(committed) => committed,
-            Err(error) => return Err((error, proof)),
-        };
-        if let Err(error) = validate_mutation(&self.owner, &committed) {
-            return Err((error, proof));
-        }
-        if let Err(error) =
-            self.coordinator
-                .publish(&self.owner.project_id, &self.owner.chat_id, &committed)
-        {
-            return Err((error, proof));
-        }
-        let Some(tree) = self.tree.take() else {
-            return Err((SessionCoordinatorError::Converged, proof));
-        };
-        match tree.zero_process_converged_retained() {
-            Ok(()) => Ok(committed),
-            Err((tree, error)) => {
+        committed: SessionMutation,
+    ) -> Result<SessionMutation, SessionCoordinatorError> {
+        validate_mutation(&self.owner, &committed)?;
+        self.coordinator.publish_for(&self.owner, &committed)?;
+        let tree = self.tree.take().ok_or(SessionCoordinatorError::Converged)?;
+        tree.zero_process_converged_retained()
+            .map_err(|(tree, error)| {
                 self.tree = Some(tree);
-                Err((error.into(), proof))
-            }
-        }
+                SessionCoordinatorError::from(error)
+            })?;
+        Ok(committed)
     }
 }

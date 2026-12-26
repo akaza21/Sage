@@ -101,12 +101,6 @@ impl DelegationViewCache {
         let is_latest = self.gens.get(parent_chat_id).copied() == Some(load_gen);
         (is_latest, needs_follow_up)
     }
-
-    pub fn find_child(&self, parent_chat_id: &str, child_chat_id: &str) -> Option<&SubthreadView> {
-        self.get(parent_chat_id)
-            .iter()
-            .find(|row| row.subthread_id == child_chat_id)
-    }
 }
 
 /// Bounded registry of right-pane Subagent tabs (`RightPaneLens::Subagent(id)`), owned per

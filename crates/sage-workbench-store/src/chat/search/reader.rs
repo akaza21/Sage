@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use sage_core::error::AppResult;
@@ -8,10 +8,10 @@ use sage_db::database::Database;
 
 pub(super) fn with_snapshot<ResultValue>(
     database: &Database,
-    deadline: Instant,
-    search: impl FnOnce(&Connection) -> AppResult<ResultValue>,
+    limit: Duration,
+    search: impl FnOnce(&Connection, Instant) -> AppResult<ResultValue>,
 ) -> AppResult<ResultValue> {
-    let mut reader = database.chat_search_reader()?;
+    let mut reader = database.chat_search_reader();
     let mut locked;
     let connection: &mut Connection = if let Some(reader) = reader.as_mut() {
         reader
@@ -19,12 +19,13 @@ pub(super) fn with_snapshot<ResultValue>(
         locked = database.connection();
         &mut locked
     };
+    let started = Instant::now();
     connection
-        .progress_handler(1_000, Some(move || Instant::now() >= deadline))
+        .progress_handler(1_000, Some(move || started.elapsed() >= limit))
         .db()?;
     let reset = ResetProgress(connection);
     let _snapshot = reset.0.unchecked_transaction().db()?;
-    search(reset.0)
+    search(reset.0, started)
 }
 
 struct ResetProgress<'connection>(&'connection mut Connection);

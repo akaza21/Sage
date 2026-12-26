@@ -1,28 +1,29 @@
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
-use sage_domain::chat::{WorkbenchLayout, WorkbenchWindowMode};
+use sage_db::columns::add_column;
+use sage_db::query::Query;
+use sage_domain::chat::WorkbenchLayout;
 
+use super::SettingsStore;
 use super::backup::{backup_once, table_sql};
-use super::{SettingsStore, table_has_column};
+use super::single_row::SingleRow;
+use crate::named::Named;
 
-fn mode_as_str(mode: WorkbenchWindowMode) -> &'static str {
-    match mode {
-        WorkbenchWindowMode::Surface => "surface",
-        WorkbenchWindowMode::Agent => "agent",
-        WorkbenchWindowMode::Editor => "editor",
-    }
-}
-
-fn mode_from_str(mode: &str) -> WorkbenchWindowMode {
-    match mode {
-        "surface" => WorkbenchWindowMode::Surface,
-        "editor" => WorkbenchWindowMode::Editor,
-        _ => WorkbenchWindowMode::Agent,
-    }
-}
+const ROW: SingleRow = SingleRow {
+    table: "workbench_layout",
+    columns: &[
+        "editor_tool_rail_width",
+        "window_mode",
+        "agent_sidebar_width",
+        "agent_pane_open",
+        "agent_pane_maximized",
+        "agent_pane_width",
+        "agent_overview_percent",
+        "editor_panel_height",
+    ],
+};
 
 const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS workbench_layout (
            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -48,28 +49,23 @@ pub(super) fn migrate(connection: &Connection, two_level_backed_up: bool) -> App
     if two_level_backed_up {
         replace_two_level_table(connection)?;
     } else {
-        connection.execute_batch(CREATE_TABLE).db()?;
+        connection.script(CREATE_TABLE)?;
     }
     for (column, min, max) in [
         ("agent_pane_width", 280, 1200),
+        ("agent_overview_percent", 20, 80),
         ("editor_panel_height", 77, 3000),
     ] {
-        if !table_has_column(connection, "workbench_layout", column)? {
-            connection
-                .execute_batch(&format!(
-                    "ALTER TABLE workbench_layout ADD COLUMN {column} INTEGER
-                       CHECK ({column} IS NULL OR {column} BETWEEN {min} AND {max});"
-                ))
-                .db()?;
-        }
+        let definition =
+            format!("INTEGER CHECK ({column} IS NULL OR {column} BETWEEN {min} AND {max})");
+        add_column(connection, ROW.table, column, &definition)?;
     }
     Ok(())
 }
 
 fn replace_two_level_table(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(&format!(
-            "ALTER TABLE workbench_layout RENAME TO workbench_layout_two_levels;
+    connection.script(&format!(
+        "ALTER TABLE workbench_layout RENAME TO workbench_layout_two_levels;
              {CREATE_TABLE}
              INSERT INTO workbench_layout
                (singleton, editor_tool_rail_width, window_mode, agent_sidebar_width,
@@ -78,90 +74,42 @@ fn replace_two_level_table(connection: &Connection) -> AppResult<()> {
                       agent_pane_open, agent_pane_maximized
                FROM workbench_layout_two_levels;
              DROP TABLE workbench_layout_two_levels;"
-        ))
-        .db()
+    ))
 }
 
 impl SettingsStore {
     pub fn workbench_layout(&self) -> AppResult<Option<WorkbenchLayout>> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stored = connection
-            .query_row(
-                "SELECT editor_tool_rail_width, window_mode, agent_sidebar_width,
-                        agent_pane_open, agent_pane_maximized, agent_pane_width,
-                        editor_panel_height
-                 FROM workbench_layout WHERE singleton = 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, u16>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<u16>>(2)?,
-                        row.get::<_, bool>(3)?,
-                        row.get::<_, bool>(4)?,
-                        row.get::<_, Option<u16>>(5)?,
-                        row.get::<_, Option<u16>>(6)?,
-                    ))
-                },
-            )
-            .optional()
-            .db()?;
-        Ok(stored.map(
-            |(rail, mode, sidebar, open, maximized, pane, panel)| WorkbenchLayout {
-                editor_tool_rail_width: f64::from(rail),
-                window_mode: mode_from_str(&mode),
-                agent_sidebar_width: sidebar.map(f64::from),
-                agent_pane_open: open,
-                agent_pane_maximized: open && maximized,
-                agent_pane_width: pane.map(f64::from),
-                editor_panel_height: panel.map(f64::from),
-            },
-        ))
+        ROW.read(&self.lock(), |row| {
+            let Named(window_mode) = row.get(1)?;
+            let agent_pane_open = row.get(3)?;
+            Ok(WorkbenchLayout {
+                editor_tool_rail_width: row.get(0)?,
+                window_mode,
+                agent_sidebar_width: row.get(2)?,
+                agent_pane_open,
+                agent_pane_maximized: agent_pane_open && row.get(4)?,
+                agent_pane_width: row.get(5)?,
+                agent_overview_percent: row.get(6)?,
+                editor_panel_height: row.get(7)?,
+            })
+        })
     }
 
     pub fn set_workbench_layout(&self, layout: WorkbenchLayout) -> AppResult<WorkbenchLayout> {
-        let (rail, sidebar, pane, panel, maximized) = layout.normalized_sizes();
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "INSERT INTO workbench_layout
-                   (singleton, editor_tool_rail_width, window_mode, agent_sidebar_width,
-                    agent_pane_open, agent_pane_maximized, agent_pane_width,
-                    editor_panel_height)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(singleton) DO UPDATE SET
-                   editor_tool_rail_width=excluded.editor_tool_rail_width,
-                   window_mode=excluded.window_mode,
-                   agent_sidebar_width=excluded.agent_sidebar_width,
-                   agent_pane_open=excluded.agent_pane_open,
-                   agent_pane_maximized=excluded.agent_pane_maximized,
-                   agent_pane_width=excluded.agent_pane_width,
-                   editor_panel_height=excluded.editor_panel_height",
-                params![
-                    rail,
-                    mode_as_str(layout.window_mode),
-                    sidebar,
-                    layout.agent_pane_open,
-                    maximized,
-                    pane,
-                    panel
-                ],
-            )
-            .db()?;
-        Ok(WorkbenchLayout {
-            editor_tool_rail_width: f64::from(rail),
-            window_mode: layout.window_mode,
-            agent_sidebar_width: sidebar.map(f64::from),
-            agent_pane_open: layout.agent_pane_open,
-            agent_pane_maximized: maximized,
-            agent_pane_width: pane.map(f64::from),
-            editor_panel_height: panel.map(f64::from),
-        })
+        let layout = layout.normalized();
+        ROW.save(
+            &self.lock(),
+            params![
+                layout.editor_tool_rail_width,
+                Named(layout.window_mode),
+                layout.agent_sidebar_width,
+                layout.agent_pane_open,
+                layout.agent_pane_maximized,
+                layout.agent_pane_width,
+                layout.agent_overview_percent,
+                layout.editor_panel_height,
+            ],
+        )?;
+        Ok(layout)
     }
 }

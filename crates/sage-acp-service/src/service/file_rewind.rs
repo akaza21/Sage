@@ -12,6 +12,7 @@ use sage_acp_protocol::{
     session_control::{ConversationTarget, SessionControl},
 };
 use sage_acp_store::{AgentWrites, BetweenTurns, FileKey};
+use sage_core::text::clip_utf8;
 
 mod view;
 
@@ -154,37 +155,25 @@ pub(crate) fn restore_then_cut<S>(
             dry_run: false,
         });
         match restore {
-            Ok(NativeRpcReply::FileRewindPlan(files)) => restored_summary(planned, &files),
-            Ok(NativeRpcReply::Controlled(_)) => match plan(target, control) {
+            Ok(NativeRpcReply::FileRewindPlan(files)) => Ok(restored_summary(planned, &files)),
+            Ok(NativeRpcReply::Controlled(_)) => Ok(match plan(target, control) {
                 Ok(left) => rechecked_summary(planned, &left),
                 Err(_) => SafeText::new("controlSummary", RESTORED_UNCHECKED).ok(),
-            },
-            Ok(_) => {
-                return Err(FileRewindFailure::Staged {
-                    staged,
-                    restored: false,
-                    error: SessionControlError::RecoveryRequired(None),
-                });
-            }
-            Err(error) => {
-                return Err(FileRewindFailure::Staged {
-                    staged,
-                    restored: false,
-                    error,
-                });
-            }
+            }),
+            Ok(_) => Err((false, SessionControlError::RecoveryRequired(None))),
+            Err(error) => Err((false, error)),
         }
     } else {
-        SafeText::new("controlSummary", "No files needed restoring").ok()
+        Ok(SafeText::new("controlSummary", "No files needed restoring").ok())
     };
-    match control(cut) {
-        Ok(NativeRpcReply::Controlled(_)) => Ok((staged, summary, restored)),
-        Ok(_) => Err(FileRewindFailure::Staged {
-            staged,
-            restored,
-            error: SessionControlError::RecoveryRequired(None),
-        }),
-        Err(error) => Err(FileRewindFailure::Staged {
+    let done = summary.and_then(|summary| match control(cut) {
+        Ok(NativeRpcReply::Controlled(_)) => Ok(summary),
+        Ok(_) => Err((restored, SessionControlError::RecoveryRequired(None))),
+        Err(error) => Err((restored, error)),
+    });
+    match done {
+        Ok(summary) => Ok((staged, summary, restored)),
+        Err((restored, error)) => Err(FileRewindFailure::Staged {
             staged,
             restored,
             error,
@@ -292,11 +281,7 @@ fn file_name(path: &Path) -> String {
     let name = path
         .file_name()
         .map_or_else(|| "(unnamed)".into(), |name| name.to_string_lossy());
-    let mut end = name.len().min(NAME_BYTES);
-    while !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    name[..end].to_owned()
+    clip_utf8(&name, NAME_BYTES).to_owned()
 }
 
 impl AcpService {
@@ -377,29 +362,18 @@ impl AcpService {
         }
     }
 
-    pub async fn preview_file_rewind(
-        &self,
-        owner: &RuntimeOwner,
-        before: &SageTurnId,
-    ) -> Result<Option<FileRewindPreview>, SessionControlError> {
-        if !offers_file_rewind(self.session_rewind(owner)?) {
-            return Ok(None);
-        }
-        let target = self.rewind_target(owner, before)?;
-        let files = plan(&target, &mut |control| {
-            self.session_control_reply(owner.clone(), control)
-        })?;
-        self.check_files(owner, before, files).await.map(Some)
-    }
-
     pub(super) fn session_rewind(
         &self,
         owner: &RuntimeOwner,
     ) -> Result<RewindCapability, SessionControlError> {
-        let json =
-            sage_acp_store::session_capabilities_by_id(&self.database, owner.session_id.as_str())
-                .map_err(|_| SessionControlError::RecoveryRequired(None))?
-                .ok_or(SessionControlError::RecoveryRequired(None))?;
+        let json = sage_acp_store::session_capabilities_json(
+            &self.database,
+            owner.session_id.as_str(),
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+        )
+        .map_err(|_| SessionControlError::RecoveryRequired(None))?
+        .ok_or(SessionControlError::RecoveryRequired(None))?;
         serde_json::from_str::<sage_acp_protocol::intent::CapabilitySnapshotV1>(&json)
             .map(|capabilities| capabilities.rewind)
             .map_err(|_| SessionControlError::Unavailable)

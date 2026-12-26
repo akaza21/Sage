@@ -10,7 +10,7 @@
 
 ## 1. Discovery, Admission & Process Containment
 
-- **Discovery (`sage-harness-catalog`):** Locates `pi` (`pi` / `pi.cmd` npm global install) and resolves Node executable + `@earendil-works/pi-coding-agent` (or legacy `@mariozechner/pi-coding-agent`) package manifest & entrypoint.
+- **Discovery (`sage-harness-catalog`):** Locates `pi` (`pi` / `pi.cmd` from npm, pnpm, yarn, bun or Volta) and resolves Node executable + `@earendil-works/pi-coding-agent` (or legacy `@mariozechner/pi-coding-agent`) package manifest & entrypoint.
 - **Admission & Drift (`crates/sage-binding-pi/src/native_admission.rs`):**
   - Verifies Node binary + Pi entrypoint SHA-256 and package version (`>= 1.5.0`, tested through `1.10.0` — verified `rpc-types.d.ts` and `agent-session.d.ts` have identical 33 `RpcCommand` and 23 `AgentSessionEvent` variants across `1.5.0..1.10.0`).
   - Revalidates digests before every launch; fails closed on drift.
@@ -119,4 +119,4 @@
 
 1. Parse `reasoning: bool` + `thinkingLevelMap` on `ModelSummary` in `crates/sage-binding-pi/src/translator/payload.rs` and compute exact per-model `effort_levels` in `crates/sage-binding-pi/src/probe.rs`, wiring `launch_effort_option` + `--thinking <level>` launch binding and post-open/post-`set_model` thinking rediscovery so effort selection works on cold new chats, reopened chats, and model switches.
 2. Filter panel-only commands (`/session`, `/mcp`) out of composer text dispatch, look up Pi commands by harness ID (`pi`), and show clear `pi` + `/login` setup guidance in the model menu when `get_available_models` returns `[]`.
-3. Enforce Read-only blocking for `powershell` alongside `bash`, and project tool calls, file reads/searches, admitted tool images, and `todo` plan entries into the unified GPUI turn timeline and floating Overview `Tasks` stepper.
+3. Enforce Read-only blocking for `powershell` alongside `bash`, and project tool calls, file reads/searches, admitted tool images, and `todo` plan entries into the unified GPUI turn timeline and Overview `Tasks` stepper.

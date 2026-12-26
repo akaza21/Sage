@@ -2,16 +2,22 @@
 //! `page.goal` (`GoalState::Goal`) with fallback to active `/goal <objective>` prompts.
 
 use gpui::{
-    Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Entity, FontWeight, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, div, px,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::h_flex;
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_core::{GoalAction, GoalState, GoalStatus};
+use sage_acp_store::{ItemContent, TextRole};
 
+use super::overview_parts::{count_pill, marked_title, section, small_button};
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::{picks, words};
 
+const MAX_OBJECTIVE_CHARS: usize = 180;
+
+#[derive(PartialEq)]
 pub(super) struct OverviewGoalView {
     pub objective: String,
     pub status_label: &'static str,
@@ -25,82 +31,72 @@ pub(super) struct OverviewGoalView {
 /// Extracts active thread goal from native `page.goal` (Codex / Claude / Antigravity)
 /// or falls back to the latest `/goal <objective>` directive in the chat so all harnesses
 /// surface an unmistakable Goal section above `Tasks`.
-pub(super) fn extract_overview_goal(chat: Option<&LoadedChat>) -> Option<OverviewGoalView> {
-    let chat = chat?;
-    let caps = chat
-        .page
-        .current_session_id
-        .as_ref()
-        .and_then(|sid| chat.page.sessions.as_slice().iter().find(|s| &s.id == sid))
-        .map(|s| s.capabilities.goal);
-    if let GoalState::Goal { snapshot } = &chat.page.goal {
-        let (status_label, active, done) = match snapshot.status {
-            GoalStatus::Active => ("Active", true, false),
-            GoalStatus::Paused => ("Paused", false, false),
-            GoalStatus::Blocked => ("Blocked", false, false),
-            GoalStatus::UsageLimited => ("Usage limit", false, false),
-            GoalStatus::BudgetLimited => ("Budget limit", false, false),
-            GoalStatus::Complete => ("Complete", false, true),
+pub(super) fn extract_overview_goal(chat: &LoadedChat) -> Option<OverviewGoalView> {
+    let GoalState::Goal { snapshot } = &chat.page.goal else {
+        return goal_of_prompts(chat);
+    };
+    let can = (chat.page.current_session()).map(|session| &session.capabilities.goal);
+    let status_label = match snapshot.status {
+        GoalStatus::Active => "Active",
+        GoalStatus::Paused => "Paused",
+        GoalStatus::Blocked => "Blocked",
+        GoalStatus::UsageLimited => "Usage limit",
+        GoalStatus::BudgetLimited => "Budget limit",
+        GoalStatus::Complete => "Complete",
+    };
+    let status_is_active = snapshot.status == GoalStatus::Active;
+    let rounds = snapshot.progress.as_ref().map_or(0, |done| done.iterations);
+    let rounds = (rounds > 0).then(|| format!("{rounds} iter"));
+    let time = match snapshot.time_used_seconds {
+        0 => None,
+        seconds @ 1..60 => Some(format!("{seconds}s")),
+        seconds => Some(format!("{}m", seconds / 60)),
+    };
+    let parts: Vec<_> = rounds.into_iter().chain(time).collect();
+    Some(OverviewGoalView {
+        objective: snapshot.objective.clone(),
+        status_label,
+        status_is_active,
+        status_is_done: snapshot.status == GoalStatus::Complete,
+        meta: (!parts.is_empty()).then(|| parts.join(" · ")),
+        can_pause: status_is_active && can.is_some_and(|can| can.pause),
+        can_clear: can.is_some_and(|can| can.clear),
+    })
+}
+
+fn goal_of_prompts(chat: &LoadedChat) -> Option<OverviewGoalView> {
+    let turns = chat.page.turns.as_slice().iter();
+    let mut asked = (turns.flat_map(|turn| turn.items.as_slice())).filter_map(|item| {
+        let (ItemContent::UserPrompt { text }
+        | ItemContent::Text {
+            role: TextRole::User,
+            text,
+            ..
+        }) = &item.content
+        else {
+            return None;
         };
-        let mut parts = Vec::new();
-        if let Some(p) = &snapshot.progress
-            && p.iterations > 0
-        {
-            parts.push(format!("{} iter", p.iterations));
-        }
-        if snapshot.time_used_seconds >= 60 {
-            parts.push(format!("{}m", snapshot.time_used_seconds / 60));
-        } else if snapshot.time_used_seconds > 0 {
-            parts.push(format!("{}s", snapshot.time_used_seconds));
-        }
-        return Some(OverviewGoalView {
-            objective: snapshot.objective.clone(),
-            status_label,
-            status_is_active: active,
-            status_is_done: done,
-            meta: (!parts.is_empty()).then(|| parts.join(" · ")),
-            can_pause: active && caps.is_some_and(|c| c.pause),
-            can_clear: caps.is_some_and(|c| c.clear),
-        });
+        let rest = text.as_str().trim_start().strip_prefix("/goal")?;
+        (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
+    });
+    let asked = asked.next()?;
+    if asked.is_empty() || asked.eq_ignore_ascii_case("clear") {
+        return None;
     }
-    for turn in chat.page.turns.as_slice() {
-        for item in turn.items.as_slice() {
-            let text = match &item.content {
-                sage_acp_store::ItemContent::UserPrompt { text } => text.as_str(),
-                sage_acp_store::ItemContent::Text {
-                    role: sage_acp_store::TextRole::User,
-                    text,
-                    ..
-                } => text.as_str(),
-                _ => continue,
-            };
-            let trimmed = text.trim_start();
-            if let Some(rest) = trimmed
-                .strip_prefix("/goal")
-                .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
-            {
-                let obj = rest.trim();
-                if obj.is_empty() || obj.eq_ignore_ascii_case("clear") {
-                    return None;
-                }
-                let running = chat.view.cancellable_turn_id.is_some();
-                let mut objective: String = obj.chars().take(180).collect();
-                if obj.chars().count() > 180 {
-                    objective.push('…');
-                }
-                return Some(OverviewGoalView {
-                    objective,
-                    status_label: if running { "Active" } else { "Goal" },
-                    status_is_active: running,
-                    status_is_done: false,
-                    meta: None,
-                    can_pause: false,
-                    can_clear: false,
-                });
-            }
-        }
-    }
-    None
+    let running = chat.view.cancellable_turn_id.is_some();
+    let objective = match asked.char_indices().nth(MAX_OBJECTIVE_CHARS) {
+        Some((end, _)) => format!("{}…", &asked[..end]),
+        None => asked.to_owned(),
+    };
+    Some(OverviewGoalView {
+        objective,
+        status_label: if running { "Active" } else { "Goal" },
+        status_is_active: running,
+        status_is_done: false,
+        meta: None,
+        can_pause: false,
+        can_clear: false,
+    })
 }
 
 /// Renders the pinned `Goal` section at the very top of Overview (above `Tasks`).
@@ -108,115 +104,57 @@ pub(super) fn render_goal_section(
     state: &Entity<WorkbenchState>,
     goal: &OverviewGoalView,
     palette: SagePalette,
-) -> impl IntoElement {
-    let hover = palette.row_hover;
-    let (pause_st, clear_st) = (state.clone(), state.clone());
-    let badge_fg = if goal.status_is_done {
-        palette.success
+) -> impl IntoElement + use<> {
+    let action = |id, label, name: &'static str, action: GoalAction| {
+        small_button(id, label, name, palette).on_click(picks(state, move |state, _, cx| {
+            state.mutate_active_goal(action.clone(), cx);
+        }))
+    };
+    let pause = (goal.can_pause).then(|| {
+        action(
+            "ov-goal-pause",
+            "Pause",
+            "Pause goal",
+            GoalAction::PauseExisting,
+        )
+    });
+    let clear = (goal.can_clear).then(|| {
+        action(
+            "ov-goal-clear",
+            "Clear",
+            "Clear goal",
+            GoalAction::ClearExisting,
+        )
+    });
+    let (badge_fg, badge_bg) = if goal.status_is_done {
+        (palette.success, palette.row_hover)
     } else if goal.status_is_active {
-        palette.accent_text
+        (palette.accent_text, palette.accent_surface)
     } else {
-        palette.text_muted
+        (palette.text_muted, palette.row_hover)
     };
-    let badge_bg = if goal.status_is_active {
-        palette.accent_surface
-    } else {
-        palette.row_hover
-    };
-    v_flex()
+    let badge = count_pill(goal.status_label, palette)
+        .border_0()
+        .bg(badge_bg)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(badge_fg);
+    let meta = goal.meta.clone();
+    let heading = h_flex()
+        .gap(px(6.0))
+        .child(marked_title(AssetIcon::Sparkles, "Goal", palette))
+        .child(badge)
+        .children(meta.map(|meta| words(10.5, palette.text_dim, meta)))
+        .child(div().flex_1())
+        .children(pause)
+        .children(clear);
+    let objective = words(12.0, palette.text_primary, goal.objective.clone())
+        .w_full()
+        .whitespace_normal()
+        .line_height(px(17.5));
+    section(palette)
         .px(px(10.0))
         .py(px(8.0))
         .gap(px(5.0))
-        .border_b_1()
-        .border_color(palette.hairline)
-        .child(
-            h_flex()
-                .gap(px(6.0))
-                .items_center()
-                .child(
-                    Icon::new(AssetIcon::Sparkles)
-                        .size(px(13.0))
-                        .text_color(palette.accent),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_muted)
-                        .child("Goal"),
-                )
-                .child(
-                    div()
-                        .px(px(6.0))
-                        .h(px(18.0))
-                        .rounded(px(5.0))
-                        .bg(badge_bg)
-                        .flex()
-                        .items_center()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(badge_fg)
-                        .child(goal.status_label),
-                )
-                .when_some(goal.meta.as_ref(), |row, m| {
-                    row.child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(palette.text_dim)
-                            .child(m.clone()),
-                    )
-                })
-                .child(div().flex_1())
-                .when(goal.can_pause, |row| {
-                    row.child(
-                        div()
-                            .id("ov-goal-pause")
-                            .px(px(6.0))
-                            .h(px(19.0))
-                            .rounded(px(5.0))
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .text_size(px(10.5))
-                            .text_color(palette.text_muted)
-                            .on_click(move |_, _, cx| {
-                                pause_st.update(cx, |s, cx| {
-                                    s.mutate_active_goal(GoalAction::PauseExisting, cx);
-                                });
-                            })
-                            .child("Pause"),
-                    )
-                })
-                .when(goal.can_clear, |row| {
-                    row.child(
-                        div()
-                            .id("ov-goal-clear")
-                            .px(px(6.0))
-                            .h(px(19.0))
-                            .rounded(px(5.0))
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .text_size(px(10.5))
-                            .text_color(palette.text_muted)
-                            .on_click(move |_, _, cx| {
-                                clear_st.update(cx, |s, cx| {
-                                    s.mutate_active_goal(GoalAction::ClearExisting, cx);
-                                });
-                            })
-                            .child("Clear"),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .w_full()
-                .whitespace_normal()
-                .text_size(px(12.0))
-                .line_height(px(17.5))
-                .text_color(palette.text_primary)
-                .child(goal.objective.clone()),
-        )
+        .child(heading)
+        .child(objective)
 }

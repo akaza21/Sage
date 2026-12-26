@@ -34,8 +34,9 @@ pub fn default_os_sage_profile_dir() -> Option<PathBuf> {
     }
 }
 
-use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
+use sage_acp_service::QuotaProbeTrigger;
 use sage_core::error::{AppError, AppResult};
+use sage_db::provider_usage::ProviderUsageSummary;
 use sage_workbench_store::{
     DevicePreferences, PinnedAppIconKind, PinnedAppRecord, PinnedAppScope, PinnedAppStore,
     SidebarEnrichment, canonical_app_origin, default_access_for_url, sanitize_pinned_app_title,
@@ -45,7 +46,7 @@ use uuid::Uuid;
 use super::{BackendEvent, BackendRuntime};
 
 impl BackendRuntime {
-    pub fn provider_usage(&self) -> Option<ProviderUsageSummaryDto> {
+    pub fn provider_usage(&self) -> Option<ProviderUsageSummary> {
         self.inner.engine.provider_usage()
     }
 

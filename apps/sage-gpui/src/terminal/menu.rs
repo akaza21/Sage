@@ -1,22 +1,19 @@
-//! Right-click terminal context menu and multi-line paste guard bar (`T4`, `T5`).
-
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, Pixels, Point, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use crate::popover::{
-    PopoverAnchor, PopoverPlacement, clamp_popover_rect, popover_surface, render_anchored_popover,
-};
-use crate::theme::SagePalette;
+use crate::popover::{closing, popover_surface, render_anchored_popover};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::TerminalDock;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::header::HEADER_HEIGHT;
-use super::header_menu::HeaderMenu;
-use crate::ui::{MenuRow, context_menu_separator, context_menu_surface, ghost_icon_button};
+use super::header_menu::{HeaderMenu, dock_item};
+use super::registry::TabPhase;
+use crate::ui::{ContextMenu, ghost_icon_button, tinted_icon, words};
 
 pub(super) fn render_other_projects_popover(
     dock: &TerminalDock,
@@ -28,74 +25,54 @@ pub(super) fn render_other_projects_popover(
     }
     let host_id = dock.active_host_id();
     let active_project = dock.active_project_key();
-    let others = dock
-        .registry
-        .other_project_tabs_for_host(host_id, &active_project);
+    let others = dock.registry.tabs_outside_host(host_id, &active_project);
     if others.is_empty() {
         return None;
     }
-    let project_names: std::collections::HashMap<String, String> = {
-        let snap = dock.state.read(cx);
-        snap.projects
-            .iter()
-            .map(|p| (p.id.clone(), p.name.clone()))
-            .collect()
-    };
-
-    let mut list = v_flex()
+    let rows = others.into_iter().map(|slot| {
+        let (tab_id, project_id) = (slot.tab_id, &slot.project_id);
+        let mut projects = dock.state.read(cx).projects.iter();
+        let project = match projects.find(|project| project.id == *project_id) {
+            Some(project) => &project.name,
+            None if project_id == HOME_TERMINAL_PROJECT_ID => "Home",
+            None => project_id,
+        };
+        let shell = dock.slot_label(slot);
+        let ended = match slot.phase {
+            TabPhase::Ended => " · exited",
+            _ => "",
+        };
+        let close = ghost_icon_button(
+            ("term-other-close", tab_id),
+            IconName::Close,
+            "Close background terminal",
+        )
+        .on_click(cx.listener(move |dock, event, _, cx| {
+            cx.stop_propagation();
+            dock.kill_clicked_tab(tab_id, event, cx);
+        }));
+        let name = format!("{project} · {shell}{ended}");
+        h_flex()
+            .id(("term-other-row", tab_id))
+            .h(px(26.0))
+            .px(px(6.0))
+            .gap(px(6.0))
+            .rounded(px(6.0))
+            .hover(|row| row.bg(palette.row_hover))
+            .child(
+                words(11.5, palette.text_primary, name)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            )
+            .child(close)
+    });
+    let list = v_flex()
         .id("term-other-projects-list")
         .gap(px(2.0))
         .max_h(px(154.0))
-        .overflow_y_scroll();
-    for (tab_id, pid, is_pending, ended) in others {
-        let proj_name = if pid == HOME_TERMINAL_PROJECT_ID {
-            "Home".to_owned()
-        } else {
-            project_names
-                .get(&pid)
-                .cloned()
-                .unwrap_or_else(|| pid.clone())
-        };
-        let shell_label = if is_pending {
-            "Starting…".to_owned()
-        } else {
-            dock.sessions
-                .get(&tab_id)
-                .map(|t| t.display_label())
-                .unwrap_or_else(|| "Terminal".to_owned())
-        };
-        let status = if ended { " · exited" } else { "" };
-        list = list.child(
-            h_flex()
-                .id(("term-other-row", tab_id))
-                .h(px(26.0))
-                .px(px(6.0))
-                .gap(px(6.0))
-                .rounded(px(6.0))
-                .items_center()
-                .hover(|s| s.bg(palette.row_hover))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_primary)
-                        .child(format!("{proj_name} · {shell_label}{status}")),
-                )
-                .child(
-                    ghost_icon_button(
-                        ("term-other-close", tab_id),
-                        IconName::Close,
-                        "Close background terminal",
-                    )
-                    .on_click(cx.listener(move |this, event, _, cx| {
-                        cx.stop_propagation();
-                        this.kill_clicked_tab(tab_id, event, cx);
-                    })),
-                ),
-        );
-    }
+        .overflow_y_scroll()
+        .children(rows);
 
     let card = popover_surface(&palette)
         .w(px(280.0))
@@ -105,14 +82,12 @@ pub(super) fn render_other_projects_popover(
         .child(
             h_flex()
                 .px(px(6.0))
-                .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_muted)
-                        .child("Terminals in other projects"),
-                )
+                .child(words(
+                    11.0,
+                    palette.text_muted,
+                    "Terminals in other projects",
+                ))
                 .child(
                     Button::new("term-other-close-all")
                         .ghost()
@@ -121,21 +96,17 @@ pub(super) fn render_other_projects_popover(
                         .label("Close all")
                         .tab_stop(false)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.close_all_other_project_tabs(cx);
+                            this.close_tabs_of_other_projects(cx);
                         })),
                 ),
         )
         .child(list);
-    let this = cx.weak_entity();
     let anchor = div().absolute().top(px(HEADER_HEIGHT + 2.0)).right(px(8.0));
     Some(render_anchored_popover(
         HeaderMenu::OtherProjects.id(),
         anchor,
         dock.with_menu_keys(card),
-        move |cx| {
-            this.update(cx, TerminalDock::close_header_menu)
-                .unwrap_or(false)
-        },
+        closing(&cx.entity(), |dock| dock.header_menu.take().is_some()),
         cx,
     ))
 }
@@ -147,121 +118,77 @@ pub(super) fn render_context_menu(
     dock: &TerminalDock,
     pos: Point<Pixels>,
     palette: SagePalette,
+    window: &mut Window,
     cx: &mut Context<TerminalDock>,
 ) -> AnyElement {
     let has_tab = dock.active_tab().is_some();
-    let geom = dock.viewport_geom.get();
-    let placed = clamp_popover_rect(PopoverPlacement {
-        anchor: PopoverAnchor::Cursor(f32::from(pos.x), f32::from(pos.y)),
-        width: 204.0,
-        height: 117.0,
-        viewport_w: f32::from(geom.size.width),
-        viewport_h: f32::from(geom.size.height),
-        container_origin: (0.0, 0.0),
-        min_left: 6.0,
-        prefer_below: true,
-        center_horizontally: false,
-        gap_above: 0.0,
-        gap_below: 0.0,
-    });
-    let (left, top) = (placed.left, placed.top);
-    let item = |id: &'static str, label: &'static str, icon: Option<IconName>| {
-        let row = MenuRow::new(id, label).disabled(!has_tab);
-        match icon {
-            Some(icon) => row.icon(icon),
-            None => row,
-        }
+    let item = |id: &'static str, label, run: fn(&mut TerminalDock, &mut Context<TerminalDock>)| {
+        dock_item(id, label, cx, move |dock, window, cx| {
+            run(dock, cx);
+            window.focus(&dock.focus_handle, cx);
+        })
+        .only_if(has_tab)
     };
-
-    let card = context_menu_surface(&palette)
-        .w(px(204.0))
-        .child(
-            item("term-ctx-copy", "Copy", Some(IconName::Copy))
-                .shortcut(crate::platform::label("Cmd+C", "Ctrl+Shift+C"))
-                .build_compact(&palette)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.copy_selection(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                })),
-        )
-        .child(
-            item("term-ctx-paste", "Paste", Some(IconName::FileText))
-                .shortcut(crate::platform::label("Cmd+V", "Ctrl+V"))
-                .build_compact(&palette)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.paste_clipboard(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                })),
-        )
-        .child(
-            item("term-ctx-select-all", "Select all", None)
-                .build_compact(&palette)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.select_all_active(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                })),
-        )
-        .child(context_menu_separator(&palette))
-        .child(
-            item("term-ctx-clear", "Clear scrollback", Some(IconName::Delete))
-                .build_compact(&palette)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.clear_active(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                })),
-        )
-        .into_any_element();
-    let dismiss_ent = cx.entity();
-    let anchor = div().absolute().left(px(left)).top(px(top));
-    render_anchored_popover(
-        "term-context-menu",
-        anchor,
-        card,
-        move |cx| {
-            dismiss_ent.update(cx, |this, cx| {
-                if this.context_menu_pos.take().is_some() {
-                    cx.notify();
-                    true
-                } else {
-                    false
-                }
-            })
-        },
-        cx,
-    )
+    let groups = vec![
+        vec![
+            item("term-ctx-copy", "Copy", |dock, cx| dock.copy_selection(cx))
+                .icon(IconName::Copy)
+                .keys(crate::platform::label("Cmd+C", "Ctrl+Shift+C")),
+            item("term-ctx-paste", "Paste", TerminalDock::paste_clipboard)
+                .icon(IconName::FileText)
+                .keys(crate::platform::label("Cmd+V", "Ctrl+V")),
+            item(
+                "term-ctx-select-all",
+                "Select all",
+                TerminalDock::select_all_active,
+            ),
+        ],
+        vec![
+            item(
+                "term-ctx-clear",
+                "Clear scrollback",
+                TerminalDock::clear_active,
+            )
+            .icon(IconName::Delete),
+        ],
+    ];
+    let close = closing(&cx.entity(), |dock| dock.context_menu_pos.take().is_some());
+    ContextMenu::new("term-context-menu", pos.into(), groups)
+        .width(204.0)
+        .render(palette, window, close, cx)
 }
 
 pub(super) fn render_paste_guard_bar(
-    pending_text: &str,
+    dock: &TerminalDock,
     palette: SagePalette,
     cx: &mut Context<TerminalDock>,
-) -> AnyElement {
-    let lines: Vec<&str> = pending_text.lines().collect();
-    let total_lines = lines.len().max(1);
-    let preview: String = lines
-        .iter()
-        .take(MAX_PASTE_PREVIEW_LINES)
-        .map(|line| {
-            let trimmed: String = line.chars().take(MAX_PASTE_PREVIEW_CHARS).collect();
-            if line.chars().count() > MAX_PASTE_PREVIEW_CHARS {
-                format!("{trimmed}…")
-            } else {
-                trimmed
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let extra = total_lines.saturating_sub(MAX_PASTE_PREVIEW_LINES);
-
-    v_flex()
+) -> Option<impl IntoElement> {
+    let text = dock.pending_paste.as_deref()?;
+    let total = text.lines().count().max(1);
+    let shown = text.lines().take(MAX_PASTE_PREVIEW_LINES).map(|line| {
+        let cut = line.char_indices().nth(MAX_PASTE_PREVIEW_CHARS);
+        cut.map_or_else(|| line.to_owned(), |(at, _)| format!("{}…", &line[..at]))
+    });
+    let mut preview = shown.collect::<Vec<_>>().join("\n");
+    if total > MAX_PASTE_PREVIEW_LINES {
+        let more = total - MAX_PASTE_PREVIEW_LINES;
+        preview.push_str(&format!("\n… +{more} more lines"));
+    }
+    let question = format!("Paste {total} lines into terminal? Each line may run immediately.");
+    let answer = |id: &'static str, label: &'static str, pastes: bool| {
+        Button::new(id)
+            .xsmall()
+            .label(label)
+            .on_click(cx.listener(move |dock, _, window, cx| {
+                if pastes {
+                    dock.confirm_pending_paste(cx);
+                }
+                dock.pending_paste = None;
+                window.focus(&dock.focus_handle, cx);
+                cx.notify();
+            }))
+    };
+    let bar = v_flex()
         .id("term-paste-guard-bar")
         .flex_shrink_0()
         .mx(px(10.0))
@@ -275,67 +202,28 @@ pub(super) fn render_paste_guard_bar(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             h_flex()
-                .items_center()
                 .justify_between()
                 .gap(px(8.0))
                 .child(
                     h_flex()
                         .gap(px(6.0))
-                        .items_center()
-                        .child(
-                            Icon::new(IconName::CircleAlert)
-                                .size(px(13.0))
-                                .text_color(palette.warning),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(palette.text_primary)
-                                .child(format!(
-                                    "Paste {total_lines} lines into terminal? Each line may run immediately."
-                                )),
-                        ),
+                        .child(tinted_icon(IconName::CircleAlert, 13.0, palette.warning))
+                        .child(words(12.0, palette.text_primary, question)),
                 )
                 .child(
                     h_flex()
                         .gap(px(6.0))
-                        .child(
-                            Button::new("term-paste-guard-cancel")
-                                .ghost()
-                                .xsmall()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.pending_paste = None;
-                                    window.focus(&this.focus_handle, cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("term-paste-guard-confirm")
-                                .primary()
-                                .xsmall()
-                                .label("Paste")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.confirm_pending_paste(cx);
-                                    window.focus(&this.focus_handle, cx);
-                                })),
-                        ),
+                        .child(answer("term-paste-guard-cancel", "Cancel", false).ghost())
+                        .child(answer("term-paste-guard-confirm", "Paste", true).primary()),
                 ),
         )
         .child(
-            div()
+            words(11.0, palette.text_secondary, preview)
                 .px(px(8.0))
                 .py(px(5.0))
                 .rounded(px(5.0))
                 .bg(palette.subcard)
-                .font_family(crate::theme::MONO_FONT_FAMILY)
-                .text_size(px(11.0))
-                .text_color(palette.text_secondary)
-                .child(if extra > 0 {
-                    format!("{preview}\n… +{extra} more lines")
-                } else {
-                    preview
-                }),
-        )
-        .into_any_element()
+                .font_family(MONO_FONT_FAMILY),
+        );
+    Some(bar)
 }

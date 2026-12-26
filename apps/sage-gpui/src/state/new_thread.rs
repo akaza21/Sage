@@ -18,6 +18,7 @@ use super::{
 };
 
 pub use carried_summary::CarriedLoad;
+pub(super) use carried_summary::without_carried_summary;
 
 #[derive(Default)]
 pub(super) struct NewThreadDraft {

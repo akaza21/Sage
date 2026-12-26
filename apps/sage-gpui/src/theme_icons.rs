@@ -2,13 +2,13 @@
 //! chrome SVGs, and monochrome alpha-mask SVG layers for clockwise-draining split-arc
 //! dual-limit quota rings and composer context rings (each layer tinted via `.text_color`).
 
+use crate::ui::words;
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnyElement, AssetSource, FontWeight, Hsla, Image, ImageFormat, ImageSource, IntoElement as _,
-    ObjectFit, ParentElement as _, SharedString, Styled as _, StyledImage as _, Svg, div, hsla,
-    img, px, svg,
+    AnyElement, AssetSource, FontWeight, Hsla, Image, ImageFormat, ImageSource, Img,
+    IntoElement as _, ObjectFit, SharedString, Styled as _, StyledImage as _, hsla, img, px, svg,
 };
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::HarnessMark;
@@ -72,7 +72,6 @@ gpui_kit_assets::icon_assets!(
         Lightbulb,
         List,
         ListChecks,
-        ListFilter,
         ListTree,
         ListX,
         Lock,
@@ -103,6 +102,8 @@ gpui_kit_assets::icon_assets!(
         Trash,
         Undo2,
         UnfoldVertical,
+        Volume2,
+        VolumeX,
         WholeWord,
         Wrench,
         X
@@ -113,7 +114,7 @@ pub struct SageAssets;
 
 impl AssetSource for SageAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = load_embedded_harness_svg(path) {
+        if let Some(bytes) = load_embedded_asset(path) {
             return Ok(Some(bytes));
         }
         if let Some(bytes) = SageExtraIcons.load(path)? {
@@ -125,7 +126,7 @@ impl AssetSource for SageAssets {
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         let mut paths = gpui_kit_assets::Assets.list(path)?;
         paths.extend(SageExtraIcons.list(path)?);
-        paths.extend(list_embedded_harness_svgs(path));
+        paths.extend(list_embedded_assets(path));
         paths.sort();
         paths.dedup();
         Ok(paths)
@@ -135,7 +136,7 @@ impl AssetSource for SageAssets {
 const ANTIGRAVITY_OFFICIAL_PNG: &[u8] =
     include_bytes!("../assets/harnesses/antigravity-official.png");
 
-const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 12] = [
+const EMBEDDED_ASSETS: [(&str, &[u8]); 14] = [
     (
         "harnesses/claude.svg",
         include_bytes!("../assets/harnesses/harness-claude.svg"),
@@ -153,12 +154,20 @@ const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 12] = [
         include_bytes!("../assets/harnesses/harness-opencode.svg"),
     ),
     (
-        "harnesses/sage-mark.svg",
-        include_bytes!("../assets/harnesses/sage-mark.svg"),
+        "icons/sage-36.png",
+        include_bytes!("../assets/icons/sage-36.png"),
     ),
     (
-        "chrome/chat-resources.svg",
-        include_bytes!("../assets/chrome/chat-resources.svg"),
+        "icons/sage-56.png",
+        include_bytes!("../assets/icons/sage-56.png"),
+    ),
+    (
+        "icons/sage-88.png",
+        include_bytes!("../assets/icons/sage-88.png"),
+    ),
+    (
+        "icons/sage-224.png",
+        include_bytes!("../assets/icons/sage-224.png"),
     ),
     (
         "chrome/history.svg",
@@ -197,10 +206,10 @@ pub fn antigravity_logo_image() -> Arc<Image> {
     }))
 }
 
-/// Resolves embedded Sage SVG assets AND monochrome dynamic ring layer SVGs
+/// Resolves embedded Sage assets AND monochrome dynamic ring layer SVGs
 /// (`ring/track.svg`, `ring/fill-{pct}.svg`, `split-ring/track.svg`,
 /// `split-ring/top-{used}.svg`, `split-ring/bot-{used}.svg`) for GPUI's `AssetSource`.
-pub fn load_embedded_harness_svg(path: &str) -> Option<Cow<'static, [u8]>> {
+pub fn load_embedded_asset(path: &str) -> Option<Cow<'static, [u8]>> {
     if path == "ring/track.svg" {
         return Some(Cow::Owned(build_context_ring_track_svg()));
     }
@@ -219,15 +228,15 @@ pub fn load_embedded_harness_svg(path: &str) -> Option<Cow<'static, [u8]>> {
             return Some(Cow::Owned(build(percent.parse::<u8>().ok()?.min(100))));
         }
     }
-    EMBEDDED_SVG_ASSETS
+    EMBEDDED_ASSETS
         .iter()
         .find(|(asset_path, _)| *asset_path == path)
         .map(|(_, bytes)| Cow::Borrowed(*bytes))
 }
 
-/// Lists all static embedded Sage SVG asset paths under `prefix`.
-pub fn list_embedded_harness_svgs(prefix: &str) -> Vec<SharedString> {
-    EMBEDDED_SVG_ASSETS
+/// Lists all static embedded Sage asset paths under `prefix`.
+pub fn list_embedded_assets(prefix: &str) -> Vec<SharedString> {
+    EMBEDDED_ASSETS
         .iter()
         .filter(|(asset_path, _)| asset_path.starts_with(prefix))
         .map(|(asset_path, _)| SharedString::from(*asset_path))
@@ -289,7 +298,7 @@ fn render_monogram_tile(letter: char, hue_seed: u32, size_px: f32, is_dark: bool
     let (bg, border, fg) = monogram_tile_colors(hue_seed, is_dark);
     let radius = (size_px * 0.28).max(3.0);
     let font_px = (size_px * 0.62).max(7.5);
-    div()
+    words(font_px, fg, letter.to_string())
         .size(px(size_px))
         .rounded(px(radius))
         .bg(bg)
@@ -299,11 +308,8 @@ fn render_monogram_tile(letter: char, hue_seed: u32, size_px: f32, is_dark: bool
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .text_size(px(font_px))
         .line_height(px(size_px))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(fg)
-        .child(letter.to_string())
         .into_any_element()
 }
 
@@ -317,19 +323,7 @@ pub fn render_harness_mark(
     is_dark: bool,
 ) -> AnyElement {
     match *mark {
-        HarnessMark::Brand(HarnessBrand::Antigravity) => {
-            img(ImageSource::Image(antigravity_logo_image()))
-                .size(px(size_px))
-                .object_fit(ObjectFit::Contain)
-                .flex_shrink_0()
-                .into_any_element()
-        }
-        HarnessMark::Brand(brand) => svg()
-            .path(curated_svg_path(brand).unwrap_or("harnesses/sage-mark.svg"))
-            .size(px(size_px))
-            .text_color(brand_color)
-            .flex_shrink_0()
-            .into_any_element(),
+        HarnessMark::Brand(brand) => harness_logo(brand, size_px, brand_color),
         HarnessMark::Monogram { letter, hue_seed } => {
             render_monogram_tile(letter, hue_seed, size_px, is_dark)
         }
@@ -340,28 +334,36 @@ pub fn render_harness_mark(
 /// unbranded (never a robot glyph). Preserved for non-subagent chrome callers.
 pub fn harness_brand_icon(brand: Option<HarnessBrand>, size_px: f32, color: Hsla) -> AnyElement {
     match brand {
-        Some(HarnessBrand::Antigravity) => img(ImageSource::Image(antigravity_logo_image()))
-            .size(px(size_px))
-            .object_fit(ObjectFit::Contain)
-            .flex_shrink_0()
-            .into_any_element(),
-        Some(b) => svg()
-            .path(curated_svg_path(b).unwrap_or("harnesses/sage-mark.svg"))
-            .size(px(size_px))
-            .text_color(color)
-            .flex_shrink_0()
-            .into_any_element(),
+        Some(brand) => harness_logo(brand, size_px, color),
         None => render_monogram_tile('A', 0, size_px, color.l > 0.5),
     }
 }
 
-/// Renders the Sage brand mark SVG at `size_px`.
-pub fn sage_mark_icon(size_px: f32, color: Hsla) -> Svg {
-    svg()
-        .path("harnesses/sage-mark.svg")
-        .size(px(size_px))
-        .text_color(color)
-        .flex_shrink_0()
+fn harness_logo(brand: HarnessBrand, size_px: f32, color: Hsla) -> AnyElement {
+    match curated_svg_path(brand) {
+        Some(path) => svg()
+            .path(path)
+            .size(px(size_px))
+            .text_color(color)
+            .flex_shrink_0()
+            .into_any_element(),
+        None => img(ImageSource::Image(antigravity_logo_image()))
+            .size(px(size_px))
+            .object_fit(ObjectFit::Contain)
+            .flex_shrink_0()
+            .into_any_element(),
+    }
+}
+
+/// Renders the Sage app icon at `size_px` from the picture closest to twice that size.
+pub fn sage_icon(size_px: f32) -> Img {
+    let picture = match size_px {
+        ..=18.0 => "icons/sage-36.png",
+        ..=28.0 => "icons/sage-56.png",
+        ..=44.0 => "icons/sage-88.png",
+        _ => "icons/sage-224.png",
+    };
+    img(picture).size(px(size_px)).flex_shrink_0()
 }
 
 fn build_context_ring_track_svg() -> Vec<u8> {

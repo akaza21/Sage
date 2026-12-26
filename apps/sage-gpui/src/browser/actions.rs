@@ -3,17 +3,36 @@
 use std::time::Duration;
 
 use gpui::{Context, KeyDownEvent, Window};
+use gpui_component::input::InputState;
 
 use super::cdp_input::key_input_from_gpui;
 use super::fetch;
 use super::omnibox::format_display_url;
 use super::preview_fallback::BrowserNavError;
 use super::viewport_hygiene::desktop_viewport_needs_sync;
+use super::warm_start::ViewportSpec;
 use super::worker::{StartMode, WorkerCommand};
 use super::{BrowserPane, DeviceViewport, EngineSurface};
 use crate::ui::toast;
 
 const RESIZE_SYNC_INTERVAL: Duration = Duration::from_millis(100);
+
+pub(super) fn select_all(input: &mut InputState, cx: &mut Context<InputState>) {
+    let len = input.text().len();
+    if len > 0 {
+        input.set_selected_range(0..len, cx);
+    }
+}
+
+pub(super) fn is_primary_chord(ev: &KeyDownEvent, key: &str) -> bool {
+    let m = &ev.keystroke.modifiers;
+    let primary = if cfg!(target_os = "macos") {
+        m.platform && !m.control
+    } else {
+        m.control && !m.platform
+    };
+    primary && !m.alt && !m.shift && ev.keystroke.key.eq_ignore_ascii_case(key)
+}
 
 impl BrowserPane {
     pub fn open_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -22,15 +41,11 @@ impl BrowserPane {
         }
         self.find_open = true;
         self.menu_open = false;
-        let has_query = self.find_input.update(cx, |inp, cx| {
+        self.find_input.update(cx, |inp, cx| {
             inp.focus(window, cx);
-            let len = inp.text().len();
-            if len > 0 {
-                inp.set_selected_range(0..len, cx);
-            }
-            len > 0
+            select_all(inp, cx);
         });
-        if has_query {
+        if !self.find_input.read(cx).value().is_empty() {
             self.run_find_in_page(cx);
         }
         cx.notify();
@@ -41,23 +56,24 @@ impl BrowserPane {
             return;
         }
         self.warm_start(cx);
-        // LL1/KK20: expand host-only display to the full URL and select-all synchronously on focus
-        // before any following key event is dispatched so immediate typing replaces the URL.
+        self.show_full_url(window, cx);
+        self.url_focused = true;
+        self.url_input.update(cx, |inp, cx| {
+            inp.focus(window, cx);
+            select_all(inp, cx);
+        });
+        cx.notify();
+    }
+
+    /// LL1/KK20: expand host-only display to the full URL and select-all synchronously on focus
+    /// before any following key event is dispatched so immediate typing replaces the URL.
+    pub(super) fn show_full_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.url_dirty
             && let Some(full) = self.current_url.clone()
             && self.url_input.read(cx).value().as_str() != full.as_str()
         {
             self.set_url_input_value(full, window, cx);
         }
-        self.url_focused = true;
-        self.url_input.update(cx, |inp, cx| {
-            inp.focus(window, cx);
-            let len = inp.text().len();
-            if len > 0 {
-                inp.set_selected_range(0..len, cx);
-            }
-        });
-        cx.notify();
     }
 
     pub fn load_url(&mut self, raw: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -94,11 +110,16 @@ impl BrowserPane {
         self.set_url_input_value(display, window, cx);
         self.current_url = Some(normalized.clone());
         if browser_had_focus {
-            self.pending_preview_focus = true;
-            window.focus(&self.pane_focus, cx);
+            self.take_keyboard(window, cx);
         }
         self.navigate_live_or_fallback(normalized, cx);
         self.sync_tab_meta(cx);
+    }
+
+    pub(crate) fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_preview_focus = true;
+        window.focus(&self.pane_focus, cx);
+        cx.notify();
     }
 
     pub(super) fn send_worker(&self, cmd: WorkerCommand) {
@@ -147,8 +168,7 @@ impl BrowserPane {
             return;
         }
         if self.worker.is_none() {
-            self.last_synced_desktop_vp = Some((next.css_width, next.css_height));
-            self.last_synced_display_scale = next.display_scale;
+            self.remember_synced_viewport(&next);
             return;
         }
         if !self.visible || self.frozen {
@@ -161,14 +181,15 @@ impl BrowserPane {
         self.send_desktop_viewport(next, cx);
     }
 
-    fn send_desktop_viewport(
-        &mut self,
-        vp: super::warm_start::ViewportSpec,
-        cx: &mut Context<Self>,
-    ) {
-        self.clear_resize_state();
-        self.last_synced_desktop_vp = Some((vp.css_width, vp.css_height));
+    fn remember_synced_viewport(&mut self, vp: &ViewportSpec) {
+        self.last_synced_desktop_vp =
+            (self.viewport == DeviceViewport::Desktop).then_some((vp.css_width, vp.css_height));
         self.last_synced_display_scale = vp.display_scale;
+    }
+
+    fn send_desktop_viewport(&mut self, vp: ViewportSpec, cx: &mut Context<Self>) {
+        self.clear_resize_state();
+        self.remember_synced_viewport(&vp);
         self.send_worker(WorkerCommand::SetViewport(vp));
         self.resize_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESIZE_SYNC_INTERVAL).await;
@@ -331,9 +352,7 @@ impl BrowserPane {
     fn apply_viewport_change(&mut self, cx: &mut Context<Self>) {
         self.clear_resize_state();
         let viewport = self.effective_viewport();
-        self.last_synced_desktop_vp = (self.viewport == DeviceViewport::Desktop)
-            .then_some((viewport.css_width, viewport.css_height));
-        self.last_synced_display_scale = viewport.display_scale;
+        self.remember_synced_viewport(&viewport);
         self.send_worker(WorkerCommand::SetViewport(viewport));
         cx.notify();
     }
@@ -403,13 +422,7 @@ impl BrowserPane {
         if self.intercept_sandbox_copy(ev) {
             return true;
         }
-        let m = &ev.keystroke.modifiers;
-        let primary = if cfg!(target_os = "macos") {
-            m.platform && !m.control
-        } else {
-            m.control && !m.platform
-        };
-        if primary && !m.alt && !m.shift && ev.keystroke.key.eq_ignore_ascii_case("v") {
+        if is_primary_chord(ev, "v") {
             if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                 return self.dispatch_text_input(&text, cx);
             }

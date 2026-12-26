@@ -146,10 +146,6 @@ pub struct CodexAdapter {
     runtime_version: String,
     capability_ceiling: CuratedCapabilityCeiling,
     observed_build_characterisation: Option<sage_domain::harness::HarnessCharacterisation>,
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    desktop_fixture: bool,
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    desktop_fixture_lists_models: bool,
     pending: Vec<(u64, RequestKind)>,
     negotiated: Option<NegotiatedMethods>,
     external_thread_id: Option<ExternalId>,

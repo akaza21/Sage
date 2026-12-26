@@ -2,7 +2,6 @@ use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::lifecycle::TurnState;
 
 use super::super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
-use super::shape::IngestMode;
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(super) fn accept_turn_started(
@@ -31,13 +30,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let batch = match self.adapter.answers_delivered(&self.resources) {
             Ok(Some(batch)) => batch,
             Ok(None) => return Ok(false),
-            Err(error) => {
-                self.teardown = true;
-                return Err(error.into());
-            }
+            Err(error) => return Err(self.fail(error)),
         };
-        self.accept_batch(batch, now_millis, IngestMode::Deferred)
-            .await?;
+        self.accept_batch(batch, now_millis).await?;
         Ok(true)
     }
 
@@ -46,12 +41,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let client_message_id = self.intent.active_turn.client_message_id.clone();
         let batch = match self.adapter.adopt_turn(client_message_id, &self.resources) {
             Ok(batch) => batch,
-            Err(error) => {
-                self.teardown = true;
-                return Err(error.into());
-            }
+            Err(error) => return Err(self.fail(error)),
         };
-        self.accept_batch(batch, now_millis, IngestMode::Deferred)
-            .await
+        self.accept_batch(batch, now_millis).await
     }
 }

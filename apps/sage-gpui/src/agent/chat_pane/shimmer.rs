@@ -49,7 +49,7 @@ pub(super) fn render_shimmer_text(
     live: bool,
     phase: f32,
     base: Hsla,
-    glow: Hsla,
+    palette: &SagePalette,
 ) -> AnyElement {
     if !live || text.is_empty() {
         return div().child(text.to_owned()).into_any_element();
@@ -58,6 +58,11 @@ pub(super) fn render_shimmer_text(
     if char_count == 0 {
         return div().child(text.to_owned()).into_any_element();
     }
+    let glow = if palette.is_dark {
+        hsla(0.0, 0.0, 0.98, 1.0)
+    } else {
+        palette.accent
+    };
     let denom = (char_count.saturating_sub(1)).max(1) as f32;
     let center = -0.22 + phase.clamp(0.0, 1.0) * 1.44;
     let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::with_capacity(12);
@@ -117,11 +122,6 @@ pub(super) fn render_working_turn_indicator(
     shimmer_phase: f32,
     palette: &SagePalette,
 ) -> AnyElement {
-    let glow = if palette.is_dark {
-        hsla(0.0, 0.0, 0.98, 1.0)
-    } else {
-        palette.accent
-    };
     h_flex()
         .gap(px(6.0))
         .items_center()
@@ -138,7 +138,7 @@ pub(super) fn render_working_turn_indicator(
             true,
             shimmer_phase,
             palette.text_muted,
-            glow,
+            palette,
         ))
         .into_any_element()
 }

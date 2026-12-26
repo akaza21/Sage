@@ -1,7 +1,7 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_acp_core::ProjectionChangedV1;
 use sage_core::error::AppResult;
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,26 +45,17 @@ fn claim_in(connection: &Connection, notice: &ProjectionChangedV1) -> AppResult<
                 notice.project_id.as_str(),
                 notice.chat_id.as_str()
             ],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, bool>(2)?,
-                ))
-            },
+            |row| <(i64, String, bool)>::try_from(row),
         )
         .db()?
         .collect::<Result<Vec<_>, _>>()
         .db()?;
     let mut claimed = Vec::with_capacity(rows.len());
     for (id, kind, actionable) in rows {
-        if connection
-            .execute(
-                "UPDATE turn_notification_receipts SET claimed=1 WHERE id=?1 AND claimed=0",
-                [id],
-            )
-            .db()?
-            == 1
+        if connection.run(
+            "UPDATE turn_notification_receipts SET claimed=1 WHERE id=?1 AND claimed=0",
+            [id],
+        )? == 1
         {
             let event = match kind.as_str() {
                 "completed" => Event::Completed,
@@ -84,12 +75,10 @@ pub fn retire_pending(database: &Database) -> AppResult<usize> {
 }
 
 fn retire_pending_in(connection: &Connection) -> AppResult<usize> {
-    connection
-        .execute(
-            "UPDATE turn_notification_receipts SET claimed=1 WHERE claimed=0",
-            [],
-        )
-        .db()
+    connection.run(
+        "UPDATE turn_notification_receipts SET claimed=1 WHERE claimed=0",
+        [],
+    )
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -104,18 +93,15 @@ pub fn target(database: &Database, id: i64) -> AppResult<Option<OpenChat>> {
 }
 
 fn target_in(connection: &Connection, id: i64) -> AppResult<Option<OpenChat>> {
-    connection
-        .query_row(
-            "SELECT c.project_id,c.id FROM turn_notification_receipts r JOIN chats c ON c.id=r.chat_id
+    connection.maybe(
+        "SELECT c.project_id,c.id FROM turn_notification_receipts r JOIN chats c ON c.id=r.chat_id
          JOIN turns t ON t.id=r.turn_id AND t.chat_id=c.id WHERE r.id=?1",
-            [id],
-            |row| {
-                Ok(OpenChat {
-                    project_id: row.get(0)?,
-                    chat_id: row.get(1)?,
-                })
-            },
-        )
-        .optional()
-        .db()
+        [id],
+        |row| {
+            Ok(OpenChat {
+                project_id: row.get(0)?,
+                chat_id: row.get(1)?,
+            })
+        },
+    )
 }

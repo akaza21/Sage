@@ -197,6 +197,7 @@ impl WorkbenchState {
     pub(super) fn finish_created_chat(
         &mut self,
         from_draft: bool,
+        draft_tabs: Vec<u64>,
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> String {
@@ -212,6 +213,9 @@ impl WorkbenchState {
         if !had_draft_sel {
             self.apply_new_chat_defaults_to_chat(&chat_id, cx);
         }
+        if let Some(project) = self.active_project.as_ref().map(|p| p.id.clone()) {
+            self.give_browser_tabs(draft_tabs, &chat_id, &project);
+        }
         chat_id
     }
 
@@ -222,12 +226,8 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let from_draft = self.active_chat_id.is_none();
-        let choice = self.chat_selections.get(DRAFT_CHAT_KEY).cloned();
-        let active = self.ensure_project_active(project_id, cx);
-        if let Some(choice) = choice {
-            self.insert_chat_selection(DRAFT_CHAT_KEY.to_owned(), choice);
-        }
-        if !active {
+        let tabs = self.browser_tabs_of_draft();
+        if !self.ensure_project_active(project_id, cx) {
             return None;
         }
         let host_id = self.active_host_id();
@@ -235,18 +235,19 @@ impl WorkbenchState {
             self.spawn_remote_chat_creation(host_id, Some(project_id.to_owned()), from_draft, cx);
             return None;
         }
-        self.create_local_chat_sync(host_id, Some(project_id), from_draft, cx)
+        self.create_local_chat_sync(host_id, Some(project_id), from_draft, tabs, cx)
     }
 
     /// Creates a standalone chat without requiring a registered user project folder.
     pub fn create_private_chat(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let from_draft = self.active_chat_id.is_none();
+        let tabs = self.browser_tabs_of_draft();
         let host_id = self.active_host_id();
         if host_id.is_remote() {
             self.spawn_remote_chat_creation(host_id, None, from_draft, cx);
             return None;
         }
-        self.create_local_chat_sync(host_id, None, from_draft, cx)
+        self.create_local_chat_sync(host_id, None, from_draft, tabs, cx)
     }
 
     fn create_local_chat_sync(
@@ -254,26 +255,20 @@ impl WorkbenchState {
         host_id: sage_host_protocol::id::HostId,
         project_id: Option<&str>,
         from_draft: bool,
+        draft_tabs: Vec<u64>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        self.runtime
-            .create_chat_for_host(host_id, project_id, None)
-            .map(|id| self.finish_created_chat(from_draft, id, cx))
-            .map_err(|err| {
-                self.push_toast(format!("Could not create chat: {err}"), true);
+        match self.runtime.create_chat_for_host(host_id, project_id, None) {
+            Ok(chat_id) => Some(self.finish_created_chat(from_draft, draft_tabs, chat_id, cx)),
+            Err(err) => {
+                self.push_toast(
+                    format!("Could not create chat. {}", err.public_message()),
+                    true,
+                );
                 cx.notify();
-            })
-            .ok()
-    }
-
-    pub fn create_chat_in_active_project(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        if self.is_active_project_private() {
-            return self.create_private_chat(cx);
+                None
+            }
         }
-        let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
-            return self.create_private_chat(cx);
-        };
-        self.create_chat_in_project(&project_id, cx)
     }
 
     /// Idempotently pins `chat_id` when `sidebar_auto_pin` is enabled and updates local rail state.

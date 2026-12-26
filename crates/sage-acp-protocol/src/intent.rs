@@ -28,8 +28,6 @@ pub use tool_execution::{SpillRef, TOOL_OUTPUT_HEAD_BYTES, TOOL_PROGRESS_BYTES, 
 
 pub type BindingId = RequiredText<512>;
 pub type ModelId = RequiredText<512>;
-/// A thinking level chosen before a session exists.
-pub type EffortId = RequiredText<64>;
 pub type ExternalId = RequiredText<512>;
 pub type PageCursor = RequiredText<512>;
 

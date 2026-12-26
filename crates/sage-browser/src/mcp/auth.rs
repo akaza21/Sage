@@ -19,6 +19,16 @@ impl BrowserMcpToken {
         }
         Ok(Self(value))
     }
+
+    fn matches(&self, digest: &[u8; 32]) -> bool {
+        let diff = Sha256::digest(self.0.as_bytes())
+            .iter()
+            .zip(digest)
+            .fold(0_u8, |differs, (one, other)| {
+                differs | std::hint::black_box(one ^ other)
+            });
+        std::hint::black_box(diff) == 0
+    }
 }
 
 impl<P: BrowserCapability> BrowserMcpServer<P> {
@@ -37,15 +47,13 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         {
             return Err(BrowserMcpError::Expired);
         }
-        let candidate: [u8; 32] = Sha256::digest(token.0.as_bytes()).into();
-        if ct_eq_digest(&self.token_digest, &candidate) {
-            self.connected = true;
-            self.accepted_connections = 1;
-            self.token_digest.fill(0);
-            Ok(())
-        } else {
-            Err(BrowserMcpError::Unauthorized)
+        if !token.matches(&self.token_digest) {
+            return Err(BrowserMcpError::Unauthorized);
         }
+        self.connected = true;
+        self.accepted_connections = 1;
+        self.token_digest.fill(0);
+        Ok(())
     }
 
     pub fn reconnect(
@@ -59,11 +67,10 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         if self.accepted_connections >= MAX_SESSION_CONNECTIONS {
             return Err(BrowserMcpError::Unavailable);
         }
-        let Some(digest) = self.reconnect_digest else {
-            return Err(BrowserMcpError::Unauthorized);
-        };
-        let candidate: [u8; 32] = Sha256::digest(token.0.as_bytes()).into();
-        if !ct_eq_digest(&digest, &candidate) {
+        if !self
+            .reconnect_digest
+            .is_some_and(|digest| token.matches(&digest))
+        {
             return Err(BrowserMcpError::Unauthorized);
         }
         self.accepted_connections += 1;
@@ -73,12 +80,4 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
     pub(crate) fn supports_reconnect(&self) -> bool {
         self.reconnect_digest.is_some()
     }
-}
-
-fn ct_eq_digest(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    let mut diff = 0_u8;
-    for (&lhs, &rhs) in a.iter().zip(b.iter()) {
-        diff |= std::hint::black_box(lhs ^ rhs);
-    }
-    std::hint::black_box(diff) == 0
 }

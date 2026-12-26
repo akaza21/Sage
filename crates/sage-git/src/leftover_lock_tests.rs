@@ -6,7 +6,7 @@ use std::{
 };
 
 use sage_core::error::AppResult;
-use sage_domain::{file_operations::GitFileMutationAction, resource::ResourceRef};
+use sage_domain::file_operations::GitFileMutationAction;
 use sage_test_support::{temp_dir::TestTempDir, test_wait};
 use sage_workspace::Workspace;
 
@@ -14,19 +14,15 @@ use crate::{
     GitProcessPolicy,
     cli::run_git_with_policy,
     process::{GitRootAuthority, run_cancellable, trust_repository_config_for_test},
-    test_fixture::{git, git_stdout},
+    test_fixture::{commit_file, git, git_stdout, init},
 };
 
 fn repository_with_a_slow_filter() -> (TestTempDir, PathBuf, PathBuf) {
     let base = TestTempDir::new_canonical("sage-git-lock");
     let (main, linked) = (base.join("main"), base.join("linked"));
     fs::create_dir_all(&main).unwrap();
-    git(&main, &["init", "-q"]);
-    git(&main, &["config", "user.email", "sage@example.invalid"]);
-    git(&main, &["config", "user.name", "Sage Test"]);
-    fs::write(main.join(".gitattributes"), "*.slow filter=slow\n").unwrap();
-    git(&main, &["add", "."]);
-    git(&main, &["commit", "-qm", "seed"]);
+    init(&main);
+    commit_file(&main, ".gitattributes", "*.slow filter=slow\n");
     git(&main, &["worktree", "add", "-q", "../linked"]);
     let clean = "echo > filtering; sleep 100";
     git(&main, &["config", "filter.slow.clean", clean]);
@@ -60,10 +56,7 @@ fn stop_while_filtering(root: &Path, args: &[&str]) {
 
 fn stage(root: &Path) -> AppResult<usize> {
     let workspace = Workspace::open("project", "root", root).unwrap();
-    let resource = ResourceRef {
-        root_id: "root".into(),
-        relative_path: "b.txt".into(),
-    };
+    let resource = workspace.resource("b.txt").unwrap();
     test_wait::guarded(
         "staging",
         crate::batch::mutate_paths(&workspace, &[resource], GitFileMutationAction::Stage),

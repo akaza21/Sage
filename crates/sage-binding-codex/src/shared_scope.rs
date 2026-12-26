@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use sage_acp_core::ScopePolicy;
+use sage_acp_core::{MessageFields, ScopePolicy};
 
 pub struct CodexScope;
 
@@ -23,7 +23,7 @@ impl ScopePolicy for CodexScope {
 
     fn child_announced<'a>(&self, frame: &'a Value) -> Option<&'a str> {
         if !matches!(
-            frame.get("method").and_then(Value::as_str),
+            frame.text("method"),
             Some("item/started" | "item/completed")
         ) {
             return None;
@@ -39,7 +39,7 @@ impl ScopePolicy for CodexScope {
     }
 
     fn request_resolved<'a>(&self, frame: &'a Value) -> Option<&'a Value> {
-        if frame.get("method").and_then(Value::as_str) != Some("serverRequest/resolved") {
+        if frame.text("method") != Some("serverRequest/resolved") {
             return None;
         }
         frame.get("params")?.get("requestId")
@@ -47,7 +47,7 @@ impl ScopePolicy for CodexScope {
 
     fn thread_released<'a>(&self, frame: &'a Value) -> Option<&'a str> {
         if !matches!(
-            frame.get("method").and_then(Value::as_str),
+            frame.text("method"),
             Some("thread/unsubscribe" | "thread/archive")
         ) {
             return None;
@@ -56,7 +56,7 @@ impl ScopePolicy for CodexScope {
     }
 
     fn thread_closed<'a>(&self, frame: &'a Value) -> Option<&'a str> {
-        if frame.get("method").and_then(Value::as_str) != Some("thread/closed") {
+        if frame.text("method") != Some("thread/closed") {
             return None;
         }
         frame.get("params")?.get("threadId")?.as_str()

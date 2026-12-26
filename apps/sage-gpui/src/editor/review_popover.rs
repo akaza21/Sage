@@ -1,7 +1,4 @@
-use gpui::{
-    App, Context, Entity, FocusHandle, Pixels, StyleRefinement, Subscription, Window, div,
-    prelude::*, px,
-};
+use gpui::{App, Context, Entity, Pixels, Subscription, Window, div, prelude::*, px};
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::{EditorChatPopoverMode, HarnessMark};
@@ -10,7 +7,7 @@ use super::review_parts::{render_pill, set_popover_mode};
 use crate::agent::{ChatPane, ChatSlot, EDITOR_CHAT_WIDTH};
 use crate::state::WorkbenchState;
 use crate::theme::harness_mark;
-use crate::ui::{cached_unless_screen_reader, ghost_icon_button};
+use crate::ui::{ghost_icon_button, words};
 
 const FLOATING_HEIGHT: Pixels = px(420.0);
 const FLOATING_HEIGHT_WITH_REQUEST: Pixels = px(640.0);
@@ -18,7 +15,7 @@ const AROUND_FLOATING_CHAT: Pixels = px(100.0);
 
 pub(super) struct ReviewPopover {
     state: Entity<WorkbenchState>,
-    chat: Entity<ChatPane>,
+    pub(super) chat: Entity<ChatPane>,
     _state_sub: Subscription,
 }
 
@@ -39,11 +36,6 @@ impl ReviewPopover {
 
     pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         self.chat.read(cx).has_keyboard(window, cx)
-    }
-
-    pub(super) fn composer_focus(&self, cx: &App) -> FocusHandle {
-        let composer = self.chat.read(cx).composer.read(cx);
-        composer.textarea_focus_handle(cx)
     }
 }
 
@@ -96,14 +88,11 @@ impl Render for ReviewPopover {
             .border_color(palette.hairline)
             .child(mark)
             .child(
-                div()
+                words(13.0, palette.text_primary, title)
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0))
-                    .font_medium()
-                    .text_color(palette.text_primary)
-                    .child(title),
+                    .font_medium(),
             )
             .child(
                 ghost_icon_button("rev-pop-open", AssetIcon::ArrowUpRight, "Open in Agent")
@@ -135,11 +124,12 @@ impl Render for ReviewPopover {
             .overflow_hidden()
             .border_1()
             .child(header)
-            .child(div().flex_1().min_h_0().child(cached_unless_screen_reader(
-                self.chat.clone(),
-                StyleRefinement::default().size_full(),
-                window,
-            )));
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(ChatPane::render_cached(&self.chat, window, cx)),
+            );
         if mode == EditorChatPopoverMode::Docked {
             card.size_full()
                 .rounded(px(8.0))

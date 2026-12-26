@@ -1,28 +1,21 @@
-//! Tier 1 Pure-Rust zero-Chromium declarative native GPUI Widgets & Charts (`kind: "widget"`).
-//!
-//! Renders validated [`sage_core::widget_spec::WidgetSpec`] JSON using native GPUI elements and
-//! `gpui_component::chart` (`BarChart`, `LineChart`, `AreaChart`, `PieChart`) with keyed
-//! per-artifact parse caching, local interaction state, and guarded composer-only actions.
-
-pub mod charts;
-mod data_controls;
+mod charts;
+mod controls;
 mod nodes;
 mod state;
 mod table;
 
 use gpui::{
-    AnyElement, App, Entity, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, App, Div, Entity, FontWeight, SharedString, Stateful, Window, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_core::widget_spec::WidgetSpecError;
+use gpui_component::{IconName, h_flex, v_flex};
+use sage_core::widget_spec::{WidgetSpec, WidgetSpecError};
 
+use self::nodes::Painter;
 use self::state::WidgetLocalState;
-pub use self::state::{sort_table_row_indices, stage_widget_action_prompt};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::{tinted_icon, words};
 
-/// Entry point wired from `artifact_body.rs` for `ArtifactKind::Widget`.
 pub fn render_widget_artifact(
     artifact_id: &str,
     json: &str,
@@ -39,80 +32,66 @@ pub fn render_widget_artifact(
 }
 
 #[derive(IntoElement)]
-pub struct WidgetArtifactView {
-    pub artifact_id: String,
-    pub json: String,
-    pub state: Entity<WorkbenchState>,
-    pub palette: SagePalette,
+struct WidgetArtifactView {
+    artifact_id: String,
+    json: String,
+    state: Entity<WorkbenchState>,
+    palette: SagePalette,
 }
 
 impl RenderOnce for WidgetArtifactView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = self.palette;
-        let local = window.use_keyed_state(
-            SharedString::from(format!("sage-widget-state-{}", self.artifact_id)),
-            cx,
-            |_, _| WidgetLocalState::default(),
-        );
-        let parsed = local.update(cx, |st, _| st.resolve_spec(&self.json));
-        let spec = match &parsed {
-            Ok(spec) => spec,
-            Err(err) => return render_error_card(&self.artifact_id, err, &p),
-        };
-
-        let header = (spec.title.is_some() || spec.subtitle.is_some()).then(|| {
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap(px(2.0))
-                .pb(px(6.0))
-                .border_b_1()
-                .border_color(p.hairline)
-                .when_some(spec.title.as_deref(), |d, t| {
-                    d.child(
-                        div()
-                            .text_size(px(15.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(t.to_owned()),
-                    )
-                })
-                .when_some(spec.subtitle.as_deref(), |d, s| {
-                    d.child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(p.text_muted)
-                            .child(s.to_owned()),
-                    )
-                })
-        });
-
-        let rctx = nodes::RenderCtx {
-            artifact_id: &self.artifact_id,
-            local: &local,
-            state: &self.state,
-            p: &p,
-        };
-        let root_el = nodes::render_node(&spec.root, "0", &rctx, cx);
-
-        v_flex()
-            .id(SharedString::from(format!(
-                "rp-widget-{}",
-                self.artifact_id
-            )))
-            .debug_selector(|| "rp-widget-root".into())
-            .w_full()
-            .min_w_0()
-            .gap(px(10.0))
-            .when_some(header, |d, h| d.child(h))
-            .child(root_el)
-            .into_any_element()
+        let (id, p) = (&self.artifact_id, self.palette);
+        let key = SharedString::from(format!("sage-widget-state-{id}"));
+        let local = window.use_keyed_state(key, cx, |_, _| WidgetLocalState::default());
+        match local.update(cx, |local, _| local.spec_of(&self.json)) {
+            Ok(spec) => {
+                let painter = Painter {
+                    artifact_id: id,
+                    local: &local,
+                    state: &self.state,
+                    p,
+                    cx,
+                };
+                v_flex()
+                    .id(SharedString::from(format!("rp-widget-{id}")))
+                    .debug_selector(|| "rp-widget-root".into())
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(10.0))
+                    .children(render_header(&spec, p))
+                    .child(painter.node(&spec.root, "0"))
+            }
+            Err(error) => render_error_card(id, &error, p),
+        }
     }
 }
 
-fn render_error_card(artifact_id: &str, err: &WidgetSpecError, p: &SagePalette) -> AnyElement {
+fn render_header(spec: &WidgetSpec, p: SagePalette) -> Option<impl IntoElement> {
+    let title = spec
+        .title
+        .clone()
+        .map(|title| words(15.0, p.text_primary, title).font_weight(FontWeight::SEMIBOLD));
+    let subtitle = spec.subtitle.clone();
+    let subtitle = subtitle.map(|subtitle| words(12.0, p.text_muted, subtitle));
+    (title.is_some() || subtitle.is_some()).then(|| {
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(2.0))
+            .pb(px(6.0))
+            .border_b_1()
+            .border_color(p.hairline)
+            .children(title)
+            .children(subtitle)
+    })
+}
+
+fn render_error_card(id: &str, error: &WidgetSpecError, p: SagePalette) -> Stateful<Div> {
+    let title = words(13.0, p.danger, "Invalid widget specification");
+    let hint = "Switch to Code view to inspect or fix the widget JSON.";
     v_flex()
-        .id(SharedString::from(format!("rp-widget-err-{artifact_id}")))
+        .id(SharedString::from(format!("rp-widget-err-{id}")))
         .debug_selector(|| "rp-widget-error".into())
         .w_full()
         .min_w_0()
@@ -124,32 +103,10 @@ fn render_error_card(artifact_id: &str, err: &WidgetSpecError, p: &SagePalette) 
         .border_color(p.danger)
         .child(
             h_flex()
-                .items_center()
                 .gap(px(6.0))
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(px(14.0))
-                        .text_color(p.danger),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.danger)
-                        .child("Invalid widget specification"),
-                ),
+                .child(tinted_icon(IconName::TriangleAlert, 14.0, p.danger))
+                .child(title.font_weight(FontWeight::SEMIBOLD)),
         )
-        .child(
-            div()
-                .text_size(px(12.0))
-                .text_color(p.text_primary)
-                .child(err.to_string()),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(p.text_muted)
-                .child("Switch to Code view to inspect or fix the widget JSON."),
-        )
-        .into_any_element()
+        .child(words(12.0, p.text_primary, error.to_string()))
+        .child(words(11.0, p.text_muted, hint))
 }

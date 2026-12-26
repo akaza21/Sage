@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
@@ -7,9 +7,12 @@ use sage_acp_protocol::{
 };
 
 use super::{
-    BeginCancelCommand, MutationDisposition, StoreError, TurnMutation,
-    facts::{append_fact_payload, entity_revision_from_i64, projection_from_i64},
-    send::{parse_delivery_state, parse_turn_state, transition_turn_in},
+    BeginCancelCommand, StoreError, TurnMutation,
+    facts::{SessionWrite, commit, entity_revision_from_i64},
+    rows::Rows,
+    send::{StoredTurn, transition_turn_in},
+    state::StoredName,
+    store_error::require,
 };
 
 pub fn begin_cancel(
@@ -18,9 +21,7 @@ pub fn begin_cancel(
 ) -> Result<TurnMutation, StoreError> {
     let transaction = connection.transaction()?;
     let mutation = begin_cancel_in(&transaction, command)?;
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
+    commit(transaction)?;
     Ok(mutation)
 }
 
@@ -32,23 +33,19 @@ pub fn turn_is_terminal(
     session_id: &SageAgentSessionId,
     turn_id: &SageTurnId,
 ) -> Result<bool, StoreError> {
-    let state: Option<String> = database
-        .connection()
-        .query_row(
-            "SELECT state FROM turns
+    let state: Option<String> = database.connection().maybe(
+        "SELECT state FROM turns
              WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4",
-            params![
-                turn_id.as_str(),
-                project_id.as_str(),
-                chat_id.as_str(),
-                session_id.as_str()
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
+        params![
+            turn_id.as_str(),
+            project_id.as_str(),
+            chat_id.as_str(),
+            session_id.as_str()
+        ],
+    )?;
     Ok(state
         .as_deref()
-        .map(parse_turn_state)
+        .map(TurnState::stored)
         .transpose()?
         .is_some_and(TurnState::is_terminal))
 }
@@ -58,24 +55,9 @@ pub(super) fn begin_cancel_in(
     command: BeginCancelCommand,
 ) -> Result<TurnMutation, StoreError> {
     let turn = &command.turn;
-    let (state_text, delivery_text, revision): (String, String, i64) = transaction
-        .query_row(
-            "SELECT state,delivery_state,revision FROM turns
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND id=?5",
-            params![
-                turn.project_id.as_str(),
-                turn.chat_id.as_str(),
-                turn.session_id.as_str(),
-                turn.runtime_epoch.get() as i64,
-                turn.turn_id.as_str()
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?
-        .ok_or(StoreError::Conflict { resource: "turn" })?;
-    let state = parse_turn_state(&state_text)?;
-    let delivery = parse_delivery_state(&delivery_text)?;
-    let revision = entity_revision_from_i64(revision)?;
+    let stored = StoredTurn::load(transaction, turn, turn.owner.runtime_epoch)?;
+    let (state, delivery) = (stored.state, stored.delivery);
+    let revision = entity_revision_from_i64(stored.revision)?;
     if state == TurnState::Cancelling {
         let (original_revision, resulting_revision) =
             cancel_intent_revisions(transaction, &command)?;
@@ -83,35 +65,16 @@ pub(super) fn begin_cancel_in(
             return Err(StoreError::Corrupt("turn cancel intent outcome"));
         }
         if turn.expected_revision != revision && turn.expected_revision != original_revision {
-            return Err(StoreError::Conflict {
-                resource: "turnRevision",
-            });
+            return Err(StoreError::Conflict("turnRevision"));
         }
-        let projection: i64 = transaction.query_row(
-            "SELECT projection_revision FROM agent_sessions WHERE id=?1",
-            [turn.session_id.as_str()],
-            |row| row.get(0),
-        )?;
-        return Ok(TurnMutation {
-            state,
-            delivery_state: delivery,
-            revision,
-            projection_revision: projection_from_i64(projection)?,
-            disposition: MutationDisposition::Duplicate,
-        });
+        return stored.duplicate(transaction, turn.owner.session_id.as_str());
     }
     if state.is_terminal() {
-        return Err(StoreError::TerminalConflict { resource: "turn" });
+        return Err(StoreError::TerminalConflict("turn"));
     }
-    if revision != turn.expected_revision {
-        return Err(StoreError::Conflict {
-            resource: "turnRevision",
-        });
-    }
+    require(revision == turn.expected_revision, "turnRevision")?;
     if !state.can_transition_to(TurnState::Cancelling) {
-        return Err(StoreError::InvalidTransition {
-            resource: "turnCancel",
-        });
+        return Err(StoreError::InvalidTransition("turnCancel"));
     }
     let mutation = transition_turn_in(
         transaction,
@@ -129,33 +92,28 @@ fn append_cancel_intent(
     command: &BeginCancelCommand,
     mutation: &TurnMutation,
 ) -> Result<(), StoreError> {
-    let payload = serde_json::to_string(&serde_json::json!({
+    let payload = serde_json::json!({
         "kind": "turnCancelIntent",
         "entityId": command.turn.turn_id.as_str(),
         "state": "cancelling",
         "clientIntentId": command.client_intent_id.as_str(),
         "expectedRevision": command.turn.expected_revision.get().to_string(),
         "resultingRevision": mutation.revision.get().to_string(),
-    }))
-    .map_err(|_| StoreError::Corrupt("turn cancel intent serialization"))?;
-    append_fact_payload(
+    });
+    SessionWrite {
         transaction,
-        command.turn.project_id.as_str(),
-        command.turn.chat_id.as_str(),
-        command.turn.session_id.as_str(),
-        Some(command.turn.turn_id.as_str()),
-        "turnCancelIntent",
-        &payload,
-        mutation.projection_revision,
-        command.turn.now_millis,
-    )
+        owner: (&command.turn).into(),
+        projection: mutation.projection_revision,
+        now_millis: command.turn.now_millis,
+    }
+    .fact("turnCancelIntent", &payload.to_string())
 }
 
 fn cancel_intent_revisions(
     transaction: &Transaction<'_>,
     command: &BeginCancelCommand,
 ) -> Result<(EntityRevision, EntityRevision), StoreError> {
-    let row: (i64, Option<String>, Option<String>) = transaction.query_row(
+    let row: (i64, Option<String>, Option<String>) = transaction.one(
         "SELECT COUNT(*), MIN(json_extract(payload_json,'$.expectedRevision')),
                 MIN(json_extract(payload_json,'$.resultingRevision'))
          FROM session_facts
@@ -163,21 +121,18 @@ fn cancel_intent_revisions(
            AND kind='turnCancelIntent'
            AND json_extract(payload_json,'$.clientIntentId')=?5",
         params![
-            command.turn.project_id.as_str(),
-            command.turn.chat_id.as_str(),
-            command.turn.session_id.as_str(),
+            command.turn.owner.project_id.as_str(),
+            command.turn.owner.chat_id.as_str(),
+            command.turn.owner.session_id.as_str(),
             command.turn.turn_id.as_str(),
             command.client_intent_id.as_str()
         ],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     match row {
         (1, Some(expected), Some(resulting)) => {
             Ok((parse_revision(expected)?, parse_revision(resulting)?))
         }
-        (0, _, _) => Err(StoreError::Conflict {
-            resource: "cancelIntent",
-        }),
+        (0, _, _) => Err(StoreError::Conflict("cancelIntent")),
         _ => Err(StoreError::Corrupt("turn cancel intent")),
     }
 }

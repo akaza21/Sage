@@ -3,20 +3,19 @@
 use sage_acp_core::GoalAction;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    ClientIntentId, ProjectGeneration, RequiredText, SageAgentSessionId, SageChatId, SageProjectId,
-    SageTurnId,
+    ClientIntentId, RequiredText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
 };
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::{HostCancelIntent, HostPromptIntent, HostSteerIntent};
+use sage_acp_runtime::{HostCancelIntent, HostSteerIntent};
 use sage_acp_service::PermissionDecisionIntent;
-use sage_acp_store::PrepareTurnCommand;
+use sage_acp_store::AcpChatPage;
 use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::event::HostEvent;
 
 use crate::acp_ops::SteerTurnRequest;
-use crate::acp_prompts::{build_goal_command_prompt, build_session_prompt};
-use crate::acp_session::{SaveFirst, invalid_request as invalid};
+use crate::acp_prompts::{build_goal_command_prompt, build_session_prompt, prompt_intent};
+use crate::acp_session::{SaveFirst, invalid_request};
 use crate::local_engine::LocalHostEngine;
 
 impl LocalHostEngine {
@@ -31,16 +30,28 @@ impl LocalHostEngine {
             .as_slice()
             .iter()
             .find(|t| !t.state.is_terminal())?;
-        let session = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == turn.session_id)?;
+        let session = page.session(&turn.session_id)?;
         Some((
             session.id.as_str().to_owned(),
             turn.id.as_str().to_owned(),
             session.binding_id.as_str().to_owned(),
         ))
+    }
+
+    pub(crate) fn running_session(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        session_id: &str,
+    ) -> AppResult<(AcpChatPage, RuntimeOwner)> {
+        let project_id = SageProjectId::parse(project_id).map_err(invalid_request)?;
+        let chat_id = SageChatId::parse(chat_id).map_err(invalid_request)?;
+        let session_id = SageAgentSessionId::parse(session_id).map_err(invalid_request)?;
+        let page = self.fresh_page(&project_id, &chat_id)?;
+        let owner = page
+            .session_owner(&session_id)
+            .ok_or_else(|| invalid_request("Session not active."))?;
+        Ok((page, owner))
     }
 
     pub fn cancel_turn(
@@ -52,34 +63,14 @@ impl LocalHostEngine {
         binding_id: &str,
     ) -> AppResult<()> {
         let _held = self.hold_sends(chat_id);
-        let project_id = SageProjectId::parse(project_id).map_err(invalid)?;
-        let chat_id = SageChatId::parse(chat_id).map_err(invalid)?;
-        let session_id = SageAgentSessionId::parse(session_id).map_err(invalid)?;
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(invalid)?;
-        let runtime_epoch = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == session_id)
-            .and_then(|s| s.runtime_epoch)
-            .ok_or_else(|| invalid("Session has no active runtime epoch to cancel."))?;
-        let owner = RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-        };
+        let (_, owner) = self.running_session(project_id, chat_id, session_id)?;
         let intent = HostCancelIntent {
             owner,
-            turn_id: SageTurnId::parse(turn_id).map_err(invalid)?,
+            turn_id: SageTurnId::parse(turn_id).map_err(invalid_request)?,
             client_intent_id: ClientIntentId::new(),
             now_millis: sage_core::time::now_millis(),
         };
-        let binding = BindingId::new("bindingId", binding_id).map_err(invalid)?;
+        let binding = BindingId::new("bindingId", binding_id).map_err(invalid_request)?;
         self.inner
             .acp
             .dispatch_session_cancel(&binding, intent)
@@ -112,21 +103,12 @@ impl LocalHostEngine {
                 .delegation()
                 .cancel_descendants(project_id.clone(), chat_id.clone(), "parentStopped".into())
                 .await;
-            emit_engine.emit(HostEvent::ProjectionChanged {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-            });
-            emit_engine.emit(HostEvent::SubthreadsChanged {
-                project_id,
-                parent_chat_id: chat_id,
-            });
+            emit_engine.chat_changed(&project_id, &chat_id);
+            emit_engine.subthreads_changed(project_id, chat_id);
             match res {
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => tracing::warn!(%err, "cancel_turn_async returned error"),
-                Err(err) => emit_engine.emit(HostEvent::Toast {
-                    message: format!("Stop failed: {err}"),
-                    is_error: true,
-                }),
+                Err(err) => emit_engine.report_failure(format!("Stop failed: {err}")),
             }
         });
     }
@@ -149,56 +131,28 @@ impl LocalHostEngine {
         let engine = self.clone();
         self.inner.tokio.spawn(async move {
             let res: AppResult<()> = (|| {
-                let pid = SageProjectId::parse(&project_id).map_err(invalid)?;
-                let cid = SageChatId::parse(&chat_id).map_err(invalid)?;
-                let sid = SageAgentSessionId::parse(&session_id).map_err(invalid)?;
-                let page = engine
-                    .inner
-                    .acp
-                    .load_chat_page(pid.clone(), cid.clone(), None)
-                    .map_err(invalid)?;
+                let (page, owner) = engine.running_session(&project_id, &chat_id, &session_id)?;
                 let session = page
-                    .sessions
-                    .as_slice()
-                    .iter()
-                    .find(|s| s.id == sid)
-                    .ok_or_else(|| invalid("Session not found."))?;
-                let epoch = session
-                    .runtime_epoch
-                    .ok_or_else(|| invalid("Session not active."))?;
-                let binding = session.binding_id.clone();
-                let owner = RuntimeOwner {
-                    project_id: pid,
-                    chat_id: cid,
-                    session_id: sid,
-                    runtime_epoch: epoch,
-                };
+                    .session(&owner.session_id)
+                    .ok_or_else(|| invalid_request("Session not found."))?;
                 if let Some(goal_cmd) = engine
                     .inner
                     .acp
                     .mutate_goal(owner.clone(), action)
-                    .map_err(|e| invalid(format!("Goal update failed: {e}")))?
+                    .map_err(|e| invalid_request(format!("Goal update failed: {e}")))?
                 {
                     let prompt = build_goal_command_prompt(&goal_cmd)?;
-                    let generation = ProjectGeneration::new(1).map_err(invalid)?;
-                    let intent = HostPromptIntent {
-                        command: PrepareTurnCommand {
-                            project_id: owner.project_id,
-                            project_generation: generation,
-                            chat_id: owner.chat_id,
-                            session_id: owner.session_id,
-                            runtime_epoch: owner.runtime_epoch,
-                            expected_projection_revision: page.projection_revision,
-                            client_intent_id: ClientIntentId::new(),
-                            prompt,
-                            now_millis: sage_core::time::now_millis(),
-                        },
-                        access_mode: SessionAccessMode::Ask,
-                    };
+                    let intent = prompt_intent(
+                        owner,
+                        page.projection_revision,
+                        ClientIntentId::new(),
+                        prompt,
+                        SessionAccessMode::Ask,
+                    )?;
                     engine
                         .inner
                         .acp
-                        .dispatch_session_turn(&binding, intent)
+                        .dispatch_session_turn(&session.binding_id, intent)
                         .map_err(|e| {
                             AppError::InvalidRequest(format!("Goal command dispatch failed: {e:?}"))
                         })?;
@@ -206,14 +160,8 @@ impl LocalHostEngine {
                 Ok(())
             })();
             match res {
-                Ok(()) => engine.emit(HostEvent::ProjectionChanged {
-                    project_id,
-                    chat_id,
-                }),
-                Err(err) => engine.emit(HostEvent::Toast {
-                    message: err.to_string(),
-                    is_error: true,
-                }),
+                Ok(()) => engine.chat_changed(&project_id, &chat_id),
+                Err(err) => engine.report_failure(err.to_string()),
             }
         });
     }
@@ -227,10 +175,7 @@ impl LocalHostEngine {
                     chat_id: req.chat_id.clone(),
                     queue_id: req.queue_id,
                 });
-                engine.emit(HostEvent::ProjectionChanged {
-                    project_id: req.project_id,
-                    chat_id: req.chat_id,
-                });
+                engine.chat_changed(&req.project_id, &req.chat_id);
             } else {
                 engine.emit(HostEvent::SteerFallback {
                     chat_id: req.chat_id,
@@ -248,30 +193,10 @@ impl LocalHostEngine {
         if req.plans_under.is_some()
             && self.turn_access(&req.session_id, &req.turn_id)? != req.plans_under
         {
-            return Err(invalid("the running Turn is not planning"));
+            return Err(invalid_request("the running Turn is not planning"));
         }
-        let project_id = SageProjectId::parse(&req.project_id).map_err(invalid)?;
-        let chat_id = SageChatId::parse(&req.chat_id).map_err(invalid)?;
-        let session_id = SageAgentSessionId::parse(&req.session_id).map_err(invalid)?;
-        let turn_id = SageTurnId::parse(&req.turn_id).map_err(invalid)?;
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(invalid)?;
-        let runtime_epoch = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == session_id)
-            .and_then(|s| s.runtime_epoch)
-            .ok_or_else(|| invalid("No active epoch to steer."))?;
-        let owner = RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-        };
+        let turn_id = SageTurnId::parse(&req.turn_id).map_err(invalid_request)?;
+        let (_, owner) = self.running_session(&req.project_id, &req.chat_id, &req.session_id)?;
         let prompt = build_session_prompt(
             &self.inner,
             &owner,
@@ -279,11 +204,12 @@ impl LocalHostEngine {
             &req.prompt_text,
             &req.images,
         )?;
-        let binding = BindingId::new("bindingId", &req.binding_id).map_err(invalid)?;
+        let binding = BindingId::new("bindingId", &req.binding_id).map_err(invalid_request)?;
         let msg_id = explicit_message_id
             .map(str::to_owned)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let client_message_id = RequiredText::new("clientMessageId", msg_id).map_err(invalid)?;
+        let client_message_id =
+            RequiredText::new("clientMessageId", msg_id).map_err(invalid_request)?;
         self.inner
             .acp
             .dispatch_session_steer(
@@ -296,6 +222,6 @@ impl LocalHostEngine {
                 },
             )
             .map(|_| ())
-            .map_err(|_| AppError::InvalidRequest("steer unavailable".into()))
+            .map_err(|_| invalid_request("steer unavailable"))
     }
 }

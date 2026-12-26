@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::repository::FileChange;
@@ -11,20 +11,13 @@ use crate::run_git;
 const MAX_REF_BYTES: usize = 255;
 pub(crate) const MAX_NAME_STATUS_BYTES: usize = 2 * 1024 * 1024;
 const MAX_NUMSTAT_BYTES: usize = 2 * 1024 * 1024;
-const MAX_UNTRACKED_BYTES: usize = 2 * 1024 * 1024;
-
-pub(crate) struct CollectedDiffEntries {
-    pub(crate) changes: Vec<FileChange>,
-    pub(crate) truncated: bool,
-    pub(crate) numstat_incomplete: bool,
-}
 
 /// The tracked files that `git diff` lists for `diff_target`, with their line counts.
 pub(crate) async fn collect_tracked_entries(
     workspace: &Workspace,
     diff_target: &str,
     resource_of: impl Fn(&str) -> Option<ResourceRef>,
-) -> AppResult<CollectedDiffEntries> {
+) -> AppResult<(Vec<FileChange>, bool)> {
     let ns_args = [
         "diff",
         "--no-ext-diff",
@@ -57,15 +50,10 @@ pub(crate) async fn collect_tracked_entries(
         parse_name_status(resource_of, &ns_out.stdout, ns_out.stdout_truncated)?;
 
     let mut stats: HashMap<String, (Option<u64>, Option<u64>)> = HashMap::new();
-    let mut numstat_incomplete = false;
-    match num_res {
-        Ok(num_out) if num_out.status.success() => {
-            match merge_numstat(&mut stats, &num_out.stdout, num_out.stdout_truncated) {
-                Ok(true) | Err(_) => numstat_incomplete = true,
-                Ok(false) => {}
-            }
-        }
-        _ => numstat_incomplete = true,
+    if let Ok(num_out) = num_res
+        && num_out.status.success()
+    {
+        let _ = merge_numstat(&mut stats, &num_out.stdout, num_out.stdout_truncated);
     }
 
     for ch in &mut changes {
@@ -74,85 +62,7 @@ pub(crate) async fn collect_tracked_entries(
             ch.deletions = dels;
         }
     }
-    Ok(CollectedDiffEntries {
-        changes,
-        truncated,
-        numstat_incomplete,
-    })
-}
-
-pub(crate) async fn collect_diff_entries(
-    workspace: &Workspace,
-    diff_target: &str,
-) -> AppResult<CollectedDiffEntries> {
-    let unt_args = ["ls-files", "--others", "--exclude-standard", "-z"];
-    let resource_of = |path: &str| {
-        workspace
-            .git_resource_identity(&ResourceRef {
-                root_id: workspace.root_id().to_owned(),
-                relative_path: path.to_owned(),
-            })
-            .ok()
-    };
-    let (tracked, unt_res) = tokio::join!(
-        collect_tracked_entries(workspace, diff_target, resource_of),
-        run_git(workspace.root(), &unt_args, MAX_UNTRACKED_BYTES),
-    );
-    let CollectedDiffEntries {
-        mut changes,
-        mut truncated,
-        numstat_incomplete,
-    } = tracked?;
-    let listed = changes.iter();
-    let mut seen: HashSet<String> = listed
-        .map(|change| change.resource.relative_path.clone())
-        .collect();
-
-    if let Ok(unt_out) = unt_res
-        && unt_out.status.success()
-    {
-        if unt_out.stdout_truncated {
-            truncated = true;
-        }
-        let bytes = complete_nul(&unt_out.stdout, unt_out.stdout_truncated);
-        for raw in bytes.split(|&b| b == 0) {
-            if raw.is_empty() {
-                continue;
-            }
-            let Ok(path) = std::str::from_utf8(raw) else {
-                continue;
-            };
-            if path.ends_with('/') {
-                continue;
-            }
-            let Some(res) = resource_of(path) else {
-                continue;
-            };
-            if !seen.insert(res.relative_path.clone()) {
-                continue;
-            }
-            if changes.len() >= MAX_CHANGES {
-                truncated = true;
-                break;
-            }
-            changes.push(FileChange {
-                resource: res,
-                original_resource: None,
-                index_status: "unchanged".into(),
-                worktree_status: "untracked".into(),
-                additions: None,
-                deletions: None,
-                blob_hash: None,
-                by_command: false,
-            });
-        }
-    }
-
-    Ok(CollectedDiffEntries {
-        changes,
-        truncated,
-        numstat_incomplete,
-    })
+    Ok((changes, truncated))
 }
 
 pub(crate) fn parse_name_status(
@@ -237,18 +147,6 @@ fn complete_nul(bytes: &[u8], output_truncated: bool) -> &[u8] {
         .iter()
         .rposition(|&b| b == 0)
         .map_or(&[], |pos| &bytes[..=pos])
-}
-
-pub(crate) fn parse_oid_output(out: &crate::GitOutput) -> Option<String> {
-    if !out.status.success() {
-        return None;
-    }
-    let s = std::str::from_utf8(&out.stdout).ok()?.trim();
-    if s.len() >= 7 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        Some(s.to_owned())
-    } else {
-        None
-    }
 }
 
 pub(crate) fn valid_ref_arg(value: &str) -> bool {

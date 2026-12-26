@@ -3,21 +3,23 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sage_acp_core::Prompt;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    BoundedVec, ClientIntentId, RequiredText, SafeText, SageChatId, SageProjectId,
-    SageServerRequestId,
+    BoundedVec, ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch, SafeText,
+    SageChatId, SageProjectId, SageServerRequestId,
 };
 use sage_acp_protocol::intent::{
-    AlwaysAllowScopes, ExternalId, NormalizedPayload, ToolCategory, user_input::UserInputRequest,
+    AlwaysAllowScopes, BindingId, ExternalId, NormalizedPayload, ToolCategory,
+    user_input::UserInputRequest,
 };
 use sage_acp_protocol::lifecycle::ServerRequestState;
-use sage_acp_protocol::permissions::{PermissionIntent, PermissionJournal as _};
-use sage_acp_service::test_support::runtime::{prepare_turn, seat_ready_session};
+use sage_acp_protocol::permissions::PermissionIntent;
 use sage_acp_store::{
-    AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, PermissionDecisionJournal,
-    PrepareTurnStore as _, RequestStateCommand, apply_adapter_inbound_batch, apply_request_state,
-    hex_digest,
+    ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
+    CompleteActivationCommand, PrepareTurnCommand, PrepareTurnStore as _, RequestStateCommand,
+    StartSessionCommand, activate_session, apply_adapter_inbound_batch, apply_request_state,
+    complete_activation, hex_digest, start_session,
 };
 use sage_core::time::now_millis;
 use sage_domain::editor::{BufferRebaseRequest, DocumentVersion, TextEncoding};
@@ -84,20 +86,76 @@ fn seed_session_turn_and_request(
 ) {
     let pid = SageProjectId::parse(project_id).unwrap();
     let cid = SageChatId::parse(chat_id).unwrap();
-    let owner = engine.tokio_handle().block_on(seat_ready_session(
-        engine.acp(),
-        pid.clone(),
-        cid.clone(),
-        "test",
-    ));
+    let now = now_millis();
+    let binding_digest = "31".repeat(32);
+    let external_session_id = ExternalId::new("session", "test-external").unwrap();
+    let rev = engine
+        .load_chat_page(project_id, chat_id)
+        .expect("chat page")
+        .projection_revision;
+    let owner = {
+        let mut conn = engine.database().write_connection().unwrap();
+        let started = start_session(
+            &mut conn,
+            StartSessionCommand {
+                project_id: pid.clone(),
+                chat_id: cid.clone(),
+                expected_projection_revision: rev,
+                client_intent_id: ClientIntentId::new(),
+                binding_id: BindingId::new("bindingId", "test").unwrap(),
+                binding_digest: binding_digest.clone(),
+                harness_version: None,
+                model_id: None,
+                now_millis: now,
+            },
+        )
+        .expect("start session");
+        let owner = sage_acp_protocol::scheduler::RuntimeOwner {
+            project_id: pid.clone(),
+            chat_id: cid.clone(),
+            session_id: started.session_id,
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        };
+        let _ = activate_session(
+            &mut conn,
+            ActivateSessionCommand {
+                owner: owner.clone(),
+                expected_projection_revision: started.projection_revision,
+                client_intent_id: ClientIntentId::new(),
+                artifact_digest: "32".repeat(32),
+                now_millis: now,
+            },
+        )
+        .expect("activate session");
+        complete_activation(
+            &mut conn,
+            CompleteActivationCommand {
+                owner: owner.clone(),
+                binding_digest: binding_digest.clone(),
+                artifact_digest: "32".repeat(32),
+                external_session_id: external_session_id.clone(),
+                capabilities_json: serde_json::to_string(
+                    &sage_acp_core::test_support::default_capabilities(),
+                )
+                .unwrap(),
+                now_millis: now,
+            },
+        )
+        .expect("complete activation");
+        owner
+    };
     let page = engine
         .load_chat_page(project_id, chat_id)
         .expect("chat page");
-    let binding_digest = "31".repeat(32);
-    let external_session_id = ExternalId::new("session", "test-external").unwrap();
-    let mut cmd = prepare_turn(&owner);
-    cmd.expected_projection_revision = page.projection_revision;
-    let intent_id = cmd.client_intent_id.clone();
+    let intent_id = ClientIntentId::new();
+    let cmd = PrepareTurnCommand {
+        owner: owner.clone(),
+        project_generation: ProjectGeneration::ZERO,
+        expected_projection_revision: page.projection_revision,
+        client_intent_id: intent_id.clone(),
+        prompt: Prompt::new("prompt", "hello").unwrap(),
+        now_millis: now,
+    };
     let prepared = engine
         .database()
         .acp_prepare_turn(cmd)
@@ -107,23 +165,16 @@ fn seed_session_turn_and_request(
     let ext_req = ExternalId::new("extReq", request_id.as_str()).unwrap();
     let norm_json = permission_payload_json();
     let norm_digest = hex_digest(norm_json.as_bytes());
-    let now = now_millis();
     let store_owner = AdapterStoreOwner {
-        project_id: pid.clone(),
-        chat_id: cid.clone(),
-        session_id: owner.session_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
+        owner: owner.clone(),
         turn_id: turn_id.clone(),
         binding_digest: binding_digest.clone(),
         external_session_id,
     };
     let perm_intent = PermissionIntent {
         request_id: request_id.clone(),
-        project_id: pid.clone(),
-        chat_id: cid.clone(),
-        session_id: owner.session_id.clone(),
+        owner: owner.clone(),
         turn_id: turn_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
         binding_digest,
         external_request_id: ext_req,
         kind: RequiredText::new("kind", "permission").unwrap(),
@@ -372,16 +423,26 @@ fn resolve_permission_idempotency_conflict_and_multi_client_visibility_contract(
 
     {
         let mut conn = engine.database().write_connection().unwrap();
-        let mut journal = PermissionDecisionJournal::new(&mut conn, now_millis());
-        journal
-            .commit_decline(&perm_intent)
-            .expect("commit decline");
-        journal
-            .response_queued(&perm_intent)
-            .expect("response queued");
-        journal
-            .resolved_declined(&perm_intent)
-            .expect("resolved declined");
+        for state in [
+            ServerRequestState::DeclinePending,
+            ServerRequestState::DeclineCommitted,
+            ServerRequestState::ResponseQueued,
+            ServerRequestState::ResolvedDeclined,
+        ] {
+            apply_request_state(
+                &mut conn,
+                RequestStateCommand {
+                    owner: owner.clone(),
+                    turn_id: turn_id.clone(),
+                    request_id: perm_intent.request_id.clone(),
+                    state,
+                    kept_answers: None,
+                    user_deny_note: None,
+                    now_millis: now_millis(),
+                },
+            )
+            .expect("apply decline state");
+        }
     }
     let cases = [
         (
@@ -849,11 +910,8 @@ fn shard1_runtime_contracts_max_access_uploads_ask_resync_and_roots() {
                 apply_request_state(
                     &mut conn,
                     RequestStateCommand {
-                        project_id: owner.project_id.clone(),
-                        chat_id: owner.chat_id.clone(),
-                        session_id: owner.session_id.clone(),
+                        owner: owner.clone(),
                         turn_id: turn_id.clone(),
-                        runtime_epoch: owner.runtime_epoch,
                         request_id: req_id.clone(),
                         state: ServerRequestState::Asked,
                         kept_answers: None,
@@ -882,11 +940,8 @@ fn shard1_runtime_contracts_max_access_uploads_ask_resync_and_roots() {
                 apply_request_state(
                     &mut conn,
                     RequestStateCommand {
-                        project_id: owner.project_id.clone(),
-                        chat_id: owner.chat_id.clone(),
-                        session_id: owner.session_id.clone(),
+                        owner: owner.clone(),
                         turn_id: turn_id.clone(),
-                        runtime_epoch: owner.runtime_epoch,
                         request_id: req_id.clone(),
                         state: ServerRequestState::AllowPending,
                         kept_answers: None,

@@ -1,5 +1,7 @@
 use crate::{Operation, Outbound};
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, OutboundFrame};
+use sage_acp_core::{
+    AdapterEgress, AdapterRuntimeError, EgressToken, OrAdapterError, OutboundFrame,
+};
 use sage_core::limits::LIMITS;
 
 use super::super::{DeliveryPhase, PiRuntime, RequestKind, RequestReservation};
@@ -30,8 +32,8 @@ impl PiRuntime {
         if values.len() != 2 {
             return Err(AdapterRuntimeError::Operation);
         }
-        let second = values.pop().ok_or(AdapterRuntimeError::Operation)?;
-        let first = values.pop().ok_or(AdapterRuntimeError::Operation)?;
+        let second = values.pop().or_operation()?;
+        let first = values.pop().or_operation()?;
         let egress = self.reserve(first, RequestKind::InitializeFirst)?;
         self.staged_initialize = Some(second);
         Ok(egress)

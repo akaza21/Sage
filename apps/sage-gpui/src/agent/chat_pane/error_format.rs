@@ -1,36 +1,25 @@
-//! Semantic turn error classification and calm Sentence-case formatting for transcript banners.
-//!
-//! Turns raw ACP/harness lifecycle reasons (`TurnTerminalReason`, `ParentShutdown`, stderr details,
-//! auth/rate-limit messages) into crisp Linear/T3-style UI copy while preserving the exact raw
-//! diagnostic text for the expandable `"Details"` / `"Copy"` drawer.
+//! Plain words for why a turn ended early.
 
 use sage_acp_protocol::contract::SafeText;
 pub use sage_acp_protocol::intent::AuthExpired;
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
-use sage_acp_store::TurnTerminalReasonProjection;
-use sage_ui_model::{TurnStopOutcome, classify_turn_stop};
+use sage_acp_store::{TurnProjection, TurnTerminalReasonProjection};
+use sage_ui_model::{TurnStopOutcome, TurnViewModel, classify_turn_stop};
 
 use super::error_match::{
     concise_human_summary, contains_any, detect_oauth_refresh_error, extract_exit_code,
     is_auth_error, is_cancelled_message, is_rate_limit_error, sentence_case,
 };
 
-/// Returns whether a turn should render its terminal status/error row (including quiet `"Stopped"`
-/// rows for user-cancelled turns even when `vm_failed == false` and there is no partial text).
-pub fn should_render_turn_terminal_banner(
-    vm_failed: bool,
-    has_failure_item: bool,
-    vm_stopped: bool,
-    vm_terminal: bool,
-    turn_state: TurnState,
-    terminal_reason: Option<&TurnTerminalReasonProjection>,
-) -> bool {
-    vm_failed
-        || has_failure_item
-        || vm_stopped
-        || turn_state == TurnState::Cancelled
-        || terminal_reason.is_some_and(|r| r.kind == TurnTerminalReason::CancelledByUser)
-        || (vm_terminal && turn_state != TurnState::Completed && terminal_reason.is_some())
+/// A turn you stopped shows a quiet row, even without any text.
+pub(super) fn shows_terminal_banner(vm: &TurnViewModel, turn: &TurnProjection) -> bool {
+    let reason = turn.terminal_reason.as_ref();
+    vm.failed
+        || vm.failure_item_id.is_some()
+        || vm.stopped
+        || turn.state == TurnState::Cancelled
+        || reason.is_some_and(|reason| reason.kind == TurnTerminalReason::CancelledByUser)
+        || (vm.terminal && turn.state != TurnState::Completed && reason.is_some())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,17 +45,6 @@ pub struct FormattedTurnError {
     pub auth_expired: Option<AuthExpired>,
 }
 
-/// Classifies a turn's terminal reason / error item into a calm, human-readable presentation.
-pub fn format_turn_error(
-    reason: Option<&TurnTerminalReasonProjection>,
-    item_error: Option<&str>,
-    turn_stopped: bool,
-    now_ms: i64,
-) -> FormattedTurnError {
-    format_turn_error_for_harness(reason, item_error, turn_stopped, now_ms, None)
-}
-
-/// Classifies a turn's terminal reason / error item using the typed harness display name.
 pub fn format_turn_error_for_harness(
     reason: Option<&TurnTerminalReasonProjection>,
     item_error: Option<&str>,
@@ -78,8 +56,7 @@ pub fn format_turn_error_for_harness(
     format_turn_error_for_turn_state(state, reason, item_error, now_ms, harness_display_name)
 }
 
-/// Classifies a turn terminal banner strictly from the shared typed `classify_turn_stop`
-/// mapping (`S-109`), matching the sidebar rail so transcript and sidebar never disagree.
+/// Uses `classify_turn_stop` like the thread list, so the two never say different things.
 pub fn format_turn_error_for_turn_state(
     turn_state: Option<TurnState>,
     reason: Option<&TurnTerminalReasonProjection>,
@@ -87,108 +64,134 @@ pub fn format_turn_error_for_turn_state(
     now_ms: i64,
     harness_display_name: Option<&str>,
 ) -> FormattedTurnError {
-    let kind = reason.map(|r| r.kind);
-    let raw_message = item_error
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            reason
-                .and_then(|r| r.message.as_deref())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        });
-    let remediation = reason
-        .and_then(|r| r.remediation.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let resets_at_ms = reason.and_then(|r| r.resets_at_ms).filter(|&ts| ts > 0);
-    let details = raw_message.map(str::to_owned);
-    let lower = raw_message.unwrap_or("").to_ascii_lowercase();
-
-    match classify_turn_stop(turn_state.unwrap_or(TurnState::Failed), kind) {
-        TurnStopOutcome::AppClosed => {
-            return make_interrupted("Interrupted when Sage closed", details);
-        }
-        TurnStopOutcome::CancelledByUser => return make_interrupted("Stopped", details),
-        TurnStopOutcome::Interrupted => return make_interrupted("Interrupted", details),
-        TurnStopOutcome::Failed => {}
+    fn said(text: Option<&str>) -> Option<&str> {
+        text.map(str::trim).filter(|text| !text.is_empty())
     }
-
-    if let Some(auth_expired) =
-        detect_oauth_refresh_error(raw_message, &lower, harness_display_name)
-    {
-        let title = format_auth_expired_title(&auth_expired);
-        let body = remediation
-            .and_then(concise_human_summary)
-            .unwrap_or_else(|| "Sign in again to resume using this model.".to_owned());
-        return FormattedTurnError {
-            severity: TurnErrorSeverity::AuthRequired,
-            title,
-            body: Some(body),
-            details,
-            show_open_settings: true,
-            auth_expired: Some(auth_expired),
-        };
-    }
-
-    if kind == Some(TurnTerminalReason::AuthRequired) || is_auth_error(&lower) {
-        let body = remediation.map(sentence_case).unwrap_or_else(|| {
-            "Sign in to this harness in Settings, then retry your prompt.".to_owned()
-        });
-        return make_formatted(
-            TurnErrorSeverity::AuthRequired,
-            "Sign-in required",
-            Some(body),
-            details,
-            true,
-        );
-    }
-
-    if kind == Some(TurnTerminalReason::UsageLimit) || is_rate_limit_error(&lower) {
-        let reset_hint = resets_at_ms.map(|ts| format_reset_countdown(ts, now_ms));
-        let body = match (reset_hint, remediation) {
-            (Some(reset), Some(rem)) => Some(format!("{reset} {}", sentence_case(rem))),
-            (Some(reset), None) => Some(reset),
-            (None, Some(rem)) => Some(sentence_case(rem)),
-            (None, None) => Some(
-                "This provider's usage quota is currently exhausted. Try again later.".to_owned(),
-            ),
-        };
-        return make_formatted(
-            TurnErrorSeverity::RateLimited,
-            "Usage limit reached",
-            body,
-            details,
-            false,
-        );
-    }
-
-    if turn_state.is_none() && kind.is_none() && is_cancelled_message(&lower) {
-        return make_interrupted("Stopped", details);
-    }
-
-    format_failure(kind, raw_message, &lower, remediation, details)
-}
-
-fn make_interrupted(title: &str, details: Option<String>) -> FormattedTurnError {
-    make_formatted(TurnErrorSeverity::Interrupted, title, None, details, false)
-}
-
-fn make_formatted(
-    severity: TurnErrorSeverity,
-    title: &str,
-    body: Option<String>,
-    details: Option<String>,
-    show_open_settings: bool,
-) -> FormattedTurnError {
-    FormattedTurnError {
+    let kind = reason.map(|reason| reason.kind);
+    let message =
+        said(item_error).or_else(|| said(reason.and_then(|reason| reason.message.as_deref())));
+    let advice = said(reason.and_then(|reason| reason.remediation.as_deref()));
+    let lower = message.unwrap_or_default().to_ascii_lowercase();
+    let shown = |severity, title: &str, body: Option<String>| FormattedTurnError {
         severity,
         title: title.to_owned(),
         body,
-        details,
-        show_open_settings,
+        details: message.map(str::to_owned),
+        show_open_settings: severity == TurnErrorSeverity::AuthRequired,
         auth_expired: None,
+    };
+    let quiet = |title| shown(TurnErrorSeverity::Interrupted, title, None);
+
+    match classify_turn_stop(turn_state.unwrap_or(TurnState::Failed), kind) {
+        TurnStopOutcome::AppClosed => return quiet("Interrupted when Sage closed"),
+        TurnStopOutcome::CancelledByUser => return quiet("Stopped"),
+        TurnStopOutcome::Interrupted => return quiet("Interrupted"),
+        TurnStopOutcome::Failed => {}
     }
+    if let Some(expired) = detect_oauth_refresh_error(message, &lower, harness_display_name) {
+        let body = advice
+            .and_then(concise_human_summary)
+            .unwrap_or_else(|| "Sign in again to resume using this model.".to_owned());
+        let title = format_auth_expired_title(&expired);
+        return FormattedTurnError {
+            auth_expired: Some(expired),
+            ..shown(TurnErrorSeverity::AuthRequired, &title, Some(body))
+        };
+    }
+    if kind == Some(TurnTerminalReason::AuthRequired) || is_auth_error(&lower) {
+        let body = advice_or(
+            advice,
+            "Sign in to this harness in Settings, then retry your prompt.",
+        );
+        return shown(
+            TurnErrorSeverity::AuthRequired,
+            "Sign-in required",
+            Some(body),
+        );
+    }
+    if kind == Some(TurnTerminalReason::UsageLimit) || is_rate_limit_error(&lower) {
+        let resets_at = reason.and_then(|reason| reason.resets_at_ms);
+        let reset = resets_at.filter(|&at| at > 0);
+        let body = match (reset.map(|at| format_reset_countdown(at, now_ms)), advice) {
+            (Some(reset), Some(advice)) => format!("{reset} {}", sentence_case(advice)),
+            (Some(reset), None) => reset,
+            (None, advice) => advice_or(
+                advice,
+                "This provider's usage quota is currently exhausted. Try again later.",
+            ),
+        };
+        return shown(
+            TurnErrorSeverity::RateLimited,
+            "Usage limit reached",
+            Some(body),
+        );
+    }
+    if turn_state.is_none() && kind.is_none() && is_cancelled_message(&lower) {
+        return quiet("Stopped");
+    }
+    let (title, body) = failure(kind, message, &lower, advice);
+    FormattedTurnError {
+        show_open_settings: title == UNSUPPORTED_VERSION,
+        ..shown(TurnErrorSeverity::Failure, title, Some(body))
+    }
+}
+
+fn advice_or(advice: Option<&str>, otherwise: &str) -> String {
+    advice.map_or_else(|| otherwise.to_owned(), sentence_case)
+}
+
+const UNSUPPORTED_VERSION: &str = "Unsupported harness version";
+
+fn failure(
+    kind: Option<TurnTerminalReason>,
+    message: Option<&str>,
+    lower: &str,
+    advice: Option<&str>,
+) -> (&'static str, String) {
+    use TurnTerminalReason as Kind;
+    let ended = |wanted, words: &[&str]| kind == Some(wanted) || contains_any(lower, words);
+
+    let lock = [
+        "lock file is already being held",
+        "credential store modify failed",
+    ];
+    if contains_any(lower, &lock) {
+        let body = "Another process is updating your saved sign-in credentials. Wait a moment and click Retry.";
+        return ("Sign-in credentials are busy", body.to_owned());
+    }
+    if kind == Some(Kind::RefusedVersion) {
+        let body = "Update this harness in Settings, then retry your prompt.";
+        return (UNSUPPORTED_VERSION, advice_or(advice, body));
+    }
+    let exited = ["harness process exited", "process exited with code"];
+    if ended(Kind::HarnessExited, &exited) {
+        let code = extract_exit_code(lower).map(|code| format!(" (exit code {code})"));
+        let body = format!(
+            "The agent process stopped unexpectedly{}. Retry to start a fresh turn.",
+            code.unwrap_or_default()
+        );
+        return ("Agent process exited", advice_or(advice, &body));
+    }
+    if ended(
+        Kind::Timeout,
+        &["timed out", "timeout", "shutdown deadline"],
+    ) {
+        let body = "The agent took too long to respond. Retry to try again.";
+        return ("Request timed out", advice_or(advice, body));
+    }
+    if contains_any(lower, &["adapter journal", "scopeorshape"]) {
+        let body = "The agent's connection reset mid-turn. Retry to continue.";
+        return ("Connection interrupted", body.to_owned());
+    }
+    if ended(Kind::ProtocolError, &["stream failed", "protocol error"]) {
+        let body = "The agent stream ended before the response completed. Retry to try again.";
+        return ("Connection interrupted", advice_or(advice, body));
+    }
+    let body = advice
+        .map(sentence_case)
+        .or_else(|| message.and_then(concise_human_summary))
+        .unwrap_or_else(|| "An unexpected error interrupted this turn.".to_owned());
+    ("Turn couldn't finish", body)
 }
 
 fn format_auth_expired_title(auth: &AuthExpired) -> String {
@@ -204,98 +207,7 @@ fn format_auth_expired_title(auth: &AuthExpired) -> String {
     }
 }
 
-fn make_failure(
-    title: &str,
-    body: String,
-    details: Option<String>,
-    settings: bool,
-) -> FormattedTurnError {
-    make_formatted(
-        TurnErrorSeverity::Failure,
-        title,
-        Some(body),
-        details,
-        settings,
-    )
-}
-
-fn format_failure(
-    kind: Option<TurnTerminalReason>,
-    raw_message: Option<&str>,
-    lower: &str,
-    remediation: Option<&str>,
-    details: Option<String>,
-) -> FormattedTurnError {
-    if contains_any(
-        lower,
-        &[
-            "lock file is already being held",
-            "credential store modify failed",
-        ],
-    ) {
-        return make_failure(
-            "Sign-in credentials are busy",
-            "Another process is updating your saved sign-in credentials. Wait a moment and click Retry.".to_owned(),
-            details,
-            false,
-        );
-    }
-    if kind == Some(TurnTerminalReason::RefusedVersion) {
-        let body = remediation.map(sentence_case).unwrap_or_else(|| {
-            "Update this harness in Settings, then retry your prompt.".to_owned()
-        });
-        return make_failure("Unsupported harness version", body, details, true);
-    }
-    if kind == Some(TurnTerminalReason::HarnessExited)
-        || contains_any(
-            lower,
-            &["harness process exited", "process exited with code"],
-        )
-    {
-        let body = remediation.map(sentence_case).unwrap_or_else(|| {
-            match extract_exit_code(lower) {
-                Some(c) => format!("The agent process stopped unexpectedly (exit code {c}). Retry to start a fresh turn."),
-                None => "The agent process stopped unexpectedly. Retry to start a fresh turn.".to_owned(),
-            }
-        });
-        return make_failure("Agent process exited", body, details, false);
-    }
-    if kind == Some(TurnTerminalReason::Timeout)
-        || contains_any(lower, &["timed out", "timeout", "shutdown deadline"])
-    {
-        let body = remediation.map(sentence_case).unwrap_or_else(|| {
-            "The agent took too long to respond. Retry to try again.".to_owned()
-        });
-        return make_failure("Request timed out", body, details, false);
-    }
-    if contains_any(
-        lower,
-        &["durable adapter journal", "adapter journal", "scopeorshape"],
-    ) {
-        return make_failure(
-            "Connection interrupted",
-            "The agent's connection reset mid-turn. Retry to continue.".to_owned(),
-            details.or_else(|| raw_message.map(str::to_owned)),
-            false,
-        );
-    }
-    if kind == Some(TurnTerminalReason::ProtocolError)
-        || contains_any(lower, &["stream failed", "protocol error"])
-    {
-        let body = remediation.map(sentence_case).unwrap_or_else(|| {
-            "The agent stream ended before the response completed. Retry to try again.".to_owned()
-        });
-        return make_failure("Connection interrupted", body, details, false);
-    }
-    let body = remediation
-        .map(sentence_case)
-        .or_else(|| raw_message.and_then(concise_human_summary))
-        .unwrap_or_else(|| "An unexpected error interrupted this turn.".to_owned());
-    make_failure("Turn couldn't finish", body, details, false)
-}
-
-/// Formats a future epoch-millisecond reset timestamp relative to `now_ms`.
-pub fn format_reset_countdown(resets_at_ms: i64, now_ms: i64) -> String {
+fn format_reset_countdown(resets_at_ms: i64, now_ms: i64) -> String {
     let delta_secs = resets_at_ms.saturating_sub(now_ms) / 1_000;
     if delta_secs <= 0 {
         return "Quota reset window has passed. Retry now.".to_owned();

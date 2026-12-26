@@ -1,13 +1,20 @@
 use gpui::{
-    App, Div, FocusHandle, Hsla, InteractiveElement as _, KeyDownEvent, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
-    prelude::FluentBuilder as _, px, transparent_black,
+    App, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement as _, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
+use super::KeyboardStop as _;
+use super::tinted_icon;
+use super::words;
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::theme::SagePalette;
 
+use super::can_disable::{CanDisable, ReadAsDisabled as _};
+
+#[derive(Clone)]
 pub struct MenuRow {
     id: SharedString,
     label: SharedString,
@@ -65,7 +72,16 @@ impl MenuRow {
         self
     }
 
-    pub fn build(self, palette: &SagePalette) -> Stateful<Div> {
+    pub(super) const fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    pub(super) fn text_length(&self) -> usize {
+        let keys = self.shortcut.as_ref().map_or(0, |it| it.chars().count());
+        self.label.chars().count() + keys
+    }
+
+    pub fn build(self, palette: &SagePalette) -> CanDisable {
         let base = if self.disabled {
             h_flex()
                 .id(self.id.clone())
@@ -83,49 +99,43 @@ impl MenuRow {
                 row.child(icon.size(px(13.0)).text_color(icon_color))
             })
             .child(
-                div()
+                words(12.5, label_color, self.label)
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(12.5))
-                    .text_color(label_color)
-                    .child(self.label),
+                    .truncate(),
             )
             .when_some(self.shortcut, |row, keys| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_muted)
-                        .child(keys),
-                )
+                row.child(words(11.0, palette.text_muted, keys).flex_shrink_0())
             })
             .when(self.checked == Some(true), |row| {
-                row.child(
-                    Icon::new(IconName::Check)
-                        .size(px(13.0))
-                        .text_color(palette.accent),
-                )
+                row.child(tinted_icon(IconName::Check, 13.0, palette.accent))
             })
             .when(self.submenu, |row| {
-                row.child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(13.0))
-                        .text_color(palette.text_muted),
-                )
+                row.child(tinted_icon(
+                    IconName::ChevronRight,
+                    13.0,
+                    palette.text_muted,
+                ))
             })
+            .read_as_disabled(self.disabled)
     }
 
-    pub fn build_focusable(self, order: usize, palette: &SagePalette) -> Stateful<Div> {
-        let accent = palette.accent;
+    pub fn on_pick<V: 'static>(
+        self,
+        palette: &SagePalette,
+        view: &Entity<V>,
+        run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) -> CanDisable {
+        self.build(palette).on_click(picks(view, run))
+    }
+
+    pub fn build_focusable(self, order: usize, palette: &SagePalette) -> CanDisable {
         self.build(palette)
             .tab_index(order as isize)
-            .border_1()
-            .border_color(transparent_black())
-            .focus_visible(move |style| style.border_color(accent))
+            .keyboard_outline(palette)
     }
 
-    pub fn build_compact(self, palette: &SagePalette) -> Stateful<Div> {
+    pub fn build_compact(self, palette: &SagePalette) -> CanDisable {
         let label_color = self.label_color(palette);
         let icon_color = self.icon_color(palette);
         let hover = palette.row_pressed;
@@ -156,31 +166,18 @@ impl MenuRow {
                     }),
             )
             .child(
-                div()
+                words(13.0, label_color, self.label)
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(label_color)
-                    .child(self.label),
+                    .truncate(),
             )
             .when_some(self.shortcut, |row, keys| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .pl(px(32.0))
-                        .text_size(px(12.0))
-                        .text_color(keys_color)
-                        .child(keys),
-                )
+                row.child(words(12.0, keys_color, keys).flex_shrink_0().pl(px(32.0)))
             })
             .when(self.submenu, |row| {
-                row.child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(14.0))
-                        .text_color(label_color),
-                )
+                row.child(tinted_icon(IconName::ChevronRight, 14.0, label_color))
             })
+            .read_as_disabled(self.disabled)
     }
 
     fn label_color(&self, palette: &SagePalette) -> Hsla {
@@ -215,6 +212,14 @@ impl MenuRow {
     }
 }
 
+pub fn picks<V: 'static>(
+    view: &Entity<V>,
+    run: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let view = view.clone();
+    move |_, window, cx| view.update(cx, |view, cx| run(view, window, cx))
+}
+
 pub fn context_menu_surface(palette: &SagePalette) -> Div {
     popover_surface(palette)
         .min_w(px(200.0))
@@ -238,25 +243,22 @@ pub fn context_menu_separator(palette: &SagePalette) -> Div {
         .bg(palette.hairline_strong)
 }
 
-pub fn menu_caption(text: impl Into<SharedString>, palette: &SagePalette) -> Div {
-    div()
+pub fn menu_caption(text: impl IntoElement, palette: &SagePalette) -> Div {
+    words(11.0, palette.text_muted, text)
         .px(px(8.0))
         .py(px(3.0))
         .truncate()
-        .text_size(px(11.0))
-        .text_color(palette.text_muted)
-        .child(text.into())
 }
 
-pub(crate) fn step_menu_focus(
-    menu: &FocusHandle,
-    event: &KeyDownEvent,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn step_menu_focus(menu: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     let before = window.focused(cx);
-    match event.keystroke.key.as_str() {
-        "down" => window.focus_next(cx),
+    let key = event.keystroke.key.as_str();
+    if matches!(key, "home" | "end") {
+        window.focus(menu, cx);
+    }
+    match key {
+        "down" | "home" => window.focus_next(cx),
+        "up" | "end" if menu.is_focused(window) => focus_last_row(menu, window, cx),
         "up" => window.focus_prev(cx),
         _ => return,
     }
@@ -264,4 +266,32 @@ pub(crate) fn step_menu_focus(
     if let Some(before) = before.filter(|_| !menu.contains_focused(window, cx)) {
         window.focus(&before, cx);
     }
+}
+
+fn focus_last_row(menu: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus_next(cx);
+    let first = window.focused(cx);
+    let mut last = first.clone();
+    while menu.contains_focused(window, cx) {
+        last = window.focused(cx);
+        window.focus_next(cx);
+        if window.focused(cx) == first {
+            break;
+        }
+    }
+    if let Some(last) = last {
+        window.focus(&last, cx);
+    }
+}
+
+pub(crate) fn with_menu_keys(menu: Div, focus: &FocusHandle) -> Div {
+    let keys = focus.clone();
+    menu.track_focus(focus)
+        .tab_group()
+        .on_key_down(move |event, window, cx| step_menu_focus(&keys, event, window, cx))
+}
+
+pub fn asks_for_menu(event: &KeyDownEvent) -> bool {
+    let pressed = &event.keystroke;
+    pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift)
 }

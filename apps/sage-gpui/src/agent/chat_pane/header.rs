@@ -1,24 +1,23 @@
 //! Chat pane header (breadcrumb, split controls) and Find bar (`C12`).
 
 use gpui::{
-    App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, Styled,
-    div, prelude::*, px,
+    App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, Window, div, prelude::*, px,
 };
-use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::ChatSlot;
-use super::ChatPane;
 use super::header_breadcrumb::{
     HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb, render_header_host_chip,
 };
 use super::pinned_request::render_pin_button;
+use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use crate::agent::widgets::open_chat_in_editor_button;
 use crate::shell::{FindInChat, with_keys};
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, status_label};
+use crate::ui::{ghost_icon_button, picks, status_label};
 
 pub(super) struct HeaderRenderProps<'a> {
     pub slot: ChatSlot,
@@ -42,16 +41,11 @@ pub(super) fn render_header(
     let slot_tag = slot.tag();
     let s = state.read(cx);
     let is_focused = is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id;
-    let side_name = s.name_in_thread(chat_id);
     let row = chat_id.and_then(|chat_id| s.thread_of_chat(chat_id));
     let is_side_chat = row.is_some_and(|row| Some(row.thread.thread_id.as_str()) != chat_id);
-    let title = side_name.unwrap_or_else(|| {
-        if s.split_chats.is_some() {
-            s.thread_title(chat_id)
-        } else {
-            "Main chat".to_owned()
-        }
-    });
+    let title = s.shown_chat_title(chat_id.unwrap_or_default());
+    let named_in_title_bar =
+        s.split_chats.is_none() && !is_side_chat && props.subagent_stack.is_empty();
     let status = chat_id
         .filter(|_| is_split)
         .and_then(|chat_id| s.chat_status(chat_id));
@@ -62,9 +56,6 @@ pub(super) fn render_header(
     let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
         .filter(|_| props.subagent_stack.is_empty() && (!is_split || is_focused));
     let editor = open_chat_in_editor_button(s, state, chat_id, slot, palette);
-    let (swap_st, close_st) = (state.clone(), state.clone());
-    let (find_st, back_st) = (state.clone(), state.clone());
-    let close_cid = chat_id.map(str::to_owned);
     let breadcrumb = render_header_breadcrumb(
         HeaderBreadcrumbProps {
             slot_tag,
@@ -93,6 +84,7 @@ pub(super) fn render_header(
             palette.hairline
         })
         .child(match status {
+            _ if named_in_title_bar => div().into_any_element(),
             _ if !props.subagent_stack.is_empty() => {
                 let parents = props.subagent_stack.len() - 1;
                 ghost_icon_button(
@@ -100,10 +92,9 @@ pub(super) fn render_header(
                     IconName::ArrowLeft,
                     "Back to the parent chat",
                 )
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    back_st.update(cx, |st, cx| st.truncate_subagent_stack(parents, cx));
-                })
+                .on_click(acts(state, move |st, cx| {
+                    st.truncate_subagent_stack(parents, cx)
+                }))
                 .into_any_element()
             }
             Some(status) => status_label(format!("hdr-status-{slot_tag}"), status, palette)
@@ -119,7 +110,11 @@ pub(super) fn render_header(
             .text_color(palette.text_muted)
             .into_any_element(),
         })
-        .child(breadcrumb)
+        .child(if named_in_title_bar {
+            div().flex_1().into_any_element()
+        } else {
+            breadcrumb
+        })
         .children(computer.map(|c| render_header_host_chip(host_id, host_connected, c, palette)))
         .children(pin)
         .when(!is_split || is_focused, |d| {
@@ -133,139 +128,40 @@ pub(super) fn render_header(
                 )
                 .debug_selector(move || find_sel.to_string())
                 .small()
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    find_st.update(cx, |st, cx| {
-                        st.chat_find_open = !st.chat_find_open;
-                        cx.notify();
-                    });
-                }),
+                .on_click(acts(state, |st, cx| {
+                    st.chat_find_open = !st.chat_find_open;
+                    cx.notify();
+                })),
             )
         })
         .when(is_split, |d| {
-            d.child(
-                ghost_icon_button(
-                    format!("swap-split-{slot_tag}"),
-                    IconName::Replace,
-                    "Swap split chat panes",
-                )
-                .small()
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    swap_st.update(cx, |st, cx| st.swap_split_chats(cx));
-                }),
-            )
-            .child(
-                ghost_icon_button(
-                    format!("close-split-{slot_tag}"),
-                    IconName::Close,
-                    "Close from split",
-                )
-                .small()
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(cid) = close_cid.as_deref() {
-                        close_st.update(cx, |st, cx| st.close_split_slot(cid, cx));
+            let chat_id = chat_id.map(str::to_owned);
+            let button = |name: &str, icon, label| {
+                ghost_icon_button(format!("{name}-split-{slot_tag}"), icon, label).small()
+            };
+            let swap = button("swap", IconName::Replace, "Swap split chat panes")
+                .on_click(acts(state, |st, cx| st.swap_split_chats(cx)));
+            let close = button("close", IconName::Close, "Close from split").on_click(acts(
+                state,
+                move |st, cx| {
+                    if let Some(chat_id) = &chat_id {
+                        st.close_split_slot(chat_id, cx);
                     }
-                }),
-            )
+                },
+            ));
+            d.child(swap).child(close)
         })
 }
 
-pub(super) fn render_find_bar(
+fn acts(
     state: &Entity<WorkbenchState>,
-    find_input: &Entity<InputState>,
-    match_idx: usize,
-    total: usize,
-    has_unloaded_history: bool,
-    palette: &SagePalette,
-    pane: &Entity<ChatPane>,
-) -> impl IntoElement {
-    let prev_p = pane.clone();
-    let next_p = pane.clone();
-    let close_st = state.clone();
-    let suffix = if has_unloaded_history {
-        " (loaded)"
-    } else {
-        ""
-    };
-    let label = if total == 0 {
-        format!("0{suffix}")
-    } else {
-        format!("{} of {total}{suffix}", (match_idx % total) + 1)
-    };
-
-    h_flex()
-        .id("chat-find-bar")
-        .w_full()
-        .flex_shrink_0()
-        .h(px(38.0))
-        .px(px(14.0))
-        .gap(px(8.0))
-        .items_center()
-        .justify_end()
-        .bg(palette.surface_elevated)
-        .border_b_1()
-        .border_color(palette.hairline)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(palette.text_muted),
-        )
-        .child(
-            div().flex_1().max_w(px(280.0)).min_w(px(120.0)).child(
-                Input::new(find_input)
-                    .small()
-                    .appearance(false)
-                    .bordered(false)
-                    .cleanable(true)
-                    .text_size(px(13.0))
-                    .p_0(),
-            ),
-        )
-        .child(
-            div()
-                .px(px(4.0))
-                .flex_shrink_0()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(label),
-        )
-        .child(
-            ghost_icon_button("find-prev", IconName::ChevronUp, "Previous match").on_click(
-                move |_, _, cx| {
-                    prev_p.update(cx, |this, cx| this.step_find_match(-1, cx));
-                },
-            ),
-        )
-        .child(
-            ghost_icon_button("find-next", IconName::ChevronDown, "Next match").on_click(
-                move |_, _, cx| {
-                    next_p.update(cx, |this, cx| this.step_find_match(1, cx));
-                },
-            ),
-        )
-        .child(
-            ghost_icon_button("find-close", IconName::Close, "Close search").on_click(
-                move |_, _, cx| {
-                    close_st.update(cx, |s, cx| {
-                        s.chat_find_open = false;
-                        cx.notify();
-                    });
-                },
-            ),
-        )
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FindMatch {
-    pub turn_idx: usize,
-    pub item_idx: usize,
-    pub seg_idx: usize,
-    pub occurrence_in_item: usize,
-    pub is_user_prompt: bool,
+    act: impl Fn(&mut WorkbenchState, &mut Context<WorkbenchState>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let act = picks(state, move |state, _, cx| act(state, cx));
+    move |click, window, cx| {
+        cx.stop_propagation();
+        act(click, window, cx);
+    }
 }
 
 /// Sticky follow-bottom state machine for `ChatPane`.
@@ -366,19 +262,15 @@ impl FollowBottomState {
         let max_y = f32::from(scroll_handle.max_offset().y).abs();
         let cur_y = (-f32::from(scroll_handle.offset().y)).max(0.0);
         if self.step_with_auto_follow(cur_y, max_y, newest_turn_id, allow_auto_follow) {
-            super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_bottom(
-                scope,
-                scroll_handle,
-                super::scroll_owner::ScrollWriteKind::FollowBottom,
-                cx,
-            );
+            let kind = ScrollWriteKind::FollowBottom;
+            TranscriptScrollOwner::apply_scroll_to_bottom(scope, scroll_handle, kind, cx);
         }
     }
 }
 
-/// Returns whether `slot` owns chat-level transient controls (Find bar, Overview) for `cid`.
+/// Returns whether `slot` owns chat-level transient controls (the Find bar) for `cid`.
 /// When a split is active (even while temporarily collapsed), the pane bound to `active_chat_id`
-/// owns them so collapsing/restoring a split never drops Find or Overview on the secondary pane.
+/// owns them so collapsing/restoring a split never drops Find on the secondary pane.
 pub(super) fn slot_owns_chat_controls(
     s: &WorkbenchState,
     slot: ChatSlot,
@@ -391,38 +283,4 @@ pub(super) fn slot_owns_chat_controls(
     } else {
         slot == ChatSlot::Primary
     }
-}
-
-/// Applies the Find-bar open/close transition: focuses + selects all existing query text on open
-/// (`W22-L6`), and clears transient Find state on close while leaving the scroll position intact
-/// (consistent with clearing the query, `Y3`).
-pub(super) fn sync_find_bar_visibility(
-    pane: &mut ChatPane,
-    open: bool,
-    window: &mut gpui::Window,
-    cx: &mut gpui::Context<ChatPane>,
-) {
-    if open && !pane.was_find_open {
-        pane.find_has_jumped = false;
-        pane.find_pending_enter_jump = false;
-        pane.find_debounced_query = pane.find_input.read(cx).value().trim().to_lowercase();
-        pane.find_input.update(cx, |inp, cx| {
-            inp.focus(window, cx);
-            let len = inp.text().len();
-            if len > 0 {
-                inp.set_selected_range(0..len, cx);
-            }
-        });
-    } else if !open && pane.was_find_open {
-        let scope = super::selectable_md::SelectionScope::ChatPane(
-            super::selectable_md::ChatScopeSlot::from_tag(pane.slot.tag()),
-        );
-        super::scroll_owner::TranscriptScrollOwner::disarm_find_reveal(scope, cx);
-        pane.find_debounce_task = None;
-        pane.find_temp_expanded_turn = None;
-        pane.find_has_jumped = false;
-        pane.find_pending_enter_jump = false;
-        pane.find_jump_nonce = 0;
-    }
-    pane.was_find_open = open;
 }

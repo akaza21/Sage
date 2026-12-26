@@ -1,9 +1,10 @@
-//! The open thread's place in Agent: its heading, its main chat, and its side threads.
+//! The open thread's place in Agent: its heading, which opens its own chat, and its side threads.
 
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -17,10 +18,10 @@ use super::binding_brand;
 use crate::loading::{
     DelayedLoadTracker, RetryCallback, render_delayed_loading_box, render_load_error_box,
 };
-use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
+use crate::popover::PopoverAnchor;
 use crate::state::{SideChat, WorkbenchState, resolve_harness_id_for_binding};
 use crate::theme::{DarkThemePreset, SagePalette};
-use crate::ui::{Status, quiet_button, unread_dot};
+use crate::ui::{KeyboardStop as _, Named as _, Status, fold_icon, quiet_button, unread_dot};
 
 mod heading;
 mod hover_overview;
@@ -35,7 +36,6 @@ pub(super) struct ThreadSidebar {
     menu_focus: FocusHandle,
     more_focus: FocusHandle,
     refocus: bool,
-    bounds: BoundsCell,
     load_delay: DelayedLoadTracker,
     _subscription: Subscription,
 }
@@ -43,14 +43,12 @@ pub(super) struct ThreadSidebar {
 #[derive(PartialEq)]
 struct Shown {
     look: (UiTheme, DarkThemePreset),
-    title: SharedString,
     status: Option<Status>,
     computer: SharedString,
     host_id: HostId,
     host_connected: bool,
     mark: Option<HarnessMark>,
     main_chat: ChatRow,
-    thread: Option<ListedThread>,
     side_chats: Vec<ChatRow>,
     active_chat_id: Option<String>,
     workspace_error: Option<String>,
@@ -116,18 +114,19 @@ impl Shown {
         let host_connected = state.is_host_connected(&host_id);
         Self {
             look: (state.theme, state.dark_preset),
-            title: state.thread_title(active).into(),
             status: row.and_then(|row| state.listed_thread_status(row)),
             computer: state.host_display_name(&host_id).into(),
             host_id,
             host_connected,
             mark: row.and_then(|row| thread_mark(state, &row.thread)),
-            main_chat: chat(
-                main_chat_id,
-                "Main chat".into(),
-                row.is_some_and(|row| row.main_chat.unread),
-            ),
-            thread: row.map(|row| row.thread.clone()),
+            main_chat: ChatRow {
+                thread: row.map(|row| row.thread.clone()),
+                ..chat(
+                    main_chat_id,
+                    state.thread_title(active).into(),
+                    row.is_some_and(|row| row.main_chat.unread),
+                )
+            },
             side_chats: row
                 .iter()
                 .flat_map(|row| row.side_chats.iter().map(|side| (&row.thread, side)))
@@ -161,7 +160,6 @@ impl ThreadSidebar {
             menu_focus: cx.focus_handle(),
             more_focus: cx.focus_handle().tab_stop(true),
             refocus: false,
-            bounds: BoundsCell::default(),
             load_delay: DelayedLoadTracker::default(),
             _subscription: cx.observe(&state, |this, state, cx| {
                 if state.read(cx).window_mode != WorkbenchWindowMode::Agent {
@@ -186,63 +184,61 @@ impl ThreadSidebar {
         }
     }
 
-    fn render_chat(
+    fn chat_row(
         &self,
         chat: &ChatRow,
-        icon: AssetIcon,
+        selector: String,
         palette: &SagePalette,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let selected = self.shown.active_chat_id == chat.chat_id;
-        let selector = format!(
-            "thread-chat-{}",
-            chat.chat_id.as_deref().unwrap_or_default()
-        );
-        let ChatRow {
-            project_id,
-            chat_id,
-            title,
-            unread,
-            thread,
-        } = chat.clone();
+        let (project_id, chat_id) = (chat.project_id.clone(), chat.chat_id.clone());
         let group = SharedString::from(format!("row-{selector}"));
-        let more = thread.as_ref().map(|thread| {
-            let id = format!("thread-more-{}", thread.thread_id).into();
-            self.render_more_button(id, &thread.thread_id, group.clone(), palette, cx)
-        });
-        let dot = unread_dot(chat_id.as_deref().unwrap_or_default(), unread, palette);
-        focusable_row(SharedString::from(selector.clone()), palette)
-            .debug_selector(move || selector)
-            .h(px(36.0))
+        focusable_row(selector, palette)
+            .group(group)
             .px(px(10.0))
-            .gap(px(10.0))
             .rounded(px(8.0))
-            .text_size(px(13.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(if selected {
-                palette.text_primary
-            } else {
-                palette.text_secondary
-            })
             .when(selected, |row| row.bg(palette.row_selected))
             .map(|row| self.describe_row(row, chat))
             .aria_selected(selected)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let (Some(project_id), Some(chat_id)) = (&project_id, &chat_id) {
                     this.state.update(cx, |state, cx| {
+                        state.truncate_subagent_stack(0, cx);
                         state.select_chat_in_project(project_id, chat_id.clone(), cx);
                     });
                 }
             }))
-            .child(Icon::new(icon).size(px(15.0)).flex_shrink_0())
-            .child(div().min_w_0().truncate().child(title))
-            .children(dot)
-            .when_some(thread.zip(more), |row, (thread, more)| {
-                Self::open_menu_on_right_click(row, thread.thread_id, cx)
-                    .group(group)
-                    .child(div().flex_1())
-                    .child(more)
+            .when_some(chat.thread.as_ref(), |row, thread| {
+                Self::open_menu_on_right_click(row, thread.thread_id.clone(), cx)
             })
+    }
+
+    fn render_side_chat(
+        &self,
+        chat: &ChatRow,
+        palette: &SagePalette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let chat_id = chat.chat_id.as_deref().unwrap_or_default();
+        let selector = format!("thread-chat-{chat_id}");
+        let more = chat.thread.as_ref().map(|thread| {
+            let id = format!("thread-more-{}", thread.thread_id).into();
+            let group = format!("row-{selector}").into();
+            self.render_more_button(id, &thread.thread_id, group, palette, cx)
+        });
+        let selected = self.shown.active_chat_id == chat.chat_id;
+        let color = if selected {
+            palette.text_primary
+        } else {
+            palette.text_secondary
+        };
+        let row = self.chat_row(chat, selector, palette, cx);
+        side_row(row, AssetIcon::CornerDownRight, color)
+            .child(div().min_w_0().truncate().child(chat.title.clone()))
+            .children(unread_dot(chat_id, chat.unread, palette))
+            .child(div().flex_1())
+            .children(more)
             .into_any_element()
     }
 
@@ -254,36 +250,16 @@ impl ThreadSidebar {
         });
         if self.shown.side_chats.is_empty() {
             let row = focusable_row("new-side-thread", palette)
-                .debug_selector(|| "new-side-thread".to_owned())
-                .h(px(36.0))
                 .mt(px(4.0))
-                .px(px(10.0))
-                .gap(px(10.0))
-                .rounded(px(8.0))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_muted)
                 .role(Role::Button)
                 .aria_label("New side thread")
-                .on_click(new_side_thread)
-                .child(Icon::new(IconName::Plus).size(px(15.0)).flex_shrink_0())
-                .child("New side thread");
-            return self
-                .shown
-                .thread
-                .is_some()
-                .then(|| row.into_any_element())
-                .into_iter()
-                .collect();
+                .on_click(new_side_thread);
+            let row = side_row(row, IconName::Plus, palette.text_muted).child("New side thread");
+            let has_thread = self.shown.main_chat.thread.is_some();
+            return Vec::from_iter(has_thread.then(|| row.into_any_element()));
         }
         let folded = self.side_threads_folded;
-        let chevron = if folded {
-            AssetIcon::ChevronRight
-        } else {
-            AssetIcon::ChevronDown
-        };
         let caption = focusable_row("thread-side-threads", palette)
-            .debug_selector(|| "thread-side-threads".to_owned())
             .flex_1()
             .min_w_0()
             .h(px(28.0))
@@ -300,7 +276,7 @@ impl ThreadSidebar {
                 this.side_threads_folded = !this.side_threads_folded;
                 cx.notify();
             }))
-            .child(Icon::new(chevron).size(px(12.0)).flex_shrink_0())
+            .child(fold_icon(!folded).size(px(12.0)).flex_shrink_0())
             .child(div().flex_1().child("Side threads"))
             .child(self.shown.side_chats.len().to_string());
         let caption = h_flex().mt(px(14.0)).flex_shrink_0().child(caption).child(
@@ -310,33 +286,39 @@ impl ThreadSidebar {
                 "New side thread",
                 palette,
             )
-            .debug_selector(|| "new-side-thread".to_owned())
             .tab_index(0)
-            .border_1()
-            .border_color(transparent_black())
-            .focus_visible(|button| button.border_color(palette.accent))
+            .keyboard_outline(palette)
             .on_click(new_side_thread),
         );
         let rows = self.shown.side_chats.iter().filter(|_| !folded);
         std::iter::once(caption.into_any_element())
-            .chain(rows.map(|chat| self.render_chat(chat, AssetIcon::CornerDownRight, palette, cx)))
+            .chain(rows.map(|chat| self.render_side_chat(chat, palette, cx)))
             .collect()
     }
 }
 
-fn focusable_row(id: impl Into<SharedString>, palette: &SagePalette) -> Stateful<gpui::Div> {
-    let (hover, focus) = (palette.row_hover, palette.accent);
+fn side_row(row: Stateful<Div>, icon: impl Into<Icon>, color: Hsla) -> Stateful<Div> {
+    row.h(px(36.0))
+        .px(px(10.0))
+        .gap(px(10.0))
+        .rounded(px(8.0))
+        .text_size(px(13.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
+        .child(icon.into().size(px(15.0)).flex_shrink_0())
+}
+
+pub(crate) fn focusable_row(id: impl Into<SharedString>, palette: &SagePalette) -> Stateful<Div> {
+    let hover = palette.row_hover;
     h_flex()
-        .id(id.into())
+        .named(id)
         .w_full()
         .flex_shrink_0()
         .items_center()
         .cursor_pointer()
         .tab_index(0)
-        .border_1()
-        .border_color(transparent_black())
+        .keyboard_outline(palette)
         .hover(move |row| row.bg(hover))
-        .focus_visible(move |row| row.border_color(focus))
 }
 
 fn retry_with(
@@ -391,20 +373,12 @@ impl Render for ThreadSidebar {
         let loading =
             loading.then(|| load_box(render_delayed_loading_box(id, 3, phase, palette, reload())));
         let menu = self.render_menu(&palette, window, cx);
-        let chat = self.render_chat(
-            &self.shown.main_chat,
-            AssetIcon::MessageSquare,
-            &palette,
-            cx,
-        );
         let content = v_flex()
             .id("thread-sidebar")
             .size_full()
             .pl(px(8.0))
             .overflow_y_scroll()
             .child(self.render_heading(&palette, cx))
-            .child(div().h(px(12.0)).flex_shrink_0())
-            .child(chat)
             .children(self.render_side_threads(&palette, cx))
             .children(loading)
             .children(workspace_error)
@@ -413,7 +387,6 @@ impl Render for ThreadSidebar {
             .track_focus(&self.focus)
             .relative()
             .size_full()
-            .child(bounds_tracker(self.bounds.clone()))
             .child(content)
             .children(menu)
     }

@@ -13,9 +13,10 @@ use sage_domain::harness::ModelOption;
 use serde::{Deserialize, Serialize};
 
 use sage_acp_core::{
-    BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, lock, now_epoch_ms, read_binary_identity,
-    write_json_atomic,
+    BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, known_or_probe, now_epoch_ms,
+    read_binary_identity, write_json_atomic,
 };
+use sage_core::sync::lock;
 #[cfg(unix)]
 use sage_process::process_group::ProcessGroup;
 #[cfg(windows)]
@@ -124,13 +125,17 @@ fn lookup_cached(id: &BinaryFileIdentity) -> Option<Option<Vec<ModelOption>>> {
 
 pub(crate) fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
     let id = read_binary_identity(&binding.candidate().runtime.path)?;
-    if let Some(known) = lookup_cached(&id) {
-        return known;
-    }
-    let _probing = lock(&PROBING);
-    if let Some(known) = lookup_cached(&id) {
-        return known;
-    }
+    known_or_probe(
+        &PROBING,
+        || lookup_cached(&id),
+        || probe_models(binding, &id),
+    )
+}
+
+fn probe_models(
+    binding: &AdmittedStandardAcpBinding,
+    id: &BinaryFileIdentity,
+) -> Option<Vec<ModelOption>> {
     if binding.revalidate().is_err() {
         return None;
     }
@@ -154,7 +159,7 @@ pub(crate) fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOp
     };
     let mut state = lock(&PROBED);
     ensure_loaded(&mut state);
-    state.entries.retain(|e| e.id != id);
+    state.entries.retain(|e| &e.id != id);
     if state.entries.len() >= MAX_CACHED_BINDINGS {
         state.entries.remove(0);
     }
@@ -166,19 +171,6 @@ pub(crate) fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOp
 pub(crate) fn known_models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
     let id = read_binary_identity(&binding.candidate().runtime.path)?;
     lookup_cached(&id).flatten()
-}
-
-pub(crate) fn listing_failed(binding: &AdmittedStandardAcpBinding) -> bool {
-    let Some(id) = read_binary_identity(&binding.candidate().runtime.path) else {
-        return false;
-    };
-    let mut state = lock(&PROBED);
-    ensure_loaded(&mut state);
-    state
-        .entries
-        .iter()
-        .find(|e| e.id == id)
-        .is_some_and(|e| e.models.is_none() && e.was_started)
 }
 
 pub fn binding_environment(binding: &AdmittedStandardAcpBinding) -> Vec<(OsString, OsString)> {

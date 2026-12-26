@@ -1,24 +1,24 @@
 use std::collections::HashSet;
 
 use gpui::{
-    App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::intent::SafeResourceLocation;
+use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::FileChangeProjection;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::transcript_subagents;
 
-use super::format::collect_turn_file_changes;
+use super::format::{collect_turn_file_changes, file_to_open};
 use super::items::subcard_box;
 use crate::agent::widgets::conversation_column;
 use crate::requests::choice_surface;
 use crate::state::{LoadedChat, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Status, status_label};
+use crate::ui::{KeyboardStop as _, Status, status_label, words};
 
 #[derive(Clone)]
 pub(super) struct TurnReview {
@@ -33,13 +33,7 @@ impl TurnReview {
         turn_id: &str,
         changes: &[FileChangeProjection],
     ) -> Self {
-        let first_file = changes.iter().find_map(|change| match &change.resource {
-            SafeResourceLocation::Resource { resource } => Some(ResourceRef {
-                root_id: resource.root_id.as_str().to_owned(),
-                relative_path: resource.relative_path.as_str().to_owned(),
-            }),
-            SafeResourceLocation::Unavailable { .. } => None,
-        });
+        let first_file = (changes.iter()).find_map(|change| file_to_open(&change.resource));
         Self {
             chat_id: chat_id.map(str::to_owned),
             turn_id: turn_id.to_owned(),
@@ -130,12 +124,13 @@ fn render_review(
             palette,
         ))
         .child(
-            div()
-                .text_size(px(15.0))
-                .line_height(px(22.0))
-                .font_semibold()
-                .text_color(palette.text_primary)
-                .child("The change is ready for code review."),
+            words(
+                15.0,
+                palette.text_primary,
+                "The change is ready for code review.",
+            )
+            .line_height(px(22.0))
+            .font_semibold(),
         )
         .child(
             work_button(id, label, true, palette)
@@ -182,6 +177,7 @@ fn render_done(
                 .cursor_pointer()
                 .hover(move |button| button.bg(link.opacity(0.12)))
                 .tab_index(0)
+                .show_when_reached()
                 .focus_visible(move |button| button.border_color(focus))
                 .role(Role::Button)
                 .aria_label("Continue in Surface")
@@ -209,4 +205,63 @@ fn work_button(
         .rounded(px(7.0))
         .text_size(px(13.0))
         .child(label)
+}
+
+pub(super) fn render_session_notices(
+    chat: &LoadedChat,
+    chat_key: &str,
+    state: &WorkbenchState,
+    palette: &SagePalette,
+) -> Option<AnyElement> {
+    let now_seconds = sage_core::time::now_millis() / 1_000;
+    let is_shown = |notice: &&SessionNotice| {
+        let text = notice.text.as_str();
+        !notice.diagnostic
+            && (notice.usage_limit.as_ref()).is_none_or(|limit| {
+                notice.level != SessionNoticeLevel::Info
+                    && limit.resets_at.is_none_or(|at| at > now_seconds)
+            })
+            && (!text.starts_with(sage_acp_core::CODEX_REFUSES_EDITS_START)
+                || state.codex_refuses_edits_in(chat_key))
+            && text
+                .strip_suffix(crate::runtime::FORGETS_EARLIER_MESSAGES)
+                .is_none_or(|name| {
+                    (state.harness_for_chat(chat_key)).is_none_or(|harness| harness.name == name)
+                })
+    };
+    let notices = chat.page.session_notices.iter().filter(is_shown);
+    let notices: Vec<_> = notices.collect();
+    if notices.is_empty() {
+        return None;
+    }
+    let shown = notices.iter().rev().take(3).map(|notice| {
+        let tone = match notice.level {
+            SessionNoticeLevel::Error => palette.danger,
+            SessionNoticeLevel::Warning => palette.warning,
+            SessionNoticeLevel::Info => palette.text_muted,
+        };
+        let text = words(
+            11.5,
+            palette.text_secondary,
+            notice.text.as_str().to_owned(),
+        );
+        h_flex()
+            .px(px(10.0))
+            .py(px(5.0))
+            .gap(px(7.0))
+            .rounded(px(8.0))
+            .bg(palette.subcard)
+            .border_1()
+            .border_color(palette.hairline)
+            .child(div().size(px(6.0)).rounded_full().bg(tone).flex_shrink_0())
+            .child(text.flex_1().min_w_0().whitespace_normal())
+    });
+    let strip = conversation_column()
+        .flex()
+        .flex_col()
+        .debug_selector(|| "session-notices-strip".into())
+        .pb(px(4.0))
+        .gap(px(4.0))
+        .children(shown);
+    Some(strip.into_any_element())
 }

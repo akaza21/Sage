@@ -1,9 +1,13 @@
 use std::sync::Arc;
 
 use sage_acp_protocol::usage::UsageSnapshot;
-use sage_domain::harness::{HarnessCharacterisation, ModelOption, OfferedAuthMethod};
+use sage_domain::harness::{
+    HarnessCharacterisation, ModelOption, OfferedAuthKind, OfferedAuthMethod,
+};
 
-use sage_binding_acp::{CUSTOM_ACP_POLICY_ID, StandardAcpBindingSource};
+use sage_binding_acp::{
+    AdmittedStandardAcpBinding, CUSTOM_ACP_POLICY_ID, StandardAcpBindingSource,
+};
 
 use super::{
     Admission, AdmittedBinding, AdmittedBindingRecord, BindingRecord, BoundBuild,
@@ -23,16 +27,6 @@ impl BindingRecord {
         }
     }
 
-    pub fn launch_models_unlisted(&self) -> bool {
-        match &self.admission {
-            Admission::ClaudeSdk(registration) => registration
-                .admitted()
-                .is_some_and(|binding| sage_binding_claude::sdk::listing_failed(&binding)),
-            Admission::Antigravity(registration) => registration.launch_models_unlisted(),
-            _ => false,
-        }
-    }
-
     pub fn probed_commands(&self) -> Option<Vec<sage_acp_core::AvailableCommand>> {
         match &self.admission {
             Admission::ClaudeSdk(registration) => registration
@@ -49,13 +43,6 @@ impl BindingRecord {
                 .and_then(|binding| sage_binding_claude::sdk::known_usage(&binding)),
             Admission::Codex(registration) => registration.known_probed_usage(),
             Admission::Antigravity(registration) => registration.known_probed_usage(),
-            _ => None,
-        }
-    }
-
-    pub fn probe_usage(&self) -> Option<UsageSnapshot> {
-        match self.probe_usage_outcome() {
-            sage_acp_protocol::usage::UsageProbeOutcome::Limits(snapshot) => Some(snapshot),
             _ => None,
         }
     }
@@ -84,6 +71,17 @@ impl BindingRecord {
                 registration.sign_in_notice(),
                 registration.offered_auth_methods(),
             ),
+            Admission::Codex(registration) if registration.signed_out() => (
+                None,
+                vec![OfferedAuthMethod {
+                    id: "codex-login".into(),
+                    name: "Sign in".into(),
+                    description: None,
+                    kind: OfferedAuthKind::Terminal,
+                    terminal_args: Vec::new(),
+                    env_var: None,
+                }],
+            ),
             _ => (None, Vec::new()),
         }
     }
@@ -104,28 +102,11 @@ impl BindingRecord {
             Admission::Antigravity(_) => sage_binding_acp::ANTIGRAVITY_BINDING_ID,
             Admission::CustomAcp(_) => CUSTOM_ACP_POLICY_ID,
             Admission::PiNative(_) => sage_binding_pi::native_admission::PI_BINDING_ID,
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(_) => sage_binding_pi::fixture_admission::PI_FIXTURE_BINDING_ID,
         }
-    }
-
-    pub fn sends_prompt_blocks(&self) -> bool {
-        use Admission::{Antigravity, ClaudeSdk, CustomAcp, OpenCode};
-        matches!(
-            self.admission,
-            ClaudeSdk(_) | OpenCode(_) | Antigravity(_) | CustomAcp(_)
-        )
     }
 
     pub(crate) fn admit(&self) -> Result<AdmittedBindingRecord<'_>, RegistryAdmissionUnavailable> {
         let binding = match &self.admission {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(binding) => {
-                binding
-                    .revalidate()
-                    .map_err(|_| RegistryAdmissionUnavailable::Drift)?;
-                AdmittedBinding::Pi(binding.clone())
-            }
             Admission::Codex(admission) => admission
                 .refresh()
                 .map(AdmittedBinding::Codex)
@@ -136,24 +117,15 @@ impl BindingRecord {
                 .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
             Admission::OpenCode(admission) => admission
                 .refresh()
-                .map(|binding| AdmittedBinding::StandardAcp {
-                    source: Arc::clone(admission) as Arc<dyn StandardAcpBindingSource>,
-                    binding,
-                })
+                .map(|binding| standard_acp(admission, binding))
                 .map_err(RegistryAdmissionUnavailable::OpenCode)?,
             Admission::Antigravity(admission) => admission
                 .refresh()
-                .map(|binding| AdmittedBinding::StandardAcp {
-                    source: Arc::clone(admission) as Arc<dyn StandardAcpBindingSource>,
-                    binding,
-                })
+                .map(|binding| standard_acp(admission, binding))
                 .map_err(RegistryAdmissionUnavailable::Antigravity)?,
             Admission::CustomAcp(admission) => admission
                 .refresh()
-                .map(|binding| AdmittedBinding::StandardAcp {
-                    source: Arc::clone(admission) as Arc<dyn StandardAcpBindingSource>,
-                    binding,
-                })
+                .map(|binding| standard_acp(admission, binding))
                 .map_err(RegistryAdmissionUnavailable::CustomAcp)?,
             Admission::PiNative(admission) => admission
                 .refresh()
@@ -171,8 +143,6 @@ impl BindingRecord {
 
     pub fn admission_available(&self) -> bool {
         match &self.admission {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(binding) => binding.revalidate().is_ok(),
             Admission::Codex(admission) => admission.is_available(),
             Admission::ClaudeSdk(admission) => admission.is_available(),
             Admission::OpenCode(admission) => admission.is_available(),
@@ -189,14 +159,6 @@ impl BindingRecord {
 
     pub fn bound_build(&self) -> Option<BoundBuild> {
         match &self.admission {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(binding) => binding.revalidate().ok().map(|()| BoundBuild {
-                reported_version: sage_binding_pi::PI_VERSION.into(),
-                characterisation: HarnessCharacterisation::Characterised,
-                account_model_discovery: false,
-                start_mode: None,
-                forbidden_modes: Vec::new(),
-            }),
             Admission::Codex(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
                 characterisation: binding.characterisation(),
@@ -245,5 +207,15 @@ impl BindingRecord {
                 forbidden_modes: Vec::new(),
             }),
         }
+    }
+}
+
+fn standard_acp<S: StandardAcpBindingSource + 'static>(
+    source: &Arc<S>,
+    binding: Arc<AdmittedStandardAcpBinding>,
+) -> AdmittedBinding {
+    AdmittedBinding::StandardAcp {
+        source: Arc::clone(source) as Arc<dyn StandardAcpBindingSource>,
+        binding,
     }
 }

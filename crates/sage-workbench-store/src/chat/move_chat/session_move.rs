@@ -1,9 +1,8 @@
-use rusqlite::{OptionalExtension, Transaction, params};
-use sage_core::error::{AppError, AppResult};
+use rusqlite::{Transaction, params};
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_core::limits::LIMITS;
 use sage_core::time::now_millis;
-use sage_db::error::SqliteResultExt;
-use sage_domain::chat::MoveChatRequest;
+use sage_db::query::Query;
 
 /// Non-session shell/global tables managed explicitly outside the derived session retarget pass.
 /// Multi-chat relational tables (`chat_lineage`, `delegated_subthreads`) are explicitly fail-closed
@@ -42,32 +41,22 @@ enum OwnershipColumn {
 fn discover_retarget_tables(
     transaction: &Transaction<'_>,
 ) -> AppResult<Vec<(String, OwnershipColumn)>> {
-    let mut stmt = transaction
-        .prepare(
-            "SELECT name FROM sqlite_schema
+    let names: Vec<String> = transaction.values(
+        "SELECT name FROM sqlite_schema
              WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
              ORDER BY name",
-        )
-        .db()?;
-    let names: Vec<String> = stmt
-        .query_map([], |row| row.get(0))
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
+        [],
+    )?;
 
     let mut targets = Vec::new();
     for table in names {
         if NON_SESSION_TABLES.contains(&table.as_str()) {
             continue;
         }
-        let mut col_stmt = transaction
-            .prepare(&format!("SELECT name FROM pragma_table_info(\"{table}\")"))
-            .db()?;
-        let cols: Vec<String> = col_stmt
-            .query_map([], |row| row.get(0))
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
+        let cols: Vec<String> = transaction.values(
+            &format!("SELECT name FROM pragma_table_info(\"{table}\")"),
+            [],
+        )?;
         let has = |name: &str| cols.iter().any(|c| c == name);
         if !has("project_id") {
             continue;
@@ -91,32 +80,29 @@ fn discover_retarget_tables(
     Ok(targets)
 }
 
-/// Moves an idle private chat's durable session history into `request.target_project_id`
+/// Moves an idle private chat's durable session history into `target`
 /// inside the caller's transaction while keeping all SQLite immutability triggers intact.
 ///
 /// Any live session head is cleared and non-terminal sessions/epochs transition cleanly to
 /// closed/exited so the next turn launches inside the target project's working directory.
-pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) -> AppResult<()> {
-    let active_turn: bool = transaction
-        .query_row(
+pub(super) fn move_in(
+    transaction: &Transaction<'_>,
+    [source, target, chat]: [&str; 3],
+) -> AppResult<()> {
+    let active_turn: bool = transaction.value(
             "SELECT EXISTS(
                 SELECT 1 FROM turns
                 WHERE project_id=?1 AND chat_id=?2
                   AND (terminal_at IS NULL OR state NOT IN ('completed','failed','cancelled','interrupted','deliveryUnknown'))
             )",
-            params![request.project_id, request.chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
+            [source, chat],
+    )?;
     if active_turn {
-        return Err(AppError::InvalidRequest(
-            "Wait for the active turn to finish before moving this chat to a project".into(),
-        ));
+        return refuse("Wait for the active turn to finish before moving this chat to a project");
     }
 
-    let (sessions, turns, items, facts, bytes): (i64, i64, i64, i64, i64) = transaction
-        .query_row(
-            "SELECT
+    let (sessions, turns, items, facts, bytes): (i64, i64, i64, i64, i64) = transaction.one(
+        "SELECT
                 (SELECT COUNT(*) FROM agent_sessions WHERE project_id=?1 AND chat_id=?2),
                 COALESCE(SUM(turn_count), 0),
                 COALESCE(SUM(item_count), 0),
@@ -124,27 +110,15 @@ pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) 
                 COALESCE(SUM(payload_bytes), 0)
              FROM acp_session_usage
              WHERE project_id=?1 AND chat_id=?2",
-            params![request.project_id, request.chat_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )
-        .db()?;
+        params![source, chat],
+        |row| row.try_into(),
+    )?;
 
-    let target_usage: Option<(i64, i64)> = transaction
-        .query_row(
-            "SELECT session_count, turn_count FROM acp_project_usage WHERE project_id=?1",
-            [&request.target_project_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .db()?;
+    let target_usage: Option<(i64, i64)> = transaction.maybe(
+        "SELECT session_count, turn_count FROM acp_project_usage WHERE project_id=?1",
+        [target],
+        |row| row.try_into(),
+    )?;
     if let Some((cur_sessions, cur_turns)) = target_usage {
         if cur_sessions + sessions > LIMITS.durable.sessions_per_project as i64
             || cur_turns + turns > LIMITS.durable.turns_per_project as i64
@@ -153,9 +127,8 @@ pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) 
                 "Target Project has reached its session or turn limit".into(),
             ));
         }
-        transaction
-            .execute(
-                "UPDATE acp_project_usage
+        transaction.run(
+            "UPDATE acp_project_usage
                  SET session_count = session_count + ?2,
                      turn_count = turn_count + ?3,
                      item_count = item_count + ?4,
@@ -163,20 +136,11 @@ pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) 
                      payload_bytes = payload_bytes + ?6,
                      revision = revision + 1
                  WHERE project_id=?1",
-                params![
-                    request.target_project_id,
-                    sessions,
-                    turns,
-                    items,
-                    facts,
-                    bytes
-                ],
-            )
-            .db()?;
+            params![target, sessions, turns, items, facts, bytes],
+        )?;
     }
-    transaction
-        .execute(
-            "UPDATE acp_project_usage
+    transaction.run(
+        "UPDATE acp_project_usage
              SET session_count = MAX(0, session_count - ?2),
                  turn_count = MAX(0, turn_count - ?3),
                  item_count = MAX(0, item_count - ?4),
@@ -184,90 +148,57 @@ pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) 
                  payload_bytes = MAX(0, payload_bytes - ?6),
                  revision = revision + 1
              WHERE project_id=?1",
-            params![request.project_id, sessions, turns, items, facts, bytes],
-        )
-        .db()?;
+        params![source, sessions, turns, items, facts, bytes],
+    )?;
 
     let now = now_millis();
-    transaction
-        .execute(
-            "DELETE FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2",
-            params![request.project_id, request.chat_id],
-        )
-        .db()?;
+    transaction.run(
+        "DELETE FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2",
+        params![source, chat],
+    )?;
     // Step through valid state-machine transitions so immutability/transition triggers stay intact.
-    transaction
-        .execute(
-            "UPDATE session_runtime_epochs
+    transaction.run(
+        "UPDATE session_runtime_epochs
              SET state='terminating'
              WHERE project_id=?1 AND chat_id=?2 AND state IN ('starting','running')",
-            params![request.project_id, request.chat_id],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE session_runtime_epochs
+        params![source, chat],
+    )?;
+    transaction.run(
+        "UPDATE session_runtime_epochs
              SET state='exited', terminal_at=COALESCE(terminal_at, ?3)
              WHERE project_id=?1 AND chat_id=?2 AND state='terminating'",
-            params![request.project_id, request.chat_id, now],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE agent_sessions
+        params![source, chat, now],
+    )?;
+    transaction.run(
+        "UPDATE agent_sessions
              SET state='closing', residency='cold', updated_at=?3
              WHERE project_id=?1 AND chat_id=?2
                AND state IN ('created','starting','ready','active','recovering')",
-            params![request.project_id, request.chat_id, now],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "UPDATE agent_sessions
+        params![source, chat, now],
+    )?;
+    transaction.run(
+        "UPDATE agent_sessions
              SET state='closed', residency='cold',
                  terminal_at=COALESCE(terminal_at, ?3), updated_at=?3
              WHERE project_id=?1 AND chat_id=?2 AND state='closing'",
-            params![request.project_id, request.chat_id, now],
-        )
-        .db()?;
+        params![source, chat, now],
+    )?;
 
     let tables = discover_retarget_tables(transaction)?;
-    transaction
-        .execute(
-            "INSERT INTO acp_chat_project_moves(singleton, source_project_id, target_project_id, chat_id)
-             VALUES(1, ?1, ?2, ?3)",
-            params![request.project_id, request.target_project_id, request.chat_id],
-        )
-        .db()?;
     for (table, ownership) in tables {
-        let sql = match ownership {
-            OwnershipColumn::Chat => {
-                format!("UPDATE \"{table}\" SET project_id=?2 WHERE project_id=?1 AND chat_id=?3")
+        let owned = match ownership {
+            OwnershipColumn::Chat => "chat_id=?3",
+            OwnershipColumn::Session => {
+                "session_id IN (SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?3)"
             }
-            OwnershipColumn::Session => format!(
-                "UPDATE \"{table}\" SET project_id=?2
-                 WHERE project_id=?1
-                   AND session_id IN (SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?3)"
-            ),
-            OwnershipColumn::Turn => format!(
-                "UPDATE \"{table}\" SET project_id=?2
-                 WHERE project_id=?1
-                   AND turn_id IN (SELECT id FROM turns WHERE project_id=?1 AND chat_id=?3)"
-            ),
+            OwnershipColumn::Turn => {
+                "turn_id IN (SELECT id FROM turns WHERE project_id=?1 AND chat_id=?3)"
+            }
         };
-        transaction
-            .execute(
-                &sql,
-                params![
-                    request.project_id,
-                    request.target_project_id,
-                    request.chat_id
-                ],
-            )
-            .db()?;
+        transaction.run(
+            &format!("UPDATE \"{table}\" SET project_id=?2 WHERE project_id=?1 AND {owned}"),
+            [source, target, chat],
+        )?;
     }
-    transaction
-        .execute("DELETE FROM acp_chat_project_moves WHERE singleton = 1", [])
-        .db()?;
     Ok(())
 }

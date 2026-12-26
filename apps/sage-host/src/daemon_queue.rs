@@ -122,6 +122,13 @@ pub struct EventRingBuffer {
 }
 
 impl EventRingBuffer {
+    pub fn starting_at(latest_seq: u64) -> Self {
+        Self {
+            latest_seq,
+            ..Self::default()
+        }
+    }
+
     pub fn latest_seq(&self) -> u64 {
         self.latest_seq
     }

@@ -20,10 +20,7 @@ pub(crate) fn stage_turn_undo<E: std::fmt::Display>(
         })?
     };
     let command = sage_acp_store::TurnUndoneCommand {
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
+        owner: owner.clone(),
         rewind_turns: if conversation_only {
             sage_acp_store::rewind_suffix(
                 database,

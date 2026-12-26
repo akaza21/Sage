@@ -2,20 +2,21 @@
 
 use gpui::{
     App, ClickEvent, Div, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 pub(super) use super::ui_metrics::{
-    card_surface, format_mb, linear_card, metric_tile, utilization_bar,
+    card_surface, format_mb, linear_card, metric_tiles, muted_text, row_title, utilization_bar,
 };
 use crate::theme::{SagePalette, density_px};
+use crate::ui::{CanDisable, KeyboardStop as _, ReadAsDisabled as _};
 pub(super) use crate::ui::{
-    SegmentSize, action_button, divider, icon_button, inline_pill, section_header, section_heading,
+    SegmentSize, action_button, divider, icon_button, section_header, section_heading,
     segment_pill, segmented_bar, status_badge, switch_control,
 };
+use crate::ui::{fold_icon, outlined_button, tinted_icon};
 
 /// Wrapping page header with right-aligned action controls that never clip at narrow widths.
 pub(super) fn page_header_with_actions(
@@ -42,7 +43,6 @@ pub(super) fn page_header_with_actions(
         )
         .child(
             h_flex()
-                .items_center()
                 .flex_wrap()
                 .gap_2()
                 .flex_shrink_0()
@@ -55,7 +55,7 @@ pub(super) fn page_header_with_actions(
 /// Clean Title Case subsection heading (`15px` SemiBold) + optional `12px` muted subtitle,
 /// placed OUTSIDE and ABOVE each grouped Linear card.
 pub(super) fn subsection_header(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: Option<SharedString>,
     palette: SagePalette,
 ) -> Div {
@@ -64,19 +64,13 @@ pub(super) fn subsection_header(
         .gap(px(2.0))
         .child(section_heading(title, &palette))
         .when_some(subtitle, |col, sub| {
-            col.child(
-                div()
-                    .text_size(px(12.0))
-                    .line_height(px(17.0))
-                    .text_color(palette.text_muted)
-                    .child(sub),
-            )
+            col.child(muted_text(px(12.0), sub, palette).line_height(px(17.0)))
         })
 }
 
 /// Subsection heading outside a card with right-aligned count badge or action control.
 pub(super) fn subsection_header_with_right(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: Option<SharedString>,
     right: impl IntoElement,
     palette: SagePalette,
@@ -101,7 +95,7 @@ pub(super) fn subsection_header_with_right(
 
 /// Pairs an external Title Case subsection heading with its unified Linear card.
 pub(super) fn card_section(
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     subtitle: Option<&'static str>,
     card: impl IntoElement,
     palette: SagePalette,
@@ -131,39 +125,21 @@ pub(super) fn setting_row(
     palette: SagePalette,
     control: impl IntoElement,
 ) -> Div {
-    let py = density_px(10.0, 13.0, 15.0);
-    h_flex()
-        .w_full()
+    let text = v_flex()
+        .flex_1()
+        .flex_basis(px(200.0))
         .min_w_0()
-        .px(px(16.0))
-        .py(px(py))
+        .gap(px(2.0))
+        .child(row_title(label, palette).line_height(px(18.0)))
+        .child(muted_text(px(12.0), description, palette).line_height(px(17.0)));
+    card_row()
+        .flex_row()
         .flex_wrap()
         .items_center()
         .justify_between()
         .gap_x_4()
         .gap_y_2()
-        .child(
-            v_flex()
-                .flex_1()
-                .flex_basis(px(200.0))
-                .min_w_0()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .font_medium()
-                        .text_color(palette.text_primary)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(palette.text_muted)
-                        .child(description),
-                ),
-        )
+        .child(text)
         .child(div().flex_shrink_0().max_w_full().child(control))
 }
 
@@ -179,16 +155,11 @@ pub(super) fn search_box(input: &Entity<InputState>, palette: SagePalette) -> Di
         .h(px(32.0))
         .px(px(10.0))
         .gap(px(7.0))
-        .items_center()
         .rounded(px(7.0))
         .bg(palette.subcard)
         .border_1()
         .border_color(palette.hairline)
-        .child(
-            Icon::new(IconName::Search)
-                .size(px(13.5))
-                .text_color(palette.text_muted),
-        )
+        .child(tinted_icon(IconName::Search, 13.5, palette.text_muted))
         .child(
             div().flex_1().min_w_0().text_size(px(12.5)).child(
                 Input::new(input)
@@ -207,28 +178,14 @@ pub(super) fn subtle_action_button(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    h_flex()
-        .id(id.into())
+    outlined_button(id, label, &palette)
         .h(px(26.0))
         .px(px(9.0))
-        .items_center()
-        .flex_shrink_0()
-        .whitespace_nowrap()
         .rounded(px(6.0))
-        .bg(if palette.is_dark {
-            palette.card
-        } else {
-            palette.window
-        })
-        .border_1()
-        .border_color(palette.hairline_strong)
+        .bg(palette.well())
         .text_size(px(11.5))
-        .font_medium()
         .text_color(palette.text_secondary)
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
         .on_click(on_click)
-        .child(label.into())
 }
 
 /// Bordered Settings icon control (e.g. refresh) on the shared accessible `ui::icon_button`.
@@ -239,7 +196,7 @@ pub(super) fn icon_action_button(
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> CanDisable {
     icon_button(id.into(), Icon::new(icon).size(px(13.5)), label)
         .bg(palette.card)
         .border_1()
@@ -256,8 +213,10 @@ pub(super) fn icon_action_button(
                     .border_color(palette.hairline_strong)
                     .text_color(palette.text_primary)
             })
+            .keyboard_stop(&palette)
             .on_click(on_click)
         })
+        .read_as_disabled(disabled)
 }
 
 /// Subtle right-aligned value/action + trailing chevron (`>` / `v`) Linear disclosure button.
@@ -268,12 +227,12 @@ pub(super) fn chevron_button(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let label = label.into();
     h_flex()
         .id(id.into())
         .h(px(26.0))
         .px(px(8.0))
         .gap(px(4.0))
-        .items_center()
         .flex_shrink_0()
         .whitespace_nowrap()
         .rounded(px(6.0))
@@ -287,45 +246,36 @@ pub(super) fn chevron_button(
         .when(expanded, |el| el.bg(palette.row_selected))
         .cursor_pointer()
         .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+        .button_stop(label.clone(), &palette)
         .on_click(on_click)
-        .child(label.into())
+        .child(label)
         .child(
-            Icon::new(if expanded {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            })
-            .size(px(13.0))
-            .text_color(palette.text_muted),
+            fold_icon(expanded)
+                .size(px(13.0))
+                .text_color(palette.text_muted),
         )
 }
 
 pub(super) fn meta_kv(
     label: &'static str,
-    value: impl Into<SharedString>,
+    value: impl IntoElement,
     palette: SagePalette,
     mono: &SharedString,
 ) -> Div {
+    let value = muted_text(px(12.0), value, palette).text_color(palette.text_secondary);
     h_flex()
-        .items_center()
         .gap_3()
         .min_w_0()
         .child(
-            div()
+            muted_text(px(12.0), label, palette)
                 .w(px(116.0))
-                .flex_shrink_0()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(label),
+                .flex_shrink_0(),
         )
         .child(
-            div()
+            value
+                .font_family(mono.clone())
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.0))
-                .font_family(mono.clone())
-                .text_color(palette.text_secondary)
-                .truncate()
-                .child(value.into()),
+                .truncate(),
         )
 }

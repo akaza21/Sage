@@ -73,11 +73,6 @@ impl PreLoadBuffer {
     pub fn dropped_oldest(&self) -> u64 {
         self.dropped_oldest
     }
-
-    pub fn clear(&mut self) {
-        self.samples.clear();
-        self.dropped_oldest = 0;
-    }
 }
 
 /// Maps raw microphone RMS (`0.0..=1.0`) to a perceptual waveform height factor (`0.0..=1.0`).

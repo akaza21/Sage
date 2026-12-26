@@ -1,17 +1,17 @@
 use sage_acp_core::{
     AdapterEgress, AdapterRuntimeError, EgressResolution, EgressTransport, FrameWriteOutcome,
-    GoalAction, HarnessAdapter, ResourceMapper,
+    HarnessAdapter, NativeRpcRequest, ResourceMapper,
 };
 use sage_acp_protocol::session_config::ConfigIntent;
 
-use super::{AdapterPump, CompletedPumpParts, batch_journal::AdapterBatchJournal};
+use super::{AdapterPump, batch_journal::AdapterBatchJournal};
+use crate::HostError;
 
-pub(crate) fn poll_title<A: HarnessAdapter>(
-    adapter: &mut A,
+pub(crate) fn poll_title(
+    adapter: &mut impl HarnessAdapter,
     cancel: bool,
     transport: &mut impl EgressTransport,
-) -> Result<bool, crate::HostError> {
-    use crate::HostError;
+) -> Result<bool, HostError> {
     if adapter.title_requires_teardown() {
         return Err(HostError::RecoveryRequired);
     }
@@ -22,57 +22,37 @@ pub(crate) fn poll_title<A: HarnessAdapter>(
         let Some(egress) = adapter.poll_title() else {
             break;
         };
-        let resolution = EgressResolution::from(transport.write(egress.frame()));
-        adapter
-            .resolve_egress(egress.into_token(), resolution)
-            .map_err(|_| HostError::RecoveryRequired)?;
-        if resolution == EgressResolution::DeliveryUnknown {
-            return Err(HostError::DeliveryUnknown);
+        match write_egress(adapter, transport, egress) {
+            Ok(()) | Err(HostError::Unavailable) => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(adapter.title_pending())
 }
 
-pub(crate) fn hydrate_model_config<A: HarnessAdapter>(
+pub(crate) fn offer<A: HarnessAdapter>(
     adapter: &mut A,
     transport: &mut impl EgressTransport,
+    ask: impl FnOnce(&mut A) -> Result<Option<AdapterEgress>, AdapterRuntimeError>,
 ) {
-    write_discovered_commands(adapter, transport);
-    let Ok(Some(egress)) = adapter.model_config_hydration() else {
-        return;
-    };
-    let resolution = EgressResolution::from(transport.write(egress.frame()));
-    let _ = adapter.resolve_egress(egress.into_token(), resolution);
+    if let Ok(Some(egress)) = ask(adapter) {
+        let _ = write_egress(adapter, transport, egress);
+    }
 }
 
-pub(crate) fn write_discovered_commands<A: HarnessAdapter>(
-    adapter: &mut A,
+pub(crate) fn hydrate_model_config(
+    adapter: &mut impl HarnessAdapter,
     transport: &mut impl EgressTransport,
 ) {
-    let Ok(Some(egress)) = adapter.discover_commands() else {
-        return;
-    };
-    let resolution = EgressResolution::from(transport.write(egress.frame()));
-    let _ = adapter.resolve_egress(egress.into_token(), resolution);
+    offer(adapter, transport, HarnessAdapter::discover_commands);
+    offer(adapter, transport, HarnessAdapter::model_config_hydration);
 }
 
-pub(crate) fn write_deferred_fork_release<A: HarnessAdapter>(
-    adapter: &mut A,
-    transport: &mut impl EgressTransport,
-) {
-    let Ok(Some(egress)) = adapter.deferred_fork_release() else {
-        return;
-    };
-    let resolution = EgressResolution::from(transport.write(egress.frame()));
-    let _ = adapter.resolve_egress(egress.into_token(), resolution);
-}
-
-fn write_egress<A: HarnessAdapter>(
-    adapter: &mut A,
+fn write_egress(
+    adapter: &mut impl HarnessAdapter,
     transport: &mut impl EgressTransport,
     egress: AdapterEgress,
-) -> Result<(), crate::HostError> {
-    use crate::HostError;
+) -> Result<(), HostError> {
     let outcome = transport.write(egress.frame());
     let resolution = EgressResolution::from(outcome);
     adapter
@@ -85,113 +65,60 @@ fn write_egress<A: HarnessAdapter>(
     }
 }
 
-pub(crate) fn write_usage_read<A: HarnessAdapter>(
-    adapter: &mut A,
+pub(crate) fn write_native_rpc(
+    adapter: &mut impl HarnessAdapter,
     transport: &mut impl EgressTransport,
-) -> Result<(), crate::HostError> {
-    let egress = adapter.read_usage().map_err(|_| crate::HostError::Intent)?;
-    write_egress(adapter, transport, egress)
-}
-
-pub(crate) fn write_terminals<A: HarnessAdapter>(
-    adapter: &mut A,
-    transport: &mut impl EgressTransport,
-    action: &sage_acp_core::TerminalAction,
-) -> Result<(), crate::HostError> {
-    let egress = adapter
-        .background_terminals(action)
-        .map_err(|_| crate::HostError::Intent)?;
-    write_egress(adapter, transport, egress)
-}
-
-pub(crate) fn write_goal<A: HarnessAdapter>(
-    adapter: &mut A,
-    transport: &mut impl EgressTransport,
-    action: GoalAction,
-) -> Result<(), crate::HostError> {
-    use crate::HostError;
-    if adapter
-        .prepare_goal_command(&action)
-        .map_err(|_| HostError::Intent)?
-    {
-        return Ok(());
+    request: &NativeRpcRequest,
+    frame_aligned: bool,
+) -> Result<(), HostError> {
+    let needs_alignment = match request {
+        NativeRpcRequest::Read(_) | NativeRpcRequest::ForkSession => true,
+        NativeRpcRequest::Control(control) => control.may_read_history(),
+        _ => false,
+    };
+    if needs_alignment && !frame_aligned {
+        return Err(HostError::State);
     }
-    let egress = adapter.mutate_goal(action).map_err(|_| HostError::Intent)?;
-    write_egress(adapter, transport, egress)
-}
-
-pub(crate) fn write_fork<A: HarnessAdapter>(
-    adapter: &mut A,
-    transport: &mut impl EgressTransport,
-) -> Result<(), crate::HostError> {
-    use crate::HostError;
-    let egress = adapter.fork_session().map_err(|error| match error {
+    let refused = |error| match error {
         AdapterRuntimeError::BatchCount => HostError::Capacity,
         _ => HostError::Intent,
-    })?;
-    write_egress(adapter, transport, egress)
-}
-
-pub(crate) fn write_release_fork<A: HarnessAdapter>(
-    adapter: &mut A,
-    transport: &mut impl EgressTransport,
-    fork: &sage_acp_protocol::intent::ExternalId,
-    committed: bool,
-) -> Result<(), crate::HostError> {
-    use crate::HostError;
-    let Some(egress) = adapter
-        .release_fork(fork, committed)
-        .map_err(|_| HostError::Intent)?
-    else {
-        return Ok(());
+    };
+    let stale = |_| HostError::Intent;
+    let egress = match request {
+        NativeRpcRequest::RefreshCommands => return Err(HostError::State),
+        NativeRpcRequest::Goal(action) => {
+            if adapter.prepare_goal_command(action).map_err(stale)? {
+                return Ok(());
+            }
+            adapter.mutate_goal(action.clone()).map_err(stale)?
+        }
+        NativeRpcRequest::UsageRead => adapter.read_usage().map_err(stale)?,
+        NativeRpcRequest::Read(read) => adapter.native_read(read).map_err(stale)?,
+        NativeRpcRequest::BackgroundTerminals(action) => {
+            adapter.background_terminals(action).map_err(stale)?
+        }
+        NativeRpcRequest::ForkSession => adapter.fork_session().map_err(refused)?,
+        NativeRpcRequest::ReleaseFork { fork, committed } => {
+            match adapter.release_fork(fork, *committed).map_err(stale)? {
+                Some(egress) => egress,
+                None => return Ok(()),
+            }
+        }
+        NativeRpcRequest::Control(control) => {
+            if adapter.answered_control(control) {
+                return Ok(());
+            }
+            adapter.session_control(control).map_err(refused)?
+        }
     };
     write_egress(adapter, transport, egress)
 }
 
-pub(crate) fn write_control<A: HarnessAdapter>(
-    adapter: &mut A,
-    transport: &mut impl EgressTransport,
-    control: &sage_acp_protocol::session_control::SessionControl,
-) -> Result<(), crate::HostError> {
-    use crate::HostError;
-    if adapter.answered_control(control) {
-        return Ok(());
-    }
-    let egress = adapter.session_control(control).map_err(|error| {
-        if error == AdapterRuntimeError::BatchCount {
-            HostError::Capacity
-        } else {
-            HostError::Intent
-        }
-    })?;
-    let outcome = transport.write(egress.frame());
-    let resolution = EgressResolution::from(outcome);
-    adapter
-        .resolve_egress(egress.into_token(), resolution)
-        .map_err(|_| HostError::RecoveryRequired)?;
-    match outcome {
-        FrameWriteOutcome::Complete => Ok(()),
-        FrameWriteOutcome::ZeroByteFailure => Err(HostError::Unavailable),
-        FrameWriteOutcome::DeliveryUnknown { .. } => Err(HostError::DeliveryUnknown),
-    }
-}
-
-pub(crate) fn write_child<A: HarnessAdapter>(
-    adapter: &mut A,
-    transport: &mut impl EgressTransport,
-    read: &sage_acp_core::NativeRead,
-) -> Result<(), crate::HostError> {
-    use crate::HostError;
-    let egress = adapter.native_read(read).map_err(|_| HostError::Intent)?;
-    write_egress(adapter, transport, egress)
-}
-
-pub(crate) fn write_config<A: HarnessAdapter>(
-    adapter: &mut A,
+pub(crate) fn write_config(
+    adapter: &mut impl HarnessAdapter,
     transport: &mut impl EgressTransport,
     intent: &ConfigIntent,
-) -> Result<(), crate::HostError> {
-    use crate::HostError;
+) -> Result<(), HostError> {
     let Some(egress) = adapter.configure(intent).map_err(|_| HostError::Intent)? else {
         return Ok(());
     };
@@ -199,22 +126,15 @@ pub(crate) fn write_config<A: HarnessAdapter>(
 }
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
-    pub(crate) fn request_command_refresh(&self) {
-        self.adapter.available_commands().request_refresh();
-    }
     pub(crate) fn poll_title(
         &mut self,
         cancel: bool,
         transport: &mut impl EgressTransport,
-    ) -> Result<bool, crate::HostError> {
+    ) -> Result<bool, HostError> {
         if self.teardown {
-            return Err(crate::HostError::RecoveryRequired);
+            return Err(HostError::RecoveryRequired);
         }
-        let result = poll_title(&mut self.adapter, cancel, transport);
-        if result.is_err() {
-            self.teardown = true;
-        }
-        result
+        poll_title(&mut self.adapter, cancel, transport).inspect_err(|_| self.teardown = true)
     }
     pub(crate) fn title_started(&mut self) {
         if !self.teardown {
@@ -229,171 +149,23 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &mut self,
         transport: &mut impl EgressTransport,
         intent: &ConfigIntent,
-    ) -> Result<(), crate::HostError> {
+    ) -> Result<(), HostError> {
         self.ensure_live()
-            .map_err(|_| crate::HostError::RecoveryRequired)?;
+            .map_err(|_| HostError::RecoveryRequired)?;
         write_config(&mut self.adapter, transport, intent)
     }
-    pub fn config_pending(&self) -> bool {
-        self.adapter.config_pending()
-    }
-    pub(crate) fn defer_fork_release(
-        &mut self,
-        fork: &sage_acp_protocol::intent::ExternalId,
-        committed: bool,
-    ) -> bool {
-        self.adapter.defer_fork_release(fork, committed)
-    }
-    pub(crate) fn native_rpc_pending(&self) -> bool {
-        self.adapter.native_rpc_pending()
-    }
-    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
-        self.adapter.take_native_rpc_reply()
-    }
-    pub(crate) fn abandon_passive_read(&mut self) {
-        self.adapter.abandon_passive_read();
-    }
-    pub(crate) fn write_goal(
+    pub(crate) fn write_native_rpc(
         &mut self,
         transport: &mut impl EgressTransport,
-        action: GoalAction,
-    ) -> Result<(), crate::HostError> {
+        request: &NativeRpcRequest,
+    ) -> Result<(), HostError> {
         self.ensure_live()
-            .map_err(|_| crate::HostError::RecoveryRequired)?;
-        write_goal(&mut self.adapter, transport, action)
-    }
-    pub(crate) fn write_usage_read(
-        &mut self,
-        transport: &mut impl EgressTransport,
-    ) -> Result<(), crate::HostError> {
-        self.ensure_live()
-            .map_err(|_| crate::HostError::RecoveryRequired)?;
-        write_usage_read(&mut self.adapter, transport)
-    }
-    pub(crate) fn write_terminals(
-        &mut self,
-        transport: &mut impl EgressTransport,
-        action: &sage_acp_core::TerminalAction,
-    ) -> Result<(), crate::HostError> {
-        self.ensure_live()
-            .map_err(|_| crate::HostError::RecoveryRequired)?;
-        write_terminals(&mut self.adapter, transport, action)
-    }
-    pub(crate) fn write_control(
-        &mut self,
-        transport: &mut impl EgressTransport,
-        control: &sage_acp_protocol::session_control::SessionControl,
-    ) -> Result<(), crate::HostError> {
-        self.ensure_live()
-            .map_err(|_| crate::HostError::RecoveryRequired)?;
-        if control.may_read_history() && !self.decoder.is_frame_aligned() {
-            return Err(crate::HostError::State);
-        }
-        write_control(&mut self.adapter, transport, control)?;
-        Ok(())
-    }
-    pub(crate) fn write_child(
-        &mut self,
-        transport: &mut impl EgressTransport,
-        read: &sage_acp_core::NativeRead,
-    ) -> Result<(), crate::HostError> {
-        self.ensure_live()
-            .map_err(|_| crate::HostError::RecoveryRequired)?;
-        if !self.decoder.is_frame_aligned() {
-            return Err(crate::HostError::State);
-        }
-        write_child(&mut self.adapter, transport, read)?;
-        Ok(())
-    }
-}
-impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPumpParts<A, J, R> {
-    pub(crate) fn request_command_refresh(&self) {
-        self.adapter.available_commands().request_refresh();
-    }
-    pub(crate) fn hydrate_model_config(&mut self, transport: &mut impl EgressTransport) {
-        hydrate_model_config(&mut self.adapter, transport);
-        if self.idle_decoder.is_frame_aligned() {
-            write_deferred_fork_release(&mut self.adapter, transport);
-        }
-    }
-
-    pub fn write_session_config(
-        &mut self,
-        transport: &mut impl EgressTransport,
-        intent: &ConfigIntent,
-    ) -> Result<(), crate::HostError> {
-        write_config(&mut self.adapter, transport, intent)
-    }
-    pub fn config_pending(&self) -> bool {
-        self.adapter.config_pending()
-    }
-    pub(crate) fn native_rpc_pending(&self) -> bool {
-        self.adapter.native_rpc_pending()
-    }
-    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
-        self.adapter.take_native_rpc_reply()
-    }
-    pub(crate) fn abandon_passive_read(&mut self) {
-        self.adapter.abandon_passive_read();
-    }
-    pub(crate) fn write_goal(
-        &mut self,
-        transport: &mut impl EgressTransport,
-        action: GoalAction,
-    ) -> Result<(), crate::HostError> {
-        write_goal(&mut self.adapter, transport, action)
-    }
-    pub(crate) fn write_usage_read(
-        &mut self,
-        transport: &mut impl EgressTransport,
-    ) -> Result<(), crate::HostError> {
-        write_usage_read(&mut self.adapter, transport)
-    }
-    pub(crate) fn write_terminals(
-        &mut self,
-        transport: &mut impl EgressTransport,
-        action: &sage_acp_core::TerminalAction,
-    ) -> Result<(), crate::HostError> {
-        write_terminals(&mut self.adapter, transport, action)
-    }
-    pub(crate) fn write_child(
-        &mut self,
-        transport: &mut impl EgressTransport,
-        read: &sage_acp_core::NativeRead,
-    ) -> Result<(), crate::HostError> {
-        if !self.idle_decoder.is_frame_aligned() {
-            return Err(crate::HostError::State);
-        }
-        write_child(&mut self.adapter, transport, read)?;
-        Ok(())
-    }
-    pub(crate) fn write_control(
-        &mut self,
-        transport: &mut impl EgressTransport,
-        control: &sage_acp_protocol::session_control::SessionControl,
-    ) -> Result<(), crate::HostError> {
-        if control.may_read_history() && !self.idle_decoder.is_frame_aligned() {
-            return Err(crate::HostError::State);
-        }
-        write_control(&mut self.adapter, transport, control)?;
-        Ok(())
-    }
-    pub(crate) fn write_fork(
-        &mut self,
-        transport: &mut impl EgressTransport,
-    ) -> Result<(), crate::HostError> {
-        if !self.idle_decoder.is_frame_aligned() {
-            return Err(crate::HostError::State);
-        }
-        write_fork(&mut self.adapter, transport)?;
-        Ok(())
-    }
-    pub(crate) fn write_release_fork(
-        &mut self,
-        transport: &mut impl EgressTransport,
-        fork: &sage_acp_protocol::intent::ExternalId,
-        committed: bool,
-    ) -> Result<(), crate::HostError> {
-        write_release_fork(&mut self.adapter, transport, fork, committed)
+            .map_err(|_| HostError::RecoveryRequired)?;
+        write_native_rpc(
+            &mut self.adapter,
+            transport,
+            request,
+            self.decoder.is_frame_aligned(),
+        )
     }
 }

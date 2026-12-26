@@ -33,6 +33,7 @@ pub(super) struct InboxCard {
     picked: HashMap<String, Vec<String>>,
     inputs: HashMap<String, Entity<InputState>>,
     reply: Entity<InputState>,
+    typed_for: Option<String>,
     shown_at: Instant,
     turns_in_front: usize,
     pub(super) selected: Option<usize>,
@@ -44,6 +45,11 @@ pub(super) struct InboxCard {
     _input_subs: Vec<Subscription>,
 }
 
+fn reply_placeholder(state: &WorkbenchState, item: &InboxItem, goes_to: &str) -> String {
+    let thread = item.thread();
+    let side = (goes_to != thread.id).then(|| state.shown_chat_title(goes_to));
+    format!("Or reply to {}…", side.as_ref().unwrap_or(&thread.title))
+}
 impl InboxCard {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
@@ -52,13 +58,15 @@ impl InboxCard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = format!("Or reply to {}…", item.thread().title);
+        let placeholder = reply_placeholder(state.read(cx), &item, &item.thread().opens);
         let reply = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let mut input_subs =
             vec![
                 cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.send_reply(window, cx);
+                    match event {
+                        InputEvent::PressEnter { .. } => this.send_reply(window, cx),
+                        InputEvent::Change => this.keep_reply_target(cx),
+                        _ => {}
                     }
                 }),
             ];
@@ -108,6 +116,7 @@ impl InboxCard {
             picked: HashMap::new(),
             inputs,
             reply,
+            typed_for: None,
             shown_at: cx.background_executor().now(),
             turns_in_front: 0,
             selected: None,
@@ -120,8 +129,17 @@ impl InboxCard {
         }
     }
 
-    pub(super) fn update_item(&mut self, item: &InboxItem, cx: &mut Context<Self>) {
+    pub(super) fn update_item(
+        &mut self,
+        item: &InboxItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.item != *item {
+            let placeholder = reply_placeholder(self.state.read(cx), item, &item.thread().opens);
+            self.reply.update(cx, |reply, cx| {
+                reply.set_placeholder(placeholder, window, cx);
+            });
             self.choices = choices(item);
             self.selected = None;
             self.summary = SummaryBox::default();
@@ -171,10 +189,21 @@ impl InboxCard {
     pub(super) fn unsent_reply(&self, cx: &App) -> Option<(String, String)> {
         let (chat, sent) = match &self.item {
             InboxItem::Request { request, .. } => (request.item.chat_id.as_str(), self.handled),
-            InboxItem::Result(thread) => (thread.id.as_str(), false),
+            InboxItem::Result(_) => (self.reply_goes_to(), false),
         };
         let text = self.reply.read(cx).value();
         (!sent && !text.trim().is_empty()).then(|| (chat.to_owned(), text.to_string()))
+    }
+
+    fn reply_goes_to(&self) -> &str {
+        let shown = &self.item.thread().opens;
+        self.typed_for.as_ref().unwrap_or(shown)
+    }
+
+    fn keep_reply_target(&mut self, cx: &mut Context<Self>) {
+        let is_typed = !self.reply.read(cx).value().trim().is_empty();
+        self.typed_for = is_typed.then(|| self.reply_goes_to().to_owned());
+        cx.notify();
     }
 
     fn takes_answers(&self, cx: &App) -> bool {
@@ -316,11 +345,11 @@ impl InboxCard {
                 let Some(project_id) = thread.project_id.clone() else {
                     return;
                 };
-                let thread_id = thread.id.clone();
-                self.handled = true;
+                let chat_id = self.reply_goes_to().to_owned();
+                (self.handled, self.typed_for) = (true, None);
                 self.restore_reply("", window, cx);
                 self.state.update(cx, |s, cx| {
-                    s.reply_to_thread(&project_id, &thread_id, text, cx);
+                    s.reply_to_thread(&project_id, &chat_id, text, cx);
                 });
             }
         }

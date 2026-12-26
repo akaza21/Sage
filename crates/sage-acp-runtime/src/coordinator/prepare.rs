@@ -11,15 +11,9 @@ pub enum PrepareRecovery {
 }
 
 pub struct AmbiguousTurnReservation {
-    pub(super) reservation: Option<TurnReservation>,
+    _reservation: TurnReservation,
     #[cfg(test)]
-    pub(super) mutation: Box<StoreMutation>,
-}
-
-impl Drop for AmbiguousTurnReservation {
-    fn drop(&mut self) {
-        drop(self.reservation.take());
-    }
+    mutation: Box<StoreMutation>,
 }
 
 impl std::fmt::Debug for PrepareFailure {
@@ -37,15 +31,6 @@ impl PrepareRecovery {
         match self {
             Self::Ambiguous(_) => "ambiguous",
             Self::Committed(_) => "committed",
-        }
-    }
-
-    pub fn release(self) {
-        match self {
-            Self::Ambiguous(mut reservation) => {
-                drop(reservation.reservation.take());
-            }
-            Self::Committed(dispatch) => drop(dispatch),
         }
     }
 
@@ -73,12 +58,8 @@ impl AmbiguousTurnReservation {
     }
 
     #[cfg(test)]
-    pub(crate) fn abort_proven_absent(mut self) -> Result<(), CoordinatorError> {
-        self.reservation
-            .take()
-            .expect("ambiguous turn reservation retained")
-            .abort_before_durable_commit()?;
-        Ok(())
+    pub(crate) fn abort_proven_absent(self) -> Result<(), SchedulerError> {
+        self._reservation.abort_before_durable_commit()
     }
 }
 
@@ -93,90 +74,82 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
     pub(super) async fn open_reserved<T>(
         &self,
         reservation: TurnReservation,
-        mutation: StoreMutation,
+        mutation: &StoreMutation,
         now_millis: i64,
         one: fn(StoreCommit) -> Result<T, CoordinatorError>,
-    ) -> Result<(TurnReservation, StoreMutation, T), Box<PrepareFailure>> {
-        let ticket = match self.journal.enqueue_one(
+    ) -> Result<(TurnReservation, T), Box<PrepareFailure>> {
+        let error = match commit(
+            &self.journal,
             JournalLane::Data,
             mutation.clone(),
-            deadline(now_millis, 30_000),
-        ) {
-            Ok(ticket) => ticket,
-            Err(error) => return Err(released(reservation, error.into())),
-        };
-        match ticket.committed().await {
+            now_millis,
+        )
+        .await
+        {
             Ok(commit) => match one(commit) {
-                Ok(result) => Ok((reservation, mutation, result)),
-                Err(error) => Err(self.ambiguous(reservation, mutation, error)),
+                Ok(result) => return Ok((reservation, result)),
+                Err(error) => error,
             },
             Err(error @ JournalError::Store(sage_acp_store::StoreError::CommitUnknown)) => {
-                Err(self.ambiguous(reservation, mutation, error.into()))
+                error.into()
             }
-            Err(error) => Err(released(reservation, error.into())),
-        }
+            Err(error) => {
+                let released = reservation.abort_before_durable_commit();
+                return Err(prepare_failure(
+                    released.map_or_else(Into::into, |()| error.into()),
+                ));
+            }
+        };
+        Err(ambiguous(reservation, mutation.clone(), error))
     }
 
-    pub(super) fn ambiguous(
+    pub(super) fn activate(
         &self,
         reservation: TurnReservation,
         mutation: StoreMutation,
-        error: CoordinatorError,
-    ) -> Box<PrepareFailure> {
-        #[cfg(not(test))]
-        let _ = &mutation;
-        Box::new(PrepareFailure {
-            error,
-            recovery: Some(PrepareRecovery::Ambiguous(AmbiguousTurnReservation {
-                reservation: Some(reservation),
-                #[cfg(test)]
-                mutation: Box::new(mutation),
+        command: TurnMutationCommand,
+        accepted: AcceptedTurn,
+    ) -> Result<ActiveDispatch, Box<PrepareFailure>> {
+        let lease = match reservation.bind_retained(command.turn_id.clone()) {
+            Ok(lease) => lease,
+            Err((reservation, error)) => {
+                return Err(ambiguous(reservation, mutation, error.into()));
+            }
+        };
+        let active = ActiveDispatch {
+            journal: self.journal.clone(),
+            publisher: Arc::clone(&self.publisher),
+            lease: Some(lease),
+            command,
+            accepted,
+            projection_retry_pending: false,
+            attempts: 0,
+            commit_unknown_reconciliations: 0,
+        };
+        match active.publish(TurnNotice::None) {
+            Ok(()) => Ok(active),
+            Err(error) => Err(Box::new(PrepareFailure {
+                error,
+                recovery: Some(PrepareRecovery::Committed(Box::new(active))),
             })),
-        })
+        }
     }
 }
 
-pub(super) fn released(
+fn ambiguous(
     reservation: TurnReservation,
+    mutation: StoreMutation,
     error: CoordinatorError,
 ) -> Box<PrepareFailure> {
-    match reservation.abort_before_durable_commit() {
-        Ok(()) => prepare_failure(error),
-        Err(scheduler) => prepare_failure(scheduler.into()),
-    }
-}
-
-#[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
-pub(super) fn build_active_dispatch(
-    reservation: TurnReservation,
-    journal: &JournalHandle,
-    publisher: &Arc<dyn ProjectionPublisher>,
-    command: PrepareTurnCommand,
-    prepared: &PreparedTurn,
-) -> Result<ActiveDispatch, (TurnReservation, PrepareTurnCommand, SchedulerError)> {
-    let lease = match reservation.bind_retained(prepared.turn_id.clone()) {
-        Ok(lease) => lease,
-        Err((reservation, error)) => return Err((reservation, command, error)),
-    };
-    Ok(ActiveDispatch {
-        journal: journal.clone(),
-        publisher: Arc::clone(publisher),
-        lease: Some(lease),
-        command: TurnMutationCommand {
-            project_id: command.project_id,
-            chat_id: command.chat_id,
-            session_id: command.session_id,
-            runtime_epoch: command.runtime_epoch,
-            turn_id: prepared.turn_id.clone(),
-            expected_revision: prepared.turn_revision,
-            now_millis: command.now_millis,
-        },
-        accepted_state: sage_acp_protocol::lifecycle::TurnState::Queued,
-        accepted_delivery: sage_acp_protocol::lifecycle::DeliveryState::NotWritten,
-        accepted_projection_revision: prepared.projection_revision,
-        projection_retry_pending: false,
-        attempts: 0,
-        commit_unknown_reconciliations: 0,
+    #[cfg(not(test))]
+    drop(mutation);
+    Box::new(PrepareFailure {
+        error,
+        recovery: Some(PrepareRecovery::Ambiguous(AmbiguousTurnReservation {
+            _reservation: reservation,
+            #[cfg(test)]
+            mutation: Box::new(mutation),
+        })),
     })
 }
 
@@ -188,29 +161,5 @@ pub(super) fn one_prepared(commit: StoreCommit) -> Result<PreparedTurn, Coordina
             Ok(prepared.clone())
         }
         _ => Err(CoordinatorError::JournalProtocol),
-    }
-}
-
-pub(super) fn publish(
-    publisher: &Arc<dyn ProjectionPublisher>,
-    project_id: &sage_acp_protocol::contract::SageProjectId,
-    chat_id: &sage_acp_protocol::contract::SageChatId,
-    session_id: &sage_acp_protocol::contract::SageAgentSessionId,
-    projection_revision: sage_acp_protocol::contract::ProjectionRevision,
-) -> Result<(), CoordinatorError> {
-    let disposition = publisher.publish_committed(ProjectionChangedV1 {
-        project_id: project_id.clone(),
-        chat_id: chat_id.clone(),
-        session_id: session_id.clone(),
-        projection_revision,
-        child_projection_epoch: 0,
-    })?;
-    if matches!(
-        disposition,
-        ProjectionPublishStatus::BootstrapRequired | ProjectionPublishStatus::RecoveryRequired
-    ) {
-        Err(CoordinatorError::BootstrapRequired)
-    } else {
-        Ok(())
     }
 }

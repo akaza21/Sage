@@ -1,17 +1,11 @@
 use rusqlite::{OptionalExtension, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 
 use super::harness_catalog::HarnessCatalogRestore;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
-use sage_acp_store::MAX_RESTORED_TABS;
-use sage_db::database::Database;
-use sage_domain::{
-    chat::WorkbenchTab,
-    harness::HarnessDefinition,
-    project::{BootstrapSnapshot, ProjectListItem},
-};
-use sage_project::MAX_PROJECTS;
+use sage_domain::{chat::WorkbenchTab, harness::HarnessDefinition};
 
 pub(super) fn restore_harnesses<C: HarnessCatalogRestore>(
     connection: &rusqlite::Connection,
@@ -43,95 +37,18 @@ pub(super) fn restore_harnesses<C: HarnessCatalogRestore>(
     Ok(definitions)
 }
 
-pub trait BrowserTabNumberStore {
-    fn next_browser_tab_number(&self) -> AppResult<u64>;
-}
-
-impl BrowserTabNumberStore for Database {
-    fn next_browser_tab_number(&self) -> AppResult<u64> {
-        let limit = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
-        let connection = self.connection();
-        let mut statement = connection
-            .prepare(
-                "SELECT CASE WHEN length(CAST(id AS BLOB)) > 28 THEN '' ELSE id END
-             FROM workbench_tabs WHERE kind='browser' LIMIT ?1",
-            )
-            .db()?;
-        let mut rows = statement.query([limit + 1]).db()?;
-        let mut count = 0_i64;
-        let mut maximum = 0_u64;
-        while let Some(row) = rows.next().db()? {
-            count += 1;
-            if count > limit {
-                return Err(AppError::ResourceLimit(
-                    "persisted browser tab count exceeds its limit".into(),
-                ));
-            }
-            let id: String = row.get(0).db()?;
-            let number = id
-                .strip_prefix("browser-")
-                .and_then(|value| value.parse::<u64>().ok())
-                .filter(|value| *value > 0 && format!("browser-{value}") == id)
-                .ok_or_else(|| {
-                    AppError::InvalidRequest(
-                        "persisted browser tab has a malformed identity".into(),
-                    )
-                })?;
-            maximum = maximum.max(number);
-        }
-        maximum
-            .checked_add(1)
-            .ok_or_else(|| AppError::ResourceLimit("browser tab labels exhausted".into()))
-    }
-}
-
-pub(super) fn empty_snapshot(projects: Vec<ProjectListItem>) -> BootstrapSnapshot {
-    BootstrapSnapshot {
-        transition_epoch: 0,
-        projects,
-        unscoped_chats: Vec::new(),
-        project: None,
-        tabs: Vec::new(),
-        archived_chats: Vec::new(),
-        active_tab_id: None,
-        selected_root_id: None,
-        selected_resource: None,
-        harnesses: Vec::new(),
-        session_id: None,
-        selected_harness_id: None,
-        selected_model_id: None,
-        messages: Vec::new(),
-        turn_changes: Vec::new(),
-        recovered_buffers: Vec::new(),
-        recovery_notice: None,
-    }
-}
-
-pub(super) fn active_project_in(
-    transaction: &rusqlite::Transaction<'_>,
-) -> AppResult<Option<String>> {
-    Ok(transaction
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?
-        .flatten())
-}
+pub(super) type OpenSession = (String, String, Option<String>);
 
 pub(super) fn load_session(
     connection: &rusqlite::Connection,
     project_id: &str,
     chat_id: Option<&str>,
-) -> AppResult<Option<(String, String, Option<String>)>> {
+) -> AppResult<Option<OpenSession>> {
     let Some(chat_id) = chat_id else {
         return Ok(None);
     };
-    let row = connection
-        .query_row(
-            "SELECT s.id,s.binding_id,s.model_id,s.state,s.legacy,s.external_session_id,
+    let head = connection.maybe(
+        "SELECT s.id,s.binding_id,s.model_id,s.state,s.legacy,s.external_session_id,
                     s.capabilities_json,s.projection_revision,c.projection_revision,
                     h.installed_revision
              FROM chat_session_heads h
@@ -139,58 +56,28 @@ pub(super) fn load_session(
                ON s.project_id=h.project_id AND s.chat_id=h.chat_id AND s.id=h.session_id
              JOIN chats c ON c.project_id=h.project_id AND c.id=h.chat_id
              WHERE h.project_id=?1 AND h.chat_id=?2",
-            params![project_id, chat_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, i64>(7)?,
-                    row.get::<_, i64>(8)?,
-                    row.get::<_, i64>(9)?,
-                ))
-            },
-        )
-        .optional()
-        .db()?;
-    let Some((
-        id,
-        binding,
-        model,
-        state,
-        legacy,
-        external,
-        capabilities,
-        session_projection,
-        chat_projection,
-        installed_projection,
-    )) = row
-    else {
-        return Ok(None);
-    };
-    let requires_external = matches!(
-        state.as_str(),
-        "ready" | "active" | "recovering" | "closing"
-    );
-    if legacy != 0
-        || !matches!(
-            state.as_str(),
-            "created" | "starting" | "ready" | "active" | "recovering" | "closing"
-        )
-        || session_projection != chat_projection
-        || installed_projection > chat_projection
-        || requires_external && external.as_deref().is_none_or(str::is_empty)
-        || serde_json::from_str::<CapabilitySnapshotV1>(&capabilities).is_err()
-    {
-        return Err(AppError::InvalidRequest(
-            "active Chat head metadata is corrupt".into(),
-        ));
-    }
-    Ok(Some((id, binding, model)))
+        params![project_id, chat_id],
+        |row| {
+            let state: String = row.get(3)?;
+            let legacy: bool = row.get(4)?;
+            let external: Option<String> = row.get(5)?;
+            let capabilities: String = row.get(6)?;
+            let [session, chat, installed]: [i64; 3] = [row.get(7)?, row.get(8)?, row.get(9)?];
+            let started = matches!(
+                state.as_str(),
+                "ready" | "active" | "recovering" | "closing"
+            );
+            let intact = !legacy
+                && (started || matches!(state.as_str(), "created" | "starting"))
+                && session == chat
+                && installed <= chat
+                && (!started || external.is_some_and(|id| !id.is_empty()))
+                && serde_json::from_str::<CapabilitySnapshotV1>(&capabilities).is_ok();
+            Ok(intact.then_some((row.get(0)?, row.get(1)?, row.get(2)?)))
+        },
+    )?;
+    head.map(|head| head.map_or_else(|| refuse("active Chat head metadata is corrupt"), Ok))
+        .transpose()
 }
 
 pub(super) fn load_chat_id(
@@ -198,9 +85,8 @@ pub(super) fn load_chat_id(
     project_id: &str,
     active_tab_id: Option<&str>,
 ) -> AppResult<Option<String>> {
-    connection
-        .query_row(
-            "SELECT c.chat_id
+    connection.maybe(
+        "SELECT c.chat_id
              FROM chat_tabs c
              JOIN workbench_tabs t ON t.project_id=c.project_id AND t.id=c.tab_id
              JOIN chats h ON h.project_id=c.project_id AND h.id=c.chat_id
@@ -208,9 +94,7 @@ pub(super) fn load_chat_id(
              ORDER BY CASE WHEN c.tab_id=?2 THEN 0 ELSE 1 END,
                       h.ordinal DESC,h.id DESC
              LIMIT 1",
-            params![project_id, active_tab_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()
+        params![project_id, active_tab_id],
+        |row| row.get(0),
+    )
 }

@@ -2,19 +2,17 @@ use crate::{
     ConfigCompletionSink, DriverClock, DriverError, HostError, NativeRpcCompletionSink,
     NonfatalRefusal, ProjectIntentAuthority,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
-use sage_acp_store::AdapterTurnCursor;
+use sage_acp_core::{NativeRpcReply, NativeRpcRequest};
 
-use super::super::WorkerCommand;
+use super::super::{WorkerCommand, WorkerReply};
 use super::{
-    DriverStep, FirstTurnWorkerContext, FirstTurnWorkerState, RunnerAction, StdinTransport,
-    WorkerEnvelope, WorkerState, terminal_cursor,
+    DriverStep, FirstTurnWorkerContext, FirstTurnWorkerState, HarnessProcess, RunnerStep,
+    WorkerEnvelope, failed, requested_shutdown, terminal_cursor,
 };
 
 pub(super) struct PendingConfig {
     completion: PendingCompletion,
     deadline: std::time::Instant,
-    native_rpc: bool,
 }
 
 enum PendingCompletion {
@@ -22,25 +20,20 @@ enum PendingCompletion {
     NativeRpc(NativeRpcCompletionSink),
 }
 
-impl PendingConfig {
-    pub(super) fn complete(self, result: Result<(), HostError>) {
-        match self.completion {
-            PendingCompletion::Config(completion) => completion.complete(result),
-            PendingCompletion::NativeRpc(completion) => {
+impl PendingCompletion {
+    fn complete(self, result: Result<(), HostError>) {
+        match self {
+            Self::Config(completion) => completion.complete(result),
+            Self::NativeRpc(completion) => {
                 completion.complete(result.and(Err(HostError::RecoveryRequired)))
             }
         }
     }
+}
 
-    pub(super) fn complete_native(self, reply: sage_acp_core::NativeRpcReply) {
-        match self.completion {
-            PendingCompletion::NativeRpc(completion) => completion.complete(Ok(reply)),
-            PendingCompletion::Config(completion) => completion.complete(Err(HostError::State)),
-        }
-    }
-
+impl PendingConfig {
     pub(super) fn is_native_rpc(&self) -> bool {
-        self.native_rpc
+        matches!(self.completion, PendingCompletion::NativeRpc(_))
     }
 
     pub(super) fn deadline_millis(&self, clock: &dyn DriverClock) -> i64 {
@@ -49,10 +42,6 @@ impl PendingConfig {
             .saturating_duration_since(std::time::Instant::now());
         let remaining_millis = i64::try_from(remaining.as_millis()).unwrap_or(i64::MAX);
         clock.now_millis().saturating_add(remaining_millis)
-    }
-
-    pub(super) fn expired(&self) -> bool {
-        std::time::Instant::now() >= self.deadline
     }
 }
 
@@ -65,11 +54,11 @@ pub(super) fn pending_deadline_millis(
 
 pub(super) fn fail_pending_config(pending: &mut Option<PendingConfig>, error: HostError) {
     if let Some(config) = pending.take() {
-        config.complete(Err(error));
+        config.completion.complete(Err(error));
     }
 }
 
-pub(super) fn settle_idle_refusal(
+pub(super) fn settle_refusal(
     pending: &mut Option<PendingConfig>,
     refusal: NonfatalRefusal,
 ) -> bool {
@@ -81,79 +70,68 @@ pub(super) fn settle_idle_refusal(
     let Some(config) = pending.take() else {
         return false;
     };
-    config.complete(Err(error));
+    config.completion.complete(Err(error));
     true
 }
 
 pub(super) fn settle_pending_config(
     pending: &mut Option<PendingConfig>,
     config_pending: bool,
-    goal_pending: bool,
-    native_reply: Option<sage_acp_core::NativeRpcReply>,
+    native_rpc_pending: bool,
+    native_reply: Option<NativeRpcReply>,
 ) -> bool {
-    let Some(config) = pending.take() else {
+    let Some(PendingConfig {
+        completion,
+        deadline,
+    }) = pending.take()
+    else {
         return false;
     };
-    if config.native_rpc
-        && let Some(reply) = native_reply
-    {
-        config.complete_native(reply);
-    } else if !(if config.native_rpc {
-        goal_pending
-    } else {
-        config_pending
-    }) {
-        let native_rpc = config.native_rpc;
-        config.complete(if native_rpc {
-            Err(HostError::RecoveryRequired)
-        } else {
-            Ok(())
-        });
-    } else if config.expired() {
-        config.complete(Err(HostError::Deadline));
-        return true;
-    } else {
-        *pending = Some(config);
+    let waiting = match &completion {
+        PendingCompletion::Config(_) => config_pending,
+        PendingCompletion::NativeRpc(_) => native_rpc_pending,
+    };
+    match (completion, native_reply) {
+        (PendingCompletion::NativeRpc(completion), Some(reply)) => completion.complete(Ok(reply)),
+        (completion, _) if !waiting => completion.complete(Ok(())),
+        (completion, _) if std::time::Instant::now() >= deadline => {
+            completion.complete(Err(HostError::Deadline));
+            return true;
+        }
+        (completion, _) => {
+            *pending = Some(PendingConfig {
+                completion,
+                deadline,
+            });
+        }
     }
     false
 }
 
-pub(super) async fn handle_worker<A, R, T, Auth, C>(
-    mut state: WorkerState<A, R, T, C>,
+pub(super) async fn handle_worker<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    mut state: FirstTurnWorkerState<H>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
     pending_config: &mut Option<PendingConfig>,
-) -> (RunnerAction<A, R, T, C>, Option<AdapterTurnCursor>)
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
-    if matches!(&envelope.command, WorkerCommand::NativeRpc { intent, .. } if matches!(intent.request, sage_acp_core::NativeRpcRequest::RefreshCommands))
-    {
-        let (command, responder) = envelope.into_parts();
-        if let WorkerCommand::NativeRpc { intent, completion } = command {
+) -> RunnerStep<H> {
+    let preempts_title = match &envelope.command {
+        WorkerCommand::NativeRpc { intent, .. }
+            if matches!(intent.request, NativeRpcRequest::RefreshCommands) =>
+        {
             let result = if intent.owner == context.owner {
                 state
                     .request_command_refresh()
-                    .map(|()| sage_acp_core::NativeRpcReply::Controlled(None))
+                    .map(|()| NativeRpcReply::Controlled(None))
             } else {
                 Err(HostError::Intent)
             };
-            responder.respond(
-                result
-                    .as_ref()
-                    .map(|_| super::super::WorkerReply::Unit)
-                    .map_err(Clone::clone),
-            );
-            completion.complete(result);
+            let (command, responder) = envelope.into_parts();
+            responder.respond(result.clone().map(|_| WorkerReply::Unit));
+            if let WorkerCommand::NativeRpc { completion, .. } = command {
+                completion.complete(result);
+            }
+            return Ok((state, None));
         }
-        return (RunnerAction::Continue(state), None);
-    }
-    let preempts_title = match &envelope.command {
         WorkerCommand::AcceptTerminal { .. }
         | WorkerCommand::AcceptLatestCompleted
         | WorkerCommand::ObserveSend { .. }
@@ -163,111 +141,45 @@ where
     };
     if preempts_title && state.poll_idle_title(true).is_err() {
         envelope.reject(HostError::RecoveryRequired);
-        return (RunnerAction::Failure(state), None);
+        return Err(failed(state));
     }
-    if matches!(&envelope.command, WorkerCommand::Shutdown) {
-        if let Some(config) = pending_config.take() {
-            config.complete(Err(HostError::Closed));
+    match &envelope.command {
+        WorkerCommand::Shutdown => {
+            fail_pending_config(pending_config, HostError::Closed);
+            state.save_and_stop_unfinished_turn().await;
+            return Err(requested_shutdown(state, envelope));
         }
-        let mut state = state;
-        state.save_and_stop_unfinished_turn().await;
-        return (RunnerAction::Shutdown(Box::new(state), envelope), None);
-    }
-    if let WorkerCommand::AbandonConfiguration { owner } = &envelope.command {
-        if owner != &context.owner {
+        WorkerCommand::AbandonConfiguration { owner } if owner != &context.owner => {
             envelope.reject(HostError::Intent);
-            return (RunnerAction::Continue(state), None);
+            return Ok((state, None));
         }
-        let mut state = state;
-        state.abandon_passive_read();
-        let Some(config) = pending_config.take() else {
-            envelope.reject(HostError::State);
-            return (RunnerAction::Continue(state), None);
-        };
-        config.complete(Err(HostError::Closed));
-        envelope.respond(Ok(super::super::WorkerReply::Unit));
-        return (RunnerAction::Continue(state), None);
-    }
-    if pending_config.is_some()
-        && matches!(
-            &envelope.command,
-            WorkerCommand::BeginClose(_) | WorkerCommand::BeginPark
-        )
-    {
-        pending_config
-            .take()
-            .expect("checked pending config")
-            .complete(Err(HostError::Closed));
-    }
-    if matches!(
-        &envelope.command,
-        WorkerCommand::ConfigureSession { .. } | WorkerCommand::NativeRpc { .. }
-    ) {
-        let mut state = state;
-        let deadline = envelope.deadline();
-        let (command, responder) = envelope.into_parts();
-        if pending_config.is_some() {
-            responder.respond(Err(HostError::State));
-            let completion = match command {
-                WorkerCommand::ConfigureSession { completion, .. } => {
-                    PendingCompletion::Config(completion)
-                }
-                WorkerCommand::NativeRpc { completion, .. } => {
-                    PendingCompletion::NativeRpc(completion)
-                }
-                _ => unreachable!("mutation command matched"),
-            };
-            match completion {
-                PendingCompletion::Config(completion) => completion.complete(Err(HostError::State)),
-                PendingCompletion::NativeRpc(completion) => {
-                    completion.complete(Err(HostError::State))
-                }
+        WorkerCommand::AbandonConfiguration { .. } => {
+            state.abandon_passive_read();
+            if pending_config.is_some() {
+                fail_pending_config(pending_config, HostError::Closed);
+                envelope.respond(Ok(WorkerReply::Unit));
+            } else {
+                envelope.reject(HostError::State);
             }
-            return (RunnerAction::Continue(state), None);
+            return Ok((state, None));
         }
-        let (begin, completion, native_rpc) = match command {
-            WorkerCommand::ConfigureSession { intent, completion } => (
-                state.begin_configure(context, &intent, deadline),
-                PendingCompletion::Config(completion),
-                false,
-            ),
-            WorkerCommand::NativeRpc { intent, completion } => (
-                state.begin_native_rpc(context, &intent, deadline),
-                PendingCompletion::NativeRpc(completion),
-                true,
-            ),
-            _ => unreachable!("mutation command matched"),
-        };
-        match begin {
-            Ok(()) => {
-                responder.respond(Ok(super::super::WorkerReply::Unit));
-                *pending_config = Some(PendingConfig {
-                    completion,
-                    deadline,
-                    native_rpc,
-                });
-            }
-            Err(error) => {
-                responder.respond(Err(error.clone()));
-                match completion {
-                    PendingCompletion::Config(completion) => completion.complete(Err(error)),
-                    PendingCompletion::NativeRpc(completion) => completion.complete(Err(error)),
-                }
-            }
+        WorkerCommand::BeginClose(_) | WorkerCommand::BeginPark => {
+            fail_pending_config(pending_config, HostError::Closed);
         }
-        return (RunnerAction::Continue(state), None);
+        WorkerCommand::ConfigureSession { .. } | WorkerCommand::NativeRpc { .. } => {
+            begin_operation(&mut state, context, envelope, pending_config);
+            return Ok((state, None));
+        }
+        _ => {}
     }
     let mut terminal_callback = terminal_cursor(&envelope);
-    let mut state = state.handle(context, envelope).await;
+    state = state.handle(context, envelope).await;
     loop {
-        let FirstTurnWorkerState::Active(mut active) = state else {
-            return (RunnerAction::Continue(state), terminal_callback);
+        let FirstTurnWorkerState::Active(active) = &mut state else {
+            return Ok((state, terminal_callback));
         };
         if !active.stdout_allowed() {
-            return (
-                RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                terminal_callback,
-            );
+            return Ok((state, terminal_callback));
         }
         match active
             .turn
@@ -275,71 +187,59 @@ where
             .resume_after_worker_control(context.mailbox.as_ref())
             .await
         {
-            Ok(DriverStep::Progress(..)) => {
-                return (
-                    RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                    terminal_callback,
-                );
-            }
+            Ok(DriverStep::Progress(..)) => return Ok((state, terminal_callback)),
             Ok(DriverStep::YieldWorker { envelope, .. }) => {
                 if matches!(&envelope.command, WorkerCommand::Shutdown) {
-                    let mut state = FirstTurnWorkerState::Active(active);
                     state.save_and_stop_unfinished_turn().await;
-                    return (
-                        RunnerAction::Shutdown(Box::new(state), envelope),
-                        terminal_callback,
-                    );
+                    return Err(requested_shutdown(state, envelope));
                 }
                 if let Some(cursor) = terminal_cursor(&envelope)
                     && terminal_callback.replace(cursor).is_some()
                 {
-                    return (
-                        RunnerAction::Failure(FirstTurnWorkerState::Active(active)),
-                        terminal_callback,
-                    );
+                    return Err(failed(state));
                 }
-                state = FirstTurnWorkerState::Active(active)
-                    .handle(context, envelope)
-                    .await;
+                state = state.handle(context, envelope).await;
             }
-            Err(DriverError::Refused(NonfatalRefusal::ConfigMutation)) => {
-                let Some(config) = pending_config.take() else {
-                    return (
-                        RunnerAction::Failure(FirstTurnWorkerState::Active(active)),
-                        terminal_callback,
-                    );
-                };
-                config.complete(Err(HostError::ConfigMutationRejected));
-                return (
-                    RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                    terminal_callback,
-                );
+            Err(DriverError::Refused(refusal)) if settle_refusal(pending_config, refusal) => {
+                return Ok((state, terminal_callback));
             }
-            Err(DriverError::Refused(NonfatalRefusal::GoalMutation)) => {
-                let Some(config) = pending_config.take() else {
-                    return (
-                        RunnerAction::Failure(FirstTurnWorkerState::Active(active)),
-                        terminal_callback,
-                    );
-                };
-                config.complete(Err(HostError::GoalMutationRejected));
-                return (
-                    RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                    terminal_callback,
-                );
-            }
-            Err(DriverError::Refused(NonfatalRefusal::SignIn)) => {
-                return (
-                    RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                    terminal_callback,
-                );
-            }
-            Err(_) => {
-                return (
-                    RunnerAction::Failure(FirstTurnWorkerState::Active(active)),
-                    terminal_callback,
-                );
-            }
+            Err(_) => return Err(failed(state)),
         }
+    }
+}
+
+fn begin_operation<H: HarnessProcess, Auth>(
+    state: &mut FirstTurnWorkerState<H>,
+    context: &FirstTurnWorkerContext<Auth>,
+    envelope: WorkerEnvelope,
+    pending_config: &mut Option<PendingConfig>,
+) {
+    let deadline = envelope.deadline();
+    let (command, responder) = envelope.into_parts();
+    let idle = if pending_config.is_some() {
+        Err(HostError::State)
+    } else {
+        Ok(())
+    };
+    let (begun, completion) = match command {
+        WorkerCommand::ConfigureSession { intent, completion } => (
+            idle.and_then(|()| state.begin_configure(context, &intent, deadline)),
+            PendingCompletion::Config(completion),
+        ),
+        WorkerCommand::NativeRpc { intent, completion } => (
+            idle.and_then(|()| state.begin_native_rpc(context, &intent, deadline)),
+            PendingCompletion::NativeRpc(completion),
+        ),
+        _ => unreachable!("mutation command matched"),
+    };
+    responder.respond(begun.clone().map(|()| WorkerReply::Unit));
+    match begun {
+        Ok(()) => {
+            *pending_config = Some(PendingConfig {
+                completion,
+                deadline,
+            });
+        }
+        Err(error) => completion.complete(Err(error)),
     }
 }

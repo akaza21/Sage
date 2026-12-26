@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::normalized_label_text;
+use sage_acp_core::{MessageFields, normalized_label_text};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload},
@@ -27,23 +27,21 @@ pub(super) struct CollaborationInput {
 
 pub(super) fn has_structural_subagent_shape(update: &Map<String, Value>) -> bool {
     if update
-        .get("name")
-        .and_then(Value::as_str)
+        .text("name")
         .is_some_and(|name| matches!(name, "invoke_subagent" | "Task" | "Agent" | "task"))
     {
         return true;
     }
     if matches!(
-        update.get("kind").and_then(Value::as_str),
+        update.text("kind"),
         None | Some("other") | Some("subagent") | Some("think")
     ) && update
-        .get("title")
-        .and_then(Value::as_str)
+        .text("title")
         .is_some_and(|t| t.trim().eq_ignore_ascii_case("task"))
     {
         return true;
     }
-    let Some(input) = update.get("rawInput").and_then(Value::as_object) else {
+    let Some(input) = update.object("rawInput") else {
         return false;
     };
     let has = |keys: &[&str]| {
@@ -60,7 +58,7 @@ pub(super) fn output_model_id(update: &Map<String, Value>) -> Option<&str> {
     let model = meta.get("model")?;
     model
         .as_str()
-        .or_else(|| model.get("modelID").and_then(Value::as_str))
+        .or_else(|| model.text("modelID"))
         .map(str::trim)
         .filter(|s| !s.is_empty())
 }
@@ -69,13 +67,13 @@ pub(super) fn parse_collaboration_input(
     update: &Map<String, Value>,
 ) -> Result<Option<CollaborationInput>, TranslationError> {
     if !matches!(
-        update.get("kind").and_then(Value::as_str),
+        update.text("kind"),
         None | Some("other") | Some("subagent") | Some("think")
     ) || !has_structural_subagent_shape(update)
     {
         return Ok(None);
     }
-    let input = update.get("rawInput").and_then(Value::as_object);
+    let input = update.object("rawInput");
     let pick = |keys: &[&str]| -> Option<&str> {
         let map = input?;
         keys.iter()
@@ -92,22 +90,18 @@ pub(super) fn parse_collaboration_input(
         "subagent_type",
     ])
     .or_else(|| {
-        update
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|t| {
-                !t.is_empty()
-                    && !matches!(
-                        *t,
-                        "Run invoke_subagent"
-                            | "Run Task"
-                            | "Run Agent"
-                            | "invoke_subagent"
-                            | "task"
-                            | "Task"
-                    )
-            })
+        update.text("title").map(str::trim).filter(|t| {
+            !t.is_empty()
+                && !matches!(
+                    *t,
+                    "Run invoke_subagent"
+                        | "Run Task"
+                        | "Run Agent"
+                        | "invoke_subagent"
+                        | "task"
+                        | "Task"
+                )
+        })
     });
     let raw_prompt = pick(&["Prompt", "prompt"]);
     let raw_model = pick(&["Model", "model"]).or_else(|| output_model_id(update));

@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::error::{AppError, AppResult};
 
 pub const MAX_ARTIFACT_ID_BYTES: usize = 64;
@@ -13,9 +15,11 @@ pub const MAX_ANNOTATION_QUOTE_BYTES: usize = 1024;
 pub const MAX_ANNOTATION_ANCHOR_BYTES: usize = 256;
 pub const MAX_ANNOTATION_COMMENT_BYTES: usize = 2048;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ArtifactKind {
     Markdown,
+    #[serde(alias = "diagram")]
     Mermaid,
     Svg,
     Html,
@@ -108,7 +112,8 @@ pub struct UpdateArtifactInput {
     pub now_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArtifactVersionSummary {
     pub version: i64,
     pub title: String,
@@ -116,7 +121,8 @@ pub struct ArtifactVersionSummary {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArtifactSummary {
     pub id: String,
     pub project_id: String,
@@ -124,6 +130,7 @@ pub struct ArtifactSummary {
     pub turn_id: Option<String>,
     pub title: String,
     pub kind: ArtifactKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     pub summary: String,
     pub actionable: bool,
@@ -135,7 +142,8 @@ pub struct ArtifactSummary {
     pub file_path: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArtifactAnnotation {
     pub id: String,
     pub project_id: String,
@@ -150,8 +158,10 @@ pub struct ArtifactAnnotation {
     pub resolved_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArtifactRecord {
+    #[serde(flatten)]
     pub summary: ArtifactSummary,
     pub content: String,
     pub requested_version: i64,
@@ -171,26 +181,4 @@ pub struct CreateAnnotationInput {
     pub anchor: String,
     pub comment: String,
     pub now_ms: i64,
-}
-
-pub trait ArtifactRepository {
-    fn create_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord>;
-    fn update_artifact(&self, input: &UpdateArtifactInput) -> AppResult<ArtifactRecord>;
-    fn list_artifacts(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<ArtifactSummary>>;
-    fn read_artifact(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        version: Option<i64>,
-    ) -> AppResult<ArtifactRecord>;
-    fn set_annotation_resolved(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        annotation_id: &str,
-        resolved: bool,
-        now_ms: i64,
-    ) -> AppResult<bool>;
 }

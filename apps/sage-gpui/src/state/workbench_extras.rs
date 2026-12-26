@@ -2,8 +2,9 @@
 //! projectless New chat, linked PR cache, Image Lightbox, and Subagent transcript view.
 
 use gpui::{Context, Window};
+use sage_core::error::AppResult;
 use sage_domain::repository::RootRepositoryStatus;
-use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, UiTheme};
+use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, ThreadOrder, UiTheme};
 
 use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
@@ -82,21 +83,17 @@ impl WorkbenchState {
 
     pub fn set_show_branches(&mut self, show: bool, cx: &mut Context<Self>) {
         self.sidebar_show_branches = show;
-        self.save_inbox_prefs(None, Some(show), cx);
+        let saved = self.runtime.settings().set_show_branches(show);
+        self.report_unsaved_setting(saved, cx);
     }
 
-    pub(crate) fn save_thread_order(&mut self, order: &str, cx: &mut Context<Self>) {
-        self.save_inbox_prefs(Some(order), None, cx);
+    pub(crate) fn save_thread_order(&mut self, order: ThreadOrder, cx: &mut Context<Self>) {
+        let saved = self.runtime.settings().set_thread_order(order);
+        self.report_unsaved_setting(saved, cx);
     }
 
-    fn save_inbox_prefs(
-        &mut self,
-        order: Option<&str>,
-        branches: Option<bool>,
-        cx: &mut Context<Self>,
-    ) {
-        let settings = self.runtime.settings();
-        if let Err(error) = settings.update_sidebar_inbox_prefs(None, order, None, branches) {
+    fn report_unsaved_setting(&mut self, saved: AppResult<()>, cx: &mut Context<Self>) {
+        if let Err(error) = saved {
             self.push_toast(format!("Couldn't save this setting: {error}"), true);
         }
         cx.notify();
@@ -143,7 +140,16 @@ impl WorkbenchState {
     }
 
     pub fn open_onboarding(&mut self, cx: &mut Context<Self>) {
-        self.overlay = Some(ActiveOverlay::Onboarding);
+        self.show_overlay(ActiveOverlay::Onboarding, cx);
+    }
+
+    pub(crate) fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        self.overlay = None;
+        cx.notify();
+    }
+
+    pub fn show_overlay(&mut self, overlay: ActiveOverlay, cx: &mut Context<Self>) {
+        self.overlay = Some(overlay);
         cx.notify();
     }
 
@@ -223,10 +229,7 @@ impl WorkbenchState {
                     && t.terminal_at.unwrap_or(t.updated_at) > failed_at
                     && loaded
                         .page
-                        .sessions
-                        .as_slice()
-                        .iter()
-                        .find(|s| s.id == t.session_id)
+                        .session(&t.session_id)
                         .and_then(|s| {
                             crate::state::resolve_harness_id_for_binding(
                                 &self.harnesses,
@@ -299,8 +302,7 @@ impl WorkbenchState {
 
     pub(crate) fn pick_branch(&mut self, root_id: String, cx: &mut Context<Self>) {
         self.editor_folders.branch_repository = Some(root_id);
-        self.overlay = Some(ActiveOverlay::Branches);
-        cx.notify();
+        self.show_overlay(ActiveOverlay::Branches, cx);
     }
 
     pub(crate) fn pick_branch_in_front(&mut self, cx: &mut Context<Self>) {
@@ -346,7 +348,7 @@ impl WorkbenchState {
             loaded.page.turns.as_slice(),
             filter,
             &self.flattened_repo_changes(),
-            0,
+            self.async_refresh.earlier_edits.get(chat_id),
         );
         (turn_id, entries.into_iter().map(|e| e.change).collect())
     }

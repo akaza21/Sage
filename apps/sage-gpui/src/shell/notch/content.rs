@@ -5,7 +5,7 @@ use gpui::{
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, canvas, div, prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex};
 
 use super::shape::NotchRoom;
 use super::{FADE_OUT, Layer, Mode, Notch};
@@ -13,7 +13,7 @@ use crate::requests::tick;
 use crate::shell::{OpenChatSearch, OpenInbox, OpenQuickOpen, keys_of};
 use crate::state::{ANSWER_HOLD, ActiveOverlay};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, Status, text_button};
+use crate::ui::{Labeled as _, Status, text_button, tinted_icon, words};
 
 const ROW_DELAY_MS: u64 = 90;
 const ROW_STEP_MS: u64 = 20;
@@ -131,8 +131,13 @@ impl Notch {
         let request = layer.request.as_ref().map(|(_, card)| card);
         match (layer.mode, request) {
             (Mode::Rest, _) => vec![self.render_rest(room, palette, cx)],
-            (Mode::Search, _) => self.render_search(layer, width, palette, window, cx),
-            (Mode::QuickOpen, _) => vec![div().child(self.quick_open.clone())],
+            (Mode::Search, _) if self.layer.mode == Mode::Search && layer.seq != self.layer.seq => {
+                Vec::new()
+            }
+            (Mode::Search, _) => {
+                self.quick_open.update(cx, |quick, _| quick.width = width);
+                vec![div().child(self.quick_open.clone())]
+            }
             (Mode::Answered, _) => vec![self.render_answered(palette, cx)],
             (Mode::Arrived, Some(card)) => vec![
                 self.render_header(layer, card, width, palette, cx),
@@ -178,24 +183,16 @@ impl Notch {
                 .labeled(format!("{text} ({shortcut})"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.state.update(cx, |state, cx| {
-                        state.overlay = Some(opens);
-                        cx.notify();
+                        state.show_overlay(opens, cx);
                     });
                 }))
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
+                .child(tinted_icon(IconName::Search, 14.0, palette.text_muted))
                 .when(!only_icon, |search| {
                     search.child(
-                        div()
+                        words(13.0, palette.text_primary, text)
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(px(13.0))
-                            .text_color(palette.text_primary)
-                            .child(text),
+                            .truncate(),
                     )
                 })
                 .when(waiting > 0, |search| {
@@ -222,23 +219,11 @@ impl Notch {
                                 this.toggle_inbox(window, cx);
                             }))
                             .child(Status::NeedsInput.icon(palette).size(px(13.0)))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_medium()
-                                    .text_color(palette.warning)
-                                    .child(waiting.to_string()),
-                            ),
+                            .child(words(12.0, palette.warning, waiting.to_string()).font_medium()),
                     )
                 })
                 .when(room.shows_shortcut(waiting), |search| {
-                    search.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(12.0))
-                            .text_color(palette.text_muted)
-                            .child(shortcut),
-                    )
+                    search.child(words(12.0, palette.text_muted, shortcut).flex_shrink_0())
                 }),
         )
     }

@@ -3,20 +3,21 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    Context, Div, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, div, px,
 };
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::SettingsView;
-use super::browser_history_group::{day_section_label, group_same_day_visits, local_ymd_hm};
-use super::ui::{
-    card_row, divider, icon_action_button, linear_card, status_badge, subsection_header_with_right,
+use super::browser_history_group::{
+    HistoryGroup, day_section_label, group_same_day_visits, local_ymd_hm,
 };
-use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data};
+use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, section_with_right};
+use super::ui::{card_row, icon_action_button};
+use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data, render_site_favicon};
 use crate::theme::SagePalette;
-use crate::ui::toast;
+use crate::ui::{KeyboardStop as _, toast, words};
 
 const HISTORY_PAGE_LIMIT: u32 = 50;
 
@@ -25,12 +26,11 @@ pub(super) fn render_browser_history_section(
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Div {
     let bd = &view.browser_data;
-    let mut card = linear_card(palette).child(
+    let mut rows = vec![
         card_row().child(
             h_flex()
-                .items_center()
                 .gap(px(8.0))
                 .child(
                     div()
@@ -48,179 +48,115 @@ pub(super) fn render_browser_history_section(
                     cx.listener(|this, _, _, cx| this.refresh_browser_history(cx)),
                 )),
         ),
-    );
+    ];
 
     if bd.history_loading && bd.history_rows.is_empty() {
         if bd.history_delay.phase() != crate::loading::DelayedPhase::Hidden {
-            card = card
-                .child(divider(palette))
-                .child(super::browser_ops::two_line_skeleton_row(
-                    "settings-history-sk",
-                    240.0,
-                    180.0,
-                    &palette,
-                    view.was_visible,
-                ));
+            rows.push(super::browser_ops::two_line_skeleton_row(
+                "settings-history-sk",
+                240.0,
+                180.0,
+                &palette,
+                view.was_visible,
+            ));
         }
     } else if bd.history_rows.is_empty() {
-        card = card.child(divider(palette)).child(
-            card_row().child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_muted)
-                    .child("No matching browsing history."),
-            ),
-        );
+        rows.push(note_row("No matching browsing history.", palette));
     } else {
         let now_ms = sage_core::time::now_millis();
-        let (ty, tm, td, _, _) = local_ymd_hm(now_ms);
-        let (yy, ym, yd, _, _) = local_ymd_hm(now_ms - 86_400_000);
-        let (today, yesterday) = ((ty, tm, td), (yy, ym, yd));
-        let mut last_day: Option<(i32, u32, u32)> = None;
+        let today = local_ymd_hm(now_ms).0;
+        let yesterday = local_ymd_hm(now_ms - 86_400_000).0;
+        let mut last_day = None;
         for group in &bd.history_groups {
-            if last_day != Some(group.day) {
-                last_day = Some(group.day);
-                let header = day_section_label(group.day, today, yesterday);
-                let hdr_sel = format!("browser-history-day-{header}");
-                card = card.child(divider(palette)).child(
-                    div()
-                        .debug_selector(move || hdr_sel.clone())
+            if last_day.replace(group.day) != Some(group.day) {
+                let day = day_section_label(group.day, today, yesterday);
+                rows.push(
+                    muted_text(px(11.0), day, palette)
                         .px(px(14.0))
                         .py(px(6.0))
                         .bg(palette.subcard)
-                        .text_size(px(11.0))
-                        .font_semibold()
-                        .text_color(palette.text_muted)
-                        .child(header),
+                        .font_semibold(),
                 );
             }
-            let first_id = group.ids[0];
-            let remove_ids = group.ids.clone();
-            let count = remove_ids.len();
-            let open_url = group.url.clone();
-            let hover_bg = palette.row_hover;
-            card = card.child(divider(palette)).child(
-                card_row().child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .child(
-                            h_flex()
-                                .id(SharedString::from(format!("browser-hist-open-{first_id}")))
-                                .debug_selector(move || format!("browser-history-row-{first_id}"))
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(8.0))
-                                .px(px(4.0))
-                                .py(px(2.0))
-                                .rounded(px(5.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover_bg))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_history_url_in_browser(open_url.clone(), cx);
-                                }))
-                                .child(crate::browser::render_site_favicon(
-                                    Some(&group.url),
-                                    15.0,
-                                    palette.text_muted,
-                                ))
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap(px(6.0))
-                                                .child(
-                                                    div()
-                                                        .min_w_0()
-                                                        .text_size(px(12.5))
-                                                        .font_medium()
-                                                        .text_color(palette.text_primary)
-                                                        .truncate()
-                                                        .child(group.title.clone()),
-                                                )
-                                                .when(count > 1, |row| {
-                                                    row.child(
-                                                        div()
-                                                            .debug_selector(move || {
-                                                                format!(
-                                                                    "browser-history-count-{first_id}"
-                                                                )
-                                                            })
-                                                            .flex_shrink_0()
-                                                            .px(px(5.0))
-                                                            .py(px(1.0))
-                                                            .rounded(px(4.0))
-                                                            .bg(palette.row_selected)
-                                                            .text_size(px(10.5))
-                                                            .text_color(palette.text_muted)
-                                                            .child(format!("×{count}")),
-                                                    )
-                                                }),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .font_family(mono.clone())
-                                                .text_color(palette.text_muted)
-                                                .truncate()
-                                                .child(group.url.clone()),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(move || format!("browser-history-time-{first_id}"))
-                                .flex_shrink_0()
-                                .text_size(px(11.0))
-                                .font_family(mono.clone())
-                                .text_color(palette.text_muted)
-                                .child(group.time_label.clone()),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(move || {
-                                    format!("browser-history-remove-{first_id}")
-                                })
-                                .child(icon_action_button(
-                                    format!("browser-history-remove-{first_id}"),
-                                    IconName::Close,
-                                    "Remove from history",
-                                    false,
-                                    palette,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.remove_browser_history_entries(
-                                            remove_ids.clone(),
-                                            cx,
-                                        );
-                                    }),
-                                )),
-                        ),
-                ),
-            );
+            rows.push(render_visit_row(group, palette, mono, cx));
         }
     }
 
-    v_flex()
-        .w_full()
+    section_with_right(
+        "Browsing History",
+        "Search, reopen, or remove visited pages from Sage's in-app browser.",
+        count_badge(format!("{} shown", bd.history_rows.len()), palette),
+        rows_card(rows, palette),
+        palette,
+    )
+}
+
+fn render_visit_row(
+    group: &HistoryGroup,
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &mut Context<SettingsView>,
+) -> Div {
+    let first_id = group.ids[0];
+    let (visit_ids, opened_url) = (group.ids.clone(), group.url.clone());
+    let count = (group.ids.len() > 1).then(|| {
+        words(10.5, palette.text_muted, format!("×{}", group.ids.len()))
+            .flex_shrink_0()
+            .px(px(5.0))
+            .py(px(1.0))
+            .rounded(px(4.0))
+            .bg(palette.row_selected)
+    });
+    let title = row_title(group.title.clone(), palette)
         .min_w_0()
-        .gap(px(10.0))
-        .child(subsection_header_with_right(
-            "Browsing History",
-            Some("Search, reopen, or remove visited pages from Sage's in-app browser.".into()),
-            status_badge(
-                format!("{} shown", bd.history_rows.len()),
-                palette.row_selected,
-                palette.text_secondary,
-            ),
-            palette,
+        .text_size(px(12.5))
+        .truncate();
+    let small =
+        |text: &str| muted_text(px(11.0), text.to_owned(), palette).font_family(mono.clone());
+    let page = h_flex()
+        .id(SharedString::from(format!("browser-hist-open-{first_id}")))
+        .debug_selector(move || format!("browser-history-row-{first_id}"))
+        .flex_1()
+        .min_w_0()
+        .gap(px(8.0))
+        .px(px(4.0))
+        .py(px(2.0))
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .hover(move |row| row.bg(palette.row_hover))
+        .button_stop(group.title.clone(), &palette)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.open_history_url_in_browser(opened_url.clone(), cx);
+        }))
+        .child(render_site_favicon(
+            Some(&group.url),
+            15.0,
+            palette.text_muted,
         ))
-        .child(card)
-        .into_any_element()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(h_flex().gap(px(6.0)).child(title).children(count))
+                .child(small(&group.url).truncate()),
+        );
+    let remove = icon_action_button(
+        format!("browser-history-remove-{first_id}"),
+        IconName::Close,
+        "Remove from history",
+        false,
+        palette,
+        cx.listener(move |this, _, _, cx| {
+            this.remove_browser_history_entries(visit_ids.clone(), cx);
+        }),
+    );
+    card_row().child(
+        h_flex()
+            .gap(px(8.0))
+            .child(page)
+            .child(small(&group.time_label).flex_shrink_0())
+            .child(remove),
+    )
 }
 
 impl SettingsView {
@@ -231,43 +167,35 @@ impl SettingsView {
             .read(cx)
             .value()
             .to_string();
-        let history = self.state.read(cx).runtime.browsing_history();
         let svg = cx.svg_renderer();
         self.browser_data.history_loading = true;
         self.browser_data
             .history_delay
             .start(cx, |view| &mut view.browser_data.history_delay);
-        cx.notify();
-        self.browser_data.history_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    crate::browser::hydrate_favicons_from_history(&history, &svg);
-                    history
-                        .page(query, None, HISTORY_PAGE_LIMIT)
-                        .map(|p| p.visits)
-                        .map_err(|e| e.to_string())
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.browser_data.history_task = self.in_background(
+            cx,
+            move |runtime| {
+                let history = runtime.browsing_history();
+                crate::browser::hydrate_favicons_from_history(&history, &svg);
+                history.page(query, None, HISTORY_PAGE_LIMIT)
+            },
+            |this, page, cx| {
                 crate::browser::flush_dropped_favicons(cx);
                 this.browser_data.history_loading = false;
                 this.browser_data.history_delay.reset();
                 this.browser_data.history_loaded = true;
-                this.browser_data.history_task = None;
-                match res {
-                    Ok(rows) => {
-                        this.browser_data.history_groups = group_same_day_visits(&rows);
-                        this.browser_data.history_rows = rows;
+                match page {
+                    Ok(page) => {
+                        this.browser_data.history_groups = group_same_day_visits(&page.visits);
+                        this.browser_data.history_rows = page.visits;
                     }
                     Err(err) => {
                         let msg = format!("Failed to load history: {err}");
-                        toast(&this.state, msg, true, cx)
+                        toast(&this.state, msg, true, cx);
                     }
                 }
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 
     pub(super) fn remove_browser_history_entries(
@@ -275,27 +203,25 @@ impl SettingsView {
         visit_ids: Vec<i64>,
         cx: &mut Context<Self>,
     ) {
-        let history = self.state.read(cx).runtime.browsing_history();
         let drop_set: HashSet<i64> = visit_ids.iter().copied().collect();
         self.browser_data
             .history_rows
             .retain(|v| !drop_set.contains(&v.id));
         self.browser_data.history_groups = group_same_day_visits(&self.browser_data.history_rows);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { history.remove(visit_ids).map_err(|e| e.to_string()) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(err) = res {
+        let removal = self.in_background(
+            cx,
+            move |runtime| runtime.browsing_history().remove(visit_ids),
+            |this, removed, cx| {
+                if let Err(err) = removed {
                     let msg = format!("Failed to delete history item: {err}");
                     toast(&this.state, msg, true, cx);
                     this.refresh_browser_history(cx);
                 }
-            });
-        })
-        .detach();
+            },
+        );
+        if let Some(removal) = removal {
+            removal.detach();
+        }
     }
 
     pub(super) fn open_history_url_in_browser(&mut self, url: String, cx: &mut Context<Self>) {
@@ -316,25 +242,19 @@ impl SettingsView {
             clear_cache: self.browser_data.clear_cache,
         };
         let clear_downloads = self.browser_data.clear_downloads;
-        let rt = self.state.read(cx).runtime.clone();
         self.browser_data.clear_busy = true;
         let toast_id = self.state.update(cx, |s, cx| {
             s.push_progress_toast("Clearing browsing data…", cx)
         });
-        cx.notify();
-        self.browser_data.clear_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let history = rt.browsing_history();
-                    let profile = rt.browser_profile_dir();
-                    clear_browsing_data(&req, &history, &profile)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.browser_data.clear_task = self.in_background(
+            cx,
+            move |runtime| {
+                let profile = runtime.browser_profile_dir();
+                clear_browsing_data(&req, &runtime.browsing_history(), &profile)
+            },
+            move |this, res, cx| {
                 crate::browser::flush_dropped_favicons(cx);
                 this.browser_data.clear_busy = false;
-                this.browser_data.clear_task = None;
                 let (msg, is_err) = match res {
                     Ok(report) => {
                         this.browser_data.clear_modal_open = false;
@@ -369,8 +289,7 @@ impl SettingsView {
                 this.state.update(cx, |s, cx| {
                     s.finish_progress_toast(toast_id, msg, is_err, cx)
                 });
-                cx.notify();
-            });
-        }));
+            },
+        );
     }
 }

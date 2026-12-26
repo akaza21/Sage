@@ -10,14 +10,12 @@ use sage_acp_protocol::{
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
 
-use sage_acp_core::{ReplyStream, ToolLedger};
+use sage_acp_core::{MessageFields, OpenReplies, ToolLedger};
 
 use super::{
     profile::StandardAcpProfile,
     surface::{SessionUpdateKind, UNKNOWN_NOTIFICATION_REASON, UnmappedUpdate, unmapped_update},
 };
-#[cfg(any(test, feature = "test-support"))]
-use sage_acp_core::decode_frame;
 
 mod async_activity;
 mod coalesce;
@@ -84,9 +82,8 @@ pub struct StandardAcpTranslator {
         ),
     >,
     command_snapshot_bytes: usize,
-    text_snapshots: BTreeMap<String, ReplyStream>,
+    replies: OpenReplies,
     image_keys: BTreeSet<String>,
-    text_bytes: usize,
     permissions: BTreeMap<String, String>,
     resolved_permissions: BTreeMap<String, String>,
     allowed_tools: Vec<String>,
@@ -95,7 +92,6 @@ pub struct StandardAcpTranslator {
     pending_prompt: Option<String>,
     running_emitted: bool,
     context_window: Option<u32>,
-    open_items: BTreeMap<String, (ExternalId, NormalizedPayload)>,
     thought_block: u32,
     message_block: u32,
     terminal_request_id: Option<String>,
@@ -135,9 +131,8 @@ impl StandardAcpTranslator {
             diff_records: BTreeMap::new(),
             command_snapshots: BTreeMap::new(),
             command_snapshot_bytes: 0,
-            text_snapshots: BTreeMap::new(),
+            replies: OpenReplies::default(),
             image_keys: BTreeSet::new(),
-            text_bytes: 0,
             permissions: BTreeMap::new(),
             resolved_permissions: BTreeMap::new(),
             allowed_tools: Vec::new(),
@@ -146,7 +141,6 @@ impl StandardAcpTranslator {
             pending_prompt: None,
             running_emitted: false,
             context_window: None,
-            open_items: BTreeMap::new(),
             thought_block: 0,
             message_block: 0,
             terminal_request_id: None,
@@ -168,16 +162,6 @@ impl StandardAcpTranslator {
         Ok(())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn translate_notification(
-        &mut self,
-        raw: &[u8],
-        resources: &impl ResourceMapper,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        let frame = decode_frame(raw)?;
-        self.translate_notification_value(frame, resources)
-    }
-
     pub fn translate_notification_value(
         &mut self,
         frame: Value,
@@ -187,8 +171,7 @@ impl StandardAcpTranslator {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
         let method = frame
-            .get("method")
-            .and_then(Value::as_str)
+            .text("method")
             .ok_or(TranslationError::UnexpectedMethod)?;
         if method != "session/update" {
             if frame.get("id").is_some() {
@@ -199,8 +182,7 @@ impl StandardAcpTranslator {
         let params = object(&frame, "params")?;
         self.validate_session(params.get("sessionId"))?;
         let update = params
-            .get("update")
-            .and_then(Value::as_object)
+            .object("update")
             .ok_or(TranslationError::MalformedFrame)?;
         let kind = string(update, "sessionUpdate")?;
         let mut events = match SessionUpdateKind::parse(kind) {
@@ -224,7 +206,8 @@ impl StandardAcpTranslator {
                 let mut events = self.close_thought_block()?;
                 events.extend(self.advance_message_block()?);
                 let tool = self.tool_call(update, resources)?;
-                events.extend(self.text_shown_whole_before(tool));
+                events.extend(self.replies.held_back().into_iter().map(Into::into));
+                events.extend(tool);
                 events
             }
             Some(SessionUpdateKind::ToolCallUpdate) => self.tool_update(update, resources)?,
@@ -254,8 +237,7 @@ impl StandardAcpTranslator {
             self.context_window = Some(window);
         }
         match usage
-            .get("used")
-            .and_then(Value::as_u64)
+            .number("used")
             .filter(|_| self.pending_prompt.is_some())
         {
             Some(used) => AdapterEvent::Usage(NormalizedPayload::Usage {
@@ -312,8 +294,7 @@ impl StandardAcpTranslator {
         thought: bool,
     ) -> Result<AdapterEvent, TranslationError> {
         let content = update
-            .get("content")
-            .and_then(Value::as_object)
+            .object("content")
             .ok_or(TranslationError::MalformedFrame)?;
         match string(content, "type")? {
             "text" => self.text_event(update, content, thought),
@@ -337,33 +318,15 @@ impl StandardAcpTranslator {
             },
         )?;
         let chunk = string(content, "text")?;
-        let key = external_key.as_str().to_owned();
-        if !self.text_snapshots.contains_key(&key)
+        let key = external_key.as_str();
+        if !self.replies.has_stream(key)
             && self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
         {
             return Err(TranslationError::ItemLimit);
         }
-        let current = self.text_snapshots.get(&key).map_or(0, ReplyStream::len);
-        let max_add = (LIMITS.wire.normalized_item_bytes as usize)
-            .saturating_sub(current)
-            .min((LIMITS.wire.item_bytes_per_turn as usize).saturating_sub(self.text_bytes));
-        let mut end = chunk.len().min(max_add);
-        while end > 0 && !chunk.is_char_boundary(end) {
-            end -= 1;
-        }
-        let clipped_chunk = &chunk[..end];
-        let aggregate = self.text_bytes.saturating_add(clipped_chunk.len());
-        let snapshot = self.text_snapshots.entry(key).or_default();
-        if !clipped_chunk.is_empty() {
-            let _ = snapshot.push(clipped_chunk);
-        }
-        let shown = if decode::chunk_complete(update) {
-            snapshot.finished()
-        } else {
-            snapshot.streaming()
-        };
+        self.replies.append(key, chunk);
+        let shown = self.replies.text(key, decode::chunk_complete(update));
         let safe_snapshot = SafeText::<TEXT_BYTES>::new("text", shown)?;
-        self.text_bytes = aggregate;
         let payload = if thought {
             NormalizedPayload::ThoughtSummary {
                 summary: safe_snapshot,
@@ -385,12 +348,11 @@ impl StandardAcpTranslator {
     }
 
     pub(super) fn tracked_item_count(&self) -> usize {
-        self.text_snapshots
-            .len()
+        self.replies
+            .tracked()
             .saturating_add(self.tools.len())
             .saturating_add(self.structural.collaboration_count())
             .saturating_add(self.image_keys.len())
-            .saturating_add(self.open_plan_count())
     }
 
     fn clear_turn_items(&mut self) {
@@ -408,10 +370,8 @@ impl StandardAcpTranslator {
         self.carry.clear();
         self.command_snapshots.clear();
         self.command_snapshot_bytes = 0;
-        self.text_snapshots.clear();
+        self.replies = OpenReplies::default();
         self.image_keys.clear();
-        self.text_bytes = 0;
-        self.open_items.clear();
         self.permissions.clear();
         self.thought_block = 0;
         self.message_block = 0;

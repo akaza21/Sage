@@ -5,11 +5,9 @@ use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 use super::TranslationError;
 use super::decode::fits_permission_payload;
 use sage_acp_core::{
-    CommandSummaryError, push_pending_change, sanitize_permission_command_with_cwd,
-    sanitize_permission_cwd,
+    CommandSummaryError, MessageFields, pending_file_action, push_pending_change,
+    sanitize_permission_command_with_cwd, sanitize_permission_cwd, text_under_label,
 };
-
-const SWITCH_TEXT_CHARS: usize = 16_384;
 
 pub(super) fn card_summary(
     label: &str,
@@ -34,14 +32,14 @@ fn with_changes(
     tool: &Map<String, Value>,
     workspace_roots: &[&std::path::Path],
 ) -> String {
-    let content = tool.get("content").and_then(Value::as_array);
+    let content = tool.list("content");
     let changes: Vec<_> = content
         .into_iter()
         .flatten()
-        .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("diff"))
+        .filter(|entry| entry.text("type") == Some("diff"))
         .collect();
     for change in &changes {
-        let part = |key| change.get(key).and_then(Value::as_str).unwrap_or_default();
+        let part = |key| change.text(key).unwrap_or_default();
         if changes.len() > 1 {
             let path = sanitize_permission_cwd(part("path"), workspace_roots);
             text.push('\n');
@@ -54,8 +52,7 @@ fn with_changes(
 
 fn with_text_content(label: &str, tool: &Map<String, Value>) -> String {
     let text = tool
-        .get("content")
-        .and_then(Value::as_array)
+        .list("content")
         .into_iter()
         .flatten()
         .filter_map(|block| block.get("content")?.get("text")?.as_str())
@@ -63,36 +60,14 @@ fn with_text_content(label: &str, tool: &Map<String, Value>) -> String {
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    let mut limit = SWITCH_TEXT_CHARS;
-    while limit > 0 && !text.is_empty() {
-        let mut shown = format!("{label}\n\n");
-        shown.extend(text.chars().take(limit));
-        if text.chars().nth(limit).is_some() {
-            shown.push('…');
-        }
-        if fits_permission_payload(&shown) {
-            return shown;
-        }
-        limit /= 2;
-    }
-    label.to_owned()
-}
-
-fn pending_file_action(label: &str) -> Option<String> {
-    [
-        ("Edited ", "Edit "),
-        ("Created ", "Create "),
-        ("Deleted ", "Delete "),
-    ]
-    .into_iter()
-    .find_map(|(done, ask)| label.strip_prefix(done).map(|path| format!("{ask}{path}?")))
+    text_under_label(label, &text, fits_permission_payload)
 }
 
 pub(super) fn permission_command(
     tool: &Map<String, Value>,
     workspace_roots: &[&std::path::Path],
 ) -> Result<Option<SafeText<65536>>, TranslationError> {
-    let Some(input) = tool.get("rawInput").and_then(Value::as_object) else {
+    let Some(input) = tool.object("rawInput") else {
         return Ok(None);
     };
     let Some(command) = input

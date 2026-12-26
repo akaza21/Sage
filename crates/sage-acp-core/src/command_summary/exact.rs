@@ -3,23 +3,21 @@ use std::{borrow::Cow, path::Path};
 use sage_acp_protocol::contract::SafeText;
 
 use super::{
-    CommandSummaryError, LexicalPath, MAX_COMMAND_BYTES, admit_raw_path_token, format_flag_path,
-    is_hidden_format, neutral_command,
+    COMMAND_FIELD, CommandSummaryError, LexicalPath, MAX_COMMAND_BYTES, is_hidden_format,
+    neutral_command,
     path_check::{
         has_sensitive_segment, is_admitted_workspace_path, is_forbidden_path_word,
         is_safe_explicit_path,
     },
-    redact_tokens, rewrite_admitted_path,
-    set_aside::SetAside,
+    redact_tokens, rewrite_admitted_path, rewrite_paths,
+    set_aside::{SetAside, hide_piped_secrets},
 };
 use crate::redaction::text::{
     self, Mode,
-    credentials::{
-        contains_token, has_userinfo, sensitive_assignment, sensitive_flag, sensitive_key,
-    },
+    credentials::{contains_token, has_userinfo},
     home::HomePrefix,
     paths,
-    shell::{ShellToken, card_tokens},
+    shell::card_tokens,
 };
 
 impl CommandSummaryError {
@@ -38,53 +36,31 @@ impl CommandSummaryError {
 /// `C:\\Users\\Alice\\repo` -> `C:\Users\Alice\repo`) while leaving UNC paths
 /// (`\\server\share`), extended prefixes (`\\?\C:\...`), and non-path escapes untouched.
 pub fn collapse_windows_path_backslashes(input: &str) -> Cow<'_, str> {
-    let bytes = input.as_bytes();
-    let mut out: Option<String> = None;
-    let mut i = 0;
+    let mut output = String::new();
     let mut copied = 0;
-    while i + 3 < bytes.len() {
-        let at_boundary =
-            i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'\\');
-        if at_boundary
-            && bytes[i].is_ascii_alphabetic()
-            && bytes[i + 1] == b':'
-            && bytes[i + 2] == b'\\'
-            && bytes[i + 3] == b'\\'
-        {
-            let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
-            buf.push_str(&input[copied..i + 2]);
-            let mut j = i + 2;
-            while j < bytes.len() && !is_path_delimiter(bytes[j]) {
-                if bytes[j] == b'\\' && bytes.get(j + 1) == Some(&b'\\') {
-                    buf.push('\\');
-                    j += 2;
-                } else {
-                    let ch = input[j..].chars().next().expect("valid utf8");
-                    buf.push(ch);
-                    j += ch.len_utf8();
-                }
-            }
-            copied = j;
-            i = j;
-        } else {
-            i += 1;
+    for (start, _) in input.match_indices(r":\\") {
+        let mut before = input[..start].bytes().rev();
+        let is_drive = before.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+            && before
+                .next()
+                .is_none_or(|byte| !byte.is_ascii_alphanumeric() && byte != b'\\');
+        if start < copied || !is_drive {
+            continue;
         }
+        let path = &input[start..];
+        let path = &path[..path.find(is_path_delimiter).unwrap_or(path.len())];
+        output.extend([&input[copied..start], &path.replace(r"\\", r"\")]);
+        copied = start + path.len();
     }
-    match out {
-        Some(mut buf) => {
-            buf.push_str(&input[copied..]);
-            Cow::Owned(buf)
-        }
-        None => Cow::Borrowed(input),
+    if copied == 0 {
+        return Cow::Borrowed(input);
     }
+    output.push_str(&input[copied..]);
+    Cow::Owned(output)
 }
 
-fn is_path_delimiter(byte: u8) -> bool {
-    byte.is_ascii_whitespace()
-        || matches!(
-            byte,
-            b'\'' | b'"' | b'`' | b';' | b'|' | b'&' | b'<' | b'>' | b')' | b']' | b'}' | b','
-        )
+fn is_path_delimiter(character: char) -> bool {
+    character.is_ascii_whitespace() || "'\"`;|&<>)]},".contains(character)
 }
 
 /// Sanitizes a shell command for permission approval cards while preserving exact
@@ -103,7 +79,7 @@ pub fn sanitize_permission_command_with_roots(
     let unescaped = collapse_windows_path_backslashes(&neutral);
     let mut aside = SetAside::new(unescaped.as_ref());
     let staged = aside.here_texts(unescaped.as_ref(), workspace_roots)?;
-    let staged = aside.plain_user_flags(&staged);
+    let staged = aside.plain_user_flags(&hide_piped_secrets(&staged));
     if staged
         .split_whitespace()
         .any(|word| is_forbidden_path_word(word, workspace_roots))
@@ -113,27 +89,20 @@ pub fn sanitize_permission_command_with_roots(
     let hidden = |_| CommandSummaryError::Hidden;
     let staged = redact_tokens(&staged, card_tokens(&staged).map_err(hidden)?);
     let tokens = card_tokens(&staged).map_err(hidden)?;
-    let staged = stage_exact_workspace_paths(
-        &staged,
-        tokens,
-        workspace_roots,
-        HomePrefix::current(),
-        &mut aside,
-    );
-    let redacted = text::redact(
-        "permissionCommand",
-        staged.as_ref(),
-        MAX_COMMAND_BYTES,
-        Mode::Prose,
-    )
-    .map_err(|error| match error {
-        sage_acp_protocol::contract::ContractError::InvalidLength { .. } => {
-            CommandSummaryError::TooLong
+    let home = HomePrefix::current().map(HomePrefix::as_str);
+    let staged = rewrite_paths(&staged, tokens, |path| {
+        if is_admitted_workspace_path(path, workspace_roots) {
+            return Some(aside.put(path));
         }
-        _ => CommandSummaryError::Hidden,
-    })?;
-    SafeText::new("permissionCommand", aside.restore(redacted))
-        .map_err(|_| CommandSummaryError::TooLong)
+        if let Some(shell) = paths::system_shell_basename(path) {
+            return Some(shell.to_owned());
+        }
+        is_safe_explicit_path(path).then(|| {
+            rewrite_admitted_path(path, workspace_roots, home).unwrap_or_else(|| aside.put(path))
+        })
+    });
+    let redacted = text::redact(COMMAND_FIELD, &staged, MAX_COMMAND_BYTES, Mode::Prose)?;
+    SafeText::new(COMMAND_FIELD, aside.restore(redacted)).map_err(|_| CommandSummaryError::TooLong)
 }
 
 /// Sanitizes a working directory for display in permission approval cards:
@@ -143,11 +112,7 @@ pub fn sanitize_permission_command_with_roots(
 /// UNC paths, hidden/control characters, or sensitive/secret segments fail closed (`None`).
 pub fn sanitize_permission_cwd(cwd: &str, workspace_roots: &[&Path]) -> Option<String> {
     let trimmed = cwd.trim();
-    if trimmed.is_empty()
-        || trimmed.contains('\0')
-        || trimmed
-            .chars()
-            .any(|ch| is_hidden_format(ch) || ch.is_control())
+    if trimmed.contains(|ch: char| is_hidden_format(ch) || ch.is_control())
         || contains_token(trimmed)
         || has_userinfo(trimmed)
     {
@@ -160,10 +125,10 @@ pub fn sanitize_permission_cwd(cwd: &str, workspace_roots: &[&Path]) -> Option<S
         return None;
     }
     let home = HomePrefix::current().map(HomePrefix::as_str);
-    if let Some(shortened) = rewrite_admitted_path(candidate, workspace_roots, home) {
-        return Some(shortened);
-    }
-    Some(candidate.to_owned())
+    Some(
+        rewrite_admitted_path(candidate, workspace_roots, home)
+            .unwrap_or_else(|| candidate.to_owned()),
+    )
 }
 
 /// Sanitizes a permission approval command and appends a sanitized working directory
@@ -178,94 +143,9 @@ pub fn sanitize_permission_command_with_cwd(
         return Ok(shown);
     };
     let combined = command_with_note(shown.as_str(), &format!("cwd: {dir}"));
-    if combined.len() > MAX_COMMAND_BYTES {
-        return Err(CommandSummaryError::TooLong);
-    }
-    SafeText::new("permissionCommand", combined).map_err(|_| CommandSummaryError::TooLong)
+    SafeText::new(COMMAND_FIELD, combined).map_err(|_| CommandSummaryError::TooLong)
 }
 
 pub fn command_with_note(command: &str, note: &str) -> String {
     format!("{command}\n({note})")
-}
-
-fn stage_exact_workspace_paths<'a>(
-    input: &'a str,
-    tokens: Vec<ShellToken>,
-    workspace_roots: &[&Path],
-    home: Option<&HomePrefix>,
-    aside: &mut SetAside<'_>,
-) -> Cow<'a, str> {
-    let home_path = home.map(HomePrefix::as_str);
-    let mut output = String::new();
-    let mut cursor = 0;
-    let mut changed = false;
-    for token in tokens {
-        let raw = &input[token.start..token.end];
-        if let Some(rewritten) =
-            stage_shell_token(raw, &token.cooked, workspace_roots, home_path, aside)
-        {
-            if !changed {
-                output.reserve(input.len());
-                changed = true;
-            }
-            output.push_str(&input[cursor..token.start]);
-            output.push_str(&rewritten);
-            cursor = token.end;
-        }
-    }
-    if !changed {
-        return Cow::Borrowed(input);
-    }
-    output.push_str(&input[cursor..]);
-    Cow::Owned(output)
-}
-
-fn stage_shell_token(
-    raw: &str,
-    cooked: &str,
-    workspace_roots: &[&Path],
-    home: Option<&str>,
-    aside: &mut SetAside<'_>,
-) -> Option<String> {
-    if let Some((prefix, raw_value)) = raw.split_once('=')
-        && !prefix.is_empty()
-        && !sensitive_key(prefix)
-        && !sensitive_flag(prefix)
-        && !sensitive_assignment(prefix, '=', raw_value)
-    {
-        let (val_quote, value) = admit_raw_path_token(raw_value, None)?;
-        if paths::absolute_path(value, Mode::Permission).is_some() {
-            if is_admitted_workspace_path(value, workspace_roots) {
-                let marker = aside.put(value);
-                return Some(format_flag_path(prefix, &marker, val_quote));
-            }
-            if let Some(shell_name) = paths::system_shell_basename(value) {
-                return Some(format_flag_path(prefix, shell_name, val_quote));
-            }
-            if is_safe_explicit_path(value) {
-                if let Some(rel) = rewrite_admitted_path(value, workspace_roots, home) {
-                    return Some(format_flag_path(prefix, &rel, val_quote));
-                }
-                let marker = aside.put(value);
-                return Some(format_flag_path(prefix, &marker, val_quote));
-            }
-        }
-        return None;
-    }
-    let (quote, candidate) = admit_raw_path_token(raw, Some(cooked))?;
-    paths::absolute_path(candidate, Mode::Permission)?;
-    let shown = if is_admitted_workspace_path(candidate, workspace_roots) {
-        aside.put(candidate)
-    } else if let Some(shell_name) = paths::system_shell_basename(candidate) {
-        shell_name.to_owned()
-    } else if is_safe_explicit_path(candidate) {
-        rewrite_admitted_path(candidate, workspace_roots, home)
-            .unwrap_or_else(|| aside.put(candidate))
-    } else {
-        return None;
-    };
-    Some(match quote {
-        Some(q) => format!("{q}{shown}{q}"),
-        None => shown,
-    })
 }

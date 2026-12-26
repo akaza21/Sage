@@ -1,20 +1,17 @@
-use super::{ProcessAdapterDriver, ProcessTreeControl, StdinTransport, TreeLeaseOwner};
+use super::{HarnessProcess, ProcessAdapterDriver, TreeLeaseOwner};
 use crate::{AdapterBatchJournal, HostError};
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, NativeRpcIntent, NativeRpcRequest};
 use sage_acp_protocol::session_config::ConfigIntent;
 
-impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
-where
-    A: HarnessAdapter,
-    J: AdapterBatchJournal,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    L: TreeLeaseOwner,
-{
-    pub(crate) fn request_command_refresh(&self) {
-        self.pump.request_command_refresh();
+impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
+    pub(crate) fn adapter(&self) -> &H::Adapter {
+        &self.pump.adapter
     }
+
+    pub(crate) fn adapter_mut(&mut self) -> &mut H::Adapter {
+        &mut self.pump.adapter
+    }
+
     pub(crate) fn begin_configure_session(
         &mut self,
         intent: &ConfigIntent,
@@ -22,56 +19,26 @@ where
         if intent.owner != self.owner {
             return Err(HostError::Intent);
         }
-        if self.pump.config_pending() {
+        if self.adapter().config_pending() {
             return Err(HostError::State);
         }
         self.pump.write_session_config(&mut self.transport, intent)
     }
 
-    pub(crate) fn config_pending(&self) -> bool {
-        self.pump.config_pending()
-    }
-    pub(crate) fn native_rpc_pending(&self) -> bool {
-        self.pump.native_rpc_pending()
-    }
-    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
-        self.pump.take_native_rpc_reply()
-    }
-    pub(crate) fn abandon_passive_read(&mut self) {
-        self.pump.abandon_passive_read();
-    }
-    pub(crate) fn begin_native_rpc(
-        &mut self,
-        intent: &sage_acp_core::NativeRpcIntent,
-    ) -> Result<(), HostError> {
-        if intent.owner != self.owner || self.pump.native_rpc_pending() {
+    pub(crate) fn begin_native_rpc(&mut self, intent: &NativeRpcIntent) -> Result<(), HostError> {
+        if intent.owner != self.owner || self.adapter().native_rpc_pending() {
             return Err(HostError::Intent);
         }
         match &intent.request {
-            sage_acp_core::NativeRpcRequest::RefreshCommands => Err(HostError::State),
-            sage_acp_core::NativeRpcRequest::Goal(action) => {
-                self.pump.write_goal(&mut self.transport, action.clone())
+            NativeRpcRequest::RefreshCommands | NativeRpcRequest::ForkSession => {
+                Err(HostError::State)
             }
-            sage_acp_core::NativeRpcRequest::UsageRead => {
-                self.pump.write_usage_read(&mut self.transport)
-            }
-            sage_acp_core::NativeRpcRequest::Read(read) => {
-                self.pump.write_child(&mut self.transport, read)
-            }
-            sage_acp_core::NativeRpcRequest::BackgroundTerminals(action) => {
-                self.pump.write_terminals(&mut self.transport, action)
-            }
-            sage_acp_core::NativeRpcRequest::ForkSession => Err(HostError::State),
-            sage_acp_core::NativeRpcRequest::Control(control) => {
-                self.pump.write_control(&mut self.transport, control)
-            }
-            sage_acp_core::NativeRpcRequest::ReleaseFork { fork, committed } => {
-                if self.pump.defer_fork_release(fork, *committed) {
-                    Ok(())
-                } else {
-                    Err(HostError::State)
-                }
-            }
+            NativeRpcRequest::ReleaseFork { fork, committed } => self
+                .adapter_mut()
+                .defer_fork_release(fork, *committed)
+                .then_some(())
+                .ok_or(HostError::State),
+            request => self.pump.write_native_rpc(&mut self.transport, request),
         }
     }
 }

@@ -14,8 +14,6 @@ pub enum EntryPointKind {
     WindowsBatchLauncher,
 }
 
-pub(super) type BatchScriptResolver = fn(&Path, &serde_json::Value) -> Option<PathBuf>;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequiredContainment {
     EnforcedTree,
@@ -29,7 +27,7 @@ pub struct ArtifactExpectation {
     pub byte_len: u64,
     pub entrypoint_kind: EntryPointKind,
     pub manifest: Option<super::manifest::ManifestExpectation>,
-    pub batch_script: Option<BatchScriptResolver>,
+    pub batch_script: Option<PathBuf>,
 }
 
 impl ArtifactExpectation {
@@ -61,24 +59,18 @@ impl ArtifactExpectation {
         canonical_absolute_path: PathBuf,
         sha256: [u8; 32],
         byte_len: u64,
-        batch_script: BatchScriptResolver,
+        batch_script: PathBuf,
     ) -> Result<Self, LaunchError> {
-        validate_absolute_normalized(&canonical_absolute_path)?;
-        let extension = canonical_absolute_path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase);
-        if !matches!(extension.as_deref(), Some("cmd" | "bat")) {
+        let launcher = canonical_absolute_path.extension().is_some_and(|name| {
+            name.eq_ignore_ascii_case("cmd") || name.eq_ignore_ascii_case("bat")
+        });
+        if !launcher {
             return Err(LaunchError::InvalidAbsolutePath);
         }
         Ok(Self {
-            artifact_id,
-            canonical_absolute_path,
-            sha256,
-            byte_len,
             entrypoint_kind: EntryPointKind::WindowsBatchLauncher,
-            manifest: None,
             batch_script: Some(batch_script),
+            ..Self::new(artifact_id, canonical_absolute_path, sha256, byte_len)?
         })
     }
 }
@@ -238,11 +230,6 @@ impl LaunchSpec {
         }
     }
 
-    pub fn with_absolute_cleanup_deadline(mut self, deadline: Option<Instant>) -> Self {
-        self.absolute_cleanup_deadline = deadline;
-        self
-    }
-
     pub fn has_test_after_artifact_verified(&self) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -385,60 +372,6 @@ impl ZeroProcessToken {
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(runtime_epoch: u64) -> Self {
         Self { runtime_epoch }
-    }
-}
-
-/// Small platform-neutral launch state used to prevent early or duplicate
-/// zero-process proofs. Native resources remain owned by the platform layer.
-pub(super) struct LaunchFailureTracker {
-    runtime_epoch: u64,
-    zero_confirmed: bool,
-    token_minted: bool,
-}
-
-impl LaunchFailureTracker {
-    pub(super) fn pre_spawn(runtime_epoch: u64) -> Self {
-        Self {
-            runtime_epoch,
-            zero_confirmed: true,
-            token_minted: false,
-        }
-    }
-
-    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "Windows-only"))]
-    pub(super) fn child_created(runtime_epoch: u64) -> Self {
-        Self {
-            runtime_epoch,
-            zero_confirmed: false,
-            token_minted: false,
-        }
-    }
-
-    pub(super) fn confirm_zero(&mut self) {
-        self.zero_confirmed = true;
-    }
-
-    pub(super) fn finish_zero(
-        &mut self,
-        convergence: Result<(), LaunchError>,
-    ) -> Result<ZeroProcessToken, LaunchError> {
-        convergence?;
-        self.confirm_zero();
-        self.take_zero_token()
-            .ok_or(LaunchError::ContainmentFailure)
-    }
-
-    pub(super) fn take_zero_token(&mut self) -> Option<ZeroProcessToken> {
-        if !self.zero_confirmed || self.token_minted {
-            return None;
-        }
-        self.token_minted = true;
-        Some(ZeroProcessToken::new(self.runtime_epoch))
-    }
-
-    #[cfg_attr(not(windows), expect(dead_code, reason = "Windows-only"))]
-    pub(super) fn runtime_epoch(&self) -> u64 {
-        self.runtime_epoch
     }
 }
 

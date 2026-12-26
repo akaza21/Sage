@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::SvgRenderer;
+use sage_core::sync::lock;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 
 use super::LiveFrame;
@@ -407,7 +408,7 @@ impl WorkerOutbox {
     }
 
     pub(super) fn push(&self, f: impl FnOnce(&mut WorkerBatch)) {
-        let mut g = super::cdp_wire::lock(&self.0);
+        let mut g = lock(&self.0);
         f(&mut g);
         g.dirty = true;
         drop(g);
@@ -415,14 +416,14 @@ impl WorkerOutbox {
     }
 
     pub(super) fn mark_closed(&self) {
-        super::cdp_wire::lock(&self.0).closed = true;
+        lock(&self.0).closed = true;
         self.1.notify_one();
     }
 
     pub(super) async fn recv(&self) -> Option<WorkerBatch> {
         loop {
             let b = {
-                let mut g = super::cdp_wire::lock(&self.0);
+                let mut g = lock(&self.0);
                 let closed = g.closed;
                 let taken = std::mem::take(&mut *g);
                 g.closed = closed;

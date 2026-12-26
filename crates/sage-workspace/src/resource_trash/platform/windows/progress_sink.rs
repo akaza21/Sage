@@ -19,6 +19,7 @@ use windows::{
 };
 
 use sage_core::error::{AppError, AppResult};
+use sage_core::sync::lock;
 
 use super::{ResourceTrashAuthority, verify_visible_source};
 
@@ -109,10 +110,7 @@ impl IFileOperationProgressSink_Impl for TrashProgressSink_Impl {
     ) -> windows::core::Result<()> {
         let item_matches = self.item_matches(&psiitem);
         let visible_identity_valid = verify_visible_source(&self.authority).is_ok();
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = lock(&self.state);
         state.record_pre(item_matches, visible_identity_valid, transfer_flags)
     }
 
@@ -124,10 +122,7 @@ impl IFileOperationProgressSink_Impl for TrashProgressSink_Impl {
         _psinewlycreated: Ref<'_, IShellItem>,
     ) -> windows::core::Result<()> {
         let item_matches = self.item_matches(&psiitem);
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .record_post(item_matches, hrdelete)
+        lock(&self.state).record_post(item_matches, hrdelete)
     }
 
     fn PreRenameItem(
@@ -303,9 +298,7 @@ where
     let aborted = unsafe { operation.GetAnyOperationsAborted() }.map_err(|error| {
         AppError::InvalidRequest(format!("Recycle Bin abort status failed: {error}"))
     })?;
-    let state = state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let state = lock(&state);
     if let Some(error) = &state.validation_error {
         return Err(AppError::InvalidRequest(error.clone()));
     }

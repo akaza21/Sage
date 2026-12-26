@@ -15,7 +15,9 @@ use super::super::filter::ThreadFilter;
 use super::super::layout::Layout;
 use super::{LaneKey, ProjectFilter};
 use crate::surface::host_popover::host_icon_for;
+use crate::surface::row_parts::selectable_list;
 use crate::theme::SagePalette;
+use crate::ui::{Named as _, tinted_icon, words};
 
 const MIN_LANE_PX: f32 = 270.0;
 const EDGE_PX: f32 = 48.0;
@@ -89,7 +91,7 @@ impl Render for DraggedCard {
 impl LaneKey {
     fn selector(&self) -> String {
         match self {
-            Self::Status(filter) => format!("lane-{}", filter.label()),
+            Self::Status(filter) => format!("lane-{}", filter.as_str()),
             Self::NotStarted => "lane-Not started".to_owned(),
             Self::Project(ProjectFilter::Project(id)) => format!("lane-project-{id}"),
             Self::Project(_) => "lane-no-project".to_owned(),
@@ -107,10 +109,7 @@ impl LaneKey {
             Self::Project(_) => (AssetIcon::Folder, palette.text_secondary),
             Self::Host(host_id) => (host_icon_for(host_id), palette.text_secondary),
         };
-        Icon::new(icon)
-            .size(px(16.0))
-            .flex_shrink_0()
-            .text_color(color)
+        tinted_icon(icon, 16.0, color).flex_shrink_0()
     }
 }
 
@@ -122,39 +121,43 @@ impl ThreadsPage {
         peek: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let palette = self.state.read(cx).palette();
         let count = self.board.lanes.len().max(1);
         let gap = if count > 3 { 16.0 } else { 21.0 };
         let gaps = gap * (count - 1) as f32;
         let lane = ((width - gaps) / count as f32).floor().max(MIN_LANE_PX);
         let sizes = Rc::new(vec![size(px(lane), px(0.0)); count]);
-        div()
-            .debug_selector(|| "threads-board".to_owned())
-            .relative()
-            .mt(px(12.0))
-            .mr(px((peek - layout.inset()).max(0.0)))
-            .flex_1()
-            .min_h_0()
-            .track_focus(&self.list_focus)
-            .tab_index(0)
-            .on_drag_move(cx.listener(Self::scroll_board_at_edge))
-            .child(
-                h_virtual_list(
-                    cx.entity(),
-                    "threads-board",
-                    sizes,
-                    move |this, range, _, cx| {
-                        let lanes = range.clone();
-                        let lanes = lanes
-                            .map(|index| this.render_lane(index, lane, layout, cx))
-                            .collect();
-                        this.follow_drawn_lanes(range, px(lane), cx);
-                        lanes
-                    },
-                )
-                .gap(px(gap))
-                .track_scroll(&self.board.scroll),
+        selectable_list(
+            &self.list.focus,
+            "Threads",
+            self.list.selected_index().is_none(),
+            palette,
+        )
+        .debug_selector(|| "threads-board".to_owned())
+        .relative()
+        .mt(px(12.0))
+        .mr(px((peek - layout.inset()).max(0.0)))
+        .flex_1()
+        .min_h_0()
+        .on_drag_move(cx.listener(Self::scroll_board_at_edge))
+        .child(
+            h_virtual_list(
+                cx.entity(),
+                "threads-board",
+                sizes,
+                move |this, range, _, cx| {
+                    let lanes = range.clone();
+                    let lanes = lanes
+                        .map(|index| this.render_lane(index, lane, layout, cx))
+                        .collect();
+                    this.follow_drawn_lanes(range, px(lane), cx);
+                    lanes
+                },
             )
-            .child(Scrollbar::horizontal(&self.board.scroll))
+            .gap(px(gap))
+            .track_scroll(&self.board.scroll),
+        )
+        .child(Scrollbar::horizontal(&self.board.scroll))
     }
 
     fn follow_drawn_lanes(&self, range: Range<usize>, width: Pixels, cx: &mut Context<Self>) {
@@ -219,11 +222,10 @@ impl ThreadsPage {
             return div().into_any_element();
         };
         let palette = self.state.read(cx).palette();
-        let (selector, key) = (lane.key.selector(), lane.key.clone());
+        let key = lane.key.clone();
         let title = format!("{}, {}", lane.title, lane.threads.len());
         v_flex()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
+            .named(lane.key.selector())
             .w(px(width))
             .h_full()
             .rounded(px(12.0))
@@ -252,11 +254,8 @@ impl ThreadsPage {
                     .child(lane.key.icon(&palette))
                     .child(div().min_w_0().truncate().child(lane.title.clone()))
                     .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(palette.text_muted)
-                            .child(lane.threads.len().to_string()),
+                        words(13.0, palette.text_muted, lane.threads.len().to_string())
+                            .font_weight(FontWeight::NORMAL),
                     )
                     .when(lane.offline_cached, |hdr| {
                         hdr.child(

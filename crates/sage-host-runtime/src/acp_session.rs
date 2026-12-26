@@ -1,23 +1,41 @@
 //! Session reuse planning, cold-to-warm activation, and model/effort selection.
 
-use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId};
+use sage_acp_protocol::contract::{
+    ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
+};
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::{Residency, SessionState};
-use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_protocol::session_config::{
-    ConfigId, ConfigKind, ConfigMutation, ConfigValue, SessionConfig,
-};
-use sage_acp_service::AdmittedBindingRecord;
+use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigValue, SessionConfig};
+use sage_acp_service::{AdmittedBindingRecord, BindingProjectRoot};
 use sage_acp_store::{AcpChatPage, SessionProjection};
 use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::event::HostEvent;
 
+use crate::live_config::{Choice, Offer, choose, offer, wanted};
 use crate::local_engine::LocalHostEngine;
 
 pub use crate::engine_dto_types::SaveFirst;
-pub(crate) use crate::engine_dto_types::{
-    ColdActivateError, ColdActivateRequest, DirectProjectRoots,
-};
+pub(crate) use crate::engine_dto_types::{ColdActivateRequest, DirectProjectRoots};
+
+pub(crate) enum ColdActivateError {
+    Setup(AppError),
+    Session(sage_acp_service::CodexSessionError),
+}
+
+impl From<AppError> for ColdActivateError {
+    fn from(error: AppError) -> Self {
+        Self::Setup(error)
+    }
+}
+
+impl ColdActivateError {
+    pub(crate) fn report(self, engine: &LocalHostEngine, binding: &BindingId) -> AppError {
+        match self {
+            Self::Setup(error) => error,
+            Self::Session(error) => format_activation_error(engine, binding.as_str(), error),
+        }
+    }
+}
 
 pub const FORGETS_EARLIER_MESSAGES: &str =
     " started a new conversation in this chat and does not remember the messages before it.";
@@ -87,9 +105,7 @@ pub fn plan_session_reuse(
 }
 
 pub(crate) fn plan_page_session_reuse(page: &AcpChatPage, binding_id: &str) -> SessionReusePlan {
-    let current = page.current_session_id.as_ref();
-    let mut sessions = page.sessions.as_slice().iter();
-    plan_session_reuse(sessions.find(|s| Some(&s.id) == current), binding_id)
+    plan_session_reuse(page.current_session(), binding_id)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -114,42 +130,20 @@ pub fn select_model_option(
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
 ) -> ModelSelection {
-    let Some(target) = requested_model.map(str::trim).filter(|m| !m.is_empty()) else {
+    let Some(target) = wanted(requested_model) else {
         return ModelSelection::Current;
     };
-    let Some(option) = config.config_options.as_slice().iter().find(|opt| {
-        opt.category.as_ref().is_some_and(|c| c.as_str() == "model") || opt.id.as_str() == "model"
-    }) else {
-        if config
-            .unreported
-            .as_slice()
-            .iter()
-            .any(|id| id.as_str() == "model")
-        {
-            return ModelSelection::PendingUnreported;
-        }
-        return if existing_model_id == Some(target) {
-            ModelSelection::Current
-        } else {
-            ModelSelection::NotOffered
-        };
+    let option = match offer(config, |key| key == "model") {
+        Offer::Option(option) => option,
+        Offer::Unreported => return ModelSelection::PendingUnreported,
+        Offer::Missing if existing_model_id == Some(target) => return ModelSelection::Current,
+        Offer::Missing => return ModelSelection::NotOffered,
     };
-    if let ConfigKind::Select { current_value, .. } = &option.kind
-        && current_value.as_str() == target
-    {
-        return ModelSelection::Current;
+    match choose(config, option, target) {
+        Choice::Current => ModelSelection::Current,
+        Choice::NotOffered => ModelSelection::NotOffered,
+        Choice::Change(mutation) => ModelSelection::Change(mutation),
     }
-    let Ok(id) = ConfigId::new("value", target) else {
-        return ModelSelection::NotOffered;
-    };
-    let value = ConfigValue::Select { value: id };
-    if config.validate_value(option.id.as_str(), &value).is_err() {
-        return ModelSelection::NotOffered;
-    }
-    ModelSelection::Change(ConfigMutation::Option {
-        config_id: option.id.clone(),
-        value,
-    })
 }
 
 fn is_effort_key(key: &str) -> bool {
@@ -157,59 +151,27 @@ fn is_effort_key(key: &str) -> bool {
 }
 
 pub fn select_effort_option(config: &SessionConfig, effort: Option<&str>) -> EffortSelection {
-    let explicit = effort.map(str::trim).filter(|e| !e.is_empty());
-    let Some(option) = config.config_options.as_slice().iter().find(|opt| {
-        opt.category
-            .as_ref()
-            .is_some_and(|c| is_effort_key(c.as_str()))
-            || is_effort_key(opt.id.as_str())
+    let explicit = wanted(effort);
+    let option = match offer(config, is_effort_key) {
+        Offer::Option(option) => option,
+        Offer::Unreported => return EffortSelection::PendingUnreported,
+        Offer::Missing if explicit.is_some() => return EffortSelection::NoLevels,
+        Offer::Missing => return EffortSelection::Current,
+    };
+    let default = option.default_value.as_ref().map(|value| value.as_str());
+    let Some(target) = explicit.or(default).or_else(|| {
+        let value = ConfigId::new("value", "default").ok()?;
+        let value = ConfigValue::Select { value };
+        let offered = config.validate_value(option.id.as_str(), &value).is_ok();
+        offered.then_some("default")
     }) else {
-        if config
-            .unreported
-            .as_slice()
-            .iter()
-            .any(|id| is_effort_key(id.as_str()))
-        {
-            return EffortSelection::PendingUnreported;
-        }
-        return if explicit.is_some() {
-            EffortSelection::NoLevels
-        } else {
-            EffortSelection::Current
-        };
-    };
-    let target = match explicit {
-        Some(eff) => eff,
-        None => {
-            if let Some(def) = option.default_value.as_ref() {
-                def.as_str()
-            } else if let Ok(def_id) = ConfigId::new("value", "default")
-                && config
-                    .validate_value(option.id.as_str(), &ConfigValue::Select { value: def_id })
-                    .is_ok()
-            {
-                "default"
-            } else {
-                return EffortSelection::Current;
-            }
-        }
-    };
-    if let ConfigKind::Select { current_value, .. } = &option.kind
-        && current_value.as_str() == target
-    {
         return EffortSelection::Current;
-    }
-    let Ok(id) = ConfigId::new("value", target) else {
-        return EffortSelection::NotOffered;
     };
-    let value = ConfigValue::Select { value: id };
-    if config.validate_value(option.id.as_str(), &value).is_err() {
-        return EffortSelection::NotOffered;
+    match choose(config, option, target) {
+        Choice::Current => EffortSelection::Current,
+        Choice::NotOffered => EffortSelection::NotOffered,
+        Choice::Change(mutation) => EffortSelection::Change(mutation),
     }
-    EffortSelection::Change(ConfigMutation::Option {
-        config_id: option.id.clone(),
-        value,
-    })
 }
 
 pub(crate) fn invalid_request(err: impl std::fmt::Display) -> AppError {
@@ -222,33 +184,25 @@ pub(crate) fn format_activation_error(
     err: sage_acp_service::CodexSessionError,
 ) -> AppError {
     engine.emit(HostEvent::HarnessesUpdated);
-    let err_dbg = format!("{err:?}");
-    let looks_like_auth = err_dbg.to_ascii_lowercase().contains("auth")
-        || err_dbg.to_ascii_lowercase().contains("sign")
-        || err_dbg.to_ascii_lowercase().contains("login")
-        || err_dbg.to_ascii_lowercase().contains("unauthorized");
-    if let Some(sign_in) = engine
-        .harness_definitions()
-        .into_iter()
-        .find(|h| h.binding_id.as_deref() == Some(binding_id))
-        .and_then(|h| h.sign_in)
+    let raw_error = format!("{err:?}");
+    let lowered = raw_error.to_ascii_lowercase();
+    let looks_like_auth = ["auth", "sign", "login"]
+        .iter()
+        .any(|word| lowered.contains(word));
+    if let Some((name, sign_in)) = engine
+        .harness_of(binding_id)
+        .and_then(|h| h.sign_in.map(|sign_in| (h.name, sign_in)))
         && (looks_like_auth
             || sign_in
                 .offered_methods
                 .as_ref()
                 .is_some_and(|m| !m.is_empty()))
     {
-        let cmd = sign_in.command.trim();
-        let hint = sign_in.hint.trim();
-        let detail = match (cmd.is_empty(), hint.is_empty()) {
-            (false, false) => format!("Sign-in required: run `{cmd}` ({hint})"),
-            (false, true) => format!("Sign-in required: run `{cmd}`"),
-            (true, false) => format!("Sign-in required: {hint}"),
-            (true, true) => "Sign-in required in Settings, Harnesses.".to_owned(),
-        };
-        return AppError::InvalidRequest(detail);
+        return AppError::InvalidRequest(format!(
+            "{name} needs sign-in. Sign in from Settings, Harnesses, then try again."
+        ));
     }
-    tracing::warn!(binding_id, raw_error = %err_dbg, "activate session failed");
+    tracing::warn!(binding_id, %raw_error, "activate session failed");
     AppError::InvalidRequest(err.user_message())
 }
 
@@ -258,25 +212,30 @@ impl LocalHostEngine {
         project_id: &SageProjectId,
         chat_id: &SageChatId,
     ) -> AppResult<AcpChatPage> {
-        let load = || {
-            self.inner
-                .acp
-                .load_chat_page(project_id.clone(), chat_id.clone(), None)
-                .map_err(invalid_request)
-        };
+        let load = || self.fresh_page(project_id, chat_id);
         let page = load()?;
-        let recovered = page.sessions.as_slice().iter().any(|session| {
-            Some(&session.id) == page.current_session_id.as_ref()
-                && session.runtime_epoch.is_some_and(|runtime_epoch| {
-                    self.inner.acp.recover_failed_session(&RuntimeOwner {
-                        project_id: project_id.clone(),
-                        chat_id: chat_id.clone(),
-                        session_id: session.id.clone(),
-                        runtime_epoch,
-                    })
-                })
-        });
+        let recovered = page
+            .current_owner()
+            .is_some_and(|owner| self.inner.acp.recover_failed_session(&owner));
         if recovered { load() } else { Ok(page) }
+    }
+
+    pub(crate) fn admit_project_root(
+        &self,
+        admitted: &AdmittedBindingRecord<'_>,
+        project_id: &SageProjectId,
+    ) -> AppResult<(DirectProjectRoots, BindingProjectRoot)> {
+        let roots = DirectProjectRoots {
+            project_id: project_id.clone(),
+            generation: ProjectGeneration::new(1).map_err(invalid_request)?,
+        };
+        let root = admitted
+            .project_root(self.database(), &roots)
+            .map_err(|e| {
+                tracing::warn!(raw_error = ?e, "project root admission failed");
+                invalid_request("Project folder is unavailable. Reopen the project and try again.")
+            })?;
+        Ok((roots, root))
     }
 
     pub(crate) async fn resolve_binding_or_heal(
@@ -290,9 +249,8 @@ impl LocalHostEngine {
         let _ = tokio::task::spawn_blocking(move || engine.rediscover_harnesses_blocking()).await;
         self.inner.acp.resolve_session_binding(binding).map_err(|e| {
             tracing::warn!(binding_id = binding.as_str(), raw_error = ?e, "binding unavailable");
-            AppError::InvalidRequest(
-                "The selected harness is unavailable. Check Settings, Harnesses and try again."
-                    .into(),
+            invalid_request(
+                "The selected harness is unavailable. Check Settings, Harnesses and try again.",
             )
         })
     }

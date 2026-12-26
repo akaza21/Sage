@@ -13,7 +13,7 @@ use sage_acp_store::{
 use sage_core::limits::LIMITS;
 
 use super::AcpService;
-use crate::service::registry::access::governs_session_modes;
+use crate::service::{registry::access::governs_session_modes, session_control::needs_recovery};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
@@ -80,17 +80,6 @@ fn ready(config: &SessionConfig, stored: &[ConfigMutation]) -> bool {
 
 fn send_deadline() -> Instant {
     Instant::now() + Duration::from_millis(LIMITS.deadlines_ms.ordinary_rpc)
-}
-
-fn needs_recovery(error: &HostError) -> bool {
-    matches!(
-        error,
-        HostError::Unavailable
-            | HostError::Closed
-            | HostError::Deadline
-            | HostError::DeliveryUnknown
-            | HostError::RecoveryRequired
-    )
 }
 
 impl AcpService {
@@ -236,7 +225,7 @@ impl AcpService {
         }
         match &result {
             Ok(()) | Err(HostError::ConfigMutationRejected) => {}
-            Err(error) if needs_recovery(error) => return Err(error.clone()),
+            Err(error) if needs_recovery(error, false) => return Err(error.clone()),
             Err(error) => {
                 tracing::warn!(?error, "session config restore deferred");
                 return Ok(Applied::Deferred);

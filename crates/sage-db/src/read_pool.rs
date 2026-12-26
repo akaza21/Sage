@@ -10,6 +10,7 @@ use std::{
 
 use rusqlite::Connection;
 use sage_core::error::AppResult;
+use sage_core::sync::lock;
 
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 use crate::error::SqliteResultExt;
@@ -64,10 +65,7 @@ impl ReadPool {
 
     pub(crate) fn acquire_within(&self, timeout: Duration) -> AppResult<Option<Connection>> {
         let deadline = Instant::now() + timeout;
-        let mut idle = self
-            .idle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut idle = lock(&self.idle);
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return Ok(None);
@@ -94,10 +92,7 @@ impl ReadPool {
     }
 
     pub(crate) fn try_acquire(&self) -> Option<Connection> {
-        let mut idle = self
-            .idle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut idle = lock(&self.idle);
         if self.closed.load(Ordering::Acquire) {
             return None;
         }
@@ -109,10 +104,7 @@ impl ReadPool {
             drop(connection);
             return;
         }
-        let mut idle = self
-            .idle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut idle = lock(&self.idle);
         if self.closed.load(Ordering::Acquire) {
             drop(connection);
             return;
@@ -123,20 +115,9 @@ impl ReadPool {
 }
 
 impl ReadPool {
-    pub(crate) fn shrink_memory(&self) {
-        if let Ok(idle) = self.idle.try_lock() {
-            for conn in idle.iter() {
-                let _ = conn.execute_batch("PRAGMA shrink_memory;");
-            }
-        }
-    }
-
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::Release);
-        let mut idle = self
-            .idle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut idle = lock(&self.idle);
         idle.clear();
         self.available.notify_all();
     }

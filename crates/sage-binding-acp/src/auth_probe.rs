@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
@@ -146,7 +147,7 @@ fn recv_response_id(
             mpsc::RecvTimeoutError::Timeout => StandardAcpAuthError::Timeout,
             mpsc::RecvTimeoutError::Disconnected => StandardAcpAuthError::Protocol,
         })?;
-        if value.get("id").and_then(Value::as_u64) == Some(expected_id) {
+        if value.number("id") == Some(expected_id) {
             return Ok(value);
         }
     }

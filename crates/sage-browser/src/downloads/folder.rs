@@ -2,9 +2,11 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod file_types;
 
-use super::{io::Deadline, placeholder};
+use super::io::Deadline;
+#[cfg(windows)]
+use super::placeholder;
 
-use file_types::RESERVED_STEMS;
+use file_types::is_reserved_stem;
 
 const MAX_NAME_BYTES: usize = 200;
 const MAX_EXTENSION_BYTES: usize = 24;
@@ -56,11 +58,9 @@ pub fn admit_folder_before(path: &Path, deadline: Deadline) -> Option<PathBuf> {
 #[cfg(windows)]
 fn is_writable(folder: &Path) -> bool {
     let probe = folder.join(format!(".sage-write-probe-{}", uuid::Uuid::new_v4()));
-    let Ok(placeholder) = placeholder::create(&probe) else {
-        return false;
-    };
-    placeholder.delete_if_empty();
-    true
+    placeholder::create(&probe)
+        .map(placeholder::delete_if_empty)
+        .is_ok()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -107,7 +107,7 @@ pub fn sanitize_file_name(suggested: &str) -> String {
         return FALLBACK_NAME.to_owned();
     }
     let stem = name.split('.').next().unwrap_or_default().trim_end();
-    if RESERVED_STEMS.contains(&stem.to_ascii_lowercase().as_str()) {
+    if is_reserved_stem(stem) {
         name.insert(0, '_');
     }
     bound(name)

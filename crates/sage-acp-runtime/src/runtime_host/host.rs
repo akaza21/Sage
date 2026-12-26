@@ -30,27 +30,10 @@ pub struct RuntimeHost {
     pub lifecycle: AtomicU8,
     shutdown_recovery: Option<Arc<dyn RuntimeShutdownRecovery>>,
     controls: host_control_gate::ControlGate,
-    #[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
-    timeout_override: Option<TimeoutOverride>,
+    #[cfg(any(test, feature = "test-support"))]
+    timeout_override: Option<Duration>,
     #[cfg(any(test, feature = "test-support"))]
     timeout_override_suspended: std::sync::atomic::AtomicBool,
-    #[cfg(any(test, feature = "test-support"))]
-    pub last_shutdown_phase: Mutex<&'static str>,
-}
-
-#[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
-#[derive(Clone, Copy)]
-enum TimeoutOverride {
-    #[cfg(any(test, feature = "test-support"))]
-    Duration(Duration),
-    #[cfg_attr(
-        not(all(windows, feature = "fixture")),
-        expect(dead_code, reason = "only the Windows fixture lane sets a deadline")
-    )]
-    Deadline {
-        operation: Instant,
-        cleanup: Instant,
-    },
 }
 
 #[path = "host_session_config.rs"]
@@ -86,65 +69,13 @@ impl RuntimeHost {
         engine: E,
         timeout: Duration,
     ) -> Result<Self, HostError> {
-        Self::start_inner(engine, Some(TimeoutOverride::Duration(timeout)), None)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn start_with_timeout_and_shutdown_recovery<E, R>(
-        engine: E,
-        timeout: Duration,
-        shutdown_recovery: Arc<R>,
-    ) -> Result<Self, HostError>
-    where
-        E: RuntimeEngine,
-        R: RuntimeShutdownRecovery + 'static,
-    {
-        let shutdown_recovery: Arc<dyn RuntimeShutdownRecovery> = shutdown_recovery;
-        Self::start_inner(
-            engine,
-            Some(TimeoutOverride::Duration(timeout)),
-            Some(shutdown_recovery),
-        )
-    }
-
-    #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-    pub fn start_with_deadline<E: RuntimeEngine>(
-        engine: E,
-        operation: Instant,
-        cleanup: Instant,
-    ) -> Result<Self, HostError> {
-        Self::start_inner(
-            engine,
-            Some(TimeoutOverride::Deadline { operation, cleanup }),
-            None,
-        )
-    }
-
-    #[cfg(all(windows, feature = "fixture"))]
-    pub fn start_with_deadline_and_shutdown_recovery<E, R>(
-        engine: E,
-        operation: Instant,
-        cleanup: Instant,
-        shutdown_recovery: Arc<R>,
-    ) -> Result<Self, HostError>
-    where
-        E: RuntimeEngine,
-        R: RuntimeShutdownRecovery + 'static,
-    {
-        let shutdown_recovery: Arc<dyn RuntimeShutdownRecovery> = shutdown_recovery;
-        Self::start_inner(
-            engine,
-            Some(TimeoutOverride::Deadline { operation, cleanup }),
-            Some(shutdown_recovery),
-        )
+        Self::start_inner(engine, Some(timeout), None)
     }
 
     fn start_inner<E: RuntimeEngine>(
         engine: E,
-        #[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
-        timeout_override: Option<TimeoutOverride>,
-        #[cfg(not(any(test, feature = "test-support", all(windows, feature = "fixture"))))]
-        _timeout_override: Option<Duration>,
+        #[cfg(any(test, feature = "test-support"))] timeout_override: Option<Duration>,
+        #[cfg(not(any(test, feature = "test-support")))] _timeout_override: Option<Duration>,
         shutdown_recovery: Option<Arc<dyn RuntimeShutdownRecovery>>,
     ) -> Result<Self, HostError> {
         let mailbox = Arc::new(HostMailbox::new()?);
@@ -159,12 +90,10 @@ impl RuntimeHost {
             lifecycle: AtomicU8::new(HOST_RUNNING),
             shutdown_recovery,
             controls: host_control_gate::ControlGate::default(),
-            #[cfg(any(test, feature = "test-support", all(windows, feature = "fixture")))]
+            #[cfg(any(test, feature = "test-support"))]
             timeout_override,
             #[cfg(any(test, feature = "test-support"))]
             timeout_override_suspended: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(any(test, feature = "test-support"))]
-            last_shutdown_phase: Mutex::new("none"),
         })
     }
 
@@ -201,9 +130,7 @@ impl RuntimeHost {
     ) -> Result<sage_acp_protocol::contract::SageTurnId, HostError> {
         match self.submit(HostCommand::PreparePrompt(intent))? {
             HostReply::Prepared(turn_id) => Ok(turn_id),
-            HostReply::Outcome(_) | HostReply::NativeRpc(_) | HostReply::State(_) => {
-                Err(HostError::State)
-            }
+            _ => Err(HostError::State),
         }
     }
 
@@ -267,23 +194,6 @@ impl RuntimeHost {
         self.outcome(HostCommand::Steer(intent))
     }
 
-    #[cfg(test)]
-    pub fn accept_terminal(
-        &self,
-        owner: RuntimeOwner,
-        cursor: AdapterTurnCursor,
-    ) -> Result<HostOutcome, HostError> {
-        self.outcome(HostCommand::Terminal { owner, cursor })
-    }
-
-    #[cfg(test)]
-    pub fn project_switched(
-        &self,
-        project: sage_acp_protocol::contract::SageProjectId,
-    ) -> Result<HostOutcome, HostError> {
-        self.outcome(HostCommand::ProjectSwitched(project))
-    }
-
     pub fn project_switched_until(
         &self,
         project: sage_acp_protocol::contract::SageProjectId,
@@ -295,20 +205,8 @@ impl RuntimeHost {
     pub fn state(&self) -> Result<HostState, HostError> {
         match self.submit(HostCommand::State)? {
             HostReply::State(state) => Ok(state),
-            HostReply::Outcome(_) | HostReply::NativeRpc(_) | HostReply::Prepared(_) => {
-                Err(HostError::State)
-            }
+            _ => Err(HostError::State),
         }
-    }
-
-    #[cfg(test)]
-    pub fn begin_close(&self, intent: HostCloseIntent) -> Result<HostOutcome, HostError> {
-        self.outcome(HostCommand::BeginClose(intent))
-    }
-
-    #[cfg(test)]
-    pub fn finish_close(&self, intent: HostCloseIntent) -> Result<HostOutcome, HostError> {
-        self.outcome(HostCommand::FinishClose(intent))
     }
 
     pub fn recover_close(&self, intent: HostCloseIntent) -> Result<HostOutcome, HostError> {
@@ -316,13 +214,9 @@ impl RuntimeHost {
     }
 
     pub fn close(&self, intent: HostCloseIntent) -> Result<HostOutcome, HostError> {
-        let started = Instant::now();
-        let budget = sage_acp_core::close_budget();
-        self.outcome_with_timeout(HostCommand::BeginClose(intent.clone()), budget)?;
-        self.outcome_with_timeout(
-            HostCommand::FinishClose(intent),
-            budget.saturating_sub(started.elapsed()),
-        )
+        let deadline = Self::close_deadline();
+        self.outcome_until(HostCommand::BeginClose(intent.clone()), deadline)?;
+        self.outcome_until(HostCommand::FinishClose(intent), deadline)
     }
 
     pub fn shutdown_recovery_before(
@@ -340,15 +234,10 @@ impl RuntimeHost {
         self.shutdown_recovery.is_some()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_awaiting_exit(&self) -> bool {
-        self.lifecycle.load(Ordering::Acquire) == HOST_AWAITING_EXIT
-    }
-
     pub fn abandon_startup(&self) -> Result<(), HostError> {
         self.mailbox.close();
         self.lifecycle.store(HOST_AWAITING_EXIT, Ordering::Release);
-        self.join_with_timeout(self.cleanup_timeout())
+        self.join_before(Self::close_deadline())
     }
 }
 
@@ -357,8 +246,7 @@ impl Drop for RuntimeHost {
         if self.thread.get_mut().is_ok_and(|thread| thread.is_none()) {
             return;
         }
-        let started = Instant::now();
-        let budget = self.cleanup_timeout();
+        let deadline = Self::close_deadline();
         if self.lifecycle.load(Ordering::Acquire) == HOST_RUNNING
             && self.outcome(HostCommand::Shutdown).is_ok()
         {
@@ -367,7 +255,7 @@ impl Drop for RuntimeHost {
         } else {
             self.mailbox.close();
         }
-        let _ = self.join_with_timeout(budget.saturating_sub(started.elapsed()));
+        let _ = self.join_before(deadline);
     }
 }
 

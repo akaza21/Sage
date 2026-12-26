@@ -1,5 +1,10 @@
 use super::{FilePairCommand, ItemIngressCommand, StoreError};
-use rusqlite::{OptionalExtension, Transaction, params};
+use crate::store::{
+    facts::{hex_digest, turn_params},
+    rows::Rows,
+    store_error::{at_most_one, require},
+};
+use rusqlite::{Transaction, params};
 use sage_acp_protocol::{
     contract::SageItemId,
     intent::{NormalizedPayload, SafeResourceLocation},
@@ -14,6 +19,8 @@ pub(super) struct Existing {
     pub payload_bytes: i64,
 }
 
+type StoredFile = (String, String, String, String, i64, String, Option<String>);
+
 pub(super) fn lookup(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
@@ -23,65 +30,46 @@ pub(super) fn lookup(
         ..
     } = &command.payload
     {
-        let owned: bool = transaction.query_row(
+        let owned: bool = transaction.one(
             "SELECT EXISTS(SELECT 1 FROM project_roots WHERE id=?1 AND project_id=?2)",
-            params![resource.root_id.as_str(), command.project_id.as_str()],
-            |row| row.get(0),
+            params![resource.root_id.as_str(), command.owner.project_id.as_str()],
         )?;
-        if !owned {
-            return Err(StoreError::Conflict {
-                resource: "filePairResource",
-            });
-        }
+        require(owned, "filePairResource")?;
     }
-    let mut statement = transaction.prepare(
+    let matches: Vec<StoredFile> = transaction.rows(
         "SELECT id,project_id,chat_id,turn_id,payload_bytes,payload_digest,
-         CASE WHEN length(CAST(payload_json AS BLOB))<=?4 THEN payload_json END
-         FROM items WHERE session_id=?1 AND runtime_epoch=?2 AND external_item_id=?3
-         AND kind='fileChangeDiff' LIMIT 2",
+             CASE WHEN length(CAST(payload_json AS BLOB))<=?4 THEN payload_json END
+             FROM items WHERE session_id=?1 AND runtime_epoch=?2 AND external_item_id=?3
+             AND kind='fileChangeDiff' LIMIT 2",
+        params![
+            command.owner.session_id.as_str(),
+            command.owner.runtime_epoch.get() as i64,
+            command.external_item_id.as_str(),
+            LIMITS.wire.normalized_item_bytes as i64
+        ],
     )?;
-    let mut rows = statement.query(params![
-        command.session_id.as_str(),
-        command.runtime_epoch.get() as i64,
-        command.external_item_id.as_str(),
-        LIMITS.wire.normalized_item_bytes as i64
-    ])?;
-    let Some(row) = rows.next()? else {
+    let Some((id, project, chat, turn, payload_bytes, digest, json)) =
+        at_most_one(matches, "itemIdentity")?
+    else {
         return Ok(None);
     };
-    if row.get::<_, String>(1)? != command.project_id.as_str()
-        || row.get::<_, String>(2)? != command.chat_id.as_str()
-        || row.get::<_, String>(3)? != command.turn_id.as_str()
-    {
-        return Err(StoreError::Conflict {
-            resource: "filePairOwner",
-        });
-    }
-    let json: String = row.get(6)?;
-    let payload_bytes = row.get::<_, i64>(4)?;
-    if json.len() as i64 != payload_bytes
-        || super::super::facts::hex_digest(json.as_bytes()) != row.get::<_, String>(5)?
-    {
-        return Err(StoreError::Corrupt("file metadata digest"));
-    }
+    require(
+        project == command.owner.project_id.as_str()
+            && chat == command.owner.chat_id.as_str()
+            && turn == command.turn_id.as_str(),
+        "filePairOwner",
+    )?;
+    let json = json
+        .filter(|json| json.len() as i64 == payload_bytes && hex_digest(json.as_bytes()) == digest)
+        .ok_or(StoreError::Corrupt("file metadata digest"))?;
     let payload: NormalizedPayload =
         serde_json::from_str(&json).map_err(|_| StoreError::Corrupt("file metadata"))?;
-    if !admissible(&payload, &command.payload) {
-        return Err(StoreError::Conflict {
-            resource: OTHER_FILE,
-        });
-    }
-    let existing = Existing {
-        id: row.get(0)?,
+    require(admissible(&payload, &command.payload), OTHER_FILE)?;
+    Ok(Some(Existing {
+        id,
         payload,
         payload_bytes,
-    };
-    if rows.next()?.is_some() {
-        return Err(StoreError::Conflict {
-            resource: "itemIdentity",
-        });
-    }
-    Ok(Some(existing))
+    }))
 }
 
 fn admissible(existing: &NormalizedPayload, incoming: &NormalizedPayload) -> bool {
@@ -142,11 +130,10 @@ pub(super) fn current_revision(
     if content_digest != digest {
         return Ok(None);
     }
-    let present: bool = transaction.query_row(
+    let present: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM acp_file_change_snapshots
          WHERE item_id=?1 AND snapshot_revision=?2 AND content_digest=?3)",
         params![existing.id, *snapshot_revision as i64, digest],
-        |row| row.get(0),
     )?;
     if !present {
         return Err(StoreError::Corrupt("missing current file snapshot"));
@@ -162,12 +149,10 @@ pub(super) fn next_revision(
         return Ok(1);
     };
     let max: i64 = transaction
-        .query_row(
+        .maybe(
             "SELECT last_revision FROM acp_file_change_snapshot_sequences WHERE item_id=?1",
             [&existing.id],
-            |row| row.get(0),
-        )
-        .optional()?
+        )?
         .unwrap_or(0);
     max.checked_add(1)
         .and_then(|next| u64::try_from(next).ok())
@@ -178,17 +163,10 @@ pub(super) fn turn_count(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
 ) -> Result<i64, StoreError> {
-    Ok(transaction.query_row(
+    Ok(transaction.one(
         "SELECT COUNT(*) FROM acp_file_change_snapshots WHERE project_id=?1 AND chat_id=?2
          AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5",
-        params![
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            command.turn_id.as_str(),
-            command.runtime_epoch.get() as i64
-        ],
-        |row| row.get(0),
+        turn_params![command],
     )?)
 }
 
@@ -215,13 +193,9 @@ pub(super) fn insert(
          runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,old_blob,new_blob,
          old_bytes,new_bytes,content_digest,created_at)
          VALUES(?1,?2,?3,?4,?5,?6,0,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
-        params![
-            item_id.as_str(),
-            item.project_id.as_str(),
-            item.chat_id.as_str(),
-            item.session_id.as_str(),
-            item.turn_id.as_str(),
-            item.runtime_epoch.get() as i64,
+        turn_params![
+            [item_id.as_str()],
+            item,
             *snapshot_revision as i64,
             resource.root_id.as_str(),
             resource.relative_path.as_str(),

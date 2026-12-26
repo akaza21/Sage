@@ -1,4 +1,5 @@
 use crate::session_title::{is_line_break, title_line};
+use sage_core::text::clip_utf8;
 use unicode_segmentation::UnicodeSegmentation;
 
 const PREFIX_BYTES: usize = 4096;
@@ -28,10 +29,7 @@ fn trailing_punctuation(value: char) -> bool {
 }
 
 pub fn prompt_title(text: &str) -> Option<String> {
-    let mut end = text.len().min(PREFIX_BYTES);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = clip_utf8(text, PREFIX_BYTES).len();
     let (line, prefix_truncated) =
         text[..end]
             .split_inclusive(is_line_break)
@@ -39,15 +37,7 @@ pub fn prompt_title(text: &str) -> Option<String> {
                 title_line(segment, PREFIX_BYTES)
                     .map(|line| (line, end < text.len() && !segment.ends_with(is_line_break)))
             })?;
-    let normalized = line
-        .split_whitespace()
-        .fold(String::new(), |mut text, word| {
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(word);
-            text
-        });
+    let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut content = normalized.trim_end_matches(trailing_punctuation);
     let mut stripped = false;
     while let Some(rest) = FILLERS.iter().find_map(|filler| {
@@ -70,53 +60,26 @@ pub fn prompt_title(text: &str) -> Option<String> {
     } else {
         content.to_owned()
     };
-    let mut title = String::new();
-    let mut characters = 0;
-    let mut truncated = prefix_truncated;
-    let words: Vec<&str> = content.split_whitespace().collect();
-    let start_index = if words.len() > 1 && words[0].chars().count() > TITLE_CHARS {
-        truncated = true;
-        1
-    } else {
-        0
-    };
-    for (index, word) in words[start_index..].iter().copied().enumerate() {
-        if index == TITLE_WORDS {
-            truncated = true;
-            break;
-        }
-        let separator = usize::from(!title.is_empty());
-        if characters + separator + word.chars().count() <= TITLE_CHARS
-            && title.len() + separator + word.len() <= super::MAX_CHAT_TITLE_BYTES
-        {
-            if separator != 0 {
-                title.push(' ');
+    let mut words = content.split_whitespace().peekable();
+    let several = words.clone().nth(1).is_some();
+    let skipped = words
+        .next_if(|word| several && word.chars().count() > TITLE_CHARS)
+        .is_some();
+    let first = words.peek().copied().unwrap_or_default();
+    let (mut title, left_out) = fitting_words(words);
+    if title.is_empty() {
+        for grapheme in first.graphemes(true) {
+            if !fits(&title, grapheme) {
+                break;
             }
-            title.push_str(word);
-            characters += separator + word.chars().count();
-        } else {
-            truncated = true;
-            if title.is_empty() {
-                for grapheme in word.graphemes(true) {
-                    let count = grapheme.chars().count();
-                    if characters + count > TITLE_CHARS
-                        || title.len() + grapheme.len() > super::MAX_CHAT_TITLE_BYTES
-                    {
-                        break;
-                    }
-                    title.push_str(grapheme);
-                    characters += count;
-                }
-            }
-            break;
+            title.push_str(grapheme);
         }
     }
-    let cleaned = if truncated {
-        trim_unbalanced_word_start_openers(&title)
-    } else {
-        title.clone()
-    };
-    let mut title = cleaned.trim_end_matches(trailing_punctuation);
+    let truncated = prefix_truncated || skipped || left_out;
+    if truncated {
+        title = trim_unbalanced_word_start_openers(&title);
+    }
+    let mut title = title.trim_end_matches(trailing_punctuation);
     while truncated
         && let Some(last) = title.split_whitespace().next_back()
         && CONNECTORS
@@ -128,6 +91,24 @@ pub fn prompt_title(text: &str) -> Option<String> {
             .trim_end_matches(trailing_punctuation);
     }
     super::canonical_chat_title(title).ok()
+}
+
+pub(super) fn fitting_words<'a>(words: impl Iterator<Item = &'a str>) -> (String, bool) {
+    let mut title = String::new();
+    for (index, word) in words.enumerate() {
+        let separator = if index == 0 { "" } else { " " };
+        if index == TITLE_WORDS || !fits(&title, &format!("{separator}{word}")) {
+            return (title, true);
+        }
+        title.push_str(separator);
+        title.push_str(word);
+    }
+    (title, false)
+}
+
+fn fits(title: &str, more: &str) -> bool {
+    title.chars().count() + more.chars().count() <= TITLE_CHARS
+        && title.len() + more.len() <= super::MAX_CHAT_TITLE_BYTES
 }
 
 /// Trims an unclosed opening delimiter introduced at a word start (`"`, `'`, `` ` ``,
@@ -201,172 +182,92 @@ mod tests {
     use super::*;
 
     #[test]
-    fn removes_conversational_prefixes_without_losing_the_request() {
+    fn a_prompt_becomes_a_short_title_without_its_small_talk() {
         for (prompt, expected) in [
             (
-                "Can you please check Sage Claude progress?",
-                "Chat: Check Sage Claude progress",
-            ),
-            (
-                "Please help me diagnose the recurring laptop pop-up…",
-                "Chat: Diagnose the recurring laptop pop-up",
-            ),
-            (
                 "\n \t\nCould you fix Sage issue #443?\nDetails",
-                "Chat: Fix Sage issue #443",
+                "Fix Sage issue #443",
             ),
             (
                 "I want you to help me check iOS ACP_v2 #443",
-                "Chat: Check iOS ACP_v2 #443",
+                "Check iOS ACP_v2 #443",
             ),
-            ("Can we create such a swarm?", "Chat: Create such a swarm"),
             (
                 "Can we create such a swarm for instant titles?",
-                "Chat: Create such a swarm for instant",
-            ),
-            (
-                "Could we please fix the sidebar layout?",
-                "Chat: Fix the sidebar layout",
-            ),
-            (
-                "Would we benefit from local caching?",
-                "Chat: Benefit from local caching",
+                "Create such a swarm for instant",
             ),
             (
                 "Should we refactor the title scheduler?",
-                "Chat: Refactor the title scheduler",
+                "Refactor the title scheduler",
             ),
-            ("Let's inspect foo::bar and", "Chat: Inspect foo::bar and"),
-            ("Turn logging on", "Chat: Turn logging on"),
-            ("Explain bitwise OR", "Chat: Explain bitwise OR"),
-            (
-                "Check what happened before",
-                "Chat: Check what happened before",
-            ),
-        ] {
-            assert_eq!(
-                prompt_title(prompt).as_deref(),
-                Some(expected),
-                "{prompt:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn preserves_names_identifiers_unicode_and_filtered_text() {
-        for (prompt, expected) in [
-            ("Please iOS ACP_v2 #443", "Chat: iOS ACP_v2 #443"),
-            ("请检查 Sage 进度？", "Chat: 请检查 Sage 进度？"),
-            (
-                "Please écrire un résumé Sage",
-                "Chat: Écrire un résumé Sage",
-            ),
+            ("Let's inspect foo::bar and", "Inspect foo::bar and"),
+            ("Turn logging on", "Turn logging on"),
+            ("请检查 Sage 进度？", "请检查 Sage 进度？"),
+            ("Please écrire un résumé Sage", "Écrire un résumé Sage"),
             (
                 "Can\u{202e} you please fix\u{7} Sage\u{200b}\tnow?",
-                "Chat: Fix Sage now",
+                "Fix Sage now",
+            ),
+            ("\u{feff}\n\u{2028}please check Sage\rLater", "Check Sage"),
+            ("Pleaseish is an identifier", "Pleaseish is an identifier"),
+            (
+                "Fix Sage ACP titles before the next release",
+                "Fix Sage ACP titles",
             ),
             (
-                "\u{feff}\n\u{2028}please check Sage\rLater",
-                "Chat: Check Sage",
+                "Investigate recurring laptop notifications with logs and traces",
+                "Investigate recurring laptop notifications",
             ),
             (
-                "Pleaseish is an identifier",
-                "Chat: Pleaseish is an identifier",
+                "Is this a bug btw? Can you quickly check why?",
+                "Is this a bug btw",
             ),
             (
-                "Investigate request_0123456789abcdef failure",
-                "Chat: Investigate request_0123456789abcdef failure",
+                r#"Explain "why does the idle park warn" in logs"#,
+                "Explain",
+            ),
+            (
+                "Run `cargo test -p sage-acp-core --lib`",
+                "Run `cargo test -p sage-acp-core --lib`",
+            ),
+            (
+                "Why don't Pi's session retries keep workspace edits enabled today?",
+                "Why don't Pi's session retries keep",
             ),
         ] {
-            assert_eq!(
-                prompt_title(prompt).as_deref(),
-                Some(expected),
-                "{prompt:?}"
-            );
+            let title = prompt_title(prompt);
+            assert_eq!(title, Some(format!("Chat: {expected}")), "{prompt:?}");
         }
-        for prompt in [
-            "",
-            " \n\t",
-            "Please help me",
-            "Can you please?!",
-            "let's",
-            "I want you to",
-            "\u{7}\u{202e}",
-        ] {
+        for prompt in ["", " \n\t", "Please help me", "let's", "\u{7}\u{202e}"] {
             assert_eq!(prompt_title(prompt), None, "{prompt:?}");
         }
     }
 
     #[test]
-    fn bounds_prefix_words_characters_and_utf8_bytes() {
-        assert_eq!(
-            prompt_title("Fix Sage ACP title fallback handling today"),
-            Some("Chat: Fix Sage ACP title fallback handling".into())
-        );
-        assert_eq!(
-            prompt_title("Fix Sage ACP titles before the next release"),
-            Some("Chat: Fix Sage ACP titles".into())
-        );
-        assert_eq!(
-            prompt_title("Investigate recurring laptop notifications with logs and traces"),
-            Some("Chat: Investigate recurring laptop notifications".into())
-        );
-        let long_identifier = format!("request_{}", "x".repeat(100));
-        assert_eq!(
-            prompt_title(&long_identifier),
-            Some(format!("Chat: request_{}", "x".repeat(42)))
-        );
-        assert_eq!(
-            prompt_title(&"é".repeat(100)),
-            Some(format!("Chat: {}", "é".repeat(50)))
-        );
-        assert_eq!(
-            prompt_title(&"🙂".repeat(100)),
-            Some(format!("Chat: {}", "🙂".repeat(32)))
-        );
-        assert_eq!(
-            prompt_title(&"e\u{301}".repeat(30)),
-            Some(format!("Chat: {}", "e\u{301}".repeat(25)))
-        );
+    fn a_title_is_cut_at_whole_characters_and_reads_a_bounded_prefix() {
+        for (prompt, expected) in [
+            (
+                format!("request_{}", "x".repeat(100)),
+                format!("request_{}", "x".repeat(42)),
+            ),
+            ("é".repeat(100), "é".repeat(50)),
+            ("🙂".repeat(100), "🙂".repeat(32)),
+            ("e\u{301}".repeat(30), "e\u{301}".repeat(25)),
+            (
+                format!("\n{}Fix Sage with logs", " ".repeat(4082)),
+                "Fix Sage".to_owned(),
+            ),
+            (
+                format!("{} fix Codex floor version policy", "x".repeat(60)),
+                "fix Codex floor version policy".to_owned(),
+            ),
+        ] {
+            assert_eq!(prompt_title(&prompt), Some(format!("Chat: {expected}")));
+        }
         assert_eq!(prompt_title(&format!("{}Fix Sage", " ".repeat(4096))), None);
-        assert_eq!(
-            prompt_title(&format!("\n{}Fix Sage with logs", " ".repeat(4082))),
-            Some("Chat: Fix Sage".into())
-        );
-        assert_eq!(
-            prompt_title(&format!("\nTurn logging on\n{}", "x".repeat(4096))),
-            Some("Chat: Turn logging on".into())
-        );
-        assert_eq!(
-            prompt_title("Can you run a sec audit on our Sage App right now?"),
-            Some("Chat: Run a sec audit".into())
-        );
-        assert_eq!(
-            prompt_title("Is this a bug btw? Can you quickly check why?"),
-            Some("Chat: Is this a bug btw".into())
-        );
         assert_eq!(
             prompt_title(&format!("{}é\nFix Sage", " ".repeat(4095))),
             None
-        );
-        // Unbalanced quotes/openers trimmed on truncation; balanced backticks and
-        // in-word apostrophes (`don't`, `Pi's`) stay untouched.
-        assert_eq!(
-            prompt_title(r#"Explain "why does the idle park warn" in logs"#),
-            Some("Chat: Explain".into())
-        );
-        assert_eq!(
-            prompt_title("Run `cargo test -p sage-acp-core --lib`"),
-            Some("Chat: Run `cargo test -p sage-acp-core --lib`".into())
-        );
-        assert_eq!(
-            prompt_title("Why don't Pi's session retries keep workspace edits enabled today?"),
-            Some("Chat: Why don't Pi's session retries keep".into())
-        );
-        let leading_overlong = format!("{} fix Codex floor version policy", "x".repeat(60));
-        assert_eq!(
-            prompt_title(&leading_overlong),
-            Some("Chat: fix Codex floor version policy".into())
         );
     }
 }

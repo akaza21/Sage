@@ -1,19 +1,24 @@
 //! CDP page navigation, native history stepping, and ready-state polling for `ChromiumSession`.
 
-use std::thread;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use super::cdp_pipe::CdpError;
+use super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::chromium::{ChromiumSession, FrameSnapshot, MAX_SCREENSHOT_BYTES};
 use super::fetch::validate_and_normalize_url;
+use super::started_navigation::{NAV_TIMEOUT, navigation_timed_out};
 
-pub(super) enum NavOutcome {
-    Committed(FrameSnapshot),
-    DownloadStarted,
+pub(super) struct FaviconCapture {
+    pub(super) bus: Arc<CdpPipeBus>,
+    pub(super) session_id: String,
+    pub(super) origin: String,
+    pub(super) in_flight: Arc<AtomicBool>,
+    pub(super) found: Arc<AtomicBool>,
 }
 
 fn is_real_nav_url(url: &str) -> bool {
@@ -22,72 +27,14 @@ fn is_real_nav_url(url: &str) -> bool {
 }
 
 impl ChromiumSession {
-    fn send_nav_cdp(&self, method: &str, params: Value) -> Result<Value, CdpError> {
+    fn send_nav_cdp(&self, method: &str, params: Value) -> Result<(), CdpError> {
         self.bus
-            .send_command_timeout(
-                Some(&self.session_id),
-                method,
-                params,
-                Duration::from_secs(30),
-            )
+            .send_command_timeout(Some(&self.session_id), method, params, NAV_TIMEOUT)
+            .map(drop)
             .map_err(|err| match err {
-                CdpError::Timeout(_) => {
-                    CdpError::Command("Navigation failed: net::ERR_TIMED_OUT".into())
-                }
+                CdpError::Timeout(_) => navigation_timed_out(),
                 other => other,
             })
-    }
-
-    pub(super) fn navigate(&mut self, url: &str) -> Result<NavOutcome, CdpError> {
-        let normalized = validate_and_normalize_url(url).map_err(CdpError::Command)?;
-        if self
-            .sandbox
-            .as_ref()
-            .is_some_and(|cfg| cfg.allowed_url != normalized.as_str())
-        {
-            return Err(CdpError::Command(
-                "Navigation blocked in sandboxed preview.".into(),
-            ));
-        }
-        if self.screencast_active {
-            self.ensure_front(true);
-        }
-        self.drain_and_process_events();
-        let prev_dl = super::downloads::download_begin_seq();
-        let nav = self.send_nav_cdp("Page.navigate", json!({ "url": normalized.as_str() }))?;
-        if let Some(err) = nav
-            .get("errorText")
-            .and_then(Value::as_str)
-            .filter(|e| !e.is_empty())
-        {
-            if err == "net::ERR_ABORTED" {
-                let fid = nav
-                    .get("frameId")
-                    .and_then(Value::as_str)
-                    .or(self.audio.top_frame_id.as_deref())
-                    .map(str::to_owned);
-                for _ in 0..20 {
-                    self.drain_and_process_events();
-                    if super::downloads::has_download_for_navigation(
-                        prev_dl,
-                        fid.as_deref(),
-                        normalized.as_str(),
-                    ) {
-                        return Ok(NavOutcome::DownloadStarted);
-                    }
-                    thread::sleep(Duration::from_millis(20));
-                }
-            }
-            return Err(CdpError::Command(format!("Navigation failed: {err}")));
-        }
-        let nav_frame_id = nav.get("frameId").and_then(Value::as_str);
-        let same_document = nav
-            .get("loaderId")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty);
-        self.wait_for_ready_for(nav_frame_id, same_document);
-        self.drain_and_process_events();
-        self.capture_frame().map(NavOutcome::Committed)
     }
 
     pub(super) fn go_back(&mut self) -> Result<FrameSnapshot, CdpError> {
@@ -307,39 +254,35 @@ impl ChromiumSession {
     }
 
     /// Prepares a non-blocking off-worker favicon capture task (`P2-6`), capped at 1 in-flight
-    /// capture per tab and at most 2 attempts per origin so worker input never blocks.
-    pub(super) fn prepare_favicon_capture(
-        &mut self,
-        url: &str,
-    ) -> Option<(
-        std::sync::Arc<super::cdp_pipe::CdpPipeBus>,
-        String,
-        String,
-        std::sync::Arc<std::sync::atomic::AtomicBool>,
-    )> {
-        use std::sync::atomic::Ordering;
+    /// capture per tab and at most 2 attempts per page until its
+    /// origin has an icon, so worker input never blocks.
+    pub(super) fn prepare_favicon_capture(&mut self, url: &str) -> Option<FaviconCapture> {
         if self.sandbox.is_some() || self.last_is_error_page {
             return None;
         }
         let origin = super::clear_data::origin_of_url(url)?;
-        if self.last_favicon_origin.as_deref() == Some(origin.as_str()) {
+        if self.favicon_found.0 != origin {
+            self.favicon_found = (origin.clone(), Default::default());
+        }
+        let page = self.audio.top_frame_nav_gen;
+        if self.favicon_attempts.0 != page {
+            self.favicon_attempts = (page, 0);
+        }
+        let found = &self.favicon_found.1;
+        if found.load(Ordering::Acquire)
+            || self.favicon_attempts.1 >= 2
+            || self.favicon_in_flight.swap(true, Ordering::AcqRel)
+        {
             return None;
         }
-        let attempts = match &self.favicon_attempts {
-            Some((prev, n)) if prev == &origin => *n,
-            _ => 0,
-        };
-        if attempts >= 2 || self.favicon_in_flight.swap(true, Ordering::AcqRel) {
-            return None;
-        }
-        self.favicon_attempts = Some((origin.clone(), attempts + 1));
-        self.last_favicon_origin = Some(origin.clone());
-        Some((
-            std::sync::Arc::clone(&self.bus),
-            self.session_id.clone(),
+        self.favicon_attempts.1 += 1;
+        Some(FaviconCapture {
+            bus: Arc::clone(&self.bus),
+            session_id: self.session_id.clone(),
             origin,
-            std::sync::Arc::clone(&self.favicon_in_flight),
-        ))
+            in_flight: Arc::clone(&self.favicon_in_flight),
+            found: Arc::clone(found),
+        })
     }
 
     pub(super) fn fetch_top_frame_id(&mut self) -> Result<String, CdpError> {

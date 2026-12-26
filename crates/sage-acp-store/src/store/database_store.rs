@@ -1,6 +1,7 @@
 use super::{
     AcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
     adapter_batch::apply_adapter_inbound_batch_in, collect_provider_turn_spends, commit_batch,
+    rows::Rows,
 };
 
 pub struct DatabaseAcpStore {
@@ -179,7 +180,7 @@ fn collect_terminal_text_items(
     connection: &rusqlite::Connection,
     command: &super::AdapterInboundBatchCommand,
 ) -> Vec<sage_db::chat_search_index::IndexedChatItem> {
-    use rusqlite::{OptionalExtension, params};
+    use rusqlite::params;
     use sage_acp_protocol::intent::NormalizedPayload;
 
     let mut out = Vec::new();
@@ -198,25 +199,23 @@ fn collect_terminal_text_items(
             _ => continue,
         };
         let row: Option<(String, i64, i64)> = connection
-            .query_row(
+            .maybe(
                 "SELECT id, created_at, ordinal FROM items
                  WHERE session_id=?1 AND runtime_epoch=?2 AND external_item_id=?3 LIMIT 1",
                 params![
-                    item.session_id.as_str(),
-                    item.runtime_epoch.get() as i64,
+                    item.owner.session_id.as_str(),
+                    item.owner.runtime_epoch.get() as i64,
                     item.external_item_id.as_str(),
                 ],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
-            .optional()
             .ok()
             .flatten();
         if let Some((item_id, created_at, ordinal)) = row {
             out.push(sage_db::chat_search_index::IndexedChatItem {
                 item_id,
-                project_id: item.project_id.as_str().to_owned(),
-                chat_id: item.chat_id.as_str().to_owned(),
-                session_id: item.session_id.as_str().to_owned(),
+                project_id: item.owner.project_id.as_str().to_owned(),
+                chat_id: item.owner.chat_id.as_str().to_owned(),
+                session_id: item.owner.session_id.as_str().to_owned(),
                 turn_id: item.turn_id.as_str().to_owned(),
                 created_at,
                 ordinal,

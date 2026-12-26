@@ -2,28 +2,27 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, Context, Focusable as _, Window};
+use gpui::{App, AppContext as _, Context, Focusable as _, Window};
 
-use super::attachment_io::read_bounded_attachment;
-use super::attachments::{attachment_from_clipboard_image, prompt_and_load_attachment};
+use super::attachment_io::{
+    attach_in_background, attachment_from_clipboard_image, read_bounded_attachment,
+};
 use super::dispatch::{execute_send_or_queue, execute_slash_action};
 use super::inline_popovers::SlashAction;
 use super::queued::replace_mention_in_draft;
 use super::target::slot_project;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
-use crate::agent::{resolve_slot_chat_id, slot_chat_key};
+use crate::agent::resolve_slot_chat_id;
 use crate::native_dialog::{FileFilter, pick_single_file};
 use crate::shell::DismissOverlay;
-use crate::state::MAX_ATTACHMENTS;
+use crate::state::{MAX_ATTACHMENTS, append_voice_transcript};
 use crate::ui::toast;
 
 impl ComposerView {
     pub(super) fn toggle_plan_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.plan_mode = !self.plan_mode;
-        let on = self.plan_mode;
-        let slot = self.slot;
+        let (key, on) = (self.chat_key(cx), self.plan_mode);
         self.state.update(cx, |s, cx| {
-            let key = slot_chat_key(s, slot);
             s.set_plan_mode(&key, on);
             cx.notify();
         });
@@ -32,20 +31,34 @@ impl ComposerView {
 
     pub(super) fn pick_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_popover(window, cx);
-        let (chat_key, attach_id, initial_dir) = self.state.update(cx, |s, _| {
-            let key = slot_chat_key(s, self.slot);
-            let dir = slot_project(s, self.slot).and_then(|project| {
+        let chat_key = self.chat_key(cx);
+        let (id, folder) = self.state.update(cx, |s, _| {
+            let folder = slot_project(s, self.slot).and_then(|project| {
                 s.runtime
                     .project_root_display_dir(s.active_host_id(), &project.id)
             });
-            (key, s.next_attachment_id(), dir)
+            (s.next_attachment_id(), folder)
         });
-        prompt_and_load_attachment(
-            self.state.clone(),
-            chat_key,
-            attach_id,
-            initial_dir,
+        let filters = vec![
+            FileFilter {
+                label: "All files (*.*)",
+                pattern: "*.*",
+            },
+            FileFilter {
+                label: "Images (*.png, *.jpg, *.jpeg, *.webp, *.bmp)",
+                pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp",
+            },
+        ];
+        let state = self.state.clone();
+        pick_single_file(
             window,
+            "Attach file",
+            folder,
+            filters,
+            move |path, cx| {
+                let load = move |runtime: &_| vec![read_bounded_attachment(id, &path, runtime)];
+                attach_in_background(&state, chat_key, load, cx);
+            },
             cx,
         );
     }
@@ -58,7 +71,7 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) {
         self.close_popover_silent(cx);
-        let st = self.state.clone();
+        let state = self.state.clone();
         let filters = vec![
             FileFilter {
                 label: "Executables (*.exe, *.cmd, *.bat)",
@@ -75,51 +88,32 @@ impl ComposerView {
             None,
             filters,
             move |path, cx| {
-                let path_str = path.display().to_string();
-                let runtime = st.read(cx).runtime.clone();
-                let existing_cfg = runtime
-                    .harness_overrides()
-                    .into_iter()
-                    .find(|ov| ov.harness_id == harness_id)
-                    .and_then(|ov| ov.config_dir);
-                let hid = harness_id.clone();
-                let hname = harness_name.clone();
-                let st_done = st.clone();
-                let toast_id = st.update(cx, |s, cx| {
-                    s.push_progress_toast(format!("Verifying {hname} binary…"), cx)
+                let runtime = state.read(cx).runtime.clone();
+                let id = harness_id.clone();
+                let toast_id = state.update(cx, |s, cx| {
+                    s.push_progress_toast(format!("Verifying {harness_name} binary…"), cx)
+                });
+                let saved = cx.background_spawn(async move {
+                    let mut overrides = runtime.harness_overrides().into_iter();
+                    let known = overrides.find(|known| known.harness_id == id);
+                    let folder = known.and_then(|known| known.config_dir);
+                    let path = path.display().to_string();
+                    runtime.save_harness_override(&id, Some(&path), folder.as_deref())
                 });
                 cx.spawn(async move |cx| {
-                    let res = cx
-                        .background_executor()
-                        .spawn(async move {
-                            runtime.save_harness_override(
-                                &hid,
-                                Some(&path_str),
-                                existing_cfg.as_deref(),
-                            )
-                        })
-                        .await;
-                    cx.update(|cx| {
-                        st_done.update(cx, |s, cx| match res {
+                    let saved = saved.await;
+                    state.update(cx, |s, cx| {
+                        let text = match &saved {
                             Ok(_) => {
                                 s.reload_bootstrap();
-                                s.request_harness_models_async(harness_id.clone(), cx);
-                                s.finish_progress_toast(
-                                    toast_id,
-                                    format!("Saved {hname} binary path; harnesses refreshed."),
-                                    false,
-                                    cx,
-                                );
+                                s.request_harness_models_async(harness_id, cx);
+                                format!("Saved {harness_name} binary path; harnesses refreshed.")
                             }
-                            Err(err) => {
-                                s.finish_progress_toast(
-                                    toast_id,
-                                    format!("Could not verify {hname} binary: {err}"),
-                                    true,
-                                    cx,
-                                );
+                            Err(error) => {
+                                format!("Could not verify {harness_name} binary: {error}")
                             }
-                        });
+                        };
+                        s.finish_progress_toast(toast_id, text, saved.is_err(), cx);
                     });
                 })
                 .detach();
@@ -130,35 +124,12 @@ impl ComposerView {
 
     pub(super) fn attach_clipboard_image(
         &mut self,
-        clip_img: gpui::Image,
+        image: gpui::Image,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (chat_key, attach_id) = self.state.update(cx, |s, _| {
-            let key = slot_chat_key(s, self.slot);
-            (key, s.next_attachment_id())
-        });
-        let runtime = self.state.read(cx).runtime.clone();
-        let st = self.state.clone();
-        cx.spawn(async move |_, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(
-                    async move { attachment_from_clipboard_image(attach_id, &clip_img, &runtime) },
-                )
-                .await;
-            cx.update(|cx| {
-                st.update(cx, |s, cx| match res {
-                    Ok(att) => {
-                        s.push_attachment(&chat_key, att, cx);
-                    }
-                    Err(err) => {
-                        s.push_toast(err, true);
-                        cx.notify();
-                    }
-                });
-            });
-        })
-        .detach();
+        let id = self.state.update(cx, |s, _| s.next_attachment_id());
+        let load = move |runtime: &_| vec![attachment_from_clipboard_image(id, &image, runtime)];
+        attach_in_background(&self.state, self.chat_key(cx), load, cx);
         true
     }
 
@@ -170,45 +141,19 @@ impl ComposerView {
         if paths.is_empty() {
             return false;
         }
-        let jobs: Vec<(String, String, PathBuf)> = self.state.update(cx, |s, _| {
-            let key = slot_chat_key(s, self.slot);
-            let remaining = MAX_ATTACHMENTS.saturating_sub(s.attachments_for(&key).len());
-            paths
-                .into_iter()
-                .take(remaining.max(1))
-                .map(|path| (key.clone(), s.next_attachment_id(), path))
-                .collect()
+        let key = self.chat_key(cx);
+        let files: Vec<_> = self.state.update(cx, |s, _| {
+            let room = MAX_ATTACHMENTS.saturating_sub(s.attachments_for(&key).len());
+            let paths = paths.into_iter().take(room.max(1));
+            paths.map(|path| (s.next_attachment_id(), path)).collect()
         });
-        let runtime = self.state.read(cx).runtime.clone();
-        let st = self.state.clone();
-        cx.spawn(async move |_, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move {
-                    jobs.into_iter()
-                        .map(|(key, id, path)| (key, read_bounded_attachment(id, path, &runtime)))
-                        .collect::<Vec<_>>()
-                })
-                .await;
-            cx.update(|cx| {
-                st.update(cx, |s, cx| {
-                    for (key, res) in loaded {
-                        match res {
-                            Ok(att) => {
-                                if !s.push_attachment(&key, att, cx) {
-                                    break;
-                                }
-                            }
-                            Err(err) => {
-                                s.push_toast(err, true);
-                                cx.notify();
-                            }
-                        }
-                    }
-                });
-            });
-        })
-        .detach();
+        let load = move |runtime: &_| {
+            let files = files.into_iter();
+            files
+                .map(|(id, path)| read_bounded_attachment(id, &path, runtime))
+                .collect()
+        };
+        attach_in_background(&self.state, key, load, cx);
         true
     }
 
@@ -272,18 +217,7 @@ impl ComposerView {
                     return;
                 }
                 "access" | "permissions" => {
-                    let active_turn = {
-                        let s = self.state.read(cx);
-                        resolve_slot_chat_id(s, self.slot).is_some_and(|cid| s.is_chat_busy(&cid))
-                    };
-                    if active_turn {
-                        toast(
-                            &self.state,
-                            "Wait for the current turn to finish before changing access mode.",
-                            false,
-                            cx,
-                        );
-                    } else {
+                    if !self.refuses_access_change(cx) {
                         self.replace_draft("", win, cx);
                         self.toggle_popover(ComposerPopover::Access, win, cx);
                     }
@@ -308,35 +242,31 @@ impl ComposerView {
         }
     }
 
-    fn answers_open_question(&self, raw: &str, cx: &mut Context<Self>) -> bool {
-        let state = self.state.read(cx);
-        let only_text = resolve_slot_chat_id(state, self.slot).is_some_and(|chat| {
-            state.attachments_for(&chat).is_empty() && state.context_chips_for(&chat).is_empty()
-        });
-        only_text
-            && !raw.starts_with('/')
-            && (self.pane)
-                .update(cx, |pane, cx| pane.answer_question_with(raw, cx))
-                .unwrap_or(false)
+    pub(super) fn refuses_access_change(&self, cx: &mut Context<Self>) -> bool {
+        let s = self.state.read(cx);
+        let busy = resolve_slot_chat_id(s, self.slot).is_some_and(|chat| s.is_chat_busy(&chat));
+        if busy {
+            let wait = "Wait for the current turn to finish before changing access mode.";
+            toast(&self.state, wait, false, cx);
+        }
+        busy
     }
 
-    pub(super) fn cancel_active_turn(&mut self, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            let key = slot_chat_key(s, self.slot);
-            s.cancel_active_send_or_turn(&key, cx);
-        });
+    pub(super) fn cancel_active_turn(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let key = self.chat_key(cx);
+        self.state
+            .update(cx, |s, cx| s.cancel_active_send_or_turn(&key, cx));
     }
 
     pub(in crate::agent) fn is_dictating_slot(&self, cx: &App) -> bool {
-        let s = self.state.read(cx);
-        let key = slot_chat_key(s, self.slot);
-        s.voice_state.dictating_chat_id.as_deref() == Some(key.as_str())
+        let dictating = &self.state.read(cx).voice_state.dictating_chat_id;
+        dictating.as_ref() == Some(&self.chat_key(cx))
     }
 
     pub(super) fn start_voice_dictation(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         self.close_popover_silent(cx);
         self.persist_current_draft(cx);
-        let key = slot_chat_key(self.state.read(cx), self.slot);
+        let key = self.chat_key(cx);
         self.state
             .update(cx, |s, cx| s.start_or_toggle_voice_dictation(key, cx));
         let focus = if self.is_dictating_slot(cx) {
@@ -363,28 +293,26 @@ impl ComposerView {
     }
 
     pub(super) fn cancel_voice_dictation(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        let key = slot_chat_key(self.state.read(cx), self.slot);
-        self.state
-            .update(cx, |s, cx| s.stop_voice_dictation_with_mode(false, cx));
-        self.sync_chat_draft_state(&key, win, cx);
-        let fh = self.textarea.focus_handle(cx);
-        win.focus(&fh, cx);
+        self.stop_voice(false, win, cx);
     }
 
     pub(super) fn stop_voice_and_keep(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        let key = slot_chat_key(self.state.read(cx), self.slot);
+        self.stop_voice(true, win, cx);
+    }
+
+    fn stop_voice(&mut self, keep: bool, win: &mut Window, cx: &mut Context<Self>) {
+        let key = self.chat_key(cx);
         self.state
-            .update(cx, |s, cx| s.stop_voice_dictation_with_mode(true, cx));
-        if self.state.read(cx).voice_state.dictating_chat_id.is_none() {
+            .update(cx, |s, cx| s.stop_voice_dictation_with_mode(keep, cx));
+        if !keep || self.state.read(cx).voice_state.dictating_chat_id.is_none() {
             self.sync_chat_draft_state(&key, win, cx);
-            let fh = self.textarea.focus_handle(cx);
-            win.focus(&fh, cx);
+            self.focus_text(win, cx);
         }
     }
 
     pub(super) fn stop_voice_and_send(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         self.persist_current_draft(cx);
-        let key = slot_chat_key(self.state.read(cx), self.slot);
+        let key = self.chat_key(cx);
         if self.state.read(cx).runtime.has_active_voice_worker() {
             let plan_mode = self.plan_mode;
             self.state
@@ -394,8 +322,7 @@ impl ComposerView {
         let trailing = self
             .state
             .update(cx, |s, cx| s.take_voice_text_for_send(&key, cx));
-        let cur = self.textarea.read(cx).value().to_string();
-        let combined = crate::state::append_voice_transcript(&cur, &trailing);
+        let combined = append_voice_transcript(&self.textarea.read(cx).value(), &trailing);
         if !combined.trim().is_empty() {
             self.replace_draft(&combined, win, cx);
         }

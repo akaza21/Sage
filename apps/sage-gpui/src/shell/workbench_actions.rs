@@ -4,7 +4,8 @@ use gpui::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Subs
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::WorkbenchView;
-use super::keybindings::{DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar};
+use super::keybindings::DismissOverlay;
+use crate::agent::ChatPane;
 use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 
 /// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
@@ -20,8 +21,8 @@ pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut App) {
 }
 
 /// On window focus, revalidates Git state spawn-free, runs the metadata-only harness binary
-/// check and quietly says which harness updated; running chats keep their session until
-/// restarted (`H4`).
+/// check in the background and quietly says which agent changed; running chats keep their session
+/// until restarted (`H4`).
 pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.repo_window_focus(true);
@@ -30,19 +31,20 @@ pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
         }
         cx.notify();
     });
-    let updated = state.read(cx).runtime.recheck_harness_binaries();
-    if updated.is_empty() {
-        return;
-    }
-    state.update(cx, |s, cx| {
-        for name in updated {
-            s.push_toast(
-                format!("{name} updated · restart a chat's session to use it"),
-                false,
-            );
-        }
-        cx.notify();
-    });
+    let (runtime, state) = (state.read(cx).runtime.clone(), state.downgrade());
+    cx.spawn(async move |cx| {
+        let notices = cx
+            .background_executor()
+            .spawn(async move { runtime.recheck_harness_binaries() })
+            .await;
+        let _ = state.update(cx, |state, cx| {
+            for notice in notices {
+                state.push_toast(notice, false);
+                cx.notify();
+            }
+        });
+    })
+    .detach();
 }
 
 pub(super) fn note_typed_keys(
@@ -68,6 +70,7 @@ pub(super) fn focus_tracks_terminal_open(s: &WorkbenchState) -> bool {
             && s.right_pane_lens == RightPaneLens::Terminal)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct FocusTransition {
     pub overlay: Option<ActiveOverlay>,
     pub terminal_open: bool,
@@ -76,6 +79,20 @@ pub(super) struct FocusTransition {
     pub mode: WorkbenchWindowMode,
     pub composer_focus_seq: u64,
     pub settings_open: bool,
+}
+
+impl FocusTransition {
+    pub(super) fn capture(s: &WorkbenchState) -> Self {
+        Self {
+            overlay: s.overlay,
+            terminal_open: focus_tracks_terminal_open(s),
+            chat_find_open: s.chat_find_open,
+            lightbox_open: s.lightbox.is_some(),
+            mode: s.window_mode,
+            composer_focus_seq: s.composer_focus_seq,
+            settings_open: s.settings_page_open(),
+        }
+    }
 }
 
 impl WorkbenchView {
@@ -183,66 +200,6 @@ impl WorkbenchView {
         }
     }
 
-    pub(super) fn on_toggle_sidebar(
-        &mut self,
-        _: &ToggleSidebar,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| s.toggle_sidebar(cx));
-    }
-
-    pub(super) fn on_toggle_overview(
-        &mut self,
-        _: &super::ToggleOverview,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| s.toggle_overview(cx));
-    }
-
-    pub(super) fn on_toggle_right_pane(
-        &mut self,
-        _: &ToggleRightPane,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| s.toggle_right_side(cx));
-    }
-
-    pub(super) fn on_new_chat(&mut self, _: &NewChat, _: &mut Window, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.create_new_chat(cx);
-        });
-    }
-
-    pub(super) fn on_find_in_chat(
-        &mut self,
-        _: &FindInChat,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let handled = self.state.update(cx, |s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent || s.shows_editor_chat() {
-                s.chat_find_open = !s.chat_find_open;
-                cx.notify();
-                true
-            } else {
-                false
-            }
-        });
-        if !handled {
-            cx.propagate();
-        }
-    }
-
-    pub(super) fn open_overlay(&mut self, target: ActiveOverlay, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.overlay = Some(target);
-            cx.notify();
-        });
-    }
-
     pub(super) fn schedule_focus_active_composer(
         &self,
         window: &mut Window,
@@ -259,16 +216,19 @@ impl WorkbenchView {
         });
     }
 
-    pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
+    pub(super) fn shown_chat(&self, cx: &App) -> Option<Entity<ChatPane>> {
         let s = self.state.read(cx);
         if s.shows_editor_chat() {
-            Some(self.editor_view.read(cx).chat_composer_focus(cx))
+            Some(self.editor_view.read(cx).chat_pane(cx))
         } else if s.window_mode == WorkbenchWindowMode::Agent {
-            let composer = self.agent_view.read(cx).active_composer_textarea(cx);
-            Some(composer.focus_handle(cx))
+            Some(self.agent_view.read(cx).active_pane(cx).clone())
         } else {
             None
         }
+    }
+
+    pub(super) fn shown_composer(&self, cx: &App) -> Option<FocusHandle> {
+        Some(self.shown_chat(cx)?.read(cx).composer_focus(cx))
     }
 
     pub(super) fn restore_focus_after_popover(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -311,7 +271,7 @@ impl WorkbenchView {
                         && s.overlay.is_none()
                         && s.lightbox.is_none()
                         && !s.chat_find_open
-                        && !(s.right_pane_open && s.right_pane_expanded)
+                        && !s.right_pane_covers_chat()
                         && !subagent_active
                         && (allow_composer_when_terminal_open || !focus_tracks_terminal_open(s))
                 };
@@ -340,18 +300,19 @@ impl WorkbenchView {
             composer_focus_seq,
             settings_open,
         } = tr;
-        let mode_changed = self.last_mode != mode;
-        let terminal_closed = self.was_terminal_open && !terminal_open;
-        let find_closed = self.was_chat_find_open && !chat_find_open;
-        let lightbox_opened = !self.was_lightbox_open && lightbox_open;
-        let overlay_opened = self.last_overlay.is_none() && overlay.is_some();
-        let overlay_closed = self.last_overlay.is_some() && overlay.is_none();
-        let settings_toggled = self.was_settings_open != settings_open;
+        let last = std::mem::replace(&mut self.last_focus, tr);
+        let mode_changed = last.mode != mode;
+        let terminal_closed = last.terminal_open && !terminal_open;
+        let find_closed = last.chat_find_open && !chat_find_open;
+        let lightbox_opened = !last.lightbox_open && lightbox_open;
+        let overlay_opened = last.overlay.is_none() && overlay.is_some();
+        let overlay_closed = last.overlay.is_some() && overlay.is_none();
+        let settings_toggled = last.settings_open != settings_open;
         if lightbox_opened {
             window.focus(&self.focus_handle, cx);
         }
-        if !self.was_terminal_open && terminal_open {
-            self.focus_before_terminal = if self.last_overlay.is_some() {
+        if !last.terminal_open && terminal_open {
+            self.focus_before_terminal = if last.overlay.is_some() {
                 self.saved_focus.clone()
             } else {
                 window.focused(cx)
@@ -373,22 +334,19 @@ impl WorkbenchView {
             let restored = if settings_open {
                 self.focus_before_settings = before
                     .or_else(|| window.focused(cx))
-                    .map(|handle| (self.last_mode, handle));
+                    .map(|handle| (last.mode, handle));
                 None
             } else {
-                if self.last_mode == WorkbenchWindowMode::Editor {
+                if mode_changed {
                     let keyboard = before.or_else(|| window.focused(cx));
-                    self.remember_editor_place(keyboard, cx);
+                    self.remember_place(last.mode, keyboard, cx);
                 }
                 self.focus_before_settings
                     .take()
                     .and_then(|(level, handle)| (level == mode).then_some(handle))
-                    .or_else(|| {
-                        (mode == WorkbenchWindowMode::Editor)
-                            .then(|| self.take_editor_place(cx))
-                            .flatten()
-                    })
-                    .or_else(|| self.chat_to_focus(cx))
+                    .or_else(|| self.request_to_focus(cx))
+                    .or_else(|| self.left_place(mode, cx))
+                    .or_else(|| self.usual_place(cx))
             };
             if overlay.is_none() {
                 self.focus_saved_or_root(restored, terminal_open, window, cx);
@@ -403,20 +361,15 @@ impl WorkbenchView {
         } else if find_closed && overlay.is_none() {
             window.focus(&self.focus_handle, cx);
         }
-        if composer_focus_seq != self.last_composer_focus_seq {
-            self.last_composer_focus_seq = composer_focus_seq;
-            if mode != WorkbenchWindowMode::Surface && overlay.is_none() && !lightbox_open {
-                self.schedule_focus_active_composer(window, cx);
-            }
+        if composer_focus_seq != last.composer_focus_seq
+            && mode != WorkbenchWindowMode::Surface
+            && overlay.is_none()
+            && !lightbox_open
+        {
+            self.schedule_focus_active_composer(window, cx);
         }
-        if self.was_lightbox_open && !lightbox_open {
+        if last.lightbox_open && !lightbox_open {
             self.give_keyboard_to_editor(window, cx);
         }
-        self.was_terminal_open = terminal_open;
-        self.was_chat_find_open = chat_find_open;
-        self.was_lightbox_open = lightbox_open;
-        self.last_overlay = overlay;
-        self.last_mode = mode;
-        self.was_settings_open = settings_open;
     }
 }

@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -67,6 +68,12 @@ pub(super) struct CodexSharedHost {
     pub(super) watcher_thread: Mutex<Option<BoundedThread>>,
 }
 
+pub(super) fn json_line(value: &Value) -> Option<Vec<u8>> {
+    let mut bytes = serde_json::to_vec(value).ok()?;
+    bytes.push(b'\n');
+    Some(bytes)
+}
+
 impl CodexSharedHost {
     pub(super) fn spawn(
         host_id: u64,
@@ -81,7 +88,7 @@ impl CodexSharedHost {
             host_id,
             key,
             pool,
-            os_control: os_control.clone(),
+            os_control,
             stdin: Mutex::new(Some(stdin)),
             inner: Mutex::new(HostInner {
                 router: HostRouter::new(CodexScope),
@@ -99,15 +106,10 @@ impl CodexSharedHost {
             watcher_thread: Mutex::new(None),
         });
         let reader_host = Arc::clone(&host);
-        let Ok(reader) = BoundedThread::spawn("sage-codex-shared-stdout", move || {
+        let Ok(mut reader) = BoundedThread::spawn("sage-codex-shared-stdout", move || {
             reader_host.run_reader(stdout);
         }) else {
-            host.close_stdin();
-            let token = os_control
-                .terminate_zero_before(TreeExit::ParentShutdown, cleanup_deadline)
-                .ok()
-                .map(|(_, token)| token);
-            return Err(token);
+            return Err(host.abandon(cleanup_deadline));
         };
         let watcher_host = Arc::clone(&host);
         let Ok(watcher) = BoundedThread::spawn("sage-codex-shared-exit", move || {
@@ -117,28 +119,22 @@ impl CodexSharedHost {
                 .unwrap_or(TreeExit::ProtocolFailure);
             watcher_host.mark_os_exited(exit);
         }) else {
-            host.inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .dead = true;
-            host.close_stdin();
-            let token = os_control
-                .terminate_zero_before(TreeExit::ParentShutdown, cleanup_deadline)
-                .ok()
-                .map(|(_, token)| token);
-            let mut reader = reader;
+            lock(&host.inner).dead = true;
+            let token = host.abandon(cleanup_deadline);
             let _ = reader.wait(Duration::from_secs(2));
             return Err(token);
         };
-        *host
-            .reader_thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reader);
-        *host
-            .watcher_thread
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(watcher);
+        *lock(&host.reader_thread) = Some(reader);
+        *lock(&host.watcher_thread) = Some(watcher);
         Ok(host)
+    }
+
+    fn abandon(&self, deadline: Instant) -> Option<ZeroProcessToken> {
+        self.close_stdin();
+        self.os_control
+            .terminate_zero_before(TreeExit::ParentShutdown, deadline)
+            .ok()
+            .map(|(_, token)| token)
     }
 
     pub(super) fn id(&self) -> u64 {
@@ -154,56 +150,33 @@ impl CodexSharedHost {
         lease_epoch: u64,
         deadline: Instant,
     ) -> Option<(AdmittedLease, bool)> {
-        let host_req_id = {
-            let mut inner = self
-                .inner
-                .lock()
+        let host_req_id = lock(&self.inner).router.host_request_id().ok()?;
+        let init_frame = OutboundFrame::new(codex::host_initialize_frame(host_req_id)?).ok()?;
+        if matches!(self.write_raw(&init_frame), FrameWriteOutcome::Complete) {
+            let unanswered = |inner: &mut HostInner| {
+                matches!(inner.handshake, HandshakeState::Pending) && !inner.dead
+            };
+            let (mut inner, _) = self
+                .cv
+                .wait_timeout_while(
+                    lock(&self.inner),
+                    deadline.saturating_duration_since(Instant::now()),
+                    unanswered,
+                )
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            inner.router.host_request_id().ok()?
-        };
-        let init_bytes = codex::host_initialize_frame(host_req_id)?;
-        let init_frame = OutboundFrame::new(init_bytes).ok()?;
-        if !matches!(self.write_raw(&init_frame), FrameWriteOutcome::Complete) {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if unanswered(&mut inner) {
+                inner.handshake = HandshakeState::Failed;
+                drop(inner);
+                let _ = self
+                    .os_control
+                    .request_termination(TreeExit::ParentShutdown);
+            }
+        } else {
+            let mut inner = lock(&self.inner);
             inner.handshake = HandshakeState::Failed;
             inner.dead = true;
-        } else {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            while matches!(inner.handshake, HandshakeState::Pending) && !inner.dead {
-                let now = Instant::now();
-                if now >= deadline {
-                    inner.handshake = HandshakeState::Failed;
-                    drop(inner);
-                    let _ = self
-                        .os_control
-                        .request_termination(TreeExit::ParentShutdown);
-                    break;
-                }
-                let (guard, wait) = self
-                    .cv
-                    .wait_timeout(inner, deadline.saturating_duration_since(now))
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                inner = guard;
-                if wait.timed_out() && matches!(inner.handshake, HandshakeState::Pending) {
-                    inner.handshake = HandshakeState::Failed;
-                    drop(inner);
-                    let _ = self
-                        .os_control
-                        .request_termination(TreeExit::ParentShutdown);
-                    break;
-                }
-            }
         }
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         if matches!(inner.handshake, HandshakeState::Ready) {
             drop(inner);
             if let Some(done_bytes) = codex::host_initialized_frame()
@@ -211,64 +184,43 @@ impl CodexSharedHost {
             {
                 let _ = self.write_raw(&done_frame);
             }
-            inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner = lock(&self.inner);
             if !inner.dead && !inner.tearing_down_os {
                 inner.poolable = true;
             }
         }
-        let slot = inner.router.admit().ok()?;
-        let (tx, rx) = mpsc::sync_channel(MAX_LEASE_QUEUE);
-        let live_tx = if inner.dead
-            && matches!(
+        let live = !inner.dead
+            || matches!(
                 inner.handshake,
-                HandshakeState::Failed | HandshakeState::Pending
-            ) {
-            None
-        } else {
-            Some(tx.clone())
-        };
-        inner.leases.insert(
-            slot,
-            LeaseChannel {
-                tx: live_tx,
-                exited: None,
-            },
-        );
-        let poolable = inner.poolable;
-        drop(inner);
-        Some((
-            AdmittedLease {
-                slot,
-                lease_epoch,
-                host: Arc::clone(self),
-                tx,
-                rx,
-            },
-            poolable,
-        ))
+                HandshakeState::Ready | HandshakeState::Error(_)
+            );
+        let lease = self.admit(&mut inner, lease_epoch, live)?;
+        Some((lease, inner.poolable))
     }
 
     pub(super) fn try_admit(self: &Arc<Self>, lease_epoch: u64) -> Option<AdmittedLease> {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         if !inner.poolable || inner.dead || inner.tearing_down_os {
             return None;
         }
+        self.admit(&mut inner, lease_epoch, true)
+    }
+
+    fn admit(
+        self: &Arc<Self>,
+        inner: &mut HostInner,
+        lease_epoch: u64,
+        live: bool,
+    ) -> Option<AdmittedLease> {
         let slot = inner.router.admit().ok()?;
         let (tx, rx) = mpsc::sync_channel(MAX_LEASE_QUEUE);
         inner.leases.insert(
             slot,
             LeaseChannel {
-                tx: Some(tx.clone()),
+                tx: live.then(|| tx.clone()),
                 exited: None,
             },
         );
-        drop(inner);
         Some(AdmittedLease {
             slot,
             lease_epoch,
@@ -288,18 +240,14 @@ impl CodexSharedHost {
         let is_init = value.get("method").and_then(Value::as_str) == Some("initialize");
         let req_id = value.get("id").cloned();
         let outbound = {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = lock(&self.inner);
             if is_init && let HandshakeState::Error(err) = &inner.handshake {
                 let err_val = err.clone();
                 inner.handshake = HandshakeState::Failed;
                 drop(inner);
                 if let Some(id) = req_id
-                    && let Ok(mut bytes) = serde_json::to_vec(&json!({"id": id, "error": err_val}))
+                    && let Some(bytes) = json_line(&json!({"id": id, "error": err_val}))
                 {
-                    bytes.push(b'\n');
                     let _ = inbound_tx.try_send(bytes);
                 }
                 return FrameWriteOutcome::Complete;
@@ -309,41 +257,28 @@ impl CodexSharedHost {
             }
             inner.router.outbound(slot, value)
         };
-        match outbound {
-            Ok(Outbound::Write(rewritten)) => {
-                let Ok(bytes) = serde_json::to_vec(&rewritten) else {
-                    return FrameWriteOutcome::ZeroByteFailure;
-                };
-                let framed = match class {
-                    OutboundFrameClass::Ordinary => OutboundFrame::new(bytes),
-                    OutboundFrameClass::Prompt => OutboundFrame::new_prompt(bytes),
-                };
-                let Ok(frame) = framed else {
-                    return FrameWriteOutcome::ZeroByteFailure;
-                };
-                self.write_raw(&frame)
-            }
-            Ok(Outbound::Answer(answer)) => {
-                let Ok(mut bytes) = serde_json::to_vec(&answer) else {
-                    return FrameWriteOutcome::ZeroByteFailure;
-                };
-                bytes.push(b'\n');
-                if inbound_tx.try_send(bytes).is_ok() {
-                    FrameWriteOutcome::Complete
-                } else {
-                    FrameWriteOutcome::ZeroByteFailure
-                }
-            }
-            Ok(Outbound::Drop) => FrameWriteOutcome::Complete,
-            Err(_) => FrameWriteOutcome::ZeroByteFailure,
-        }
+        let written = match outbound {
+            Ok(Outbound::Write(rewritten)) => serde_json::to_vec(&rewritten)
+                .ok()
+                .and_then(|bytes| {
+                    match class {
+                        OutboundFrameClass::Ordinary => OutboundFrame::new(bytes),
+                        OutboundFrameClass::Prompt => OutboundFrame::new_prompt(bytes),
+                    }
+                    .ok()
+                })
+                .map(|frame| self.write_raw(&frame)),
+            Ok(Outbound::Answer(answer)) => json_line(&answer)
+                .and_then(|bytes| inbound_tx.try_send(bytes).ok())
+                .map(|()| FrameWriteOutcome::Complete),
+            Ok(Outbound::Drop) => Some(FrameWriteOutcome::Complete),
+            Err(_) => None,
+        };
+        written.unwrap_or(FrameWriteOutcome::ZeroByteFailure)
     }
 
     pub(super) fn detach_lease_input(&self, slot: LeaseSlot) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         if let Some(lease) = inner.leases.get_mut(&slot) {
             lease.tx = None;
         }

@@ -18,12 +18,12 @@ use gpui::{
 use gpui_component::{Icon, IconName};
 use sage_browser::{BrowsingHistory, admit_favicon_png};
 
-use super::cdp_wire::lock;
 use super::omnibox_rules::origin_of_url;
+use sage_core::sync::lock;
 
 const MAX_CACHED_FAVICONS: usize = 256;
 
-/// Evaluated inside Chromium once per committed origin (`Runtime.evaluate { awaitPromise: true }`).
+/// Evaluated inside Chromium on each page until its origin has an icon (`Runtime.evaluate { awaitPromise: true }`).
 /// Resolves `<link rel~="icon">` (or `/favicon.ico`), decodes PNG/ICO/SVG inside Chromium's own
 /// image decoder onto a 32×32 canvas under a single 1500 ms deadline (`P2-4`), and returns a
 /// `data:image/png;base64,...` string (or `null`).

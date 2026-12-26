@@ -1,89 +1,51 @@
-//! Async background-terminal refresh and stop actions for the floating `Overview` popover.
+//! Async background-terminal refresh and stop actions for `Overview`.
 
-use gpui::{App, Entity};
+use gpui::{App, AppContext as _, Entity};
 use sage_acp_core::TerminalAction;
-use sage_acp_protocol::contract::RuntimeEpoch;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use crate::state::WorkbenchState;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum BgTaskStopAction {
-    Activity {
-        project_id: String,
-        chat_id: String,
-        session_id: String,
-        epoch: RuntimeEpoch,
-        key: String,
-    },
-    Terminal {
-        project_id: String,
-        chat_id: String,
-        session_id: String,
-        epoch: RuntimeEpoch,
-        handle: String,
-    },
+    Activity(RuntimeOwner, String),
+    Terminal(RuntimeOwner, String),
 }
 
-/// Refreshes active Codex/ACP background terminals asynchronously whenever `Overview` opens.
 pub(crate) fn refresh_overview_terminals(state: &Entity<WorkbenchState>, cx: &mut App) {
-    let params = {
-        let s = state.read(cx);
-        let active = s
-            .active_chat_id
-            .as_deref()
-            .and_then(|cid| s.chat_pages.get(cid));
-        active.and_then(|loaded| {
-            let sid = loaded.page.current_session_id.as_ref()?;
-            let sess = loaded
-                .page
-                .sessions
-                .as_slice()
-                .iter()
-                .find(|se| &se.id == sid)?;
-            if !sess.capabilities.native_background_terminals {
-                return None;
-            }
-            let epoch = sess.runtime_epoch?;
-            Some((
-                s.runtime.clone(),
-                loaded.view.project_id.as_str().to_owned(),
-                loaded.view.chat_id.as_str().to_owned(),
-                sid.as_str().to_owned(),
-                epoch,
-            ))
-        })
-    };
-    let Some((rt, pid, cid, sid, epoch)) = params else {
-        state.update(cx, |s, cx| {
-            if !s.overview_terminals.is_empty() || s.overview_terminals_chat_id.is_some() {
-                s.overview_terminals.clear();
-                s.overview_terminals_chat_id = None;
+    state.update(cx, |state, cx| {
+        let chat = (state.active_chat_id.as_deref()).and_then(|id| state.chat_pages.get(id));
+        let session = chat.and_then(|chat| chat.page.current_session());
+        let owner = session
+            .filter(|session| session.capabilities.native_background_terminals)
+            .and_then(|_| chat?.page.current_owner());
+        let Some(owner) = owner else {
+            let had_chat = state.overview_terminals_chat_id.take().is_some();
+            if had_chat || !state.overview_terminals.is_empty() {
+                state.overview_terminals.clear();
                 cx.notify();
             }
-        });
-        return;
-    };
-    let st = state.clone();
-    let expected_cid = cid.clone();
-    cx.spawn(async move |cx| {
-        let list = cx
-            .background_executor()
-            .spawn(async move {
-                rt.background_terminals(&pid, &cid, &sid, epoch, TerminalAction::List)
+            return;
+        };
+        let runtime = state.runtime.clone();
+        let chat_id = owner.chat_id.as_str().to_owned();
+        cx.spawn(async move |this, cx| {
+            let list = cx.background_spawn(async move {
+                runtime
+                    .background_terminals(owner, TerminalAction::List)
                     .unwrap_or_default()
-            })
-            .await;
-        cx.update(|cx| {
-            st.update(cx, |s, cx| {
-                if s.active_chat_id.as_deref() == Some(expected_cid.as_str()) {
-                    s.overview_terminals = list;
-                    s.overview_terminals_chat_id = Some(expected_cid);
+            });
+            let list = list.await;
+            this.update(cx, |state, cx| {
+                if state.active_chat_id.as_ref() == Some(&chat_id) {
+                    state.overview_terminals = list;
+                    state.overview_terminals_chat_id = Some(chat_id);
                     cx.notify();
                 }
-            });
-        });
-    })
-    .detach();
+            })
+        })
+        .detach();
+    });
 }
 
 pub(super) fn execute_stop_bg_task(
@@ -91,51 +53,30 @@ pub(super) fn execute_stop_bg_task(
     action: BgTaskStopAction,
     cx: &mut App,
 ) {
-    let rt = state.read(cx).runtime.clone();
-    let st = state.clone();
+    let runtime = state.read(cx).runtime.clone();
+    let state = state.clone();
     cx.spawn(async move |cx| {
-        let res: Result<(), String> = cx
-            .background_executor()
-            .spawn(async move {
-                match action {
-                    BgTaskStopAction::Activity {
-                        project_id,
-                        chat_id,
-                        session_id,
-                        epoch,
-                        key,
-                    } => rt
-                        .stop_session_activity(&project_id, &chat_id, &session_id, epoch, &key)
-                        .map_err(|e| e.to_string()),
-                    BgTaskStopAction::Terminal {
-                        project_id,
-                        chat_id,
-                        session_id,
-                        epoch,
-                        handle,
-                    } => rt
-                        .background_terminals(
-                            &project_id,
-                            &chat_id,
-                            &session_id,
-                            epoch,
-                            TerminalAction::Stop(handle),
-                        )
-                        .map(|_| ())
-                        .map_err(|e| format!("{e:?}")),
-                }
-            })
-            .await;
+        let stopped = cx.background_spawn(async move {
+            match action {
+                BgTaskStopAction::Activity(owner, key) => runtime
+                    .stop_session_activity(owner, &key)
+                    .map_err(|error| error.to_string()),
+                BgTaskStopAction::Terminal(owner, handle) => runtime
+                    .background_terminals(owner, TerminalAction::Stop(handle))
+                    .map(|_| ())
+                    .map_err(|error| format!("{error:?}")),
+            }
+        });
+        let stopped = stopped.await;
         cx.update(|cx| {
-            st.update(cx, |s, cx| {
-                if let Err(err) = res {
-                    s.push_toast(format!("Stop task failed: {err}"), true);
-                } else {
-                    s.push_toast("Stop requested", false);
+            state.update(cx, |state, cx| {
+                match stopped {
+                    Ok(()) => state.push_toast("Stop requested", false),
+                    Err(error) => state.push_toast(format!("Stop task failed: {error}"), true),
                 }
                 cx.notify();
             });
-            refresh_overview_terminals(&st, cx);
+            refresh_overview_terminals(&state, cx);
         });
     })
     .detach();

@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::{Map, Value, json};
 
-use sage_acp_core::admit_browse_url;
+use sage_acp_core::{MessageFields, admit_browse_url};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory, user_input::UserInputRequest};
 use sage_core::limits::LIMITS;
@@ -160,7 +160,7 @@ fn offered_approval_kinds(
     always: bool,
 ) -> Vec<sage_acp_protocol::intent::PermissionOptionKind> {
     use sage_acp_protocol::intent::PermissionOptionKind::{AllowAlways, AllowOnce, RejectOnce};
-    let decisions = params.get("availableDecisions").and_then(Value::as_array);
+    let decisions = params.list("availableDecisions");
     if decisions.is_some_and(|decisions| !decisions.iter().any(|decision| decision == "accept")) {
         vec![RejectOnce]
     } else if always {
@@ -220,13 +220,9 @@ fn dynamic_tool_call(
     if tool != CODEX_BROWSE_TOOL_NAME {
         return unavailable_tool(id, tool);
     }
-    let args = params
-        .get("arguments")
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
+    let args = params.object("arguments").ok_or(IngressError::Malformed)?;
     let href = args
-        .get("url")
-        .and_then(Value::as_str)
+        .text("url")
         .and_then(admit_browse_url)
         .ok_or(IngressError::Malformed)?;
     let bytes = reply(

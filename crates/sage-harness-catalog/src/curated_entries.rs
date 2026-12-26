@@ -6,7 +6,7 @@ use crate::{
 use sage_acp_core::known_harness_spec;
 use sage_acp_service::ModelProvider;
 use sage_acp_store::SIMULATOR_ID;
-use sage_domain::harness::HarnessDefinition;
+use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 
 impl HarnessCatalog {
     fn registered_protocol(&self, harness_id: &str) -> CuratedProtocol<'_> {
@@ -119,25 +119,6 @@ impl HarnessCatalog {
                 CuratedProtocol::legacy_simulator(),
             ));
         }
-        #[cfg(all(windows, feature = "fixture"))]
-        if self.characterization_available && simulator_in_catalog {
-            let simulator_position = definitions
-                .iter()
-                .position(|entry| entry.id == SIMULATOR_ID)
-                .expect("curated catalog contains the simulator");
-            definitions.insert(
-                simulator_position,
-                definition(
-                    "sage-characterization",
-                    "Sage Characterization Fixture",
-                    "Exact fixture binding for disposable acceptance campaigns only.",
-                    "available",
-                    "development",
-                    CuratedProtocol::acp(Some(sage_acp_service::CHARACTERIZATION_BINDING_ID)),
-                ),
-            );
-            return self.annotate_discovery(definitions);
-        }
         self.annotate_discovery(definitions)
     }
 
@@ -167,6 +148,10 @@ impl HarnessCatalog {
                 .or_else(|| spec.and_then(|s| s.update_command.map(str::to_owned)));
             definition.version_checking = self.discovered.is_version_checking(&definition.id);
             let Some(record) = self.registry.for_harness(&definition.id) else {
+                if spec.is_some() {
+                    definition.unavailable_reason = Some(HarnessUnavailableReason::ObservationOnly);
+                    definition.sign_in = None;
+                }
                 continue;
             };
             if definition.id == "codex"

@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::cdp_pipe::CdpPipeBus;
-use super::cdp_wire::lock;
+use super::cdp_pipe::{CdpPipeBus, INPUT_TIMEOUT};
 use super::chromium_launch::ClientIdentity;
+use sage_core::sync::lock;
 
 pub(super) fn identity_trace(args: std::fmt::Arguments<'_>) {
     if std::env::var_os("SAGE_BROWSER_IDENTITY_TRACE").is_some() {
@@ -110,91 +110,76 @@ pub(super) fn detach_session_async(bus: &CdpPipeBus, sid: &str) {
     let _ = bus.send_command_async(None, "Target.detachFromTarget", json!({ "sessionId": sid }));
 }
 
-/// W56-P2-2: measures real Chromium window chrome overhead once per `window_id` from
-/// `Browser.getWindowForTarget` minus `Page.getLayoutMetrics`, then resizes (growing or
-/// shrinking) outer bounds to exact `(css_w + chrome_w, css_h + chrome_h)`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "leaf helper avoiding module cycle"
-)]
-pub(super) fn ensure_window_covers(
-    bus: &CdpPipeBus,
-    chrome_overhead: &Mutex<HashMap<i64, (u32, u32)>>,
-    window_dims: &Mutex<HashMap<i64, (u32, u32)>>,
-    warned: &AtomicBool,
-    target_id: &str,
-    session_id: &str,
-    css_w: u32,
-    css_h: u32,
-) {
-    let (want_w, want_h) = (css_w.clamp(240, 4096), css_h.clamp(240, 4096));
-    let t = super::cdp_pipe::INPUT_TIMEOUT;
-    let win = match bus.send_command_timeout(
-        None,
-        "Browser.getWindowForTarget",
-        json!({ "targetId": target_id }),
-        t,
+#[derive(Default)]
+pub(super) struct WindowSizes {
+    chrome: Mutex<HashMap<i64, (u32, u32)>>,
+    page: Mutex<HashMap<i64, (u32, u32)>>,
+    warned: AtomicBool,
+}
+
+impl WindowSizes {
+    fn send(&self, bus: &CdpPipeBus, method: &str, params: Value) -> Option<Value> {
+        bus.send_command_timeout(None, method, params, INPUT_TIMEOUT)
+            .inspect_err(|error| {
+                if !self.warned.swap(true, Ordering::AcqRel) {
+                    tracing::warn!(?error, "{method} failed");
+                }
+            })
+            .ok()
+    }
+
+    /// W56-P2-2: measures real Chromium window chrome overhead once per `window_id` from
+    /// `Browser.getWindowForTarget` minus `Page.getLayoutMetrics`, then resizes (growing or
+    /// shrinking) outer bounds to exact `(css_w + chrome_w, css_h + chrome_h)`.
+    pub(super) fn ensure_covers(
+        &self,
+        bus: &CdpPipeBus,
+        target_id: &str,
+        session_id: &str,
+        css: (u32, u32),
     ) {
-        Ok(v) => v,
-        Err(err) => {
-            if !warned.swap(true, Ordering::AcqRel) {
-                tracing::warn!(error = %err.into_message(), "Browser.getWindowForTarget failed");
-            }
+        let want = (css.0.clamp(240, 4096), css.1.clamp(240, 4096));
+        let target = json!({ "targetId": target_id });
+        let Some(win) = self.send(bus, "Browser.getWindowForTarget", target) else {
+            return;
+        };
+        let Some(window_id) = win["windowId"].as_i64() else {
+            return;
+        };
+        let known = lock(&self.chrome).get(&window_id).copied();
+        let measured = known.or_else(|| {
+            let pad = measure_window_chrome(bus, session_id, &win["bounds"])?;
+            lock(&self.chrome).insert(window_id, pad);
+            Some(pad)
+        });
+        let (chrome_w, chrome_h) = measured.unwrap_or_default();
+        if lock(&self.page).get(&window_id) == Some(&want) {
             return;
         }
-    };
-    let Some(window_id) = win["windowId"].as_i64() else {
-        return;
-    };
-    let chrome = {
-        let cached = lock(chrome_overhead).get(&window_id).copied();
-        if let Some(pad) = cached {
-            pad
-        } else {
-            let outer_w = win["bounds"]["width"].as_u64().unwrap_or(0) as u32;
-            let outer_h = win["bounds"]["height"].as_u64().unwrap_or(0) as u32;
-            let measured = bus
-                .send_command_timeout(Some(session_id), "Page.getLayoutMetrics", json!({}), t)
-                .ok()
-                .and_then(|lm| {
-                    let vp = lm
-                        .get("cssVisualViewport")
-                        .or_else(|| lm.get("visualViewport"))
-                        .or_else(|| lm.get("layoutViewport"))?;
-                    let iw = vp["clientWidth"].as_f64()?.round() as u32;
-                    let ih = vp["clientHeight"].as_f64()?.round() as u32;
-                    (outer_w >= iw && outer_h >= ih && iw > 0 && ih > 0).then(|| {
-                        (
-                            outer_w.saturating_sub(iw).min(256),
-                            outer_h.saturating_sub(ih).min(320),
-                        )
-                    })
-                });
-            let pad = measured.unwrap_or((0, 0));
-            if measured.is_some() {
-                lock(chrome_overhead).insert(window_id, pad);
-            }
-            pad
-        }
-    };
-    if lock(window_dims).get(&window_id).copied() == Some((want_w, want_h)) {
-        return;
-    }
-    let bounds = json!({
-        "windowId": window_id,
-        "bounds": {
-            "width": want_w.saturating_add(chrome.0),
-            "height": want_h.saturating_add(chrome.1),
-        }
-    });
-    match bus.send_command_timeout(None, "Browser.setWindowBounds", bounds, t) {
-        Ok(_) => {
-            lock(window_dims).insert(window_id, (want_w, want_h));
-        }
-        Err(err) => {
-            if !warned.swap(true, Ordering::AcqRel) {
-                tracing::warn!(error = %err.into_message(), "Browser.setWindowBounds failed");
-            }
+        let bounds = json!({
+            "windowId": window_id,
+            "bounds": { "width": want.0 + chrome_w, "height": want.1 + chrome_h },
+        });
+        if self.send(bus, "Browser.setWindowBounds", bounds).is_some() {
+            lock(&self.page).insert(window_id, want);
         }
     }
+}
+
+fn measure_window_chrome(bus: &CdpPipeBus, sid: &str, outer: &Value) -> Option<(u32, u32)> {
+    let layout = bus
+        .send_command_timeout(Some(sid), "Page.getLayoutMetrics", json!({}), INPUT_TIMEOUT)
+        .ok()?;
+    let page = ["cssVisualViewport", "visualViewport", "layoutViewport"]
+        .iter()
+        .find_map(|name| layout.get(name))?;
+    let chrome = |outer: &Value, inner: &Value, limit: u32| {
+        let inner = inner.as_f64()?.round() as u32;
+        let chrome = (outer.as_u64().unwrap_or(0) as u32).checked_sub(inner)?;
+        (inner > 0).then(|| chrome.min(limit))
+    };
+    Some((
+        chrome(&outer["width"], &page["clientWidth"], 256)?,
+        chrome(&outer["height"], &page["clientHeight"], 320)?,
+    ))
 }

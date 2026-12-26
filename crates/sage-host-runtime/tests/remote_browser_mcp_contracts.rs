@@ -4,16 +4,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use sage_acp_core::Prompt;
 use sage_acp_protocol::contract::{
-    ClientIntentId, EntityRevision, RuntimeEpoch, SageChatId, SageProjectId, SageServerRequestId,
+    ClientIntentId, EntityRevision, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId,
+    SageServerRequestId,
 };
 use sage_acp_protocol::intent::ExternalId;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::RuntimeHost;
-use sage_acp_service::test_support::runtime::{TestRuntime, prepare_turn};
+use sage_acp_runtime::{
+    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
+    PromptWrite, RuntimeEngine, RuntimeHost,
+};
 use sage_acp_store::{
-    ActivateSessionCommand, CompleteActivationCommand, PrepareTurnStore as _, StartSessionCommand,
-    TurnMutationCommand, activate_session, begin_send, complete_activation, start_session,
+    ActivateSessionCommand, AdapterTurnCursor, CompleteActivationCommand, PrepareTurnCommand,
+    PrepareTurnStore as _, SendObservation, StartSessionCommand, TurnMutationCommand,
+    activate_session, begin_send, complete_activation, start_session,
 };
 use sage_browser::BrowserMcpError;
 use sage_host_protocol::event::{HostBrowserCommand, HostBrowserScope, HostEvent};
@@ -27,6 +32,65 @@ use sage_host_runtime::{
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+struct NoopEngine;
+
+impl RuntimeEngine for NoopEngine {
+    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn begin_native_rpc(
+        &mut self,
+        _: &sage_acp_core::NativeRpcIntent,
+        _: Instant,
+        completion: NativeRpcCompletionSink,
+    ) -> Result<(), HostError> {
+        completion.complete(Err(HostError::State));
+        Ok(())
+    }
+    fn prepare_prompt(
+        &mut self,
+        _: &HostPromptIntent,
+    ) -> Result<sage_acp_protocol::contract::SageTurnId, HostError> {
+        Err(HostError::State)
+    }
+    fn dispatch_prompt(
+        &mut self,
+        _: &RuntimeOwner,
+        _: &sage_acp_protocol::contract::SageTurnId,
+    ) -> Result<PromptWrite, HostError> {
+        Err(HostError::State)
+    }
+    fn observe_send(
+        &mut self,
+        _: &RuntimeOwner,
+        _: &sage_acp_protocol::contract::SageTurnId,
+        _: SendObservation,
+    ) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
+        Err(HostError::State)
+    }
+    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
+        Err(HostError::State)
+    }
+    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn shutdown(&mut self, _: Instant) -> Result<(), HostError> {
+        Ok(())
+    }
+}
 
 struct TempDir(PathBuf);
 impl TempDir {
@@ -166,12 +230,9 @@ fn remote_browser_mcp_permission_ownership_takeover_disconnect_and_resync_contra
     let _ = activate_session(
         &mut conn,
         ActivateSessionCommand {
-            project_id: pid_t.clone(),
-            chat_id: cid_t.clone(),
+            owner: owner.clone(),
             expected_projection_revision: started.projection_revision,
             client_intent_id: ClientIntentId::new(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
             artifact_digest: "32".repeat(32),
             now_millis: now,
         },
@@ -180,10 +241,7 @@ fn remote_browser_mcp_permission_ownership_takeover_disconnect_and_resync_contra
     complete_activation(
         &mut conn,
         CompleteActivationCommand {
-            project_id: pid_t.clone(),
-            chat_id: cid_t.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
+            owner: owner.clone(),
             binding_digest: "31".repeat(32),
             artifact_digest: "32".repeat(32),
             external_session_id: ExternalId::new("session", "rb-ext").unwrap(),
@@ -197,20 +255,23 @@ fn remote_browser_mcp_permission_ownership_takeover_disconnect_and_resync_contra
     .unwrap();
     drop(conn);
 
-    let mut cmd = prepare_turn(&owner);
-    cmd.expected_projection_revision = engine
-        .load_chat_page(&pid, &cid)
-        .unwrap()
-        .projection_revision;
+    let cmd = PrepareTurnCommand {
+        owner: owner.clone(),
+        project_generation: ProjectGeneration::ZERO,
+        expected_projection_revision: engine
+            .load_chat_page(&pid, &cid)
+            .unwrap()
+            .projection_revision,
+        client_intent_id: ClientIntentId::new(),
+        prompt: Prompt::new("prompt", "remote browser test").unwrap(),
+        now_millis: now,
+    };
     let turn_id = engine.database().acp_prepare_turn(cmd).unwrap().turn_id;
     let mut conn = engine.database().write_connection().unwrap();
     begin_send(
         &mut conn,
         TurnMutationCommand {
-            project_id: pid_t.clone(),
-            chat_id: cid_t.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
+            owner: owner.clone(),
             turn_id: turn_id.clone(),
             expected_revision: EntityRevision::ZERO,
             now_millis: now,
@@ -221,7 +282,7 @@ fn remote_browser_mcp_permission_ownership_takeover_disconnect_and_resync_contra
 
     let tree = engine.acp().reserve_tree_for_test(owner.clone());
     let _running = tree.reserve_turn().unwrap().bind(turn_id.clone()).unwrap();
-    let rt_host = Arc::new(RuntimeHost::start(TestRuntime::default()).unwrap());
+    let rt_host = Arc::new(RuntimeHost::start(NoopEngine).unwrap());
     rt_host.activate(owner.clone()).unwrap();
     engine
         .acp()

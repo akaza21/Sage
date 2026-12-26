@@ -221,10 +221,7 @@ impl CodexAdapter {
     }
 
     pub(crate) fn expect_turn(&self, value: &str) -> Result<(), AdapterError> {
-        if self
-            .active_turn_id
-            .as_ref()
-            .is_some_and(|current| current.as_str() == value)
+        if self.is_active_turn(value)
             || self
                 .previous_turn
                 .as_ref()
@@ -274,11 +271,7 @@ impl CodexAdapter {
         let mut scoped = self.scoped(kind, ExternalId::new("externalId", value.to_owned())?);
         scoped.turn_id = Some(ExternalId::new("externalTurnId", turn.to_owned())?);
         scoped.turn_client_message_id = Some(
-            if self
-                .active_turn_id
-                .as_ref()
-                .is_some_and(|active| active.as_str() == turn)
-            {
+            if self.is_active_turn(turn) {
                 self.active_turn_client_message_id.as_ref()
             } else {
                 self.previous_turn
@@ -344,11 +337,7 @@ impl CodexAdapter {
         id: &str,
         state: ItemLifecycle,
     ) -> Result<TerminalUpdate, AdapterError> {
-        let (terminals, retained_bytes, allow_new) = if self
-            .active_turn_id
-            .as_ref()
-            .is_some_and(|active| active.as_str() == turn)
-        {
+        let (terminals, retained_bytes, allow_new) = if self.is_active_turn(turn) {
             (
                 &mut self.active_item_terminals,
                 &mut self.active_terminal_id_bytes,
@@ -387,11 +376,7 @@ impl CodexAdapter {
     }
 
     fn item_terminals(&self, turn: &str) -> Option<&[ItemTerminal]> {
-        if self
-            .active_turn_id
-            .as_ref()
-            .is_some_and(|active| active.as_str() == turn)
-        {
+        if self.is_active_turn(turn) {
             Some(&self.active_item_terminals)
         } else {
             self.previous_turn

@@ -2,45 +2,29 @@ use std::sync::Weak;
 
 use crate::{
     AdapterPumpError, CoordinatorError, HostError, JournalError, PreparedProcessWrite,
-    ProjectIntentAuthority, RuntimeHost, SessionTreeLease, SqliteAdapterBatchJournal,
-    StartNotification,
+    ProjectIntentAuthority, RuntimeHost, StartNotification,
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::scheduler::SchedulerError;
 use sage_acp_store::StoreError;
 
 use super::{
-    FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, RunnerExit,
-    StdinTransport, WorkerState,
-    configuration::{PendingConfig, settle_idle_refusal},
+    FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, HarnessProcess,
+    RunnerExit,
+    configuration::{PendingConfig, settle_refusal},
     failed,
 };
-use crate::{
-    PrepareRecovery,
-    process_driver::{
-        CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure,
-        live_worker::{RetainedRecoveryGuard, boxed},
-    },
+use crate::process_driver::{
+    CompletedDriverParts, PrepareTurnError, PrepareTurnFailure, TurnStart,
+    live_worker::{RetainedRecoveryGuard, boxed, halted},
 };
 
-type ReusableParts<A, R, T, C> =
-    CompletedDriverParts<A, SqliteAdapterBatchJournal, R, T, C, SessionTreeLease>;
-
-pub(super) async fn open_started<A, R, T, Auth, C>(
-    mut state: WorkerState<A, R, T, C>,
+pub(super) async fn open_started<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    mut state: FirstTurnWorkerState<H>,
     context: &FirstTurnWorkerContext<Auth>,
     host: &Weak<RuntimeHost>,
     pending_config: &mut Option<PendingConfig>,
     started: &mut Option<StartNotification>,
-) -> Result<WorkerState<A, R, T, C>, RunnerExit<A, R, T, C>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> Result<FirstTurnWorkerState<H>, RunnerExit<H>> {
     loop {
         state = match state {
             FirstTurnWorkerState::Reusable(parts) if parts.turn_started() => {
@@ -62,22 +46,18 @@ where
     }
 }
 
-async fn open<A, R, T, Auth, C>(
-    parts: Box<ReusableParts<A, R, T, C>>,
+async fn open<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    parts: Box<CompletedDriverParts<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     host: &Weak<RuntimeHost>,
     pending_config: &mut Option<PendingConfig>,
-) -> Result<(WorkerState<A, R, T, C>, Option<StartNotification>), RunnerExit<A, R, T, C>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> Result<(FirstTurnWorkerState<H>, Option<StartNotification>), RunnerExit<H>> {
     let now_millis = context.clock.now_millis();
-    let turn = match boxed(|| parts.open_harness_turn(&context.coordinator, now_millis)).await {
+    let turn = match boxed(|| {
+        parts.prepare_and_bind(&context.coordinator, TurnStart::Harness { now_millis })
+    })
+    .await
+    {
         Ok(turn) => turn,
         Err(failure) if refused(&failure) => {
             tracing::info!(
@@ -94,7 +74,7 @@ where
             {
                 Ok(()) => {}
                 Err(AdapterPumpError::Refused(refusal))
-                    if settle_idle_refusal(pending_config, refusal) => {}
+                    if settle_refusal(pending_config, refusal) => {}
                 Err(error) => {
                     tracing::warn!(
                         activation_checkpoint = "live_runner.harness_turn.decline",
@@ -107,47 +87,25 @@ where
             return Ok((FirstTurnWorkerState::Reusable(parts), None));
         }
         Err(failure) => {
-            tracing::warn!(
-                activation_checkpoint = "live_runner.harness_turn.open",
-                error = %failure.error,
-                recovery_kind = failure.recovery.as_ref().map(PrepareRecovery::kind),
-                "ACP live runner could not open a harness-started Turn"
-            );
-            return Err(failed(FirstTurnWorkerState::Recovery(Box::new(
-                FirstTurnWorkerRecovery::Halted(Box::new(
-                    RetainedRecoveryGuard::from_driver_prepare("harness-turn-next", *failure),
-                )),
-            ))));
+            return Err(failed(halted(
+                "harness-turn-next",
+                *failure,
+                RetainedRecoveryGuard::from_driver,
+            )));
         }
     };
     activate(turn, context, host).await
 }
 
-async fn open_first<A, R, T, Auth, C>(
-    parts: Box<
-        crate::process_driver::CompletedActivationDriverParts<
-            A,
-            crate::CoordinatorActivationJournal,
-            R,
-            T,
-            C,
-        >,
-    >,
+async fn open_first<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    parts: Box<crate::process_driver::CompletedActivationDriverParts<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     host: &Weak<RuntimeHost>,
-) -> Result<(WorkerState<A, R, T, C>, Option<StartNotification>), RunnerExit<A, R, T, C>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
-    let prepared = match parts
-        .prepare_first_harness_turn(&context.coordinator, context.clock.now_millis())
-        .await
-    {
+) -> Result<(FirstTurnWorkerState<H>, Option<StartNotification>), RunnerExit<H>> {
+    let start = TurnStart::Harness {
+        now_millis: context.clock.now_millis(),
+    };
+    let prepared = match parts.prepare_first_turn(&context.coordinator, start).await {
         Ok(turn) => turn,
         Err(failure) => {
             if failure.recovery.is_none() {
@@ -172,17 +130,11 @@ where
                 }
                 return Ok((FirstTurnWorkerState::Idle(parts), None));
             }
-            tracing::warn!(
-                activation_checkpoint = "live_runner.harness_turn.open_first",
-                error = %failure.error,
-                recovery_kind = failure.recovery.as_ref().map(PrepareRecovery::kind),
-                "ACP live runner could not open initial harness-started Turn"
-            );
-            return Err(failed(FirstTurnWorkerState::Recovery(Box::new(
-                FirstTurnWorkerRecovery::Halted(Box::new(
-                    RetainedRecoveryGuard::from_activation_prepare("harness-turn-first", *failure),
-                )),
-            ))));
+            return Err(failed(halted(
+                "harness-turn-first",
+                *failure,
+                RetainedRecoveryGuard::from_activation,
+            )));
         }
     };
     let turn = match prepared.bind_harness_driver(
@@ -196,27 +148,19 @@ where
                 error = %failure.error,
                 "ACP live runner could not bind initial harness-started Turn"
             );
-            return Err(failed(FirstTurnWorkerState::Recovery(Box::new(
+            return Err(failed(FirstTurnWorkerState::Recovery(
                 FirstTurnWorkerRecovery::Halted(Box::new(failure.retained)),
-            ))));
+            )));
         }
     };
     activate(turn, context, host).await
 }
 
-async fn activate<A, R, T, Auth, C>(
-    turn: crate::process_driver::PreparedDriverTurn<A, SqliteAdapterBatchJournal, R, T, C>,
+async fn activate<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    turn: crate::process_driver::PreparedDriverTurn<H>,
     context: &FirstTurnWorkerContext<Auth>,
     host: &Weak<RuntimeHost>,
-) -> Result<(WorkerState<A, R, T, C>, Option<StartNotification>), RunnerExit<A, R, T, C>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> Result<(FirstTurnWorkerState<H>, Option<StartNotification>), RunnerExit<H>> {
     let turn_id = turn.dispatch.turn_id().clone();
     let mut active = Box::new(PreparedProcessWrite::started_by_harness(turn));
     let notification = match host
@@ -250,19 +194,17 @@ where
     Ok((FirstTurnWorkerState::Active(active), Some(notification)))
 }
 
-fn refused<P>(failure: &PrepareDriverTurnFailure<P>) -> bool {
+fn refused<P>(failure: &PrepareTurnFailure<P>) -> bool {
     failure.recovery.is_none()
         && matches!(
             &failure.error,
-            PrepareDriverTurnError::Prepare(
+            PrepareTurnError::Prepare(
                 CoordinatorError::Intent
                     | CoordinatorError::Scheduler(SchedulerError::TurnCapacity)
                     | CoordinatorError::Journal(JournalError::Store(
                         StoreError::Capacity { .. }
                             | StoreError::RepositoryBusy(_)
-                            | StoreError::Conflict {
-                                resource: "sessionEpoch"
-                            }
+                            | StoreError::Conflict("sessionEpoch")
                     ))
             )
         )

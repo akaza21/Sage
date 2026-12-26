@@ -1,7 +1,7 @@
 //! Message box, Commit button with its menu, and the bar of a merge or rebase.
 
 use gpui::{
-    AnyElement, App, Context, Focusable as _, FontWeight, Role, SharedString, Window, div, point,
+    AnyElement, Context, Focusable as _, FontWeight, Role, SharedString, Window, div, point,
     prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -10,7 +10,7 @@ use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_f
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 
-use crate::popover::bounds_tracker;
+use crate::popover::{bounds_tracker, closing};
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _, first_click};
 
@@ -64,12 +64,7 @@ pub(super) fn render_commit(
                                     .disabled(git.busy || conflicted)
                                     .label(format!("Continue {}", active_seq.label()))
                                     .on_click(first_click(cx.listener(move |this, _, _, cx| {
-                                        this.git.continue_sequence(
-                                            &this.state,
-                                            rid_cont.clone(),
-                                            active_seq,
-                                            cx,
-                                        );
+                                        this.continue_sequence(rid_cont.clone(), active_seq, cx);
                                     }))),
                             )
                         })
@@ -189,18 +184,18 @@ fn render_main_button(
                 .cursor_pointer()
                 .hover(|button| button.opacity(0.92))
                 .on_click(first_click(cx.listener(move |rail, _, window, cx| {
-                    let (git, state, root_id) = (&mut rail.git, &rail.state, action_root.clone());
+                    let root_id = action_root.clone();
                     match &transport {
-                        Some(PrimaryTransport::Pull { .. }) => git.pull_root(state, root_id, cx),
+                        Some(PrimaryTransport::Pull { .. }) => rail.pull_root(root_id, cx),
                         Some(
                             PrimaryTransport::Push { remote, .. }
                             | PrimaryTransport::Publish { remote },
                         ) => {
                             let remote = remote.clone();
-                            git.remote_transport(state, root_id, remote, Transport::Push, cx);
+                            rail.remote_transport(root_id, remote, Transport::Push, cx);
                         }
                         Some(PrimaryTransport::SyncDiverged { .. }) => {}
-                        None => git.start_commit(state, &root_id, None, window, cx),
+                        None => rail.start_commit(&root_id, None, window, cx),
                     }
                 })))
         })
@@ -243,14 +238,12 @@ fn render_commit_menu(
     window: &mut Window,
     cx: &mut Context<EditorRail>,
 ) -> Option<AnyElement> {
-    let host_bounds = &git.commit_boxes.get(&root.root_id)?.button_bounds;
-    let bounds = host_bounds.get()?;
+    let bounds = git.commit_boxes.get(&root.root_id)?.button_bounds.get()?;
     let commit = |id, label, then: Option<Transport>| {
         let (rail, root_id) = (cx.entity(), root.root_id.clone());
         ContextMenuItem::new(id, label, move |window, cx| {
             rail.update(cx, |rail, cx| {
-                rail.git
-                    .start_commit(&rail.state, &root_id, then, window, cx);
+                rail.start_commit(&root_id, then, window, cx);
             });
         })
     };
@@ -280,20 +273,14 @@ fn render_commit_menu(
             commit("scm-c-sync", "Commit & Sync", Some(Transport::Sync)).only_if(can_send),
         ],
     ];
-    let menu = ContextMenu {
-        id: COMMIT_MENU,
-        width: COMMIT_MENU_WIDTH,
+    let menu = ContextMenu::new(
+        COMMIT_MENU,
+        point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()).into(),
         groups,
-        at: point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()).into(),
-        host_bounds,
-    };
-    let rail = cx.entity();
-    let close = move |cx: &mut App| {
-        rail.update(cx, |rail, cx| {
-            if rail.git.commit_menu_root.take().is_some() {
-                cx.notify();
-            }
-        });
-    };
+    )
+    .width(COMMIT_MENU_WIDTH);
+    let close = closing(&cx.entity(), |rail| {
+        rail.git.commit_menu_root.take().is_some()
+    });
     Some(menu.render(p, window, close, cx))
 }

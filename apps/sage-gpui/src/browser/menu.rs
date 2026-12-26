@@ -4,17 +4,20 @@
 //! print dialog).
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, InteractiveElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use crate::popover::popover_surface;
 use crate::state::{BrowserSettingsTarget, SettingsSection};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, menu_separator};
+use crate::ui::{
+    CanDisable, KeyboardStop as _, MenuRow, menu_separator, picks, tinted_icon, with_menu_keys,
+    words,
+};
 
 use super::BrowserPane;
 
@@ -33,22 +36,20 @@ impl BrowserPane {
 fn settings_row(
     id: &'static str,
     label: &'static str,
-    chevron: bool,
     target: Option<BrowserSettingsTarget>,
     p: &SagePalette,
-    cx: &mut Context<BrowserPane>,
-) -> Stateful<Div> {
-    MenuRow::new(id, label)
-        .submenu(chevron)
-        .build(p)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.menu_open = false;
-            this.state.update(cx, |s, cx| match target {
-                Some(t) => s.open_browser_settings(t, cx),
-                None => s.open_settings_section(SettingsSection::Passwords, cx),
-            });
-            cx.notify();
-        }))
+    cx: &Context<BrowserPane>,
+) -> CanDisable {
+    let row = MenuRow::new(id, label).submenu(target.is_none());
+    let open = picks(&cx.entity(), move |pane: &mut BrowserPane, _, cx| {
+        pane.menu_open = false;
+        pane.state.update(cx, |s, cx| match target {
+            Some(target) => s.open_browser_settings(target, cx),
+            None => s.open_settings_section(SettingsSection::Passwords, cx),
+        });
+        cx.notify();
+    });
+    row.build_focusable(0, p).on_click(open)
 }
 
 pub(super) fn render_browser_menu(
@@ -56,24 +57,19 @@ pub(super) fn render_browser_menu(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let zoom_label = format!("{}%", pane.zoom_pct);
-    let (can_out, can_in, can_reset) = (
-        pane.zoom_pct > 50,
-        pane.zoom_pct < 200,
-        pane.zoom_pct != 100,
-    );
+    let zoom = |id, icon, label, enabled, run: fn(&mut BrowserPane, &mut Context<BrowserPane>)| {
+        zoom_seg_btn(id, icon, label, enabled, p).when(enabled, |button| {
+            button.on_click(cx.listener(move |pane, _, _, cx| run(pane, cx)))
+        })
+    };
+    let line = || div().w(px(1.0)).h(px(14.0)).bg(p.hairline);
     let zoom_row = h_flex()
         .h(px(32.0))
         .px(px(8.0))
         .items_center()
         .justify_between()
         .gap(px(6.0))
-        .child(
-            div()
-                .text_size(px(12.5))
-                .text_color(p.text_body)
-                .child("Zoom"),
-        )
+        .child(words(12.5, p.text_body, "Zoom"))
         .child(
             h_flex()
                 .items_center()
@@ -87,166 +83,145 @@ pub(super) fn render_browser_menu(
                         .border_1()
                         .border_color(p.hairline)
                         .overflow_hidden()
+                        .child(zoom(
+                            "browser-zoom-out",
+                            IconName::Minus,
+                            "Zoom out",
+                            pane.zoom_pct > 50,
+                            |pane, cx| pane.adjust_zoom(-25, cx),
+                        ))
+                        .child(line())
                         .child(
-                            zoom_seg_btn("browser-zoom-out", IconName::Minus, can_out, p).when(
-                                can_out,
-                                |d| {
-                                    d.on_click(
-                                        cx.listener(|this, _, _, cx| this.adjust_zoom(-25, cx)),
-                                    )
-                                },
-                            ),
+                            words(11.5, p.text_secondary, format!("{}%", pane.zoom_pct))
+                                .px(px(7.0)),
                         )
-                        .child(div().w(px(1.0)).h(px(14.0)).bg(p.hairline))
-                        .child(
-                            div()
-                                .px(px(7.0))
-                                .text_size(px(11.5))
-                                .text_color(p.text_secondary)
-                                .child(zoom_label),
-                        )
-                        .child(div().w(px(1.0)).h(px(14.0)).bg(p.hairline))
-                        .child(
-                            zoom_seg_btn("browser-zoom-in", IconName::Plus, can_in, p).when(
-                                can_in,
-                                |d| {
-                                    d.on_click(
-                                        cx.listener(|this, _, _, cx| this.adjust_zoom(25, cx)),
-                                    )
-                                },
-                            ),
-                        ),
+                        .child(line())
+                        .child(zoom(
+                            "browser-zoom-in",
+                            IconName::Plus,
+                            "Zoom in",
+                            pane.zoom_pct < 200,
+                            |pane, cx| pane.adjust_zoom(25, cx),
+                        )),
                 )
                 .child(
-                    zoom_seg_btn("browser-zoom-reset", IconName::RefreshCw, can_reset, p)
-                        .rounded(px(6.0))
-                        .bg(p.composer)
-                        .border_1()
-                        .border_color(p.hairline)
-                        .when(can_reset, |d| {
-                            d.on_click(cx.listener(|this, _, _, cx| this.reset_zoom(cx)))
-                        }),
+                    zoom(
+                        "browser-zoom-reset",
+                        IconName::RefreshCw,
+                        "Reset zoom",
+                        pane.zoom_pct != 100,
+                        BrowserPane::reset_zoom,
+                    )
+                    .rounded(px(6.0))
+                    .bg(p.composer)
+                    .border_1()
+                    .border_color(p.hairline),
                 ),
         );
+    let view = cx.entity();
+    let row = |id, label, run: fn(&mut BrowserPane, &mut Window, &mut Context<BrowserPane>)| {
+        MenuRow::new(id, label)
+            .build_focusable(0, &p)
+            .on_click(picks(&view, run))
+    };
+    let find = row("browser-menu-find", "Find in page", |pane, window, cx| {
+        pane.menu_open = false;
+        if pane.find_open {
+            pane.close_find_bar(window, cx);
+        } else {
+            pane.open_find_bar(window, cx);
+        }
+    });
+    let device = MenuRow::new("browser-menu-device", "Device toolbar")
+        .checked(pane.device_toolbar_open)
+        .build_focusable(0, &p)
+        .on_click(picks(&view, |pane: &mut BrowserPane, _, cx| {
+            pane.device_toolbar_open = !pane.device_toolbar_open;
+            pane.menu_open = false;
+            cx.notify();
+        }));
+    let screenshot = row(
+        "browser-menu-screenshot",
+        "Take a screenshot",
+        |pane, window, cx| {
+            pane.menu_open = false;
+            pane.enter_comment_mode(true, window, cx);
+        },
+    );
+    let settings = |id, label, target| settings_row(id, label, target, &p, cx);
+    let history = Some(BrowserSettingsTarget::History);
+    let clear_data = Some(BrowserSettingsTarget::ClearData);
+    let general = Some(BrowserSettingsTarget::General);
     let card = popover_surface(&p)
         .w(px(236.0))
         .p(px(4.0))
-        .child(
-            MenuRow::new("browser-menu-find", "Find in page")
-                .build(&p)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.menu_open = false;
-                    if this.find_open {
-                        this.close_find_bar(window, cx);
-                    } else {
-                        this.open_find_bar(window, cx);
-                    }
-                })),
-        )
+        .child(find)
         .child(menu_separator(&p))
         .child(zoom_row)
         .child(menu_separator(&p))
-        .child(
-            MenuRow::new("browser-menu-device", "Device toolbar")
-                .checked(pane.device_toolbar_open)
-                .build(&p)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.device_toolbar_open = !this.device_toolbar_open;
-                    this.menu_open = false;
-                    cx.notify();
-                })),
-        )
-        .child(
-            MenuRow::new("browser-menu-screenshot", "Take a screenshot")
-                .build(&p)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.menu_open = false;
-                    this.enter_comment_mode(true, window, cx);
-                })),
-        )
+        .child(device)
+        .child(screenshot)
         .child(menu_separator(&p))
-        .child(settings_row(
+        .child(settings(
             "browser-menu-passwords",
             "Passwords and autofill",
-            true,
             None,
-            &p,
-            cx,
         ))
-        .child(
-            MenuRow::new("browser-menu-downloads", "Downloads")
-                .build(&p)
-                .on_click(cx.listener(|this, _, _, cx| this.open_downloads_popover(cx))),
-        )
-        .child(settings_row(
-            "browser-menu-history",
-            "History",
-            false,
-            Some(BrowserSettingsTarget::History),
-            &p,
-            cx,
-        ))
-        .child(settings_row(
+        .child(row("browser-menu-downloads", "Downloads", |pane, _, cx| {
+            pane.open_downloads_popover(cx);
+        }))
+        .child(settings("browser-menu-history", "History", history))
+        .child(settings(
             "browser-menu-clear-data",
             "Clear browsing data…",
-            false,
-            Some(BrowserSettingsTarget::ClearData),
-            &p,
-            cx,
+            clear_data,
         ))
         .child(menu_separator(&p))
-        .child(
-            MenuRow::new("browser-menu-new-tab", "New tab")
-                .build(&p)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu_open = false;
-                    this.state
-                        .update(cx, |s, cx| s.open_new_browser_tab(None, cx));
-                    cx.notify();
-                })),
-        )
-        .child(
-            MenuRow::new("browser-menu-console", "Console")
-                .build(&p)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_console_drawer(cx))),
-        )
-        .child(
-            MenuRow::new("browser-menu-pin", "Pin web app")
-                .build(&p)
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_pin_form(window, cx))),
-        )
-        .child(
-            MenuRow::new("browser-menu-copy", "Copy URL")
-                .build(&p)
-                .on_click(cx.listener(|this, _, _, cx| this.copy_current_url(cx))),
-        )
-        .child(
-            MenuRow::new("browser-menu-ext", "Open externally")
-                .build(&p)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let target = this.active_url_or_input(cx);
-                    this.open_external(target, cx);
-                })),
-        )
-        .child(settings_row(
+        .child(row("browser-menu-new-tab", "New tab", |pane, _, cx| {
+            pane.menu_open = false;
+            pane.state
+                .update(cx, |s, cx| s.open_new_browser_tab(None, cx));
+            cx.notify();
+        }))
+        .child(row("browser-menu-console", "Console", |pane, _, cx| {
+            pane.toggle_console_drawer(cx);
+        }))
+        .child(row(
+            "browser-menu-pin",
+            "Pin web app",
+            BrowserPane::toggle_pin_form,
+        ))
+        .child(row("browser-menu-copy", "Copy URL", |pane, _, cx| {
+            pane.copy_current_url(cx);
+        }))
+        .child(row("browser-menu-ext", "Open externally", |pane, _, cx| {
+            let target = pane.active_url_or_input(cx);
+            pane.open_external(target, cx);
+        }))
+        .child(settings(
             "browser-menu-settings",
             "Browser settings",
-            false,
-            Some(BrowserSettingsTarget::General),
-            &p,
-            cx,
-        ))
-        .into_any_element();
+            general,
+        ));
     super::context_menu::dismiss_menu_popover(
         "browser-menu",
-        div().absolute().top(px(44.0)).right(px(8.0)),
+        with_menu_keys(
+            div().absolute().top(px(44.0)).right(px(8.0)),
+            &pane.menu_focus,
+        ),
         card,
         |this| std::mem::take(&mut this.menu_open),
         cx,
     )
 }
 
-fn zoom_seg_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette) -> Stateful<Div> {
+fn zoom_seg_btn(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    enabled: bool,
+    p: SagePalette,
+) -> Stateful<Div> {
     let fg = if enabled {
         p.text_body
     } else {
@@ -259,8 +234,9 @@ fn zoom_seg_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette)
         .flex()
         .items_center()
         .justify_center()
+        .menu_stop(label, &p)
         .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
-        .child(Icon::new(icon).size(px(12.0)).text_color(fg))
+        .child(tinted_icon(icon, 12.0, fg))
 }
 
 /// Anchored popover for `⋯ -> Pin web app` (`T6`, replacing the always-on Pinned Apps bar).
@@ -274,13 +250,7 @@ pub(super) fn render_pin_app_popover(
         .w(px(280.0))
         .p(px(10.0))
         .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(12.5))
-                .font_semibold()
-                .text_color(p.text_primary)
-                .child("Pin web app"),
-        )
+        .child(words(12.5, p.text_primary, "Pin web app").font_semibold())
         .child(
             v_flex()
                 .gap(px(6.0))
@@ -316,8 +286,7 @@ pub(super) fn render_pin_app_popover(
                             this.submit_pin_app(window, cx);
                         })),
                 ),
-        )
-        .into_any_element();
+        );
     super::context_menu::dismiss_menu_popover(
         "browser-pin-form",
         div().absolute().top(px(44.0)).right(px(8.0)),

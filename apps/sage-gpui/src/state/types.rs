@@ -10,6 +10,7 @@ use sage_host_protocol::id::{HostScoped, RemotePath};
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
 use sage_workbench_store::{CommittedChange, EditorPlace};
 
+use crate::mermaid::{CachedDiagram, DiagramId, ViewportKey};
 use crate::runtime::VoiceProgressDto;
 
 pub use super::editor_options::FileOption;
@@ -107,16 +108,18 @@ pub enum SurfacePage {
 /// Target artifact to focus when opening the Right Pane Artifacts lens from an inline card or event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingArtifactFocus {
+    All,
     Id(String),
     DiagramSource(String),
 }
 
-/// Durable metadata for one project-scoped right-pane browser tab (`BP-0`), retained across
-/// freeze, unload, project switches, and app restarts.
+/// Durable metadata for one right-pane browser tab (`BP-0`), retained across freeze, unload, chat
+/// switches, and app restarts. `chat_id` is `None` only while the project has no chat to own it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BrowserTabMeta {
     pub id: u64,
     pub project_id: Option<String>,
+    pub chat_id: Option<String>,
     pub url: Option<String>,
     pub title: Option<String>,
     pub pinned_app_id: Option<String>,
@@ -144,7 +147,6 @@ pub struct HoveredRailPinnedApp {
     pub app_id: String,
     pub url: String,
     pub origin: String,
-    pub scope: sage_workbench_store::PinnedAppScope,
 }
 
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
@@ -346,7 +348,11 @@ impl ActiveOverlay {
     pub fn keeps_its_list(self) -> bool {
         matches!(
             self,
-            Self::Branches | Self::FileOption(_) | Self::CloneRepository | Self::CustomizeLayout
+            Self::Branches
+                | Self::FileOption(_)
+                | Self::CloneRepository
+                | Self::CustomizeLayout
+                | Self::ChatSearch
         )
     }
 
@@ -368,16 +374,6 @@ pub struct PendingChatJump {
     pub chat_id: String,
     pub turn_id: String,
     pub item_anchor_id: Option<String>,
-}
-
-/// Responsive Overview placement shared by the owning chat pane and the global toggles:
-/// `collapsed` is written by the owning chat pane each frame when its column is too narrow to
-/// dock Overview; `popover_open` is the transient floating popover shown under the chat
-/// header's Overview toggle while collapsed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct OverviewDock {
-    pub collapsed: bool,
-    pub popover_open: bool,
 }
 
 /// Origin Agent chat recorded when opening a file or review in Editor mode (`F1`).
@@ -405,19 +401,13 @@ pub struct LightboxImageItem {
     pub hit_index: Option<std::sync::Arc<crate::mermaid::hit_index::DiagramHitIndex>>,
 }
 
-/// Key identifying a lightbox hi-res raster `(index, source, dark, theme_fp, stage_w_bucket, stage_h_bucket, fit, zoom_q, crop_bucket_x, crop_bucket_y)`.
-pub type LightboxHiResKey = (usize, String, bool, u32, u16, u16, bool, u16, i16, i16);
+pub type LightboxHiResKey = (usize, DiagramId, ViewportKey);
 
 /// Cached hi-res raster for the currently displayed Lightbox diagram (`O1`).
 #[derive(Debug, Clone)]
 pub struct LightboxHiResDiagram {
     pub key: LightboxHiResKey,
-    pub image: std::sync::Arc<gpui::RenderImage>,
-    pub width: f32,
-    pub height: f32,
-    pub crop: Option<(f32, f32, f32, f32)>,
-    pub text_overlay: Option<std::sync::Arc<crate::mermaid::text_extract::DiagramTextOverlay>>,
-    pub hit_index: Option<std::sync::Arc<crate::mermaid::hit_index::DiagramHitIndex>>,
+    pub diagram: CachedDiagram,
 }
 
 /// Active Image Lightbox overlay state (supports Prev/Next, arrow keys, `Esc`, mini-thumb strip).
@@ -426,9 +416,6 @@ pub struct ImageLightboxState {
     pub images: Vec<LightboxImageItem>,
     pub active_index: usize,
     pub hi_res_diagram: Option<LightboxHiResDiagram>,
-    pub hi_res_gen: u64,
-    /// Shared atomic mirror of `hi_res_gen` checked on the background thread before rasterizing
-    /// so superseded zoom steps skip unnecessary 32 MB SVG renders (`P3-4`).
     pub hi_res_gen_live: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
@@ -462,6 +449,7 @@ pub(crate) type DbArtifactsEntry = (
 /// and the right-pane Artifacts lens with zero duplicate loaders or caches.
 #[derive(Default)]
 pub(crate) struct OverviewArtifactsState {
+    pub unsaved: super::unsaved_artifacts::UnsavedArtifacts,
     pub db: Option<DbArtifactsEntry>,
     pub older: Option<(
         String,

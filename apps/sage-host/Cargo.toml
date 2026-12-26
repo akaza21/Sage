@@ -24,7 +24,6 @@ sage-browser.workspace = true
 sage-core.workspace = true
 sage-host-protocol.workspace = true
 sage-host-runtime.workspace = true
-sage-workspace.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

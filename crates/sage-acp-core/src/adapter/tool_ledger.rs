@@ -76,10 +76,6 @@ impl<T> ToolLedger<T> {
         self.entries.is_empty()
     }
 
-    pub fn tombstone_len(&self) -> usize {
-        self.tombstones_order.len()
-    }
-
     pub fn clear(&mut self) {
         self.entries.clear();
         self.next_seq = 0;
@@ -127,10 +123,6 @@ impl<T> ToolLedger<T> {
         self.entries.values().map(|entry| &entry.value)
     }
 
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.entries.values_mut().map(|entry| &mut entry.value)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = (&str, &T)> {
         self.entries
             .iter()
@@ -146,57 +138,37 @@ impl<T> ToolLedger<T> {
             existing.value = value;
             return ToolInsertOutcome::Inserted;
         }
-        let evicted = if self.entries.len() >= self.max_entries {
-            let Some(victim) = self.evict_oldest_terminal() else {
+        let mut outcome = ToolInsertOutcome::Inserted;
+        if self.entries.len() >= self.max_entries {
+            let Some((id, value)) = self.evict_oldest_terminal() else {
                 self.record_tombstone(&id);
                 return ToolInsertOutcome::ActiveCapReached;
             };
-            Some(victim)
-        } else {
-            None
-        };
-        let seq = self.next_seq;
-        self.next_seq = self.next_seq.saturating_add(1);
-        self.entries.insert(
-            id,
-            LedgerEntry {
-                value,
-                seq,
-                terminal: false,
-                pinned: false,
-            },
-        );
-        match evicted {
-            Some((evicted_id, evicted_value)) => ToolInsertOutcome::Evicted {
-                id: evicted_id,
-                value: evicted_value,
-            },
-            None => ToolInsertOutcome::Inserted,
+            outcome = ToolInsertOutcome::Evicted { id, value };
         }
+        let entry = LedgerEntry {
+            value,
+            seq: self.next_seq,
+            terminal: false,
+            pinned: false,
+        };
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.entries.insert(id, entry);
+        outcome
     }
 
     pub fn mark_terminal(&mut self, id: &str) -> bool {
-        let Some(entry) = self.entries.get_mut(id) else {
-            return false;
-        };
-        entry.terminal = true;
-        true
+        self.entries
+            .get_mut(id)
+            .map(|entry| entry.terminal = true)
+            .is_some()
     }
 
     pub fn set_pinned(&mut self, id: &str, pinned: bool) -> bool {
-        let Some(entry) = self.entries.get_mut(id) else {
-            return false;
-        };
-        entry.pinned = pinned;
-        true
-    }
-
-    pub fn is_terminal(&self, id: &str) -> bool {
-        self.entries.get(id).is_some_and(|entry| entry.terminal)
-    }
-
-    pub fn is_pinned(&self, id: &str) -> bool {
-        self.entries.get(id).is_some_and(|entry| entry.pinned)
+        self.entries
+            .get_mut(id)
+            .map(|entry| entry.pinned = pinned)
+            .is_some()
     }
 
     /// Evicts the oldest terminal, unpinned tool by insertion sequence and
@@ -209,9 +181,8 @@ impl<T> ToolLedger<T> {
             .filter(|(_, entry)| entry.terminal && !entry.pinned)
             .min_by_key(|(_, entry)| entry.seq)
             .map(|(key, _)| key.clone())?;
-        let removed = self.entries.remove(&victim_key)?;
-        self.record_tombstone(&victim_key);
-        Some((victim_key, removed.value))
+        let value = self.remove(&victim_key)?;
+        Some((victim_key, value))
     }
 
     pub fn remove(&mut self, id: &str) -> Option<T> {
@@ -225,7 +196,7 @@ impl<T> ToolLedger<T> {
             return;
         }
         let hash = hash_id(id);
-        if self.tombstones_set.contains(&hash) {
+        if !self.tombstones_set.insert(hash) {
             return;
         }
         if self.tombstones_order.len() >= self.tombstone_capacity
@@ -234,11 +205,10 @@ impl<T> ToolLedger<T> {
             self.tombstones_set.remove(&oldest);
         }
         self.tombstones_order.push_back(hash);
-        self.tombstones_set.insert(hash);
     }
 }
 
 fn hash_id(id: &str) -> u64 {
     let digest = Sha256::digest(id.as_bytes());
-    u64::from_le_bytes(digest[..8].try_into().expect("sha256 has >= 8 bytes"))
+    u64::from_le_bytes(std::array::from_fn(|index| digest[index]))
 }

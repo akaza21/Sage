@@ -1,25 +1,29 @@
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use sage_domain::chat::WorkbenchWindowMode;
+
+use super::menu_item::menu_item;
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
-use super::project_menu::{ProjectMenuHost, render_project_menu};
 use super::row_list::{ListPage, RowList};
 use super::threads::Inputs;
 use super::threads::filter::ThreadFilter;
-use crate::agent::create_chat_in_project;
+use crate::agent::{create_chat_in_project, remove_project_with_cleanup};
+use crate::popover::popover_surface;
 use crate::state::{SurfacePage, WorkbenchState, prompt_open_project_folder};
-use crate::ui::{action_button, project_mark};
+use crate::ui::{
+    MenuRow, action_button, confirm_buttons, menu_caption, menu_separator, project_mark,
+};
 
 const ROW_PX: f32 = 77.0;
-const MENU_SIZE: (f32, f32) = (232.0, 150.0);
+const MENU_WIDTH: f32 = 232.0;
 const COUNTED: [ThreadFilter; 3] = [
     ThreadFilter::All,
     ThreadFilter::Inbox,
@@ -93,32 +97,93 @@ impl ProjectsPage {
         self.set_rows(keys.into_iter().map(|key| (Some(key), ROW_PX)), cx);
     }
 
-    fn render_project_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.render_menu(
-            MENU_SIZE,
-            |id, confirming, cx| {
-                let project = self.projects.iter().find(|project| project.id == id)?;
-                let (page, ask) = (cx.weak_entity(), cx.weak_entity());
-                let host = ProjectMenuHost {
-                    close: Rc::new(move |cx: &mut App| {
-                        let _ = page.update(cx, Self::close_menu);
-                    }),
-                    confirm_remove: Rc::new(move |window, cx| {
-                        let _ = ask.update(cx, |this, cx| this.confirm_in_menu(window, cx));
-                    }),
-                };
-                Some(render_project_menu(
-                    id,
-                    &project.name,
-                    confirming,
-                    &self.state,
-                    &host,
-                    self.state.read(cx).palette(),
+    fn render_project_menu(
+        &self,
+        id: &str,
+        confirming: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let project = self.projects.iter().find(|project| project.id == id)?;
+        let palette = &self.state.read(cx).palette();
+        let menu = popover_surface(palette).w(px(MENU_WIDTH)).gap(px(2.0));
+        let name = project.name.clone();
+        if confirming {
+            let question = format!("Delete {name} and its chats? Files stay.");
+            let (cancel, remove, id) = (cx.weak_entity(), cx.weak_entity(), id.to_owned());
+            let buttons = confirm_buttons(
+                "proj-rm",
+                "Remove project",
+                *palette,
+                None,
+                move |_, cx| {
+                    let _ = cancel.update(cx, Self::close_menu);
+                },
+                move |_, cx| {
+                    let _ = remove.update(cx, |this, cx| {
+                        remove_project_with_cleanup(&this.state, &id, &name, cx);
+                        this.close_menu(cx);
+                    });
+                },
+            );
+            return Some(
+                menu.child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .text_xs()
+                        .text_color(palette.text_body)
+                        .child(question),
+                )
+                .child(buttons.px(px(6.0)).pb(px(4.0))),
+            );
+        }
+        let new_chat = MenuRow::new("pa-new", "New chat in project").icon(IconName::Plus);
+        let open = MenuRow::new("pa-open", "Open project").icon(IconName::FolderOpen);
+        let remove = MenuRow::new("pa-rm", "Remove project…")
+            .icon(IconName::Delete)
+            .color(palette.danger);
+        let [new_in, opened] = [(); 2].map(|()| id.to_owned());
+        Some(
+            menu.child(menu_caption(name, palette))
+                .child(menu_item(
+                    new_chat,
+                    0,
+                    palette,
+                    cx,
+                    move |this: &mut Self, cx| {
+                        create_chat_in_project(&this.state, Some(new_in.clone()), cx);
+                    },
                 ))
-            },
-            window,
-            cx,
+                .child(menu_item(
+                    open,
+                    1,
+                    palette,
+                    cx,
+                    move |this: &mut Self, cx| {
+                        this.open_project(&opened, cx);
+                    },
+                ))
+                .child(menu_separator(palette))
+                .child(
+                    remove.build_focusable(2, palette).on_click(
+                        cx.listener(|this, _, window, cx| this.confirm_in_menu(window, cx)),
+                    ),
+                ),
         )
+    }
+
+    fn open_project(&self, id: &str, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            match state.runtime.switch_project(id) {
+                Ok(_) => {
+                    state.active_chat_id = None;
+                    state.reload_bootstrap();
+                    state.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                }
+                Err(err) => state.push_toast(format!("Switch failed: {err}"), true),
+            }
+            cx.notify();
+        });
     }
 }
 
@@ -170,7 +235,7 @@ impl ListPage for ProjectsPage {
                 .when(count > 0, |cell| cell.child(format!("{count} {label}")))
         };
         let project_id = id.clone();
-        self.row_with_menu(id, ROW_PX, window, cx)
+        self.row_with_menu(id, name.clone(), ROW_PX, window, cx)
             .child(project_mark(name, px(36.0), &palette))
             .child(row_text(name.clone(), detail, &palette))
             .child(count(inbox, "in inbox").text_color(palette.warning))
@@ -204,8 +269,16 @@ impl Render for ProjectsPage {
         self.take_focus(window, cx);
         let state = self.state.read(cx);
         let (palette, loaded) = (state.palette(), state.bootstrap_loaded);
-        let error = state.bootstrap_error.clone();
         let (new_state, retry_state) = (self.state.clone(), self.state.clone());
+        let error = state.bootstrap_error.as_ref().map(|error| {
+            let message = format!("Couldn't load workspace: {error}");
+            page_error("surface-projects-error", message, palette, move |cx| {
+                retry_state.update(cx, |state, cx| {
+                    state.reload_bootstrap();
+                    cx.notify();
+                });
+            })
+        });
         let new_project = action_button(
             "surface-new-project",
             "New project",
@@ -214,35 +287,38 @@ impl Render for ProjectsPage {
             palette,
             move |_, _, cx| prompt_open_project_folder(new_state.clone(), cx),
         );
-        let menu = self.render_project_menu(window, cx);
+        let menu = self.render_menu(
+            MENU_WIDTH,
+            |id, confirming, cx| self.render_project_menu(id, confirming, cx),
+            window,
+            cx,
+        );
         let threads_error = threads_error("surface-projects-threads", &self.state, palette, cx);
-        page_frame("projects", "Projects", Some(new_project), palette).map(|page| {
-            if let Some(error) = error {
-                let message = format!("Couldn't load your projects: {error}");
-                page.child(page_column(page_error(
-                    "surface-projects-error",
-                    message,
-                    palette,
-                    move |cx| {
-                        retry_state.update(cx, |state, cx| {
-                            state.reload_bootstrap();
-                            cx.notify();
-                        });
-                    },
-                )))
-            } else if self.projects.is_empty() && loaded {
-                page.child(page_column(
-                    page_note(
-                        "No projects yet. Open a folder and it shows up here.",
-                        palette,
+        page_frame("projects", "Projects", Some(new_project), palette)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .map(|page| {
+                if self.projects.is_empty() && loaded && error.is_none() {
+                    page.child(page_column(
+                        page_note(
+                            "No projects yet. Open a folder and it shows up here.",
+                            palette,
+                        )
+                        .track_focus(&self.list.focus),
+                    ))
+                } else {
+                    page.children(
+                        error
+                            .or(threads_error)
+                            .map(|error| page_column(error).flex_shrink_0()),
                     )
-                    .track_focus(&self.list.focus),
-                ))
-            } else {
-                page.children(threads_error.map(|error| page_column(error).flex_shrink_0()))
                     .child(div().h(px(26.0)).flex_shrink_0())
-                    .child(self.render_list("surface-projects", menu, cx))
-            }
-        })
+                    .child(self.render_list(
+                        "surface-projects",
+                        "Projects",
+                        menu,
+                        cx,
+                    ))
+                }
+            })
     }
 }

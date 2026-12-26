@@ -8,11 +8,11 @@ use sage_domain::editor::{DiffLine, FileDiff};
 use sage_git::blocks::BlockAction;
 use sage_git::diff::GitDiffScope;
 
-use crate::agent::render_calm_banner_strip;
 use crate::theme::SagePalette;
 use crate::ui::{first_click, ghost_icon_button, toast};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use super::code_tab_bar::banner;
 use super::diff_surface::DiffHost;
 use super::diff_tab::DiffTabView;
 
@@ -115,12 +115,9 @@ impl DiffTabView {
 
     fn change_actions(&self) -> &'static [BlockAction] {
         match self.scope {
-            _ if !self.changes_can_be_used_alone => &[],
+            _ if !self.changes_can_be_used_alone || !self.shows_git_changes() => &[],
             Some(GitDiffScope::Staged) => &[BlockAction::Unstage],
-            Some(
-                GitDiffScope::Commit(_) | GitDiffScope::SinceBase { .. } | GitDiffScope::File(_),
-            ) => &[],
-            Some(GitDiffScope::Unstaged) | None => &[BlockAction::Undo, BlockAction::Stage],
+            _ => &[BlockAction::Undo, BlockAction::Stage],
         }
     }
 
@@ -216,12 +213,8 @@ impl DiffTabView {
             .read(cx)
             .has_dirty_editor_tab(&self.project_id, &self.resource);
         if unsaved {
-            toast(
-                &self.state,
-                "This file has unsaved edits in a tab. Save or discard them first.",
-                true,
-                cx,
-            );
+            let words = "This file has unsaved edits in a tab. Save or discard them first.";
+            toast(&self.state, words, true, cx);
         }
         unsaved
     }
@@ -250,18 +243,6 @@ impl DiffTabView {
         }
     }
 
-    fn discard_file(
-        &mut self,
-        shown: FileDiff,
-        scope: Option<GitDiffScope>,
-        cx: &mut Context<Self>,
-    ) {
-        let project_id = self.project_id.clone();
-        self.run_git("Discarded changes in", cx, move |runtime| {
-            runtime.git_discard_shown_file(&project_id, &shown, scope)
-        });
-    }
-
     pub(super) fn render_undo_question(
         &self,
         palette: SagePalette,
@@ -282,53 +263,44 @@ impl DiffTabView {
             ),
         };
         let eid = cx.entity_id();
-        let buttons = h_flex()
-            .gap_1()
-            .flex_shrink_0()
-            .child(
-                Button::new(("diff-undo-confirm", eid))
-                    .debug_selector(|| "diff-undo-confirm".into())
-                    .xsmall()
-                    .danger()
-                    .label(answer)
-                    .on_click(first_click(cx.listener(|this, _, window, cx| {
-                        this.focus.focus(window, cx);
-                        let undo = this.confirm_undo.take();
-                        if !this.refuse_unsaved_edits(cx) {
-                            match undo {
-                                Some(Undo::Change(lines)) => {
-                                    this.use_change(lines, BlockAction::Undo, cx);
-                                }
-                                Some(Undo::File(shown, scope)) => {
-                                    this.discard_file(shown, scope, cx);
-                                }
-                                None => {}
-                            }
-                        }
-                        cx.notify();
-                    }))),
-            )
-            .child(
-                Button::new(("diff-undo-cancel", eid))
-                    .xsmall()
-                    .ghost()
-                    .label("Cancel")
-                    .on_click(cx.listener(|this, _, window, cx| this.close_question(window, cx))),
-            )
-            .into_any_element();
-        let question = render_calm_banner_strip(
-            question,
-            palette.danger.opacity(0.28),
-            palette.danger.opacity(0.85),
-            buttons,
-            &palette,
-        );
+        let confirm = Button::new(("diff-undo-confirm", eid))
+            .debug_selector(|| "diff-undo-confirm".into())
+            .xsmall()
+            .danger()
+            .label(answer)
+            .on_click(first_click(cx.listener(|this, _, window, cx| {
+                this.focus.focus(window, cx);
+                let undo = this.confirm_undo.take();
+                if !this.refuse_unsaved_edits(cx) {
+                    this.undo(undo, cx);
+                }
+                cx.notify();
+            })));
+        let cancel = Button::new(("diff-undo-cancel", eid))
+            .xsmall()
+            .ghost()
+            .label("Cancel")
+            .on_click(cx.listener(|this, _, window, cx| this.close_question(window, cx)));
+        let question = banner(&question, palette.danger, [confirm, cancel], palette);
         Some(
             div()
                 .track_focus(&self.question_focus)
                 .child(question)
                 .into_any_element(),
         )
+    }
+
+    fn undo(&mut self, undo: Option<Undo>, cx: &mut Context<Self>) {
+        match undo {
+            Some(Undo::Change(lines)) => self.use_change(lines, BlockAction::Undo, cx),
+            Some(Undo::File(shown, scope)) => {
+                let project_id = self.project_id.clone();
+                self.run_git("Discarded changes in", cx, move |runtime| {
+                    runtime.git_discard_shown_file(&project_id, &shown, scope)
+                });
+            }
+            None => {}
+        }
     }
 
     pub(super) fn close_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {

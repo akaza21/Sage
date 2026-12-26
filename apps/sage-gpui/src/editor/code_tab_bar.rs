@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, Hsla, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Editor;
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
@@ -11,7 +11,7 @@ use gpui_component::{Disableable as _, Sizable as _, h_flex};
 use crate::agent::{render_calm_banner_strip, render_calm_error_card};
 use crate::theme::SagePalette;
 
-use super::code_document::SaveReason;
+use super::code_document::{CodeDocument, SaveReason};
 use super::code_options::CodeOptions;
 use super::code_tab::CodeTabView;
 use super::marks_lane::{LANE_WIDTH_PX, marks_lane};
@@ -50,8 +50,7 @@ pub(super) fn render_code_body(
             .into_any_element()
     } else {
         let options = &view.options;
-        let path = &document.resource.relative_path;
-        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+        let name = file_basename(&document.resource.relative_path).to_owned();
         div()
             .debug_selector(|| "code-tab-editor-body".into())
             .relative()
@@ -85,115 +84,85 @@ pub(super) fn render_code_body(
     }
 }
 
-pub(super) fn render_conflict_banner(
-    msg: String,
-    can_overwrite: bool,
-    saving: bool,
+fn document_button(
+    name: &'static str,
+    label: &'static str,
+    run: fn(&mut CodeDocument, &mut Context<CodeDocument>),
+    cx: &Context<CodeTabView>,
+) -> Button {
+    Button::new((name, cx.entity_id()))
+        .debug_selector(move || name.into())
+        .xsmall()
+        .ghost()
+        .label(label)
+        .on_click(cx.listener(move |this, _, _, cx| this.in_document(cx, run)))
+}
+
+pub(super) fn banner(
+    words: &str,
+    color: Hsla,
+    buttons: impl IntoIterator<Item = Button>,
     palette: SagePalette,
-    cx: &mut Context<CodeTabView>,
 ) -> AnyElement {
-    let eid = cx.entity_id();
-    let actions = h_flex()
-        .gap_1()
-        .flex_shrink_0()
-        .when(can_overwrite, |r| {
-            r.child(
-                Button::new(("code-overwrite-disk", eid))
-                    .debug_selector(|| "code-overwrite-disk".into())
-                    .xsmall()
-                    .primary()
-                    .disabled(saving)
-                    .label(if saving {
-                        "Overwriting…"
-                    } else {
-                        "Keep mine (Overwrite)"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.document
-                            .update(cx, |document, cx| document.overwrite_on_conflict(cx));
-                    })),
-            )
-        })
-        .child(
-            Button::new(("code-reload-disk", eid))
-                .debug_selector(|| "code-reload-disk".into())
-                .xsmall()
-                .ghost()
-                .disabled(saving)
-                .label("Reload from disk")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.document
-                        .update(cx, |document, cx| document.reload_from_disk(cx));
-                })),
-        )
-        .into_any_element();
+    let buttons = h_flex().gap_1().flex_shrink_0().children(buttons);
     render_calm_banner_strip(
-        msg,
-        palette.warning.opacity(0.30),
-        palette.warning.opacity(0.90),
-        actions,
+        words.to_owned(),
+        color.opacity(0.30),
+        color.opacity(0.90),
+        buttons.into_any_element(),
         &palette,
     )
 }
 
-pub(super) fn render_deleted_banner(
+pub(super) fn render_conflict_banner(
+    is_gone: bool,
+    saving: bool,
     palette: SagePalette,
-    cx: &mut Context<CodeTabView>,
+    cx: &Context<CodeTabView>,
 ) -> AnyElement {
-    let write = Button::new(("code-write-again", cx.entity_id()))
-        .debug_selector(|| "code-write-again".into())
-        .xsmall()
-        .ghost()
-        .label("Write File Again")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.document
-                .update(cx, |document, cx| document.save(SaveReason::Asked, cx));
-        }));
-    render_calm_banner_strip(
-        "This file was deleted outside Sage. Its text is still here.".to_owned(),
-        palette.warning.opacity(0.30),
-        palette.warning.opacity(0.90),
-        write.into_any_element(),
-        &palette,
-    )
+    let words = if is_gone {
+        "This file was deleted outside Sage. Your text is still here. Choose Keep mine to write the file again."
+    } else {
+        "File changed on disk since opened. Overwrite disk with your edits or Reload."
+    };
+    let overwrite = if saving {
+        "Overwriting…"
+    } else {
+        "Keep mine (Overwrite)"
+    };
+    let keep = CodeDocument::overwrite_on_conflict;
+    let reload = CodeDocument::reload_from_disk;
+    let buttons = [
+        document_button("code-overwrite-disk", overwrite, keep, cx).primary(),
+        document_button("code-reload-disk", "Reload from disk", reload, cx),
+    ];
+    let buttons = buttons.map(|button| button.disabled(saving));
+    banner(words, palette.warning, buttons, palette)
+}
+
+pub(super) fn render_deleted_banner(palette: SagePalette, cx: &Context<CodeTabView>) -> AnyElement {
+    let words = "This file was deleted outside Sage. Its text is still here.";
+    let write = |document: &mut CodeDocument, cx: &mut Context<CodeDocument>| {
+        document.save(SaveReason::Asked, cx);
+    };
+    let button = document_button("code-write-again", "Write File Again", write, cx);
+    banner(words, palette.warning, [button], palette)
 }
 
 pub(super) fn render_revert_confirm_banner(
     palette: SagePalette,
-    cx: &mut Context<CodeTabView>,
+    cx: &Context<CodeTabView>,
 ) -> AnyElement {
-    let eid = cx.entity_id();
-    let actions = h_flex()
-        .gap_1()
-        .flex_shrink_0()
-        .child(
-            Button::new(("code-revert-confirm", eid))
-                .xsmall()
-                .danger()
-                .label("Discard & Revert")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.document
-                        .update(cx, |document, cx| document.reload_from_disk(cx));
-                })),
-        )
-        .child(
-            Button::new(("code-revert-cancel", eid))
-                .xsmall()
-                .ghost()
-                .label("Cancel")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.document
-                        .update(cx, |document, cx| document.ask_to_revert(false, cx));
-                })),
-        )
-        .into_any_element();
-    render_calm_banner_strip(
-        "Discard unsaved edits and revert to disk?".to_owned(),
-        palette.danger.opacity(0.28),
-        palette.danger.opacity(0.85),
-        actions,
-        &palette,
-    )
+    let words = "Discard unsaved edits and revert to disk?";
+    let revert = CodeDocument::reload_from_disk;
+    let cancel = |document: &mut CodeDocument, cx: &mut Context<CodeDocument>| {
+        document.ask_to_revert(false, cx);
+    };
+    let buttons = [
+        document_button("code-revert-confirm", "Discard & Revert", revert, cx).danger(),
+        document_button("code-revert-cancel", "Cancel", cancel, cx),
+    ];
+    banner(words, palette.danger, buttons, palette)
 }
 
 pub(super) fn infer_language(relative_path: &str) -> &'static str {

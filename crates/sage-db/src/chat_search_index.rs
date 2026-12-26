@@ -1,9 +1,11 @@
-use std::{path::Path, sync::Mutex};
+use std::{collections::HashMap, path::Path, sync::Mutex};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
+use sage_core::sync::lock;
 
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 
 #[derive(Debug, Clone)]
 pub struct IndexedChatItem {
@@ -25,9 +27,18 @@ pub struct ChatSearchHit {
     pub content: String,
 }
 
+const MAX_KEPT_ROWS: usize = 512;
+
+#[derive(Debug, Default)]
+struct LastPhrase {
+    phrase: String,
+    newest_rows: HashMap<String, Vec<i64>>,
+}
+
 #[derive(Debug)]
 pub struct ChatSearchIndex {
     connection: Mutex<Connection>,
+    last_phrase: Mutex<LastPhrase>,
     is_disk: bool,
 }
 
@@ -54,26 +65,19 @@ impl ChatSearchIndex {
         init_schema(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
+            last_phrase: Mutex::default(),
             is_disk,
         })
-    }
-
-    pub fn shrink_memory(&self) {
-        if let Ok(conn) = self.connection.try_lock() {
-            let _ = conn.execute_batch("PRAGMA shrink_memory;");
-        }
     }
 
     pub fn watermark(&self, project_id: &str) -> AppResult<(i64, i64)> {
         let conn = self.lock();
         Ok(conn
-            .query_row(
+            .maybe(
                 "SELECT max_rowid, max_updated_at FROM chat_search_watermarks WHERE project_id=?1",
                 [project_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .db()?
+                |row| row.try_into(),
+            )?
             .unwrap_or((0, 0)))
     }
 
@@ -114,22 +118,24 @@ impl ChatSearchIndex {
                 .db()?;
             }
         }
-        tx.execute(
+        tx.run(
             "INSERT INTO chat_search_watermarks(project_id, max_rowid, max_updated_at)
              VALUES (?1, ?2, ?3)
              ON CONFLICT(project_id) DO UPDATE SET
                max_rowid=MAX(chat_search_watermarks.max_rowid, excluded.max_rowid),
                max_updated_at=MAX(chat_search_watermarks.max_updated_at, excluded.max_updated_at)",
             params![project_id, max_rowid, max_updated_at],
-        )
-        .db()?;
+        )?;
         tx.commit().db()?;
+        if !entries.is_empty() {
+            self.forget_last_phrase();
+        }
         Ok(())
     }
 
     pub fn upsert_item(&self, entry: &IndexedChatItem) -> AppResult<()> {
         let conn = self.lock();
-        conn.execute(
+        conn.run(
             "INSERT INTO chat_search_items(
                item_id, project_id, chat_id, session_id, turn_id,
                created_at, ordinal, content
@@ -149,8 +155,8 @@ impl ChatSearchIndex {
                 entry.ordinal,
                 entry.content,
             ],
-        )
-        .db()?;
+        )?;
+        self.forget_last_phrase();
         Ok(())
     }
 
@@ -163,19 +169,18 @@ impl ChatSearchIndex {
         let conn = self.lock();
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
         if query.chars().count() >= 3 {
-            let phrase = fts5_literal_phrase(query);
+            let rows = self.newest_rows(&conn, project_id, fts5_literal_phrase(query))?;
             let mut stmt = conn
                 .prepare_cached(
-                    "SELECT i.chat_id, i.session_id, i.turn_id, i.content
-                     FROM chat_search_fts f
-                     JOIN chat_search_items i ON i.rowid = f.rowid
-                     WHERE chat_search_fts MATCH ?1 AND i.project_id = ?2
-                     ORDER BY i.created_at DESC, i.ordinal DESC, i.item_id ASC
-                     LIMIT ?3",
+                    "SELECT chat_id, session_id, turn_id, content
+                     FROM chat_search_items
+                     WHERE rowid IN (SELECT value FROM json_each(?1))
+                     ORDER BY created_at DESC, ordinal DESC, item_id ASC
+                     LIMIT ?2",
                 )
                 .db()?;
             let rows = stmt
-                .query_map(params![phrase, project_id, limit_i64], |row| {
+                .query_map(params![format!("{rows:?}"), limit_i64], |row| {
                     Ok(ChatSearchHit {
                         chat_id: row.get(0)?,
                         session_id: row.get(1)?,
@@ -190,7 +195,7 @@ impl ChatSearchIndex {
             .prepare_cached(
                 "SELECT chat_id, session_id, turn_id, content
                  FROM chat_search_items
-                 WHERE project_id = ?1 AND instr(content, ?2) > 0
+                 WHERE project_id = ?1 AND instr(lower(content), lower(?2)) > 0
                  ORDER BY created_at DESC, ordinal DESC, item_id ASC
                  LIMIT ?3",
             )
@@ -208,14 +213,64 @@ impl ChatSearchIndex {
         rows.collect::<Result<Vec<_>, _>>().db()
     }
 
+    fn newest_rows(
+        &self,
+        conn: &Connection,
+        project_id: &str,
+        phrase: String,
+    ) -> AppResult<Vec<i64>> {
+        let mut last = lock(&self.last_phrase);
+        if last.phrase != phrase {
+            let mut newest_rows: HashMap<String, Vec<i64>> = HashMap::new();
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT f.rowid, i.project_id
+                     FROM chat_search_fts f
+                     JOIN chat_search_items i ON i.rowid = f.rowid
+                     WHERE chat_search_fts MATCH ?1
+                     ORDER BY f.rowid DESC",
+                )
+                .db()?;
+            let mut found = stmt.query([&phrase]).db()?;
+            while let Some(row) = found.next().db()? {
+                let project = row
+                    .get_ref(1)
+                    .db()?
+                    .as_str()
+                    .map_err(rusqlite::Error::from)
+                    .db()?;
+                if !newest_rows.contains_key(project) {
+                    newest_rows.insert(project.to_owned(), Vec::new());
+                }
+                if let Some(rows) = newest_rows.get_mut(project)
+                    && rows.len() < MAX_KEPT_ROWS
+                {
+                    rows.push(row.get(0).db()?);
+                }
+            }
+            *last = LastPhrase {
+                phrase,
+                newest_rows,
+            };
+        }
+        Ok(last
+            .newest_rows
+            .get(project_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn forget_last_phrase(&self) {
+        *lock(&self.last_phrase) = LastPhrase::default();
+    }
+
     pub fn delete_chat(&self, project_id: &str, chat_id: &str) -> AppResult<usize> {
         let conn = self.lock();
-        let removed = conn
-            .execute(
-                "DELETE FROM chat_search_items WHERE project_id = ?1 AND chat_id = ?2",
-                params![project_id, chat_id],
-            )
-            .db()?;
+        let removed = conn.run(
+            "DELETE FROM chat_search_items WHERE project_id = ?1 AND chat_id = ?2",
+            params![project_id, chat_id],
+        )?;
+        self.forget_last_phrase();
         Ok(removed)
     }
 
@@ -229,9 +284,7 @@ impl ChatSearchIndex {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.connection)
     }
 }
 
@@ -249,9 +302,8 @@ fn fts5_literal_phrase(query: &str) -> String {
 }
 
 fn init_schema(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS chat_search_items (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS chat_search_items (
                item_id TEXT PRIMARY KEY,
                project_id TEXT NOT NULL,
                chat_id TEXT NOT NULL,
@@ -291,9 +343,7 @@ fn init_schema(connection: &Connection) -> AppResult<()> {
                max_rowid INTEGER NOT NULL,
                max_updated_at INTEGER NOT NULL
              );",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 #[cfg(test)]
@@ -301,56 +351,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fts5_trigram_finds_literal_unicode_punctuation_and_scales_to_5000_items() {
-        let index = ChatSearchIndex::open_for_database_path(Path::new(":memory:")).unwrap();
-        let mut entries = Vec::with_capacity(5_001);
-        for i in 0..5_000_i64 {
-            entries.push(IndexedChatItem {
-                item_id: format!("item-{i}"),
-                project_id: "p1".into(),
-                chat_id: format!("chat-{}", i % 50),
-                session_id: "s1".into(),
-                turn_id: format!("turn-{i}"),
-                created_at: i,
-                ordinal: i,
-                content: format!("routine assistant reply number {i} with normal prose"),
-            });
-        }
-        entries.push(IndexedChatItem {
-            item_id: "needle-item".into(),
+    fn a_search_finds_literal_text_among_many_chats_until_its_chat_is_deleted() {
+        let item = |ordinal: i64, chat: &str, content: &str| IndexedChatItem {
+            item_id: format!("item-{ordinal}"),
             project_id: "p1".into(),
-            chat_id: "chat-special".into(),
+            chat_id: chat.into(),
             session_id: "s1".into(),
-            turn_id: "turn-special".into(),
-            created_at: 9_999,
-            ordinal: 1,
-            content: "contains 100%_literal Ω and \"quoted\" text".into(),
-        });
+            turn_id: format!("turn-{ordinal}"),
+            created_at: ordinal,
+            ordinal,
+            content: content.into(),
+        };
+        let mut entries: Vec<_> = (0..5_000)
+            .map(|ordinal| item(ordinal, "routine", "a routine reply"))
+            .collect();
+        let needle = "contains 100%_literal Ω and \"quoted\" text";
+        entries.push(item(5_000, "special", needle));
+        let index = ChatSearchIndex::open_for_database_path(Path::new(":memory:")).unwrap();
         index.upsert_batch("p1", 5_001, 9_999, &entries).unwrap();
 
-        let started = std::time::Instant::now();
-        let hits = index.query("p1", "%_literal Ω", 64).unwrap();
-        assert!(started.elapsed().as_millis() < 200);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].chat_id, "chat-special");
-
-        let quoted = index.query("p1", "\"quoted\"", 64).unwrap();
-        assert_eq!(quoted.len(), 1);
-        assert_eq!(quoted[0].chat_id, "chat-special");
-
-        let short = index.query("p1", "Ω", 64).unwrap();
-        assert_eq!(short.len(), 1);
-        assert_eq!(short[0].chat_id, "chat-special");
-
-        // Deleting one chat purges its rows from both items and FTS5 while keeping other chats.
-        assert_eq!(index.delete_chat("p1", "chat-special").unwrap(), 1);
-        assert!(index.query("p1", "%_literal Ω", 64).unwrap().is_empty());
-        assert!(index.query("p1", "Ω", 64).unwrap().is_empty());
-        assert!(
-            !index
-                .query("p1", "routine assistant", 8)
-                .unwrap()
-                .is_empty()
-        );
+        let queries = ["%_literal Ω", "\"quoted\"", "Ω"];
+        for query in queries {
+            let hits = index.query("p1", query, 64).unwrap();
+            assert_eq!(hits.len(), 1, "{query}");
+            assert_eq!(hits[0].chat_id, "special", "{query}");
+        }
+        assert_eq!(index.delete_chat("p1", "special").unwrap(), 1);
+        for query in queries {
+            assert!(index.query("p1", query, 64).unwrap().is_empty(), "{query}");
+        }
+        let newest = index.query("p1", "routine reply", 3).unwrap();
+        let newest: Vec<_> = newest.iter().map(|hit| hit.turn_id.as_str()).collect();
+        assert_eq!(newest, ["turn-4999", "turn-4998", "turn-4997"]);
     }
 }

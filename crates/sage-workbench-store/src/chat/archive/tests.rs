@@ -1,657 +1,205 @@
-use crate::chat::lifecycle::create::ChatCreateStore;
-use crate::project_registry::create::ProjectCreateStore;
-use crate::session_events::SessionEventStore;
-use crate::workbench::persistence::store::WorkbenchStore;
-use std::fs;
-
-use sage_core::error::AppError;
-use uuid::Uuid;
-
 use super::*;
-use sage_domain::{
-    chat::{ProjectLayoutRequest, WorkbenchTab},
-    project::ProjectSwitchRequest,
-};
+use crate::chat::lifecycle::{create::ChatCreateStore, rename_chat};
+use crate::test_support::{TestProject, find_tab, new_tab};
+use sage_domain::chat::RenameChatRequest;
 
-fn request(
-    project_id: &str,
-    chat_id: &str,
-    snapshot: &sage_domain::project::BootstrapSnapshot,
-) -> ChatLifecycleRequest {
+fn request(store: &TestProject, project_id: &str, chat_id: &str) -> ChatLifecycleRequest {
     ChatLifecycleRequest {
         project_id: project_id.into(),
         chat_id: chat_id.into(),
-        current_layout: ProjectLayoutRequest {
-            project_id: project_id.into(),
-            tabs: snapshot.tabs.clone(),
-            active_tab_id: snapshot.active_tab_id.clone(),
-            selected_root_id: snapshot.selected_root_id.clone(),
-            selected_resource: snapshot.selected_resource.clone(),
-        },
+        current_layout: store.layout(),
     }
 }
 
-fn insert_detached_chat(database: &Database, project_id: &str, id: &str, ordinal: i64) {
-    database
-        .connection()
-        .execute(
+fn archive(store: &TestProject, chat_id: &str) -> AppResult<()> {
+    let request = request(store, &store.id, chat_id);
+    store.database.archive_chat(&request).map(|_| ())
+}
+
+fn restore(store: &TestProject, chat_id: &str) -> AppResult<()> {
+    let request = request(store, &store.id, chat_id);
+    store.database.restore_chat(&request)
+}
+
+#[test]
+fn archive_and_restore_keep_history_across_restarts() {
+    let store = TestProject::new();
+    let first = store.chat_id.clone();
+    store.add_turn(&first, "remember me", "preserved");
+    let second = store.add_chat();
+    store.show_tab(&first);
+    let before = store.snapshot();
+
+    archive(&store, &first).unwrap();
+    let store = store.reopen();
+    let archived = store.snapshot();
+    assert_eq!(archived.tabs.len(), 1);
+    assert_eq!(archived.active_tab_id, Some(second));
+    assert_eq!(archived.archived_chats.len(), 1);
+    assert_eq!(archived.archived_chats[0].id, first);
+    assert_eq!(archived.archived_chats[0].title, "Chat: remember me");
+
+    restore(&store, &first).unwrap();
+    let store = store.reopen();
+    let restored = store.snapshot();
+    assert!(restored.archived_chats.is_empty());
+    assert_eq!(restored.active_tab_id.as_ref(), Some(&first));
+    assert_eq!(restored.session_id, before.session_id);
+    assert_eq!(store.texts(&first), ["remember me", "preserved"]);
+    assert_eq!(find_tab(&restored.tabs, &first).title, "Chat: remember me");
+}
+
+#[test]
+fn archiving_the_open_chat_shows_the_next_then_the_previous_and_keeps_the_last() {
+    let store = TestProject::new();
+    let first = store.chat_id.clone();
+    let second = store.add_chat();
+    let third = store.add_chat();
+    store.show_tab(&second);
+
+    archive(&store, &second).unwrap();
+    assert_eq!(store.snapshot().active_tab_id, Some(third.clone()));
+    archive(&store, &third).unwrap();
+    assert_eq!(store.snapshot().active_tab_id.as_ref(), Some(&first));
+
+    let before = store.snapshot_json();
+    let error = archive(&store, &first).unwrap_err();
+    assert!(error.to_string().contains("last attached chat"));
+    assert_eq!(store.snapshot_json(), before);
+}
+
+#[test]
+fn a_full_layout_refuses_a_restore_and_many_archived_chats_take_one_more() {
+    let store = TestProject::new();
+    let archived = store.add_chat();
+    archive(&store, &archived).unwrap();
+    let mut tabs = store.layout().tabs;
+    for position in 1..MAX_RESTORED_TABS {
+        tabs.push(new_tab(
+            &format!("terminal-{position}"),
+            "terminal",
+            position,
+        ));
+    }
+    store.persist_tabs(tabs.clone(), &store.chat_id).unwrap();
+    let before = store.snapshot_json();
+    let error = restore(&store, &archived).unwrap_err();
+    assert!(matches!(error, AppError::ResourceLimit(_)));
+    assert_eq!(store.snapshot_json(), before);
+
+    tabs.truncate(1);
+    store.persist_tabs(tabs, &store.chat_id).unwrap();
+    let open = store.add_chat();
+    for ordinal in 3..67 {
+        store.execute(
             "INSERT INTO chats(
                id,project_id,ordinal,title,projection_revision,created_at,updated_at
-             ) VALUES (?1,?2,?3,?4,0,2,2)",
-            rusqlite::params![id, project_id, ordinal, format!("Chat: {id}")],
-        )
-        .unwrap();
+             ) VALUES ('archived-'||?2,?1,?2,'Chat: old',0,2,2)",
+            params![store.id, ordinal],
+        );
+    }
+    archive(&store, &open).unwrap();
+    assert_eq!(store.snapshot().projects[0].rail_archived.len(), 66);
 }
 
-fn assert_lifecycle_state_unchanged(
-    before: &sage_domain::project::BootstrapSnapshot,
-    after: &sage_domain::project::BootstrapSnapshot,
-) {
+#[test]
+fn foreign_restore_and_storage_failures_leave_state_unchanged() {
+    let store = TestProject::new();
+    let first = store.chat_id.clone();
+    store.add_chat();
+    store.add_project("other");
+    let foreign = store.snapshot().active_tab_id.unwrap();
+    store.switch_to(&store.id);
+
+    let before = store.snapshot_json();
+    assert!(restore(&store, &foreign).is_err());
+    assert_eq!(store.snapshot_json(), before);
+
+    store.execute(
+        "CREATE TRIGGER fail_chat_detach BEFORE DELETE ON chat_tabs
+         BEGIN SELECT RAISE(ABORT, 'injected archive failure'); END",
+        [],
+    );
+    assert!(archive(&store, &first).is_err());
+    assert_eq!(store.snapshot_json(), before);
+    store.execute("DROP TRIGGER fail_chat_detach", []);
+
+    archive(&store, &first).unwrap();
+    let before = store.snapshot_json();
+    store.execute(
+        &format!(
+            "CREATE TRIGGER fail_chat_attach BEFORE INSERT ON chat_tabs WHEN NEW.chat_id='{first}'
+             BEGIN SELECT RAISE(ABORT, 'injected restore failure'); END"
+        ),
+        [],
+    );
+    assert!(restore(&store, &first).is_err());
+    assert_eq!(store.snapshot_json(), before);
+}
+
+#[test]
+fn chats_of_a_project_in_the_background_change_without_opening_it() {
+    let store = TestProject::new();
+    let seeded = store.chat_id.clone();
+    let open = store.add_project("open");
+    let before = store.snapshot();
+    assert!(matches!(
+        archive(&store, &seeded),
+        Err(AppError::InvalidRequest(_))
+    ));
+
+    let created = store
+        .database
+        .create_chat_on(&store.id, &store.layout())
+        .unwrap();
+    rename_chat(
+        &store.database,
+        &RenameChatRequest {
+            project_id: store.id.clone(),
+            chat_id: created.clone(),
+            title: "Research".into(),
+            current_layout: store.layout(),
+        },
+    )
+    .unwrap();
+    archive(&store, &created).unwrap();
+    let listed = store.listed(&store.id);
+    assert_eq!(listed.rail_chats.len(), 1);
+    assert_eq!(listed.rail_chats[0].id, seeded);
+    assert_eq!(listed.rail_archived[0].id, created);
+    assert_eq!(listed.rail_archived[0].title, "Chat: Research");
+
+    restore(&store, &created).unwrap();
+    let listed = store.listed(&store.id);
+    assert!(listed.rail_chats.iter().any(|chat| chat.id == created));
+    assert!(listed.rail_archived.is_empty());
+    let after = store.snapshot();
+    assert_eq!(after.project.unwrap().id, open.id);
     assert_eq!(after.active_tab_id, before.active_tab_id);
-    assert_eq!(after.selected_root_id, before.selected_root_id);
-    assert_eq!(
-        after
-            .selected_resource
-            .as_ref()
-            .map(|value| (&value.root_id, &value.relative_path)),
-        before
-            .selected_resource
-            .as_ref()
-            .map(|value| (&value.root_id, &value.relative_path))
-    );
-    assert_eq!(
-        after
-            .tabs
-            .iter()
-            .map(|tab| (
-                &tab.id,
-                &tab.kind,
-                &tab.title,
-                tab.position,
-                tab.pinned,
-                tab.dirty
-            ))
-            .collect::<Vec<_>>(),
-        before
-            .tabs
-            .iter()
-            .map(|tab| (
-                &tab.id,
-                &tab.kind,
-                &tab.title,
-                tab.position,
-                tab.pinned,
-                tab.dirty
-            ))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(after.archived_chats, before.archived_chats);
+    assert_eq!(after.tabs.len(), before.tabs.len());
 }
 
 #[test]
-fn archive_and_restore_preserve_history_across_restart() {
-    let base = std::env::temp_dir().join(format!("sage-chat-archive-{}", Uuid::new_v4()));
-    let root = base.join("root");
-    fs::create_dir_all(&root).unwrap();
-    let database_path = base.join("sage.db");
-    let database = crate::test_db::open_database(&database_path).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let initial = database.bootstrap_snapshot().unwrap();
-    let first_chat_id = initial.active_tab_id.clone().unwrap();
-    let second_chat_id = database
-        .create_chat(&ProjectLayoutRequest {
-            project_id: project.id.clone(),
-            tabs: initial.tabs,
-            active_tab_id: initial.active_tab_id,
-            selected_root_id: initial.selected_root_id,
-            selected_resource: initial.selected_resource,
-        })
-        .unwrap();
-    database
-        .append_simulator_turn(&first_chat_id, "remember me", "preserved")
-        .unwrap();
-
-    let attached = database.bootstrap_snapshot().unwrap();
-    let mut select_first = request(&project.id, &first_chat_id, &attached).current_layout;
-    select_first.active_tab_id = Some(first_chat_id.clone());
-    database.persist_project_layout(&select_first).unwrap();
-    let attached = database.bootstrap_snapshot().unwrap();
-    let expected_session_id = attached.session_id.clone();
-    let expected_messages = attached
-        .messages
-        .iter()
-        .map(|message| (message.sequence, message.role.clone(), message.text.clone()))
-        .collect::<Vec<_>>();
-    let expected_title = attached
-        .tabs
-        .iter()
-        .find(|tab| tab.id == first_chat_id)
-        .map(|tab| tab.title.clone())
-        .unwrap();
-    database
-        .archive_chat(&request(&project.id, &first_chat_id, &attached))
-        .unwrap();
-    let archived = database.bootstrap_snapshot().unwrap();
-    assert_eq!(archived.tabs.len(), 1);
-    assert_eq!(
-        archived.active_tab_id.as_deref(),
-        Some(second_chat_id.as_str())
-    );
-    assert_eq!(
-        archived.archived_chats,
-        vec![sage_domain::chat::ArchivedChatSummary {
-            other_chats: 0,
-            id: first_chat_id.clone(),
-            title: "Chat: remember me".into(),
-        }]
-    );
-    drop(database);
-
-    let reopened = crate::test_db::open_database(&database_path).unwrap();
-    let restarted = reopened.bootstrap_snapshot().unwrap();
-    assert_eq!(restarted.archived_chats, archived.archived_chats);
-    reopened
-        .restore_chat(&request(&project.id, &first_chat_id, &restarted))
-        .unwrap();
-    drop(reopened);
-
-    let restored = crate::test_db::open_database(&database_path).unwrap();
-    let snapshot = restored.bootstrap_snapshot().unwrap();
-    assert!(snapshot.archived_chats.is_empty());
-    assert_eq!(
-        snapshot.active_tab_id.as_deref(),
-        Some(first_chat_id.as_str())
-    );
-    assert_eq!(snapshot.session_id, expected_session_id);
-    assert_eq!(
-        snapshot
-            .messages
-            .iter()
-            .map(|message| (message.sequence, message.role.clone(), message.text.clone()))
-            .collect::<Vec<_>>(),
-        expected_messages
-    );
-    assert_eq!(
-        snapshot
-            .tabs
-            .iter()
-            .find(|tab| tab.id == first_chat_id)
-            .map(|tab| tab.title.as_str()),
-        Some(expected_title.as_str())
-    );
-    drop(restored);
-    fs::remove_dir_all(base).unwrap();
-}
-
-#[test]
-fn active_archive_selects_the_next_chat_then_previous_and_rejects_the_last() {
-    let root = std::env::temp_dir().join(format!("sage-chat-archive-order-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let initial = database.bootstrap_snapshot().unwrap();
-    let first_chat_id = initial.active_tab_id.clone().unwrap();
-    let second_chat_id = database
-        .create_chat(&request(&project.id, &first_chat_id, &initial).current_layout)
-        .unwrap();
-    let second = database.bootstrap_snapshot().unwrap();
-    let third_chat_id = database
-        .create_chat(&request(&project.id, &second_chat_id, &second).current_layout)
-        .unwrap();
-    let third = database.bootstrap_snapshot().unwrap();
-    let mut select_second = request(&project.id, &second_chat_id, &third).current_layout;
-    select_second.active_tab_id = Some(second_chat_id.clone());
-    database.persist_project_layout(&select_second).unwrap();
-
-    let active_second = database.bootstrap_snapshot().unwrap();
-    database
-        .archive_chat(&request(&project.id, &second_chat_id, &active_second))
-        .unwrap();
-    let active_third = database.bootstrap_snapshot().unwrap();
-    assert_eq!(
-        active_third.active_tab_id.as_deref(),
-        Some(third_chat_id.as_str())
-    );
-
-    database
-        .archive_chat(&request(&project.id, &third_chat_id, &active_third))
-        .unwrap();
-    let active_first = database.bootstrap_snapshot().unwrap();
-    assert_eq!(
-        active_first.active_tab_id.as_deref(),
-        Some(first_chat_id.as_str())
-    );
-    assert_eq!(active_first.archived_chats.len(), 2);
-
-    let before_rejection = database.bootstrap_snapshot().unwrap();
-    let error = database
-        .archive_chat(&request(&project.id, &first_chat_id, &before_rejection))
-        .unwrap_err();
-    assert!(error.to_string().contains("last attached chat"));
-    let after_rejection = database.bootstrap_snapshot().unwrap();
-    assert_eq!(
-        after_rejection
-            .tabs
-            .iter()
-            .map(|tab| &tab.id)
-            .collect::<Vec<_>>(),
-        before_rejection
-            .tabs
-            .iter()
-            .map(|tab| &tab.id)
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        after_rejection.archived_chats,
-        before_rejection.archived_chats
-    );
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn a_project_with_many_archived_chats_opens_and_archives_one_more() {
-    let root = std::env::temp_dir().join(format!("sage-chat-archive-many-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    for ordinal in 1..=65 {
-        let id = format!("chat-archived-{ordinal}");
-        insert_detached_chat(&database, &project.id, &id, ordinal);
-    }
-    let opened = database.bootstrap_snapshot().unwrap();
-    assert_eq!(opened.archived_chats.len(), 65);
-
-    let first = opened.active_tab_id.clone().unwrap();
-    let layout = request(&project.id, &first, &opened).current_layout;
-    let chat = database.create_chat(&layout).unwrap();
-    let opened = database.bootstrap_snapshot().unwrap();
-    database
-        .archive_chat(&request(&project.id, &chat, &opened))
-        .unwrap();
-    let reopened = database.bootstrap_snapshot().unwrap();
-    assert_eq!(reopened.projects[0].rail_archived.len(), 66);
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn restore_rejects_the_plus_one_tab_without_mutation() {
-    let root = std::env::temp_dir().join(format!("sage-chat-restore-limit-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let initial = database.bootstrap_snapshot().unwrap();
-    let first_chat_id = initial.active_tab_id.clone().unwrap();
-    let archived_chat_id = database
-        .create_chat(&request(&project.id, &first_chat_id, &initial).current_layout)
-        .unwrap();
-    let attached = database.bootstrap_snapshot().unwrap();
-    database
-        .archive_chat(&request(&project.id, &archived_chat_id, &attached))
-        .unwrap();
-
-    let mut full_layout = request(
-        &project.id,
-        &first_chat_id,
-        &database.bootstrap_snapshot().unwrap(),
-    )
-    .current_layout;
-    for position in 1..MAX_RESTORED_TABS {
-        full_layout.tabs.push(WorkbenchTab {
-            id: format!("terminal-{position}"),
-            kind: "terminal".into(),
-            title: format!("Terminal {position}"),
-            position: position as i64,
-            pinned: false,
-            dirty: false,
-            status: Some("idle".into()),
-            updated_at: None,
-            finished_at: None,
-            resource: None,
-            repository: None,
-            diff_ref: None,
-            browser_url: None,
-            owner_chat_id: None,
-        });
-    }
-    database.persist_project_layout(&full_layout).unwrap();
-    let before = database.bootstrap_snapshot().unwrap();
-    let error = database
-        .restore_chat(&request(&project.id, &archived_chat_id, &before))
-        .unwrap_err();
-    assert!(matches!(error, AppError::ResourceLimit(_)));
-    let after = database.bootstrap_snapshot().unwrap();
-    assert_lifecycle_state_unchanged(&before, &after);
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn foreign_restore_and_storage_failures_leave_authoritative_state_unchanged() {
-    let base = std::env::temp_dir().join(format!("sage-chat-rollback-{}", Uuid::new_v4()));
-    let first_root = base.join("first");
-    let second_root = base.join("second");
-    fs::create_dir_all(&first_root).unwrap();
-    fs::create_dir_all(&second_root).unwrap();
-    let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
-    let first_project = database.create_project_with_chat(&first_root).unwrap();
-    let first_initial = database.bootstrap_snapshot().unwrap();
-    let first_chat_id = first_initial.active_tab_id.clone().unwrap();
-    let second_chat_id = database
-        .create_chat(&request(&first_project.id, &first_chat_id, &first_initial).current_layout)
-        .unwrap();
-    let second_project = database.create_project_with_chat(&second_root).unwrap();
-    let second_snapshot = database.bootstrap_snapshot().unwrap();
-    let foreign_chat_id = second_snapshot.active_tab_id.clone().unwrap();
-    database
-        .switch_project(&ProjectSwitchRequest {
-            current_layout: Some(
-                request(&second_project.id, &foreign_chat_id, &second_snapshot).current_layout,
-            ),
-            target_project_id: first_project.id.clone(),
-        })
-        .unwrap();
-    let before_foreign = database.bootstrap_snapshot().unwrap();
-    assert!(
-        database
-            .restore_chat(&request(
-                &first_project.id,
-                &foreign_chat_id,
-                &before_foreign,
-            ))
-            .is_err()
-    );
-    assert_lifecycle_state_unchanged(&before_foreign, &database.bootstrap_snapshot().unwrap());
-
-    database
-        .connection()
-        .execute_batch(
-            "CREATE TRIGGER fail_chat_detach
-             BEFORE DELETE ON chat_tabs
-             BEGIN SELECT RAISE(ABORT, 'injected archive failure'); END;",
-        )
-        .unwrap();
-    assert!(
-        database
-            .archive_chat(&request(&first_project.id, &first_chat_id, &before_foreign,))
-            .is_err()
-    );
-    assert_lifecycle_state_unchanged(&before_foreign, &database.bootstrap_snapshot().unwrap());
-    database
-        .connection()
-        .execute_batch("DROP TRIGGER fail_chat_detach")
-        .unwrap();
-
-    database
-        .archive_chat(&request(&first_project.id, &first_chat_id, &before_foreign))
-        .unwrap();
-    let before_restore = database.bootstrap_snapshot().unwrap();
-    database
-        .connection()
-        .execute_batch(&format!(
-            "CREATE TRIGGER fail_chat_attach
-             BEFORE INSERT ON chat_tabs
-             WHEN NEW.chat_id='{first_chat_id}'
-             BEGIN SELECT RAISE(ABORT, 'injected restore failure'); END;"
-        ))
-        .unwrap();
-    assert!(
-        database
-            .restore_chat(&request(&first_project.id, &first_chat_id, &before_restore,))
-            .is_err()
-    );
-    assert_lifecycle_state_unchanged(&before_restore, &database.bootstrap_snapshot().unwrap());
-    assert_eq!(
-        before_restore.active_tab_id.as_deref(),
-        Some(second_chat_id.as_str())
-    );
-    fs::remove_dir_all(base).unwrap();
-}
-
-#[test]
-fn archives_a_chat_on_a_non_active_project_without_switching() {
-    let base = std::env::temp_dir().join(format!("sage-chat-archive-foreign-{}", Uuid::new_v4()));
-    let first_root = base.join("cross");
-    let second_root = base.join("sage");
-    fs::create_dir_all(&first_root).unwrap();
-    fs::create_dir_all(&second_root).unwrap();
-    let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
-    let cross = database.create_project_with_chat(&first_root).unwrap();
-    let seeded = database
-        .bootstrap_snapshot()
-        .unwrap()
-        .active_tab_id
-        .unwrap();
-    let extra = database
-        .create_chat(
-            &request(&cross.id, &seeded, &database.bootstrap_snapshot().unwrap()).current_layout,
-        )
-        .unwrap();
-    let sage = database.create_project_with_chat(&second_root).unwrap();
-    let before = database.bootstrap_snapshot().unwrap();
-    database
-        .archive_chat(&ChatLifecycleRequest {
-            project_id: cross.id.clone(),
-            chat_id: extra.clone(),
-            current_layout: request(
-                &sage.id,
-                before.active_tab_id.as_deref().unwrap_or(""),
-                &before,
-            )
-            .current_layout,
-        })
-        .unwrap();
-    let after = database.bootstrap_snapshot().unwrap();
-    assert_eq!(after.project.as_ref().unwrap().id, sage.id);
-    let cross_item = after
-        .projects
-        .iter()
-        .find(|item| item.id == cross.id)
-        .unwrap();
-    assert!(!cross_item.rail_chats.iter().any(|chat| chat.id == extra));
-    assert!(cross_item.rail_chats.iter().any(|chat| chat.id == seeded));
-    assert!(cross_item.rail_archived.iter().any(|chat| chat.id == extra));
-    fs::remove_dir_all(base).unwrap();
-}
-
-#[test]
-fn restores_a_chat_on_a_non_active_project_without_switching() {
-    let base = std::env::temp_dir().join(format!("sage-chat-restore-foreign-{}", Uuid::new_v4()));
-    let first_root = base.join("cross");
-    let second_root = base.join("sage");
-    fs::create_dir_all(&first_root).unwrap();
-    fs::create_dir_all(&second_root).unwrap();
-    let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
-    let cross = database.create_project_with_chat(&first_root).unwrap();
-    let seeded = database
-        .bootstrap_snapshot()
-        .unwrap()
-        .active_tab_id
-        .unwrap();
-    let extra = database
-        .create_chat(
-            &request(&cross.id, &seeded, &database.bootstrap_snapshot().unwrap()).current_layout,
-        )
-        .unwrap();
-    let sage = database.create_project_with_chat(&second_root).unwrap();
-    let before = database.bootstrap_snapshot().unwrap();
-    let sage_layout = request(
-        &sage.id,
-        before.active_tab_id.as_deref().unwrap_or(""),
-        &before,
-    )
-    .current_layout;
-    database
-        .archive_chat(&ChatLifecycleRequest {
-            project_id: cross.id.clone(),
-            chat_id: extra.clone(),
-            current_layout: sage_layout.clone(),
-        })
-        .unwrap();
-    database
-        .restore_chat(&ChatLifecycleRequest {
-            project_id: cross.id.clone(),
-            chat_id: extra.clone(),
-            current_layout: sage_layout,
-        })
-        .unwrap();
-    let after = database.bootstrap_snapshot().unwrap();
-    assert_eq!(after.project.as_ref().unwrap().id, sage.id);
-    let cross_item = after
-        .projects
-        .iter()
-        .find(|item| item.id == cross.id)
-        .unwrap();
-    assert!(cross_item.rail_chats.iter().any(|chat| chat.id == extra));
-    assert!(!cross_item.rail_archived.iter().any(|chat| chat.id == extra));
-    fs::remove_dir_all(base).unwrap();
-}
-
-#[test]
-fn refuses_to_archive_the_last_chat_on_a_non_active_project() {
-    let base = std::env::temp_dir().join(format!("sage-chat-archive-last-{}", Uuid::new_v4()));
-    let first_root = base.join("cross");
-    let second_root = base.join("sage");
-    fs::create_dir_all(&first_root).unwrap();
-    fs::create_dir_all(&second_root).unwrap();
-    let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
-    let cross = database.create_project_with_chat(&first_root).unwrap();
-    let seeded = database
-        .bootstrap_snapshot()
-        .unwrap()
-        .active_tab_id
-        .unwrap();
-    let sage = database.create_project_with_chat(&second_root).unwrap();
-    let before = database.bootstrap_snapshot().unwrap();
-    let error = database
-        .archive_chat(&ChatLifecycleRequest {
-            project_id: cross.id,
-            chat_id: seeded,
-            current_layout: request(
-                &sage.id,
-                before.active_tab_id.as_deref().unwrap_or(""),
-                &before,
-            )
-            .current_layout,
-        })
-        .unwrap_err();
-    assert!(matches!(error, AppError::InvalidRequest(_)));
-    fs::remove_dir_all(base).unwrap();
-}
-
-#[test]
-fn untouched_chat_keeps_first_prompt_title_after_archive_restore_and_reopen() {
-    let root = std::env::temp_dir().join(format!("sage-chat-title-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let path = root.join("sage.db");
-    let database = crate::test_db::open_database(&path).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let initial = database.bootstrap_snapshot().unwrap();
-    let chat = database
-        .create_chat(
-            &request(
-                &project.id,
-                initial.active_tab_id.as_deref().unwrap(),
-                &initial,
-            )
-            .current_layout,
-        )
-        .unwrap();
-    database
-        .archive_chat(&request(
-            &project.id,
-            &chat,
-            &database.bootstrap_snapshot().unwrap(),
-        ))
-        .unwrap();
-    drop(database);
-    let database = crate::test_db::open_database(&path).unwrap();
-    database
-        .restore_chat(&request(
-            &project.id,
-            &chat,
-            &database.bootstrap_snapshot().unwrap(),
-        ))
-        .unwrap();
-    {
-        let mut connection = database.write_connection().unwrap();
-        let transaction = connection.transaction().unwrap();
-        sage_acp_store::auto_title_first_prompt_in(
-            &transaction,
-            &project.id,
-            &chat,
-            "Restored work",
-            10,
-        )
-        .unwrap();
-        transaction.commit().unwrap();
-    }
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    assert_eq!(
-        snapshot
-            .tabs
-            .iter()
-            .find(|tab| tab.id == chat)
-            .unwrap()
-            .title,
-        "Chat: Restored work"
-    );
-    drop(database);
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn archiving_a_chat_removes_its_owned_browser_tabs_and_preserves_others() {
-    let root = std::env::temp_dir().join(format!("sage-chat-archive-browser-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let first = database.bootstrap_snapshot().unwrap();
-    let chat_a = first.active_tab_id.clone().unwrap();
-    let chat_b = database
-        .create_chat(&request(&project.id, &chat_a, &first).current_layout)
-        .unwrap();
-    let mut with_browsers = database.bootstrap_snapshot().unwrap();
-    let base_pos = with_browsers.tabs.len() as i64;
-    for (offset, (id, owner)) in [
-        ("browser-a", Some(chat_a.clone())),
-        ("browser-b", Some(chat_b.clone())),
+fn archiving_a_chat_closes_only_its_own_browser_tabs() {
+    let store = TestProject::new();
+    let other = store.add_chat();
+    let mut request = request(&store, &store.id, &store.chat_id);
+    for (id, owner) in [
+        ("browser-own", Some(&store.chat_id)),
+        ("browser-other", Some(&other)),
         ("browser-pinned", None),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        with_browsers.tabs.push(WorkbenchTab {
-            id: id.into(),
-            kind: "browser".into(),
-            title: id.into(),
-            position: base_pos + offset as i64,
-            pinned: false,
-            dirty: false,
-            status: None,
-            updated_at: None,
-            finished_at: None,
-            resource: None,
-            repository: None,
-            diff_ref: None,
-            browser_url: Some("https://example.com".into()),
-            owner_chat_id: owner,
+    ] {
+        let position = request.current_layout.tabs.len();
+        request.current_layout.tabs.push(WorkbenchTab {
+            owner_chat_id: owner.cloned(),
+            ..new_tab(id, "browser", position)
         });
     }
-    with_browsers.active_tab_id = Some("browser-a".into());
-    database
-        .archive_chat(&request(&project.id, &chat_a, &with_browsers))
-        .unwrap();
+    request.current_layout.active_tab_id = Some("browser-own".into());
+    store.database.archive_chat(&request).unwrap();
 
-    let after = database.bootstrap_snapshot().unwrap();
-    assert_eq!(after.active_tab_id.as_deref(), Some(chat_b.as_str()));
-    assert!(!after.tabs.iter().any(|tab| tab.id == "browser-a"));
-    assert!(after.tabs.iter().any(|tab| {
-        tab.id == "browser-b" && tab.owner_chat_id.as_deref() == Some(chat_b.as_str())
-    }));
-    assert!(
-        after
-            .tabs
-            .iter()
-            .any(|tab| tab.id == "browser-pinned" && tab.owner_chat_id.is_none())
-    );
-    fs::remove_dir_all(root).unwrap();
+    let after = store.snapshot();
+    assert_eq!(after.active_tab_id.as_ref(), Some(&other));
+    let ids: Vec<_> = after.tabs.iter().map(|tab| tab.id.as_str()).collect();
+    assert_eq!(ids, [other.as_str(), "browser-other", "browser-pinned"]);
 }

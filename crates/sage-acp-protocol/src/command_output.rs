@@ -3,27 +3,10 @@ use std::collections::VecDeque;
 use sage_core::limits::{LIMITS, RETAINED_TOOL_OUTPUT_LINES};
 
 const TRUNCATED_PREFIX: &str = "[output truncated] ";
-/// Default head budget (`ToolExecution::output_head`: `SafeText<8192>`).
-pub const HEAD_OUTPUT_BYTES: usize = 8 * 1024;
-/// Default tail budget for `ToolCall::output_summary` (`SafeText<65536>`);
-/// callers populating `ToolExecution::output_tail` (`SafeText<16384>`) pass a
-/// ≤ 16 KiB `tail_bytes` cap.
-pub const TAIL_OUTPUT_BYTES: usize = 56 * 1024;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedCommandOutput {
     pub text: String,
     pub truncated: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeadTailCommandOutput {
-    pub head: Option<String>,
-    pub tail: String,
-    pub truncated: bool,
-    pub total_bytes: u64,
-    pub omitted_bytes: u64,
-    pub omitted_lines: u64,
 }
 
 /// Callers must sanitize the joined value before retaining it: separate block
@@ -110,107 +93,6 @@ impl RetainedCommandOutput {
         display.push_str(body);
         Some(display)
     }
-}
-
-/// Retains a UTF-8-safe head + tail slice of already-sanitized command output
-/// with exact omitted byte and line counts (`head.len() + omitted_bytes + tail.len() == total_bytes`).
-/// Never writes an in-text truncation prefix; callers render explicit metadata.
-pub fn retain_head_tail(
-    input: &str,
-    head_bytes: usize,
-    tail_bytes: usize,
-    max_lines: usize,
-) -> Option<HeadTailCommandOutput> {
-    let total_bytes = input.len() as u64;
-    let combined_cap = head_bytes.saturating_add(tail_bytes);
-    let line_count = input.split_inclusive('\n').count();
-    if input.len() <= combined_cap && line_count <= max_lines {
-        let mut tail = String::new();
-        tail.try_reserve_exact(input.len()).ok()?;
-        tail.push_str(input);
-        return Some(HeadTailCommandOutput {
-            head: None,
-            tail,
-            truncated: false,
-            total_bytes,
-            omitted_bytes: 0,
-            omitted_lines: 0,
-        });
-    }
-
-    let head_line_cap = (max_lines / 4).max(1);
-    let mut head_end = 0_usize;
-    let mut head_lines = 0_usize;
-    if head_bytes > 0 {
-        for line in input.split_inclusive('\n') {
-            if head_lines < head_line_cap && head_end.saturating_add(line.len()) <= head_bytes {
-                head_end += line.len();
-                head_lines += 1;
-            } else {
-                break;
-            }
-        }
-        if head_end == 0 {
-            head_end = prefix_end(input, head_bytes.min(input.len()));
-            head_lines = usize::from(head_end > 0);
-        }
-    }
-
-    let remainder = &input[head_end..];
-    let tail_line_cap = max_lines.saturating_sub(head_lines).max(1);
-    let mut tail_rel_start = remainder.len();
-    let mut tail_len = 0_usize;
-    let mut tail_lines = 0_usize;
-    if tail_bytes > 0 && !remainder.is_empty() {
-        for line in remainder.split_inclusive('\n').rev() {
-            if tail_lines < tail_line_cap && tail_len.saturating_add(line.len()) <= tail_bytes {
-                tail_len += line.len();
-                tail_rel_start -= line.len();
-                tail_lines += 1;
-            } else {
-                break;
-            }
-        }
-        if tail_len == 0 {
-            tail_rel_start = suffix_start(remainder, tail_bytes);
-        }
-    }
-
-    let tail_start = head_end + tail_rel_start;
-    let head_slice = &input[..head_end];
-    let tail_slice = &input[tail_start..];
-    let omitted_slice = &input[head_end..tail_start];
-    let omitted_bytes = omitted_slice.len() as u64;
-    let omitted_lines = omitted_slice.bytes().filter(|&b| b == b'\n').count() as u64;
-
-    let head = if head_slice.is_empty() {
-        None
-    } else {
-        let mut h = String::new();
-        h.try_reserve_exact(head_slice.len()).ok()?;
-        h.push_str(head_slice);
-        Some(h)
-    };
-    let mut tail = String::new();
-    tail.try_reserve_exact(tail_slice.len()).ok()?;
-    tail.push_str(tail_slice);
-
-    Some(HeadTailCommandOutput {
-        head,
-        tail,
-        truncated: omitted_bytes > 0,
-        total_bytes,
-        omitted_bytes,
-        omitted_lines,
-    })
-}
-
-fn prefix_end(value: &str, maximum: usize) -> usize {
-    let mut end = maximum.min(value.len());
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
 }
 
 fn suffix_start(value: &str, maximum: usize) -> usize {

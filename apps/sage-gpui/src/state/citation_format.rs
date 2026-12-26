@@ -1,6 +1,7 @@
 //! Pure citation bounding, preview truncation, and composer prompt serialization helpers.
 
 use sage_acp_core::attached_file_part;
+use sage_core::text::clip_utf8;
 
 use super::{CitationSource, ComposerAttachment, ComposerCitationMeta, ComposerContextChip};
 
@@ -8,54 +9,37 @@ pub(super) const MAX_CITATION_QUOTE_BYTES: usize = 1024;
 pub(super) const MAX_CITATION_COMMENT_BYTES: usize = 2048;
 pub(super) const MAX_CITATION_LABEL_BYTES: usize = 160;
 pub const LINE_COMMENT_LABEL: &str = "Comment · ";
-const CITATION_CHIP_PREVIEW_CHARS: usize = 56;
+pub(crate) const PAGE_LABEL: &str = "Page: ";
+pub(super) const CONTEXT_START: &str = "[Context: ";
+pub(super) const CITATION_CHIP_PREVIEW_CHARS: usize = 56;
 
-fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
-    if input.len() <= max_bytes {
-        return input.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !input.is_char_boundary(end) {
-        end -= 1;
-    }
-    input[..end].to_owned()
-}
-
-pub(super) fn sanitize_multiline_bounded(raw: &str, max_bytes: usize) -> String {
+pub(crate) fn sanitize_multiline_bounded(raw: &str, max_bytes: usize) -> String {
     let cleaned: String = raw
         .trim()
         .chars()
         .filter(|&c| c == '\n' || c == '\t' || !c.is_control())
         .collect();
-    truncate_utf8_bytes(&cleaned, max_bytes)
+    clip_utf8(&cleaned, max_bytes).to_owned()
 }
 
-pub(super) fn sanitize_single_line_bounded(raw: &str, max_bytes: usize) -> String {
+pub(crate) fn sanitize_single_line_bounded(raw: &str, max_bytes: usize) -> String {
     let cleaned: String = raw
         .trim()
         .chars()
         .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
         .filter(|c| !c.is_control())
         .collect();
-    truncate_utf8_bytes(&cleaned, max_bytes)
+    clip_utf8(&cleaned, max_bytes).to_owned()
 }
 
-pub(super) fn citation_chip_label(quote: &str) -> String {
-    let collapsed = quote
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if collapsed.chars().count() <= CITATION_CHIP_PREVIEW_CHARS {
-        collapsed
-    } else {
-        let prefix: String = collapsed
-            .chars()
-            .take(CITATION_CHIP_PREVIEW_CHARS.saturating_sub(1))
-            .collect();
-        format!("{prefix}…")
+pub(crate) fn quote_preview(quote: &str, max_chars: usize) -> String {
+    let lines = quote.lines().map(str::trim).filter(|l| !l.is_empty());
+    let line = lines.collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= max_chars {
+        return line;
     }
+    let start: String = line.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{start}…")
 }
 
 /// Serializes a staged citation chip cleanly for prompt submission (no `[Context: ...]` wrapper).
@@ -122,8 +106,10 @@ pub fn compose_prompt(
             && let Some((place, comment)) = c.payload.split_once('\n')
         {
             Some(format!("{comment}\n(Comment on `{place}`)"))
+        } else if c.label.starts_with(PAGE_LABEL) {
+            Some(c.payload.clone())
         } else {
-            Some(format!("[Context: {}]\n{}", c.label, c.payload))
+            Some(format!("{CONTEXT_START}{}]\n{}", c.label, c.payload))
         }
     };
     let (carried, others): (Vec<_>, Vec<_>) = chips.iter().partition(|c| c.is_carried());

@@ -3,11 +3,12 @@
 
 use std::ops::Range;
 
-use gpui::{Div, FontWeight, HighlightStyle, ParentElement as _, Styled as _, StyledText, div, px};
+use gpui::{Div, FontWeight, HighlightStyle, ParentElement as _, Styled as _, StyledText, px};
 use gpui_component::h_flex;
 use sage_core::text::clip_utf8;
 
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 pub(crate) const MAX_LINE_BYTES: usize = 240;
 
@@ -23,10 +24,12 @@ pub struct ChatSearchHitRow {
 }
 
 pub(crate) fn first_line(text: &str) -> String {
-    let start = clip_utf8(text.trim_start(), MAX_LINE_BYTES * 4);
-    let line = start.lines().find(|line| !line.trim().is_empty());
-    let clean = clean_search_snippet_markdown(line.unwrap_or_default());
-    clip_utf8(&clean, MAX_LINE_BYTES).to_owned()
+    let line = text.trim_start().lines().next().unwrap_or_default();
+    let start = clip_utf8(line, MAX_LINE_BYTES * 4);
+    let clean = clean_search_snippet_markdown(start);
+    let shown = clip_utf8(&clean, MAX_LINE_BYTES);
+    let is_cut = shown.len() < clean.len() || start.len() < line.len();
+    format!("{}{}", shown.trim_end(), if is_cut { "…" } else { "" })
 }
 
 /// Strips raw markdown syntax (fenced code headers like ```` ```rust ````, ATX `# ` headings,
@@ -197,10 +200,5 @@ pub(super) fn render_chat_search_loading(palette: &SagePalette) -> Div {
             palette.text_muted,
             true,
         ))
-        .child(
-            div()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child("Searching transcripts…"),
-        )
+        .child(words(12.0, palette.text_muted, "Searching transcripts…"))
 }

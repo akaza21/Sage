@@ -1,163 +1,176 @@
-//! Diagram-kind-specific hit-box and subgraph extraction from `mermaid_rs_renderer::Layout`
-//! for [`super::hit_index::build_hit_index`] (`DIAGRAM-FIT-3`).
-
 use mermaid_rs_renderer::layout::{DiagramData, Layout};
 
-pub(super) type Rect = (f32, f32, f32, f32);
-pub(super) const KIND_NODE: u8 = 0;
-pub(super) const KIND_NOTE: u8 = 1;
-pub(super) const KIND_EDGE: u8 = 2;
+use super::svg_safe::Rect;
+use super::text_extract::around;
 
-pub(super) fn cs(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HitBoxKind {
+    Node,
+    Note,
+    EdgeLabel,
+    Subgraph,
 }
 
-pub(super) fn cl(ls: &[String]) -> String {
-    let v: Vec<_> = ls.iter().map(|s| cs(s)).filter(|s| !s.is_empty()).collect();
-    v.join("\n")
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn lor(ls: &[String], fb: &str) -> String {
-    let l = cl(ls);
-    if l.is_empty() { cs(fb) } else { l }
+pub(super) fn joined(lines: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+    let lines = lines.into_iter().map(|line| one_line(line.as_ref()));
+    let lines: Vec<_> = lines.filter(|line| !line.is_empty()).collect();
+    lines.join("\n")
 }
 
-pub(super) fn ok_r((x, y, w, h): Rect) -> bool {
+pub(super) fn first_line(lines: &[String], fallback: &str) -> String {
+    let mut lines = lines.iter().map(|line| one_line(line));
+    lines
+        .find(|line| !line.is_empty())
+        .unwrap_or_else(|| one_line(fallback))
+}
+
+pub(super) fn is_drawn((x, y, w, h): Rect) -> bool {
     [x, y, w, h].into_iter().all(f32::is_finite) && w > 0.5 && h > 0.5
 }
 
-fn join_non_empty(mut v: Vec<String>) -> String {
-    v.retain(|s| !s.is_empty());
-    v.join("\n")
+macro_rules! rect {
+    ($part:expr) => {
+        ($part.x, $part.y, $part.width, $part.height)
+    };
 }
 
 pub(super) fn collect_subgraphs(layout: &Layout, cap: usize) -> Vec<(Rect, String)> {
-    let mut subs = Vec::new();
-    let mut add = |x: f32, y: f32, w: f32, h: f32, raw: String| {
-        let label = raw.lines().next().map(cs).unwrap_or_default();
-        if ok_r((x, y, w, h)) && !label.is_empty() && subs.len() < cap {
-            subs.push(((x, y, w, h), label));
-        }
+    let mut found = Vec::new();
+    let mut add = |rect: Rect, lines: &[String], fallback: &str| {
+        found.push((rect, first_line(lines, fallback)));
     };
-    for s in &layout.subgraphs {
-        let l = lor(&s.label_block.lines, &s.label);
-        add(s.x, s.y, s.width, s.height, l);
+    for part in &layout.subgraphs {
+        add(rect!(part), &part.label_block.lines, &part.label);
     }
     match &layout.diagram {
-        DiagramData::Sequence(s) => {
-            for b in &s.boxes {
-                if let Some(l) = &b.label {
-                    add(b.x, b.y, b.width, b.height, cl(&l.lines));
+        DiagramData::Sequence(diagram) => {
+            for part in &diagram.boxes {
+                if let Some(label) = &part.label {
+                    add(rect!(part), &label.lines, "");
                 }
             }
-            for f in &s.frames {
-                add(f.x, f.y, f.width, f.height, cl(&f.label.text.lines));
+            for part in &diagram.frames {
+                add(rect!(part), &part.label.text.lines, "");
             }
         }
-        DiagramData::C4(c4) => {
-            for b in &c4.boundaries {
-                let l = lor(&b.label.lines, &b.label.text);
-                add(b.x, b.y, b.width, b.height, l);
+        DiagramData::C4(diagram) => {
+            for part in &diagram.boundaries {
+                add(rect!(part), &part.label.lines, &part.label.text);
             }
         }
-        DiagramData::Gantt(g) => {
-            for s in &g.sections {
-                add(g.chart_x, s.y, g.chart_width, s.height, cl(&s.label.lines));
+        DiagramData::Gantt(diagram) => {
+            for part in &diagram.sections {
+                let rect = (diagram.chart_x, part.y, diagram.chart_width, part.height);
+                add(rect, &part.label.lines, "");
             }
         }
-        DiagramData::Timeline(t) => {
-            for s in &t.sections {
-                add(s.x, s.y, s.width, s.height, cl(&s.label.lines));
+        DiagramData::Timeline(diagram) => {
+            for part in &diagram.sections {
+                add(rect!(part), &part.label.lines, "");
             }
         }
-        DiagramData::Journey(j) => {
-            for s in &j.sections {
-                add(s.x, s.y, s.width, s.height, cl(&s.label.lines));
+        DiagramData::Journey(diagram) => {
+            for part in &diagram.sections {
+                add(rect!(part), &part.label.lines, "");
             }
         }
         _ => {}
     }
-    subs
+    found.retain(|(rect, label)| is_drawn(*rect) && !label.is_empty());
+    found.truncate(cap);
+    found
 }
 
-pub(super) fn push_diagram_boxes(d: &DiagramData, f: &mut impl FnMut(Rect, String, u8)) {
-    let (node, note, edge) = (KIND_NODE, KIND_NOTE, KIND_EDGE);
-    match d {
+pub(super) fn push_diagram_boxes(
+    diagram: &DiagramData,
+    add: &mut impl FnMut(Rect, String, HitBoxKind),
+) {
+    use HitBoxKind::{EdgeLabel, Node, Note};
+    match diagram {
         DiagramData::Graph { state_notes } => {
-            for n in state_notes {
-                f((n.x, n.y, n.width, n.height), cl(&n.label.lines), note);
+            for note in state_notes {
+                add(rect!(note), joined(&note.label.lines), Note);
             }
         }
-        DiagramData::Sequence(s) => {
-            for b in s.footboxes.iter().filter(|n| !n.hidden) {
-                f((b.x, b.y, b.width, b.height), cl(&b.label.lines), node);
+        DiagramData::Sequence(diagram) => {
+            for part in diagram.footboxes.iter().filter(|part| !part.hidden) {
+                add(rect!(part), joined(&part.label.lines), Node);
             }
-            for n in &s.notes {
-                f((n.x, n.y, n.width, n.height), cl(&n.label.lines), note);
-            }
-        }
-        DiagramData::C4(c4) => {
-            for s in &c4.shapes {
-                let mut pts = vec![lor(&s.label.lines, &s.label.text)];
-                pts.extend(s.type_or_techn.as_ref().map(|t| cs(&t.text)));
-                pts.extend(s.descr.as_ref().map(|d| cl(&d.lines)));
-                f((s.x, s.y, s.width, s.height), join_non_empty(pts), node);
-            }
-            for r in &c4.rels {
-                let fb = ((r.start.0 + r.end.0) * 0.5, (r.start.1 + r.end.1) * 0.5);
-                let m = r
-                    .waypoints
-                    .get(r.waypoints.len() / 2)
-                    .copied()
-                    .unwrap_or(fb);
-                let (w, h) = (r.label.width.max(36.0), r.label.height.max(18.0));
-                let rc = (m.0 + r.offset_x - w * 0.5, m.1 + r.offset_y - h * 0.5, w, h);
-                f(rc, cs(&r.label.text), edge);
+            for note in &diagram.notes {
+                add(rect!(note), joined(&note.label.lines), Note);
             }
         }
-        DiagramData::Gantt(g) => {
-            for t in &g.tasks {
-                f((t.x, t.y, t.width, t.height), cl(&t.label.lines), node);
-            }
-        }
-        DiagramData::Timeline(tl) => {
-            for ev in &tl.events {
-                let mut pts = vec![cl(&ev.time.lines)];
-                pts.extend(ev.events.iter().map(|e| cl(&e.lines)));
-                f((ev.x, ev.y, ev.width, ev.height), join_non_empty(pts), node);
-            }
-        }
-        DiagramData::Journey(j) => {
-            for t in &j.tasks {
-                f((t.x, t.y, t.width, t.height), cl(&t.label.lines), node);
-            }
-        }
-        DiagramData::Sankey(sk) => {
-            for n in &sk.nodes {
-                f((n.x, n.y, n.width, n.height), cs(&n.label), node);
-            }
-        }
-        DiagramData::Quadrant(q) => {
-            for p in &q.points {
-                let (w, h) = (p.label.width.max(24.0), p.label.height.max(18.0));
-                let rc = (p.x - w * 0.5, p.y - h * 0.5, w, h);
-                f(rc, cl(&p.label.lines), node);
-            }
-        }
-        DiagramData::GitGraph(gg) => {
-            for br in &gg.branches {
-                let l = &br.label;
-                let rc = (l.bg_x, l.bg_y, l.bg_width, l.bg_height);
-                f(rc, cs(&br.name), node);
-            }
-            for cm in &gg.commits {
-                let lbl = cm
-                    .label
+        DiagramData::C4(diagram) => {
+            for shape in &diagram.shapes {
+                let mut title = joined(&shape.label.lines);
+                if title.is_empty() {
+                    title = one_line(&shape.label.text);
+                }
+                let kind = shape
+                    .type_or_techn
                     .as_ref()
-                    .map(|l| cs(&l.text))
-                    .filter(|s| !s.is_empty());
-                let rc = (cm.x - 10.0, cm.y - 10.0, 20.0, 20.0);
-                f(rc, lbl.unwrap_or_else(|| cs(&cm.id)), node);
+                    .map(|kind| one_line(&kind.text));
+                let about = shape.descr.as_ref().map(|about| joined(&about.lines));
+                let parts = [Some(title), kind, about].into_iter().flatten();
+                let parts: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
+                add(rect!(shape), parts.join("\n"), Node);
+            }
+            for link in &diagram.rels {
+                let (start, end) = (link.start, link.end);
+                let middle = ((start.0 + end.0) * 0.5, (start.1 + end.1) * 0.5);
+                let bend = link.waypoints.get(link.waypoints.len() / 2);
+                let (x, y) = bend.copied().unwrap_or(middle);
+                let (w, h) = (link.label.width.max(36.0), link.label.height.max(18.0));
+                let rect = around((x + link.offset_x, y + link.offset_y), w, h);
+                add(rect, one_line(&link.label.text), EdgeLabel);
+            }
+        }
+        DiagramData::Gantt(diagram) => {
+            for task in &diagram.tasks {
+                add(rect!(task), joined(&task.label.lines), Node);
+            }
+        }
+        DiagramData::Timeline(diagram) => {
+            for event in &diagram.events {
+                let lines = event.events.iter().flat_map(|part| &part.lines);
+                add(
+                    rect!(event),
+                    joined(event.time.lines.iter().chain(lines)),
+                    Node,
+                );
+            }
+        }
+        DiagramData::Journey(diagram) => {
+            for task in &diagram.tasks {
+                add(rect!(task), joined(&task.label.lines), Node);
+            }
+        }
+        DiagramData::Sankey(diagram) => {
+            for node in &diagram.nodes {
+                add(rect!(node), one_line(&node.label), Node);
+            }
+        }
+        DiagramData::Quadrant(diagram) => {
+            for at in &diagram.points {
+                let (w, h) = (at.label.width.max(24.0), at.label.height.max(18.0));
+                add(around((at.x, at.y), w, h), joined(&at.label.lines), Node);
+            }
+        }
+        DiagramData::GitGraph(diagram) => {
+            for branch in &diagram.branches {
+                let label = &branch.label;
+                let rect = (label.bg_x, label.bg_y, label.bg_width, label.bg_height);
+                add(rect, one_line(&branch.name), Node);
+            }
+            for commit in &diagram.commits {
+                let label = commit.label.as_ref().map(|label| one_line(&label.text));
+                let label = label.filter(|label| !label.is_empty());
+                let title = label.unwrap_or_else(|| one_line(&commit.id));
+                add(around((commit.x, commit.y), 20.0, 20.0), title, Node);
             }
         }
         _ => {}

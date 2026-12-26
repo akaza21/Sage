@@ -20,6 +20,7 @@ use super::{AuthProvider, ModelProvider, RegistryAdmissionUnavailable, WireIdent
 
 pub use super::record_root::BindingProjectRoot;
 pub(super) use super::record_root::RootPolicy;
+use super::record_root::{codex_root_authority, multi_root_authorities, single_root_authority};
 pub use models::LaunchEffortChoice;
 
 type LaunchFactory =
@@ -40,11 +41,6 @@ type CancelDispatch =
     ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError>;
 type LaunchEffort =
     fn(&ModelOption, &str) -> Option<sage_acp_protocol::session_config::ConfigOption>;
-type CloseDispatch = fn(
-    &crate::service::AcpService,
-    sage_acp_store::CloseSessionCommand,
-)
-    -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError>;
 
 pub(super) enum Admission {
     Codex(CodexBindingRegistration),
@@ -53,8 +49,6 @@ pub(super) enum Admission {
     Antigravity(Arc<AntigravityBindingRegistration>),
     CustomAcp(Arc<CustomAcpRegistration>),
     PiNative(Arc<sage_binding_pi::native_admission::PiBindingRegistration>),
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    Pi(Arc<sage_binding_pi::fixture_admission::PiFixtureBinding>),
 }
 
 pub struct BoundBuild {
@@ -68,8 +62,6 @@ pub struct BoundBuild {
 pub(super) enum AdmittedBinding {
     Codex(Arc<AdmittedCodexBinding>),
     ClaudeSdk(Arc<sage_binding_claude::sdk::AdmittedClaudeSdkBinding>),
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    Pi(Arc<sage_binding_pi::fixture_admission::PiFixtureBinding>),
     PiNative(Arc<sage_binding_pi::native_admission::AdmittedPiBinding>),
     StandardAcp {
         source: Arc<dyn StandardAcpBindingSource>,
@@ -82,24 +74,41 @@ pub struct BindingRecord {
     pub(super) binding_id: &'static str,
     pub(super) wire: Option<WireIdentity>,
     pub(super) root_policy: RootPolicy,
-    pub(super) session_operations_enabled: bool,
     pub(super) admission: Admission,
     pub(super) launch_factory: LaunchFactory,
     pub(super) supported_capabilities: SupportedCapabilities,
     pub(super) turn_dispatch: TurnDispatch,
     pub(super) cancel_dispatch: CancelDispatch,
-    pub(super) close_dispatch: CloseDispatch,
     pub(super) launch_effort: Option<LaunchEffort>,
     pub model_provider: ModelProvider,
     pub auth_provider: AuthProvider,
 }
 
 impl BindingRecord {
-    #[cfg(any(
-        test,
-        feature = "test-support",
-        all(windows, feature = "fixture", debug_assertions)
-    ))]
+    pub(super) fn new(
+        (harness_id, binding_id): (&'static str, &'static str),
+        root_policy: RootPolicy,
+        admission: Admission,
+        launch_factory: LaunchFactory,
+        supported_capabilities: SupportedCapabilities,
+    ) -> Self {
+        Self {
+            harness_id,
+            binding_id,
+            wire: None,
+            root_policy,
+            admission,
+            launch_factory,
+            supported_capabilities,
+            turn_dispatch: crate::service::AcpService::send_session_turn,
+            cancel_dispatch: crate::service::AcpService::cancel_session_turn,
+            launch_effort: None,
+            model_provider: ModelProvider::NoAccountModels,
+            auth_provider: AuthProvider::None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn harness_id(&self) -> &'static str {
         self.harness_id
     }
@@ -128,10 +137,6 @@ impl BindingRecord {
         }
     }
 
-    pub fn session_operations_enabled(&self) -> bool {
-        self.session_operations_enabled
-    }
-
     pub fn requires_project_root(&self) -> bool {
         self.root_policy.requires_project_root()
     }
@@ -142,14 +147,6 @@ impl BindingRecord {
         intent: sage_acp_runtime::HostCancelIntent,
     ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
         (self.cancel_dispatch)(service, intent)
-    }
-
-    pub(crate) fn dispatch_close(
-        &self,
-        service: &crate::service::AcpService,
-        command: sage_acp_store::CloseSessionCommand,
-    ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
-        (self.close_dispatch)(service, command)
     }
 }
 
@@ -174,38 +171,21 @@ impl AdmittedBindingRecord<'_> {
     }
 
     pub fn identity(&self) -> BindingIdentity<'_> {
+        macro_rules! identity {
+            ($binding:ident) => {
+                BindingIdentity {
+                    binding_digest: $binding.binding_digest(),
+                    binding_digest_hex: $binding.binding_digest_hex(),
+                    artifact_digest: $binding.artifact_digest(),
+                    harness_version: $binding.harness_version(),
+                }
+            };
+        }
         match &self.binding {
-            #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            AdmittedBinding::Pi(binding) => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: sage_binding_pi::PI_VERSION,
-            },
-            AdmittedBinding::Codex(binding) => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: binding.harness_version(),
-            },
-            AdmittedBinding::ClaudeSdk(binding) => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: binding.harness_version(),
-            },
-            AdmittedBinding::PiNative(binding) => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: binding.harness_version(),
-            },
-            AdmittedBinding::StandardAcp { binding, .. } => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: binding.harness_version(),
-            },
+            AdmittedBinding::Codex(binding) => identity!(binding),
+            AdmittedBinding::ClaudeSdk(binding) => identity!(binding),
+            AdmittedBinding::PiNative(binding) => identity!(binding),
+            AdmittedBinding::StandardAcp { binding, .. } => identity!(binding),
         }
     }
 
@@ -221,38 +201,23 @@ impl AdmittedBindingRecord<'_> {
             .is_some_and(|binding| binding.profile().full_access_arg.is_some())
     }
 
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub(crate) fn codex_binding(
-        &self,
-    ) -> Result<&Arc<AdmittedCodexBinding>, RegistryAdmissionUnavailable> {
-        super::codex::binding(&self.binding).ok_or(RegistryAdmissionUnavailable::Drift)
-    }
-
     pub fn project_root(
         &self,
         database: &sage_db::database::Database,
         context: &dyn crate::service::project_roots::ProjectRoots,
     ) -> Result<BindingProjectRoot, ProjectRootAcquisitionError> {
         match self.record.root_policy {
-            RootPolicy::Pi => super::record_root::single_root_authority(database, context)
-                .map(BindingProjectRoot::Pi),
-            RootPolicy::Codex => super::record_root::codex_root_authority(database, context)
-                .map(BindingProjectRoot::Codex),
-            RootPolicy::Claude => super::record_root::single_root_authority(database, context)
-                .map(BindingProjectRoot::Claude),
+            RootPolicy::Pi => single_root_authority(database, context).map(BindingProjectRoot::Pi),
+            RootPolicy::Codex => {
+                codex_root_authority(database, context).map(BindingProjectRoot::Codex)
+            }
+            RootPolicy::Claude => {
+                single_root_authority(database, context).map(BindingProjectRoot::Claude)
+            }
             RootPolicy::StandardAcp => {
-                super::record_root::multi_root_authorities(database, context)
-                    .map(BindingProjectRoot::StandardAcp)
+                multi_root_authorities(database, context).map(BindingProjectRoot::StandardAcp)
             }
         }
-    }
-
-    pub fn into_factory(
-        self,
-        root: BindingProjectRoot,
-        mcp: sage_acp_core::McpAdmission,
-    ) -> Box<dyn RuntimeFactory> {
-        self.into_factory_with_full_access(root, mcp, false)
     }
 
     pub(crate) fn into_factory_with_full_access(

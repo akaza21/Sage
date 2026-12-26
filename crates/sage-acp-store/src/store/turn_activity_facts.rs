@@ -13,12 +13,12 @@
 
 use std::{collections::VecDeque, sync::Mutex};
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::projection::TurnSessionActivityProjection;
 use sage_acp_protocol::{
-    contract::{ProjectionRevision, RequiredText},
+    contract::RequiredText,
     intent::{
         ExternalId,
         session_event::{
@@ -26,10 +26,13 @@ use sage_acp_protocol::{
             SESSION_ACTIVITY_PROGRESS_BYTES, SessionActivity, SessionActivityState,
         },
     },
+    lifecycle::TurnState,
 };
 use sage_core::limits::LIMITS;
 
-use super::{AdapterStoreOwner, StoreError, facts, history::TurnRow};
+use super::{
+    AdapterStoreOwner, StoreError, StoredName, facts::SessionWrite, history::TurnRow, rows::Rows,
+};
 
 const KIND: &str = "sessionActivity";
 const ROWS_PER_TURN: usize = SESSION_ACTIVITIES_MAX;
@@ -57,13 +60,12 @@ struct ActivityFact {
 
 /// Records `row` in its Turn and reports whether a fact was appended.
 pub(super) fn record(
-    transaction: &Transaction<'_>,
+    write: &SessionWrite<'_>,
     owner: &AdapterStoreOwner,
     row: &SessionActivity,
-    projection: ProjectionRevision,
-    now_millis: i64,
 ) -> Result<bool, StoreError> {
-    let session = owner.session_id.as_str();
+    let transaction = write.transaction;
+    let session = owner.owner.session_id.as_str();
     let turn = owning_turn(transaction, owner, row.in_previous_turn)?;
     let (rows, count) = folded(transaction, session, &turn)?;
     let fact = ActivityFact {
@@ -83,10 +85,9 @@ pub(super) fn record(
     if !admitted {
         return Ok(false);
     }
-    let used: i64 = transaction.query_row(
+    let used: i64 = transaction.one(
         "SELECT fact_count FROM acp_session_usage WHERE session_id=?1",
         [session],
-        |row| row.get(0),
     )?;
     let headroom = LIMITS.durable.facts_per_session * HEADROOM_PERCENT / 100;
     if used >= headroom as i64 {
@@ -94,24 +95,18 @@ pub(super) fn record(
         return Ok(false);
     }
     let payload = serde_json::to_string(&fact).map_err(|_| StoreError::Corrupt("activity fact"))?;
-    match facts::ensure_fact_capacity(transaction, session, payload.len() as i64) {
+    match super::usage::ensure_capacity(
+        transaction,
+        session,
+        super::usage::Growth::facts(1, payload.len() as i64),
+    ) {
         Err(StoreError::Capacity { resource, .. }) => {
             warn_once(session, resource);
             return Ok(false);
         }
         result => result?,
     }
-    facts::append_fact_payload(
-        transaction,
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-        session,
-        Some(&turn),
-        KIND,
-        &payload,
-        projection,
-        now_millis,
-    )?;
+    write.on_turn(&turn).fact(KIND, &payload)?;
     Ok(true)
 }
 
@@ -172,26 +167,22 @@ fn owning_turn(
     if !previous {
         return Ok(current.to_owned());
     }
-    let (ordinal, state): (i64, String) = transaction.query_row(
+    let (ordinal, state): (i64, String) = transaction.one(
         "SELECT ordinal,state FROM turns WHERE session_id=?1 AND id=?2",
-        params![owner.session_id.as_str(), current],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        params![owner.owner.session_id.as_str(), current],
     )?;
-    if super::send::parse_turn_state(&state)?.is_terminal() {
+    if TurnState::stored(&state)?.is_terminal() {
         return Ok(current.to_owned());
     }
-    let earlier = transaction
-        .query_row(
-            "SELECT id FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND ordinal<?3
+    let earlier = transaction.maybe::<String>(
+        "SELECT id FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND ordinal<?3
              ORDER BY ordinal DESC LIMIT 1",
-            params![
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get() as i64,
-                ordinal
-            ],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?;
+        params![
+            owner.owner.session_id.as_str(),
+            owner.owner.runtime_epoch.get() as i64,
+            ordinal
+        ],
+    )?;
     Ok(earlier.unwrap_or_else(|| current.to_owned()))
 }
 
@@ -202,13 +193,10 @@ fn folded(
     session: &str,
     turn: &str,
 ) -> Result<(Vec<ActivityFact>, usize), StoreError> {
-    let mut statement = connection.prepare_cached(TURN_FACTS_SQL)?;
-    let limit = FACTS_PER_TURN_MAX as i64;
-    let payloads = statement
-        .query_map(params![session, turn, KIND, limit], |row| {
-            row.get::<_, String>(0)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let payloads: Vec<String> = connection.cached_rows(
+        TURN_FACTS_SQL,
+        params![session, turn, KIND, FACTS_PER_TURN_MAX as i64],
+    )?;
     let count = payloads.len();
     let mut rows: Vec<ActivityFact> = Vec::new();
     for payload in payloads {

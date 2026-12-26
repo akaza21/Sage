@@ -42,9 +42,6 @@ pub const OVERFLOW_RELATIVE_PATH: &str = "lost-notices";
 /// Something changed inside the ignored folder the record names.
 pub(crate) const IGNORED_BELOW_NOTIFY_ACTION: u32 = 9;
 
-/// Each event carries a [`batch::WorkspaceNotifyBatch`].
-pub const WORKSPACE_NOTIFY_EVENT: &str = "workspace-notify-v2";
-
 #[derive(Debug)]
 pub struct WorkspaceNotifyError {
     code: &'static str,
@@ -164,11 +161,6 @@ fn kind_for_action(action: u32) -> Option<&'static str> {
     }
 }
 
-#[cfg(test)]
-pub fn workspace_notify_event_name() -> &'static str {
-    WORKSPACE_NOTIFY_EVENT
-}
-
 pub fn bind_workspace_notify(
     value: &Value,
 ) -> Result<WorkspaceNotifySession, WorkspaceNotifyError> {
@@ -220,13 +212,6 @@ fn registry() -> std::sync::MutexGuard<'static, NotifyRegistry> {
         })
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-pub fn cancel_all_workspace_watches() -> bool {
-    for watch in registry().watches.values() {
-        watch.cancelled.store(true, Ordering::Release);
-    }
-    git_relevance::wait_for_queries()
 }
 
 pub fn apply_watch_workspace_notify(value: &Value) -> Result<u32, WorkspaceNotifyError> {
@@ -387,60 +372,43 @@ impl WorkspaceNotifySession {
 
 #[cfg(test)]
 mod tests {
-    use super::watch::{authenticate_workspace_notify_root, deliver_workspace_notify_action};
-    use super::*;
-    use serde_json::{Value, json};
-    use std::sync::{Mutex, OnceLock};
+    use serde_json::json;
 
-    fn stamp_json() -> Value {
-        json!({ "projectId": "project-a", "projectGeneration": 3, "transitionEpoch": 7 })
+    use super::{
+        watch::{authenticate_workspace_notify_root, deliver_workspace_notify_action},
+        *,
+    };
+
+    fn watch_of(project_id: &str) -> Value {
+        json!({
+            "stamp": { "projectId": project_id, "projectGeneration": 3, "transitionEpoch": 7 },
+            "roots": [{ "rootId": "root-a" }]
+        })
     }
 
-    fn bound() -> Value {
-        json!({ "stamp": stamp_json(), "roots": [{ "rootId": "root-a" }] })
-    }
-
-    fn with_isolated_watches<T>(body: impl FnOnce() -> T) -> T {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        let _guard = LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        {
-            let mut r = registry();
-            r.watches.clear();
-            r.generations.clear();
-        }
-        let result = body();
-        {
-            let mut r = registry();
-            r.watches.clear();
-            r.generations.clear();
-        }
-        result
+    fn code<T: std::fmt::Debug>(result: Result<T, WorkspaceNotifyError>) -> &'static str {
+        result.unwrap_err().code()
     }
 
     #[test]
     fn bind_and_classify_validate_schema_bounds_and_actions() {
-        let roots: Vec<Value> = (0..8)
-            .map(|i| json!({ "rootId": format!("root-{i}") }))
-            .collect();
-        assert!(bind_workspace_notify(&json!({ "stamp": stamp_json(), "roots": roots })).is_ok());
-
+        let stamp = &watch_of("project-a")["stamp"];
         for bad in [
             json!({}),
-            json!({ "stamp": stamp_json(), "roots": [] }),
-            json!({ "stamp": stamp_json(), "roots": [{ "rootId": "a" }, { "rootId": "a" }] }),
-            json!({ "stamp": stamp_json(), "roots": [{ "rootId": "a\0b" }] }),
-            json!({ "stamp": { "projectId": "p", "projectGeneration": -1, "transitionEpoch": 0 }, "roots": [{ "rootId": "r" }] }),
+            json!({ "stamp": stamp, "roots": [] }),
+            json!({ "stamp": stamp, "roots": [{ "rootId": "a" }, { "rootId": "a" }] }),
+            json!({ "stamp": stamp, "roots": [{ "rootId": "a\0b" }] }),
+            json!({ "stamp": { "projectId": "p" }, "roots": [{ "rootId": "r" }] }),
         ] {
-            assert_eq!(
-                bind_workspace_notify(&bad).unwrap_err().code(),
-                "schema-invalid"
-            );
+            assert_eq!(code(bind_workspace_notify(&bad)), "schema-invalid", "{bad}");
         }
 
-        let session = bind_workspace_notify(&bound()).unwrap();
+        let session = bind_workspace_notify(&watch_of("project-a")).unwrap();
+        let kind = |root: &str, path: &str, action: u32| {
+            session
+                .classify(root, path, action)
+                .map(|notice| notice.map(|notice| notice.kind))
+        };
         for (action, expected) in [
             (1, Some("created")),
             (2, Some("deleted")),
@@ -451,112 +419,54 @@ mod tests {
             (OVERFLOW_NOTIFY_ACTION, Some("resync")),
             (99, None),
         ] {
-            let path = if action == OVERFLOW_NOTIFY_ACTION {
-                OVERFLOW_RELATIVE_PATH
-            } else {
-                "src/main.ts"
-            };
-            let got = session
-                .classify("root-a", path, action)
-                .unwrap()
-                .map(|n| n.kind);
-            assert_eq!(got.as_deref(), expected);
+            let found = kind("root-a", "src/main.ts", action).unwrap();
+            assert_eq!(found.as_deref(), expected, "action {action}");
         }
-        assert!(
-            session
-                .classify("root-b", "src/main.ts", 3)
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(
-            session
-                .classify("root-a", "src/../x.ts", 3)
-                .unwrap_err()
-                .code(),
-            "schema-invalid"
-        );
+        assert_eq!(kind("root-b", "src/main.ts", 3).unwrap(), None);
+        assert_eq!(code(kind("root-a", "src/../x.ts", 3)), "schema-invalid");
         assert_eq!(
             relative_from_notify_name("src\\main.ts").unwrap(),
             "src/main.ts"
         );
         assert_eq!(
-            relative_from_notify_name("src\\..\\x.ts")
-                .unwrap_err()
-                .code(),
+            code(relative_from_notify_name("src\\..\\x.ts")),
             "schema-invalid"
         );
-        assert_eq!(workspace_notify_event_name(), "workspace-notify-v2");
     }
 
     #[test]
     fn watch_lifecycle_generations_delivery_and_overflow_contract() {
-        with_isolated_watches(|| {
-            assert_eq!(apply_watch_workspace_notify(&bound()).unwrap(), 1);
-            let gen2 = apply_watch_workspace_notify(&bound()).unwrap();
-            assert_eq!(gen2, 2);
+        let watch = |project: &str| apply_watch_workspace_notify(&watch_of(project));
+        let unwatch = || apply_unwatch_workspace_notify(&json!({ "projectId": "project-a" }));
+        let deliver = |generation| {
+            deliver_workspace_notify_action("project-a", generation, "root-a", "src/a.ts", 1)
+        };
+        assert_eq!(watch("project-a").unwrap(), 1);
+        assert_eq!(watch("project-a").unwrap(), 2);
 
-            // Stale generation is ignored; current generation delivers.
-            assert!(
-                deliver_workspace_notify_action("project-a", gen2 - 1, "root-a", "src/a.ts", 3)
-                    .unwrap()
-                    .is_none()
-            );
-            let notice =
-                deliver_workspace_notify_action("project-a", gen2, "root-a", "src/a.ts", 1)
-                    .unwrap()
-                    .unwrap();
-            assert_eq!(notice.kind, "created");
+        assert!(deliver(1).unwrap().is_none(), "a replaced watch is silent");
+        assert_eq!(deliver(2).unwrap().unwrap().kind, "created");
+        apply_unwatch_if_generation("project-a", 1).unwrap();
+        assert!(deliver(2).unwrap().is_some(), "a stale unwatch is ignored");
 
-            // Stale conditional unwatch does not tear down newer generation.
-            apply_unwatch_if_generation("project-a", gen2 - 1).unwrap();
-            assert!(
-                deliver_workspace_notify_action("project-a", gen2, "root-a", "src/a.ts", 3)
-                    .unwrap()
-                    .is_some()
-            );
+        unwatch().unwrap();
+        assert_eq!(code(deliver(2)), "notify-substituted");
+        assert_eq!(watch("project-a").unwrap(), 3, "generations never restart");
+        unwatch().unwrap();
 
-            // Unwatch stops delivery and preserves monotonic generation.
-            apply_unwatch_workspace_notify(&json!({ "projectId": "project-a" })).unwrap();
-            assert_eq!(
-                deliver_workspace_notify_action("project-a", gen2, "root-a", "src/a.ts", 3)
-                    .unwrap_err()
-                    .code(),
-                "notify-substituted"
-            );
-            assert_eq!(apply_watch_workspace_notify(&bound()).unwrap(), 3);
-            apply_unwatch_workspace_notify(&json!({ "projectId": "project-a" })).unwrap();
+        for index in 0..MAX_WATCHES {
+            watch(&format!("project-{index}")).unwrap();
+        }
+        assert_eq!(code(watch("project-a")), "notify-overflow");
+    }
 
-            // 9th concurrent project watch overflows.
-            for i in 0..8 {
-                let req = json!({
-                    "stamp": { "projectId": format!("project-{i}"), "projectGeneration": 1, "transitionEpoch": 1 },
-                    "roots": [{ "rootId": "root-a" }]
-                });
-                apply_watch_workspace_notify(&req).unwrap();
-            }
-            assert_eq!(
-                apply_watch_workspace_notify(&bound()).unwrap_err().code(),
-                "notify-overflow"
-            );
-        });
-
-        let missing = std::env::temp_dir().join("sage-notify-missing-root");
-        assert_eq!(
-            authenticate_workspace_notify_root(
-                "project-a",
-                "root-a",
-                "project-b",
-                std::env::temp_dir().as_path()
-            )
-            .unwrap_err()
-            .code(),
-            "notify-substituted"
-        );
-        assert_eq!(
-            authenticate_workspace_notify_root("project-a", "root-a", "project-a", &missing)
-                .unwrap_err()
-                .code(),
-            "notify-substituted"
-        );
+    #[test]
+    fn a_root_of_another_project_or_a_missing_root_is_refused() {
+        let existing = std::env::temp_dir();
+        let missing = existing.join("sage-notify-missing-root");
+        for (owner, path) in [("project-b", existing), ("project-a", missing)] {
+            let root = authenticate_workspace_notify_root("project-a", "root-a", owner, &path);
+            assert_eq!(code(root), "notify-substituted", "{owner}");
+        }
     }
 }

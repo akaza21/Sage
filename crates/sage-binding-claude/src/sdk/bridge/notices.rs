@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{AuthFailureKind, BridgeEvent, Inbound, SdkBridge};
-use sage_acp_core::{neutralized, redact_reply};
+use sage_acp_core::{MessageFields, neutralized, redact_reply};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{
@@ -13,6 +13,7 @@ use sage_acp_protocol::{
         },
     },
 };
+use sage_core::text::clip_utf8;
 
 mod startup;
 
@@ -26,13 +27,13 @@ pub(super) const MAX_STARTUP_NOTICES: usize = 16;
 
 impl SdkBridge {
     pub(super) fn system(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let field = |key: &str| sdk.get(key).and_then(Value::as_str);
+        let field = |key: &str| sdk.text(key);
         match field("subtype") {
             Some("init") => self.startup_diagnostics(sdk, inbound),
             Some("status") => self.status(sdk, inbound),
             Some("compact_boundary") => {
                 let meta = &sdk["compact_metadata"];
-                let tokens = |key: &str| meta.get(key).and_then(Value::as_u64);
+                let tokens = |key: &str| meta.number(key);
                 self.compacting = false;
                 self.context_tokens = tokens("post_tokens");
                 self.report_context(self.context_tokens.unwrap_or(0), inbound);
@@ -56,8 +57,7 @@ impl SdkBridge {
             }
             Some("thinking_tokens") => {
                 if let Some(tokens) = sdk
-                    .get("estimated_tokens")
-                    .and_then(Value::as_u64)
+                    .number("estimated_tokens")
                     .and_then(|n| u32::try_from(n).ok())
                     .filter(|&n| n > 0)
                 {
@@ -68,14 +68,10 @@ impl SdkBridge {
                 }
             }
             Some("api_retry") => {
-                let attempt = sdk.get("attempt").and_then(Value::as_u64).unwrap_or(1);
-                let total = sdk
-                    .get("max_retries")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(attempt);
+                let attempt = sdk.number("attempt").unwrap_or(1);
+                let total = sdk.number("max_retries").unwrap_or(attempt);
                 let status = sdk
-                    .get("error_status")
-                    .and_then(Value::as_u64)
+                    .number("error_status")
                     .map(|status| format!(" (HTTP {status})"))
                     .unwrap_or_default();
                 self.retrying = true;
@@ -94,7 +90,7 @@ impl SdkBridge {
                 self.task(sdk, inbound);
             }
             Some("background_tasks_changed") => {
-                if let Some(tasks) = sdk.get("tasks").and_then(Value::as_array) {
+                if let Some(tasks) = sdk.list("tasks") {
                     for entry in tasks.iter().take(64) {
                         self.task(entry, inbound);
                     }
@@ -188,14 +184,13 @@ impl SdkBridge {
 
     pub(super) fn auth_status(&mut self, sdk: &Value, inbound: &mut Inbound) {
         let Some(error) = sdk
-            .get("error")
-            .and_then(Value::as_str)
+            .text("error")
             .map(str::trim)
             .filter(|error| !error.is_empty())
         else {
             return;
         };
-        if sdk.get("isAuthenticating").and_then(Value::as_bool) == Some(true) {
+        if sdk.flag("isAuthenticating") == Some(true) {
             return;
         }
         let detail = prose(error, SESSION_NOTICE_TEXT_BYTES)
@@ -217,16 +212,16 @@ impl SdkBridge {
     }
 
     fn status(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let compacting = sdk.get("status").and_then(Value::as_str) == Some("compacting");
+        let compacting = sdk.text("status") == Some("compacting");
         if compacting != self.compacting {
             self.compacting = compacting;
-            let failed = sdk.get("compact_result").and_then(Value::as_str) == Some("failed");
+            let failed = sdk.text("compact_result") == Some("failed");
             let state = match (compacting, failed) {
                 (true, _) => SessionActivityState::Running,
                 (false, true) => SessionActivityState::Failed,
                 (false, false) => SessionActivityState::Completed,
             };
-            let error = sdk.get("compact_error").and_then(Value::as_str);
+            let error = sdk.text("compact_error");
             activity(
                 inbound,
                 COMPACT_ACTIVITY,
@@ -236,7 +231,7 @@ impl SdkBridge {
                 error,
             );
         }
-        let mode = sdk.get("permissionMode").and_then(Value::as_str);
+        let mode = sdk.text("permissionMode");
         let settings = self.settings.as_mut();
         let (Some(mode), Some(settings)) = (mode, settings) else {
             return;
@@ -259,7 +254,7 @@ impl SdkBridge {
 }
 
 fn hook(sdk: &Value, inbound: &mut Inbound) {
-    let field = |key: &str| sdk.get(key).and_then(Value::as_str);
+    let field = |key: &str| sdk.text(key);
     let (Some(id), Some(name)) = (field("hook_id"), field("hook_name")) else {
         return;
     };
@@ -383,9 +378,8 @@ pub(in crate::sdk) fn clip(value: &str, max: usize) -> String {
     if value.len() <= max {
         return value.to_owned();
     }
-    let mut end = max.saturating_sub(CLIPPED.len());
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{CLIPPED}", &value[..end])
+    format!(
+        "{}{CLIPPED}",
+        clip_utf8(value, max.saturating_sub(CLIPPED.len()))
+    )
 }

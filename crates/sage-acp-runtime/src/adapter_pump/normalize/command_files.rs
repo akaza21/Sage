@@ -24,19 +24,20 @@ use tokio::{
 };
 
 use super::super::{AdapterPump, batch_journal::AdapterBatchJournal};
-use crate::turn_workspace::{CAPTURE_DEADLINE, CommandFileChange, FileText, TreeBeforeCommand};
+use crate::turn_workspace::{CAPTURE_DEADLINE, CommandFileChange, FileText, FolderBeforeCommand};
 
 const RUNNING_COMMANDS: usize = 64;
+const RETRIES_IN_A_ROW: usize = 3;
 const FILES_PER_TURN: usize = LIMITS.wire.items_per_turn as usize / 2;
 
-type Compared = Vec<(TreeBeforeCommand, Vec<CommandFileChange>)>;
+type Compared = Vec<(FolderBeforeCommand, Vec<CommandFileChange>)>;
 
 #[derive(Default)]
 enum Trees {
     #[default]
     NotTaken,
     Working(JoinHandle<Compared>),
-    Ready(Vec<TreeBeforeCommand>),
+    Ready(Vec<FolderBeforeCommand>),
     Stopped,
 }
 
@@ -46,6 +47,7 @@ pub(in crate::adapter_pump) struct CommandFiles {
     running: Vec<(ExternalId, SystemTime)>,
     waiting: Option<(AdapterIdentity, SystemTime)>,
     comparing: Option<AdapterIdentity>,
+    retries: usize,
     edits: HashMap<(PathBuf, String), FileText>,
     reported: usize,
 }
@@ -90,11 +92,21 @@ impl CommandFiles {
             return;
         };
         if let Trees::Ready(trees) = std::mem::take(&mut self.trees) {
-            self.comparing = Some(id);
+            let is_any_read = trees.iter().any(FolderBeforeCommand::is_read);
+            self.retries = if is_any_read { 0 } else { self.retries + 1 };
+            if self.retries > RETRIES_IN_A_ROW {
+                self.trees = Trees::Stopped;
+                return;
+            }
+            self.comparing = is_any_read.then_some(id);
             self.trees = Trees::Working(tokio::spawn(async move {
                 let mut compared = Vec::new();
                 for tree in trees {
-                    compared.extend(tree.changes_since(started).await);
+                    if is_any_read && !tree.is_read() {
+                        compared.push((tree, Vec::new()));
+                    } else {
+                        compared.extend(tree.changes_since(started).await);
+                    }
                 }
                 compared
             }));
@@ -117,7 +129,7 @@ impl CommandFiles {
             }
         };
         for ((root, path), text) in self.edits.drain() {
-            for (tree, changes) in compared.iter_mut().filter(|(tree, _)| tree.root == root) {
+            for (tree, changes) in compared.iter_mut().filter(|(tree, _)| tree.root() == root) {
                 changes.retain(|change| change.path != path || change.after != text);
                 tree.note_reported_edit(path.clone(), text.clone());
             }
@@ -142,7 +154,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             self.command_files.trees = Trees::Working(tokio::spawn(async move {
                 let mut trees = Vec::new();
                 for root in roots {
-                    let tree = TreeBeforeCommand::take(root).await;
+                    let tree = FolderBeforeCommand::take(root).await;
                     trees.extend(tree.map(|tree| (tree, Vec::new())));
                 }
                 trees
@@ -154,7 +166,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 match &mut self.command_files.trees {
                     Trees::Ready(trees) => trees
                         .iter_mut()
-                        .filter(|tree| tree.root == root)
+                        .filter(|tree| tree.root() == root)
                         .for_each(|tree| tree.note_reported_edit(path.to_owned(), text.clone())),
                     _ => {
                         let file = (root.to_path_buf(), path.to_owned());
@@ -178,7 +190,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         loop {
             self.command_files.compare_waiting();
             let files = &self.command_files;
-            let wait = deadline.filter(|_| files.comparing.is_some() || files.waiting.is_some());
+            let wait = deadline.filter(|_| {
+                files.comparing.is_some() || files.waiting.is_some() && files.retries == 0
+            });
             let Some(compared) = self.command_files.compared(wait).await else {
                 return batches;
             };
@@ -189,7 +203,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 for change in changes.into_iter().take(room) {
                     let file = command
                         .as_ref()
-                        .and_then(|command| self.command_file(&tree.root, command, change));
+                        .and_then(|command| self.command_file(tree.root(), command, change));
                     self.command_files.reported += usize::from(file.is_some());
                     batches.extend(file);
                 }

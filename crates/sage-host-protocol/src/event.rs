@@ -202,6 +202,35 @@ pub enum BrowserTabLifecycleAction {
     EmitAgentControl { tab: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireUnsavedArtifact {
+    pub tool_call_id: String,
+    pub artifact_id: Option<String>,
+    pub title: Option<String>,
+    pub kind: Option<String>,
+    pub language: Option<String>,
+    pub content: String,
+    pub open: bool,
+    pub is_patch: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum WireArtifactChange {
+    Writing { artifact: WireUnsavedArtifact },
+    Saved { artifact_id: String, version: i64 },
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireArtifactsNotice {
+    pub project_id: String,
+    pub chat_id: String,
+    pub change: WireArtifactChange,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum HostEvent {
@@ -213,6 +242,7 @@ pub enum HostEvent {
         project_id: String,
         chat_id: String,
     },
+    ArtifactsNotice(WireArtifactsNotice),
     SubthreadsChanged {
         project_id: String,
         parent_chat_id: String,

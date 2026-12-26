@@ -1,36 +1,27 @@
 use std::sync::Arc;
 
 use sage_acp_core::RuntimeFactory;
-use sage_acp_protocol::{
-    contract::{RequiredText, SchemaVersionV1},
-    intent::CapabilitySnapshotV1,
-};
+use sage_acp_protocol::{contract::RequiredText, intent::CapabilitySnapshotV1};
 use sage_binding_pi::{
     PI_VERSION, PiNativeRuntimeFactory,
     native_admission::{PI_BINDING_ID, PiBindingRegistration},
 };
 
 use super::{
-    Admission, AdmittedBinding, AuthProvider, BindingProjectRoot, BindingRecord, ModelProvider,
-    RegistryAdmissionUnavailable, RootPolicy,
+    Admission, AdmittedBinding, BindingProjectRoot, BindingRecord, RegistryAdmissionUnavailable,
+    RootPolicy,
 };
 
 pub(super) fn record(registration: Arc<PiBindingRegistration>) -> BindingRecord {
     BindingRecord {
-        harness_id: "pi",
-        binding_id: PI_BINDING_ID,
-        wire: None,
-        root_policy: RootPolicy::Pi,
-        session_operations_enabled: true,
-        admission: Admission::PiNative(registration),
-        launch_factory,
-        supported_capabilities: capabilities,
-        turn_dispatch: crate::service::AcpService::send_session_turn,
-        cancel_dispatch: crate::service::AcpService::cancel_session_turn,
-        close_dispatch: crate::service::AcpService::close_session,
         launch_effort: Some(sage_binding_pi::launch_effort_option),
-        model_provider: ModelProvider::NoAccountModels,
-        auth_provider: AuthProvider::None,
+        ..BindingRecord::new(
+            ("pi", PI_BINDING_ID),
+            RootPolicy::Pi,
+            Admission::PiNative(registration),
+            launch_factory,
+            capabilities,
+        )
     }
 }
 
@@ -54,37 +45,21 @@ fn capabilities(
     binding
         .revalidate()
         .map_err(|_| RegistryAdmissionUnavailable::Drift)?;
+    let version = RequiredText::new("protocolVersion", format!("pi-rpc-{PI_VERSION}"))
+        .map_err(|_| RegistryAdmissionUnavailable::Drift)?;
     Ok(CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", format!("pi-rpc-{PI_VERSION}"))
-            .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
-        new_session: true,
         resume_session: true,
-        load_session: false,
-        close_session: false,
-        prompt: true,
-        cancel: true,
+        prompt_resources: true,
+        prompt_images: true,
         rewind: sage_acp_protocol::intent::RewindCapability {
             targets: sage_acp_protocol::intent::RewindTargets::AnyUserMessage,
             fork_at: true,
             ..Default::default()
         },
         native_session_compact: true,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
         active_turn_steer: true,
-        child_conversation_projection: false,
-        child_transcript_read: false,
         permission_reject_reason: true,
         model_change_during_turn: true,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: true,
-        prompt_images: true,
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(version)
     })
 }

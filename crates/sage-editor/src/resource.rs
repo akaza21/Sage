@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
@@ -32,9 +33,7 @@ fn opened_key(workspace: &Workspace, resource: &ResourceRef) -> OpenedKey {
 }
 
 pub(super) fn note_opened(workspace: &Workspace, resource: &ResourceRef, fingerprint: &str) {
-    let mut opened = OPENED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut opened = lock(&OPENED);
     if opened.len() >= MAX_OPENED {
         opened.clear();
     }
@@ -51,11 +50,7 @@ pub(crate) fn opened_document(
 }
 
 pub(crate) fn opened_at(workspace: &Workspace, resource: &ResourceRef) -> Option<String> {
-    OPENED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&opened_key(workspace, resource))
-        .cloned()
+    lock(&OPENED).get(&opened_key(workspace, resource)).cloned()
 }
 
 pub(super) fn admits_unbuffered_snapshot(

@@ -12,7 +12,8 @@
 mod events;
 mod scripts;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -20,9 +21,9 @@ use self::scripts::{
     build_audible_probe_expr, build_channel_toggle_expr, build_mute_lock_script,
     build_webaudio_probe_script,
 };
-use super::cdp_pipe::{CdpError, CdpPipeBus};
+use super::cdp_pipe::{CdpError, CdpPipeBus, PAGE_ANSWER_TIMEOUT};
 
-pub(super) use self::events::ack_screencast_frame;
+pub(super) use self::events::{ack_screencast_frame, frame_scroll, scrolled};
 
 const MAX_CHILD_IFRAME_SESSIONS: usize = 32;
 
@@ -37,7 +38,7 @@ pub(super) struct AudioGuard {
     channel_event: String,
     /// Unguessable per-tab 128-bit `CustomEvent` channel for passive WebAudio detection (`P3-19`).
     audio_probe_event: String,
-    probe_installed: HashMap<String, String>,
+    probe_installed: HashSet<String>,
     child_sessions: Vec<String>,
     muted: bool,
     pub(super) top_frame_id: Option<String>,
@@ -50,6 +51,7 @@ pub(super) struct AudioGuard {
     pub(super) favicon_pending_url: Option<String>,
     pub(super) main_frame_loading: Option<bool>,
     pub(super) pending_screencast: Option<Value>,
+    pub(super) stream_behind_since: Option<Instant>,
     pub(super) title_dirty: bool,
 }
 
@@ -76,19 +78,16 @@ impl AudioGuard {
     }
 
     fn ensure_webaudio_probe(&mut self, bus: &CdpPipeBus, sid: &str) {
-        if self.probe_installed.contains_key(sid) {
+        if !self.probe_installed.insert(sid.to_owned()) {
             return;
         }
         let source = build_webaudio_probe_script(&self.audio_probe_event);
-        if let Ok(res) = bus.send_command(
+        let _ = bus.send_command_async(
             Some(sid),
             "Page.addScriptToEvaluateOnNewDocument",
             json!({ "source": source }),
-        ) && let Some(id) = res.get("identifier").and_then(Value::as_str)
-        {
-            self.probe_installed.insert(sid.to_owned(), id.to_owned());
-        }
-        let _ = bus.send_command(
+        );
+        let _ = bus.send_command_async(
             Some(sid),
             "Runtime.evaluate",
             json!({ "expression": source, "returnByValue": true }),
@@ -216,10 +215,11 @@ impl AudioGuard {
         audio_probe_event: &str,
     ) -> Result<bool, CdpError> {
         let expr = build_audible_probe_expr(audio_probe_event);
-        let val = bus.send_command(
+        let val = bus.send_command_timeout(
             Some(sid),
             "Runtime.evaluate",
             json!({ "expression": expr, "returnByValue": true }),
+            PAGE_ANSWER_TIMEOUT,
         )?;
         Ok(val
             .pointer("/result/value")

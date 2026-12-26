@@ -7,7 +7,9 @@ use sage_workbench_store::{SavedThreadView, SettingsStore};
 
 use super::ThreadsPage;
 use super::filter::{HostFilter, ProjectFilter, ThreadFilter};
-use super::menus::OpenMenu;
+use super::menus::SAVED_VIEWS;
+use crate::surface::row_list::ListPage as _;
+use crate::surface::thread_menu::input_to_rename;
 
 enum Change {
     Load,
@@ -108,9 +110,9 @@ impl SavedViews {
 
 impl ThreadsPage {
     pub(super) fn toggle_saved_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_menu(OpenMenu::SavedViews, window, cx);
+        self.toggle_menu(SAVED_VIEWS, None, window, cx);
         (self.saved_views.rename, self.saved_views.replace) = (None, None);
-        if self.menu.is_some() {
+        if self.list.menu.is_some() {
             self.saved_views
                 .name
                 .update(cx, |name, cx| name.focus(window, cx));
@@ -144,7 +146,7 @@ impl ThreadsPage {
                                 .name
                                 .update(cx, |name, cx| name.set_value("", window, cx));
                         }
-                        if taken.is_some() && matches!(page.menu, Some(OpenMenu::SavedViews)) {
+                        if taken.is_some() && page.list.shows_menu(SAVED_VIEWS) {
                             known.replace = taken;
                             window.focus(&known.keep_focus, cx);
                         }
@@ -162,12 +164,7 @@ impl ThreadsPage {
     }
 
     fn rename_saved_view(&mut self, view: String, window: &mut Window, cx: &mut Context<Self>) {
-        let whole = 0..view.len();
-        let name = cx.new(|cx| InputState::new(window, cx).default_value(view.clone()));
-        name.update(cx, |name, cx| {
-            name.focus(window, cx);
-            name.set_selected_range(whole, cx);
-        });
+        let name = input_to_rename(view.clone(), window, cx);
         let renamed = view.clone();
         let _saved = cx.subscribe_in(&name, window, move |page, name, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -192,7 +189,7 @@ impl ThreadsPage {
         let known = &mut self.saved_views;
         let (rename, replace) = (known.rename.take(), known.replace.take());
         let asked = rename.is_some() || replace.is_some();
-        if asked && self.menu.is_some() {
+        if asked && self.list.menu.is_some() {
             known.error = None;
             known.name.update(cx, |name, cx| name.focus(window, cx));
             cx.notify();
@@ -203,7 +200,7 @@ impl ThreadsPage {
     fn current_view(&self, name: String, cx: &Context<Self>) -> SavedThreadView {
         SavedThreadView {
             name,
-            status: self.filter.label().to_owned(),
+            status: self.filter.as_str().to_owned(),
             project: self.project.to_saved(),
             host_filter: self.host.to_saved(),
             query: self.search.read(cx).value().trim().to_owned(),
@@ -230,7 +227,7 @@ impl ThreadsPage {
             return;
         };
         self.close_menu(cx);
-        self.filter = ThreadFilter::from_label(&view.status).unwrap_or_default();
+        self.filter = ThreadFilter::parse(&view.status).unwrap_or_default();
         self.project = ProjectFilter::from_saved(view.project.as_deref());
         self.host = HostFilter::from_saved(view.host_filter.as_deref());
         self.board.show_layout(&view.layout);

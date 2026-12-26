@@ -1,20 +1,24 @@
 //! Composer footer Device picker (`Run thread on`) and shared footer-popover header helper.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::HostConnectionState;
 use sage_workbench_store::{DevicePreferences, RemoteHostOsKind};
 
 use super::ComposerView;
+use super::popovers::{name_and_detail, picker_row};
 use crate::popover::popover_surface;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::{
+    KeyboardStop as _, MenuRow, Named as _, ghost_icon_button, menu_separator, picks, tinted_icon,
+    words,
+};
 
 fn os_platform_label() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -32,38 +36,16 @@ pub(super) fn popover_header(
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> impl IntoElement {
-    let close_c = composer.clone();
-    let hover = palette.row_hover;
     h_flex()
         .h(px(30.0))
         .pl(px(8.0))
         .pr(px(2.0))
         .items_center()
         .justify_between()
+        .child(words(12.0, palette.text_muted, title).font_medium())
         .child(
-            div()
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_muted)
-                .child(title),
-        )
-        .child(
-            h_flex()
-                .id(SharedString::from(close_id))
-                .size(px(24.0))
-                .rounded(px(6.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, win, cx| {
-                    close_c.update(cx, |c, cx| c.close_popover(win, cx));
-                })
-                .child(
-                    Icon::new(IconName::Close)
-                        .size(px(12.0))
-                        .text_color(palette.text_muted),
-                ),
+            ghost_icon_button(close_id, IconName::Close, "Close")
+                .on_click(picks(composer, ComposerView::close_popover)),
         )
 }
 
@@ -104,21 +86,19 @@ pub(super) fn render_device_popover(
     prefs: &DevicePreferences,
     slot_tag: &str,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let snap = workbench;
-    let active_host = snap.active_host_id();
+    let active_host = workbench.active_host_id();
     let local_name = prefs.local_device_name.clone();
     let local_sub = format!("This computer · {}", os_platform_label());
-    let remote_rows: Vec<(Option<HostId>, String, String, String, Hsla)> = snap
+    let remote_rows: Vec<(Option<HostId>, String, String, String, Hsla)> = workbench
         .hosts
         .records
         .iter()
         .map(|rec| {
             if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
                 let hid = HostId::Remote(iid);
-                let (sub, dot) = host_state_meta(snap, &hid, rec.os_kind, palette);
+                let (sub, dot) = host_state_meta(workbench, &hid, rec.os_kind, palette);
                 (
                     Some(hid),
                     rec.host_id.clone(),
@@ -127,21 +107,16 @@ pub(super) fn render_device_popover(
                     dot,
                 )
             } else {
-                let sub = "Pending · click to connect".to_owned();
                 (
                     None,
                     rec.host_id.clone(),
                     rec.display_name.clone(),
-                    sub,
+                    "Pending · click to connect".to_owned(),
                     palette.text_dim,
                 )
             }
         })
         .collect();
-    let (local_c, local_st) = (composer.clone(), state.clone());
-    let (rename_c, rename_st) = (composer.clone(), state.clone());
-    let (add_c, add_st) = (composer.clone(), state.clone());
-    let (mgr_c, mgr_st) = (composer.clone(), state.clone());
 
     let mut pop = popover_surface(palette)
         .w(px(286.0))
@@ -154,204 +129,108 @@ pub(super) fn render_device_popover(
             composer,
         ))
         .child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("dev-local-{slot_tag}")),
-                palette,
-            )
-            .h(px(40.0))
-            .when(active_host.is_local(), |row| row.bg(palette.row_selected))
-            .on_click(move |_, win, cx| {
-                local_c.update(cx, |c, cx| c.close_popover(win, cx));
-                local_st.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
-            })
-            .child(
-                Icon::new(AssetIcon::Laptop)
-                    .size(px(15.0))
-                    .text_color(palette.text_primary),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.text_primary)
-                            .truncate()
-                            .child(local_name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(palette.text_dim)
-                            .truncate()
-                            .child(local_sub),
-                    ),
-            )
-            .when(active_host.is_local(), |row| {
-                row.child(
-                    Icon::new(IconName::Check)
-                        .size(px(14.0))
-                        .text_color(palette.accent),
-                )
-            }),
+            picker_row(format!("dev-local-{slot_tag}"), palette)
+                .menu_stop(local_name.clone(), palette)
+                .h(px(40.0))
+                .px(px(8.0))
+                .when(active_host.is_local(), |row| row.bg(palette.row_selected))
+                .on_click(picks(composer, |c, win, cx| {
+                    c.close_popover(win, cx);
+                    c.state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
+                }))
+                .child(tinted_icon(AssetIcon::Laptop, 15.0, palette.text_primary))
+                .child(name_and_detail(
+                    local_name.clone(),
+                    Some(local_sub),
+                    active_host.is_local(),
+                    palette,
+                ))
+                .when(active_host.is_local(), |row| {
+                    row.child(tinted_icon(IconName::Check, 14.0, palette.accent))
+                }),
         )
         .child(
-            div()
+            words(10.5, palette.text_dim, "Remote hosts")
                 .px(px(8.0))
                 .pt(px(6.0))
-                .pb(px(2.0))
-                .text_size(px(10.5))
-                .text_color(palette.text_dim)
-                .child("Remote hosts"),
+                .pb(px(2.0)),
         );
 
     if remote_rows.is_empty() {
         pop = pop.child(
-            div()
+            words(11.5, palette.text_muted, "No remote hosts saved")
                 .px(px(8.0))
-                .py(px(6.0))
-                .text_size(px(11.5))
-                .text_color(palette.text_muted)
-                .child("No remote hosts saved"),
+                .py(px(6.0)),
         );
     } else {
         for (hid, raw_id, name, sub, dot) in remote_rows {
-            let (hc, hst) = (composer.clone(), state.clone());
             let selected = hid.is_some_and(|h| active_host == h);
             let click_id = raw_id.clone();
             pop = pop.child(
-                crate::popover::popover_menu_row_shell(
-                    SharedString::from(format!("dev-remote-{slot_tag}-{raw_id}")),
-                    palette,
-                )
-                .h(px(38.0))
-                .when(selected, |row| row.bg(palette.row_selected))
-                .on_click(move |_, win, cx| {
-                    hc.update(cx, |c, cx| c.close_popover(win, cx));
-                    hst.update(cx, |s, cx| {
-                        s.select_or_connect_saved_host(click_id.clone(), cx);
-                    });
-                })
-                .child(
-                    Icon::new(AssetIcon::Cpu)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            h_flex()
-                                .gap(px(6.0))
-                                .items_center()
-                                .child(div().size(px(6.0)).rounded(px(3.0)).bg(dot))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(12.0))
-                                        .text_color(palette.text_body)
-                                        .child(name),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(palette.text_dim)
-                                .truncate()
-                                .child(sub),
-                        ),
-                )
-                .when(selected, |row| {
-                    row.child(
-                        Icon::new(IconName::Check)
-                            .size(px(14.0))
-                            .text_color(palette.accent),
+                picker_row(format!("dev-remote-{slot_tag}-{raw_id}"), palette)
+                    .menu_stop(name.clone(), palette)
+                    .h(px(38.0))
+                    .px(px(8.0))
+                    .when(selected, |row| row.bg(palette.row_selected))
+                    .on_click(picks(composer, move |c, win, cx| {
+                        c.close_popover(win, cx);
+                        c.state.update(cx, |s, cx| {
+                            s.select_or_connect_saved_host(click_id.clone(), cx);
+                        });
+                    }))
+                    .child(tinted_icon(AssetIcon::Cpu, 14.0, palette.text_muted))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                h_flex()
+                                    .gap(px(6.0))
+                                    .items_center()
+                                    .child(div().size(px(6.0)).rounded(px(3.0)).bg(dot))
+                                    .child(
+                                        words(12.0, palette.text_body, name).min_w_0().truncate(),
+                                    ),
+                            )
+                            .child(words(10.5, palette.text_dim, sub).truncate()),
                     )
-                }),
+                    .when(selected, |row| {
+                        row.child(tinted_icon(IconName::Check, 14.0, palette.accent))
+                    }),
             );
         }
     }
 
-    pop.child(crate::ui::menu_separator(palette))
+    pop.child(menu_separator(palette))
         .child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("dev-rename-{slot_tag}")),
-                palette,
-            )
-            .on_click(move |_, _, cx| {
-                rename_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                rename_st.update(cx, |s, cx| {
-                    s.open_settings_section(SettingsSection::Appearance, cx);
-                });
-            })
-            .child(
-                Icon::new(AssetIcon::Pencil)
-                    .size(px(13.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child("Rename this device"),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(palette.text_dim)
-                    .child(local_name),
-            ),
+            MenuRow::new(format!("dev-rename-{slot_tag}"), "Rename this device")
+                .icon(AssetIcon::Pencil)
+                .on_pick(palette, composer, |c, _, cx| {
+                    c.open_settings(SettingsSection::Appearance, cx);
+                })
+                .keyboard_stop(palette)
+                .child(words(11.0, palette.text_muted, local_name).flex_shrink_0()),
         )
         .child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("dev-add-host-{slot_tag}")),
-                palette,
-            )
-            .on_click(move |_, _, cx| {
-                add_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                add_st.update(cx, |s, cx| s.open_add_remote_host_settings(cx));
-            })
-            .child(
-                Icon::new(IconName::Plus)
-                    .size(px(13.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child("Add new host…"),
-            ),
+            MenuRow::new(format!("dev-add-host-{slot_tag}"), "Add new host…")
+                .icon(IconName::Plus)
+                .on_pick(palette, composer, |c, _, cx| {
+                    c.close_popover_silent(cx);
+                    c.state
+                        .update(cx, |s, cx| s.open_add_remote_host_settings(cx));
+                })
+                .keyboard_stop(palette),
         )
         .child(
-            crate::popover::popover_menu_row_shell(
-                SharedString::from(format!("dev-manage-hosts-{slot_tag}")),
-                palette,
-            )
-            .on_click(move |_, _, cx| {
-                mgr_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                mgr_st.update(cx, |s, cx| {
-                    s.open_settings_section(SettingsSection::RemoteHosts, cx);
-                });
-            })
-            .child(
-                Icon::new(IconName::Settings)
-                    .size(px(13.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child("Manage hosts…"),
-            ),
+            MenuRow::new(format!("dev-manage-hosts-{slot_tag}"), "Manage hosts…")
+                .icon(IconName::Settings)
+                .on_pick(palette, composer, |c, _, cx| {
+                    c.close_popover_silent(cx);
+                    c.state.update(cx, |s, cx| {
+                        s.open_settings_section(SettingsSection::RemoteHosts, cx);
+                    });
+                })
+                .keyboard_stop(palette),
         )
         .into_any_element()
 }
@@ -363,7 +242,6 @@ pub(super) fn render_mention_no_project_row(
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let pick_c = composer.clone();
     let btn_hover = if palette.is_dark {
         palette.row_selected
     } else {
@@ -384,8 +262,8 @@ pub(super) fn render_mention_no_project_row(
                 .child("Choose a project to mention files."),
         )
         .child(
-            div()
-                .id(SharedString::from(format!("mention-pick-proj-{slot_tag}")))
+            words(11.5, palette.text_primary, "Choose project")
+                .named(format!("mention-pick-proj-{slot_tag}"))
                 .flex_shrink_0()
                 .h(px(24.0))
                 .px(px(9.0))
@@ -397,15 +275,10 @@ pub(super) fn render_mention_no_project_row(
                 .items_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(btn_hover))
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_primary)
-                .on_click(move |_, win, cx| {
-                    pick_c.update(cx, |c, cx| {
-                        c.toggle_popover(super::ComposerPopover::Project, win, cx);
-                    });
-                })
-                .child("Choose project"),
+                .font_medium()
+                .on_click(picks(composer, |c, window, cx| {
+                    c.toggle_popover(super::ComposerPopover::Project, window, cx);
+                })),
         )
         .into_any_element()
 }

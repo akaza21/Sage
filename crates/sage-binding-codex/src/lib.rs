@@ -27,8 +27,6 @@ pub fn host_initialized_frame() -> Option<Vec<u8>> {
 
 const CODEX_BROWSE_TOOL_NAME: &str = "sage_browse";
 
-#[cfg(any(test, feature = "test-support"))]
-pub use admission::BINDING_DIGEST_HEX as CODEX_BINDING_DIGEST_HEX;
 pub use admission::BINDING_ID as CODEX_BINDING_ID;
 pub use admission::{
     AdmittedCodexBinding, CodexAdmissionUnavailable, CodexBindingRegistration, EntrypointIdentity,
@@ -44,7 +42,7 @@ pub(crate) use auth::{CodexAuthMode, CodexAuthNotification};
 #[cfg(any(test, feature = "test-support"))]
 pub use child_transcript::ChildTranscriptError;
 pub(crate) use child_transcript::normalize_child_user_message;
-pub use degrade::{ProjectionUnavailable, is_desktop_fixture_protocol};
+pub use degrade::ProjectionUnavailable;
 pub use discovery::{
     AdmittedDiscovery, CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryDeadline,
     CodexDiscoveryError, CodexDiscoveryModel, CodexDiscoveryRunError, CodexModelCatalog,
@@ -69,9 +67,6 @@ pub use state::{AdapterError, CodexAdapter, ExternalKind, ScopedExternalId};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_identity;
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_transcript;
 
 #[cfg(test)]
 mod tests;

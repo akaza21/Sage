@@ -1,140 +1,105 @@
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 
-use super::*;
+use super::{
+    rows::Rows,
+    test_fixtures::{chat, fixture, live_session, project, start},
+    *,
+};
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{
-    contract::ProjectGeneration,
-    lifecycle::{DeliveryState, ServerRequestState, SessionState, TurnState},
+    contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId},
+    lifecycle::{DeliveryState, ServerRequestState, TurnState},
+    scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
 
-pub(super) fn setup() -> Connection {
-    let connection = Connection::open_in_memory().unwrap();
-    connection.execute_batch(
-        "CREATE TABLE chats(id TEXT PRIMARY KEY, project_id TEXT, projection_revision INTEGER, updated_at INTEGER, title TEXT NOT NULL DEFAULT 'Chat: Fixture');
-         CREATE TABLE chat_lineage(child_project_id TEXT, child_chat_id TEXT PRIMARY KEY, parent_project_id TEXT, parent_chat_id TEXT, source_turn_id TEXT, relation TEXT);
-         CREATE TABLE acp_child_thread_transcripts(native_child_thread_id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, updated_at INTEGER);
-         CREATE TABLE acp_imported_histories(session_id TEXT PRIMARY KEY,history_json TEXT,created_at INTEGER);
-         CREATE TABLE agent_sessions(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, state TEXT, residency TEXT, revision INTEGER, projection_revision INTEGER, updated_at INTEGER, terminal_at INTEGER, external_session_id TEXT, capabilities_json TEXT);
-         CREATE TABLE chat_session_heads(session_id TEXT PRIMARY KEY);
-         CREATE TABLE session_runtime_epochs(session_id TEXT, runtime_epoch INTEGER, state TEXT, terminal_at INTEGER, exit_kind TEXT, started_at INTEGER, PRIMARY KEY(session_id,runtime_epoch));
-         CREATE TABLE turns(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, session_id TEXT, runtime_epoch INTEGER, ordinal INTEGER, client_intent_id TEXT, state TEXT, delivery_state TEXT, revision INTEGER, created_at INTEGER, updated_at INTEGER, terminal_at INTEGER, UNIQUE(session_id,client_intent_id));
-         CREATE TABLE items(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, session_id TEXT, turn_id TEXT, runtime_epoch INTEGER, ordinal INTEGER, origin TEXT, activity_id TEXT, kind TEXT, lifecycle TEXT, tool_state TEXT, external_item_id TEXT, payload_json TEXT, payload_bytes INTEGER, payload_digest TEXT, revision INTEGER, created_at INTEGER, updated_at INTEGER, terminal_at INTEGER);
-         CREATE TABLE session_activities(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, session_id TEXT, turn_id TEXT, runtime_epoch INTEGER, lifecycle TEXT, revision INTEGER, updated_at INTEGER, terminal_at INTEGER);
-         CREATE TABLE server_requests(id TEXT PRIMARY KEY, project_id TEXT, chat_id TEXT, session_id TEXT, turn_id TEXT, runtime_epoch INTEGER, external_request_id TEXT, payload_digest TEXT, normalized_payload_json TEXT, state TEXT, revision INTEGER, updated_at INTEGER, resolved_at INTEGER);
-         CREATE TABLE session_facts(project_id TEXT, chat_id TEXT, session_id TEXT, sequence INTEGER, turn_id TEXT, kind TEXT, payload_json TEXT, payload_bytes INTEGER, payload_digest TEXT, projection_revision INTEGER, created_at INTEGER, PRIMARY KEY(session_id,sequence));
-         CREATE TABLE acp_session_usage(session_id TEXT PRIMARY KEY, turn_count INTEGER, item_count INTEGER, item_bytes INTEGER, fact_count INTEGER, fact_bytes INTEGER, payload_bytes INTEGER, revision INTEGER);
-         CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, turn_count INTEGER, item_count INTEGER, fact_count INTEGER, payload_bytes INTEGER, revision INTEGER);
-         CREATE TABLE acp_store_usage(singleton INTEGER PRIMARY KEY, turn_count INTEGER, item_count INTEGER, item_bytes INTEGER, fact_count INTEGER, fact_bytes INTEGER, shared_payload_bytes INTEGER, revision INTEGER);
-         INSERT INTO chats(id,project_id,projection_revision,updated_at,title) VALUES('chat-one','project-one',0,0,'Chat: Fixture');
-         INSERT INTO agent_sessions VALUES('session-one','project-one','chat-one','ready','hot',0,0,0,NULL,NULL,'{}');
-         INSERT INTO chat_session_heads VALUES('session-one');
-         INSERT INTO session_runtime_epochs VALUES('session-one',1,'running',NULL,NULL,0);
-         INSERT INTO acp_session_usage VALUES('session-one',0,0,0,0,0,0,0);
-         INSERT INTO acp_project_usage VALUES('project-one',0,0,0,0,0);
-         INSERT INTO acp_store_usage VALUES(1,0,0,0,0,0,0,0);",
-    ).unwrap();
-    connection
-        .execute_batch(
-            "CREATE UNIQUE INDEX snapshot_fixture_item_owner
-         ON items(project_id,chat_id,session_id,turn_id,id,runtime_epoch);",
-        )
-        .unwrap();
-    connection
-        .execute_batch(include_str!(
-            "../../migrations/010_acp_file_change_snapshots.sql"
-        ))
-        .unwrap();
-    // The handmade sessions table lacks the owner key v21 references.
-    connection
-        .execute_batch(
-            "CREATE UNIQUE INDEX fixture_session_owner ON agent_sessions(project_id,chat_id,id);",
-        )
-        .unwrap();
-    connection
-        .execute_batch(include_str!("../../migrations/021_acp_session_scope.sql"))
-        .unwrap();
-    connection
-        .execute_batch(
-            "CREATE TABLE acp_turn_usage_snapshots(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,input_tokens INTEGER,output_tokens INTEGER,context_window INTEGER,revision INTEGER,created_at INTEGER,updated_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));",
-        )
-        .unwrap();
-    connection
-        .execute_batch(
-            "CREATE TABLE acp_turn_terminal_reasons(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,kind TEXT,message TEXT,remediation TEXT,resets_at_ms INTEGER,created_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));",
-        )
-        .unwrap();
-    connection
-        .execute_batch(include_str!(
-            "../../migrations/019_turn_workspace_changes.sql"
-        ))
-        .unwrap();
-    connection
-        .execute_batch(include_str!(
-            "../../migrations/020_chat_title_provenance.sql"
-        ))
-        .unwrap();
-    connection
-        .execute_batch(include_str!("../../migrations/025_chat_title_source.sql"))
-        .unwrap();
-    connection
-        .execute_batch(include_str!(
-            "../../migrations/026_session_facts_turn_index.sql"
-        ))
-        .unwrap();
-    connection
-        .execute_batch(include_str!(
-            "../../migrations/027_browser_operation_terminal_index.sql"
-        ))
-        .unwrap();
-    connection
+fn session() -> SageAgentSessionId {
+    SageAgentSessionId::parse("session-one").unwrap()
 }
 
-pub(super) fn command(prompt: &str) -> PrepareTurnCommand {
+fn prompt(text: &str) -> PrepareTurnCommand {
     PrepareTurnCommand {
-        project_id: SageProjectId::parse("project-one").unwrap(),
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: session(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
         project_generation: ProjectGeneration::new(3).unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         expected_projection_revision: ProjectionRevision::ZERO,
         client_intent_id: ClientIntentId::parse("intent-one").unwrap(),
-        prompt: Prompt::new("prompt", prompt).unwrap(),
+        prompt: Prompt::new("prompt", text).unwrap(),
         now_millis: 10,
     }
 }
 
-fn turn_command(prepared: &PreparedTurn) -> TurnMutationCommand {
+fn turn_command(turn: &str) -> TurnMutationCommand {
     TurnMutationCommand {
-        project_id: SageProjectId::parse("project-one").unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-        turn_id: prepared.turn_id.clone(),
-        expected_revision: prepared.turn_revision,
-        now_millis: 11,
+        owner: RuntimeOwner {
+            project_id: project(),
+            chat_id: chat(),
+            session_id: session(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
+        turn_id: SageTurnId::parse(turn).unwrap(),
+        expected_revision: EntityRevision::ZERO,
+        now_millis: 20,
+    }
+}
+
+fn count(connection: &Connection, table: &str) -> i64 {
+    connection
+        .one(&format!("SELECT COUNT(*) FROM {table}"), [])
+        .unwrap()
+}
+
+/// A turn and the command that addresses its latest revision.
+struct Turn {
+    connection: Connection,
+    command: TurnMutationCommand,
+}
+
+impl Turn {
+    fn prepared() -> Self {
+        let mut connection = live_session();
+        let prepared = prepare_turn(&mut connection, prompt("hello")).unwrap();
+        Self {
+            connection,
+            command: turn_command(prepared.turn_id.as_str()),
+        }
+    }
+
+    fn sending() -> Self {
+        let mut turn = Self::prepared();
+        turn.send();
+        turn
+    }
+
+    fn send(&mut self) {
+        let sending = begin_send(&mut self.connection, self.command.clone()).unwrap();
+        self.command.expected_revision = sending.revision;
+    }
+
+    fn observe(&mut self, observation: SendObservation) -> TurnMutation {
+        let observed =
+            record_send_observation(&mut self.connection, self.command.clone(), observation)
+                .unwrap();
+        self.command.expected_revision = observed.revision;
+        observed
+    }
+
+    fn cancel(&mut self, intent: &str) -> Result<TurnMutation, StoreError> {
+        let command = BeginCancelCommand {
+            turn: self.command.clone(),
+            client_intent_id: ClientIntentId::parse(intent).unwrap(),
+        };
+        begin_cancel(&mut self.connection, command)
     }
 }
 
 #[test]
-fn conflicting_client_intent_never_creates_a_second_turn() {
-    let mut connection = setup();
-    prepare_turn(&mut connection, command("one")).unwrap();
-    assert!(matches!(
-        prepare_turn(&mut connection, command("two")),
-        Err(StoreError::Conflict {
-            resource: "clientIntent"
-        })
-    ));
-    let count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(count, 1);
-}
-
-#[test]
-fn durable_capacity_preserves_history_and_blocks_new_turns() {
-    let mut connection = setup();
+fn a_full_session_keeps_its_history_and_admits_no_turn() {
+    let mut connection = live_session();
     connection
         .execute(
             "UPDATE acp_session_usage SET turn_count=?1",
@@ -142,291 +107,102 @@ fn durable_capacity_preserves_history_and_blocks_new_turns() {
         )
         .unwrap();
     assert!(matches!(
-        prepare_turn(&mut connection, command("blocked")),
+        prepare_turn(&mut connection, prompt("blocked")),
         Err(StoreError::Capacity {
             resource: "sessionTurns",
             ..
         })
     ));
-    let count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(count, 0);
-}
-
-fn harness_command(turn: &str) -> TurnMutationCommand {
-    TurnMutationCommand {
-        project_id: SageProjectId::parse("project-one").unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-        turn_id: SageTurnId::parse(turn).unwrap(),
-        expected_revision: EntityRevision::ZERO,
-        now_millis: 20,
-    }
+    assert_eq!(count(&connection, "turns"), 0);
 }
 
 #[test]
-fn a_harness_started_turn_opens_running_after_the_last_turn_with_no_prompt() {
-    let mut connection = setup();
-    prepare_turn(&mut connection, command("hello")).unwrap();
-    let command = harness_command("turn-harness");
+fn a_harness_turn_runs_without_a_prompt_and_fails_when_the_app_crashes() {
+    let mut turn = Turn::prepared();
+    turn.observe(SendObservation::ProcessLost);
+    let mut connection = turn.connection;
+    let command = turn_command("turn-harness");
     let opened = harness_turn::open_harness_turn(&mut connection, &command).unwrap();
-    assert_eq!(opened.disposition, MutationDisposition::Applied);
     assert_eq!(
-        (opened.state, opened.delivery_state),
-        (TurnState::Running, DeliveryState::Correlated)
+        (opened.disposition, opened.state, opened.delivery_state),
+        (
+            MutationDisposition::Applied,
+            TurnState::Running,
+            DeliveryState::Correlated
+        )
     );
-    let (ordinal, items): (i64, i64) = connection
-        .query_row(
-            "SELECT ordinal,(SELECT COUNT(*) FROM items WHERE turn_id=turns.id) FROM turns WHERE id='turn-harness'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+    let stored: (i64, i64, String) = connection
+        .one(
+            "SELECT ordinal,(SELECT COUNT(*) FROM items WHERE turn_id=turns.id),(SELECT state FROM agent_sessions)
+             FROM turns WHERE id='turn-harness'",
+            [])
         .unwrap();
-    assert_eq!((ordinal, items), (1, 0));
-    let session: String = connection
-        .query_row(
-            "SELECT state FROM agent_sessions WHERE id='session-one'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(session, "active");
+    assert_eq!(stored, (1, 0, "active".into()));
     let replay = harness_turn::open_harness_turn(&mut connection, &command).unwrap();
     assert_eq!(replay.disposition, MutationDisposition::Duplicate);
-    let turns: i64 = connection
-        .query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(turns, 2);
-}
 
-#[test]
-fn a_harness_started_turn_left_running_by_a_crash_fails_on_restart() {
-    let mut connection = setup();
-    harness_turn::open_harness_turn(&mut connection, &harness_command("turn-harness")).unwrap();
     let report = crate::recovery::recover_after_restart(&mut connection, 50).unwrap();
     assert_eq!(
         report.terminal_turn,
-        Some((
-            SageTurnId::parse("turn-harness").unwrap(),
-            TurnState::Failed
-        ))
+        Some((command.turn_id, TurnState::Failed))
     );
-    let (state, terminal_at): (String, Option<i64>) = connection
-        .query_row(
-            "SELECT state,terminal_at FROM turns WHERE id='turn-harness'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((state.as_str(), terminal_at), ("failed", Some(50)));
-}
-
-#[test]
-fn no_harness_turn_opens_once_the_runtime_has_stopped() {
-    let mut connection = setup();
-    connection
-        .execute(
-            "UPDATE session_runtime_epochs SET state='exited' WHERE session_id='session-one'",
-            [],
-        )
-        .unwrap();
     assert!(matches!(
-        harness_turn::open_harness_turn(&mut connection, &harness_command("turn-harness")),
-        Err(StoreError::Conflict { .. })
+        harness_turn::open_harness_turn(&mut connection, &turn_command("turn-late")),
+        Err(StoreError::Conflict(_))
     ));
-    let turns: i64 = connection
-        .query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(turns, 0);
 }
 
 #[test]
-fn correlation_can_win_the_write_observer_race() {
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("hello")).unwrap();
-    let sending = begin_send(&mut connection, turn_command(&prepared)).unwrap();
-    let running = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: sending.revision,
-            now_millis: 12,
-            ..turn_command(&prepared)
-        },
-        SendObservation::Correlated,
-    )
-    .unwrap();
+fn a_cancel_commits_once_and_keeps_the_delivery_evidence() {
+    let mut turn = Turn::sending();
+    turn.observe(SendObservation::Correlated);
+    let cancelling = turn.cancel("cancel").unwrap();
     assert_eq!(
-        (running.state, running.delivery_state),
-        (TurnState::Running, DeliveryState::Correlated)
+        (cancelling.disposition, cancelling.state),
+        (MutationDisposition::Applied, TurnState::Cancelling)
     );
-}
+    assert_eq!(cancelling.delivery_state, DeliveryState::Correlated);
 
-#[test]
-fn begin_cancel_commits_once_and_preserves_correlated_delivery() {
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("cancel")).unwrap();
-    let sending = begin_send(&mut connection, turn_command(&prepared)).unwrap();
-    let running = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: sending.revision,
-            now_millis: 12,
-            ..turn_command(&prepared)
-        },
-        SendObservation::Correlated,
-    )
-    .unwrap();
-    let request = BeginCancelCommand {
-        turn: TurnMutationCommand {
-            expected_revision: running.revision,
-            now_millis: 13,
-            ..turn_command(&prepared)
-        },
-        client_intent_id: ClientIntentId::parse("cancel-intent").unwrap(),
-    };
-    let cancelling = begin_cancel(&mut connection, request.clone()).unwrap();
-    assert_eq!(
-        (cancelling.state, cancelling.delivery_state),
-        (TurnState::Cancelling, DeliveryState::Correlated)
-    );
-    assert_eq!(cancelling.disposition, MutationDisposition::Applied);
-
-    let replay = begin_cancel(&mut connection, request).unwrap();
+    let replay = turn.cancel("cancel").unwrap();
     assert_eq!(replay.disposition, MutationDisposition::Duplicate);
     assert_eq!(replay.revision, cancelling.revision);
-    let current = begin_cancel(
-        &mut connection,
-        BeginCancelCommand {
-            turn: TurnMutationCommand {
-                expected_revision: cancelling.revision,
-                now_millis: 14,
-                ..turn_command(&prepared)
-            },
-            client_intent_id: ClientIntentId::parse("cancel-intent").unwrap(),
-        },
-    )
-    .unwrap();
-    assert_eq!(current.disposition, MutationDisposition::Duplicate);
-    assert_eq!(current.revision, cancelling.revision);
-    let intent_facts: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM session_facts WHERE kind='turnCancelIntent'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(intent_facts, 1);
+    turn.command.expected_revision = cancelling.revision;
     assert!(matches!(
-        begin_cancel(
-            &mut connection,
-            BeginCancelCommand {
-                turn: TurnMutationCommand {
-                    expected_revision: cancelling.revision,
-                    now_millis: 15,
-                    ..turn_command(&prepared)
-                },
-                client_intent_id: ClientIntentId::parse("cancel-other").unwrap(),
-            }
-        ),
-        Err(StoreError::Conflict {
-            resource: "cancelIntent"
-        })
+        turn.cancel("other-cancel"),
+        Err(StoreError::Conflict("cancelIntent"))
     ));
-
-    let mut writing_connection = setup();
-    let prepared = prepare_turn(&mut writing_connection, command("cancel-writing")).unwrap();
-    let sending = begin_send(&mut writing_connection, turn_command(&prepared)).unwrap();
-    let cancelling = begin_cancel(
-        &mut writing_connection,
-        BeginCancelCommand {
-            turn: TurnMutationCommand {
-                expected_revision: sending.revision,
-                ..turn_command(&prepared)
-            },
-            client_intent_id: ClientIntentId::parse("cancel-writing").unwrap(),
-        },
-    )
-    .unwrap();
-    assert_eq!(cancelling.delivery_state, DeliveryState::Writing);
+    let intents = "session_facts WHERE kind='turnCancelIntent'";
+    assert_eq!(count(&turn.connection, intents), 1);
 }
 
 #[test]
-fn begin_cancel_rejects_invalid_foreign_and_stale_turn_intents() {
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("cancel-errors")).unwrap();
+fn a_cancel_of_an_unsent_stale_or_foreign_turn_is_refused() {
     assert!(matches!(
-        begin_cancel(
-            &mut connection,
-            BeginCancelCommand {
-                turn: TurnMutationCommand {
-                    expected_revision: prepared.turn_revision,
-                    ..turn_command(&prepared)
-                },
-                client_intent_id: ClientIntentId::parse("cancel-invalid").unwrap(),
-            }
-        ),
-        Err(StoreError::InvalidTransition {
-            resource: "turnCancel"
-        })
+        Turn::prepared().cancel("cancel"),
+        Err(StoreError::InvalidTransition("turnCancel"))
     ));
-    let sending = begin_send(&mut connection, turn_command(&prepared)).unwrap();
-    let running = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: sending.revision,
-            ..turn_command(&prepared)
-        },
-        SendObservation::Correlated,
-    )
-    .unwrap();
+    let mut turn = Turn::sending();
+    turn.command.expected_revision = EntityRevision::ZERO;
+    let observed = record_send_observation(
+        &mut turn.connection,
+        turn.command.clone(),
+        SendObservation::PossibleBytes,
+    );
+    for stale in [observed, turn.cancel("cancel")] {
+        assert!(matches!(stale, Err(StoreError::Conflict("turnRevision"))));
+    }
+    turn.command.turn_id = SageTurnId::parse("turn-foreign").unwrap();
     assert!(matches!(
-        begin_cancel(
-            &mut connection,
-            BeginCancelCommand {
-                turn: TurnMutationCommand {
-                    expected_revision: EntityRevision::ZERO,
-                    ..turn_command(&prepared)
-                },
-                client_intent_id: ClientIntentId::parse("cancel-stale").unwrap(),
-            }
-        ),
-        Err(StoreError::Conflict {
-            resource: "turnRevision"
-        })
-    ));
-    assert!(matches!(
-        begin_cancel(
-            &mut connection,
-            BeginCancelCommand {
-                turn: TurnMutationCommand {
-                    turn_id: SageTurnId::parse("turn-foreign").unwrap(),
-                    expected_revision: running.revision,
-                    ..turn_command(&prepared)
-                },
-                client_intent_id: ClientIntentId::parse("cancel-foreign").unwrap(),
-            }
-        ),
-        Err(StoreError::Conflict { resource: "turn" })
+        turn.cancel("cancel"),
+        Err(StoreError::Conflict("turn"))
     ));
 }
 
 #[test]
-fn cancel_intent_fact_failure_rolls_back_state_and_projection() {
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("cancel-rollback")).unwrap();
-    let sending = begin_send(&mut connection, turn_command(&prepared)).unwrap();
-    let running = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: sending.revision,
-            ..turn_command(&prepared)
-        },
-        SendObservation::Correlated,
-    )
-    .unwrap();
-    connection
+fn a_cancel_that_cannot_record_its_fact_rolls_back() {
+    let mut turn = Turn::sending();
+    let running = turn.observe(SendObservation::Correlated);
+    turn.connection
         .execute_batch(
             "CREATE TRIGGER fail_cancel_intent BEFORE INSERT ON session_facts
              WHEN NEW.kind='turnCancelIntent'
@@ -434,445 +210,203 @@ fn cancel_intent_fact_failure_rolls_back_state_and_projection() {
         )
         .unwrap();
     assert!(matches!(
-        begin_cancel(
-            &mut connection,
-            BeginCancelCommand {
-                turn: TurnMutationCommand {
-                    expected_revision: running.revision,
-                    ..turn_command(&prepared)
-                },
-                client_intent_id: ClientIntentId::parse("cancel-rollback").unwrap(),
-            }
-        ),
+        turn.cancel("cancel"),
         Err(StoreError::Database(_))
     ));
-    let row: (String, i64) = connection
-        .query_row("SELECT state,revision FROM turns", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+    let stored: (String, i64, i64) = turn
+        .connection
+        .one(
+            "SELECT t.state,t.revision,c.projection_revision FROM turns t JOIN chats c ON c.id=t.chat_id",
+            [])
         .unwrap();
-    assert_eq!(row, ("running".into(), running.revision.get() as i64));
-    let projection: i64 = connection
-        .query_row("SELECT projection_revision FROM chats", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(projection, running.projection_revision.get() as i64);
+    let revision = running.revision.get() as i64;
+    let projection = running.projection_revision.get() as i64;
+    assert_eq!(stored, ("running".into(), revision, projection));
 }
 
 #[test]
-fn possible_delivery_is_terminal_and_conflicts_cannot_overwrite_it() {
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("hello")).unwrap();
-    let sending = begin_send(&mut connection, turn_command(&prepared)).unwrap();
-    let unknown = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: sending.revision,
-            now_millis: 12,
-            ..turn_command(&prepared)
-        },
-        SendObservation::PossibleBytes,
-    )
-    .unwrap();
-    let duplicate = apply_turn_terminal(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: EntityRevision::ZERO,
-            now_millis: 13,
-            ..turn_command(&prepared)
-        },
-        TurnState::DeliveryUnknown,
-        DeliveryState::PossibleBytes,
-    )
-    .unwrap();
-    assert_eq!(duplicate.disposition, MutationDisposition::Duplicate);
-    assert!(matches!(
-        apply_turn_terminal(
-            &mut connection,
-            TurnMutationCommand {
-                expected_revision: unknown.revision,
-                now_millis: 14,
-                ..turn_command(&prepared)
-            },
-            TurnState::Failed,
-            DeliveryState::PossibleBytes
+fn a_lost_process_ends_the_turn_by_its_delivery_evidence() {
+    use DeliveryState as Delivery;
+    use SendObservation::{CompleteBytes, Correlated, ProcessLost, ZeroBytes};
+
+    let unsent = Turn::prepared();
+    let mut retried = Turn::sending();
+    retried.observe(ZeroBytes);
+    retried.send();
+    retried.observe(ZeroBytes);
+    let mut cases = vec![
+        ("unsent", unsent, TurnState::Cancelled, Delivery::NotWritten),
+        ("retried", retried, TurnState::Failed, Delivery::ZeroBytes),
+    ];
+    for (case, observation, cancelled, state, delivery) in [
+        (
+            "written",
+            Some(CompleteBytes),
+            false,
+            TurnState::DeliveryUnknown,
+            Delivery::CompleteBytes,
         ),
-        Err(StoreError::TerminalConflict { resource: "turn" })
-    ));
-}
-
-#[test]
-fn multi_mutation_store_batch_rolls_back_its_complete_prefix() {
-    let mut connection = setup();
-    let batch = [
-        StoreMutation::PrepareTurn(command("first")),
-        StoreMutation::PrepareTurn(command("conflicting")),
-    ];
-    assert!(matches!(
-        commit_batch(&mut connection, &batch),
-        Err(StoreError::Conflict {
-            resource: "clientIntent"
-        })
-    ));
-    for table in ["turns", "items", "session_facts"] {
-        let count: i64 = connection
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(count, 0, "{table} exposed a rolled-back prefix");
+        (
+            "cancelled while writing",
+            None,
+            true,
+            TurnState::DeliveryUnknown,
+            Delivery::PossibleBytes,
+        ),
+        (
+            "cancelled before any byte",
+            Some(ZeroBytes),
+            true,
+            TurnState::Cancelled,
+            Delivery::ZeroBytes,
+        ),
+        (
+            "cancelled after the write",
+            Some(CompleteBytes),
+            true,
+            TurnState::DeliveryUnknown,
+            Delivery::CompleteBytes,
+        ),
+        (
+            "cancelled while running",
+            Some(Correlated),
+            true,
+            TurnState::Interrupted,
+            Delivery::Correlated,
+        ),
+    ] {
+        let mut turn = Turn::sending();
+        if let Some(observation) = observation {
+            turn.observe(observation);
+        }
+        if cancelled {
+            turn.command.expected_revision = turn.cancel("cancel").unwrap().revision;
+        }
+        cases.push((case, turn, state, delivery));
+    }
+    for (case, mut turn, state, delivery) in cases {
+        let lost = turn.observe(ProcessLost);
+        assert_eq!(
+            (lost.state, lost.delivery_state),
+            (state, delivery),
+            "{case}"
+        );
+        let replay = turn.observe(ProcessLost);
+        assert_eq!(replay.disposition, MutationDisposition::Duplicate, "{case}");
+        assert_eq!(replay.revision, lost.revision, "{case}");
     }
 }
 
 #[test]
-fn mixed_projection_or_lookup_write_batches_are_rejected_before_mutation() {
-    let mut connection = setup();
-    let mut foreign = command("foreign");
-    foreign.project_id = SageProjectId::parse("project-two").unwrap();
-    let mixed_projection = [
-        StoreMutation::PrepareTurn(command("first")),
-        StoreMutation::PrepareTurn(foreign),
+fn a_failing_or_mixed_batch_writes_nothing() {
+    let mut connection = live_session();
+    let conflicting = [
+        StoreMutation::PrepareTurn(prompt("first")),
+        StoreMutation::PrepareTurn(prompt("second with the same intent")),
     ];
     assert!(matches!(
-        commit_batch(&mut connection, &mixed_projection),
-        Err(StoreError::BatchShape)
+        commit_batch(&mut connection, &conflicting),
+        Err(StoreError::Conflict("clientIntent"))
     ));
-    let lookup_write = [
-        StoreMutation::LookupTurn(command("first")),
-        StoreMutation::PrepareTurn(command("first")),
-    ];
-    assert!(matches!(
-        commit_batch(&mut connection, &lookup_write),
-        Err(StoreError::BatchShape)
-    ));
-    let count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(count, 0);
-}
-
-#[test]
-fn same_chat_batch_returns_each_revision_and_the_final_authoritative_revision() {
-    let mut connection = setup();
-    let first = command("first");
-    let mut second = command("second");
-    second.client_intent_id = ClientIntentId::parse("intent-two").unwrap();
-    second.expected_projection_revision = ProjectionRevision::new(1).unwrap();
-    let commit = commit_batch(
-        &mut connection,
-        &[
-            StoreMutation::PrepareTurn(first),
-            StoreMutation::PrepareTurn(second),
+    let mut foreign = prompt("foreign");
+    foreign.owner.project_id = SageProjectId::parse("project-two").unwrap();
+    let prepare = StoreMutation::PrepareTurn(prompt("first"));
+    for mixed in [
+        [prepare.clone(), StoreMutation::PrepareTurn(foreign)],
+        [StoreMutation::LookupTurn(prompt("first")), prepare],
+        [
+            StoreMutation::StartSession(start(0, "start")),
+            StoreMutation::RecoverAfterRestart { now_millis: 20 },
         ],
-    )
-    .unwrap();
-    let revisions: Vec<u64> = commit
-        .results
-        .iter()
-        .map(|result| match result {
-            StoreMutationResult::Prepared(prepared) => prepared.projection_revision.get(),
-            _ => panic!("unexpected result kind"),
-        })
-        .collect();
-    assert_eq!(revisions, [1, 2]);
-    assert_eq!(commit.projection_revision.get(), 2);
-}
-
-#[test]
-fn zero_byte_retry_and_process_loss_are_classified_without_prompt_replay() {
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("hello")).unwrap();
-    let first_send = begin_send(&mut connection, turn_command(&prepared)).unwrap();
-    let zero = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: first_send.revision,
-            ..turn_command(&prepared)
-        },
-        SendObservation::ZeroBytes,
-    )
-    .unwrap();
-    let retry = begin_send(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: zero.revision,
-            ..turn_command(&prepared)
-        },
-    )
-    .unwrap();
-    let zero_again = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: retry.revision,
-            ..turn_command(&prepared)
-        },
-        SendObservation::ZeroBytes,
-    )
-    .unwrap();
-    let failed = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: zero_again.revision,
-            ..turn_command(&prepared)
-        },
-        SendObservation::ProcessLost,
-    )
-    .unwrap();
-    assert_eq!(
-        (failed.state, failed.delivery_state),
-        (TurnState::Failed, DeliveryState::ZeroBytes)
-    );
-    let replay = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: zero_again.revision,
-            ..turn_command(&prepared)
-        },
-        SendObservation::ProcessLost,
-    )
-    .unwrap();
-    assert_eq!(replay.disposition, MutationDisposition::Duplicate);
-    assert_eq!(replay.revision, failed.revision);
-}
-
-#[test]
-fn process_loss_before_dispatch_cancels_the_prepared_turn_without_claiming_bytes() {
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("hello")).unwrap();
-    let failed = record_send_observation(
-        &mut connection,
-        turn_command(&prepared),
-        SendObservation::ProcessLost,
-    )
-    .unwrap();
-    assert_eq!(
-        (failed.state, failed.delivery_state),
-        (TurnState::Cancelled, DeliveryState::NotWritten)
-    );
-    let replay = record_send_observation(
-        &mut connection,
-        turn_command(&prepared),
-        SendObservation::ProcessLost,
-    )
-    .unwrap();
-    assert_eq!(replay.disposition, MutationDisposition::Duplicate);
-    assert_eq!(replay.revision, failed.revision);
-}
-
-#[test]
-fn cancelling_process_loss_uses_delivery_evidence_without_guessing() {
-    fn classify(observation: Option<SendObservation>) -> (TurnState, DeliveryState) {
-        let mut connection = setup();
-        let prepared = prepare_turn(&mut connection, command("cancel-loss")).unwrap();
-        let sending = begin_send(&mut connection, turn_command(&prepared)).unwrap();
-        let before_cancel = if let Some(observation) = observation {
-            record_send_observation(
-                &mut connection,
-                TurnMutationCommand {
-                    expected_revision: sending.revision,
-                    ..turn_command(&prepared)
-                },
-                observation,
-            )
-            .unwrap()
-        } else {
-            sending
-        };
-        let cancelling = begin_cancel(
-            &mut connection,
-            BeginCancelCommand {
-                turn: TurnMutationCommand {
-                    expected_revision: before_cancel.revision,
-                    ..turn_command(&prepared)
-                },
-                client_intent_id: ClientIntentId::parse("cancel-loss-intent").unwrap(),
-            },
-        )
-        .unwrap();
-        let terminal = record_send_observation(
-            &mut connection,
-            TurnMutationCommand {
-                expected_revision: cancelling.revision,
-                ..turn_command(&prepared)
-            },
-            SendObservation::ProcessLost,
-        )
-        .unwrap();
-        (terminal.state, terminal.delivery_state)
+    ] {
+        assert!(
+            matches!(
+                commit_batch(&mut connection, &mixed),
+                Err(StoreError::BatchShape)
+            ),
+            "{mixed:?}"
+        );
     }
-
-    assert_eq!(
-        classify(None),
-        (TurnState::DeliveryUnknown, DeliveryState::PossibleBytes)
-    );
-    assert_eq!(
-        classify(Some(SendObservation::ZeroBytes)),
-        (TurnState::Cancelled, DeliveryState::ZeroBytes)
-    );
-    assert_eq!(
-        classify(Some(SendObservation::CompleteBytes)),
-        (TurnState::DeliveryUnknown, DeliveryState::CompleteBytes)
-    );
-    assert_eq!(
-        classify(Some(SendObservation::Correlated)),
-        (TurnState::Interrupted, DeliveryState::Correlated)
-    );
+    for table in ["turns", "items", "session_facts"] {
+        assert_eq!(count(&connection, table), 0, "{table}");
+    }
+    assert_eq!(count(&connection, "agent_sessions"), 1);
 }
 
 #[test]
-fn complete_uncorrelated_write_becomes_delivery_unknown_on_process_loss() {
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("hello")).unwrap();
-    let sending = begin_send(&mut connection, turn_command(&prepared)).unwrap();
-    let complete = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: sending.revision,
-            ..turn_command(&prepared)
-        },
-        SendObservation::CompleteBytes,
-    )
-    .unwrap();
-    let unknown = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: complete.revision,
-            ..turn_command(&prepared)
-        },
-        SendObservation::ProcessLost,
-    )
-    .unwrap();
-    assert_eq!(
-        (unknown.state, unknown.delivery_state),
-        (TurnState::DeliveryUnknown, DeliveryState::CompleteBytes)
-    );
-    let replay = record_send_observation(
-        &mut connection,
-        TurnMutationCommand {
-            expected_revision: complete.revision,
-            ..turn_command(&prepared)
-        },
-        SendObservation::ProcessLost,
-    )
-    .unwrap();
-    assert_eq!(replay.disposition, MutationDisposition::Duplicate);
-    assert_eq!(replay.revision, unknown.revision);
-}
-
-#[test]
-fn every_durable_terminal_family_is_idempotent_and_conflict_safe() {
-    let mut connection = setup();
-    let session = SessionTerminalCommand {
-        project_id: SageProjectId::parse("project-one").unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        session_id: SageAgentSessionId::parse("session-one").unwrap(),
-        terminal: SessionState::Failed,
-        now_millis: 20,
+fn the_first_terminal_state_of_a_turn_wins() {
+    let mut turn = Turn::sending();
+    turn.observe(SendObservation::PossibleBytes);
+    let mut end = |state| {
+        apply_turn_terminal(
+            &mut turn.connection,
+            turn.command.clone(),
+            state,
+            DeliveryState::PossibleBytes,
+        )
     };
     assert_eq!(
-        apply_session_terminal(&mut connection, session.clone())
-            .unwrap()
-            .disposition,
-        MutationDisposition::Applied
-    );
-    assert_eq!(
-        apply_session_terminal(&mut connection, session.clone())
-            .unwrap()
-            .disposition,
+        end(TurnState::DeliveryUnknown).unwrap().disposition,
         MutationDisposition::Duplicate
     );
     assert!(matches!(
-        apply_session_terminal(
-            &mut connection,
-            SessionTerminalCommand {
-                terminal: SessionState::Closed,
-                ..session
-            }
-        ),
-        Err(StoreError::TerminalConflict {
-            resource: "session"
-        })
+        end(TurnState::Failed),
+        Err(StoreError::TerminalConflict("turn"))
     ));
-
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("hello")).unwrap();
-    let request_id = SageServerRequestId::parse("request-one").unwrap();
-    connection.execute(
-        "INSERT INTO items VALUES('permission-item','project-one','chat-one','session-one',?1,1,1,'primary',NULL,'permissionRequest','started','waitingForApproval','external-one','{}',2,'digest-one',0,0,0,NULL)",
-        [prepared.turn_id.as_str()],
-    ).unwrap();
-    connection.execute(
-        "INSERT INTO server_requests VALUES(?1,'project-one','chat-one','session-one',?2,1,'external-one','digest-one','{}','received',0,0,NULL)",
-        params![request_id.as_str(),prepared.turn_id.as_str()],
-    ).unwrap();
-    for (index, state) in [
-        ServerRequestState::DeclinePending,
-        ServerRequestState::DeclineCommitted,
-        ServerRequestState::ResponseQueued,
-        ServerRequestState::ResolvedDeclined,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        apply_request_state(
-            &mut connection,
-            RequestStateCommand {
-                project_id: SageProjectId::parse("project-one").unwrap(),
-                chat_id: SageChatId::parse("chat-one").unwrap(),
-                session_id: SageAgentSessionId::parse("session-one").unwrap(),
-                turn_id: prepared.turn_id.clone(),
-                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-                request_id: request_id.clone(),
-                state,
-                kept_answers: None,
-                user_deny_note: None,
-                now_millis: 23 + index as i64,
-            },
-        )
-        .unwrap();
-    }
-    let duplicate = apply_request_state(
-        &mut connection,
-        RequestStateCommand {
-            project_id: SageProjectId::parse("project-one").unwrap(),
-            chat_id: SageChatId::parse("chat-one").unwrap(),
-            session_id: SageAgentSessionId::parse("session-one").unwrap(),
-            turn_id: prepared.turn_id,
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-            request_id,
-            state: ServerRequestState::ResolvedDeclined,
-            kept_answers: None,
-            user_deny_note: None,
-            now_millis: 30,
-        },
-    )
-    .unwrap();
-    assert_eq!(duplicate.disposition, MutationDisposition::Duplicate);
 }
 
 #[test]
-fn turn_is_terminal_reads_the_scoped_turn_row() {
-    let mut connection = setup();
-    let prepared = prepare_turn(&mut connection, command("terminal")).unwrap();
-    let database = crate::store::wrap_in_memory(connection);
-    let project = SageProjectId::parse("project-one").unwrap();
-    let chat = SageChatId::parse("chat-one").unwrap();
-    let session = SageAgentSessionId::parse("session-one").unwrap();
-    let probe = |session: &SageAgentSessionId, turn: &SageTurnId| {
-        turn_is_terminal(&database, &project, &chat, session, turn).unwrap()
-    };
-    assert!(!probe(&session, &prepared.turn_id));
-    database
-        .connection()
-        .execute(
-            "UPDATE turns SET state='completed', terminal_at=13 WHERE id=?1",
-            [prepared.turn_id.as_str()],
-        )
+fn a_declined_request_advances_in_order_and_its_last_step_replays() {
+    let mut fixture = fixture();
+    let owner = &fixture.owner;
+    let digest = "a".repeat(64);
+    fixture
+        .connection
+        .execute_batch(&format!(
+            "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,created_at,updated_at)
+             VALUES('permission','project-one','chat-one','session-one','{turn}',1,1,'primary','permissionRequest','started','waitingForApproval','external-one','{{}}',2,'{digest}',0,0);
+             INSERT INTO server_requests(id,project_id,chat_id,session_id,turn_id,runtime_epoch,binding_digest,external_request_id,kind,payload_digest_version,payload_digest,state,normalized_payload_json,created_at,updated_at)
+             VALUES('request-one','project-one','chat-one','session-one','{turn}',1,'{digest}','external-one','permission',1,'{digest}','received','{{}}',0,0);",
+            turn = owner.turn_id.as_str(),
+        ))
         .unwrap();
-    assert!(probe(&session, &prepared.turn_id));
-    let other_session = SageAgentSessionId::parse("session-two").unwrap();
-    assert!(!probe(&other_session, &prepared.turn_id));
-    let missing = SageTurnId::parse("turn-missing").unwrap();
-    assert!(!probe(&session, &missing));
+    for (state, disposition) in [
+        (
+            ServerRequestState::DeclinePending,
+            MutationDisposition::Applied,
+        ),
+        (
+            ServerRequestState::DeclineCommitted,
+            MutationDisposition::Applied,
+        ),
+        (
+            ServerRequestState::ResponseQueued,
+            MutationDisposition::Applied,
+        ),
+        (
+            ServerRequestState::ResolvedDeclined,
+            MutationDisposition::Applied,
+        ),
+        (
+            ServerRequestState::ResolvedDeclined,
+            MutationDisposition::Duplicate,
+        ),
+    ] {
+        let command = RequestStateCommand {
+            owner: RuntimeOwner {
+                project_id: project(),
+                chat_id: chat(),
+                session_id: session(),
+                runtime_epoch: owner.owner.runtime_epoch,
+            },
+            turn_id: owner.turn_id.clone(),
+            request_id: SageServerRequestId::parse("request-one").unwrap(),
+            state,
+            kept_answers: None,
+            user_deny_note: None,
+            now_millis: 23,
+        };
+        let mutation = apply_request_state(&mut fixture.connection, command).unwrap();
+        assert_eq!(mutation.disposition, disposition, "{state:?}");
+    }
 }

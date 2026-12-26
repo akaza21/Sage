@@ -6,11 +6,12 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_core::split_attached_files;
 use sage_core::text::clip_utf8;
 
 use crate::state::{QueuedPrompt, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{first_click, ghost_icon_button};
+use crate::ui::{Named as _, first_click, ghost_icon_button, words};
 
 const MAX_TOOLTIP_BYTES: usize = 1_024;
 const ROWS_HEIGHT: gpui::Pixels = px(166.0);
@@ -31,7 +32,7 @@ pub(super) fn render_waiting_messages(
         .map(|queued| render_row(s, state, chat_id, slot_tag, queued, palette));
     Some(
         v_flex()
-            .id(SharedString::from(format!("waiting-messages-{slot_tag}")))
+            .named(format!("waiting-messages-{slot_tag}"))
             .mb(px(6.0))
             .max_h(ROWS_HEIGHT)
             .overflow_y_scroll()
@@ -56,13 +57,14 @@ fn render_row(
     } else {
         "Queued".to_owned()
     };
-    let images = match queued.images.len() {
-        0 => None,
-        1 => Some("1 image".to_owned()),
-        count => Some(format!("{count} images")),
-    };
-    let full: SharedString = clip_utf8(&queued.text, MAX_TOOLTIP_BYTES).to_owned().into();
-    let line = queued.text.lines().find(|line| !line.trim().is_empty());
+    let (own_text, files) = split_attached_files(&queued.text);
+    let attached = [(queued.images.len(), "image"), (files.len(), "file")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, name)| format!("{count} {name}{}", if count == 1 { "" } else { "s" }));
+    let attached = attached.collect::<Vec<_>>().join(", ");
+    let full: SharedString = clip_utf8(&own_text, MAX_TOOLTIP_BYTES).to_owned().into();
+    let line = own_text.lines().find(|line| !line.trim().is_empty());
     let line = clip_utf8(line.unwrap_or_default(), MAX_TOOLTIP_BYTES).to_owned();
     let act = |act: fn(&mut WorkbenchState, &str, u64, &mut gpui::Context<WorkbenchState>)| {
         let (state, chat_id) = (state.clone(), chat_id.to_owned());
@@ -82,36 +84,28 @@ fn render_row(
         .bg(palette.surface_elevated)
         .border_1()
         .border_color(palette.hairline)
-        .text_size(px(12.5))
         .child(
-            div()
+            words(12.5, palette.text_muted, status)
                 .max_w(relative(0.4))
-                .truncate()
-                .text_color(palette.text_muted)
-                .child(status),
+                .truncate(),
         )
         .child(
-            div()
-                .id(SharedString::from(format!("queued-text-{slot_tag}-{id}")))
+            words(12.5, palette.text_primary, line)
+                .named(format!("queued-text-{slot_tag}-{id}"))
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_color(palette.text_primary)
                 .when(!full.is_empty(), |text| {
                     text.tooltip(move |window, cx| {
                         let full = full.clone();
                         Tooltip::element(move |_, _| div().max_w(px(480.0)).child(full.clone()))
                             .build(window, cx)
                     })
-                })
-                .child(line),
+                }),
         )
-        .children(images.map(|images| {
-            div()
-                .flex_shrink_0()
-                .text_color(palette.text_muted)
-                .child(images)
-        }))
+        .when(!attached.is_empty(), |row| {
+            row.child(words(12.5, palette.text_muted, attached).flex_shrink_0())
+        })
         .child(
             h_flex()
                 .flex_shrink_0()

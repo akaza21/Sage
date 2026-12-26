@@ -1,5 +1,3 @@
-#[cfg(any(test, feature = "test-support"))]
-use std::sync::mpsc;
 use std::{
     sync::{Condvar, Mutex},
     time::{Duration, Instant},
@@ -7,70 +5,23 @@ use std::{
 
 use sage_acp_core::{QueueError, ReservedQueue};
 use sage_acp_protocol::{
-    contract::{
-        RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
-    },
+    contract::{RequiredText, SageTurnId},
     scheduler::RuntimeOwner,
 };
 use sage_core::limits::LIMITS;
+use sage_core::sync::lock;
 
 use super::DriverClock;
-#[cfg(any(test, feature = "test-support"))]
-use super::{DriverError, DriverProgress};
 
 mod queue;
-use queue::{ReceiveMode, map_queue, pop_driver_message, reader_chunk_limit};
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) struct PromptIntent {
-    pub prompt: sage_acp_core::Prompt,
-    pub client_message_id: RequiredText<512>,
-    pub reply: mpsc::SyncSender<Result<DriverProgress, DriverError>>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl PromptIntent {
-    fn actual_bytes(&self) -> Option<usize> {
-        self.prompt
-            .as_str()
-            .len()
-            .checked_add(self.client_message_id.as_str().len())
-    }
-
-    pub(super) fn reject(self, error: DriverError) {
-        let _ = self.reply.send(Err(error));
-    }
-}
+pub(super) use queue::ReceiveMode;
+use queue::{map_queue, pop_driver_message, reader_chunk_limit};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CancelIntent {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
+    pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     pub client_message_id: RequiredText<512>,
-}
-
-impl CancelIntent {
-    pub(super) fn matches_owner(&self, owner: &RuntimeOwner) -> bool {
-        self.project_id == owner.project_id
-            && self.chat_id == owner.chat_id
-            && self.session_id == owner.session_id
-            && self.runtime_epoch == owner.runtime_epoch
-    }
-
-    #[cfg(test)]
-    fn actual_bytes(&self) -> Option<usize> {
-        self.project_id
-            .as_str()
-            .len()
-            .checked_add(self.chat_id.as_str().len())?
-            .checked_add(self.session_id.as_str().len())?
-            .checked_add(self.turn_id.as_str().len())?
-            .checked_add(self.client_message_id.as_str().len())?
-            .checked_add(std::mem::size_of::<u64>())
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,19 +30,12 @@ pub(crate) enum ReaderTerminal {
     Io,
 }
 
-#[cfg_attr(
-    not(any(test, feature = "test-support")),
-    expect(
-        clippy::large_enum_variant,
-        reason = "worker envelopes move through a bounded mailbox once"
-    )
+#[expect(
+    clippy::large_enum_variant,
+    reason = "worker envelopes move through a bounded mailbox once"
 )]
 pub(crate) enum ControlMessage {
     StdoutChunk(Vec<u8>),
-    #[cfg(any(test, feature = "test-support"))]
-    Prompt(PromptIntent),
-    #[cfg(test)]
-    Cancel(CancelIntent),
     Worker(super::WorkerEnvelope),
     ReaderTerminal(ReaderTerminal),
     ProcessExit(sage_acp_core::TreeExit),
@@ -100,15 +44,9 @@ pub(crate) enum ControlMessage {
 impl ControlMessage {
     fn reject_closed(self) {
         match self {
-            #[cfg(any(test, feature = "test-support"))]
-            Self::Prompt(intent) => {
-                intent.reject(DriverError::Mailbox(MailboxError::Closed));
-            }
             Self::Worker(envelope) => {
                 envelope.reject(crate::HostError::Closed);
             }
-            #[cfg(test)]
-            Self::Cancel(_) => {}
             Self::StdoutChunk(_) | Self::ReaderTerminal(_) | Self::ProcessExit(_) => {}
         }
     }
@@ -158,18 +96,31 @@ impl DriverMailbox {
         if chunk.is_empty() || chunk.len() > reader_chunk_limit() {
             return Err(MailboxError::InvalidChunk);
         }
-        let bytes = chunk.len();
-        let mut retained = Some(chunk);
+        self.push_from_reader(chunk.len(), ControlMessage::StdoutChunk(chunk))
+    }
+
+    pub(crate) fn signal_reader_terminal(
+        &self,
+        terminal: ReaderTerminal,
+    ) -> Result<(), MailboxError> {
+        self.push_from_reader(1, ControlMessage::ReaderTerminal(terminal))
+    }
+
+    fn push_from_reader(&self, bytes: usize, message: ControlMessage) -> Result<(), MailboxError> {
+        let terminal = matches!(message, ControlMessage::ReaderTerminal(_));
+        let mut message = Some(message);
         let mut state = self.lock();
+        if terminal && state.terminal_queued {
+            return Ok(());
+        }
         loop {
             if state.closed {
                 return Err(MailboxError::Closed);
             }
-            let result = state.queue.try_push_data_with(bytes, || {
-                ControlMessage::StdoutChunk(retained.take().unwrap_or_default())
-            });
-            match result {
+            let mut take = || message.take().expect("reader message queued once");
+            match state.queue.try_push_data_with(bytes, &mut take) {
                 Ok(()) => {
+                    state.terminal_queued |= terminal;
                     self.ready.notify_one();
                     return Ok(());
                 }
@@ -184,7 +135,7 @@ impl DriverMailbox {
         }
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "fixture"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn try_push_chunk(&self, chunk: Vec<u8>) -> Result<(), MailboxError> {
         if chunk.is_empty() || chunk.len() > reader_chunk_limit() {
             return Err(MailboxError::InvalidChunk);
@@ -202,81 +153,15 @@ impl DriverMailbox {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn submit_cancel(
-        &self,
-        intent: CancelIntent,
-        deadline_ms: u64,
-    ) -> Result<(), MailboxError> {
-        let bytes = intent.actual_bytes().ok_or(MailboxError::Full)?;
-        self.try_push_control(bytes, deadline_ms, || ControlMessage::Cancel(intent))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn submit_prompt(
-        &self,
-        prompt: sage_acp_core::Prompt,
-        client_message_id: RequiredText<512>,
-    ) -> Result<mpsc::Receiver<Result<DriverProgress, DriverError>>, MailboxError> {
-        let (reply, response) = mpsc::sync_channel(1);
-        let intent = PromptIntent {
-            prompt,
-            client_message_id,
-            reply,
-        };
-        let bytes = intent.actual_bytes().ok_or(MailboxError::Full)?;
-        let mut state = self.lock();
-        if state.closed || state.terminal_queued {
-            return Err(MailboxError::Closed);
-        }
-        state
-            .queue
-            .try_push_data_with(bytes, || ControlMessage::Prompt(intent))
-            .map_err(map_queue)?;
-        self.ready.notify_one();
-        Ok(response)
-    }
-
     pub fn signal_process_exit(&self, exit: sage_acp_core::TreeExit) -> Result<(), MailboxError> {
         self.try_push_control(1, 0, || ControlMessage::ProcessExit(exit))
     }
 
-    pub(crate) fn signal_reader_terminal(
+    pub(super) fn wait_until(
         &self,
-        terminal: ReaderTerminal,
-    ) -> Result<(), MailboxError> {
-        self.push_ordered_reader_terminal(terminal)
-    }
-
-    pub(super) fn wait_next_until(
-        &self,
-        deadline_millis: Option<i64>,
-        clock: &dyn DriverClock,
-    ) -> Result<Option<ControlMessage>, MailboxError> {
-        self.wait_until(deadline_millis, clock, ReceiveMode::All)
-    }
-
-    pub(super) fn wait_control_until(
-        &self,
-        deadline_millis: Option<i64>,
-        clock: &dyn DriverClock,
-    ) -> Result<Option<ControlMessage>, MailboxError> {
-        self.wait_until(deadline_millis, clock, ReceiveMode::Control)
-    }
-
-    pub(super) fn wait_write_observation_until(
-        &self,
-        deadline_millis: Option<i64>,
-        clock: &dyn DriverClock,
-    ) -> Result<Option<ControlMessage>, MailboxError> {
-        self.wait_until(deadline_millis, clock, ReceiveMode::WriteObservation)
-    }
-
-    fn wait_until(
-        &self,
-        deadline_millis: Option<i64>,
-        clock: &dyn DriverClock,
         mode: ReceiveMode,
+        deadline_millis: Option<i64>,
+        clock: &dyn DriverClock,
     ) -> Result<Option<ControlMessage>, MailboxError> {
         let mut state = self.lock();
         loop {
@@ -340,40 +225,10 @@ impl DriverMailbox {
                 .all_items_match(|message| matches!(message, ControlMessage::Worker(_)))
     }
 
-    #[cfg(any(test, all(feature = "test-support", feature = "fixture")))]
+    #[cfg(test)]
     pub(super) fn retained_usage(&self) -> ((usize, usize), (usize, usize)) {
         let state = self.lock();
         (state.queue.data_usage(), state.queue.control_usage())
-    }
-
-    fn push_ordered_reader_terminal(&self, terminal: ReaderTerminal) -> Result<(), MailboxError> {
-        let mut retained = Some(terminal);
-        let mut state = self.lock();
-        if state.terminal_queued {
-            return Ok(());
-        }
-        loop {
-            if state.closed {
-                return Err(MailboxError::Closed);
-            }
-            let result = state.queue.try_push_data_with(1, || {
-                ControlMessage::ReaderTerminal(retained.take().unwrap_or(ReaderTerminal::Io))
-            });
-            match result {
-                Ok(()) => {
-                    state.terminal_queued = true;
-                    self.ready.notify_one();
-                    return Ok(());
-                }
-                Err(QueueError::CountCapacity | QueueError::ByteCapacity) => {
-                    state = self
-                        .space
-                        .wait(state)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                }
-                Err(_) => return Err(MailboxError::Full),
-            }
-        }
     }
 
     pub(super) fn try_push_data(
@@ -419,8 +274,6 @@ impl DriverMailbox {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }

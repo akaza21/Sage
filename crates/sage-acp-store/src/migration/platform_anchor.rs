@@ -3,7 +3,9 @@ use std::{
     path::Path,
 };
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
+
+use super::invalid;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -26,9 +28,7 @@ impl SqlitePathAnchor {
     pub(super) fn verify_path(&self, path: &Path) -> AppResult<()> {
         let actual = file_identity(&open_sqlite_anchor(path, false, false)?)?;
         if actual != self.identity {
-            return Err(AppError::InvalidRequest(
-                "SQLite migration path changed after it was anchored".into(),
-            ));
+            return invalid("SQLite migration path changed after it was anchored");
         }
         Ok(())
     }
@@ -75,9 +75,7 @@ pub(super) fn delete_file_with_identity(
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     let file = options.open(path)?;
     if &file_identity(&file)? != expected {
-        return Err(AppError::InvalidRequest(
-            "owned SQLite stage changed before identity-bound deletion".into(),
-        ));
+        return invalid("owned SQLite stage changed before identity-bound deletion");
     }
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     // SAFETY: the handle includes DELETE access and the input is correctly sized.
@@ -101,47 +99,22 @@ pub(super) fn delete_file_with_identity(
     _path: &Path,
     _expected: &NativeFileIdentity,
 ) -> AppResult<()> {
-    Err(AppError::InvalidRequest(
-        "identity-bound SQLite deletion is not admitted on this platform".into(),
-    ))
+    invalid("identity-bound SQLite deletion is not admitted on this platform")
 }
 
-#[cfg(windows)]
 fn open_sqlite_anchor(path: &Path, writable: bool, create_new: bool) -> AppResult<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-
-    sage_core::files::reject_path_alias(path)?;
-    #[cfg(test)]
-    run_before_anchor_open(path);
-    let mut options = OpenOptions::new();
-    options.read(true).write(writable).create_new(create_new);
-    // SQLite may reopen for reads/writes, but withholding delete sharing pins
-    // this directory entry to the native identity held by the anchor.
-    options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
-    options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    Ok(options.open(path)?)
-}
-
-#[cfg(not(any(windows, unix)))]
-fn open_sqlite_anchor(_path: &Path, _writable: bool, _create_new: bool) -> AppResult<File> {
-    Err(AppError::InvalidRequest(
-        "file-backed schema migration is not admitted on this platform".into(),
-    ))
-}
-
-#[cfg(unix)]
-fn open_sqlite_anchor(path: &Path, writable: bool, create_new: bool) -> AppResult<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-
     sage_core::files::reject_path_alias(path)?;
     let mut options = OpenOptions::new();
     options.read(true).write(writable).create_new(create_new);
-    #[cfg(target_os = "linux")]
-    const O_NOFOLLOW: i32 = 0x0002_0000;
-    #[cfg(target_os = "macos")]
-    const O_NOFOLLOW: i32 = 0x0000_0100;
-    options.custom_flags(O_NOFOLLOW);
+    sage_core::files::configure_no_follow(&mut options);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        // SQLite may reopen for reads/writes, but withholding delete sharing pins
+        // this directory entry to the native identity held by the anchor.
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
     Ok(options.open(path)?)
 }
 
@@ -149,7 +122,7 @@ fn open_sqlite_anchor(path: &Path, writable: bool, create_new: bool) -> AppResul
 fn file_identity(file: &File) -> AppResult<NativeFileIdentity> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, GetFileInformationByHandle,
     };
 
     let mut information = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
@@ -161,25 +134,8 @@ fn file_identity(file: &File) -> AppResult<NativeFileIdentity> {
     }
     // SAFETY: the successful call initialized the output structure.
     let information = unsafe { information.assume_init() };
-    #[cfg(test)]
-    if FORCE_NEXT_REPARSE.with(|forced| forced.replace(false)) {
-        return Err(AppError::InvalidRequest(
-            "SQLite migration handle resolves to a reparse point".into(),
-        ));
-    }
-    identity_from_information(&information)
-}
-
-#[cfg(windows)]
-fn identity_from_information(
-    information: &windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION,
-) -> AppResult<NativeFileIdentity> {
-    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-
     if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(AppError::InvalidRequest(
-            "SQLite migration handle resolves to a reparse point".into(),
-        ));
+        return invalid("SQLite migration handle resolves to a reparse point");
     }
     Ok(NativeFileIdentity {
         volume_serial: information.dwVolumeSerialNumber,
@@ -188,52 +144,17 @@ fn identity_from_information(
     })
 }
 
-#[cfg(all(windows, test))]
-type BeforeAnchorOpen = Option<Box<dyn FnOnce(&Path)>>;
-
-#[cfg(all(windows, test))]
-thread_local! {
-    static BEFORE_ANCHOR_OPEN: std::cell::RefCell<BeforeAnchorOpen> =
-        std::cell::RefCell::new(None);
-    static FORCE_NEXT_REPARSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(all(windows, test))]
-fn run_before_anchor_open(path: &Path) {
-    BEFORE_ANCHOR_OPEN.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
-            hook(path);
-        }
-    });
-}
-
-#[cfg(all(windows, test))]
-pub(super) fn inject_anchor_open_reparse<F>(hook: F)
-where
-    F: FnOnce(&Path) + 'static,
-{
-    BEFORE_ANCHOR_OPEN.with(|slot| {
-        assert!(slot.borrow().is_none(), "anchor-open test hook already set");
-        *slot.borrow_mut() = Some(Box::new(hook));
-    });
-    FORCE_NEXT_REPARSE.with(|forced| forced.set(true));
-}
-
 #[cfg(unix)]
 fn file_identity(file: &File) -> AppResult<NativeFileIdentity> {
     use std::os::unix::fs::MetadataExt;
 
     let metadata = file.metadata()?;
     if !metadata.file_type().is_file() {
-        return Err(AppError::InvalidRequest(
-            "SQLite migration anchor is not a regular file".into(),
-        ));
+        return invalid("SQLite migration anchor is not a regular file");
     }
-    let volume_serial = u32::try_from(metadata.dev()).map_err(|_| {
-        AppError::InvalidRequest(
-            "SQLite migration volume identity exceeds the admitted range".into(),
-        )
-    })?;
+    let Ok(volume_serial) = u32::try_from(metadata.dev()) else {
+        return invalid("SQLite migration volume identity exceeds the admitted range");
+    };
     Ok(NativeFileIdentity {
         volume_serial,
         file_index: metadata.ino(),
@@ -242,7 +163,5 @@ fn file_identity(file: &File) -> AppResult<NativeFileIdentity> {
 
 #[cfg(not(any(windows, unix)))]
 fn file_identity(_file: &File) -> AppResult<NativeFileIdentity> {
-    Err(AppError::InvalidRequest(
-        "native SQLite file identity is not admitted on this platform".into(),
-    ))
+    invalid("native SQLite file identity is not admitted on this platform")
 }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use sage_core::error::AppResult;
 
 use crate::admission::AdmittedCodexBinding;
-use sage_acp_core::AdapterRuntimeError;
+use sage_acp_core::{AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::contract::{SageProjectId, SageRootId};
 use sage_project::ProjectRootAuthority;
 
@@ -12,6 +12,10 @@ pub struct CodexProjectRootAuthority(ProjectRootAuthority);
 impl CodexProjectRootAuthority {
     pub fn new(authority: ProjectRootAuthority) -> Self {
         Self(authority)
+    }
+
+    pub fn authority(&self) -> &ProjectRootAuthority {
+        &self.0
     }
 
     pub fn project_id(&self) -> &SageProjectId {
@@ -42,35 +46,9 @@ impl CodexProjectRootAuthority {
         self.0
     }
 
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub(crate) fn into_project_root(self) -> ProjectRootAuthority {
-        self.into_inner()
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(authority: ProjectRootAuthority) -> Self {
         Self(authority)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn clone_for_test(&self) -> Self {
-        Self(
-            ProjectRootAuthority::for_test(
-                self.project_id().clone(),
-                self.project_generation(),
-                self.root_id().clone(),
-                self.as_path(),
-            )
-            .expect("retained test root authority is valid"),
-        )
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn adopt_foreign_root_identity_for_test(
-        &mut self,
-        other_root: &std::path::Path,
-    ) -> AppResult<()> {
-        self.0.adopt_foreign_root_identity_for_test(other_root)
     }
 }
 
@@ -91,13 +69,8 @@ impl RuntimeLaunchAuthority {
         binding: Arc<AdmittedCodexBinding>,
         project_root: CodexProjectRootAuthority,
     ) -> Result<Self, AdapterRuntimeError> {
-        binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        project_root
-            .0
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        binding.revalidate().or_launch_unavailable()?;
+        project_root.0.revalidate().or_launch_unavailable()?;
         Ok(Self {
             binding: Some(binding),
             project_root: Some(project_root.into_inner()),
@@ -105,35 +78,21 @@ impl RuntimeLaunchAuthority {
     }
 
     pub(super) fn revalidate(&self) -> Result<(), AdapterRuntimeError> {
-        self.binding()?
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        self.binding()?.revalidate().or_launch_unavailable()?;
         self.project_root
             .as_ref()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)?
+            .or_launch_unavailable()?
             .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)
+            .or_launch_unavailable()
     }
 
     pub(super) fn binding(&self) -> Result<&AdmittedCodexBinding, AdapterRuntimeError> {
-        self.binding
-            .as_deref()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)
-    }
-
-    #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub(super) fn project_root_path(&self) -> Result<&std::path::Path, AdapterRuntimeError> {
-        self.project_root
-            .as_ref()
-            .map(ProjectRootAuthority::as_path)
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)
+        self.binding.as_deref().or_launch_unavailable()
     }
 
     pub(super) fn take_project_root(
         &mut self,
     ) -> Result<ProjectRootAuthority, AdapterRuntimeError> {
-        self.project_root
-            .take()
-            .ok_or(AdapterRuntimeError::LaunchUnavailable)
+        self.project_root.take().or_launch_unavailable()
     }
 }

@@ -6,6 +6,7 @@ mod defaults;
 
 use gpui::Context;
 use sage_repo_state::RefreshReason;
+use sage_workbench_store::NewChatDefaults;
 
 pub use self::defaults::{
     eligible_default_harnesses, is_default_harness_eligible, is_reusable_empty_rail_draft,
@@ -14,6 +15,23 @@ pub use self::defaults::{
 use super::{DRAFT_CHAT_KEY, WorkbenchState};
 
 impl WorkbenchState {
+    pub fn new_chat_defaults_for(&self, harness_id: &str) -> NewChatDefaults {
+        let existing = self.runtime.settings().new_chat_defaults().ok();
+        let models = match self.cached_models_for_harness(harness_id) {
+            [] => self.runtime.known_models_for_harness(harness_id),
+            cached => cached.to_vec(),
+        };
+        let is_active = self.selected_harness_id.as_deref() == Some(harness_id);
+        let active_model = self.selected_model_id.as_deref().filter(|_| is_active);
+        let (model_id, effort) =
+            resolve_default_model_for_harness(existing.as_ref(), harness_id, &models, active_model);
+        NewChatDefaults {
+            harness_id: Some(harness_id.to_owned()),
+            model_id,
+            effort,
+        }
+    }
+
     pub(super) fn apply_new_chat_defaults_to_chat(
         &mut self,
         chat_id: &str,
@@ -144,6 +162,7 @@ impl WorkbenchState {
             return;
         }
         let from_draft = self.active_chat_id.is_none() || self.holds_unsent_content(DRAFT_CHAT_KEY);
+        let tabs = self.browser_tabs_of_draft();
         let host_id = self.active_host_id();
         if host_id.is_remote() {
             self.subagent_stack.clear();
@@ -156,7 +175,7 @@ impl WorkbenchState {
             Ok(chat_id) => {
                 self.subagent_stack.clear();
                 self.return_thread = None;
-                let created = self.finish_created_chat(from_draft, chat_id, cx);
+                let created = self.finish_created_chat(from_draft, tabs, chat_id, cx);
                 self.apply_new_chat_defaults_to_chat(&created, cx);
                 self.request_composer_focus();
             }
@@ -185,7 +204,11 @@ impl WorkbenchState {
         }
 
         let Some(cid) = self.active_chat_id.clone() else {
-            if self.create_chat_in_project(target_project_id, cx).is_some() {
+            let chosen = (self.chat_selections.get(DRAFT_CHAT_KEY)).and_then(|sel| sel.access_mode);
+            if let Some(chat_id) = self.create_chat_in_project(target_project_id, cx) {
+                if chosen.is_some() {
+                    self.select_access_mode_for_chat(&chat_id, chosen, cx);
+                }
                 self.refresh_repo_state(&target, RefreshReason::ProjectActivated);
             }
             return;
@@ -231,6 +254,7 @@ impl WorkbenchState {
                         .settings()
                         .clear_agent_chat_split(target_project_id);
                     self.split_chats = None;
+                    self.move_browser_tabs(&cid, &cid, target_project_id);
                     self.chat_pages.remove(&cid);
                     self.reload_bootstrap_selecting(Some(cid.clone()));
                     if self.active_project.as_ref().map(|p| p.id.as_str())
@@ -264,6 +288,7 @@ impl WorkbenchState {
                 .is_ok()
         {
             self.clear_project_split_if_contains(&src_pid, &cid);
+            self.move_browser_tabs(&cid, &cid, target_project_id);
             self.chat_pages.remove(&cid);
             self.reload_bootstrap_selecting(Some(cid.clone()));
             self.select_chat_in_project(target_project_id, cid, cx);
@@ -302,6 +327,7 @@ impl WorkbenchState {
             }
             return;
         };
+        self.move_browser_tabs(old_cid, &new_cid, target_project_id);
         if let Some(text) = draft_text.filter(|t| !t.is_empty()) {
             self.composer_drafts.insert(new_cid.clone(), text);
         }

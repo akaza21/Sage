@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use sage_core::error::{AppError, AppResult};
 
 use crate::error::SqliteResultExt;
+use crate::query::Query;
 
 use super::types::{
     validate_artifact_id, validate_bounded_text, validate_path_segment, validate_single_line_text,
@@ -36,24 +37,20 @@ pub(super) fn create_annotation(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .db()?;
     let latest_version: i64 = tx
-        .query_row(
+        .maybe(
             "SELECT version FROM chat_artifacts WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
             params![&input.project_id, &input.chat_id, &input.artifact_id],
             |row| row.get(0),
-        )
-        .optional()
-        .db()?
+        )?
         .ok_or_else(|| {
             AppError::InvalidRequest(format!("artifact '{}' was not found", input.artifact_id))
         })?;
-    let count: i64 = tx
-        .query_row(
-            "SELECT COUNT(*) FROM artifact_annotations
+    let count: i64 = tx.one(
+        "SELECT COUNT(*) FROM artifact_annotations
              WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3",
-            params![&input.project_id, &input.chat_id, &input.artifact_id],
-            |row| row.get(0),
-        )
-        .db()?;
+        params![&input.project_id, &input.chat_id, &input.artifact_id],
+        |row| row.get(0),
+    )?;
     if count >= MAX_ANNOTATIONS_PER_ARTIFACT as i64 {
         return Err(AppError::ResourceLimit(format!(
             "maximum {MAX_ANNOTATIONS_PER_ARTIFACT} annotations reached for artifact '{}'",
@@ -67,7 +64,7 @@ pub(super) fn create_annotation(
         )));
     }
 
-    tx.execute(
+    tx.run(
         "INSERT INTO artifact_annotations
          (id, project_id, chat_id, artifact_id, version, quote, anchor, comment, resolved, created_at, resolved_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, NULL)",
@@ -82,8 +79,7 @@ pub(super) fn create_annotation(
             &comment,
             input.now_ms
         ],
-    )
-    .db()?;
+    )?;
     tx.commit().db()?;
 
     Ok(ArtifactAnnotation {
@@ -114,14 +110,12 @@ pub(super) fn update_annotation_comment(
     validate_artifact_id(artifact_id)?;
     validate_artifact_id(annotation_id)?;
     let comment = validate_bounded_text("comment", comment, MAX_ANNOTATION_COMMENT_BYTES, false)?;
-    let updated = connection
-        .execute(
-            "UPDATE artifact_annotations
+    let updated = connection.run(
+        "UPDATE artifact_annotations
              SET comment = ?5
              WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3 AND id = ?4",
-            params![project_id, chat_id, artifact_id, annotation_id, &comment],
-        )
-        .db()?;
+        params![project_id, chat_id, artifact_id, annotation_id, &comment],
+    )?;
     Ok(updated > 0)
 }
 
@@ -139,21 +133,19 @@ pub(super) fn set_annotation_resolved(
     validate_artifact_id(artifact_id)?;
     validate_artifact_id(annotation_id)?;
     let resolved_at = resolved.then_some(now_ms);
-    let updated = connection
-        .execute(
-            "UPDATE artifact_annotations
+    let updated = connection.run(
+        "UPDATE artifact_annotations
              SET resolved = ?5, resolved_at = ?6
              WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3 AND id = ?4",
-            params![
-                project_id,
-                chat_id,
-                artifact_id,
-                annotation_id,
-                i64::from(resolved),
-                resolved_at
-            ],
-        )
-        .db()?;
+        params![
+            project_id,
+            chat_id,
+            artifact_id,
+            annotation_id,
+            i64::from(resolved),
+            resolved_at
+        ],
+    )?;
     Ok(updated > 0)
 }
 
@@ -168,13 +160,11 @@ pub(super) fn delete_annotation(
     validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
     validate_artifact_id(artifact_id)?;
     validate_artifact_id(annotation_id)?;
-    let deleted = connection
-        .execute(
-            "DELETE FROM artifact_annotations
+    let deleted = connection.run(
+        "DELETE FROM artifact_annotations
              WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3 AND id = ?4",
-            params![project_id, chat_id, artifact_id, annotation_id],
-        )
-        .db()?;
+        params![project_id, chat_id, artifact_id, annotation_id],
+    )?;
     Ok(deleted > 0)
 }
 
@@ -187,45 +177,34 @@ pub(super) fn list_annotations(
     validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
     validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
     validate_artifact_id(artifact_id)?;
-    let mut stmt = connection
-        .prepare(
-            "SELECT id, version, quote, anchor, comment, resolved, created_at, resolved_at
+    connection.rows(
+        "SELECT id, version, quote, anchor, comment, resolved, created_at, resolved_at
              FROM artifact_annotations
              WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3
              ORDER BY resolved ASC, created_at ASC, rowid ASC
              LIMIT ?4",
-        )
-        .db()?;
-    let rows = stmt
-        .query_map(
-            params![
-                project_id,
-                chat_id,
-                artifact_id,
-                MAX_ANNOTATIONS_PER_ARTIFACT as i64
-            ],
-            |row| {
-                Ok(ArtifactAnnotation {
-                    id: row.get(0)?,
-                    project_id: project_id.to_owned(),
-                    chat_id: chat_id.to_owned(),
-                    artifact_id: artifact_id.to_owned(),
-                    version: row.get(1)?,
-                    quote: row.get(2)?,
-                    anchor: row.get(3)?,
-                    comment: row.get(4)?,
-                    resolved: row.get::<_, i64>(5)? != 0,
-                    created_at: row.get(6)?,
-                    resolved_at: row.get(7)?,
-                })
-            },
-        )
-        .db()?;
-    let mut annotations = Vec::new();
-    for row in rows {
-        annotations.push(row.db()?);
-    }
-    Ok(annotations)
+        params![
+            project_id,
+            chat_id,
+            artifact_id,
+            MAX_ANNOTATIONS_PER_ARTIFACT as i64
+        ],
+        |row| {
+            Ok(ArtifactAnnotation {
+                id: row.get(0)?,
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+                artifact_id: artifact_id.to_owned(),
+                version: row.get(1)?,
+                quote: row.get(2)?,
+                anchor: row.get(3)?,
+                comment: row.get(4)?,
+                resolved: row.get::<_, i64>(5)? != 0,
+                created_at: row.get(6)?,
+                resolved_at: row.get(7)?,
+            })
+        },
+    )
 }
 
 pub(super) fn annotation_counts_for_chat(

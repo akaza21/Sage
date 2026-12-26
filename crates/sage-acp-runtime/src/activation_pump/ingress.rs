@@ -1,165 +1,54 @@
-use super::{capabilities, *};
+use super::*;
 use crate::adapter_pump::ingress::unadmittable::{
-    DecodedStep, recover_or_route_dense_frame, route_unadmittable_envelope,
+    DecodedStep, IngestFailure, StdoutRead, ingest_frame, route_unadmittable_envelope,
 };
-use sage_acp_core::Frame;
+use sage_acp_core::{AdapterBatch, Frame, hex, validate_models};
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
-    pub async fn push_stdout_chunk(
+    pub(crate) async fn read_stdout(
         &mut self,
-        chunk: &[u8],
+        read: StdoutRead<'_>,
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
         self.ensure_live()?;
-        let was_aligned = self.decoder_frame_aligned;
-        let frame = self.decoder.push_chunk(chunk).map_err(|error| {
-            self.decoder_frame_aligned = false;
-            self.fail_closed();
-            let method = self
-                .decoder
-                .take_rejected_method()
-                .or_else(|| sage_acp_core::extract_wire_tag(chunk));
-            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
-        })?;
-        let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(Box::new(envelope))
-        } else if let Some(frame) = frame {
-            DecodedStep::Frame(frame)
-        } else {
-            DecodedStep::None
-        };
-        self.decoder_frame_aligned = match &step {
-            DecodedStep::Frame(_) | DecodedStep::Unadmittable(_) => {
-                !self.decoder.has_pending_input()
-            }
-            DecodedStep::None => was_aligned && chunk.is_empty(),
-        };
-        self.accept_optional(step, now_millis).await
+        let accepted = self.accept_step(read, now_millis).await;
+        self.closing_on_error(accepted)
     }
 
-    pub(crate) async fn drain_stdout(
+    async fn accept_step(
         &mut self,
+        read: StdoutRead<'_>,
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
-        self.ensure_live()?;
-        let frame = self.decoder.drain_pending().map_err(|error| {
-            self.decoder_frame_aligned = false;
-            self.fail_closed();
-            let method = self.decoder.take_rejected_method();
-            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
-        })?;
-        let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(Box::new(envelope))
-        } else if let Some(frame) = frame {
-            DecodedStep::Frame(frame)
-        } else {
-            DecodedStep::None
-        };
-        if !matches!(step, DecodedStep::None) && !self.decoder.has_pending_input() {
-            self.decoder_frame_aligned = true;
-        }
-        self.accept_optional(step, now_millis).await
-    }
-
-    pub(crate) async fn finish_stdout(
-        &mut self,
-        now_millis: i64,
-    ) -> Result<bool, ActivationPumpError> {
-        self.ensure_live()?;
-        let frame = self.decoder.finish().map_err(|error| {
-            self.decoder_frame_aligned = false;
-            self.fail_closed();
-            let method = self.decoder.take_rejected_method();
-            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
-        })?;
-        let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(Box::new(envelope))
-        } else if let Some(frame) = frame {
-            DecodedStep::Frame(frame)
-        } else {
-            DecodedStep::None
-        };
-        self.decoder_frame_aligned = !self.decoder.has_pending_input();
-        self.accept_optional(step, now_millis).await
-    }
-
-    async fn accept_optional(
-        &mut self,
-        step: DecodedStep,
-        now_millis: i64,
-    ) -> Result<bool, ActivationPumpError> {
-        let frame = match step {
+        let batch = match DecodedStep::read(&mut self.decoder, read)? {
             DecodedStep::None => return Ok(false),
             DecodedStep::Unadmittable(envelope) => {
-                return match route_unadmittable_envelope(&mut self.adapter, *envelope) {
-                    Ok(Some(batch)) => self.accept_batch(batch, now_millis).await.map(|()| true),
-                    Ok(None) => Ok(true),
-                    Err(failure) => {
-                        self.fail_closed();
-                        Err(ActivationPumpError::Frame(failure))
-                    }
-                };
+                route_unadmittable_envelope(&mut self.adapter, *envelope)?
             }
-            DecodedStep::Frame(frame) => frame,
-        };
-        let batch = match self.adapter.decode_ingress(&frame) {
-            Ok(decoded) => {
-                if self.is_ready_handoff_available_commands_update(&frame) {
-                    self.adapter
-                        .receive_command_update(&frame)
-                        .map_err(|error| {
-                            self.fail_closed();
-                            ActivationPumpError::Adapter(error)
-                        })?;
-                    return Ok(true);
-                }
-                self.adapter
-                    .ingest_decoded(&frame, decoded, &self.resources)
-                    .map_err(|error| {
-                        if error == sage_acp_core::AdapterRuntimeError::ApprovalBridgeUnavailable {
+            DecodedStep::Frame(frame) if self.stdout_preamble.skips(&frame) => None,
+            DecodedStep::Frame(frame)
+                if self.is_ready_handoff_available_commands_update(&frame) =>
+            {
+                self.adapter.receive_command_update(&frame)?;
+                None
+            }
+            DecodedStep::Frame(frame) => {
+                match ingest_frame(&mut self.adapter, &frame, &self.resources) {
+                    Ok(batch) => batch,
+                    Err(IngestFailure::Frame(failure)) => return Err(failure.into()),
+                    Err(IngestFailure::Adapter(error)) => {
+                        if error == AdapterRuntimeError::ApprovalBridgeUnavailable {
                             self.fail_closed_at(ActivationStartupStep::ApprovalBridge);
-                        } else {
-                            self.fail_closed();
                         }
-                        if error == sage_acp_core::AdapterRuntimeError::Frame {
-                            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_adapter(
-                                &frame,
-                                self.adapter.frame_rejection_note(),
-                            ))
-                        } else {
-                            ActivationPumpError::Adapter(error)
-                        }
-                    })?
-            }
-            Err(structural_error) => {
-                match recover_or_route_dense_frame(
-                    &mut self.adapter,
-                    &frame,
-                    structural_error,
-                    &self.resources,
-                ) {
-                    Ok(Some(batch)) => batch,
-                    Ok(None) => return Ok(true),
-                    Err(failure) => {
-                        self.fail_closed();
-                        return Err(ActivationPumpError::Frame(failure));
+                        return Err(error.into());
                     }
                 }
             }
         };
-        match self.accept_batch(batch, now_millis).await {
-            Ok(()) => Ok(true),
-            Err(error) => {
-                if !matches!(
-                    error,
-                    ActivationPumpError::BootstrapRequired | ActivationPumpError::RecoveryRequired
-                ) && !self.teardown_required()
-                {
-                    self.fail_closed();
-                }
-                Err(error)
-            }
+        if let Some(batch) = batch {
+            self.accept_batch(batch, now_millis).await?;
         }
+        Ok(true)
     }
 
     fn is_ready_handoff_available_commands_update(&self, frame: &Frame) -> bool {
@@ -167,20 +56,19 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             && self.ready.as_ref().is_some_and(|ready| {
                 super::is_available_commands_update(frame, ready.external_session_id.as_str())
             })
+            && self.adapter.decode_ingress(frame).is_ok()
     }
 
     async fn accept_batch(
         &mut self,
-        batch: sage_acp_core::AdapterBatch,
+        batch: AdapterBatch,
         now_millis: i64,
     ) -> Result<(), ActivationPumpError> {
         if batch.actual_bytes() > LIMITS.queues.journal_bytes_per_transaction as usize {
-            self.fail_closed();
             return Err(ActivationPumpError::Capacity);
         }
         let (events, egress) = batch.into_parts();
         if events.len() > LIMITS.queues.journal_facts_per_transaction as usize {
-            self.fail_closed();
             return Err(ActivationPumpError::Capacity);
         }
         let mut ready = None;
@@ -188,14 +76,10 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             match event {
                 AdapterEvent::Initialized { capabilities } => {
                     if self.phase != Phase::AwaitingInitialized || self.capabilities.is_some() {
-                        return self.protocol_error();
+                        return Err(ActivationPumpError::Intent);
                     }
-                    let adapter_capabilities = self
-                        .adapter
-                        .capabilities()
-                        .ok_or(ActivationPumpError::Intent)?;
-                    if adapter_capabilities != capabilities {
-                        return self.protocol_error();
+                    if self.adapter.capabilities().as_ref() != Some(&capabilities) {
+                        return Err(ActivationPumpError::Intent);
                     }
                     self.capabilities = Some(capabilities::intersect(
                         &self.intent.curated_ceiling,
@@ -211,7 +95,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 AdapterEvent::SessionReady { id, loaded } => {
                     if self.phase != Phase::AwaitingSession || ready.is_some() || !egress.is_empty()
                     {
-                        return self.protocol_error();
+                        return Err(ActivationPumpError::Intent);
                     }
                     ready = Some(self.validate_session_ready(id, loaded)?);
                 }
@@ -240,7 +124,9 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 | AdapterEvent::Usage { .. }
                 | AdapterEvent::TurnSpend { .. }
                 | AdapterEvent::PermissionRequest { .. }
-                | AdapterEvent::PermissionResolved { .. } => return self.protocol_error(),
+                | AdapterEvent::PermissionResolved { .. } => {
+                    return Err(ActivationPumpError::Intent);
+                }
             }
         }
         for value in egress {
@@ -251,12 +137,12 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             } else if self.phase == Phase::Initialized && value.token().is_notification() {
                 self.enqueue(value)?;
             } else {
-                return self.protocol_error();
+                return Err(ActivationPumpError::Intent);
             }
         }
         if let Some(value) = ready {
             self.commit_ready(value, now_millis).await?;
-        } else if self.phase == Phase::Initialized && self.queues_empty() {
+        } else if self.phase == Phase::Initialized && nothing_queued(&self.egress) {
             self.queue_session()?;
         }
         Ok(())
@@ -267,13 +153,13 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         value: AdapterEgress,
     ) -> Result<(), ActivationPumpError> {
         if value.token().request_id().is_none() || value.token().is_control() {
-            return self.protocol_error();
+            return Err(ActivationPumpError::Intent);
         }
         if self.initialization_requests >= LIMITS.queues.outstanding_rpc_per_session {
             let _ = self
                 .adapter
                 .resolve_egress(value.into_token(), EgressResolution::QueueRejected);
-            return self.capacity_error();
+            return Err(ActivationPumpError::Capacity);
         }
         self.initialization_requests += 1;
         self.enqueue(value)
@@ -296,21 +182,18 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         };
         if !mode_matches
             || id.binding_digest != self.intent.binding_digest
-            || id.runtime_epoch != self.intent.runtime_epoch
-            || id.session_id != self.intent.session_id
+            || id.runtime_epoch != self.intent.owner.runtime_epoch
+            || id.session_id != self.intent.owner.session_id
             || id.turn_id.is_some()
             || id.turn_client_message_id.is_some()
             || self.capabilities.is_none()
         {
-            return self.protocol_error();
+            return Err(ActivationPumpError::Intent);
         }
         Ok(ActivatedSession {
             binding_digest: self.intent.binding_digest,
-            project_id: self.intent.project_id.clone(),
-            chat_id: self.intent.chat_id.clone(),
-            session_id: self.intent.session_id.clone(),
+            owner: self.intent.owner.clone(),
             external_session_id: id.external_id,
-            runtime_epoch: self.intent.runtime_epoch,
             capabilities: self.capabilities.take().expect("capabilities checked"),
             models: std::mem::take(&mut self.models),
             next_model_cursor: self.next_model_cursor.take(),
@@ -325,11 +208,8 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         let capabilities_json = serde_json::to_string(&ready.capabilities)
             .map_err(|_| ActivationPumpError::Capacity)?;
         let command = CompleteActivationCommand {
-            project_id: ready.project_id.clone(),
-            chat_id: ready.chat_id.clone(),
-            session_id: ready.session_id.clone(),
-            runtime_epoch: ready.runtime_epoch,
-            binding_digest: digest(&ready.binding_digest),
+            owner: ready.owner.clone(),
+            binding_digest: hex(&ready.binding_digest),
             artifact_digest: self.intent.artifact_digest.clone(),
             external_session_id: ready.external_session_id.clone(),
             capabilities_json,
@@ -345,29 +225,43 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 self.fail_closed_at(ActivationStartupStep::ActivationCommit);
                 Err(ActivationPumpError::TeardownRequired)
             }
-            Ok(_) | Err(ActivationJournalError::CommitUnknown) => {
-                self.phase = Phase::RecoveryRequired;
-                Err(ActivationPumpError::RecoveryRequired)
-            }
             Err(ActivationJournalError::BootstrapRequired) => {
                 self.phase = Phase::RecoveryRequired;
                 Err(ActivationPumpError::BootstrapRequired)
             }
-            Err(ActivationJournalError::RecoveryRequired) => {
+            Ok(_)
+            | Err(
+                ActivationJournalError::CommitUnknown | ActivationJournalError::RecoveryRequired,
+            ) => {
                 self.phase = Phase::RecoveryRequired;
                 Err(ActivationPumpError::RecoveryRequired)
             }
         }
     }
 
+    fn accept_models(
+        &mut self,
+        values: Vec<AdapterModel>,
+        next_cursor: Option<PageCursor>,
+    ) -> Result<(), ActivationPumpError> {
+        if !matches!(self.phase, Phase::Initialized | Phase::AwaitingSession) {
+            return Err(ActivationPumpError::Intent);
+        }
+        self.models.extend(values);
+        if self.models.len() > LIMITS.wire.models_or_config_entries as usize
+            || validate_models(&self.models).is_err()
+        {
+            return Err(ActivationPumpError::Capacity);
+        }
+        self.next_model_cursor = next_cursor;
+        Ok(())
+    }
+
     pub(super) fn retry_zero_bytes(&mut self) -> Result<(), ActivationPumpError> {
         match self.phase {
             Phase::InitializeQueued if self.initialize_attempts < 2 => self.queue_initialize(),
             Phase::SessionQueued if self.session_attempts < 2 => self.queue_session(),
-            _ => {
-                self.fail_closed();
-                Err(ActivationPumpError::RetryExhausted)
-            }
+            _ => Err(ActivationPumpError::RetryExhausted),
         }
     }
 
@@ -375,19 +269,9 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         match self.phase {
             Phase::InitializeQueued => self.phase = Phase::AwaitingInitialized,
             Phase::SessionQueued => self.phase = Phase::AwaitingSession,
-            Phase::Initialized if self.queues_empty() => self.queue_session()?,
+            Phase::Initialized if nothing_queued(&self.egress) => self.queue_session()?,
             _ => {}
         }
         Ok(())
-    }
-
-    pub(super) fn protocol_error<T>(&mut self) -> Result<T, ActivationPumpError> {
-        self.fail_closed();
-        Err(ActivationPumpError::Intent)
-    }
-
-    pub(super) fn capacity_error<T>(&mut self) -> Result<T, ActivationPumpError> {
-        self.fail_closed();
-        Err(ActivationPumpError::Capacity)
     }
 }

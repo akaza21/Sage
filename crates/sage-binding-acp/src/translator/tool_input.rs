@@ -1,12 +1,13 @@
 use serde_json::{Map, Value};
 
 use super::{ResourceMapper, StandardAcpTranslator};
-use sage_acp_core::sanitize_command_summary_with_roots;
+use sage_acp_core::{MessageFields, sanitize_command_summary_with_roots};
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{SafeResourceLocation, ToolCategory, UnavailableResourceReason},
 };
 use sage_core::limits::LIMITS;
+use sage_core::text::clip_utf8;
 
 pub(super) fn command_input_patch(
     category: ToolCategory,
@@ -75,8 +76,8 @@ fn is_generic_execute_title(title: &str) -> bool {
 }
 
 pub(super) fn command_exit_code(update: &Map<String, Value>) -> Option<i32> {
-    if let Some(output) = update.get("rawOutput").and_then(Value::as_object) {
-        let meta = output.get("metadata").and_then(Value::as_object);
+    if let Some(output) = update.object("rawOutput") {
+        let meta = output.object("metadata");
         if let Some(code) = output
             .get("exitCode")
             .or_else(|| output.get("exit_code"))
@@ -92,18 +93,18 @@ pub(super) fn command_exit_code(update: &Map<String, Value>) -> Option<i32> {
         {
             return Some(code);
         }
-        if let Some(raw) = output.get("output").and_then(Value::as_str)
+        if let Some(raw) = output.text("output")
             && let (Some(code), _) = super::tool_snapshots::unwrap_command_envelope(raw)
         {
             return Some(code);
         }
     }
-    if let Some(raw) = update.get("rawOutput").and_then(Value::as_str)
+    if let Some(raw) = update.text("rawOutput")
         && let (Some(code), _) = super::tool_snapshots::unwrap_command_envelope(raw)
     {
         return Some(code);
     }
-    if let Some(content) = update.get("content").and_then(Value::as_array) {
+    if let Some(content) = update.list("content") {
         for entry in content {
             if let Some(text) = entry
                 .get("output")
@@ -171,7 +172,7 @@ pub(super) fn extract_raw_output_text(value: &Value) -> Option<String> {
             (!items.is_empty()).then(|| bounded_json(value, max_bytes))?
         }
         Value::Object(obj) => {
-            if let Some(arr) = obj.get("content").and_then(Value::as_array) {
+            if let Some(arr) = obj.list("content") {
                 let joined = super::tool_snapshots::join_bounded_blocks(
                     arr.iter()
                         .filter_map(super::tool_snapshots::content_block_text),
@@ -184,7 +185,7 @@ pub(super) fn extract_raw_output_text(value: &Value) -> Option<String> {
             if let Some(err) = obj.get("error")
                 && let Some(msg) = err
                     .as_str()
-                    .or_else(|| err.get("message").and_then(Value::as_str))
+                    .or_else(|| err.text("message"))
                     .filter(|s| !s.trim().is_empty())
             {
                 return Some(msg.to_owned());
@@ -192,11 +193,7 @@ pub(super) fn extract_raw_output_text(value: &Value) -> Option<String> {
             for key in [
                 "output", "result", "text", "message", "summary", "stderr", "stdout",
             ] {
-                if let Some(text) = obj
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                {
+                if let Some(text) = obj.text(key).filter(|s| !s.trim().is_empty()) {
                     return Some(text.to_owned());
                 }
             }
@@ -215,12 +212,5 @@ fn bounded_json(value: &Value, max_bytes: usize) -> Option<String> {
     if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
         return None;
     }
-    if trimmed.len() <= max_bytes {
-        return Some(trimmed.to_owned());
-    }
-    let mut end = max_bytes;
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(trimmed[..end].to_owned())
+    Some(clip_utf8(trimmed, max_bytes).to_owned())
 }

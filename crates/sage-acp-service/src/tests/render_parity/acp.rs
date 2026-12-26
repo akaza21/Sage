@@ -2,17 +2,13 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::{FILE, Fact, Mapper, NEW_TEXT, OLD_TEXT, STEER, STEER_CLIENT_ID, Scenario, frame};
-use crate::transcript_quote::Prompt;
+use super::{FILE, Fact, Mapper, NEW_TEXT, OLD_TEXT, Scenario, frame};
 use sage_acp_core::{
     AdapterCommand, AdapterEgress, EgressResolution, HarnessAdapter, RuntimeFactory,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
-    contract::{
-        ProjectGeneration, RequiredText, RuntimeEpoch, SageAgentSessionId, SageProjectId,
-        SageRootId,
-    },
+    contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId},
 };
 use sage_binding_acp::{
     AntigravityBindingRegistration, StandardAcpBindingSource, StandardAcpEvent as AdapterEvent,
@@ -22,16 +18,12 @@ use sage_project::ProjectRootAuthority;
 
 const SESSION: &str = "acp-session-1";
 
-pub(super) fn claude(scenario: Scenario) -> Option<Vec<Fact>> {
-    steerable(scenario).then(|| run("antigravity", scenario))
-}
-
 fn steerable(scenario: Scenario) -> bool {
     scenario != Scenario::SteeredMessage
 }
 
 pub(super) fn generic(scenario: Scenario) -> Option<Vec<Fact>> {
-    steerable(scenario).then(|| run("opencode", scenario))
+    steerable(scenario).then(|| run_translator(scenario))
 }
 
 pub(super) fn antigravity(scenario: Scenario) -> Option<Vec<Fact>> {
@@ -46,11 +38,7 @@ fn text(kind: &str, id: &str, text: &str) -> Value {
     update(json!({"sessionUpdate":kind,"messageId":id,"content":{"type":"text","text":text}}))
 }
 
-fn read_call(status: &str) -> Value {
-    read_call_at(status, FILE)
-}
-
-fn read_call_at(status: &str, file: &str) -> Value {
+fn read_call(status: &str, file: &str) -> Value {
     update(json!({
         "sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read src/lib.rs",
         "kind":"read","status":status,"locations":[{"path":file}],"rawInput":{"file_path":file}
@@ -64,7 +52,7 @@ fn settle(status: &str, output: &str) -> Value {
     }))
 }
 
-fn frames(scenario: Scenario) -> (Vec<Value>, &'static str) {
+fn frames(scenario: Scenario, file: &str) -> (Vec<Value>, &'static str) {
     let frames = match scenario {
         Scenario::ThinkingThenLinkedText => vec![
             text("agent_thought_chunk", "thought-1", "Checking the guide."),
@@ -74,9 +62,9 @@ fn frames(scenario: Scenario) -> (Vec<Value>, &'static str) {
                 "See [the guide](https://example.com/guide).",
             ),
         ],
-        Scenario::ToolCompletes => vec![read_call("pending"), settle("completed", OLD_TEXT)],
+        Scenario::ToolCompletes => vec![read_call("pending", file), settle("completed", OLD_TEXT)],
         Scenario::ToolFailsMidTurn => vec![
-            read_call("pending"),
+            read_call("pending", file),
             settle("failed", "Permission denied"),
             text("agent_message_chunk", "message-1", "The read failed."),
         ],
@@ -94,12 +82,12 @@ fn frames(scenario: Scenario) -> (Vec<Value>, &'static str) {
         Scenario::FileEditWithDiff => vec![
             update(json!({
                 "sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Edit src/lib.rs",
-                "kind":"edit","status":"pending","locations":[{"path":FILE}],
-                "rawInput":{"file_path":FILE,"old_string":"41","new_string":"42"}
+                "kind":"edit","status":"pending","locations":[{"path":file}],
+                "rawInput":{"file_path":file,"old_string":"41","new_string":"42"}
             })),
             update(json!({
                 "sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed",
-                "content":[{"type":"diff","path":FILE,"oldText":OLD_TEXT,"newText":NEW_TEXT}]
+                "content":[{"type":"diff","path":file,"oldText":OLD_TEXT,"newText":NEW_TEXT}]
             })),
         ],
         Scenario::PlanUpdate => vec![
@@ -113,7 +101,7 @@ fn frames(scenario: Scenario) -> (Vec<Value>, &'static str) {
                 {"content":"Test","priority":"medium","status":"pending"}
             ]})),
         ],
-        Scenario::CancelledWithRunningTool => vec![read_call("in_progress")],
+        Scenario::CancelledWithRunningTool => vec![read_call("in_progress", file)],
         Scenario::SteeredMessage => unreachable!("ACP cannot steer"),
     };
     let stop = match scenario {
@@ -123,17 +111,17 @@ fn frames(scenario: Scenario) -> (Vec<Value>, &'static str) {
     (frames, stop)
 }
 
-fn run(profile: &str, scenario: Scenario) -> Vec<Fact> {
+fn run_translator(scenario: Scenario) -> Vec<Fact> {
     let mut translator =
-        StandardAcpTranslator::new(profile_for(profile).expect("profile"), SESSION).unwrap();
+        StandardAcpTranslator::new(profile_for("opencode").expect("profile"), SESSION).unwrap();
     translator.begin_prompt("3").unwrap();
-    let (frames, stop) = frames(scenario);
+    let (frames, stop) = frames(scenario, FILE);
     let mut facts = Vec::new();
     for frame in frames {
         facts.extend(
             translator
                 .translate_notification_value(frame.clone(), &Mapper::repo())
-                .unwrap_or_else(|error| panic!("{profile} refused {frame}: {error:?}"))
+                .unwrap_or_else(|error| panic!("opencode refused {frame}: {error:?}"))
                 .into_iter()
                 .filter_map(fact),
         );
@@ -154,8 +142,8 @@ fn run(profile: &str, scenario: Scenario) -> Vec<Fact> {
 }
 
 fn run_antigravity_runtime(scenario: Scenario) -> Vec<Fact> {
-    let root = sage_test_support::test_paths::temp_dir()
-        .join(format!("sage-agy-parity-{}", uuid::Uuid::new_v4()));
+    let temp = sage_test_support::temp_dir::TestTempDir::new("sage-agy-parity");
+    let root = temp.path();
     std::fs::create_dir_all(root.join("src")).expect("parity src dir");
     std::fs::write(root.join("src/lib.rs"), OLD_TEXT).expect("parity lib.rs");
     let root = root.canonicalize().expect("canonical root");
@@ -192,10 +180,9 @@ fn run_antigravity_runtime(scenario: Scenario) -> Vec<Fact> {
         RuntimeEpoch::new(1).unwrap(),
         SageAgentSessionId::parse("session-agy-parity").unwrap(),
     )
-    .expect("construct")
-    .into_lanes();
+    .expect("construct");
 
-    let deliver = |rt: &mut crate::bindings::runtime::NativeRuntime, egress: AdapterEgress| {
+    let deliver = |rt: &mut sage_acp_core::NativeRuntime, egress: AdapterEgress| {
         let req: Value = serde_json::from_slice(egress.frame().payload()).expect("wire");
         rt.resolve_egress(egress.into_token(), EgressResolution::Written)
             .expect("written");
@@ -261,80 +248,22 @@ fn run_antigravity_runtime(scenario: Scenario) -> Vec<Fact> {
     deliver(&mut runtime, prompt);
 
     let mut facts = Vec::new();
-    let ingest =
-        |rt: &mut crate::bindings::runtime::NativeRuntime, facts: &mut Vec<Fact>, value: Value| {
-            let batch = rt
-                .ingest(&frame(&value), &mapper)
-                .unwrap_or_else(|error| panic!("antigravity refused {value}: {error:?}"));
-            facts.extend(
-                batch
-                    .events()
-                    .iter()
-                    .cloned()
-                    .filter_map(super::adapter_fact),
-            );
-        };
-
-    let agy_frames: Vec<Value> = match scenario {
-        Scenario::ToolCompletes => vec![
-            read_call_at("pending", &file_str),
-            settle("completed", OLD_TEXT),
-        ],
-        Scenario::ToolFailsMidTurn => vec![
-            read_call_at("pending", &file_str),
-            settle("failed", "Permission denied"),
-            text("agent_message_chunk", "message-1", "The read failed."),
-        ],
-        Scenario::FileEditWithDiff => vec![
-            update(json!({
-                "sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Edit src/lib.rs",
-                "kind":"edit","status":"pending","locations":[{"path":file_str}],
-                "rawInput":{"file_path":file_str,"old_string":"41","new_string":"42"}
-            })),
-            update(json!({
-                "sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed",
-                "content":[{"type":"diff","path":file_str,"oldText":OLD_TEXT,"newText":NEW_TEXT}]
-            })),
-        ],
-        Scenario::CancelledWithRunningTool => vec![read_call_at("in_progress", &file_str)],
-        Scenario::SteeredMessage => vec![text(
-            "agent_message_chunk",
-            "message-1",
-            "Starting on lib.rs.",
-        )],
-        other => frames(other).0,
+    let ingest = |rt: &mut sage_acp_core::NativeRuntime, facts: &mut Vec<Fact>, value: Value| {
+        let batch = rt
+            .ingest(&frame(&value), &mapper)
+            .unwrap_or_else(|error| panic!("antigravity refused {value}: {error:?}"));
+        facts.extend(
+            batch
+                .events()
+                .iter()
+                .cloned()
+                .filter_map(super::adapter_fact),
+        );
     };
 
-    for value in agy_frames {
+    let (frames, stop) = frames(scenario, &file_str);
+    for value in frames {
         ingest(&mut runtime, &mut facts, value);
-    }
-
-    if scenario == Scenario::SteeredMessage {
-        let steer = runtime
-            .command(AdapterCommand::Steer {
-                prompt: Prompt::new("prompt", STEER).unwrap(),
-                client_message_id: RequiredText::new("client", STEER_CLIENT_ID).unwrap(),
-            })
-            .expect("steer");
-        let steer_wire = deliver(&mut runtime, steer);
-        assert_eq!(steer_wire["method"], "session/prompt");
-        ingest(
-            &mut runtime,
-            &mut facts,
-            json!({"jsonrpc":"2.0","id":steer_wire["id"],"result":{"stopReason":"end_turn"}}),
-        );
-        ingest(
-            &mut runtime,
-            &mut facts,
-            update(
-                json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":STEER}}),
-            ),
-        );
-        ingest(
-            &mut runtime,
-            &mut facts,
-            text("agent_message_chunk", "message-2", "Switching to main.rs."),
-        );
     }
 
     if scenario == Scenario::CancelledWithRunningTool {
@@ -344,16 +273,11 @@ fn run_antigravity_runtime(scenario: Scenario) -> Vec<Fact> {
         facts.push(Fact::UserCancel);
     }
 
-    let stop = match scenario {
-        Scenario::CancelledWithRunningTool => "cancelled",
-        _ => "end_turn",
-    };
     ingest(
         &mut runtime,
         &mut facts,
         json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":stop}}),
     );
-    let _ = std::fs::remove_dir_all(&root);
     facts
 }
 

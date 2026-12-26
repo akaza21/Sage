@@ -7,7 +7,7 @@
 //! an ended turn's row must show moves the parent projection, so every view of
 //! the row is pushed it.
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
 use sage_acp_protocol::contract::{BoundedVec, ProjectionRevision, SafeText};
@@ -16,8 +16,11 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::ChildTranscriptScope;
 use crate::projection::{AcpChatPage, ItemContent, ItemProjection};
-use crate::store::StoreError;
-use crate::store::facts::{next_projection_revision, publish_send_neutral_projection};
+use crate::store::{
+    StoreError,
+    facts::{SessionWrite, owner_params},
+    rows::{Rows, row},
+};
 
 fn live(state: &str) -> bool {
     matches!(state, "running" | "pendingInit")
@@ -56,16 +59,19 @@ pub(super) struct Observed<'a> {
     pub(super) ended_at: Option<i64>,
 }
 
-/// A child's recorded state and its provenance: the turn it came from, that
-/// turn's place in the child's order, and whether the state is known to be
-/// newer than the spawn row (recorded after the spawn turn ended, or on
-/// upgrade, from a later turn than the one the child was spawned with).
-struct Recorded {
-    turn: String,
-    ordinal: i64,
-    state: String,
-    spawn_ended: bool,
-    ended_at: Option<i64>,
+row! {
+    /// A child's recorded state and its provenance: the turn it came from, that
+    /// turn's place in the child's order, and whether the state is known to be
+    /// newer than the spawn row (recorded after the spawn turn ended, or on
+    /// upgrade, from a later turn than the one the child was spawned with).
+    struct Recorded {
+        turn: String,
+        ordinal: i64,
+        state: String,
+        spawn_ended: bool,
+        ended_at: Option<i64>,
+        ended_turns: String,
+    }
 }
 
 /// What an ended turn's row shows for a child: the state recorded for it
@@ -129,33 +135,17 @@ pub(super) fn record_child_state(
     observed: Observed<'_>,
     now_millis: i64,
 ) -> Result<Option<ProjectionRevision>, StoreError> {
-    let previous: Option<(Recorded, String)> = transaction
-        .query_row(
-            "SELECT turn_id,turn_ordinal,state,spawn_ended,ended_at,ended_turns
-               FROM acp_child_thread_states WHERE native_child_thread_id=?1",
-            [&scope.child_thread_id],
-            |row| {
-                Ok((
-                    Recorded {
-                        turn: row.get(0)?,
-                        ordinal: row.get(1)?,
-                        state: row.get(2)?,
-                        spawn_ended: row.get(3)?,
-                        ended_at: row.get(4)?,
-                    },
-                    row.get(5)?,
-                ))
-            },
-        )
-        .optional()?;
-    let (previous, mut ended_turns) = match previous {
-        Some((recorded, ended)) => (
-            Some(recorded),
-            serde_json::from_str::<Vec<String>>(&ended)
-                .map_err(|_| StoreError::Corrupt("child thread state"))?,
-        ),
-        None => (None, Vec::new()),
-    };
+    let previous: Option<Recorded> = transaction.maybe(
+        "SELECT turn_id,turn_ordinal,state,spawn_ended,ended_at,ended_turns
+           FROM acp_child_thread_states WHERE native_child_thread_id=?1",
+        [&scope.child_thread_id],
+    )?;
+    let mut ended_turns: Vec<String> = previous
+        .as_ref()
+        .map(|recorded| serde_json::from_str(&recorded.ended_turns))
+        .transpose()
+        .map_err(|_| StoreError::Corrupt("child thread state"))?
+        .unwrap_or_default();
     let Some(ordinal) = ordinal(transcript, observed.turn, previous.as_ref(), &ended_turns) else {
         return Ok(None);
     };
@@ -175,9 +165,8 @@ pub(super) fn record_child_state(
         }
         ended_turns.push(observed.turn.to_owned());
     }
-    let row: Option<(Option<String>, bool)> = transaction
-        .query_row(
-            "SELECT COALESCE((SELECT json_extract(s.value,'$[1]')
+    let row: Option<(Option<String>, bool)> = transaction.maybe(
+        "SELECT COALESCE((SELECT json_extract(s.value,'$[1]')
                        FROM json_each(i.payload_json,'$.payload.agentStates') s
                       WHERE json_extract(s.value,'$[0]')=?2),
                     CASE WHEN json_extract(i.payload_json,'$.payload.agentKey')=?2
@@ -188,16 +177,16 @@ pub(super) fn record_child_state(
                JOIN turns t ON t.id=i.turn_id AND t.project_id=i.project_id
                 AND t.chat_id=i.chat_id AND t.session_id=i.session_id
               WHERE i.id=?1 AND i.kind='collaboration'",
-            params![scope.item_id, scope.child_thread_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
+        params![scope.item_id, scope.child_thread_id],
+    )?;
     let after = Recorded {
         turn: observed.turn.to_owned(),
         ordinal,
         state: observed.state.to_owned(),
         spawn_ended: row.as_ref().is_some_and(|(_, ended)| *ended),
         ended_at: observed.ended_at.filter(|_| !live(observed.state)),
+        ended_turns: serde_json::to_string(&ended_turns)
+            .map_err(|_| StoreError::Corrupt("child thread state"))?,
     };
     transaction.execute(
         "INSERT INTO acp_child_thread_states
@@ -208,18 +197,15 @@ pub(super) fn record_child_state(
            turn_id=excluded.turn_id,turn_ordinal=excluded.turn_ordinal,state=excluded.state,
            spawn_ended=excluded.spawn_ended,ended_at=excluded.ended_at,
            ended_turns=excluded.ended_turns",
-        params![
-            scope.child_thread_id,
-            scope.owner.project_id.as_str(),
-            scope.owner.chat_id.as_str(),
-            scope.owner.session_id.as_str(),
-            scope.owner.runtime_epoch.get() as i64,
+        owner_params![
+            [scope.child_thread_id],
+            scope.owner,
             after.turn,
             after.ordinal,
             after.state,
             after.spawn_ended,
             after.ended_at,
-            serde_json::to_string(&ended_turns).expect("turn ids serialize"),
+            after.ended_turns
         ],
     )?;
     let Some((Some(row_state), true)) = row else {
@@ -231,18 +217,9 @@ pub(super) fn record_child_state(
     ) {
         return Ok(None);
     }
-    let project = scope.owner.project_id.as_str();
-    let chat = scope.owner.chat_id.as_str();
-    let revision = next_projection_revision(transaction, project, chat)?;
-    publish_send_neutral_projection(
-        transaction,
-        project,
-        chat,
-        scope.owner.session_id.as_str(),
-        revision,
-        now_millis,
-    )?;
-    Ok(Some(revision))
+    let write = SessionWrite::begin(transaction, &scope.owner, now_millis)?;
+    write.publish_send_neutral()?;
+    Ok(Some(write.projection))
 }
 
 fn recorded_state(
@@ -250,27 +227,16 @@ fn recorded_state(
     item_id: &str,
     child: &str,
 ) -> Result<Option<Recorded>, rusqlite::Error> {
-    connection
-        .query_row(
-            "SELECT s.turn_id,s.turn_ordinal,s.state,s.spawn_ended,s.ended_at
-               FROM acp_child_thread_bindings b
-               JOIN acp_child_thread_states s
-                 ON s.native_child_thread_id=b.native_child_thread_id
-                AND s.project_id=b.project_id AND s.chat_id=b.chat_id
-                AND s.session_id=b.session_id AND s.runtime_epoch=b.runtime_epoch
-              WHERE b.item_id=?1 AND b.native_child_thread_id=?2",
-            params![item_id, child],
-            |row| {
-                Ok(Recorded {
-                    turn: row.get(0)?,
-                    ordinal: row.get(1)?,
-                    state: row.get(2)?,
-                    spawn_ended: row.get(3)?,
-                    ended_at: row.get(4)?,
-                })
-            },
-        )
-        .optional()
+    connection.maybe(
+        "SELECT s.turn_id,s.turn_ordinal,s.state,s.spawn_ended,s.ended_at,s.ended_turns
+           FROM acp_child_thread_bindings b
+           JOIN acp_child_thread_states s
+             ON s.native_child_thread_id=b.native_child_thread_id
+            AND s.project_id=b.project_id AND s.chat_id=b.chat_id
+            AND s.session_id=b.session_id AND s.runtime_epoch=b.runtime_epoch
+          WHERE b.item_id=?1 AND b.native_child_thread_id=?2",
+        params![item_id, child],
+    )
 }
 
 /// Projects each child of an ended turn's row with what that row shows for
@@ -343,10 +309,7 @@ pub fn settle_lost_children(
 ) -> Result<(), StoreError> {
     let current = page.current_session_id.clone();
     let live_epoch = page
-        .sessions
-        .as_slice()
-        .iter()
-        .find(|session| Some(&session.id) == current.as_ref())
+        .current_session()
         .and_then(|session| session.runtime_epoch);
     for turn in page.turns.as_mut_slice() {
         if turn.terminal_at.is_none() {
@@ -402,18 +365,12 @@ fn is_current_runtime(
     connection: &Connection,
     owner: &RuntimeOwner,
 ) -> Result<bool, rusqlite::Error> {
-    connection.query_row(
+    connection.one(
         "SELECT EXISTS(SELECT 1 FROM chat_session_heads h
            JOIN session_runtime_epochs e ON e.session_id=h.session_id
            WHERE h.project_id=?1 AND h.chat_id=?2 AND h.session_id=?3 AND e.runtime_epoch=?4
              AND e.state IN ('starting','running','terminating'))",
-        params![
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            owner.runtime_epoch.get() as i64,
-        ],
-        |row| row.get(0),
+        owner_params![owner],
     )
 }
 
@@ -421,6 +378,7 @@ fn settle_lost_item(
     item: &mut ItemProjection,
     runs: &impl Fn(&RuntimeOwner) -> bool,
 ) -> Result<(), StoreError> {
+    let owner = item.owner();
     let ItemContent::Collaboration { agent_states, .. } = &mut item.content else {
         return Ok(());
     };
@@ -428,12 +386,7 @@ fn settle_lost_item(
         .as_slice()
         .iter()
         .any(|(_, state)| live(state.as_str()))
-        || runs(&RuntimeOwner {
-            project_id: item.project_id.clone(),
-            chat_id: item.chat_id.clone(),
-            session_id: item.session_id.clone(),
-            runtime_epoch: item.runtime_epoch,
-        })
+        || runs(&owner)
     {
         return Ok(());
     }

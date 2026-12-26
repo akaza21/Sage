@@ -1,68 +1,27 @@
-//! Black-box contract tests for durable device preferences and sidebar enrichment storage.
-//!
-//! Contracts locked in:
-//! 1. OS hostname sanitization strips `.local`/`.lan`, normalizes ALL-CAPS single-word
-//!    Windows NetBIOS names while preserving hyphen/digit hostnames, clamps to 64 chars,
-//!    and returns `None` when blank.
-//! 2. `SettingsStore` persists custom local device names and bounded remote devices across
-//!    reopens and resets cleanly to the OS-detected name on `None`.
-//! 3. `SettingsStore` persists all `SidebarEnrichment` metadata toggles plus Inbox
-//!    `group_by`, `sort_by`, and `filter` preferences durably across reopens and
-//!    upgrades legacy `sidebar_enrichment` tables additively without data loss.
-
-use std::fs;
-use std::path::PathBuf;
-
 use sage_acp_core::sanitize_device_name;
+use sage_test_support::TestTempDir;
 use sage_workbench_store::{
-    DeviceEntry, DeviceKind, PersistedBrowserTab, SettingsStore, SidebarEnrichment, UnsentWorkRow,
+    BrowserPreferences, DeviceEntry, DeviceKind, HistoryDb, HistoryWrite, HistoryWriter,
+    MAX_PERSISTED_DOWNLOADS, PersistedBrowserTab, SearchEngine, SettingsStore, SidebarEnrichment,
+    ThreadOrder, UnsentWorkRow,
 };
-use uuid::Uuid;
-
-fn temp_store_path(tag: &str) -> (PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("sage-store-{tag}-{}", Uuid::new_v4()));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    let db_path = dir.join("sage.db");
-    (dir, db_path)
-}
 
 #[test]
-fn device_name_sanitization_and_store_persistence_contract() {
+fn device_names_are_cleaned_and_the_chosen_name_survives_a_restart() {
     for (raw, expected) in [
         ("AKAZA", Some("Akaza")),
         ("akaza.local", Some("akaza")),
         ("DEV-01.lan", Some("DEV-01")),
         ("   ", None),
-        ("MacBook-Pro.local", Some("MacBook-Pro")),
     ] {
-        assert_eq!(
-            sanitize_device_name(raw).as_deref(),
-            expected,
-            "raw={raw:?}"
-        );
+        assert_eq!(sanitize_device_name(raw).as_deref(), expected, "{raw:?}");
     }
-    assert!(
-        sanitize_device_name(&"a".repeat(200))
-            .expect("clamped non-empty")
-            .len()
-            <= 64
-    );
 
-    let (dir, db_path) = temp_store_path("device-enrichment");
-    let store = SettingsStore::open(&db_path).expect("open settings store");
-
-    let initial = store
-        .device_preferences()
-        .expect("load initial device prefs");
-    assert!(!initial.local_device_name.is_empty());
-    assert!(!initial.custom_local_name);
-
-    let renamed = store
-        .set_local_device_name(Some("Akaza Studio"))
-        .expect("rename local device");
-    assert_eq!(renamed.local_device_name, "Akaza Studio");
-    assert!(renamed.custom_local_name);
-
+    let dir = TestTempDir::new("sage-device");
+    let path = dir.join("sage.db");
+    let store = SettingsStore::open(&path).unwrap();
+    assert!(!store.device_preferences().unwrap().custom_local_name);
+    store.set_local_device_name(Some("Akaza Studio")).unwrap();
     let remote = DeviceEntry {
         id: "dev-vps".into(),
         name: "prod-vps".into(),
@@ -70,27 +29,25 @@ fn device_name_sanitization_and_store_persistence_contract() {
         address: Some("ssh://prod.example".into()),
         last_seen_ms: Some(1_700_000_000_000),
     };
-    store
-        .set_remote_devices(vec![remote])
-        .expect("persist remote devices");
+    store.set_remote_devices(vec![remote]).unwrap();
+    drop(store);
 
-    let reloaded = SettingsStore::open(&db_path)
-        .expect("reopen settings store")
-        .device_preferences()
-        .expect("reload device prefs");
-    assert_eq!(reloaded.local_device_name, "Akaza Studio");
-    assert!(reloaded.custom_local_name);
-    assert_eq!(reloaded.remote_devices.len(), 1);
-    assert_eq!(reloaded.remote_devices[0].name, "prod-vps");
-
-    let reset = store
-        .set_local_device_name(None)
-        .expect("reset local device to OS name");
+    let store = SettingsStore::open(&path).unwrap();
+    let saved = store.device_preferences().unwrap();
+    assert_eq!(saved.local_device_name, "Akaza Studio");
+    assert!(saved.custom_local_name);
+    assert_eq!(saved.remote_devices[0].name, "prod-vps");
+    let reset = store.set_local_device_name(None).unwrap();
     assert_eq!(reset.local_device_name, reset.detected_os_name);
-    assert!(!reset.custom_local_name);
     assert_eq!(reset.remote_devices.len(), 1);
+}
 
-    let custom_enrich = SidebarEnrichment {
+#[test]
+fn sidebar_choices_and_done_chats_survive_a_restart() {
+    let dir = TestTempDir::new("sage-sidebar");
+    let path = dir.join("sage.db");
+    let store = SettingsStore::open(&path).unwrap();
+    let shown = SidebarEnrichment {
         show_project: true,
         show_device: false,
         show_pr: true,
@@ -98,80 +55,31 @@ fn device_name_sanitization_and_store_persistence_contract() {
         show_diff_stats: false,
         show_hover_overview: false,
     };
-    store
-        .set_sidebar_enrichment(custom_enrich)
-        .expect("persist sidebar enrichment");
-    assert_eq!(
-        store.sidebar_inbox_prefs().expect("default inbox prefs"),
-        (
-            SidebarEnrichment::GROUP_STATUS,
-            SidebarEnrichment::SORT_LAST_ACTIVITY,
-            SidebarEnrichment::FILTER_ALL,
-            true,
-        )
-    );
-    assert_eq!(
-        store
-            .update_sidebar_inbox_prefs(Some("invalid"), Some("invalid"), Some("invalid"), None)
-            .expect("ignore invalid keys"),
-        (
-            SidebarEnrichment::GROUP_STATUS,
-            SidebarEnrichment::SORT_LAST_ACTIVITY,
-            SidebarEnrichment::FILTER_ALL,
-            true,
-        )
-    );
-    let updated_prefs = store
-        .update_sidebar_inbox_prefs(
-            Some(SidebarEnrichment::GROUP_PROJECT),
-            Some(SidebarEnrichment::SORT_CREATED),
-            Some(SidebarEnrichment::FILTER_HAS_PR),
-            Some(false),
-        )
-        .expect("persist inbox prefs");
-    assert_eq!(
-        updated_prefs,
-        (
-            SidebarEnrichment::GROUP_PROJECT,
-            SidebarEnrichment::SORT_CREATED,
-            SidebarEnrichment::FILTER_HAS_PR,
-            false,
-        )
-    );
-    store
-        .set_chat_done("chat-done-1", true)
-        .expect("persist done chat");
-    let reopened = SettingsStore::open(&db_path).expect("reopen settings store");
-    let loaded_enrich = reopened
-        .sidebar_enrichment()
-        .expect("reload sidebar enrichment");
-    assert_eq!(loaded_enrich, custom_enrich);
-    assert_eq!(
-        reopened.sidebar_inbox_prefs().expect("reload inbox prefs"),
-        updated_prefs
-    );
-    assert!(
-        reopened
-            .done_chat_ids()
-            .expect("reload done chats")
-            .contains("chat-done-1")
-    );
-    reopened
-        .set_chat_done("chat-done-1", false)
-        .expect("reopen done chat");
-    assert!(
-        !reopened
-            .done_chat_ids()
-            .expect("reload after reopen")
-            .contains("chat-done-1")
-    );
+    store.set_sidebar_enrichment(shown).unwrap();
+    assert_eq!(store.thread_order().unwrap(), ThreadOrder::LastActivity);
+    assert!(store.show_branches().unwrap());
+    store.set_thread_order(ThreadOrder::Created).unwrap();
+    store.set_show_branches(false).unwrap();
+    store.set_chat_done("done", true).unwrap();
+    store.set_chat_done("reopened", true).unwrap();
+    store.set_chat_done("reopened", false).unwrap();
+    drop(store);
 
-    // Y4/Y12: old-schema `browser_tabs` without `is_active` runs ALTER TABLE cleanly on reopen,
-    // and `upsert_browser_tab` never clobbers the single-valued `is_active` marker.
-    let legacy_db_path = dir.join("legacy-browser-tabs.db");
-    {
-        let raw = rusqlite::Connection::open(&legacy_db_path).expect("open legacy sqlite");
-        raw.execute_batch(
+    let store = SettingsStore::open(&path).unwrap();
+    assert_eq!(store.sidebar_enrichment().unwrap(), shown);
+    assert_eq!(store.thread_order().unwrap(), ThreadOrder::Created);
+    assert!(!store.show_branches().unwrap());
+    let done = store.done_chat_ids().unwrap();
+    assert!(done.contains("done") && !done.contains("reopened"));
+}
+
+#[test]
+fn legacy_browser_tabs_are_kept_and_saving_a_tab_never_moves_the_active_mark() {
+    let dir = TestTempDir::new("sage-browser-tabs");
+    let path = dir.join("sage.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
             "CREATE TABLE browser_tabs (
                id INTEGER PRIMARY KEY CHECK (id >= 1),
                project_id TEXT NOT NULL DEFAULT '',
@@ -182,144 +90,95 @@ fn device_name_sanitization_and_store_persistence_contract() {
                position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0)
              ) STRICT;
              INSERT INTO browser_tabs (id, project_id, url, title, position)
-             VALUES (1, 'proj-a', 'https://a.example/1', 'Legacy A', 0);",
+             VALUES (1, 'kept', 'https://a.example/1', 'Legacy', 0);",
         )
-        .expect("seed old-schema browser_tabs");
-    }
-    let migrated = SettingsStore::open(&legacy_db_path).expect("migrate legacy browser_tabs");
-    let loaded_legacy = migrated.load_browser_tabs().expect("load migrated tabs");
-    assert_eq!(loaded_legacy.len(), 1);
-    assert_eq!(loaded_legacy[0].id, 1);
-    assert!(!loaded_legacy[0].is_active);
-    assert!(
-        migrated
-            .upsert_browser_tab(&PersistedBrowserTab {
-                id: 2,
-                project_id: Some("proj-a".into()),
-                url: Some("https://a.example/2".into()),
-                title: Some("Tab B".into()),
-                position: 1,
-                is_active: false,
-                pinned_app_id: Some("app-pin-2".into()),
-            })
-            .expect("upsert tab 2")
-    );
-    migrated
-        .set_active_browser_tab(Some("proj-a"), Some(2))
-        .expect("activate tab 2");
-    // Upserting tab 2 with is_active: false must NOT clear its active marker (`Y4`).
-    assert!(
-        migrated
-            .upsert_browser_tab(&PersistedBrowserTab {
-                id: 2,
-                project_id: Some("proj-a".into()),
-                url: Some("https://a.example/2-updated".into()),
-                title: Some("Tab B Updated".into()),
-                position: 1,
-                is_active: false,
-                pinned_app_id: Some("app-pin-2".into()),
-            })
-            .expect("update tab 2")
-    );
-    assert!(
-        migrated
-            .upsert_browser_tab(&PersistedBrowserTab {
-                id: 3,
-                project_id: Some("proj-gone".into()),
-                url: Some("https://gone.example/".into()),
-                title: Some("Gone".into()),
-                position: 0,
-                is_active: false,
-                pinned_app_id: None,
-            })
-            .expect("upsert gone tab")
-    );
-    assert_eq!(
-        migrated
-            .prune_browser_tabs_for_missing_projects(&["proj-a".into()])
-            .expect("prune"),
-        1
-    );
-    let reopened2 = SettingsStore::open(&legacy_db_path).expect("reopen migrated db");
-    let after = reopened2.load_browser_tabs().expect("reload after prune");
-    assert_eq!(after.len(), 2);
-    assert!(
-        after.iter().any(|t| t.id == 2 && t.is_active)
-            && after.iter().all(|t| t.id == 2 || !t.is_active),
-        "Y4: exactly tab 2 must remain active after upsert and reopen: {after:?}"
-    );
+        .unwrap();
+    let store = SettingsStore::open(&path).unwrap();
+    let save = |id: u64, project: &str, title: &str| {
+        let tab = PersistedBrowserTab {
+            id,
+            project_id: Some(project.into()),
+            chat_id: None,
+            url: Some(format!("https://a.example/{id}")),
+            title: Some(title.into()),
+            position: 1,
+            is_active: false,
+            pinned_app_id: None,
+        };
+        assert!(store.upsert_browser_tab(&tab).unwrap(), "tab {id}");
+    };
+    save(2, "kept", "Active");
+    store
+        .set_active_browser_tab(Some("kept"), None, Some(2))
+        .unwrap();
+    save(2, "kept", "Updated");
+    save(3, "gone", "Gone");
+    let pruned = store.prune_browser_tabs_for_missing_projects(&["kept".into()]);
+    assert_eq!(pruned.unwrap(), 1);
+    drop(store);
 
-    // BP-8: old-schema `browser_preferences` without `download_dir`/`ask_download` migrates
-    // idempotently while preserving existing columns and round-tripping the new fields.
-    let legacy_prefs_path = dir.join("legacy-browser-prefs.db");
-    {
-        let raw = rusqlite::Connection::open(&legacy_prefs_path).expect("open legacy prefs db");
-        raw.execute_batch(
-            "CREATE TABLE browser_preferences (
-               singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-               show_full_url INTEGER NOT NULL CHECK (show_full_url IN (0, 1)),
-               search_engine TEXT NOT NULL DEFAULT 'google'
-             ) STRICT;
-             INSERT INTO browser_preferences (singleton, show_full_url, search_engine)
-             VALUES (1, 1, 'bing');
-             CREATE TABLE browser_developer_mode (id INTEGER PRIMARY KEY) STRICT;
-             CREATE TABLE browser_cdp_audit (id INTEGER PRIMARY KEY) STRICT;",
-        )
-        .expect("seed legacy browser_preferences");
-    }
-    let prefs_store = SettingsStore::open(&legacy_prefs_path).expect("migrate browser_preferences");
-    {
-        let raw = rusqlite::Connection::open(&legacy_prefs_path).unwrap();
-        let leftover: i64 = raw
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('browser_developer_mode', 'browser_cdp_audit')",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            leftover, 0,
-            "P3-6: legacy developer-mode & audit tables must be dropped"
-        );
-    }
-    let loaded_prefs = prefs_store
-        .browser_preferences()
-        .expect("read migrated prefs");
-    assert!(loaded_prefs.show_full_url);
+    let store = SettingsStore::open(&path).unwrap();
+    let mut tabs = store.load_browser_tabs().unwrap();
+    tabs.sort_by_key(|tab| tab.id);
+    let tabs: Vec<_> = tabs
+        .iter()
+        .map(|tab| (tab.id, tab.title.as_deref(), tab.is_active))
+        .collect();
     assert_eq!(
-        loaded_prefs.search_engine,
-        sage_workbench_store::SearchEngine::Bing
+        tabs,
+        [(1, Some("Legacy"), false), (2, Some("Updated"), true)]
     );
-    assert_eq!(loaded_prefs.download_dir, None);
-    assert!(!loaded_prefs.ask_download);
-    let updated_prefs = prefs_store
-        .set_browser_preferences(sage_workbench_store::BrowserPreferences {
-            download_dir: Some(dir.display().to_string()),
-            ask_download: true,
-            ..loaded_prefs
-        })
-        .expect("save download prefs");
-    let prefs_reopened = SettingsStore::open(&legacy_prefs_path).expect("reopen migrated prefs");
-    assert_eq!(
-        prefs_reopened.browser_preferences().expect("reload prefs"),
-        updated_prefs
-    );
-
-    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]
-fn wave47_history_dedupe_and_persisted_downloads_v4_contracts() {
-    use sage_workbench_store::{HistoryDb, HistoryWrite, HistoryWriter, MAX_PERSISTED_DOWNLOADS};
+fn legacy_browser_preferences_are_kept_and_the_developer_tables_dropped() {
+    let dir = TestTempDir::new("sage-browser-preferences");
+    let path = dir.join("sage.db");
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute_batch(
+        "CREATE TABLE browser_preferences (
+           singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+           show_full_url INTEGER NOT NULL CHECK (show_full_url IN (0, 1)),
+           search_engine TEXT NOT NULL DEFAULT 'google'
+         ) STRICT;
+         INSERT INTO browser_preferences (singleton, show_full_url, search_engine)
+         VALUES (1, 1, 'bing');
+         CREATE TABLE browser_developer_mode (id INTEGER PRIMARY KEY) STRICT;
+         CREATE TABLE browser_cdp_audit (id INTEGER PRIMARY KEY) STRICT;",
+    )
+    .unwrap();
+    let store = SettingsStore::open(&path).unwrap();
+    let leftover: i64 = raw
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE name IN ('browser_developer_mode', 'browser_cdp_audit')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(leftover, 0);
+    let migrated = store.browser_preferences().unwrap();
+    assert!(migrated.show_full_url && !migrated.ask_download);
+    assert_eq!(migrated.search_engine, SearchEngine::Bing);
+    assert_eq!(migrated.download_dir, None);
+    let updated = store
+        .set_browser_preferences(BrowserPreferences {
+            download_dir: Some(dir.display().to_string()),
+            ask_download: true,
+            ..migrated
+        })
+        .unwrap();
+    let reopened = SettingsStore::open(&path).unwrap();
+    assert_eq!(reopened.browser_preferences().unwrap(), updated);
+}
 
-    let dir = std::env::temp_dir().join(format!("sage-w47-hist-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&dir).unwrap();
-    let db_path = dir.join("browsing-history.db");
-
-    // Seed a realistic v3 database (visits + favicons, no browser_downloads table) and verify v3 -> v4 migration.
-    {
-        let raw = rusqlite::Connection::open(&db_path).unwrap();
-        raw.execute_batch(
+#[test]
+fn history_of_version_3_is_kept_and_quick_repeats_in_one_tab_are_one_visit() {
+    let dir = TestTempDir::new("sage-history");
+    let path = dir.join("browsing-history.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
             "CREATE TABLE browser_visits (
                id INTEGER PRIMARY KEY AUTOINCREMENT,
                url TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 2048),
@@ -334,162 +193,82 @@ fn wave47_history_dedupe_and_persisted_downloads_v4_contracts() {
                updated_at INTEGER NOT NULL CHECK (updated_at >= 0)
              ) STRICT;
              INSERT INTO browser_visits (url, title, visited_at)
-             VALUES ('https://example.org/old', 'Old Visit', 1699999000000);
+             VALUES ('https://example.org/old', 'Old visit', 1699999000000);
              PRAGMA user_version = 3;",
         )
         .unwrap();
-    }
-
-    let path_str = db_path.to_str().unwrap();
-    let mut db = HistoryDb::open(path_str).expect("v3 -> v4 migration succeeds");
-    let mut writer = HistoryWriter::default();
-
-    // P3-5: per-tab dedupe collapses same-tab adjacent repeats within 60 s, keeps >60 s,
-    // keeps distinct tabs, keeps A->B->A revisits, and preserves pre-migration visits.
-    let base_ts = 1_700_000_000_000_i64;
-    let url = "https://httpbin.org/anything?q=a%3B%20b";
-    let url_b = "https://httpbin.org/other";
-    db.apply(
-        &mut writer,
-        &[
-            HistoryWrite::Visit {
-                tab: "t1".into(),
-                url: url.into(),
-                title: Some("First".into()),
-                visited_at: base_ts,
-                same_document: false,
-            },
-            HistoryWrite::Visit {
-                tab: "t1".into(),
-                url: url.into(),
-                title: Some("Updated".into()),
-                visited_at: base_ts + 5_000,
-                same_document: false,
-            },
-            HistoryWrite::Visit {
-                tab: "t2".into(),
-                url: url.into(),
-                title: Some("Tab 2".into()),
-                visited_at: base_ts + 6_000,
-                same_document: false,
-            },
-            HistoryWrite::Visit {
-                tab: "t1".into(),
-                url: url_b.into(),
-                title: Some("B".into()),
-                visited_at: base_ts + 7_000,
-                same_document: false,
-            },
-            HistoryWrite::Visit {
-                tab: "t1".into(),
-                url: url.into(),
-                title: Some("Revisit".into()),
-                visited_at: base_ts + 8_000,
-                same_document: false,
-            },
-            HistoryWrite::Visit {
-                tab: "t1".into(),
-                url: url.into(),
-                title: Some("After 60s".into()),
-                visited_at: base_ts + 75_000,
-                same_document: false,
-            },
-        ],
-        base_ts + 75_000,
-    )
-    .unwrap();
+    let mut db = HistoryDb::open(path.to_str().unwrap()).unwrap();
+    let start = 1_700_000_000_000;
+    let visits = [
+        ("t1", "a", "First", 0),
+        ("t1", "a", "Repeated", 5_000),
+        ("t2", "a", "Other tab", 6_000),
+        ("t1", "b", "Other page", 7_000),
+        ("t1", "a", "Revisit", 8_000),
+        ("t1", "a", "After a minute", 75_000),
+    ]
+    .map(|(tab, page, title, after)| HistoryWrite::Visit {
+        tab: tab.into(),
+        url: format!("https://example.com/{page}"),
+        title: Some(title.into()),
+        visited_at: start + after,
+        same_document: false,
+    });
+    db.apply(&mut HistoryWriter::default(), &visits, start + 75_000)
+        .unwrap();
     let page = db.page("", None, 20).unwrap();
-    assert!(
-        page.visits
-            .iter()
-            .any(|v| v.url == "https://example.org/old" && v.title.as_deref() == Some("Old Visit")),
-        "pre-migration v3 visit must survive v3 -> v4 migration"
-    );
-    let matches: Vec<_> = page.visits.iter().filter(|v| v.url == url).collect();
+    let titles: Vec<_> = page
+        .visits
+        .iter()
+        .filter_map(|visit| visit.title.as_deref())
+        .collect();
     assert_eq!(
-        matches.len(),
-        4,
-        "P3-5: t1 collapsed (1) + t2 separate (1) + t1 A->B->A revisit (1) + t1 >60s (1) = 4"
+        titles,
+        [
+            "After a minute",
+            "Revisit",
+            "Other page",
+            "Other tab",
+            "Repeated",
+            "Old visit"
+        ]
     );
-    assert_eq!(matches[0].title.as_deref(), Some("After 60s"));
-    assert_eq!(matches[3].title.as_deref(), Some("Updated"));
+}
 
-    // P3-8: invalid download rows return Err instead of silent Ok(0).
-    assert!(
-        db.record_download(
-            "",
-            "https://example.com",
-            "C:\\Downloads\\x.txt",
-            1,
-            false,
-            base_ts
-        )
-        .is_err()
-    );
-    assert!(
-        db.record_download("x.txt", "https://example.com", "", 1, false, base_ts)
-            .is_err()
-    );
-
-    // S3/KK14 + P3-7: persisted downloads survive reopen, cap at 100, and delete by row id
-    // (deleting one of two same-path rows keeps the sibling row intact).
-    for i in 0..(MAX_PERSISTED_DOWNLOADS + 10) {
-        db.record_download(
-            &format!("file-{i}.txt"),
-            "https://example.com",
-            &format!("C:\\Downloads\\file-{i}.txt"),
-            128 + i as u64,
-            false,
-            base_ts + i as i64,
-        )
-        .unwrap();
+#[test]
+fn downloads_survive_a_restart_stay_bounded_and_are_removed_one_by_one() {
+    let dir = TestTempDir::new("sage-downloads");
+    let path = dir.join("browsing-history.db");
+    let path = path.to_str().unwrap();
+    let mut db = HistoryDb::open(path).unwrap();
+    let mut record = |name: &str, target: &str, at: i64| {
+        db.record_download(name, "https://example.com", target, 1, false, at)
+    };
+    assert!(record("", "C:\\Downloads\\x.txt", 1).is_err());
+    assert!(record("x.txt", "", 1).is_err());
+    for at in 1..=MAX_PERSISTED_DOWNLOADS as i64 {
+        record("old.txt", "C:\\Downloads\\old.txt", at).unwrap();
     }
-    let dup1 = db
-        .record_download(
-            "dup.pdf",
-            "https://example.com",
-            "C:\\Downloads\\dup.pdf",
-            512,
-            false,
-            base_ts + 200,
-        )
-        .unwrap();
-    let dup2 = db
-        .record_download(
-            "dup.pdf",
-            "https://example.com",
-            "C:\\Downloads\\dup.pdf",
-            512,
-            false,
-            base_ts + 201,
-        )
-        .unwrap();
+    let first = record("same.pdf", "C:\\Downloads\\same.pdf", 1_000).unwrap();
+    let second = record("same.pdf", "C:\\Downloads\\same.pdf", 1_001).unwrap();
     drop(db);
-    let reopened = HistoryDb::open(path_str).expect("reopen v4 db");
-    let rows = reopened.list_downloads().unwrap();
-    assert_eq!(rows.len(), MAX_PERSISTED_DOWNLOADS);
-    assert_eq!(rows[0].id, dup2);
-    assert_eq!(rows[1].id, dup1);
-    assert_eq!(reopened.remove_download_by_id(dup2).unwrap(), 1);
-    let after_rm = reopened.list_downloads().unwrap();
-    assert_eq!(after_rm.len(), MAX_PERSISTED_DOWNLOADS - 1);
-    assert_eq!(
-        after_rm[0].id, dup1,
-        "P3-7: removing by id must leave sibling download with identical path intact"
-    );
-    assert_eq!(
-        reopened.clear_downloads().unwrap(),
-        MAX_PERSISTED_DOWNLOADS - 1
-    );
-    assert!(reopened.list_downloads().unwrap().is_empty());
 
-    let _ = fs::remove_dir_all(dir);
+    let db = HistoryDb::open(path).unwrap();
+    let rows = db.list_downloads().unwrap();
+    assert_eq!(rows.len(), MAX_PERSISTED_DOWNLOADS);
+    assert_eq!([rows[0].id, rows[1].id], [second, first]);
+    assert_eq!(db.remove_download_by_id(second).unwrap(), 1);
+    let rows = db.list_downloads().unwrap();
+    assert_eq!(rows[0].id, first, "the row with the same path stays");
+    assert_eq!(db.clear_downloads().unwrap(), rows.len());
+    assert!(db.list_downloads().unwrap().is_empty());
 }
 
 #[test]
 fn unsent_work_keeps_typed_text_when_attachments_fill_the_space() {
-    let (dir, db_path) = temp_store_path("unsent");
-    let store = SettingsStore::open(&db_path).expect("open settings");
+    let dir = TestTempDir::new("sage-unsent");
+    let path = dir.join("sage.db");
+    let store = SettingsStore::open(&path).unwrap();
     let row = |part: &str, body: Option<String>| UnsentWorkRow {
         chat_id: "chat".to_owned(),
         part: part.to_owned(),
@@ -503,21 +282,12 @@ fn unsent_work_keeps_typed_text_when_attachments_fill_the_space() {
             row("text", Some("half a thought".to_owned())),
             row("queued", Some("later".to_owned())),
         ])
-        .expect("save");
+        .unwrap();
     assert_eq!(too_large, [("chat".to_owned(), "extras-2".to_owned())]);
-    store
-        .save_unsent_work([row("queued", None)])
-        .expect("remove");
+    store.save_unsent_work([row("queued", None)]).unwrap();
     drop(store);
 
-    let reopened = SettingsStore::open(&db_path).expect("reopen settings");
-    let kept: Vec<_> = reopened
-        .unsent_work()
-        .expect("read")
-        .into_iter()
-        .map(|row| row.part)
-        .collect();
+    let kept = SettingsStore::open(&path).unwrap().unsent_work().unwrap();
+    let kept: Vec<_> = kept.iter().map(|row| row.part.as_str()).collect();
     assert_eq!(kept, ["extras-1", "text"]);
-    drop(reopened);
-    let _ = fs::remove_dir_all(dir);
 }

@@ -127,7 +127,7 @@ fn pure_markdown_links_and_remote_terminal_paths_contract() {
 #[test]
 fn host_scoped_terminal_registry_and_file_path_helpers_contract() {
     let auth = TerminalProjectAuthority::new(Some("proj"));
-    let mut reg = TerminalTabRegistry::new();
+    let mut reg = TerminalTabRegistry::default();
     let remote_id = HostInstanceId::new();
     let local_scope = auth.current_scope().expect("local scope");
 
@@ -135,11 +135,10 @@ fn host_scoped_terminal_registry_and_file_path_helpers_contract() {
     let remote_pending = reg
         .begin_spawn_for_host(HostId::Remote(remote_id), &local_scope, None)
         .expect("remote spawn");
-    assert_ne!(local_pending.tab_id, remote_pending.tab_id);
-    assert_eq!(reg.visible_tab_ids_for_host(HostId::Local, "proj").len(), 1);
+    assert_ne!(local_pending, remote_pending);
+    assert_eq!(reg.tabs_of_host(HostId::Local, "proj").count(), 1);
     assert_eq!(
-        reg.visible_tab_ids_for_host(HostId::Remote(remote_id), "proj")
-            .len(),
+        reg.tabs_of_host(HostId::Remote(remote_id), "proj").count(),
         1
     );
 

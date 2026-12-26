@@ -3,9 +3,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    Div, FontWeight, ParentElement as _, Pixels, SharedString, Size, Styled as _, div, px, size,
-};
+use gpui::{Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px};
 use gpui_component::h_flex;
 use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
@@ -13,13 +11,14 @@ use sage_ui_model::HarnessMark;
 use super::super::row_details::RowDetails;
 use super::details::{ThreadDetails, one_line};
 use super::filter::{HostFilter, ProjectFilter, ThreadFilter, project_label};
-use super::order::ThreadOrder;
+use super::order::arrange;
 use super::{Status, WorkbenchState};
 use crate::agent::thread_mark;
 use crate::shell::{display_chat_title, first_line};
 use crate::state::ThreadRow;
 use crate::theme::SagePalette;
 use crate::ui::unread_dot;
+use sage_workbench_store::ThreadOrder;
 
 pub(super) const THREAD_ROW_PX: f32 = 63.0;
 pub(super) const SUBAGENT_ROW_PX: f32 = 45.0;
@@ -29,7 +28,6 @@ pub(super) const HOST_HEADER_PX: f32 = 34.0;
 pub(super) struct ThreadTable {
     pub(super) threads: Vec<TableThread>,
     pub(super) items: Vec<Item>,
-    pub(super) sizes: Rc<Vec<Size<Pixels>>>,
     pub(super) counts: [usize; ThreadFilter::EACH.len()],
     pub(super) projects: Vec<(ProjectFilter, SharedString)>,
     pub(super) hosts: Vec<(HostId, SharedString, bool)>,
@@ -74,7 +72,7 @@ impl TableThread {
     pub(in crate::surface) fn latest_update(
         &self,
         state: &WorkbenchState,
-        details: Option<&ThreadDetails>,
+        details: Option<&Rc<ThreadDetails>>,
     ) -> SharedString {
         let result = || details?.result.clone();
         if let Some(question) = &self.question {
@@ -168,7 +166,7 @@ impl Item {
         }
     }
 
-    const fn height(&self) -> f32 {
+    pub(super) const fn height(&self) -> f32 {
         match self {
             Self::HostHeader { .. } => HOST_HEADER_PX,
             Self::Thread(_) => THREAD_ROW_PX,
@@ -230,7 +228,7 @@ impl ThreadTable {
         };
         let query = listing.query;
         let mut rows: Vec<_> = rows.iter().collect();
-        listing.order.arrange(&mut rows);
+        arrange(listing.order, &mut rows);
         let mut filtered: Vec<(&Arc<ThreadRow>, Option<Status>)> = Vec::new();
         for row in rows {
             let thread = &row.thread;
@@ -294,13 +292,6 @@ impl ThreadTable {
                 push_thread_item(&mut table, state, row, expanded, details);
             }
         }
-        table.sizes = Rc::new(
-            table
-                .items
-                .iter()
-                .map(|item| size(px(0.0), px(item.height())))
-                .collect(),
-        );
         table
     }
 
@@ -338,27 +329,6 @@ impl ThreadTable {
             Item::Thread(thread) => &self.threads[*thread].row.thread.thread_id,
             Item::Subagent { details, line, .. } => &details.subagents[*line].id,
         }
-    }
-
-    pub(super) fn index_of(&self, key: &str) -> Option<usize> {
-        (0..self.items.len()).find(|&index| self.key(index) == key)
-    }
-
-    pub(super) fn top_of(&self, index: usize) -> f32 {
-        self.items[..index].iter().map(Item::height).sum()
-    }
-
-    pub(super) fn anchor(&self, scrolled: f32) -> Option<(String, f32)> {
-        if scrolled <= 0.0 {
-            return None;
-        }
-        let mut top = 0.0;
-        let index = self.items.iter().position(|item| {
-            top += item.height();
-            top > scrolled
-        })?;
-        let offset = scrolled - (top - self.items[index].height());
-        Some((self.key(index).to_owned(), offset))
     }
 
     pub(super) fn threads_in(&self, items: Range<usize>) -> Vec<Arc<ThreadRow>> {

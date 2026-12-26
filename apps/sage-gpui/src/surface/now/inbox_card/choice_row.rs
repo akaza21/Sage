@@ -3,9 +3,11 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
+use crate::requests::choice_colors;
 use crate::theme::SagePalette;
+use crate::ui::tinted_icon;
 
 pub(super) fn choice_row(
     id: String,
@@ -15,19 +17,7 @@ pub(super) fn choice_row(
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let selector = id.clone();
-    let (fill, text, border) = if primary {
-        (
-            palette.text_primary,
-            palette.text_inverse,
-            palette.text_primary,
-        )
-    } else {
-        (
-            palette.row_selected,
-            palette.text_primary,
-            palette.hairline_strong,
-        )
-    };
+    let (fill, text, border) = choice_colors(primary, palette);
     let (hover, focus) = (palette.fill_active, palette.accent);
     h_flex()
         .id(SharedString::from(id))
@@ -95,10 +85,8 @@ pub(super) fn key_badge(number: usize, primary: bool, palette: &SagePalette) -> 
 }
 
 pub(super) fn tick(color: Hsla) -> AnyElement {
-    Icon::new(IconName::Check)
-        .size(px(14.0))
+    tinted_icon(IconName::Check, 14.0, color)
         .flex_shrink_0()
-        .text_color(color)
         .into_any_element()
 }
 

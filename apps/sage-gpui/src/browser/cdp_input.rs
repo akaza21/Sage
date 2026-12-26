@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::chromium_nav::{decode_capped_jpeg, jpeg_dimensions};
+use super::media_guard::{ack_screencast_frame, frame_scroll, scrolled};
 
 #[derive(Clone)]
 pub(super) struct LiveFrame {
@@ -288,8 +289,8 @@ impl ChromiumSession {
         if ![x, y, dx, dy].into_iter().all(f64::is_finite) {
             return Err(cmd_err("Invalid scroll event"));
         }
-        let cx = x.clamp(0.0, f64::from(self.viewport_width));
-        let cy = y.clamp(0.0, f64::from(self.viewport_height));
+        let cx = x.clamp(0.0, f64::from(self.viewport_width)) * self.zoom;
+        let cy = y.clamp(0.0, f64::from(self.viewport_height)) * self.zoom;
         let t = super::cdp_pipe::INPUT_TIMEOUT;
         let params = json!({ "type": "mouseWheel", "x": cx, "y": cy, "deltaX": dx, "deltaY": dy });
         self.bus
@@ -331,7 +332,7 @@ impl ChromiumSession {
         } else {
             ("left", i32::from(kind != "mouseReleased"))
         };
-        let params = json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": click_count });
+        let params = json!({ "type": kind, "x": x * self.zoom, "y": y * self.zoom, "button": button, "buttons": buttons, "clickCount": click_count });
         self.send_cdp("Input.dispatchMouseEvent", params)?;
         if !capture {
             return Ok(None);
@@ -348,7 +349,7 @@ impl ChromiumSession {
         // the `Page.navigatedWithinDocument` event, so a real navigation frame never inherits `true`.
         let same_document = self.audio.last_nav_same_document
             && self.audio.last_top_url.as_deref() == Some(self.last_url.as_str());
-        let draw = |v: u32| (f64::from(v) * self.zoom).round().max(1.0) as f32;
+        let (drawn_width, drawn_height) = self.drawn_size();
         FrameSnapshot {
             image_bytes,
             title: self.last_title.clone(),
@@ -357,8 +358,8 @@ impl ChromiumSession {
             can_go_forward: self.last_can_go_forward,
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
-            draw_width: draw(self.viewport_width),
-            draw_height: draw(self.viewport_height),
+            draw_width: drawn_width as f32,
+            draw_height: drawn_height as f32,
             is_error_page: self.last_is_error_page,
             same_document,
             scroll_offset,
@@ -372,15 +373,12 @@ impl ChromiumSession {
         wait: Duration,
     ) -> Result<Option<FrameSnapshot>, CdpError> {
         let deadline = Instant::now() + wait;
-        let mut latest = self.audio.pending_screencast.take();
-        if latest.as_ref().is_some_and(|m| self.is_settle_echo(m)) {
-            latest = None;
-        }
         for _ in 0..16 {
-            let rem = latest.as_ref().map_or_else(
-                || deadline.saturating_duration_since(Instant::now()),
-                |_| Duration::ZERO,
-            );
+            let rem = if self.audio.pending_screencast.is_some() {
+                Duration::ZERO
+            } else {
+                deadline.saturating_duration_since(Instant::now())
+            };
             let Some(msg) = self
                 .bus
                 .try_recv_session_event(&self.session_id, rem)
@@ -390,26 +388,23 @@ impl ChromiumSession {
             };
             if msg["method"].as_str() != Some("Page.screencastFrame") {
                 self.handle_session_event(&msg);
-                if latest.is_none() && Instant::now() >= deadline {
+                if self.audio.pending_screencast.is_none() && Instant::now() >= deadline {
                     break;
                 }
                 continue;
             }
-            super::media_guard::ack_screencast_frame(&self.bus, &self.session_id, &msg)?;
-            if !self.is_settle_echo(&msg) {
-                latest = Some(msg);
-            }
+            ack_screencast_frame(&self.bus, &self.session_id, &msg)?;
+            self.audio.replace_screencast(msg);
         }
-        let Some(msg) = latest else { return Ok(None) };
-        let scroll = msg.pointer("/params/metadata").and_then(|m| {
-            Some((
-                m["scrollOffsetX"].as_f64()?.max(0.0),
-                m["scrollOffsetY"].as_f64()?.max(0.0),
-            ))
-        });
+        let Some(msg) = self.audio.pending_screencast.take() else {
+            if self.audio.stream_stayed_behind() {
+                self.restart_screencast_if_active();
+            }
+            return Ok(None);
+        };
+        let scroll = frame_scroll(&msg);
         if let Some(s) = scroll {
-            let prev = self.audio.last_scroll;
-            self.audio.title_dirty |= (s.0 - prev.0).abs() > 0.5 || (s.1 - prev.1).abs() > 0.5;
+            self.audio.title_dirty |= scrolled(self.audio.last_scroll, s);
             self.audio.last_scroll = s;
         }
         let Some(b64) = msg.pointer("/params/data").and_then(Value::as_str) else {
@@ -420,10 +415,6 @@ impl ChromiumSession {
         };
         // W56-P3-5: drop truncated frames by validating decoded JPEG dimensions against
         // `PhysicalViewport` (so 50% zoom frames are never dropped against raw CSS width).
-        // W57-P2-2 scope cut: above 100% zoom Chromium screencasts at host DSF (`css * host_dsf`),
-        // never the emulated `DPR x zoom`, and every `captureScreenshot` echoes 2-3 screencast
-        // frames, so no capture runs from this frame path; zoom/resize settle captures stay in
-        // `set_viewport`.
         if let Some((jw, jh)) = jpeg_dimensions(&bytes) {
             let phys = self.physical_viewport();
             if jw < (phys.physical_width / 2).max(160) || jh < (phys.physical_height / 2).max(120) {

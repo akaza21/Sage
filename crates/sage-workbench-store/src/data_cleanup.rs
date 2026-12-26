@@ -1,13 +1,11 @@
-use rusqlite::{Connection, OptionalExtension, params};
-use sage_core::error::{AppError, AppResult};
-use sage_db::{database::Database, error::SqliteResultExt};
+use rusqlite::{Connection, params};
+use sage_core::error::{AppError, AppResult, refuse};
+use sage_db::{database::Database, query::Query};
 
-use crate::{chat::purge::ChatPurgeStore, chat_rows::validate_chat_identifier};
+use crate::{chat::purge::purge_chats, chat_rows::validate_chat_identifier};
 use sage_acp_core::ChatRuntimeRelease;
 
 const PAGE: i64 = 256;
-
-pub const MAX_RELEASED_CHATS: i64 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CleanupScope {
@@ -24,8 +22,10 @@ pub(crate) fn scope_condition(scope: CleanupScope) -> String {
         CleanupScope::Project => "1".into(),
         CleanupScope::Stale(cutoff) => format!(
             "c.updated_at<{cutoff}
-             AND NOT EXISTS(SELECT 1 FROM turns u WHERE u.project_id=c.project_id AND u.chat_id=c.id AND u.terminal_at IS NULL)
-             AND NOT EXISTS(SELECT 1 FROM workbench_tabs w WHERE w.project_id=c.project_id AND w.id=c.id AND w.pinned=1)
+             AND NOT EXISTS(SELECT 1 FROM turns u
+             WHERE u.project_id=c.project_id AND u.chat_id=c.id AND u.terminal_at IS NULL)
+             AND NOT EXISTS(SELECT 1 FROM workbench_tabs w
+             WHERE w.project_id=c.project_id AND w.id=c.id AND w.pinned=1)
              AND NOT EXISTS(SELECT 1 FROM chat_lineage l JOIN chats k
                               ON k.project_id=l.child_project_id AND k.id=l.child_chat_id
                             WHERE l.parent_project_id=c.project_id AND l.parent_chat_id=c.id
@@ -37,90 +37,47 @@ pub(crate) fn scope_condition(scope: CleanupScope) -> String {
 const ARCHIVED: &str = "NOT EXISTS(SELECT 1 FROM chat_tabs t WHERE t.chat_id=c.id)
     AND NOT EXISTS(SELECT 1 FROM workbench_tabs w WHERE w.project_id=c.project_id AND w.id=c.id)";
 
-pub trait DataCleanupStore {
-    fn admit_cleanup(&self, project: &str, scope: CleanupScope) -> AppResult<()>;
-
-    fn still_in_scope(&self, project: &str, chat: &str, scope: CleanupScope) -> bool;
-
-    fn cleanup_chat_ids(
-        &self,
-        project: &str,
-        scope: CleanupScope,
-        limit: i64,
-    ) -> AppResult<Vec<String>>;
-
-    fn clean_up(&self, project: &str, scope: CleanupScope) -> AppResult<CleanupOutcome>;
-}
-
 #[derive(Debug)]
 pub struct CleanupOutcome {
     pub deleted: Vec<String>,
     pub refusal: Option<AppError>,
 }
 
-impl DataCleanupStore for Database {
-    fn admit_cleanup(&self, project: &str, scope: CleanupScope) -> AppResult<()> {
-        validate_chat_identifier("Project ID", project)?;
-        admit_project(&self.connection(), project, scope, false)
-    }
-
-    fn still_in_scope(&self, project: &str, chat: &str, scope: CleanupScope) -> bool {
-        let archived = scope_condition(scope);
-        self.connection()
-            .query_row(
-                &format!(
-                    "SELECT EXISTS(SELECT 1 FROM chats c WHERE c.project_id=?1 AND c.id=?2 AND {archived})"
-                ),
-                params![project, chat],
-                |row| row.get(0),
-            )
-            .unwrap_or(false)
-    }
-
-    fn cleanup_chat_ids(
-        &self,
-        project: &str,
-        scope: CleanupScope,
-        limit: i64,
-    ) -> AppResult<Vec<String>> {
-        validate_chat_identifier("Project ID", project)?;
-        chat_page(&self.connection(), project, scope, false, limit)
-    }
-
-    fn clean_up(&self, project: &str, scope: CleanupScope) -> AppResult<CleanupOutcome> {
-        validate_chat_identifier("Project ID", project)?;
-        admit_project(&self.connection(), project, scope, true)?;
-        let mut deleted = Vec::new();
-        let stopped = (|| -> AppResult<()> {
-            loop {
-                let page = chat_page(&self.connection(), project, scope, true, PAGE)?;
-                if page.is_empty() {
-                    break;
-                }
-                for chat in page {
-                    self.purge_chat(project, &chat, |connection| {
-                        admit_chat(connection, project, &chat, scope)
-                    })?;
-                    deleted.push(chat);
-                }
+pub fn clean_up(
+    database: &Database,
+    project: &str,
+    scope: CleanupScope,
+) -> AppResult<CleanupOutcome> {
+    validate_chat_identifier("Project ID", project)?;
+    admit_project(&database.connection(), project, scope, true)?;
+    let mut deleted = Vec::new();
+    let stopped = (|| -> AppResult<()> {
+        loop {
+            let page = chat_page(&database.connection(), project, scope, true, PAGE)?;
+            if page.is_empty() {
+                break;
             }
-            if scope == CleanupScope::Project {
-                forget_project(self, project)?;
-            } else if scope == CleanupScope::Archived
-                && !chat_page(&self.connection(), project, scope, false, 1)?.is_empty()
-            {
-                return Err(AppError::InvalidRequest(
-                    "Archived chats with open forks were kept; delete the forks first".into(),
-                ));
+            for chat in page {
+                purge_chats(database, project, &[&chat], |connection| {
+                    admit_chat(connection, project, &chat, scope)
+                })?;
+                deleted.push(chat);
             }
-
-            Ok(())
-        })()
-        .err();
-        match stopped {
-            Some(error) if deleted.is_empty() => Err(error),
-            refusal => Ok(CleanupOutcome { deleted, refusal }),
         }
+        if scope == CleanupScope::Project {
+            forget_project(database, project)?;
+        } else if scope == CleanupScope::Archived
+            && !chat_page(&database.connection(), project, scope, false, 1)?.is_empty()
+        {
+            return refuse("Archived chats with open forks were kept; delete the forks first");
+        }
+
+        Ok(())
+    })()
+    .err();
+    match stopped {
+        Some(error) if deleted.is_empty() => Err(error),
+        refusal => Ok(CleanupOutcome { deleted, refusal }),
     }
 }
 
@@ -138,17 +95,13 @@ fn chat_page(
     } else {
         "1"
     };
-    let mut statement = connection
-        .prepare(&format!(
+    connection.values(
+        &format!(
             "SELECT c.id FROM chats c WHERE c.project_id=?1 AND {archived} AND {leaves}
              ORDER BY c.id LIMIT ?2"
-        ))
-        .db()?;
-    statement
-        .query_map(params![project, limit], |row| row.get(0))
-        .db()?
-        .collect::<Result<_, _>>()
-        .db()
+        ),
+        params![project, limit],
+    )
 }
 
 fn admit_project(
@@ -157,48 +110,41 @@ fn admit_project(
     scope: CleanupScope,
     settled: bool,
 ) -> AppResult<()> {
-    let kind: Option<String> = connection
-        .query_row("SELECT kind FROM projects WHERE id=?1", [project], |row| {
+    let kind: Option<String> =
+        connection.maybe("SELECT kind FROM projects WHERE id=?1", [project], |row| {
             row.get(0)
-        })
-        .optional()
-        .db()?;
+        })?;
     match kind.as_deref() {
-        None => return Err(AppError::InvalidRequest("Project does not exist".into())),
+        None => return refuse("Project does not exist"),
         Some("user") => {}
         Some(_) if scope == CleanupScope::Project => {
-            return Err(AppError::InvalidRequest(
-                "Only a user Project can be removed".into(),
-            ));
+            return refuse("Only a user Project can be removed");
         }
         Some(_) => {}
     }
-    let pending_trash: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM resource_trash_intents WHERE project_id=?1)",
-            [project],
-            |row| row.get(0),
-        )
-        .db()?;
+    let pending_trash: bool = connection.value(
+        "SELECT EXISTS(SELECT 1 FROM resource_trash_intents WHERE project_id=?1)",
+        [project],
+    )?;
     if pending_trash && scope == CleanupScope::Project {
-        return Err(AppError::InvalidRequest(
-            "A move to Trash in this Project is still being recovered; try again".into(),
-        ));
+        return refuse("A move to Trash in this Project is still being recovered; try again");
     }
     let archived = scope_condition(scope);
-    let (running, unsettled): (bool, bool) = connection
-        .query_row(
-            &format!(
-                "SELECT
-                   EXISTS(SELECT 1 FROM turns u JOIN chats c ON c.project_id=u.project_id AND c.id=u.chat_id
+    let (running, unsettled): (bool, bool) = connection.one(
+        &format!(
+            "SELECT
+                   EXISTS(SELECT 1 FROM turns u
+                   JOIN chats c ON c.project_id=u.project_id AND c.id=u.chat_id
                           WHERE u.project_id=?1 AND u.terminal_at IS NULL AND {archived}),
-                   EXISTS(SELECT 1 FROM session_runtime_epochs e JOIN chats c ON c.project_id=e.project_id AND c.id=e.chat_id
-                          WHERE e.project_id=?1 AND e.state IN ('starting','running','terminating') AND {archived})"
-            ),
-            [project],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .db()?;
+                   EXISTS(SELECT 1 FROM session_runtime_epochs e
+                   JOIN chats c ON c.project_id=e.project_id AND c.id=e.chat_id
+                          WHERE e.project_id=?1
+                                  AND e.state IN ('starting','running','terminating')
+                                  AND {archived})"
+        ),
+        [project],
+        |row| row.try_into(),
+    )?;
     let refusal = match (scope, running, settled && unsettled) {
         (CleanupScope::Archived | CleanupScope::Stale(_), true, _) => {
             ChatRuntimeRelease::TurnRunning.message("deleting")
@@ -214,7 +160,7 @@ fn admit_project(
         }
         _ => return Ok(()),
     };
-    Err(AppError::InvalidRequest(refusal))
+    refuse(refusal)
 }
 
 fn admit_chat(
@@ -224,61 +170,47 @@ fn admit_chat(
     scope: CleanupScope,
 ) -> AppResult<()> {
     let archived = scope_condition(scope);
-    let admitted: bool = connection
-        .query_row(
-            &format!(
-                "SELECT EXISTS(SELECT 1 FROM chats c WHERE c.project_id=?1 AND c.id=?2 AND {archived})
-                   AND NOT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND terminal_at IS NULL)
-                   AND NOT EXISTS(SELECT 1 FROM session_runtime_epochs WHERE project_id=?1 AND chat_id=?2
+    let admitted: bool = connection.value(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM chats c
+                    WHERE c.project_id=?1 AND c.id=?2 AND {archived})
+                   AND NOT EXISTS(SELECT 1 FROM turns
+                   WHERE project_id=?1 AND chat_id=?2 AND terminal_at IS NULL)
+                   AND NOT EXISTS(SELECT 1 FROM session_runtime_epochs
+                   WHERE project_id=?1 AND chat_id=?2
                                   AND state IN ('starting','running','terminating'))"
-            ),
-            params![project, chat],
-            |row| row.get(0),
-        )
-        .db()?;
+        ),
+        params![project, chat],
+    )?;
     if admitted {
         Ok(())
     } else {
-        Err(AppError::InvalidRequest(
-            "A Chat changed while old data was being removed; try again".into(),
-        ))
+        refuse("A Chat changed while old data was being removed; try again")
     }
 }
 
 fn forget_project(database: &Database, project: &str) -> AppResult<()> {
-    let mut connection = database.write_connection()?;
-    let transaction = connection.transaction().db()?;
-
-    let kept: bool = transaction
-        .query_row(
+    database.change(|transaction| {
+        let kept: bool = transaction.value(
             "SELECT EXISTS(SELECT 1 FROM chats WHERE project_id=?1)
                  OR EXISTS(SELECT 1 FROM resource_trash_intents WHERE project_id=?1)",
             [project],
-            |row| row.get(0),
-        )
-        .db()?;
-    if kept {
-        return Err(AppError::InvalidRequest(
-            "The Project changed while it was being removed; try again".into(),
-        ));
-    }
-    transaction
-        .execute(
+        )?;
+        if kept {
+            return refuse("The Project changed while it was being removed; try again");
+        }
+        transaction.run(
             "UPDATE app_state SET active_project_id=NULL WHERE active_project_id=?1",
             [project],
-        )
-        .db()?;
-    transaction
-        .execute(
+        )?;
+        transaction.run(
             "DELETE FROM acp_project_usage WHERE project_id=?1",
             [project],
-        )
-        .db()?;
-    transaction
-        .execute(
+        )?;
+        transaction.run(
             "DELETE FROM projects WHERE id=?1 AND kind='user'",
             [project],
-        )
-        .db()?;
-    transaction.commit().db()
+        )?;
+        Ok(())
+    })
 }

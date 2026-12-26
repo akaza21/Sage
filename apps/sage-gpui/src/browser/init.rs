@@ -154,7 +154,6 @@ impl BrowserPane {
             downloads_open: false,
             nav_history_menu: None,
             page_context_menu: None,
-            page_context_seq: 0,
             last_downloads_rev: 0,
             downloads_watch_task: None,
             find_open: false,
@@ -206,8 +205,11 @@ impl BrowserPane {
             autofill_probe_origin: None,
             autofill_probe_task: None,
             pane_focus: cx.focus_handle(),
+            site_info_focus: cx.focus_handle().tab_stop(true),
             preview_focus: cx.focus_handle(),
-            menu_trigger_focus: cx.focus_handle(),
+            menu_trigger_focus: cx.focus_handle().tab_stop(true),
+            menu_focus: cx.focus_handle(),
+            menu_opener: cx.focus_handle(),
             pending_preview_focus: false,
             pointer_selecting: false,
             pointer_presses: 0,
@@ -251,8 +253,7 @@ impl BrowserPane {
             if super::downloads::bind_downloads_history(history.clone()) {
                 cx.spawn(async move |this, cx| {
                     let rows = cx
-                        .background_executor()
-                        .spawn(async move {
+                        .background_spawn(async move {
                             history
                                 .list_downloads()
                                 .unwrap_or_default()
@@ -335,8 +336,9 @@ impl BrowserPane {
             let owner_hwnd = extract_win32_hwnd(window);
             cx.spawn(async move |this, cx| {
                 let initial_dir = cx
-                    .background_executor()
-                    .spawn(async move { resolve_save_as_initial_dir(configured_dir.as_deref()) })
+                    .background_spawn(async move {
+                        resolve_save_as_initial_dir(configured_dir.as_deref())
+                    })
                     .await;
                 let filter = ALL_FILES_SAVE_FILTER;
                 let picked =
@@ -385,7 +387,7 @@ impl BrowserPane {
         }
         if self.pending_preview_focus && matches!(self.surface, super::EngineSurface::Live(_)) {
             self.pending_preview_focus = false;
-            if !self.url_focused && self.pane_focus.contains_focused(window, cx) {
+            if self.pane_focus.is_focused(window) {
                 window.focus(&self.preview_focus, cx);
             }
         }

@@ -5,9 +5,9 @@ use sage_acp_core::{
     EgressResolution, HarnessAdapter, NativeRuntime, test_support::prompt_command,
 };
 use sage_acp_protocol::{
-    access_mode::SessionAccessMode::{self, Ask, ReadOnly, WorkspaceWrite},
+    access_mode::SessionAccessMode::{Ask, ReadOnly, WorkspaceWrite},
     contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
-    intent::NormalizedPayload,
+    intent::ExternalId,
     lifecycle::{ToolState, TurnState},
     permissions::PermissionDecision,
 };
@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::test_support::*;
 
 const VERSION: &str = OPENCODE_OBSERVED_VERSION;
+const EPOCH: u64 = 38;
 const SESSION_ID: &str = "synthetic-session";
 
 fn opencode_root(label: &str) -> TestTempDir {
@@ -28,17 +29,17 @@ fn opencode_root(label: &str) -> TestTempDir {
     root
 }
 
-fn ready_opencode(label: &str, epoch: u64) -> (TestTempDir, NativeRuntime) {
+fn ready_opencode(label: &str) -> (TestTempDir, NativeRuntime) {
     let root = opencode_root(label);
-    let runtime = ready_runtime(&root, epoch, label, VERSION);
+    let runtime = ready_runtime(&root, EPOCH, label, VERSION);
     (root, runtime)
 }
 
-fn scoped_permission_id(label: &str, epoch: u64) -> SageServerRequestId {
+fn scoped_permission_id(label: &str) -> SageServerRequestId {
     let session = SageAgentSessionId::parse(format!("session-{label}")).expect("session");
     let scoped = crate::runtime::scoped_permission_id(
         &session,
-        RuntimeEpoch::new(epoch).expect("epoch"),
+        RuntimeEpoch::new(EPOCH).expect("epoch"),
         "number:0",
     )
     .expect("scoped request");
@@ -50,26 +51,17 @@ fn send(runtime: &mut NativeRuntime, command: AdapterCommand) -> Value {
     written(runtime, egress)
 }
 
-fn ingest(runtime: &mut NativeRuntime, value: Value) -> AdapterBatch {
-    runtime.ingest(&frame(value), &Mapper).expect("ingest")
-}
-
-fn decide(
-    runtime: &mut NativeRuntime,
-    label: &str,
-    epoch: u64,
-    decision: PermissionDecision,
-) -> AdapterEgress {
+fn decide(runtime: &mut NativeRuntime, label: &str, decision: PermissionDecision) -> AdapterEgress {
     runtime
         .command(AdapterCommand::ResolvePermission {
-            request_id: scoped_permission_id(label, epoch),
+            request_id: scoped_permission_id(label),
             decision,
         })
         .expect("permission decision")
 }
 
-fn approve(runtime: &mut NativeRuntime, label: &str, epoch: u64) {
-    let approval = decide(runtime, label, epoch, PermissionDecision::AllowOnce);
+fn approve(runtime: &mut NativeRuntime, label: &str) {
+    let approval = decide(runtime, label, PermissionDecision::AllowOnce);
     written(runtime, approval);
 }
 
@@ -83,14 +75,6 @@ fn queue_then_write(runtime: &mut NativeRuntime, batch: &AdapterBatch) {
         .expect("egress written");
 }
 
-fn response(id: u64, result: Value) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "result": result})
-}
-
-fn error_frame(id: Value, code: i64, message: &str) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-}
-
 fn update(update: Value) -> Value {
     json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION_ID,"update":update}})
 }
@@ -102,23 +86,13 @@ fn tool_call(id: &str, title: &str, kind: &str, status: &str) -> Value {
     }))
 }
 
-fn tool(id: &str, title: &str, kind: &str, locations: Value, raw_input: Value) -> Value {
-    json!({"toolCallId":id,"title":title,"kind":kind,"status":"pending",
-        "locations":locations,"rawInput":raw_input})
-}
-
 fn path_tool(id: &str, path: &Path) -> Value {
     let path = path.to_str().expect("path");
-    tool(
-        id,
-        path,
-        "edit",
-        json!([{"path":path}]),
-        json!({"filepath":path}),
-    )
+    json!({"toolCallId":id,"title":path,"kind":"edit","status":"pending",
+        "locations":[{"path":path}],"rawInput":{"filepath":path}})
 }
 
-fn permission_frame(id: Value, session: &str, tool_call: Value, options: &[&str]) -> Value {
+fn permission_frame(session: &str, tool_call: Value, options: &[&str]) -> Value {
     let options: Vec<Value> = options
         .iter()
         .map(|option| match *option {
@@ -127,7 +101,7 @@ fn permission_frame(id: Value, session: &str, tool_call: Value, options: &[&str]
             _ => json!({"optionId":"reject","kind":"reject_once","name":"Reject"}),
         })
         .collect();
-    json!({"jsonrpc":"2.0","id":id,"method":"session/request_permission","params":{
+    json!({"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{
         "sessionId":session,"toolCall":tool_call,"options":options
     }})
 }
@@ -138,32 +112,28 @@ fn client_write(id: u64, session: &str, path: &Path, content: &str) -> Value {
     }})
 }
 
-fn permission_case(
-    root: &Path,
-    label: &str,
-    kind: &str,
-    target: Option<&Path>,
-    mode: SessionAccessMode,
-) -> AdapterBatch {
-    let mut runtime = ready_runtime(root, 37, label, VERSION);
-    send(&mut runtime, prompt_command("run a tool", label, mode));
-    ingest(
+fn permission_case(root: &Path, label: &str, target: &Path) -> AdapterBatch {
+    let mut runtime = ready_runtime(root, EPOCH, label, VERSION);
+    send(
         &mut runtime,
-        tool_call("workspace-tool", "tool", kind, "pending"),
+        prompt_command("run a tool", label, WorkspaceWrite),
     );
-    let (locations, raw_input) = target.map_or((json!([]), json!({"command":"pwd"})), |path| {
-        let path = path.to_str().expect("path");
-        (json!([{"path":path}]), json!({"filepath":path}))
-    });
-    let tool = tool("workspace-tool", "tool", kind, locations, raw_input);
     ingest(
         &mut runtime,
-        permission_frame(json!(0), SESSION_ID, tool, &["once", "reject"]),
+        tool_call("workspace-tool", "tool", "edit", "pending"),
+    );
+    ingest(
+        &mut runtime,
+        permission_frame(
+            SESSION_ID,
+            path_tool("workspace-tool", target),
+            &["once", "reject"],
+        ),
     )
 }
 
 fn ask_edit(label: &str) -> (TestTempDir, NativeRuntime) {
-    let (root, mut runtime) = ready_opencode(label, 38);
+    let (root, mut runtime) = ready_opencode(label);
     send(&mut runtime, prompt_command("edit a file", label, Ask));
     ingest(
         &mut runtime,
@@ -171,55 +141,18 @@ fn ask_edit(label: &str) -> (TestTempDir, NativeRuntime) {
     );
     let tool = path_tool("ask-tool", &root.join("ask-target.txt"));
     let options = ["once", "always", "reject"];
-    let permission = ingest(
-        &mut runtime,
-        permission_frame(json!(0), SESSION_ID, tool, &options),
-    );
-    assert_card(&permission, "must not auto-allow", "must show a card");
+    let permission = ingest(&mut runtime, permission_frame(SESSION_ID, tool, &options));
+    assert_asks(&permission);
     (root, runtime)
 }
 
-fn first_egress(batch: &AdapterBatch) -> Value {
-    egress_value(&batch.egress()[0])
-}
-
 fn outcome(egress: &AdapterEgress) -> Value {
-    egress_value(egress)["result"]["outcome"].clone()
-}
-
-fn has_card(batch: &AdapterBatch) -> bool {
-    batch
-        .events()
-        .iter()
-        .any(|event| matches!(event, AdapterEvent::PermissionRequest { .. }))
-}
-
-fn assert_card(batch: &AdapterBatch, unanswered: &str, shown: &str) {
-    assert!(batch.egress().is_empty(), "{unanswered}");
-    assert!(has_card(batch), "{shown}");
+    wire(egress)["result"]["outcome"].clone()
 }
 
 fn assert_asks(batch: &AdapterBatch) {
-    assert_card(batch, "must not auto-allow", "must show a card");
-}
-
-fn has_turn(events: &[AdapterEvent], expected: TurnState) -> bool {
-    events
-        .iter()
-        .any(|event| matches!(event, AdapterEvent::Turn { state, .. } if *state == expected))
-}
-
-fn has_tool_state(events: &[AdapterEvent], expected: ToolState) -> bool {
-    events.iter().any(|event| {
-        matches!(event, AdapterEvent::Item { tool_state: Some(state), .. } if *state == expected)
-    })
-}
-
-fn has_error(events: &[AdapterEvent], expected: Option<&str>) -> bool {
-    events.iter().any(|event| {
-        matches!(event, AdapterEvent::Error(NormalizedPayload::Error { code, .. })
-            if expected.is_none_or(|expected| code.as_str() == expected))
-    })
+    assert!(batch.egress().is_empty(), "must not auto-allow");
+    assert!(has_card(batch), "must show a card");
 }
 
 #[test]
@@ -237,7 +170,8 @@ fn new_session_auth_refusal_is_not_reported_as_a_protocol_error() {
 
     assert!(matches!(
         runtime.ingest(
-            &frame(error_frame(json!(2), -32000, "authentication required")),
+            &frame(json!({"jsonrpc": "2.0", "id": 2,
+                "error": {"code": -32000, "message": "authentication required"}})),
             &Mapper,
         ),
         Err(AdapterRuntimeError::SignInRequired)
@@ -249,8 +183,57 @@ fn new_session_auth_refusal_is_not_reported_as_a_protocol_error() {
 }
 
 #[test]
+fn a_chat_resumes_its_conversation_unless_opencode_twice_fails_to_read_it() {
+    let resume = |answers: &[Value]| {
+        let root = opencode_root("resume");
+        let mut runtime = constructed_runtime(&root, 5, "opencode-resume", VERSION);
+        initialize_runtime(&mut runtime);
+        let mut initialized = inbound_smoke_frames().remove(0);
+        initialized["result"]["agentCapabilities"]["sessionCapabilities"] = json!({"resume": {}});
+        ingest(&mut runtime, initialized);
+        let resume = AdapterCommand::ResumeSession {
+            external_session_id: ExternalId::new("externalSessionId", SESSION_ID).unwrap(),
+            native_root: r"C:\fixture-workspace\opencode\resume".into(),
+            model: None,
+        };
+        let mut asked = vec![runtime.command(resume).unwrap()];
+        let mut outcome = Err(AdapterRuntimeError::Operation);
+        for answer in answers {
+            let request = written(&mut runtime, asked.pop().expect("a request"));
+            assert_eq!(request["method"], "session/resume");
+            assert_eq!(request["params"]["sessionId"], SESSION_ID);
+            let mut answer = answer.clone();
+            answer["jsonrpc"] = "2.0".into();
+            answer["id"] = request["id"].clone();
+            outcome = runtime.ingest(&frame(answer), &Mapper).map(|batch| {
+                let (events, egress) = batch.into_parts();
+                asked = egress;
+                events
+            });
+        }
+        outcome
+    };
+    let failed = |service: &str| {
+        let message = "Internal error: OpenCode service failure";
+        json!({"error": {"code": -32603, "message": message, "data": {"service": service}}})
+    };
+    let (read, unread) = (json!({"result": {"configOptions": []}}), failed("session"));
+    for answers in [vec![read.clone()], vec![unread.clone(), read]] {
+        let events = resume(&answers).unwrap();
+        assert!(matches!(
+            events[..],
+            [AdapterEvent::SessionReady { .. }, ..]
+        ));
+    }
+    let gone = resume(&[unread.clone(), unread]);
+    assert!(matches!(gone, Err(AdapterRuntimeError::SessionNotFound)));
+    let other = resume(&[failed("config")]);
+    assert!(matches!(other, Err(AdapterRuntimeError::Frame)));
+}
+
+#[test]
 fn an_admitted_opencode_turn_cancels_through_the_standard_acp_notification() {
-    let (_root, mut runtime) = ready_opencode("opencode-cancel", 5);
+    let (_root, mut runtime) = ready_opencode("opencode-cancel");
     send(
         &mut runtime,
         prompt_command("synthetic prompt", "cancel-client", WorkspaceWrite),
@@ -266,7 +249,7 @@ fn an_admitted_opencode_turn_cancels_through_the_standard_acp_notification() {
     assert!(value.get("id").is_none());
     let settled = ingest(
         &mut runtime,
-        response(3, json!({"stopReason": "cancelled"})),
+        json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "cancelled"}}),
     );
 
     assert!(has_turn(settled.events(), TurnState::Cancelled));
@@ -274,25 +257,19 @@ fn an_admitted_opencode_turn_cancels_through_the_standard_acp_notification() {
 
 #[test]
 fn read_only_opencode_declines_the_real_binary_write_permission_request() {
-    let (_root, mut runtime) = ready_opencode("opencode-permission", 34);
+    let (_root, mut runtime) = ready_opencode("opencode-permission");
     let first = prompt_command("Create x2.txt", "readonly-write", ReadOnly);
     assert_eq!(send(&mut runtime, first)["method"], "session/prompt");
     let id = "call_function_m2pmbkrdd3p8_1";
     ingest(&mut runtime, tool_call(id, "write", "edit", "pending"));
-    let tool = tool(id, "x2.txt", "edit", json!([]), json!({}));
-    let permission = runtime
-        .ingest(
-            &frame(permission_frame(
-                json!(0),
-                SESSION_ID,
-                tool,
-                &["once", "reject"],
-            )),
-            &Mapper,
-        )
-        .expect("read-only request must be declined, not tear down");
+    let tool = json!({"toolCallId":id,"title":"x2.txt","kind":"edit","status":"pending",
+        "locations":[],"rawInput":{}});
+    let permission = ingest(
+        &mut runtime,
+        permission_frame(SESSION_ID, tool, &["once", "reject"]),
+    );
     assert_eq!(permission.egress().len(), 1);
-    assert_eq!(first_egress(&permission)["id"], 0);
+    assert_eq!(wire(&permission.egress()[0])["id"], 0);
     assert_eq!(outcome(&permission.egress()[0])["outcome"], "cancelled");
     runtime
         .commit_mandatory_egress(permission.egress()[0].token())
@@ -310,58 +287,11 @@ fn read_only_opencode_declines_the_real_binary_write_permission_request() {
 }
 
 #[test]
-fn workspace_write_asks_before_an_edit_outside_the_project() {
-    let label = "opencode-workspace-outside";
-    let (root, mut runtime) = ready_opencode(label, 36);
-    send(
-        &mut runtime,
-        prompt_command("edit a file", "workspace-outside", WorkspaceWrite),
-    );
-    ingest(
-        &mut runtime,
-        tool_call("outside-edit", "write", "edit", "pending"),
-    );
-    let outside = root.parent().expect("parent").join("outside.txt");
-    let tool = path_tool("outside-edit", &outside);
-    let permission = ingest(
-        &mut runtime,
-        permission_frame(json!(0), SESSION_ID, tool, &["once", "reject"]),
-    );
-    assert_card(
-        &permission,
-        "outside edit must not auto-allow",
-        "must show a card",
-    );
-    let offered = permission
-        .events()
-        .iter()
-        .find_map(|event| match event {
-            AdapterEvent::PermissionRequest { payload, .. } => {
-                Some(serde_json::to_value(payload).expect("payload"))
-            }
-            _ => None,
-        })
-        .expect("OpenCode permission payload");
-    assert_eq!(
-        offered["payload"]["offeredOptionKinds"],
-        json!(["allow_once", "reject_once"])
-    );
-    let decision = decide(&mut runtime, label, 36, PermissionDecision::DENY);
-    assert_eq!(outcome(&decision)["outcome"], "cancelled");
-}
-
-#[test]
 fn workspace_write_auto_allows_an_inside_edit_once() {
     let root = opencode_root("inside");
     let path = root.join("inside.txt");
     assert!(!path.exists(), "this is a new-file request");
-    let permission = permission_case(
-        &root,
-        "workspace-inside",
-        "edit",
-        Some(&path),
-        WorkspaceWrite,
-    );
+    let permission = permission_case(&root, "workspace-inside", &path);
     assert!(!has_card(&permission));
     assert_eq!(permission.egress().len(), 1);
     let selected = outcome(&permission.egress()[0]);
@@ -371,7 +301,7 @@ fn workspace_write_auto_allows_an_inside_edit_once() {
 
 #[test]
 fn workspace_write_never_approves_an_edit_for_a_foreign_session() {
-    let (root, mut runtime) = ready_opencode("workspace-foreign", 40);
+    let (root, mut runtime) = ready_opencode("workspace-foreign");
     send(
         &mut runtime,
         prompt_command("edit", "workspace-foreign", WorkspaceWrite),
@@ -381,7 +311,7 @@ fn workspace_write_never_approves_an_edit_for_a_foreign_session() {
         tool_call("foreign-tool", "write", "edit", "pending"),
     );
     let tool = path_tool("foreign-tool", &root.join("inside.txt"));
-    let request = permission_frame(json!(0), "foreign-session", tool, &["once"]);
+    let request = permission_frame("foreign-session", tool, &["once"]);
     let result = runtime.ingest(&frame(request), &Mapper);
     assert!(
         result.is_err(),
@@ -390,17 +320,14 @@ fn workspace_write_never_approves_an_edit_for_a_foreign_session() {
 }
 
 #[test]
-fn workspace_write_asks_for_parent_traversal() {
-    let root = opencode_root("traversal");
-    let path = root.join("..").join("outside.txt");
-    let label = "workspace-traversal";
-    assert_asks(&permission_case(
-        &root,
-        label,
-        "edit",
-        Some(&path),
-        WorkspaceWrite,
-    ));
+fn workspace_write_asks_before_an_edit_outside_the_project() {
+    let root = opencode_root("outside");
+    let sibling = root.parent().expect("parent").join("outside.txt");
+    let traversal = root.join("..").join("outside.txt");
+    for path in [sibling, traversal] {
+        let permission = permission_case(&root, "workspace-outside", &path);
+        assert_asks(&permission);
+    }
 }
 
 #[cfg(windows)]
@@ -417,20 +344,13 @@ fn workspace_write_asks_when_an_inside_junction_points_outside() {
         .expect("create junction command");
     assert!(status.success(), "create junction");
     let path = link.join("outside.txt");
-    let label = "workspace-junction";
-    assert_asks(&permission_case(
-        &root,
-        label,
-        "edit",
-        Some(&path),
-        WorkspaceWrite,
-    ));
+    assert_asks(&permission_case(&root, "workspace-junction", &path));
 }
 
 #[test]
 fn ask_mode_approval_sends_allow_once_and_accepts_the_tool_completion() {
     let (root, mut runtime) = ask_edit("ask-allow");
-    let selected = decide(&mut runtime, "ask-allow", 38, PermissionDecision::AllowOnce);
+    let selected = decide(&mut runtime, "ask-allow", PermissionDecision::AllowOnce);
     let selected_outcome = outcome(&selected);
     assert_eq!(selected_outcome["outcome"], "selected");
     assert_eq!(selected_outcome["optionId"], "once");
@@ -452,25 +372,7 @@ fn ask_mode_approval_sends_allow_once_and_accepts_the_tool_completion() {
 }
 
 #[test]
-fn approved_real_opencode_client_write_is_bounded_to_its_permission_target() {
-    let (root, mut runtime) = ask_edit("client-write");
-    approve(&mut runtime, "client-write", 38);
-    let path = root.join("ask-target.txt");
-    let result = ingest(
-        &mut runtime,
-        client_write(2, SESSION_ID, &path, "RAW APPROVED PROBE"),
-    );
-    assert_eq!(first_egress(&result)["id"], 2);
-    assert_eq!(first_egress(&result)["result"], json!({}));
-    queue_then_write(&mut runtime, &result);
-    assert_eq!(
-        std::fs::read_to_string(path).expect("written file"),
-        "RAW APPROVED PROBE"
-    );
-}
-
-#[test]
-fn client_write_refuses_wrong_session_target_and_duplicate_without_teardown() {
+fn client_write_lands_once_and_only_at_the_approved_target() {
     let (root, mut runtime) = ask_edit("client-write-refusal");
     let target = root.join("ask-target.txt");
     let other = root.join("other.txt");
@@ -480,26 +382,26 @@ fn client_write_refuses_wrong_session_target_and_duplicate_without_teardown() {
         (5, SESSION_ID, target.as_path()),
     ] {
         let response = ingest(&mut runtime, client_write(id, session, path, "NO"));
-        assert!(first_egress(&response)["error"].is_object());
+        assert!(wire(&response.egress()[0])["error"].is_object());
         assert!(has_error(response.events(), None));
         assert!(!path.exists());
     }
-    approve(&mut runtime, "client-write-refusal", 38);
+    approve(&mut runtime, "client-write-refusal");
     let oversized = "X".repeat(512 * 1024 + 1);
-    let oversized = ingest(
-        &mut runtime,
-        client_write(10, SESSION_ID, &target, &oversized),
-    );
-    assert_eq!(first_egress(&oversized)["error"]["code"], -32602);
-    assert!(!target.exists());
-    for (id, expected_success) in [(6, true), (7, false)] {
-        let content = if expected_success { "YES" } else { "REPLAY" };
-        let response = ingest(&mut runtime, client_write(id, SESSION_ID, &target, content));
-        assert_eq!(
-            first_egress(&response)["result"].is_object(),
-            expected_success
-        );
+    for (id, path, content, code) in [
+        (10, &target, oversized.as_str(), -32602),
+        (11, &other, "NO", -32000),
+    ] {
+        let refused = ingest(&mut runtime, client_write(id, SESSION_ID, path, content));
+        assert_eq!(wire(&refused.egress()[0])["error"]["code"], code);
     }
+    assert!(!target.exists());
+    let landed = ingest(&mut runtime, client_write(6, SESSION_ID, &target, "YES"));
+    assert_eq!(wire(&landed.egress()[0])["id"], 6);
+    assert_eq!(wire(&landed.egress()[0])["result"], json!({}));
+    queue_then_write(&mut runtime, &landed);
+    let replay = ingest(&mut runtime, client_write(7, SESSION_ID, &target, "REPLAY"));
+    assert!(wire(&replay.egress()[0])["error"].is_object());
     assert_eq!(std::fs::read_to_string(target).expect("target"), "YES");
     assert!(!other.exists());
 }
@@ -507,7 +409,7 @@ fn client_write_refuses_wrong_session_target_and_duplicate_without_teardown() {
 #[test]
 fn ask_mode_denial_sends_cancelled_and_leaves_the_target_absent() {
     let (root, mut runtime) = ask_edit("ask-deny");
-    let denied = decide(&mut runtime, "ask-deny", 38, PermissionDecision::DENY);
+    let denied = decide(&mut runtime, "ask-deny", PermissionDecision::DENY);
     assert_eq!(outcome(&denied)["outcome"], "cancelled");
     let token = denied.into_token();
     runtime
@@ -524,7 +426,7 @@ fn ask_mode_denial_sends_cancelled_and_leaves_the_target_absent() {
 
 #[test]
 fn read_only_unpermitted_edit_completion_raises_a_visible_safety_alert() {
-    let (_root, mut runtime) = ready_opencode("opencode-unsafe", 35);
+    let (_root, mut runtime) = ready_opencode("opencode-unsafe");
     send(
         &mut runtime,
         prompt_command("read only", "unsafe-client", ReadOnly),
@@ -542,6 +444,6 @@ fn read_only_unpermitted_edit_completion_raises_a_visible_safety_alert() {
         violated
             .egress()
             .iter()
-            .any(|egress| egress_value(egress)["method"] == "session/cancel")
+            .any(|egress| wire(egress)["method"] == "session/cancel")
     );
 }

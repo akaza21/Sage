@@ -55,16 +55,6 @@ impl AcpService {
         self.turn_undo(owner, &capabilities, turn.as_str())
     }
 
-    pub async fn undo_turn(
-        &self,
-        owner: &RuntimeOwner,
-        turn_id: SageTurnId,
-        keep_files: bool,
-    ) -> Result<Option<sage_acp_protocol::contract::SafeText<512>>, SessionControlError> {
-        self.apply_rewind(owner, turn_id, Rewind::Undo { keep_files })
-            .await
-    }
-
     pub async fn rewind_conversation(
         &self,
         owner: &RuntimeOwner,
@@ -90,15 +80,8 @@ impl AcpService {
         .map_err(|_| SessionControlError::RecoveryRequired(None))?;
 
         let undo = if let Rewind::Conversation { files } = mode {
-            let json = sage_acp_store::session_capabilities_by_id(
-                &self.database,
-                owner.session_id.as_str(),
-            )
-            .map_err(|_| SessionControlError::RecoveryRequired(None))?
-            .ok_or(SessionControlError::RecoveryRequired(None))?;
-            let capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1 =
-                serde_json::from_str(&json).map_err(|_| SessionControlError::Unavailable)?;
-            if capabilities.rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn {
+            let rewind = self.session_rewind(owner)?;
+            if rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn {
                 if !files {
                     mode = Rewind::Undo { keep_files: false };
                 }
@@ -106,8 +89,7 @@ impl AcpService {
                     .map_err(|_| SessionControlError::RecoveryRequired(None))?
                     .ok_or(SessionControlError::Unavailable)?
             } else {
-                TurnUndo::from_capability(capabilities.rewind)
-                    .ok_or(SessionControlError::Unavailable)?
+                TurnUndo::from_capability(rewind).ok_or(SessionControlError::Unavailable)?
             }
         } else {
             self.undoable_turn(owner, &turn_id)
@@ -145,13 +127,9 @@ impl AcpService {
             ));
         };
         if let Some(projection_revision) = recorded.published {
-            let _ = self.publisher.publish_committed(ProjectionChangedV1 {
-                project_id: owner.project_id.clone(),
-                chat_id: owner.chat_id.clone(),
-                session_id: owner.session_id.clone(),
-                projection_revision,
-                child_projection_epoch: 0,
-            });
+            let _ = self
+                .publisher
+                .publish_committed(ProjectionChangedV1::for_owner(owner, projection_revision));
         }
         drop(claim);
         if recorded.thread == UndoneThread::Reverted || self.runs_background_tasks(owner) {
@@ -178,21 +156,8 @@ impl AcpService {
         SessionControlError,
     > {
         let control = if conversation_only {
-            let target = sage_acp_store::load_rewind_target(
-                &self.database,
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                turn_id.as_str(),
-            )
-            .map_err(|error| match error {
-                StoreError::RewindUnavailable { reason } => SessionControlError::Refused(
-                    sage_acp_protocol::contract::SafeText::new("controlSummary", reason).ok(),
-                ),
-                _ => SessionControlError::Unavailable,
-            })?;
             sage_acp_protocol::session_control::SessionControl::RewindConversation {
-                before: target,
+                before: self.rewind_target(owner, &turn_id)?,
             }
         } else {
             sage_acp_protocol::session_control::SessionControl::UndoTurn {
@@ -272,41 +237,6 @@ impl AcpService {
         )
         .await
     }
-
-    pub async fn relaunch_without_undone_turn(
-        &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
-        owner: &RuntimeOwner,
-        generation: sage_acp_protocol::contract::ProjectGeneration,
-        project_root: crate::service::registry::BindingProjectRoot,
-    ) -> Result<RuntimeOwner, UndoneRelaunchError> {
-        self.park_undone_runtime(owner)
-            .await
-            .map_err(UndoneRelaunchError::Parking)?;
-        let snapshot = self
-            .intent_snapshot(owner.project_id.clone(), generation, owner.chat_id.clone())
-            .map_err(|error| UndoneRelaunchError::Activation(session::store_error(error)))?;
-        let command = sage_acp_store::ActivateSessionCommand {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            expected_projection_revision: snapshot.projection_revision,
-            client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: session::next_runtime_epoch(&self.database, &owner.session_id)
-                .map_err(UndoneRelaunchError::Activation)?,
-            artifact_digest: String::new(),
-            now_millis: sage_core::time::now_millis(),
-        };
-        self.activate_head_session(admitted, command, project_root)
-            .await
-            .map_err(UndoneRelaunchError::Activation)
-    }
-}
-
-#[derive(Debug)]
-pub enum UndoneRelaunchError {
-    Parking(ChatRuntimeRelease),
-    Activation(CodexSessionError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

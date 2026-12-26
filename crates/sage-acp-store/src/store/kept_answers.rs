@@ -3,13 +3,13 @@
 //! The protocol crate decides what is kept (`UserInputRequest::kept_answers`);
 //! secret answers never reach this module.
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::params;
 use sage_acp_protocol::{
-    contract::{ProjectionRevision, SafeText, SageServerRequestId},
+    contract::{SafeText, SageServerRequestId},
     intent::user_input::UserInputAnswers,
 };
 
-use super::{RequestStateCommand, StoreError, facts::append_fact_payload};
+use super::{RequestStateCommand, StoreError, facts::SessionWrite, rows::Rows};
 
 const KIND: &str = "permissionAnswers";
 const DENY_NOTE_KIND: &str = "permissionDenyNote";
@@ -32,9 +32,8 @@ struct UserDenyNoteFact {
 
 /// Records the command's kept answers beside its request state.
 pub(super) fn append(
-    transaction: &Transaction<'_>,
+    write: &SessionWrite<'_>,
     command: &RequestStateCommand,
-    projection: ProjectionRevision,
 ) -> Result<(), StoreError> {
     if let Some(answers) = command.kept_answers.clone() {
         let payload = serde_json::to_string(&KeptAnswersFact {
@@ -43,17 +42,7 @@ pub(super) fn append(
             answers,
         })
         .map_err(|_| StoreError::Corrupt("kept answers serialization"))?;
-        append_fact_payload(
-            transaction,
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            Some(command.turn_id.as_str()),
-            KIND,
-            &payload,
-            projection,
-            command.now_millis,
-        )?;
+        write.fact(KIND, &payload)?;
     }
     if let Some(note) = command.user_deny_note.clone() {
         let payload = serde_json::to_string(&UserDenyNoteFact {
@@ -62,17 +51,7 @@ pub(super) fn append(
             note,
         })
         .map_err(|_| StoreError::Corrupt("user deny note serialization"))?;
-        append_fact_payload(
-            transaction,
-            command.project_id.as_str(),
-            command.chat_id.as_str(),
-            command.session_id.as_str(),
-            Some(command.turn_id.as_str()),
-            DENY_NOTE_KIND,
-            &payload,
-            projection,
-            command.now_millis,
-        )?;
+        write.fact(DENY_NOTE_KIND, &payload)?;
     }
     Ok(())
 }
@@ -83,22 +62,9 @@ pub(super) fn read_deny_note(
     session_id: &str,
     request_id: &SageServerRequestId,
 ) -> Result<Option<SafeText<2048>>, StoreError> {
-    let payload: Option<String> = connection
-        .query_row(
-            "SELECT payload_json FROM session_facts
-             WHERE session_id=?1 AND kind=?2 AND json_extract(payload_json,'$.entityId')=?3
-             ORDER BY sequence DESC LIMIT 1",
-            params![session_id, DENY_NOTE_KIND, request_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    payload
-        .map(|payload| {
-            serde_json::from_str::<UserDenyNoteFact>(&payload)
-                .map(|fact| fact.note)
-                .map_err(|_| StoreError::Corrupt("user deny note fact"))
-        })
-        .transpose()
+    let fact: Option<UserDenyNoteFact> =
+        latest(connection, session_id, request_id, DENY_NOTE_KIND)?;
+    Ok(fact.map(|fact| fact.note))
 }
 
 /// The answers kept for one request, if any.
@@ -107,22 +73,26 @@ pub(super) fn read(
     session_id: &str,
     request_id: &SageServerRequestId,
 ) -> Result<Option<UserInputAnswers>, StoreError> {
-    let payload: Option<String> = connection
-        .query_row(
-            "SELECT payload_json FROM session_facts
-             WHERE session_id=?1 AND kind=?2 AND json_extract(payload_json,'$.entityId')=?3
-             ORDER BY sequence DESC LIMIT 1",
-            params![session_id, KIND, request_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let fact: Option<KeptAnswersFact> = latest(connection, session_id, request_id, KIND)?;
+    Ok(fact.map(|fact| fact.answers))
+}
+
+fn latest<T: serde::de::DeserializeOwned>(
+    connection: &rusqlite::Connection,
+    session_id: &str,
+    request_id: &SageServerRequestId,
+    kind: &'static str,
+) -> Result<Option<T>, StoreError> {
+    let payload: Option<String> = connection.maybe(
+        "SELECT payload_json FROM session_facts
+         WHERE session_id=?1 AND kind=?2 AND json_extract(payload_json,'$.entityId')=?3
+         ORDER BY sequence DESC LIMIT 1",
+        params![session_id, kind, request_id.as_str()],
+    )?;
     payload
-        .map(|payload| {
-            serde_json::from_str::<KeptAnswersFact>(&payload)
-                .map(|fact| fact.answers)
-                .map_err(|_| StoreError::Corrupt("kept answers fact"))
-        })
+        .map(|payload| serde_json::from_str(&payload))
         .transpose()
+        .map_err(|_| StoreError::Corrupt(kind))
 }
 
 /// The kept answers of one request, for tests outside the store.

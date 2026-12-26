@@ -8,7 +8,7 @@ use sage_acp_protocol::{
     lifecycle::ItemLifecycle,
 };
 
-use sage_acp_core::normalized_text;
+use sage_acp_core::{MessageFields, normalized_text};
 
 use super::super::surface::HARNESS_RPC_ERROR_CODE;
 use super::{
@@ -41,7 +41,7 @@ impl StandardAcpTranslator {
         frame: Value,
     ) -> Result<Vec<AdapterEvent>, TranslationError> {
         let request_id = rpc_id(frame.get("id"))?;
-        let error = frame.get("error").and_then(Value::as_object);
+        let error = frame.object("error");
         let error_message = error
             .and_then(|error| error.get("message"))
             .and_then(Value::as_str);
@@ -123,9 +123,12 @@ impl StandardAcpTranslator {
                 },
             });
         }
-        self.close_open_items(
-            &mut events,
-            frame.get("error").is_none() && terminal != PromptTerminal::Cancelled,
+        let delivered = frame.get("error").is_none() && terminal != PromptTerminal::Cancelled;
+        events.extend(
+            self.replies
+                .close_all(delivered)
+                .into_iter()
+                .map(Into::into),
         );
         self.drain_diffs(
             terminal == PromptTerminal::Completed,

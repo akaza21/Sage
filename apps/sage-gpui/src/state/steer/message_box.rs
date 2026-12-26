@@ -1,6 +1,9 @@
 use gpui::Context;
+use sage_acp_core::split_attached_files;
 
-use crate::state::{MAX_ATTACHMENTS, PendingSendSnapshot, QueuedPrompt, WorkbenchState};
+use crate::state::{
+    ComposerAttachment, MAX_ATTACHMENTS, PendingSendSnapshot, QueuedPrompt, WorkbenchState,
+};
 
 impl WorkbenchState {
     pub(crate) fn can_edit_queued(&self, chat_id: &str, queued: &QueuedPrompt) -> bool {
@@ -19,8 +22,15 @@ impl WorkbenchState {
             self.reject_draft_toast("Image limit reached (max 8 per message).", cx);
             return;
         }
+        let files = split_attached_files(&queued.text).1.len();
+        let held = self.attachments_for(chat_id).iter();
+        if files + held.filter(|held| held.image_bytes.is_none()).count() > MAX_ATTACHMENTS {
+            self.reject_draft_toast("Attachment limit reached (max 8 per message).", cx);
+            return;
+        }
         let attachments = self.as_attachments(&queued.images);
         self.remove_queued_prompt(chat_id, queue_id, cx);
+        self.keep_place_while_edited(chat_id, queue_id);
         if queued.plan_mode {
             self.set_plan_mode(chat_id, true);
         }
@@ -34,21 +44,33 @@ impl WorkbenchState {
         self.save_unsent_work_soon(cx);
     }
 
+    fn keep_place_while_edited(&mut self, chat_id: &str, queue_id: u64) {
+        let mut places = std::mem::take(&mut self.async_refresh.unsent.edited_places);
+        places.retain(|chat, _| self.holds_unsent_content(chat));
+        let place = places.entry(chat_id.to_owned()).or_insert(queue_id);
+        *place = queue_id.min(*place);
+        self.async_refresh.unsent.edited_places = places;
+        self.save_queued_again(chat_id, queue_id);
+    }
+
     pub(in crate::state) fn put_in_message_box(
         &mut self,
         chat_id: &str,
         message: PendingSendSnapshot,
     ) {
         let chat = chat_id.to_owned();
-        if !message.attachments.is_empty() {
+        let (own_text, files) = split_attached_files(&message.raw_draft);
+        let mut attached = message.attachments;
+        attached.extend(files.into_iter().map(ComposerAttachment::file));
+        if !attached.is_empty() {
             let attachments = self.composer_attachments.entry(chat.clone()).or_default();
-            attachments.extend(message.attachments);
+            attachments.extend(attached);
         }
         if !message.chips.is_empty() {
             let chips = self.composer_context_chips.entry(chat.clone()).or_default();
             chips.extend(message.chips);
         }
-        self.merge_restored_draft(chat, message.raw_draft);
+        self.merge_restored_draft(chat, own_text);
     }
 
     pub(in crate::state) fn merge_restored_draft(&mut self, chat_id: String, restore_text: String) {

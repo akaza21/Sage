@@ -176,11 +176,11 @@ impl BackendRuntime {
                 .call_host_blocking(
                     host_id,
                     HostRequest::ResolvePermission {
-                        project_id: intent.project_id,
-                        chat_id: intent.chat_id,
-                        session_id: intent.session_id,
+                        project_id: intent.owner.project_id,
+                        chat_id: intent.owner.chat_id,
+                        session_id: intent.owner.session_id,
                         turn_id: intent.turn_id,
-                        runtime_epoch: intent.runtime_epoch,
+                        runtime_epoch: intent.owner.runtime_epoch,
                         request_id: intent.request_id,
                         expected_revision: None,
                         decision: wire_permission_decision(intent.decision),
@@ -201,11 +201,11 @@ impl BackendRuntime {
                 .call_host(
                     host_id,
                     HostRequest::ResolvePermission {
-                        project_id: intent.project_id,
-                        chat_id: intent.chat_id,
-                        session_id: intent.session_id,
+                        project_id: intent.owner.project_id,
+                        chat_id: intent.owner.chat_id,
+                        session_id: intent.owner.session_id,
                         turn_id: intent.turn_id,
-                        runtime_epoch: intent.runtime_epoch,
+                        runtime_epoch: intent.owner.runtime_epoch,
                         request_id: intent.request_id,
                         expected_revision: None,
                         decision: wire_permission_decision(intent.decision),
@@ -245,11 +245,11 @@ impl BackendRuntime {
                 self.call_host_blocking(
                     host_id,
                     HostRequest::ResolveBrowserPermission {
-                        project_id: owner.project_id,
-                        chat_id: owner.chat_id,
-                        session_id: owner.session_id,
+                        project_id: owner.owner.project_id,
+                        chat_id: owner.owner.chat_id,
+                        session_id: owner.owner.session_id,
                         turn_id: owner.turn_id,
-                        runtime_epoch: owner.runtime_epoch,
+                        runtime_epoch: owner.owner.runtime_epoch,
                         request_id,
                         choice: wire_choice,
                     },

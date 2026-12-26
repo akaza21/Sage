@@ -66,10 +66,12 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
     )?);
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let mut rx = engine.subscribe();
+    let initial_seq = engine.event_seq();
     let state = Arc::new(DaemonState {
         engine: Arc::clone(&engine),
         clients: Mutex::new(HashMap::new()),
-        ring: Mutex::new(EventRingBuffer::default()),
+        ring: Mutex::new(EventRingBuffer::starting_at(initial_seq)),
         active_remote_children: AtomicU32::new(0),
         accept_gate: Mutex::new(AcceptGate::default()),
         shutdown_tx,
@@ -77,7 +79,6 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
 
     let event_pump = tokio::spawn({
         let state = Arc::clone(&state);
-        let mut rx = engine.subscribe();
         async move {
             loop {
                 match rx.recv().await {

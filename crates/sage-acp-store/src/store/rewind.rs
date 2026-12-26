@@ -1,9 +1,9 @@
 //! Durable native turn correlations and admission of conversation targets.
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use sage_acp_protocol::{intent::ExternalId, session_control::ConversationTarget};
 use sage_db::database::Database;
 
-use super::{AdapterStoreOwner, StoreError, facts};
+use super::{AdapterStoreOwner, StoreError, facts::SessionWrite, rows::Rows};
 
 pub(crate) mod prompt;
 
@@ -15,14 +15,11 @@ pub fn record_native_turn(
     native: &ExternalId,
     now: i64,
 ) -> Result<(), StoreError> {
-    let existing: Option<String> = tx
-        .query_row(
-            "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
+    let existing: Option<String> = tx.maybe(
+        "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
          WHERE session_id=?1 AND turn_id=?2 AND kind='nativeTurnTarget' LIMIT 1",
-            params![owner.session_id.as_str(), owner.turn_id.as_str()],
-            |r| r.get(0),
-        )
-        .optional()?;
+        params![owner.owner.session_id.as_str(), owner.turn_id.as_str()],
+    )?;
     if let Some(existing) = existing {
         return if existing == native.as_str() {
             Ok(())
@@ -30,20 +27,10 @@ pub fn record_native_turn(
             Err(StoreError::Corrupt("native turn target"))
         };
     }
-    let revision =
-        facts::next_projection_revision(tx, owner.project_id.as_str(), owner.chat_id.as_str())?;
-    facts::append_fact_payload(
-        tx,
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-        owner.session_id.as_str(),
-        Some(owner.turn_id.as_str()),
+    SessionWrite::begin(tx, owner, now)?.fact(
         "nativeTurnTarget",
         &serde_json::json!({"nativeTurnId":native}).to_string(),
-        revision,
-        now,
-    )?;
-    Ok(())
+    )
 }
 
 /// Both operations require a finished, visible prompted turn of the idle head.
@@ -55,7 +42,7 @@ pub fn target(
     session: &str,
     turn: &str,
 ) -> Result<ConversationTarget, StoreError> {
-    let ordinal: Option<i64> = connection.query_row(concat!(
+    let ordinal: Option<i64> = connection.maybe(concat!(
         "SELECT t.ordinal FROM turns t JOIN chat_session_heads h ON h.session_id=t.session_id
          WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
          AND t.terminal_at IS NOT NULL AND t.delivery_state='correlated' AND ",
@@ -66,18 +53,13 @@ pub fn target(
          AND NOT EXISTS(SELECT 1 FROM session_facts f JOIN turns ct ON ct.id=f.turn_id
            WHERE f.session_id=?3 AND ct.ordinal>=t.ordinal AND f.kind='sessionActivity'
              AND json_extract(f.payload_json,'$.k')='compaction' AND json_extract(f.payload_json,'$.s')='completed')"
-    ),params![project,chat,session,turn],|r|r.get(0)).optional()?;
-    let ordinal = ordinal.ok_or(StoreError::Conflict {
-        resource: "rewindTarget",
-    })?;
-    let native: Option<String> = connection
-        .query_row(
-            "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
+    ),params![project,chat,session,turn])?;
+    let ordinal = ordinal.ok_or(StoreError::Conflict("rewindTarget"))?;
+    let native: Option<String> = connection.maybe(
+        "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
          WHERE session_id=?1 AND turn_id=?2 AND kind='nativeTurnTarget' LIMIT 1",
-            params![session, turn],
-            |r| r.get(0),
-        )
-        .optional()?;
+        params![session, turn],
+    )?;
     let prompt_digest = if native.is_none() {
         digest_identity(connection, session, turn)?
     } else {
@@ -93,11 +75,11 @@ pub fn target(
     let following: i64 = if native.is_some() {
         0
     } else {
-        connection.query_row(concat!(
+        connection.one(concat!(
         "SELECT COUNT(*) FROM items i JOIN turns t ON t.id=i.turn_id WHERE t.session_id=?1
          AND t.delivery_state='correlated' AND t.ordinal>=?2 AND i.kind='text' AND (json_extract(i.payload_json,'$.kind')='userPrompt' OR (json_extract(i.payload_json,'$.payload.role')='user'
          AND t.ordinal>?2)) AND ",super::turn_undo::visible_turn!("t.session_id","t.id")
-    ),params![session,ordinal],|r|r.get(0))?
+    ),params![session,ordinal])?
     };
     Ok(ConversationTarget {
         turn_id: sage_acp_protocol::contract::SageTurnId::parse(turn)
@@ -123,16 +105,13 @@ pub fn has_identity(
     session: &str,
     turn: &str,
 ) -> Result<bool, StoreError> {
-    let identity: Option<(bool, bool)> = connection
-        .query_row(
-            "SELECT t.delivery_state='correlated', EXISTS(SELECT 1 FROM session_facts f
+    let identity: Option<(bool, bool)> = connection.maybe(
+        "SELECT t.delivery_state='correlated', EXISTS(SELECT 1 FROM session_facts f
            WHERE f.session_id=t.session_id AND f.turn_id=t.id AND f.kind='nativeTurnTarget'
              AND json_extract(f.payload_json,'$.nativeTurnId') IS NOT NULL)
          FROM turns t WHERE t.session_id=?1 AND t.id=?2",
-            params![session, turn],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
+        params![session, turn],
+    )?;
     let Some((delivered, native)) = identity else {
         return Ok(false);
     };
@@ -149,13 +128,11 @@ fn digest_identity(
     turn: &str,
 ) -> Result<Option<[u8; 32]>, StoreError> {
     let native_only: bool = connection
-        .query_row(
+        .maybe(
             "SELECT COALESCE(json_extract(capabilities_json,'$.rewind.targets')='anyTurn',0)
              FROM agent_sessions WHERE id=?1",
             [session],
-            |r| r.get(0),
-        )
-        .optional()?
+        )?
         .unwrap_or(false);
     if native_only {
         return Ok(None);
@@ -182,22 +159,23 @@ pub(crate) fn suffix_in(
 ) -> Result<Vec<sage_acp_protocol::contract::SageTurnId>, StoreError> {
     // Validate the boundary before reserving any effect.
     target(connection, project, chat, session, turn)?;
-    let mut statement = connection.prepare(concat!(
-        "SELECT t.id FROM turns t WHERE t.session_id=?1 AND t.ordinal >=
+    let turns: Vec<String> = connection.rows(
+        concat!(
+            "SELECT t.id FROM turns t WHERE t.session_id=?1 AND t.ordinal >=
          (SELECT ordinal FROM turns WHERE session_id=?1 AND id=?2) AND ",
-        super::turn_undo::visible_turn!("t.session_id", "t.id"),
-        " ORDER BY t.ordinal DESC LIMIT 101"
-    ))?;
-    let rows = statement.query_map(params![session, turn], |r| r.get::<_, String>(0))?;
-    let mut turns = Vec::new();
-    for row in rows {
-        if turns.len() == 100 {
-            return Err(StoreError::PayloadTooLarge);
-        }
-        turns.push(
-            sage_acp_protocol::contract::SageTurnId::parse(row?)
-                .map_err(|_| StoreError::Corrupt("rewind suffix"))?,
-        );
+            super::turn_undo::visible_turn!("t.session_id", "t.id"),
+            " ORDER BY t.ordinal DESC LIMIT 101"
+        ),
+        params![session, turn],
+    )?;
+    if turns.len() > 100 {
+        return Err(StoreError::PayloadTooLarge);
     }
-    Ok(turns)
+    turns
+        .into_iter()
+        .map(|id| {
+            sage_acp_protocol::contract::SageTurnId::parse(id)
+                .map_err(|_| StoreError::Corrupt("rewind suffix"))
+        })
+        .collect()
 }

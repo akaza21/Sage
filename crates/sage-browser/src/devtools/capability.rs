@@ -1,7 +1,8 @@
+use sage_core::text::clip_utf8;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -17,7 +18,6 @@ use crate::{
 use super::{
     diagnostics::DiagnosticRings,
     snapshot::{DocumentStamp, NativeNode, project},
-    wait::{WaitBudget, WaitStep},
 };
 
 pub struct PageSnapshot {
@@ -71,15 +71,17 @@ pub trait DevtoolsPort {
     }
 }
 
+type Handles = HashMap<String, (DocumentStamp, u64)>;
+
 pub struct DevtoolsCapability<P> {
     scope: BrowserScope,
     port: P,
     diagnostics: Arc<Mutex<DiagnosticRings>>,
     cancelled: Arc<AtomicBool>,
-    handles: Arc<Mutex<HashMap<String, (DocumentStamp, u64)>>>,
+    handles: Arc<Mutex<Handles>>,
 }
 
-struct SnapshotInvalidation<'a>(&'a Mutex<HashMap<String, (DocumentStamp, u64)>>);
+struct SnapshotInvalidation<'a>(&'a Mutex<Handles>);
 
 impl Drop for SnapshotInvalidation<'_> {
     fn drop(&mut self) {
@@ -104,11 +106,7 @@ impl<P: Clone> Clone for DevtoolsCapability<P> {
 impl<P: DevtoolsPort> DevtoolsCapability<P> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn new(scope: BrowserScope, port: P) -> Self {
-        Self::with_diagnostics(
-            scope,
-            port,
-            Arc::new(Mutex::new(DiagnosticRings::default())),
-        )
+        Self::with_diagnostics(scope, port, Arc::default())
     }
 
     pub fn with_diagnostics(
@@ -120,14 +118,9 @@ impl<P: DevtoolsPort> DevtoolsCapability<P> {
             scope,
             port,
             diagnostics,
-            cancelled: Arc::new(AtomicBool::new(false)),
-            handles: Arc::new(Mutex::new(HashMap::new())),
+            cancelled: Arc::default(),
+            handles: Arc::default(),
         }
-    }
-
-    #[cfg(test)]
-    pub fn diagnostics(&self) -> Arc<Mutex<DiagnosticRings>> {
-        self.diagnostics.clone()
     }
 
     pub fn port_mut(&mut self) -> &mut P {
@@ -144,7 +137,7 @@ impl<P: DevtoolsPort> DevtoolsCapability<P> {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     pub fn diagnostic_rings(&self) -> Arc<Mutex<DiagnosticRings>> {
         self.diagnostics.clone()
     }
@@ -172,30 +165,27 @@ impl<P: DevtoolsPort> DevtoolsCapability<P> {
         condition: &WaitCondition,
         timeout_ms: u32,
     ) -> Result<BrowserResult, BrowserFailure> {
-        let budget = WaitBudget::new(timeout_ms)?;
         let started = Instant::now();
-        loop {
+        let left = || {
             let elapsed = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
-            match budget.step(elapsed, self.cancelled.load(Ordering::SeqCst)) {
-                WaitStep::Cancelled => return Err(BrowserFailure::Denied),
-                WaitStep::TimedOut => return Ok(BrowserResult::WaitFor { matched: false }),
-                WaitStep::Probe => {}
+            timeout_ms.saturating_sub(elapsed)
+        };
+        let pause = |remaining: u32, limit| Duration::from_millis(remaining.min(limit).into());
+        loop {
+            if self.cancelled.load(Ordering::SeqCst) {
+                return Err(BrowserFailure::Denied);
+            }
+            let remaining = left();
+            if remaining == 0 {
+                return Ok(BrowserResult::WaitFor { matched: false });
             }
             if self.port.stopped() {
                 return Err(BrowserFailure::Denied);
             }
-            let remaining = timeout_ms.saturating_sub(elapsed);
-            if self.port.matches(
-                condition,
-                Duration::from_millis(u64::from(remaining.min(5_000))),
-            )? {
+            if self.port.matches(condition, pause(remaining, 5_000))? {
                 return Ok(BrowserResult::WaitFor { matched: true });
             }
-            let elapsed = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
-            let remaining = timeout_ms.saturating_sub(elapsed);
-            if remaining > 0 {
-                thread::sleep(Duration::from_millis(u64::from(remaining.min(100))));
-            }
+            thread::sleep(pause(left(), 100));
         }
     }
 }
@@ -217,10 +207,7 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
             }
             BrowserCommand::SnapshotPage {} => {
                 let page = self.port.snapshot_page()?;
-                let mut handles = self
-                    .handles
-                    .lock()
-                    .map_err(|_| BrowserFailure::Unavailable)?;
+                let mut handles = held(&self.handles)?;
                 if self.cancelled.load(Ordering::SeqCst) {
                     return Err(BrowserFailure::Denied);
                 }
@@ -233,7 +220,7 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
                     }
                     None => projected_text,
                 };
-                let text = combine_snapshot_text(main_text, &page.embedded_text, text_cap);
+                let text = combine_snapshot_text(&main_text, &page.embedded_text, text_cap);
                 let nodes = nodes
                     .into_iter()
                     .map(|node| {
@@ -254,32 +241,21 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
             }
             BrowserCommand::Screenshot { region } => self.port.capture(*region),
             BrowserCommand::ReadConsole { cursor, limit } => {
-                let (next_cursor, entries) = self
-                    .diagnostics
-                    .lock()
-                    .map_err(|_| BrowserFailure::Unavailable)?
-                    .console(*cursor, *limit)?;
+                let (next_cursor, entries) = held(&self.diagnostics)?.console(*cursor, *limit)?;
                 Ok(BrowserResult::ReadConsole {
                     next_cursor,
                     entries,
                 })
             }
             BrowserCommand::ReadNetwork { cursor, limit } => {
-                let (next_cursor, entries) = self
-                    .diagnostics
-                    .lock()
-                    .map_err(|_| BrowserFailure::Unavailable)?
-                    .network(*cursor, *limit)?;
+                let (next_cursor, entries) = held(&self.diagnostics)?.network(*cursor, *limit)?;
                 Ok(BrowserResult::ReadNetwork {
                     next_cursor,
                     entries,
                 })
             }
             BrowserCommand::Act { action } => {
-                let (stamp, backend_id) = self
-                    .handles
-                    .lock()
-                    .map_err(|_| BrowserFailure::Unavailable)?
+                let (stamp, backend_id) = held(&self.handles)?
                     .get(action.handle().token())
                     .copied()
                     .ok_or(BrowserFailure::StaleHandle)?;
@@ -324,42 +300,23 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
     }
 }
 
-pub(crate) fn combine_snapshot_text(main: String, embedded: &str, max_bytes: usize) -> String {
-    if embedded.is_empty() {
-        return truncate_utf8(&main, max_bytes).to_owned();
-    }
-    let sep = if main.is_empty() { "" } else { "\n\n" };
-    let reserve = embedded.len().saturating_add(sep.len()).min(max_bytes / 2);
-    let main_cap = max_bytes.saturating_sub(reserve);
-    let mut out = if main.len() > main_cap {
-        truncate_utf8(&main, main_cap).to_owned()
-    } else {
-        main
+fn held<R>(value: &Mutex<R>) -> Result<MutexGuard<'_, R>, BrowserFailure> {
+    value.lock().map_err(|_| BrowserFailure::Unavailable)
+}
+
+fn combine_snapshot_text(main: &str, embedded: &str, max_bytes: usize) -> String {
+    let separator = |main: &str| match main.is_empty() || embedded.is_empty() {
+        true => "",
+        false => "\n\n",
     };
-    append_embedded_text(&mut out, embedded, max_bytes);
-    out
-}
-
-fn append_embedded_text(base: &mut String, embedded: &str, max_bytes: usize) {
-    if embedded.is_empty() || base.len() >= max_bytes {
-        return;
+    let reserve = (embedded.len() + separator(main).len()).min(max_bytes / 2);
+    let mut text = clip_utf8(main, max_bytes - reserve).to_owned();
+    let separator = separator(&text);
+    let room = max_bytes.saturating_sub(text.len() + separator.len());
+    let embedded = clip_utf8(embedded, room);
+    if !embedded.is_empty() {
+        text.push_str(separator);
+        text.push_str(embedded);
     }
-    let sep = if base.is_empty() { "" } else { "\n\n" };
-    let remaining = max_bytes.saturating_sub(base.len().saturating_add(sep.len()));
-    if remaining == 0 {
-        return;
-    }
-    let slice = truncate_utf8(embedded, remaining);
-    if !slice.is_empty() {
-        base.push_str(sep);
-        base.push_str(slice);
-    }
-}
-
-fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
-    let mut end = value.len().min(max_bytes);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    &value[..end]
+    text
 }

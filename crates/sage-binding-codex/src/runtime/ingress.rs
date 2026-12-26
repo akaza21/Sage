@@ -1,6 +1,6 @@
 use super::super::state::{AdapterError, McpListAnswer, unbounded_mcp_list};
 use super::*;
-use sage_acp_core::{Frame, request_payload_digest};
+use sage_acp_core::{Frame, MessageFields, OrAdapterError, request_payload_digest};
 use sage_acp_core::{RefusalDetail, ResourceMapper};
 use sage_acp_protocol::intent::ExternalId;
 
@@ -51,7 +51,7 @@ impl CodexRuntime {
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.last_rejection_note = None;
-        let id = sage_acp_core::response_id_for_discard(frame).ok_or(AdapterRuntimeError::Frame)?;
+        let id = sage_acp_core::response_id_for_discard(frame).or_frame()?;
         if self.reject_title_response(id) {
             return super::support::one(AdapterEvent::Absorbed);
         }
@@ -83,8 +83,7 @@ impl CodexRuntime {
         if self.poisoned {
             return Err(AdapterRuntimeError::Operation);
         }
-        let value: serde_json::Value =
-            serde_json::from_slice(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
+        let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
         if self.title_ingress(&value) {
             return one(AdapterEvent::Absorbed);
         }
@@ -110,11 +109,8 @@ impl CodexRuntime {
             );
         }
         if let Some(pending) = self.inner.fork_pending() {
-            let value: serde_json::Value =
-                serde_json::from_slice(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
-            if value.get("id").and_then(serde_json::Value::as_u64) == Some(pending)
-                && value.get("method").is_none()
-            {
+            let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
+            if value.number("id") == Some(pending) && value.get("method").is_none() {
                 let reply = super::super::state::fork_reply(&value, self.inner.bound_thread_id());
                 self.inner.complete_fork(pending).map_err(map_adapter)?;
                 if let sage_acp_core::NativeRpcReply::Forked(thread) = &reply {
@@ -125,11 +121,8 @@ impl CodexRuntime {
             }
         }
         if let Some((pending, _)) = self.inner.fork_release_pending() {
-            let value: serde_json::Value =
-                serde_json::from_slice(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
-            if value.get("id").and_then(serde_json::Value::as_u64) == Some(pending)
-                && value.get("method").is_none()
-            {
+            let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
+            if value.number("id") == Some(pending) && value.get("method").is_none() {
                 let released = value.get("result").is_some() && value.get("error").is_none();
                 let release = self
                     .inner
@@ -142,8 +135,7 @@ impl CodexRuntime {
                         .unarchive_fork(id, release.background)
                         .map_err(map_adapter)?;
                     let unarchive = AdapterEgress::new(
-                        OutboundFrame::new(request.bytes)
-                            .map_err(|_| AdapterRuntimeError::Frame)?,
+                        OutboundFrame::new(request.bytes).or_frame()?,
                         EgressToken::native_rpc_continuation(id),
                     );
                     return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![unarchive]);
@@ -159,9 +151,8 @@ impl CodexRuntime {
             }
         }
         if self.inner.child_read_pending() || self.inner.is_child_read_tombstone_id_active() {
-            let value: serde_json::Value =
-                serde_json::from_slice(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
-            if let Some(id) = value.get("id").and_then(serde_json::Value::as_u64) {
+            let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
+            if let Some(id) = value.number("id") {
                 let response = value.get("method").is_none()
                     && (value.get("result").is_some() || value.get("error").is_some());
                 if response
@@ -232,8 +223,7 @@ impl CodexRuntime {
         }
         self.record_browser_failure_diagnostic(&disposition, frame.as_bytes());
         self.observe_artifact_stream_frame(&disposition, &value);
-        let request_digest =
-            request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?;
+        let request_digest = request_payload_digest(frame).or_frame()?;
         let batch = self.translate(disposition, request_digest)?;
         if !self.inner.take_deferred_interrupt() {
             return Ok(batch);

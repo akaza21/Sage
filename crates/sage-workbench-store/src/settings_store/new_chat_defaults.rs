@@ -1,9 +1,15 @@
-use rusqlite::{Connection, OptionalExtension, params};
-use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use rusqlite::{Connection, params};
+use sage_core::error::{AppResult, refuse};
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
+use super::single_row::SingleRow;
+
+const ROW: SingleRow = SingleRow {
+    table: "new_chat_defaults",
+    columns: &["harness_id", "model_id", "effort"],
+};
 
 pub(super) const MAX_NEW_CHAT_DEFAULT_BYTES: usize = 256;
 
@@ -19,9 +25,8 @@ pub struct NewChatDefaults {
 }
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS new_chat_defaults (
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS new_chat_defaults (
            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
            harness_id TEXT NOT NULL
              CHECK (length(CAST(harness_id AS BLOB)) BETWEEN 1 AND 256),
@@ -30,9 +35,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            effort TEXT
              CHECK (effort IS NULL OR length(CAST(effort AS BLOB)) BETWEEN 1 AND 256)
          ) STRICT;",
-        )
-        .db()?;
-    Ok(())
+    )
 }
 
 fn admitted_value(field: &str, value: Option<&str>) -> AppResult<()> {
@@ -44,9 +47,9 @@ fn admitted_value(field: &str, value: Option<&str>) -> AppResult<()> {
         || value.trim() != value
         || value.chars().any(char::is_control)
     {
-        return Err(AppError::InvalidRequest(format!(
+        return refuse(format!(
             "new chat default {field} is not a valid identifier"
-        )));
+        ));
     }
     Ok(())
 }
@@ -56,61 +59,31 @@ pub(super) fn admitted_new_chat_defaults(value: &NewChatDefaults) -> AppResult<(
     admitted_value("model", value.model_id.as_deref())?;
     admitted_value("effort", value.effort.as_deref())?;
     if value.harness_id.is_none() && (value.model_id.is_some() || value.effort.is_some()) {
-        return Err(AppError::InvalidRequest(
-            "a new chat default model or effort needs its harness".into(),
-        ));
+        return refuse("a new chat default model or effort needs its harness");
     }
     Ok(())
 }
 
 impl SettingsStore {
     pub fn new_chat_defaults(&self) -> AppResult<NewChatDefaults> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let stored = connection
-            .query_row(
-                "SELECT harness_id, model_id, effort FROM new_chat_defaults WHERE singleton = 1",
-                [],
-                |row| {
-                    Ok(NewChatDefaults {
-                        harness_id: Some(row.get(0)?),
-                        model_id: row.get(1)?,
-                        effort: row.get(2)?,
-                    })
-                },
-            )
-            .optional()
-            .db()?;
+        let stored = ROW.read(&self.lock(), |row| {
+            Ok(NewChatDefaults {
+                harness_id: row.get(0)?,
+                model_id: row.get(1)?,
+                effort: row.get(2)?,
+            })
+        })?;
         Ok(stored.unwrap_or_default())
     }
 
     pub fn set_new_chat_defaults(&self, value: NewChatDefaults) -> AppResult<NewChatDefaults> {
         admitted_new_chat_defaults(&value)?;
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match value.harness_id.as_deref() {
-            None => {
-                connection
-                    .execute("DELETE FROM new_chat_defaults WHERE singleton = 1", [])
-                    .db()?;
-            }
-            Some(harness_id) => {
-                connection
-                    .execute(
-                        "INSERT INTO new_chat_defaults(singleton, harness_id, model_id, effort)
-                     VALUES (1, ?1, ?2, ?3)
-                     ON CONFLICT(singleton) DO UPDATE SET
-                       harness_id = excluded.harness_id,
-                       model_id = excluded.model_id,
-                       effort = excluded.effort",
-                        params![harness_id, value.model_id, value.effort],
-                    )
-                    .db()?;
-            }
+        let connection = self.lock();
+        if value.harness_id.is_none() {
+            connection.run("DELETE FROM new_chat_defaults WHERE singleton = 1", [])?;
+        } else {
+            let values = params![value.harness_id, value.model_id, value.effort];
+            ROW.save(&connection, values)?;
         }
         Ok(value)
     }

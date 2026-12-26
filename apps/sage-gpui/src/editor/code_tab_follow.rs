@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use gpui::{Action, Context, Focusable as _, Window};
-use gpui_component::input::{EditorState, Redo, Undo};
+use gpui_component::input::EditorState;
 
 use super::code_tab::CodeTabView;
 
@@ -23,17 +23,12 @@ impl CodeTabView {
         self.match_decorations.set(Vec::new(), cx);
         self.cursor_marks.set(Vec::new(), cx);
         self.editor.update(cx, |editor, cx| {
-            let (shown, text_now) = (editor.value(), text.clone());
-            let (old, new) = changed_ranges(&shown, &text);
-            let (selected, reversed) = (editor.selected_range(), editor.is_selection_reversed());
-            let (scroll_top, first) = (editor.scroll_y_f64(), first_line(editor, &shown));
-            editor.set_value(text, window, cx);
             if read_again {
-                let place = |offset| same_line_and_column(offset, &shown, &old, &text_now, &new);
-                let selected = place(selected.start)..place(selected.end);
-                editor.set_selected_range_with_direction(selected, reversed, cx);
-                let first = first.map(|(start, row)| (place(start), row));
-                editor.set_scroll_y_f64(scroll_top - moved_by(editor, first, &text_now), cx);
+                keep_place(editor, &text, cx, |editor, _, cx| {
+                    editor.set_value(text.clone(), window, cx);
+                });
+            } else {
+                editor.set_value(text, window, cx);
             }
         });
         self.apply_gutter_decorations(cx);
@@ -49,47 +44,22 @@ impl CodeTabView {
         }
         let text = self.document.read(cx).text.clone();
         self.editor.update(cx, |editor, cx| {
-            let shown = editor.value();
-            if shown == text {
+            if editor.value() == text {
                 return;
             }
-            let (old, new) = changed_ranges(&shown, &text);
-            let (selected, reversed) = (editor.selected_range(), editor.is_selection_reversed());
-            let (scroll_top, first) = (editor.scroll_y_f64(), first_line(editor, &shown));
-            editor.set_selected_range(old.clone(), cx);
-            editor.replace(text[new.clone()].to_owned(), window, cx);
-            if editor.value() != text {
-                editor.set_value(text.clone(), window, cx);
-            }
-            let place = |offset| same_line_and_column(offset, &shown, &old, &text, &new);
-            let selected = place(selected.start)..place(selected.end);
-            editor.set_selected_range_with_direction(selected, reversed, cx);
-            let first = first.map(|(start, row)| (place(start), row));
-            editor.set_scroll_y_f64(scroll_top - moved_by(editor, first, &text), cx);
+            keep_place(editor, &text, cx, |editor, (old, new), cx| {
+                editor.set_selected_range(old, cx);
+                editor.replace(text[new].to_owned(), window, cx);
+                if editor.value() != text {
+                    editor.set_value(text.clone(), window, cx);
+                }
+            });
         });
     }
 
-    pub(super) fn undo_in_last_edited_view(
+    pub(super) fn run_in_last_edited_view<A: Action>(
         &mut self,
-        undo: &Undo,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_in_last_edited_view(undo, window, cx);
-    }
-
-    pub(super) fn redo_in_last_edited_view(
-        &mut self,
-        redo: &Redo,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_in_last_edited_view(redo, window, cx);
-    }
-
-    fn run_in_last_edited_view(
-        &mut self,
-        action: &dyn Action,
+        action: &A,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -111,6 +81,24 @@ impl CodeTabView {
             focus.dispatch_action(action.as_ref(), window, cx);
         });
     }
+}
+
+fn keep_place(
+    editor: &mut EditorState,
+    text: &str,
+    cx: &mut Context<EditorState>,
+    change: impl FnOnce(&mut EditorState, (Range<usize>, Range<usize>), &mut Context<EditorState>),
+) {
+    let shown = editor.value();
+    let (old, new) = changed_ranges(&shown, text);
+    let (selected, reversed) = (editor.selected_range(), editor.is_selection_reversed());
+    let (scroll_top, first) = (editor.scroll_y_f64(), first_line(editor, &shown));
+    change(editor, (old.clone(), new.clone()), cx);
+    let place = |offset| same_line_and_column(offset, &shown, &old, text, &new);
+    let selected = place(selected.start)..place(selected.end);
+    editor.set_selected_range_with_direction(selected, reversed, cx);
+    let first = first.map(|(start, row)| (place(start), row));
+    editor.set_scroll_y_f64(scroll_top - moved_by(editor, first, text), cx);
 }
 
 /// Where the first line in view starts, and its row. None at the top, where new lines may show.

@@ -32,6 +32,7 @@ use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 const STACK_BELOW_PX: f32 = 960.0;
 
@@ -64,6 +65,10 @@ impl NowPage {
         self.composer.read(cx).textarea_focus_handle(cx)
     }
 
+    fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.composer_focus(cx), cx);
+    }
+
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         window: &mut Window,
@@ -80,7 +85,9 @@ impl NowPage {
         });
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |page, _, window, cx| page.sync(window, cx)),
-            cx.on_focus_lost(window, Self::take_focus),
+            cx.on_focus_lost(window, |_, window, cx| {
+                cx.defer_in(window, Self::take_idle_focus);
+            }),
         ];
         subscriptions.extend(Self::watch_absence(window, cx));
         let mut page = Self {
@@ -153,8 +160,7 @@ impl NowPage {
         if uncovered {
             cx.defer_in(window, |page, window, cx| {
                 if page.state.update(cx, |s, _| s.take_new_thread_focus()) {
-                    let composer = page.composer.read(cx).textarea_focus_handle(cx);
-                    window.focus(&composer, cx);
+                    page.focus_composer(window, cx);
                 } else {
                     page.take_idle_focus(window, cx);
                 }
@@ -199,9 +205,11 @@ impl NowPage {
         }
         let before = std::mem::replace(&mut self.model, model);
         self.sync_deck(&before, window, cx);
+        if self.focus.is_focused(window) {
+            self.take_focus(window, cx);
+        }
         if self.is_welcome() && !was_welcome && self.state.read(cx).overlay.is_none() {
-            let composer = self.composer.read(cx).textarea_focus_handle(cx);
-            window.focus(&composer, cx);
+            self.focus_composer(window, cx);
         }
         cx.notify();
     }
@@ -290,12 +298,9 @@ impl NowPage {
                     .max_w(px(744.0))
                     .mx_auto()
                     .child(
-                        div()
+                        words(12.5, palette.text_secondary, "New thread")
                             .px(px(24.0))
-                            .text_size(px(12.5))
-                            .font_medium()
-                            .text_color(palette.text_secondary)
-                            .child("New thread"),
+                            .font_medium(),
                     )
                     .child(self.composer.clone()),
             )
@@ -303,13 +308,10 @@ impl NowPage {
 }
 
 fn page_title(title: &'static str, palette: &SagePalette) -> gpui::Div {
-    div()
+    words(30.0, palette.text_primary, title)
         .flex_shrink_0()
-        .text_size(px(30.0))
         .line_height(px(38.0))
         .font_semibold()
-        .text_color(palette.text_primary)
-        .child(title)
 }
 
 impl Render for NowPage {

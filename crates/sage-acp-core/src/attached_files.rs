@@ -1,5 +1,12 @@
 const ATTACHED_FILE: &str = "[Attachment: ";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttachedFile<'a> {
+    pub label: &'a str,
+    pub kind: &'a str,
+    pub content: &'a str,
+}
+
 pub fn attached_file_part(label: &str, kind: &str, content: &str) -> String {
     let ticks = content.split(|c| c != '`').map(str::len).max();
     let fence = "`".repeat(ticks.unwrap_or_default().max(2) + 1);
@@ -8,32 +15,50 @@ pub fn attached_file_part(label: &str, kind: &str, content: &str) -> String {
 }
 
 /// Takes the files that `attached_file_part` wrote into a message out of it again.
-pub fn split_attached_files(text: &str) -> (String, Vec<String>) {
-    let (mut own, mut files) = (Vec::new(), Vec::new());
-    let mut lines = text.lines();
-    while let Some(line) = lines.next() {
-        let mut rest = lines.clone();
-        let file = line
-            .strip_prefix(ATTACHED_FILE)
-            .and_then(|line| line.rsplit_once(" ("))
-            .filter(|_| {
-                rest.next().is_some_and(|fence| {
-                    fence.len() > 2
-                        && fence.bytes().all(|byte| byte == b'`')
-                        && rest.any(|line| line == fence)
-                })
-            });
-        if let Some((label, _)) = file {
-            files.push(label.to_owned());
-            lines = rest;
+pub fn split_attached_files(text: &str) -> (String, Vec<AttachedFile<'_>>) {
+    let (mut own, mut files) = (String::new(), Vec::new());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some((file, after)) = leading_file(rest) {
+            files.push(file);
+            rest = after;
         } else {
-            own.push(line);
+            let end = rest.find('\n').map_or(rest.len(), |at| at + 1);
+            own.push_str(&rest[..end]);
+            rest = &rest[end..];
         }
     }
-    if files.is_empty() {
-        return (text.to_owned(), files);
+    if !files.is_empty() {
+        own.truncate(own.trim_end().len());
     }
-    (own.join("\n").trim_end().to_owned(), files)
+    (own, files)
+}
+
+fn leading_file(text: &str) -> Option<(AttachedFile<'_>, &str)> {
+    let (name, rest) = text.strip_prefix(ATTACHED_FILE)?.split_once('\n')?;
+    let (label, kind) = name.strip_suffix(")]")?.rsplit_once(" (")?;
+    let fence = &rest[..rest.find(|c| c != '`')?];
+    let content = rest[fence.len()..].strip_prefix('\n')?;
+    if fence.len() < 3 {
+        return None;
+    }
+    let end = format!("\n{fence}");
+    content.match_indices(&end).find_map(|(at, _)| {
+        let after = &content[at + end.len()..];
+        let after = match after.strip_prefix('\n') {
+            None if !after.is_empty() => return None,
+            after => after.unwrap_or_default(),
+        };
+        let content = &content[..at];
+        Some((
+            AttachedFile {
+                label,
+                kind,
+                content,
+            },
+            after,
+        ))
+    })
 }
 
 /// Keeps only the names of attached files. Messages from before the fence do not
@@ -50,7 +75,7 @@ pub fn without_attached_content(text: &str) -> String {
         kept.push_str("\n[…]");
     }
     for file in files {
-        kept.push_str(&format!("\n{ATTACHED_FILE}{file}]"));
+        kept.push_str(&format!("\n{ATTACHED_FILE}{}]", file.label));
     }
     kept
 }

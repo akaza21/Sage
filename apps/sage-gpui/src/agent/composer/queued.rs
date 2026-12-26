@@ -1,18 +1,20 @@
 //! Composer text helpers, popover anchor placement, and Full Access confirmation card.
 
 use gpui::{
-    AnyElement, App, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
+    AnyElement, App, Div, Entity, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
-use gpui_component::{Icon, h_flex};
+use gpui_component::{StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_core::text::clip_utf8;
 
 use super::{ComposerPopover, ComposerView};
 use crate::agent::ChatSlot;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, composer::file_mention};
 use crate::theme::SagePalette;
+use crate::ui::{KeyboardStop as _, Named as _, picks, tinted_icon, words};
 
 const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(810.0);
 
@@ -33,10 +35,7 @@ pub(super) fn set_textarea_value_at_cursor(
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
-    let mut pos = cursor_byte.min(text.len());
-    while pos > 0 && !text.is_char_boundary(pos) {
-        pos -= 1;
-    }
+    let pos = clip_utf8(&text, cursor_byte).len();
     ta.update(cx, |state, cx| {
         state.set_value(text, window, cx);
         state.set_selected_range(pos..pos, cx);
@@ -49,27 +48,15 @@ pub(super) fn replace_mention_at_cursor(
     rel_path: &str,
 ) -> (String, usize) {
     let token = file_mention(rel_path);
-    if let Some((start, end, _)) = super::dispatch::extract_mention_at_cursor(cur, cursor_byte) {
-        let mut out = String::with_capacity(cur.len() - (end - start) + token.len());
-        out.push_str(&cur[..start]);
-        out.push_str(&token);
-        let tail = &cur[end..];
-        let trimmed_tail = tail.strip_prefix(' ').unwrap_or(tail);
-        out.push_str(trimmed_tail);
-        return (out, start + token.len());
-    }
-    match cur.rfind('@') {
-        Some(pos) => {
-            let out = format!("{}{token}", &cur[..pos]);
-            let next_cursor = pos + token.len();
-            (out, next_cursor)
-        }
-        None => {
-            let out = format!("{cur}{token}");
-            let next_cursor = out.len();
-            (out, next_cursor)
-        }
-    }
+    let at_cursor = super::inline_popovers::extract_mention_at_cursor(cur, cursor_byte);
+    let (start, end) = at_cursor.map_or_else(
+        || (cur.rfind('@').unwrap_or(cur.len()), cur.len()),
+        |(start, end, _)| (start, end),
+    );
+    let tail = &cur[end..];
+    let tail = tail.strip_prefix(' ').unwrap_or(tail);
+    let replaced = format!("{}{token}{tail}", &cur[..start]);
+    (replaced, start + token.len())
 }
 
 pub(super) fn replace_mention_in_draft(cur: &str, rel_path: &str) -> String {
@@ -129,17 +116,13 @@ pub(super) fn render_popover_anchor(
         pop_kind,
         Some(ComposerPopover::Slash | ComposerPopover::Mention | ComposerPopover::Carried)
     );
-    let left_offset = if narrow {
-        0.0
-    } else {
-        match pop_kind {
-            Some(ComposerPopover::Model) => 16.0,
-            Some(ComposerPopover::Device) => 6.0,
-            Some(ComposerPopover::Project) => 76.0,
-            Some(ComposerPopover::Branch) => 140.0,
-            Some(ComposerPopover::Context) => 140.0,
-            _ => 0.0,
-        }
+    let left_offset = match pop_kind {
+        _ if narrow => 0.0,
+        Some(ComposerPopover::Model) => 16.0,
+        Some(ComposerPopover::Device) => 6.0,
+        Some(ComposerPopover::Project) => 76.0,
+        Some(ComposerPopover::Branch | ComposerPopover::Context) => 140.0,
+        _ => 0.0,
     };
     let anchor = edge
         .absolute()
@@ -164,24 +147,50 @@ pub(super) fn render_full_access_confirm(
     chat_key: &str,
     slot_tag: &str,
     palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let (cancel_c, ok_st, ok_c, ckey) = (
-        composer.clone(),
-        state.clone(),
-        composer.clone(),
-        chat_key.to_owned(),
-    );
-    let hover_bg = palette.row_hover;
-    let hover_border = palette.hairline_strong;
-    let hover_text = palette.text_primary;
-    let warn_hover = palette.warning.opacity(0.9);
+    let chat_key = chat_key.to_owned();
+    let (hover, warn_hover) = (*palette, palette.warning.opacity(0.9));
     let sheen = if palette.is_dark {
         hsla(0.0, 0.0, 1.0, 0.14)
     } else {
         hsla(0.0, 0.0, 0.0, 0.12)
     };
+    let button = |name: &str, label: &'static str, color, pad| {
+        words(12.0, color, label)
+            .named(format!("acc-full-{name}-{slot_tag}"))
+            .h(px(28.0))
+            .px(px(pad))
+            .rounded(px(6.0))
+            .border_1()
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .menu_stop(label, palette)
+            .font_medium()
+    };
+    let cancel = button("no", "Cancel", palette.text_secondary, 11.0)
+        .border_color(palette.hairline)
+        .hover(move |button| {
+            button
+                .bg(hover.row_hover)
+                .border_color(hover.hairline_strong)
+                .text_color(hover.text_primary)
+        })
+        .on_click(picks(composer, |c, _, cx| {
+            c.confirm_full_access = false;
+            cx.notify();
+        }));
+    let allow = button("yes", "Enable Full Access", palette.text_inverse, 12.0)
+        .bg(palette.warning)
+        .border_color(sheen)
+        .hover(move |button| button.bg(warn_hover))
+        .on_click(picks(composer, move |c, window, cx| {
+            c.choose_access_mode(&chat_key, SessionAccessMode::FullAccess, window, cx);
+        }));
+    let warning = format!(
+        "{harness_name} will run shell commands, edit files, and call MCP tools without asking for approval."
+    );
     popover_surface(palette)
         .w(px(360.0))
         .max_w_full()
@@ -191,95 +200,27 @@ pub(super) fn render_full_access_confirm(
             h_flex()
                 .gap(px(7.0))
                 .items_center()
+                .child(tinted_icon(AssetIcon::ShieldAlert, 15.0, palette.warning))
                 .child(
-                    Icon::new(AssetIcon::ShieldAlert)
-                        .size(px(15.0))
-                        .text_color(palette.warning),
-                )
-                .child(
-                    div()
+                    words(13.0, palette.warning, "Allow full unrestricted access?")
                         .flex_1()
                         .min_w_0()
                         .whitespace_normal()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.warning)
-                        .child("Allow full unrestricted access?"),
+                        .font_semibold(),
                 ),
         )
         .child(
-            div()
-                .text_size(px(12.0))
+            words(12.0, palette.text_secondary, warning)
                 .line_height(px(17.0))
-                .text_color(palette.text_secondary)
-                .whitespace_normal()
-                .child(format!(
-                    "{harness_name} will run shell commands, edit files, and call MCP tools without asking for approval."
-                )),
+                .whitespace_normal(),
         )
         .child(
             h_flex()
                 .justify_end()
                 .gap(px(8.0))
                 .pt(px(4.0))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("acc-full-no-{slot_tag}")))
-                        .h(px(28.0))
-                        .px(px(11.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(palette.hairline)
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_secondary)
-                        .hover(move |s| {
-                            s.bg(hover_bg)
-                                .border_color(hover_border)
-                                .text_color(hover_text)
-                        })
-                        .on_click(move |_, _, cx| {
-                            cancel_c.update(cx, |c, cx| {
-                                c.confirm_full_access = false;
-                                cx.notify();
-                            });
-                        })
-                        .child("Cancel"),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("acc-full-yes-{slot_tag}")))
-                        .h(px(28.0))
-                        .px(px(12.0))
-                        .rounded(px(6.0))
-                        .bg(palette.warning)
-                        .border_1()
-                        .border_color(sheen)
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_inverse)
-                        .hover(move |s| s.bg(warn_hover))
-                        .on_click(move |_, win, cx| {
-                            ok_st.update(cx, |s, cx| {
-                                s.select_access_mode_for_chat(
-                                    &ckey,
-                                    Some(SessionAccessMode::FullAccess),
-                                    cx,
-                                );
-                            });
-                            ok_c.update(cx, |c, cx| {
-                                c.access_change_notice = None;
-                                c.close_popover(win, cx);
-                            });
-                        })
-                        .child("Enable Full Access"),
-                ),
+                .child(cancel)
+                .child(allow),
         )
         .into_any_element()
 }

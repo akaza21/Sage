@@ -1,21 +1,24 @@
+use sage_core::sync::lock;
 use std::{
     sync::{Arc, atomic::AtomicU64},
     time::Instant,
 };
 
-use crate::service::{CodexSessionError, live_lanes::Lane};
+use crate::service::{CodexLaunchSetupError, CodexSessionError, live_lanes::Lane};
 use sage_acp_core::NativeResourceMapper;
 use sage_acp_runtime::{
-    ActivationProcessDriver, ActivationPump, CoordinatorActivationJournal, DriverClock,
-    DriverMailbox, FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort,
-    RuntimeHost, SendCoordinator, SystemDriverClock,
+    ActivationPump, CoordinatorActivationJournal, DriverClock, DriverMailbox,
+    FirstTurnWorkerContext, LiveRunnerHandle, ProcessLivePort, RuntimeHost, SendCoordinator,
+    SystemDriverClock,
 };
-use sage_acp_store::{ActivateSessionCommand, ActivationAbortCategory};
+use sage_acp_store::ActivateSessionCommand;
 
 use super::{
     helpers::{LAUNCH_ALLOWANCE, map_slot_error, observe_runner, recovery_required},
     shared::AcquiredCodexPipes,
-    types::{ActivationAbortIntent, DatabaseAuthority, PendingCodexRecovery},
+    types::{
+        ActivationAbortIntent, CodexActivationDriver, DatabaseAuthority, PendingCodexRecovery,
+    },
 };
 
 impl Lane<'_> {
@@ -85,43 +88,34 @@ impl Lane<'_> {
         let mailbox = match DriverMailbox::new() {
             Ok(mailbox) => Arc::new(mailbox),
             Err(_) => {
-                return self
+                return Err(self
                     .abort_pre_runner(
                         &abort,
                         session_lease,
                         &mut stdin,
                         &control,
                         cleanup_deadline,
-                        ActivationAbortCategory::AssemblyFailure,
-                        super::super::CodexLaunchSetupError::Mailbox,
+                        CodexLaunchSetupError::Mailbox,
                         Some(active),
                     )
-                    .await;
+                    .await);
             }
         };
-        prepared
-            .runtime
-            .attach_commands(abort.owner.clone(), Arc::clone(&self.runtime.commands));
-        prepared
-            .runtime
-            .attach_mcp(abort.owner.clone(), Arc::clone(&self.runtime.mcp));
-        prepared
-            .runtime
-            .attach_config(abort.owner.clone(), Arc::clone(&self.runtime.config));
-        prepared
-            .runtime
-            .attach_goal(abort.owner.clone(), Arc::clone(&self.runtime.goal));
-        prepared
-            .runtime
-            .attach_usage(abort.owner.clone(), Arc::clone(&self.runtime.usage));
-        prepared
-            .runtime
-            .observe_usage(crate::service::usage::quota_observer(
-                self.database.clone(),
-                binding_id.clone(),
-                std::sync::Arc::clone(&self.quota_changed),
-            ));
-        prepared.runtime.attach_catalog_capabilities(
+        let (runtime, slot) = (&mut prepared.runtime, &self.runtime);
+        let channels = sage_acp_core::RuntimeChannels {
+            commands: Arc::clone(&slot.commands),
+            mcp: Arc::clone(&slot.mcp),
+            config: Arc::clone(&slot.config),
+            goal: Arc::clone(&slot.goal),
+            usage: Arc::clone(&slot.usage),
+        };
+        runtime.attach_channels(abort.owner.clone(), channels);
+        runtime.observe_usage(crate::service::usage::quota_observer(
+            self.database.clone(),
+            binding_id.clone(),
+            Arc::clone(&self.quota_changed),
+        ));
+        runtime.attach_catalog_capabilities(
             super::super::catalog_capabilities::CatalogCapabilities::new(
                 abort.owner.clone(),
                 (
@@ -139,7 +133,7 @@ impl Lane<'_> {
             Arc::clone(&self.title_admission),
         )
         .with_preferences(self.title_settings(), binding_id);
-        prepared.runtime.attach_titles(titles);
+        runtime.attach_titles(titles);
         let pump = match ActivationPump::new_retained(
             prepared.runtime,
             CoordinatorActivationJournal::new(session_lease),
@@ -147,27 +141,25 @@ impl Lane<'_> {
             prepared.intent,
         ) {
             Ok(pump) => pump,
-            Err(error) => {
-                let (_, journal, _, _) = *error;
+            Err(journal) => {
                 let session_lease = journal
                     .into_pending_lease()
                     .map_err(|_| recovery_required("pump assembly kept the lease"))?;
-                return self
+                return Err(self
                     .abort_pre_runner(
                         &abort,
                         session_lease,
                         &mut stdin,
                         &control,
                         cleanup_deadline,
-                        ActivationAbortCategory::AssemblyFailure,
-                        super::super::CodexLaunchSetupError::PumpAssembly,
+                        CodexLaunchSetupError::PumpAssembly,
                         Some(active),
                     )
-                    .await;
+                    .await);
             }
         };
         let clock = Arc::new(SystemDriverClock) as Arc<dyn DriverClock>;
-        let activation = match ActivationProcessDriver::new_retained(
+        let activation = match CodexActivationDriver::new_retained(
             pump,
             stdin,
             control.clone(),
@@ -176,99 +168,70 @@ impl Lane<'_> {
         ) {
             Ok(activation) => activation,
             Err(failure) => {
-                let (mut pump, mut stdin, control, _, _, _) = *failure;
+                let (mut pump, mut stdin, control) = *failure;
                 pump.force_teardown();
-                let teardown = match pump.try_into_teardown_parts() {
-                    Ok(teardown) => teardown,
-                    Err(_) => {
-                        return Err(recovery_required("driver assembly kept its parts"));
-                    }
+                let Ok(stopped) = pump.try_into_stopped_parts() else {
+                    return Err(recovery_required("driver assembly kept its parts"));
                 };
-                let (_, journal, _) = teardown.into_parts();
-                let session_lease = journal
+                let session_lease = stopped
+                    .journal
                     .into_teardown_lease()
                     .map_err(|_| recovery_required("driver assembly kept the lease"))?;
-                return self
+                return Err(self
                     .abort_pre_runner(
                         &abort,
                         session_lease,
                         &mut stdin,
                         &control,
                         cleanup_deadline,
-                        ActivationAbortCategory::AssemblyFailure,
-                        super::super::CodexLaunchSetupError::DriverAssembly,
+                        CodexLaunchSetupError::DriverAssembly,
                         Some(active),
                     )
-                    .await;
+                    .await);
             }
         };
         let runner = LiveRunnerHandle::new(Arc::clone(&mailbox), control);
-        #[cfg(test)]
-        let finish_park_failure = {
-            let mut failure = self
-                .runtime_port_finish_park_failure
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            std::mem::take(&mut *failure)
-        };
-        #[cfg(test)]
-        let port = if finish_park_failure {
-            let mut port = ProcessLivePort::new_managed(abort.owner.clone(), Arc::clone(&runner));
-            port.set_finish_park_failure();
-            port
-        } else {
-            ProcessLivePort::new_managed(abort.owner.clone(), Arc::clone(&runner))
-        };
-        #[cfg(not(test))]
         let port = ProcessLivePort::new_managed(abort.owner.clone(), Arc::clone(&runner));
-        let host = match RuntimeHost::start_with_shutdown_recovery(
-            LiveRuntimeEngine::new(port),
-            Arc::clone(&runner),
-        ) {
+        #[cfg(test)]
+        let port = {
+            let mut port = port;
+            if std::mem::take(&mut *lock(&self.runtime_port_finish_park_failure)) {
+                port.set_finish_park_failure();
+            }
+            port
+        };
+        let host = match RuntimeHost::start_with_shutdown_recovery(port, Arc::clone(&runner)) {
             Ok(host) => Arc::new(host),
             Err(_) => {
-                return self
+                return Err(self
                     .abort_driver_before_runner(
                         &abort,
                         activation,
                         cleanup_deadline,
-                        ActivationAbortCategory::AssemblyFailure,
-                        super::super::CodexLaunchSetupError::HostAssembly,
+                        CodexLaunchSetupError::HostAssembly,
                         None,
                         Some(active),
                     )
-                    .await;
+                    .await);
             }
         };
-        if host.activate(abort.owner.clone()).is_err() {
-            return self
+        let refused = if host.activate(abort.owner.clone()).is_err() {
+            Some(CodexLaunchSetupError::HostActivation)
+        } else {
+            let slot = self.runtime.finish_start(&abort.owner, Arc::clone(&host));
+            slot.err().map(|_| CodexLaunchSetupError::RuntimeSlot)
+        };
+        if let Some(setup) = refused {
+            return Err(self
                 .abort_driver_before_runner(
                     &abort,
                     activation,
                     cleanup_deadline,
-                    ActivationAbortCategory::AssemblyFailure,
-                    super::super::CodexLaunchSetupError::HostActivation,
-                    Some((Arc::clone(&host), false)),
+                    setup,
+                    Some((host, false)),
                     Some(active),
                 )
-                .await;
-        }
-        if self
-            .runtime
-            .finish_start(&abort.owner, Arc::clone(&host))
-            .is_err()
-        {
-            return self
-                .abort_driver_before_runner(
-                    &abort,
-                    activation,
-                    cleanup_deadline,
-                    ActivationAbortCategory::AssemblyFailure,
-                    super::super::CodexLaunchSetupError::RuntimeSlot,
-                    Some((Arc::clone(&host), false)),
-                    Some(active),
-                )
-                .await;
+                .await);
         }
         let context = FirstTurnWorkerContext {
             owner: abort.owner.clone(),
@@ -296,13 +259,10 @@ impl Lane<'_> {
             operation_deadline,
             cleanup_deadline,
         ) {
-            let active = active
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            return self
+            let active = lock(&active).take();
+            return Err(self
                 .recover_runner_start(&abort, failure, host, runner, active)
-                .await;
+                .await);
         }
         observe_runner(
             &self.runtime,
@@ -310,18 +270,20 @@ impl Lane<'_> {
             &runner,
             &self.codex_recovery,
             Arc::clone(&active),
-            Arc::clone(&self.file_stages),
             self.app_host().cloned(),
             #[cfg(any(debug_assertions, feature = "diagnostics"))]
             Arc::clone(&self.codex_runtime_identity),
         );
         if self.runtime.publish_start(&abort.owner).is_err() {
-            let _ = self.runtime.mark_recovery(&abort.owner);
-            self.retain_codex_recovery(PendingCodexRecovery::Runner {
+            let recovery = PendingCodexRecovery::Runner {
                 owner: abort.owner.clone(),
                 runner,
-            });
-            return Err(recovery_required("started runtime was not published"));
+            };
+            return Err(self.needs_recovery(
+                &abort.owner,
+                recovery,
+                "started runtime was not published",
+            ));
         }
         #[cfg(any(debug_assertions, feature = "diagnostics"))]
         if let Some(tree_control) = runner.control() {

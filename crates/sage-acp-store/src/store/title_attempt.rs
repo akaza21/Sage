@@ -4,18 +4,24 @@
 //! a claim and at most one preemption fact (at most six facts for the chat).
 //! Claims fail closed on errors or process exit; only foreground preemption
 //! explicitly returns a claim to pending.
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
+use sage_core::text::clip_utf8;
 use sage_db::database::Database;
 
-use super::{StoreError, facts};
+use super::{
+    StoreError,
+    facts::{SessionWrite, owner_params, projection_from_i64},
+    owner::Owner,
+    rows::{Rows, row},
+};
 
 const CLAIM: &str = "chatTitleAttempt";
 const LIVE_TURN_STATES: &str = "'queued','sending','running','waitingModel','waitingTool','waitingApproval','waitingUser','completed'";
 // Every title marker is anchored to the first exchange. This lookup seeks
 // idx_session_facts_turn rather than scanning the whole Chat fact history.
 pub(super) const LATEST_SQL: &str =
-    "SELECT session_id,json_extract(payload_json,'$.state'),json_extract(payload_json,'$.token'),
+    "SELECT session_id,json_extract(payload_json,'$.state')='pending',json_extract(payload_json,'$.token'),
          COALESCE(json_extract(payload_json,'$.tries'),3) FROM session_facts
          WHERE session_id=?1 AND turn_id=?2 AND kind=?3 ORDER BY sequence DESC LIMIT 1";
 
@@ -91,15 +97,12 @@ fn claim_with_timing(
         .map_err(|_| StoreError::Corrupt("title storage"))?;
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let row: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT title,title_source FROM chats c WHERE project_id=?1 AND id=?2
+    let row: Option<(String, String)> = transaction.maybe(
+        "SELECT title,title_source FROM chats c WHERE project_id=?1 AND id=?2
          AND title_source IN ('default','prompt')
          AND EXISTS(SELECT 1 FROM chat_tabs WHERE project_id=c.project_id AND chat_id=c.id)",
-            params![owner.project_id.as_str(), owner.chat_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
+        params![owner.project_id.as_str(), owner.chat_id.as_str()],
+    )?;
     let Some((title, source)) = row else {
         return Ok(TitleClaim::Stopped);
     };
@@ -119,13 +122,10 @@ fn claim_with_timing(
         )
         .to_owned(),
     };
-    let first: Option<String> = transaction
-        .query_row(
-            &first_sql,
-            params![owner.project_id.as_str(), owner.chat_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let first: Option<String> = transaction.maybe(
+        &first_sql,
+        params![owner.project_id.as_str(), owner.chat_id.as_str()],
+    )?;
     let Some(first) = first else {
         return Ok(TitleClaim::Stopped);
     };
@@ -177,14 +177,12 @@ fn claim_with_timing(
     // SQLite clips the first user prompt before it crosses the native boundary.
     // Auto-titles summarize only the user's first message, never assistant replies/refusals.
     let user: Option<String> = transaction
-        .query_row(
+        .maybe(
             "SELECT substr(json_extract(payload_json,'$.payload.text'),1,2048) FROM items
              WHERE turn_id=?1 AND session_id=?2 AND origin='primary' AND kind='text'
              AND lifecycle='completed' AND ordinal=0 ORDER BY ordinal ASC LIMIT 1",
             params![attempt.anchor.as_str(), attempt.owner.session_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?
+        )?
         .flatten();
     let Some(user) = user else {
         return Ok(TitleClaim::Stopped);
@@ -193,11 +191,10 @@ fn claim_with_timing(
         return Ok(TitleClaim::Stopped);
     }
     let mut attempt = attempt;
-    let pictures: u32 = transaction.query_row(
+    let pictures: u32 = transaction.one(
         "SELECT count(*) FROM items WHERE turn_id=?1 AND session_id=?2 AND origin='primary'
          AND kind='image' AND json_extract(payload_json,'$.payload.source')='user'",
         params![attempt.anchor.as_str(), attempt.owner.session_id.as_str()],
-        |row| row.get(0),
     )?;
     let attached = if pictures == 0 {
         String::new()
@@ -206,7 +203,7 @@ fn claim_with_timing(
     };
     attempt.input = format!(
         "Name the chat that starts with the message below. Do not answer it.{attached}\n\nUser:\n{}",
-        prefix(&user, 2000)
+        clip_utf8(&user, 2000)
     );
     append_state(
         &transaction,
@@ -221,11 +218,13 @@ fn claim_with_timing(
     })
 }
 
-struct AttemptState {
-    session: String,
-    pending: bool,
-    token: String,
-    tries: u8,
+row! {
+    struct AttemptState {
+        session: String,
+        pending: bool,
+        token: String,
+        tries: u8,
+    }
 }
 
 fn latest(
@@ -233,20 +232,16 @@ fn latest(
     owner: &RuntimeOwner,
     anchor: &str,
 ) -> Result<Option<AttemptState>, StoreError> {
-    Ok(connection
-        .query_row(
-            LATEST_SQL,
-            params![owner.session_id.as_str(), anchor, CLAIM],
-            |row| {
-                Ok(AttemptState {
-                    session: row.get(0)?,
-                    pending: row.get::<_, String>(1)? == "pending",
-                    token: row.get(2)?,
-                    tries: row.get(3)?,
-                })
-            },
-        )
-        .optional()?)
+    Ok(connection.maybe(
+        LATEST_SQL,
+        params![owner.session_id.as_str(), anchor, CLAIM],
+    )?)
+}
+
+impl TitleAttempt {
+    fn owner(&self) -> Owner<'_> {
+        Owner::from(&self.owner)
+    }
 }
 
 fn append_state(
@@ -257,24 +252,17 @@ fn append_state(
     let payload =
         serde_json::json!({"state":state,"token":attempt.token,"tries":attempt.tries}).to_string();
     // Claiming is invisible metadata and does not invalidate a racing send.
-    let current: i64 = transaction.query_row(
+    let current: i64 = transaction.one(
         "SELECT projection_revision FROM chats WHERE id=?1",
         [attempt.owner.chat_id.as_str()],
-        |row| row.get(0),
     )?;
-    let revision = facts::projection_from_i64(current)?;
-    facts::append_fact_payload(
+    SessionWrite {
         transaction,
-        attempt.owner.project_id.as_str(),
-        attempt.owner.chat_id.as_str(),
-        attempt.owner.session_id.as_str(),
-        Some(attempt.anchor.as_str()),
-        CLAIM,
-        &payload,
-        revision,
-        sage_core::time::now_millis(),
-    )?;
-    Ok(())
+        owner: attempt.owner().with_turn(attempt.anchor.as_str()),
+        projection: projection_from_i64(current)?,
+        now_millis: sage_core::time::now_millis(),
+    }
+    .fact(CLAIM, &payload)
 }
 
 pub fn preempt(database: &Database, attempt: &TitleAttempt) -> Result<bool, StoreError> {
@@ -306,28 +294,16 @@ pub fn next_completion(
          AND ordinal >= (SELECT ordinal FROM turns WHERE id=?3)
          ORDER BY ordinal DESC LIMIT 1"
     };
-    let next: Option<String> = database
-        .connection()
-        .query_row(
-            sql,
-            params![
-                attempt.owner.session_id.as_str(),
-                attempt.owner.runtime_epoch.get() as i64,
-                attempt.completed_turn.as_str()
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let next: Option<String> = database.connection().maybe(
+        sql,
+        params![
+            attempt.owner.session_id.as_str(),
+            attempt.owner.runtime_epoch.get() as i64,
+            attempt.completed_turn.as_str()
+        ],
+    )?;
     next.map(|id| SageTurnId::parse(id).map_err(|_| StoreError::Corrupt("title retry turn")))
         .transpose()
-}
-
-pub(crate) fn prefix(text: &str, bytes: usize) -> &str {
-    let mut end = text.len().min(bytes);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 // Runtime ownership belongs to the running epoch. The first exchange belongs
@@ -350,18 +326,14 @@ fn anchor_valid(connection: &Connection, attempt: &TitleAttempt) -> Result<bool,
          AND EXISTS(SELECT 1 FROM chat_tabs WHERE project_id=c.project_id AND chat_id=c.id))",
         super::turn_undo::visible_turn!("t.session_id", "t.id")
     );
-    Ok(connection.query_row(
+    Ok(connection.one(
         &sql,
-        params![
-            attempt.owner.project_id.as_str(),
-            attempt.owner.chat_id.as_str(),
-            attempt.owner.session_id.as_str(),
-            attempt.owner.runtime_epoch.get() as i64,
+        owner_params![
+            attempt.owner,
             attempt.anchor.as_str(),
             attempt.title,
             attempt.source
         ],
-        |row| row.get(0),
     )?)
 }
 
@@ -413,19 +385,9 @@ pub fn apply_existing(
         sage_acp_core::chat_display_title(&title),
         now,
     )?;
-    let revision = facts::next_projection_revision(
-        &transaction,
-        attempt.owner.project_id.as_str(),
-        attempt.owner.chat_id.as_str(),
-    )?;
-    facts::publish_send_neutral_projection(
-        &transaction,
-        attempt.owner.project_id.as_str(),
-        attempt.owner.chat_id.as_str(),
-        attempt.owner.session_id.as_str(),
-        revision,
-        now,
-    )?;
+    let write = SessionWrite::begin(&transaction, attempt.owner(), now)?;
+    write.publish_send_neutral()?;
+    let revision = write.projection;
     transaction.commit()?;
     Ok(Some(revision))
 }

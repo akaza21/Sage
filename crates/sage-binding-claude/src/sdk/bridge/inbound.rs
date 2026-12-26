@@ -1,4 +1,4 @@
-use sage_acp_core::NativeRpcReply;
+use sage_acp_core::{MessageFields, NativeRpcReply};
 use serde_json::{Value, json};
 
 use super::{
@@ -17,7 +17,7 @@ impl SdkBridge {
     pub(in crate::sdk) fn inbound(&mut self, sdk: &Value) -> Result<Inbound, BridgeError> {
         let mut inbound = Inbound::default();
         let nested = !sdk.get("parent_tool_use_id").is_none_or(Value::is_null);
-        let kind = sdk.get("type").and_then(Value::as_str);
+        let kind = sdk.text("type");
         if !nested && !self.observe_run(sdk, &mut inbound) {
             return Ok(inbound);
         }
@@ -56,15 +56,11 @@ impl SdkBridge {
         response: &Value,
         inbound: &mut Inbound,
     ) -> Result<(), BridgeError> {
-        let request_id = response
-            .get("request_id")
-            .and_then(Value::as_str)
-            .ok_or(BridgeError::Frame)?;
+        let request_id = response.text("request_id").ok_or(BridgeError::Frame)?;
         let pending = self.answered_request(request_id)?;
-        if response.get("subtype").and_then(Value::as_str) != Some("success") {
+        if response.text("subtype") != Some("success") {
             let message = response
-                .get("error")
-                .and_then(Value::as_str)
+                .text("error")
                 .unwrap_or("Claude Code refused the request");
             if let Some(kind) = pending.failed_kind() {
                 inbound.events.push(BridgeEvent::PendingFailed {
@@ -162,12 +158,9 @@ impl SdkBridge {
     }
 
     fn control_request(&mut self, sdk: &Value, inbound: &mut Inbound) -> Result<(), BridgeError> {
-        let request_id = sdk
-            .get("request_id")
-            .and_then(Value::as_str)
-            .ok_or(BridgeError::Frame)?;
+        let request_id = sdk.text("request_id").ok_or(BridgeError::Frame)?;
         let request = &sdk["request"];
-        match request.get("subtype").and_then(Value::as_str) {
+        match request.text("subtype") {
             Some("can_use_tool") => self.can_use_tool(request_id, request, inbound),
             Some("elicitation") => {
                 self.elicitation(request_id, request, inbound);
@@ -185,7 +178,7 @@ impl SdkBridge {
 
     fn stream_event(&mut self, event: &Value, inbound: &mut Inbound) {
         self.observe_artifact_stream_event(event, inbound);
-        match event.get("type").and_then(Value::as_str) {
+        match event.text("type") {
             Some("message_start") => {
                 if let Some(id) = event.pointer("/message/id").and_then(Value::as_str) {
                     if self.streamed.len() >= RECENT_STREAMED_MESSAGES {
@@ -197,16 +190,12 @@ impl SdkBridge {
             Some("content_block_start") => self.stream_tool_block_start(event, inbound),
             Some("content_block_delta") => {
                 let delta = &event["delta"];
-                match delta.get("type").and_then(Value::as_str) {
+                match delta.text("type") {
                     Some("text_delta") => {
-                        let Some(text) = delta
-                            .get("text")
-                            .and_then(Value::as_str)
-                            .filter(|text| !text.is_empty())
-                        else {
+                        let Some(text) = delta.text("text").filter(|text| !text.is_empty()) else {
                             return;
                         };
-                        let block = event.get("index").and_then(Value::as_u64);
+                        let block = event.number("index");
                         let item_id = match (self.streamed.back(), block) {
                             (Some(message), Some(block)) => Some(format!("{message}:{block}")),
                             _ => None,
@@ -218,10 +207,9 @@ impl SdkBridge {
                         });
                     }
                     Some("thinking_delta") => {
-                        let text = delta.get("thinking").and_then(Value::as_str).unwrap_or("");
+                        let text = delta.text("thinking").unwrap_or("");
                         let estimated_tokens = delta
-                            .get("estimated_tokens")
-                            .and_then(Value::as_u64)
+                            .number("estimated_tokens")
                             .and_then(|n| u32::try_from(n).ok())
                             .filter(|&n| n > 0);
                         if text.is_empty() && estimated_tokens.is_none() {
@@ -240,30 +228,19 @@ impl SdkBridge {
     }
 
     fn assistant(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        if let Some(kind) = sdk
-            .get("error")
-            .and_then(Value::as_str)
-            .and_then(AuthFailureKind::parse)
-        {
+        if let Some(kind) = sdk.text("error").and_then(AuthFailureKind::parse) {
             self.auth_error = Some(kind);
         }
         let message = &sdk["message"];
         self.track_context(&message["usage"], inbound);
         let streamed = message
-            .get("id")
-            .and_then(Value::as_str)
+            .text("id")
             .is_some_and(|id| self.streamed.iter().any(|streamed| streamed == id));
-        let message_id = message.get("id").and_then(Value::as_str);
-        for (index, block) in message
-            .get("content")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            match block.get("type").and_then(Value::as_str) {
+        let message_id = message.text("id");
+        for (index, block) in message.list("content").into_iter().flatten().enumerate() {
+            match block.text("type") {
                 Some("text") if !streamed => {
-                    if let Some(text) = block.get("text").and_then(Value::as_str) {
+                    if let Some(text) = block.text("text") {
                         inbound.events.push(BridgeEvent::Text {
                             item_id: message_id.map(|id| format!("{id}:{index}")),
                             text: text.to_owned(),
@@ -272,11 +249,7 @@ impl SdkBridge {
                     }
                 }
                 Some("thinking") if !streamed => {
-                    if let Some(t) = block
-                        .get("thinking")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.trim().is_empty())
-                    {
+                    if let Some(t) = block.text("thinking").filter(|s| !s.trim().is_empty()) {
                         inbound.events.push(BridgeEvent::Thought {
                             text: t.to_owned(),
                             estimated_tokens: None,
@@ -300,16 +273,10 @@ impl SdkBridge {
     }
 
     fn tool_use(&mut self, block: &Value, tool_meta: Option<&Value>, inbound: &mut Inbound) {
-        let (Some(id), Some(raw_name)) = (
-            block.get("id").and_then(Value::as_str),
-            block.get("name").and_then(Value::as_str),
-        ) else {
+        let (Some(id), Some(raw_name)) = (block.text("id"), block.text("name")) else {
             return;
         };
-        let owned_name = match (
-            block.get("type").and_then(Value::as_str),
-            block.get("server_name").and_then(Value::as_str),
-        ) {
+        let owned_name = match (block.text("type"), block.text("server_name")) {
             (Some("mcp_tool_use"), Some(server))
                 if !server.is_empty() && !raw_name.starts_with("mcp__") =>
             {
@@ -338,11 +305,8 @@ impl SdkBridge {
         let category = ToolSpec::from_call(name, input).category;
         let display_title = tool_meta
             .and_then(Value::as_array)
-            .and_then(|arr| {
-                arr.iter()
-                    .find(|m| m.get("id").and_then(Value::as_str) == Some(id))
-            })
-            .and_then(|m| m.get("display_name").and_then(Value::as_str))
+            .and_then(|arr| arr.iter().find(|m| m.text("id") == Some(id)))
+            .and_then(|m| m.text("display_name"))
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);

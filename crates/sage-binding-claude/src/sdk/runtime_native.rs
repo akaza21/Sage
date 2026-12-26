@@ -1,25 +1,26 @@
 use serde_json::Value;
 
-use super::{ClaudeSdkRuntime, InflightOutcome, SdkBridge, sdk_frame};
+use super::{ClaudeSdkRuntime, InflightOutcome};
 use crate::sdk::bridge::UsageReply;
-use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, NativeRpcReply};
+use sage_acp_core::{
+    AdapterEgress, AdapterRuntimeError, EgressToken, MessageFields, NativeRpcReply, OrAdapterError,
+};
 use sage_acp_protocol::{
-    contract::{RequiredText, SchemaVersionV1},
+    contract::RequiredText,
     intent::{CapabilitySnapshotV1, GoalCapabilities},
 };
 
 impl ClaudeSdkRuntime {
     pub(super) fn log_init_tool_roster(&mut self, sdk: &Value) {
         if self.logged_init_tools
-            || sdk.get("type").and_then(Value::as_str) != Some("system")
-            || sdk.get("subtype").and_then(Value::as_str) != Some("init")
+            || sdk.text("type") != Some("system")
+            || sdk.text("subtype") != Some("init")
         {
             return;
         }
         self.logged_init_tools = true;
         let builtin_tool_count = sdk
-            .get("tools")
-            .and_then(Value::as_array)
+            .list("tools")
             .map(|arr| {
                 arr.iter()
                     .filter_map(Value::as_str)
@@ -35,7 +36,7 @@ impl ClaudeSdkRuntime {
         action: &sage_acp_core::GoalAction,
     ) -> Result<bool, AdapterRuntimeError> {
         use sage_acp_core::{GoalAction, GoalCommand, valid_objective};
-        let bridge = self.bridge.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+        let bridge = self.bridge.as_ref().or_operation()?;
         let capabilities = bridge.goal_capabilities();
         let input = match action {
             GoalAction::Set { objective }
@@ -62,10 +63,8 @@ impl ClaudeSdkRuntime {
         }
         self.native = Some(NativeRpcReply::GoalCommand(GoalCommand {
             revision: commands.revision,
-            name: RequiredText::new("goalCommand", name)
-                .map_err(|_| AdapterRuntimeError::Operation)?,
-            input: RequiredText::new("goalInput", input)
-                .map_err(|_| AdapterRuntimeError::Operation)?,
+            name: RequiredText::new("goalCommand", name).or_operation()?,
+            input: RequiredText::new("goalInput", input).or_operation()?,
         }));
         Ok(true)
     }
@@ -74,14 +73,7 @@ impl ClaudeSdkRuntime {
         &mut self,
         sdk: &Value,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let sent = SdkBridge::sent(sdk).ok_or(AdapterRuntimeError::Frame)?;
-        let frame = match sdk_frame(sdk) {
-            Ok(frame) => frame,
-            Err(error) => {
-                self.bridge()?.undo(&sent);
-                return Err(error);
-            }
-        };
+        let (sent, frame) = self.framed(sdk)?;
         let token = EgressToken::protocol_notification();
         self.push_inflight(token.clone(), sent, InflightOutcome::Other);
         Ok(AdapterEgress::new(frame, token))
@@ -96,7 +88,7 @@ impl ClaudeSdkRuntime {
             let sdk = self
                 .bridge()?
                 .fork_at(config, target.turn_id.clone())
-                .map_err(|_| AdapterRuntimeError::Operation)?;
+                .or_operation()?;
             return self.control_egress(&sdk);
         }
         let sdk = self
@@ -123,10 +115,7 @@ impl ClaudeSdkRuntime {
     }
 
     pub(super) fn usage_request(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let sdk = self
-            .bridge()?
-            .usage_read()
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let sdk = self.bridge()?.usage_read().or_operation()?;
         self.control_egress(&sdk)
     }
 
@@ -138,10 +127,7 @@ impl ClaudeSdkRuntime {
 
     pub(super) fn fork_egress(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
         let config = self.binding.config_directory();
-        let sdk = self
-            .bridge()?
-            .fork(config)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let sdk = self.bridge()?.fork(config).or_operation()?;
         self.control_egress(&sdk)
     }
 }
@@ -152,20 +138,9 @@ pub(in crate::sdk) fn sdk_capabilities(
     goal: GoalCapabilities,
 ) -> CapabilitySnapshotV1 {
     CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", "1")
-            .expect("static protocol version"),
-        new_session: true,
         resume_session: characterised,
-        load_session: false,
-        close_session: false,
-        prompt: true,
-        cancel: true,
         rewind: rewind_capability(version),
         native_session_compact: true,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
         background_task_output_read: true,
         goal,
         active_turn_steer: true,
@@ -174,11 +149,11 @@ pub(in crate::sdk) fn sdk_capabilities(
         permission_reject_reason: true,
         model_change_during_turn: true,
         collaboration_event_projection: characterised,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
         prompt_resources: true,
         prompt_images: true,
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(
+            RequiredText::new("protocolVersion", "1").expect("static protocol version"),
+        )
     }
 }
 

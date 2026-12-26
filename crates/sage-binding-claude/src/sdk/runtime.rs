@@ -16,8 +16,8 @@ pub use factory::ClaudeSdkRuntimeFactory;
 use sage_acp_core::{
     ActivationMode, AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
     AdapterRuntimeError, CommandState, EgressResolution, EgressToken, Frame, HarnessAdapter,
-    HarnessTurnAuthority, LaunchSpec, LaunchableRuntime, OutboundFrame, RefusalDetail,
-    ResourceMapper, decode_frame_with_catalog,
+    HarnessTurnAuthority, LaunchSpec, LaunchableRuntime, MessageFields, OrAdapterError,
+    OutboundFrame, RefusalDetail, ResourceMapper, decode_frame_with_catalog,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
@@ -61,7 +61,7 @@ pub(in crate::sdk) struct ClaudeSdkRuntime {
 
 impl ClaudeSdkRuntime {
     fn bridge(&mut self) -> Result<&mut SdkBridge, AdapterRuntimeError> {
-        self.bridge.as_mut().ok_or(AdapterRuntimeError::Operation)
+        self.bridge.as_mut().or_operation()
     }
 
     pub(super) fn binding_is_characterised(&self) -> bool {
@@ -84,7 +84,7 @@ impl ClaudeSdkRuntime {
             .next_egress_id
             .checked_add(1)
             .filter(|id| *id <= i64::MAX as u64)
-            .ok_or(AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         self.next_egress_id = next;
         Ok(next)
     }
@@ -117,13 +117,13 @@ impl ClaudeSdkRuntime {
 const MAX_OPEN_DELIVERIES: usize = 64;
 
 fn sdk_frame(value: &Value) -> Result<OutboundFrame, AdapterRuntimeError> {
-    let bytes = serde_json::to_vec(value).map_err(|_| AdapterRuntimeError::Frame)?;
-    if value.get("type").and_then(Value::as_str) == Some("user") {
+    let bytes = serde_json::to_vec(value).or_frame()?;
+    if value.text("type") == Some("user") {
         OutboundFrame::new_prompt(bytes)
     } else {
         OutboundFrame::new(bytes)
     }
-    .map_err(|_| AdapterRuntimeError::Frame)
+    .or_frame()
 }
 
 impl LaunchableRuntime for ClaudeSdkRuntime {
@@ -192,10 +192,7 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         if self.sent.len() >= MAX_OPEN_DELIVERIES || self.bridge()?.refreshing_commands() {
             return Ok(None);
         }
-        let sdk = self
-            .bridge()?
-            .refresh_commands()
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let sdk = self.bridge()?.refresh_commands().or_operation()?;
         let egress = self.control_egress(&sdk)?;
         Ok(Some(egress))
     }
@@ -321,7 +318,7 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let sdk = decode_frame_with_catalog(frame.as_bytes(), || self.command_catalog_path(frame))
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+            .or_frame()?;
         self.ingest_sdk(sdk, resources)
     }
 
@@ -339,7 +336,7 @@ impl HarnessAdapter for ClaudeSdkRuntime {
             external_session_id: &active.external_id,
             turn: Some((&turn.external_turn_id, &turn.client_message_id)),
         };
-        self.translator.unfinished_replies(&ids)
+        ids.replies(self.translator.replies.close_all(false))
     }
 
     fn adopt_turn(
@@ -377,11 +374,8 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     }
 
     fn decline_turn(&mut self) -> Result<Vec<AdapterEgress>, AdapterRuntimeError> {
-        self.started.take().ok_or(AdapterRuntimeError::Operation)?;
-        let declined = self
-            .bridge()?
-            .decline()
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        self.started.take().or_operation()?;
+        let declined = self.bridge()?.decline().or_operation()?;
         declined.replies.iter().map(settling).collect()
     }
 

@@ -1,8 +1,6 @@
-//! GPU-native integrated terminal hosted in the Agent right pane (`RightPaneLens::Terminal`)
-//! and the Editor bottom dock (`T1`–`T5`).
-
 mod ansi;
 pub mod authority;
+mod cells;
 pub mod events;
 pub mod find;
 mod grid_paint;
@@ -15,6 +13,7 @@ mod menu;
 mod output;
 mod pty;
 pub mod registry;
+mod remote_pty;
 mod render;
 pub mod selection;
 mod session;
@@ -29,8 +28,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement, Pixels, Point,
-    Render, Size, Subscription, Task, Window, px,
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _, IntoElement,
+    Pixels, Point, Render, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -40,39 +39,28 @@ use crate::popover::BoundsCell;
 use crate::state::{RightPaneLens, WorkbenchState};
 
 pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
-pub use self::events::{TerminalEventListener, TerminalUiEvent};
+use self::cells::{CellMetrics, GridSize};
 use self::find::TerminalFindMatch;
 use self::header_menu::HeaderMenu;
 use self::keys_input::runs_panel_command;
 pub use self::output::OutputCommand;
 pub use self::registry::{
-    CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
-    TerminalCapacityError, TerminalTabRegistry,
+    MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, TabPhase, TerminalCapacityError, TerminalSlot,
+    TerminalTabRegistry,
 };
 use self::session::TerminalTab;
 pub use self::tab_ops::TerminalCommand;
 use self::vt_keys::should_intercept_before_workbench;
 
-const DEFAULT_COLS: u16 = 120;
-const DEFAULT_ROWS: u16 = 16;
+const FIRST_SIZE: GridSize = GridSize {
+    cols: 120,
+    rows: 16,
+};
 
 #[derive(Clone, Copy)]
-pub(super) struct ViewportGeometry {
-    pub(super) origin: Point<Pixels>,
-    pub(super) size: Size<Pixels>,
-    pub(super) cell_width: f32,
-    pub(super) line_height: f32,
-}
-
-impl Default for ViewportGeometry {
-    fn default() -> Self {
-        Self {
-            origin: Point::default(),
-            size: Size::new(px(640.0), px(280.0)),
-            cell_width: 7.5,
-            line_height: 18.0,
-        }
-    }
+struct ViewportGeometry {
+    bounds: Bounds<Pixels>,
+    cell: CellMetrics,
 }
 
 pub(crate) fn is_terminal_visible_in_ui(state: &WorkbenchState) -> bool {
@@ -83,6 +71,12 @@ pub(crate) fn is_terminal_visible_in_ui(state: &WorkbenchState) -> bool {
         }
         WorkbenchWindowMode::Editor => state.terminal_open,
     }
+}
+
+fn open_project(state: &WorkbenchState) -> Option<(String, Vec<String>)> {
+    let project = state.active_project.as_ref()?;
+    let folders: Vec<_> = project.roots.iter().map(|root| root.id.clone()).collect();
+    (!folders.is_empty()).then(|| (project.id.clone(), folders))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,9 +93,8 @@ pub struct TerminalDock {
     sessions: HashMap<usize, TerminalTab>,
     pub(super) known_project_roots: HashMap<HostScoped<String>, Vec<String>>,
     pub(super) status: Option<TerminalStatus>,
-    pub(super) viewport_cols: u16,
-    pub(super) viewport_rows: u16,
-    pub(super) viewport_geom: Rc<Cell<ViewportGeometry>>,
+    viewport_size: GridSize,
+    viewport_geom: Rc<Cell<ViewportGeometry>>,
     pub(super) selecting: bool,
     pub(super) drag_select_pos: Option<Point<Pixels>>,
     pub(super) autoscroll_task: Option<Task<()>>,
@@ -124,7 +117,6 @@ pub struct TerminalDock {
     pub(super) shell_menu_button: BoundsCell,
     pub(super) auto_started_projects: HashSet<HostScoped<String>>,
     pub(super) ime_marked_text: Option<String>,
-    /// Editor-spawned tabs with no user input yet; retired when leaving Editor mode.
     pub(super) sleepable_tabs: HashSet<usize>,
     output: Entity<TextareaState>,
     output_feed: Option<Task<()>>,
@@ -182,61 +174,44 @@ impl TerminalDock {
         });
         let blur_sub = cx.on_blur(&focus_handle, window, |this, _, cx| {
             this.terminal_focused = false;
-            this.selecting = false;
-            this.drag_select_pos = None;
-            this.autoscroll_task = None;
+            this.stop_selecting();
             this.ime_marked_text = None;
             cx.notify();
         });
-        let state_sub = cx.observe(&state, |this, state, cx| {
-            this.sync_from_workbench_state(&state, cx);
-        });
+        let state_sub = cx.observe(&state, |this, _, cx| this.follow_state(cx));
 
-        let (was_visible, initial_mode, initial_host, initial_pid, initial_roots) = {
-            let snap = state.read(cx);
-            let active_proj = snap.active_project.as_ref().filter(|p| !p.roots.is_empty());
-            let pid = active_proj.map(|p| p.id.clone());
-            let roots = active_proj.map(|p| {
-                (
-                    p.id.clone(),
-                    p.roots.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
-                )
-            });
-            (
-                is_terminal_visible_in_ui(snap),
-                snap.window_mode,
-                snap.active_host_id(),
-                pid,
-                roots,
-            )
-        };
-        let initial_is_agent = initial_mode == WorkbenchWindowMode::Agent;
-        if was_visible && (initial_pid.is_some() || !initial_is_agent) {
-            let init_weak = cx.weak_entity();
+        let shown = state.read(cx);
+        let cell = CellMetrics::read(shown, window);
+        let was_visible = is_terminal_visible_in_ui(shown);
+        let last_mode = shown.window_mode;
+        let initial_host = shown.active_host_id();
+        let project = open_project(shown);
+        if was_visible && (project.is_some() || last_mode != WorkbenchWindowMode::Agent) {
+            let dock = cx.weak_entity();
             cx.defer(move |cx| {
-                let _ = init_weak.update(cx, |this, cx| {
-                    this.auto_start_session_for_active_project(false, cx);
-                });
+                dock.update(cx, |dock, cx| dock.auto_start_session(false, cx))
+                    .ok();
             });
         }
-        let mut known_project_roots = HashMap::new();
-        if let Some((pid, roots)) = initial_roots {
-            known_project_roots.insert(HostScoped::new(initial_host, pid), roots);
-        }
+        let project_id = project.as_ref().map(|(id, _)| id.as_str());
+        let project_authority = TerminalProjectAuthority::new_for_host(initial_host, project_id);
+        let known_project_roots = project
+            .into_iter()
+            .map(|(id, roots)| (HostScoped::new(initial_host, id), roots))
+            .collect();
         Self {
             state,
             focus_handle,
-            project_authority: TerminalProjectAuthority::new_for_host(
-                initial_host,
-                initial_pid.as_deref(),
-            ),
-            registry: TerminalTabRegistry::new(),
+            project_authority,
+            registry: TerminalTabRegistry::default(),
             sessions: HashMap::new(),
             known_project_roots,
             status: None,
-            viewport_cols: DEFAULT_COLS,
-            viewport_rows: DEFAULT_ROWS,
-            viewport_geom: Rc::new(Cell::new(ViewportGeometry::default())),
+            viewport_size: FIRST_SIZE,
+            viewport_geom: Rc::new(Cell::new(ViewportGeometry {
+                bounds: Bounds::default(),
+                cell,
+            })),
             selecting: false,
             drag_select_pos: None,
             autoscroll_task: None,
@@ -262,12 +237,82 @@ impl TerminalDock {
             sleepable_tabs: HashSet::new(),
             output: Self::new_output(window, cx),
             output_feed: None,
-            last_mode: initial_mode,
+            last_mode,
             was_visible,
             _subscriptions: vec![
                 key_sub, focus_sub, blur_sub, state_sub, find_sub, rename_sub,
             ],
         }
+    }
+
+    fn follow_state(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let visible = is_terminal_visible_in_ui(state);
+        let mode = state.window_mode;
+        let active_host = state.active_host_id();
+        let project = open_project(state);
+        let runtime = state.runtime.clone();
+        let containers = state.all_chat_containers();
+        let mut live_ids: Vec<_> = containers.map(|project| project.id.clone()).collect();
+        live_ids.extend(project.iter().map(|(id, _)| id.clone()));
+
+        let project_id = project.as_ref().map(|(id, _)| id.as_str());
+        let project_switched = self
+            .project_authority
+            .sync_host_project(active_host, project_id)
+            .is_some();
+        if project_switched {
+            self.pending_focus = false;
+            self.status = None;
+            self.close_popups();
+        }
+        let can_auto_start = project.is_some() || mode != WorkbenchWindowMode::Agent;
+        if let Some((id, folders)) = project {
+            let key = HostScoped::new(active_host, id.clone());
+            let known = self.known_project_roots.get(&key);
+            if known.is_some_and(|known| *known != folders) {
+                self.project_authority.reload_host_project(active_host, &id);
+                self.reap_project_sessions(active_host, &id, &runtime);
+            }
+            self.known_project_roots.insert(key, folders);
+        }
+        for removed in self
+            .project_authority
+            .reconcile_live_host_projects(active_host, &live_ids)
+        {
+            self.auto_started_projects
+                .remove(&HostScoped::new(active_host, removed.clone()));
+            self.reap_project_sessions(active_host, &removed, &runtime);
+        }
+        if self.state.read(cx).pending_terminal_command.is_some() {
+            let pending = self
+                .state
+                .update(cx, |state, _| state.pending_terminal_command.take());
+            if let Some(pending) = pending {
+                self.run_command(&pending.command, cx);
+            }
+        }
+        if mode != WorkbenchWindowMode::Editor && self.last_mode == WorkbenchWindowMode::Editor {
+            self.leave_editor_mode(visible);
+        }
+        self.last_mode = mode;
+        if visible && (!self.was_visible || project_switched) {
+            let focus_after = !project_switched && !self.output_on_top();
+            if can_auto_start {
+                self.auto_start_session(focus_after, cx);
+            }
+            self.pending_focus |= focus_after;
+        }
+        if !visible || mode == WorkbenchWindowMode::Agent {
+            self.output_feed = None;
+        }
+        if !visible && self.was_visible {
+            self.pending_focus = false;
+            self.close_popups();
+            self.find_matches.clear();
+        }
+        self.was_visible = visible;
+        cx.notify();
     }
 
     pub(crate) fn focus_handle(&self) -> FocusHandle {
@@ -291,13 +336,12 @@ impl TerminalDock {
     }
 
     fn active_shell_is_starting(&self) -> bool {
-        self.active_tab_id()
-            .is_some_and(|id| self.registry.is_pending(id))
+        let tab_id = self.active_tab_id();
+        tab_id.is_some_and(|tab_id| self.registry.is_starting(tab_id))
     }
 
     fn active_tab(&self) -> Option<&TerminalTab> {
-        let id = self.active_tab_id()?;
-        self.sessions.get(&id)
+        self.sessions.get(&self.active_tab_id()?)
     }
 
     fn active_tab_mut(&mut self) -> Option<&mut TerminalTab> {
@@ -312,24 +356,24 @@ impl Render for TerminalDock {
             self.output_feed = None;
         }
         self.return_focus_from_closed_menu(window, cx);
-        if self.pending_find_focus {
-            (self.pending_find_focus, self.pending_focus) = (false, false);
-            let input = self.find_input.clone();
-            window.defer(cx, move |w, cx| input.update(cx, |s, cx| s.focus(w, cx)));
-        } else if self.pending_rename_focus {
-            (self.pending_rename_focus, self.pending_focus) = (false, false);
-            let input = self.rename_input.clone();
-            window.defer(cx, move |w, cx| input.update(cx, |s, cx| s.focus(w, cx)));
-        } else if self.pending_focus {
-            self.pending_focus = false;
-            if self.state.read(cx).overlay.is_none()
+        let finds = std::mem::take(&mut self.pending_find_focus);
+        let renames = !finds && std::mem::take(&mut self.pending_rename_focus);
+        let focuses = std::mem::take(&mut self.pending_focus);
+        let target = if finds {
+            Some(self.find_input.focus_handle(cx))
+        } else if renames {
+            Some(self.rename_input.focus_handle(cx))
+        } else {
+            let is_ready = focuses
+                && self.state.read(cx).overlay.is_none()
                 && !self.find_open
                 && self.renaming_tab.is_none()
-                && (self.active_shell_is_starting() || self.active_tab().is_some_and(|t| !t.ended))
-            {
-                let handle = self.focus_handle.clone();
-                window.defer(cx, move |w, cx| w.focus(&handle, cx));
-            }
+                && (self.active_shell_is_starting()
+                    || self.active_tab().is_some_and(|tab| !tab.ended));
+            is_ready.then(|| self.focus_handle.clone())
+        };
+        if let Some(target) = target {
+            window.defer(cx, move |window, cx| window.focus(&target, cx));
         }
         render::render_dock(self, window, cx)
     }

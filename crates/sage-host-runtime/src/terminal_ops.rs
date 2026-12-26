@@ -7,8 +7,7 @@ use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
 use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::rpc::{HostRpcError, TerminalOpRequest, TerminalOpResponse};
 use sage_terminal::{
-    INPUT_BYTES, MAX_COLUMNS, MAX_ROWS, TerminalAuthority, TerminalError, TerminalHandle,
-    TerminalScope,
+    INPUT_BYTES, MAX_COLUMNS, MAX_ROWS, TerminalAuthority, TerminalHandle, TerminalScope,
 };
 use tokio::sync::{Notify, broadcast};
 
@@ -119,7 +118,7 @@ impl LocalHostEngine {
         let rows = rows.clamp(1, MAX_ROWS);
         let created = self
             .terminals()
-            .create(authority.as_ref(), &scope, cols, rows, None, None)
+            .create(authority.as_ref(), &scope, cols, rows, None)
             .await
             .map_err(map_terminal_error)?;
         let numeric_id = self
@@ -248,16 +247,9 @@ impl LocalHostEngine {
             })?;
         entry.closed.store(true, Ordering::Release);
         entry.credit_notify.notify_waiters();
-        if matches!(
-            self.terminals()
-                .close(entry.authority.as_ref(), &entry.scope, entry.handle)
-                .await,
-            Err(TerminalError::InvalidScope)
-        ) {
-            let _ = self
-                .terminals()
-                .terminate_session(&entry.scope, entry.handle);
-        }
+        let _ = self
+            .terminals()
+            .terminate_session(&entry.scope, entry.handle);
         Ok(())
     }
 

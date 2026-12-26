@@ -4,7 +4,8 @@ use serde_json::{Map, Value};
 
 use crate::incoming::{sanitize_hiding_paths, support::sanitized_command_line_with_roots};
 use sage_acp_core::{
-    reply_text, sanitize_command_summary_with_roots, sanitize_permission_command_with_roots,
+    MessageFields, reply_text, sanitize_command_summary_with_roots,
+    sanitize_permission_command_with_roots,
 };
 
 const MAX_ACTIONS: usize = 8;
@@ -41,7 +42,7 @@ pub(crate) fn unwrapped_command(actions: &Value) -> Option<&str> {
 }
 
 pub(crate) fn shown_command(item: &Map<String, Value>, roots: &[&Path]) -> Option<String> {
-    let raw = item.get("command").and_then(Value::as_str);
+    let raw = item.text("command");
     let raw = raw.filter(|command| !command.contains('\0'));
     let command = item
         .get("commandActions")
@@ -115,24 +116,19 @@ pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
         // Each parsed Codex action must carry a plain read-only inner command (never a wrapper
         // or mutating command) before being grouped as Read/List/Search in the transcript.
         let action_cmd = action
-            .get("command")
-            .and_then(Value::as_str)
+            .text("command")
             .map(str::trim)
             .filter(|cmd| !cmd.is_empty())?;
         if sage_acp_core::shell_command_may_mutate(action_cmd) {
             return None;
         }
         match action.get("type")?.as_str()? {
-            "read" => name = action.get("name").and_then(Value::as_str).and_then(display),
+            "read" => name = action.text("name").and_then(display),
             "search" => {
                 has_search = true;
                 phrases.push(phrase(
                     action,
-                    match action
-                        .get("query")
-                        .and_then(Value::as_str)
-                        .and_then(display_query)
-                    {
+                    match action.text("query").and_then(display_query) {
                         Some(query) => format!("Search {query}"),
                         None => "Search files".to_owned(),
                     },
@@ -227,8 +223,7 @@ fn extract_powershell_path(cmd: &str) -> Option<String> {
 
 fn phrase(action: &Map<String, Value>, verb: String) -> String {
     let path = action
-        .get("path")
-        .and_then(Value::as_str)
+        .text("path")
         .filter(|path| !path.starts_with(['/', '\\', '~']) && !path.contains(':'))
         .and_then(display);
     match path {
@@ -238,26 +233,14 @@ fn phrase(action: &Map<String, Value>, verb: String) -> String {
 }
 
 fn display_query(value: &str) -> Option<String> {
-    if value.contains('\0') {
-        return None;
-    }
-    let flat: String = value
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .take(PHRASE_CHARS)
-        .collect();
-    let shown = reply_text(flat.trim());
-    let shown = shown.trim();
-    (!shown.is_empty()).then(|| shown.to_owned())
+    one_line(value, reply_text)
 }
 
 fn display(value: &str) -> Option<String> {
+    one_line(value, sanitize_hiding_paths)
+}
+
+fn one_line(value: &str, sanitize: impl FnOnce(&str) -> String) -> Option<String> {
     if value.contains('\0') {
         return None;
     }
@@ -272,7 +255,7 @@ fn display(value: &str) -> Option<String> {
         })
         .take(PHRASE_CHARS)
         .collect();
-    let shown = sanitize_hiding_paths(flat.trim());
+    let shown = sanitize(flat.trim());
     let shown = shown.trim();
     (!shown.is_empty()).then(|| shown.to_owned())
 }

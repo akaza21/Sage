@@ -8,11 +8,11 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use gpui::{App, Entity};
+use sage_core::sync::lock;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::WorkspacePathClass;
 
-pub(super) use self::table::render_table_scroll_footer;
 pub use self::table::table_needs_horizontal_scroll;
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
@@ -51,10 +51,7 @@ struct MarkdownLinkCache {
 
 fn cache_for(scope: &(HostId, String)) -> MutexGuard<'static, MarkdownLinkCache> {
     static CACHE: OnceLock<Mutex<MarkdownLinkCache>> = OnceLock::new();
-    let mut g = CACHE
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut g = lock(CACHE.get_or_init(Default::default));
     if g.scope_key.as_ref() != Some(scope) {
         g.scope_key = Some(scope.clone());
         g.entries.clear();

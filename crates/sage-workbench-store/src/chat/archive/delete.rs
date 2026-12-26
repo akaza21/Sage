@@ -1,8 +1,8 @@
-use rusqlite::{Connection, OptionalExtension, params};
-use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use rusqlite::{Connection, params};
+use sage_core::error::{AppError, AppResult, refuse};
+use sage_db::query::Query;
 
-use crate::chat::purge::ChatPurgeStore;
+use crate::chat::purge::purge_chats;
 use crate::chat_rows::validate_chat_identifier;
 use sage_acp_core::ChatRuntimeRelease;
 use sage_db::database::Database;
@@ -29,23 +29,28 @@ impl ArchivedChatDeleteStore for Database {
 
     fn delete_archived_chats(&self, project: &str, chats: &[&str]) -> AppResult<()> {
         self.admit_archived_delete(project, chats)?;
-        self.purge_chats(project, chats, |connection| {
+        purge_chats(self, project, chats, |connection| {
             admit_archived(connection, project, chats)
         })
     }
 }
 
 pub fn is_archived_chat(database: &Database, project: &str, chat: &str) -> AppResult<bool> {
-    database
-        .connection()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM chats WHERE project_id=?1 AND id=?2)
+    database.connection().value(
+        "SELECT EXISTS(SELECT 1 FROM chats WHERE project_id=?1 AND id=?2)
            AND NOT EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=?2)
            AND NOT EXISTS(SELECT 1 FROM workbench_tabs WHERE project_id=?1 AND id=?2)",
-            params![project, chat],
-            |row| row.get(0),
-        )
-        .db()
+        params![project, chat],
+    )
+}
+
+pub fn is_in_archived_thread(database: &Database, chat: &str) -> AppResult<bool> {
+    database.connection().one(
+        "SELECT NOT EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=COALESCE(
+           (SELECT root_chat_id FROM delegated_subthreads WHERE child_chat_id=?1),?1))",
+        [chat],
+        |row| row.get(0),
+    )
 }
 
 pub(super) fn has_running_turn(
@@ -53,11 +58,11 @@ pub(super) fn has_running_turn(
     project: &str,
     chat: &str,
 ) -> AppResult<bool> {
-    connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND terminal_at IS NULL)",
+    connection.value(
+        "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2
+            AND terminal_at IS NULL)",
         params![project, chat],
-        |row| row.get(0),
-    ).db()
+    )
 }
 
 pub(super) fn has_queued_prompts(
@@ -65,13 +70,10 @@ pub(super) fn has_queued_prompts(
     project: &str,
     chat: &str,
 ) -> AppResult<bool> {
-    connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2)",
-            params![project, chat],
-            |row| row.get(0),
-        )
-        .db()
+    connection.value(
+        "SELECT EXISTS(SELECT 1 FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2)",
+        params![project, chat],
+    )
 }
 
 fn admit_archived(connection: &Connection, project: &str, chats: &[&str]) -> AppResult<()> {
@@ -87,9 +89,8 @@ fn admit_archived_chat(
     chat: &str,
     together: &str,
 ) -> AppResult<()> {
-    let state = connection
-        .query_row(
-            "SELECT
+    let state = connection.maybe(
+        "SELECT
                EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=?2)
                  OR EXISTS(SELECT 1 FROM workbench_tabs WHERE project_id=?1 AND id=?2),
                EXISTS(SELECT 1 FROM turns
@@ -101,11 +102,9 @@ fn admit_archived_chat(
                       WHERE parent_project_id=?1 AND parent_chat_id=?2
                         AND child_chat_id NOT IN (SELECT value FROM json_each(?3)))
              FROM chats WHERE project_id=?1 AND id=?2",
-            params![project, chat, together],
-            |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
-        )
-        .optional()
-        .db()?;
+        params![project, chat, together],
+        |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
+    )?;
     let refusal = match state {
         None => "Chat does not belong to that Project".into(),
         Some([true, ..]) => "Only an archived Chat can be deleted".into(),
@@ -114,7 +113,7 @@ fn admit_archived_chat(
         Some([_, _, _, true]) => "Delete the Chats forked from this Chat first".into(),
         Some([false, false, false, false]) => return Ok(()),
     };
-    Err(AppError::InvalidRequest(refusal))
+    refuse(refusal)
 }
 
 pub(super) fn archived_layout(

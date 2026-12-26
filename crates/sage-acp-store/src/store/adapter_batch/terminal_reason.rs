@@ -1,7 +1,7 @@
 use rusqlite::Transaction;
 
 use crate::store::StoreError;
-use sage_acp_protocol::lifecycle::TurnTerminalReason;
+use sage_acp_protocol::lifecycle::{TurnTerminalOutcome, TurnTerminalReason};
 
 use super::AdapterStoreOwner;
 
@@ -19,13 +19,17 @@ pub(super) fn apply(
     owner: &AdapterStoreOwner,
     command: &TurnTerminalReasonCommand,
 ) -> Result<bool, StoreError> {
-    crate::store::terminal_reason::record_in_with_reset(
+    let outcome = TurnTerminalOutcome {
+        reason: command.reason,
+        message: command.message.clone(),
+        remediation: command.remediation.clone(),
+        resets_at_ms: command.resets_at_ms,
+    };
+    crate::store::terminal_reason::record_in(
         transaction,
         owner.into(),
-        command.reason,
-        command.message.as_deref(),
-        command.remediation.as_deref(),
-        command.resets_at_ms,
+        owner.owner.runtime_epoch,
+        &outcome,
         command.now_millis,
     )
 }

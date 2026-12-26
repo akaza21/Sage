@@ -1,15 +1,11 @@
 use gpui::{App, Context};
 
 use super::SettingsView;
-use super::nav::{ALL_SECTIONS, SettingsSection, section_matches_query};
+use super::nav::{SettingsSection, sections_matching};
 
 impl SettingsView {
     pub(super) fn listed_sections(&self, cx: &App) -> Vec<SettingsSection> {
-        let query = self.search_input.read(cx).value();
-        ALL_SECTIONS
-            .into_iter()
-            .filter(|section| section_matches_query(*section, &query))
-            .collect()
+        sections_matching(&self.search_input.read(cx).value())
     }
 
     pub(super) fn shown_section(&self, listed: &[SettingsSection]) -> Option<SettingsSection> {
@@ -20,18 +16,20 @@ impl SettingsView {
     }
 
     pub(crate) fn close_innermost_open_part(&mut self, cx: &mut Context<Self>) -> bool {
-        let closed = match self.shown_section(&self.listed_sections(cx)) {
+        let closed = self.confirm_delete.take().is_some() || self.close_open_part(cx);
+        if closed {
+            cx.notify();
+        }
+        closed
+    }
+
+    fn close_open_part(&mut self, cx: &App) -> bool {
+        match self.shown_section(&self.listed_sections(cx)) {
             Some(SettingsSection::Data) => {
-                self.confirm_delete_archived.take().is_some()
-                    || (!self.stale_busy && self.stale_preview_count.take().is_some())
-            }
-            Some(SettingsSection::Passwords) => {
-                self.confirm_delete_credential.take().is_some()
-                    || std::mem::take(&mut self.confirm_delete_all_passwords)
+                !self.stale_busy && self.stale_preview_count.take().is_some()
             }
             Some(SettingsSection::Browser) => {
-                self.confirm_delete_pinned.take().is_some()
-                    || self.editing_pinned_app_id.take().is_some()
+                self.editing_pinned_app_id.take().is_some()
                     || (!self.browser_data.clear_busy
                         && std::mem::take(&mut self.browser_data.clear_modal_open))
             }
@@ -40,11 +38,7 @@ impl SettingsView {
                     || self.close_harness_details_keeping_draft()
             }
             _ => false,
-        };
-        if closed {
-            cx.notify();
         }
-        closed
     }
 
     fn close_custom_acp_form_keeping_draft(&mut self) -> bool {
@@ -58,6 +52,7 @@ impl SettingsView {
             return false;
         };
         self.harness_draft_for = Some(harness_id);
+        self.harness_mcp = None;
         self.clear_harness_verify_state();
         true
     }

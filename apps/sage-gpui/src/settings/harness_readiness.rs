@@ -1,7 +1,7 @@
-//! Four-state harness readiness classification, filtering, and plain-language summaries
+//! Harness readiness classification, filtering, and plain-language summaries
 //! shared by `settings/harnesses.rs`, `settings/harness_card.rs`, and `settings/harness_drawer.rs`.
 
-use sage_acp_service::ProviderUsageSummaryDto;
+use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::harness::{HarnessCharacterisation, HarnessDefinition, HarnessUnavailableReason};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,16 +54,13 @@ pub enum HarnessCardState {
     NeedsSignIn,
     NeedsSetup,
     NotInstalled,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HarnessReadinessGroup {
-    Ready,
-    NeedsAttention,
-    NotInstalled,
+    NotSupported,
 }
 
 pub fn classify_harness_readiness(harness: &HarnessDefinition) -> HarnessCardState {
+    if harness.unavailable_reason == Some(HarnessUnavailableReason::ObservationOnly) {
+        return HarnessCardState::NotSupported;
+    }
     if harness.install_state == "detecting" || harness.version_checking {
         return HarnessCardState::Detecting;
     }
@@ -119,24 +116,14 @@ impl ModelMenuEmptyState {
     }
 }
 
-pub const fn readiness_group(state: HarnessCardState) -> HarnessReadinessGroup {
-    match state {
-        HarnessCardState::Ready | HarnessCardState::Detecting => HarnessReadinessGroup::Ready,
-        HarnessCardState::NeedsSignIn | HarnessCardState::NeedsSetup => {
-            HarnessReadinessGroup::NeedsAttention
-        }
-        HarnessCardState::NotInstalled => HarnessReadinessGroup::NotInstalled,
-    }
-}
-
 pub fn is_harness_visible_in_settings(harness: &HarnessDefinition) -> bool {
     harness.unavailable_reason != Some(HarnessUnavailableReason::BindingMissing)
         && harness.source != "development"
 }
 
-pub fn harness_has_live_quota(
+fn harness_has_live_quota(
     harness: &HarnessDefinition,
-    usage: Option<&ProviderUsageSummaryDto>,
+    usage: Option<&ProviderUsageSummary>,
 ) -> bool {
     usage.is_some_and(|u| {
         u.quotas.iter().any(|q| {
@@ -149,7 +136,7 @@ pub fn harness_has_live_quota(
 pub fn classify_harness_auth(
     harness: &HarnessDefinition,
     card_state: HarnessCardState,
-    usage: Option<&ProviderUsageSummaryDto>,
+    usage: Option<&ProviderUsageSummary>,
 ) -> HarnessAuthDisplay {
     match card_state {
         HarnessCardState::NeedsSignIn => HarnessAuthDisplay::NeedsSignIn,
@@ -164,12 +151,9 @@ pub fn classify_harness_auth(
         }
         HarnessCardState::Detecting
         | HarnessCardState::NeedsSetup
-        | HarnessCardState::NotInstalled => HarnessAuthDisplay::None,
+        | HarnessCardState::NotInstalled
+        | HarnessCardState::NotSupported => HarnessAuthDisplay::None,
     }
-}
-
-pub fn is_default_eligible(harness: &HarnessDefinition, disabled_harnesses: &[String]) -> bool {
-    crate::state::is_default_harness_eligible(harness, disabled_harnesses)
 }
 
 /// Resolves the single displayed Default harness ID for Settings (`Harnesses` and `Chats`),
@@ -180,7 +164,6 @@ pub fn resolve_displayed_default_harness_id<'a>(
     harnesses: &'a [HarnessDefinition],
     disabled_harnesses: &[String],
     configured_default_id: Option<&str>,
-    _selected_harness_id: Option<&str>,
 ) -> Option<&'a str> {
     crate::state::resolve_default_agent_harness(
         configured_default_id,
@@ -207,7 +190,7 @@ pub fn summarize_harnesses(
         let enabled = !disabled_harnesses.iter().any(|id| id == &harness.id);
         match classify_harness_readiness(harness) {
             HarnessCardState::Ready if enabled => counts.ready += 1,
-            HarnessCardState::Ready => {}
+            HarnessCardState::Ready | HarnessCardState::NotSupported => {}
             HarnessCardState::Detecting => counts.detecting += 1,
             HarnessCardState::NeedsSignIn | HarnessCardState::NeedsSetup => {
                 counts.needs_attention += 1;
@@ -235,36 +218,38 @@ pub fn visible_harnesses_grouped(
     Vec<&HarnessDefinition>,
     Vec<&HarnessDefinition>,
     Vec<&HarnessDefinition>,
+    Vec<&HarnessDefinition>,
 ) {
     let mut ready = Vec::new();
     let mut needs_attention = Vec::new();
     let mut not_installed = Vec::new();
+    let mut not_supported = Vec::new();
 
-    for harness in harnesses
+    let mut visible: Vec<_> = harnesses
         .iter()
-        .filter(|h| is_harness_visible_in_settings(h))
-    {
-        match readiness_group(classify_harness_readiness(harness)) {
-            HarnessReadinessGroup::Ready => ready.push(harness),
-            HarnessReadinessGroup::NeedsAttention => needs_attention.push(harness),
-            HarnessReadinessGroup::NotInstalled => not_installed.push(harness),
+        .filter(|harness| is_harness_visible_in_settings(harness))
+        .collect();
+    visible.sort_by_cached_key(|harness| harness.name.to_ascii_lowercase());
+    for harness in visible {
+        match classify_harness_readiness(harness) {
+            HarnessCardState::Ready | HarnessCardState::Detecting => ready.push(harness),
+            HarnessCardState::NeedsSignIn | HarnessCardState::NeedsSetup => {
+                needs_attention.push(harness);
+            }
+            HarnessCardState::NotInstalled => not_installed.push(harness),
+            HarnessCardState::NotSupported => not_supported.push(harness),
         }
     }
-
-    let by_name = |a: &&HarnessDefinition, b: &&HarnessDefinition| {
-        a.name
-            .to_ascii_lowercase()
-            .cmp(&b.name.to_ascii_lowercase())
-    };
-    ready.sort_by(by_name);
-    needs_attention.sort_by(by_name);
-    not_installed.sort_by(by_name);
-    (ready, needs_attention, not_installed)
+    (ready, needs_attention, not_installed, not_supported)
 }
 
 pub fn card_status_summary(harness: &HarnessDefinition, state: HarnessCardState) -> String {
     match state {
         HarnessCardState::Detecting => "Checking installed binary and version…".to_owned(),
+        HarnessCardState::NotSupported if harness.install_state == "unavailable" => {
+            "Found on this computer, but Sage can't start chats with it yet.".to_owned()
+        }
+        HarnessCardState::NotSupported => "Sage can't start chats with it yet.".to_owned(),
         HarnessCardState::NeedsSetup => harness
             .unavailable_reason
             .map(format_unavailable_reason)
@@ -304,9 +289,7 @@ pub fn format_unavailable_reason(reason: HarnessUnavailableReason) -> &'static s
         HarnessUnavailableReason::PlatformUnsupported => {
             "This harness is not supported on this platform."
         }
-        HarnessUnavailableReason::ObservationOnly => {
-            "Detected on disk; protocol integration is not yet enabled."
-        }
+        HarnessUnavailableReason::ObservationOnly => "Sage can't start chats with this agent yet.",
         HarnessUnavailableReason::AdmissionIncomplete => {
             "Harness binary found, but verification did not complete."
         }

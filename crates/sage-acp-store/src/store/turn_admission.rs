@@ -2,37 +2,29 @@
 //! (`PrepareTurn`) or the harness itself (`OpenHarnessTurn`). Each check
 //! runs inside the opening transaction on the store writer.
 
-use rusqlite::{OptionalExtension, Transaction, params};
-use sage_core::limits::LIMITS;
+use rusqlite::{Connection, Transaction};
 
-use super::{StoreError, facts::check_add};
+use super::{StoreError, facts::owner_params, rows::Rows};
+use sage_acp_protocol::scheduler::RuntimeOwner;
 
 /// The session's head runs `runtime_epoch`, is resident, and holds no Turn
 /// the user undid, so a Turn may open on it.
 pub(super) fn require_current_runtime(
     transaction: &Transaction<'_>,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-    runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch,
+    owner: &RuntimeOwner,
 ) -> Result<(), StoreError> {
-    let owner: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT s.state,s.residency FROM agent_sessions s
+    let runtime: Option<(String, String)> = transaction.maybe(
+        "SELECT s.state,s.residency FROM agent_sessions s
          JOIN chat_session_heads h ON h.session_id=s.id
          JOIN session_runtime_epochs e ON e.session_id=s.id AND e.state='running'
          WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
-            params![project_id, chat_id, session_id, runtime_epoch.get() as i64],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    match owner {
+        owner_params![owner],
+    )?;
+    match runtime {
         Some((state, residency))
             if matches!(state.as_str(), "ready" | "active") && residency == "hot" => {}
         _ => {
-            return Err(StoreError::Conflict {
-                resource: "sessionEpoch",
-            });
+            return Err(StoreError::Conflict("sessionEpoch"));
         }
     }
     // A runtime still holding a Turn the user undid is as stale as an
@@ -40,10 +32,10 @@ pub(super) fn require_current_runtime(
     // context. The undo's record and this check commit in SQLite's write
     // order, so a Turn either opens before the undo is recorded (which then
     // refuses it) or is refused here.
-    match super::turn_undo::pending_thread_rewind(transaction, session_id)? {
-        Some(rewind) if rewind.held_by(runtime_epoch) => Err(StoreError::Conflict {
-            resource: "sessionEpoch",
-        }),
+    match super::turn_undo::pending_thread_rewind(transaction, owner.session_id.as_str())? {
+        Some(rewind) if rewind.held_by(owner.runtime_epoch) => {
+            Err(StoreError::Conflict("sessionEpoch"))
+        }
         _ => Ok(()),
     }
 }
@@ -60,70 +52,37 @@ pub(super) fn ensure_repository_unleased(
     Ok(())
 }
 
-/// What opening a Turn adds to the durable history.
-pub(super) struct TurnFootprint {
-    pub(super) items: i64,
-    pub(super) item_bytes: i64,
+pub(super) fn next_turn_ordinal(
+    transaction: &rusqlite::Transaction<'_>,
+    session: &str,
+) -> Result<i64, StoreError> {
+    let ordinal = transaction.one(
+        "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM turns WHERE session_id=?1",
+        [session],
+    )?;
+    if ordinal < 0 {
+        return Err(StoreError::CounterExhausted);
+    }
+    Ok(ordinal)
 }
 
-pub(super) fn ensure_turn_capacity(
-    transaction: &Transaction<'_>,
-    project_id: &str,
-    session_id: &str,
-    TurnFootprint { items, item_bytes }: TurnFootprint,
-) -> Result<(), StoreError> {
-    let session:(i64,i64,i64,i64)=transaction.query_row("SELECT turn_count,item_count,item_bytes,payload_bytes FROM acp_session_usage WHERE session_id=?1",[session_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?.ok_or(StoreError::Corrupt("missing session usage"))?;
-    let project: (i64, i64) = transaction
-        .query_row(
-            "SELECT turn_count,item_count FROM acp_project_usage WHERE project_id=?1",
-            [project_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?
-        .ok_or(StoreError::Corrupt("missing project usage"))?;
-    let global:(i64,i64,i64,i64)=transaction.query_row("SELECT turn_count,item_count,item_bytes,shared_payload_bytes FROM acp_store_usage WHERE singleton=1",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?.ok_or(StoreError::Corrupt("missing global usage"))?;
-    check_add(
-        session.0,
-        1,
-        LIMITS.durable.turns_per_session,
-        "sessionTurns",
-    )?;
-    check_add(
-        session.1,
-        items,
-        LIMITS.durable.items_per_session,
-        "sessionItems",
-    )?;
-    check_add(
-        session.2,
-        item_bytes,
-        LIMITS.durable.item_bytes_per_session,
-        "sessionItemBytes",
-    )?;
-    check_add(
-        session.3,
-        item_bytes,
-        LIMITS.durable.shared_payload_bytes_global,
-        "sessionPayload",
-    )?;
-    check_add(
-        project.0,
-        1,
-        LIMITS.durable.turns_per_project,
-        "projectTurns",
-    )?;
-    check_add(global.0, 1, LIMITS.durable.turns_global, "globalTurns")?;
-    check_add(global.1, items, LIMITS.durable.items_global, "globalItems")?;
-    check_add(
-        global.2,
-        item_bytes,
-        LIMITS.durable.item_bytes_global,
-        "globalItemBytes",
-    )?;
-    check_add(
-        global.3,
-        item_bytes,
-        LIMITS.durable.shared_payload_bytes_global,
-        "globalPayload",
+/// An open Turn of a running epoch, on the binding when one is named.
+pub(super) fn turn_is_live(
+    connection: &Connection,
+    owner: &RuntimeOwner,
+    turn: &str,
+    binding_digest: Option<&str>,
+) -> rusqlite::Result<bool> {
+    connection.one(
+        "SELECT EXISTS(SELECT 1 FROM turns t
+         JOIN agent_sessions s ON s.id=t.session_id
+         JOIN session_runtime_epochs e ON e.session_id=t.session_id
+           AND e.runtime_epoch=t.runtime_epoch
+         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.runtime_epoch=?4
+           AND t.id=?5 AND (?6 IS NULL OR s.binding_digest=?6)
+           AND s.state IN ('ready','active') AND e.state='running' AND t.state NOT IN (
+             'completed','interrupted','cancelled','failed','deliveryUnknown'
+           ))",
+        owner_params![owner, turn, binding_digest],
     )
 }

@@ -1,56 +1,79 @@
-//! Mouse selection (`T2`), SGR mouse & wheel forwarding (`T3`), copy/select-all, and
-//! multi-line paste guard (`T5`) handlers for `TerminalDock`.
+use std::time::Duration;
 
 use alacritty_terminal::grid::{Dimensions as _, Scroll};
-use alacritty_terminal::index::{Point as GridPoint, Side};
+use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
 use gpui::{
-    ClipboardItem, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollDelta, ScrollEvent, Window, px,
+    ClipboardItem, Context, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, ScrollDelta, ScrollEvent, Window, px,
 };
 
-use super::TerminalDock;
+use super::cells::{VIEWPORT_PAD_X, VIEWPORT_PAD_Y};
 use super::links::{activate_terminal_link, detect_link_at_cell};
-use super::render::{VIEWPORT_PAD_X, VIEWPORT_PAD_Y};
-use super::selection::{
-    encode_mouse_for_mode, encode_wheel_for_mode, is_selection_empty, mouse_button_code,
-    pixel_to_grid_point, select_all, selected_text, should_forward_mouse, start_selection,
-    update_selection,
-};
+use super::selection::{encode_mouse_for_mode, encode_wheel_for_mode, mouse_button_code};
+use super::{TerminalDock, ViewportGeometry};
+
+const AUTOSCROLL_PAUSE: Duration = Duration::from_millis(50);
+const NO_BUTTON: u8 = 3;
+const WHILE_MOVING: u8 = 32;
+
+struct CellUnderMouse {
+    point: GridPoint,
+    side: Side,
+    row: usize,
+}
 
 impl TerminalDock {
-    fn viewport_local_point(&self, window_pos: Point<Pixels>) -> (f32, f32) {
-        let geom = self.viewport_geom.get();
-        let x = f32::from(window_pos.x - geom.origin.x);
-        let y = f32::from(window_pos.y - geom.origin.y);
-        (x, y)
+    fn mode(&self) -> TermMode {
+        self.active_tab()
+            .map_or(TermMode::NONE, |tab| *tab.term.mode())
     }
 
-    fn grid_coords_for_position(
-        &self,
-        window_pos: Point<Pixels>,
-    ) -> Option<(GridPoint, Side, usize, usize)> {
-        let tab = self.active_tab()?;
-        let geom = self.viewport_geom.get();
-        let (raw_x, raw_y) = self.viewport_local_point(window_pos);
-        let local_x = (raw_x - VIEWPORT_PAD_X).max(0.0);
-        let local_y = (raw_y - VIEWPORT_PAD_Y).max(0.0);
-        let grid = tab.term.grid();
-        let cols = grid.columns();
-        let rows = grid.screen_lines();
-        let display_offset = grid.display_offset();
-        let line_h = geom.line_height.max(1.0);
-        let (pt, side) = pixel_to_grid_point(
-            local_x,
-            local_y,
-            cols,
-            rows,
-            geom.cell_width,
-            line_h,
-            display_offset,
-        );
-        let screen_row = ((local_y / line_h).floor().max(0.0) as usize).min(rows.saturating_sub(1));
-        Some((pt, side, pt.column.0, screen_row))
+    fn program_takes_mouse(&self, mods: Modifiers) -> bool {
+        !mods.shift && self.mode().intersects(TermMode::MOUSE_MODE)
+    }
+
+    fn cell_at(&self, position: Point<Pixels>) -> Option<CellUnderMouse> {
+        let grid = self.active_tab()?.term.grid();
+        let ViewportGeometry { bounds, cell } = self.viewport_geom.get();
+        let local = position - bounds.origin;
+        let x = (f32::from(local.x) - VIEWPORT_PAD_X).max(0.0) / cell.width;
+        let y = (f32::from(local.y) - VIEWPORT_PAD_Y).max(0.0) / cell.height;
+        let col = (x as usize).min(grid.columns().saturating_sub(1));
+        let row = (y as usize).min(grid.screen_lines().saturating_sub(1));
+        let line = Line(row as i32 - grid.display_offset() as i32);
+        Some(CellUnderMouse {
+            point: GridPoint::new(line, Column(col)),
+            side: if x.fract() >= 0.5 {
+                Side::Right
+            } else {
+                Side::Left
+            },
+            row,
+        })
+    }
+
+    fn report_mouse(
+        &mut self,
+        button: Option<u8>,
+        position: Point<Pixels>,
+        pressed: bool,
+        mods: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(button), Some(cell)) = (button, self.cell_at(position))
+            && let Some(bytes) = encode_mouse_for_mode(
+                self.mode(),
+                button,
+                cell.point.column.0,
+                cell.row,
+                pressed,
+                mods,
+            )
+        {
+            self.write_to_program(bytes, cx);
+        }
     }
 
     pub(super) fn on_mouse_down(
@@ -59,126 +82,95 @@ impl TerminalDock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (button, position, mods) = (event.button, event.position, event.modifiers);
         self.header_menu = None;
-        window.focus(&self.focus_handle, cx);
-
-        if event.button == MouseButton::Right {
-            let forward = self
-                .active_tab()
-                .is_some_and(|tab| should_forward_mouse(*tab.term.mode(), event.modifiers.shift));
-            if forward {
-                self.context_menu_pos = None;
-                self.forward_mouse_button(event.button, event.position, true, event.modifiers, cx);
-            } else {
-                let (lx, ly) = self.viewport_local_point(event.position);
-                self.context_menu_pos = Some(Point::new(px(lx), px(ly)));
-                cx.stop_propagation();
-            }
-            cx.notify();
-            return;
-        }
-
         self.context_menu_pos = None;
-        if event.button == MouseButton::Middle {
-            let forward = self
-                .active_tab()
-                .is_some_and(|tab| should_forward_mouse(*tab.term.mode(), event.modifiers.shift));
-            if forward {
-                self.forward_mouse_button(event.button, event.position, true, event.modifiers, cx);
-            }
-            cx.notify();
-            return;
-        }
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
 
-        if event.button != MouseButton::Left {
-            cx.notify();
-            return;
+        if self.program_takes_mouse(mods) {
+            self.selecting &= button != MouseButton::Left;
+            return self.report_mouse(mouse_button_code(button), position, true, mods, cx);
         }
-
-        let Some((pt, side, col, row)) = self.grid_coords_for_position(event.position) else {
-            cx.notify();
+        if button == MouseButton::Right {
+            self.context_menu_pos = Some(position);
+            return cx.stop_propagation();
+        }
+        let Some(cell) = self
+            .cell_at(position)
+            .filter(|_| button == MouseButton::Left)
+        else {
             return;
         };
-        let forward = self
-            .active_tab()
-            .is_some_and(|tab| should_forward_mouse(*tab.term.mode(), event.modifiers.shift));
-        let link_mod = event.modifiers.control || event.modifiers.platform;
-        if link_mod
-            && !forward
-            && let Some((target, cwd)) = self
-                .active_tab()
-                .and_then(|tab| detect_link_at_cell(&tab.term, pt).map(|t| (t, tab.cwd.clone())))
-        {
-            activate_terminal_link(&self.state, target, cwd.as_ref(), cx);
-            cx.stop_propagation();
-            cx.notify();
+        let Some(tab) = self.active_tab_mut() else {
             return;
+        };
+        if (mods.control || mods.platform)
+            && let Some(target) = detect_link_at_cell(&tab.term, cell.point)
+        {
+            let folder = tab.cwd.clone();
+            activate_terminal_link(&self.state, target, folder.as_ref(), cx);
+            return cx.stop_propagation();
         }
-        if forward {
-            self.selecting = false;
-            let mode = self.active_tab().map(|t| *t.term.mode());
-            if let (Some(mode), Some(code)) = (mode, mouse_button_code(MouseButton::Left))
-                && let Some(bytes) =
-                    encode_mouse_for_mode(mode, code, col, row, true, event.modifiers)
-            {
-                self.write_active_bytes(bytes, cx);
-            }
-        } else if let Some(tab) = self.active_tab_mut() {
-            start_selection(&mut tab.term, pt, side, event.click_count);
-            self.selecting = true;
-        }
-        cx.notify();
+        let kind = match event.click_count {
+            0 | 1 => SelectionType::Simple,
+            2 => SelectionType::Semantic,
+            _ => SelectionType::Lines,
+        };
+        tab.term.selection = Some(Selection::new(kind, cell.point, cell.side));
+        self.selecting = true;
     }
 
-    fn drag_autoscroll_delta(&self, pos: Point<Pixels>) -> i32 {
-        let (_, raw_y) = self.viewport_local_point(pos);
-        let vp_h = f32::from(self.viewport_geom.get().size.height);
-        if raw_y < VIEWPORT_PAD_Y {
+    fn autoscroll_lines(&self, position: Point<Pixels>) -> i32 {
+        let ViewportGeometry { bounds, .. } = self.viewport_geom.get();
+        let pad = px(VIEWPORT_PAD_Y);
+        if position.y < bounds.top() + pad {
             1
-        } else if vp_h > VIEWPORT_PAD_Y * 2.0 && raw_y > vp_h - VIEWPORT_PAD_Y {
+        } else if bounds.size.height > pad * 2.0 && position.y > bounds.bottom() - pad {
             -1
         } else {
             0
         }
     }
 
-    fn start_autoscroll_loop(&mut self, cx: &mut Context<Self>) {
-        if self.autoscroll_task.is_some() {
-            return;
+    fn drag_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(position) = self.drag_select_pos.filter(|_| self.selecting) else {
+            return false;
+        };
+        let lines = self.autoscroll_lines(position);
+        if lines != 0
+            && let Some(tab) = self.active_tab_mut()
+        {
+            tab.term.scroll_display(Scroll::Delta(lines));
         }
-        self.autoscroll_task = Some(cx.spawn(async move |weak, cx| {
+        if let Some(cell) = self.cell_at(position)
+            && let Some(selection) = self
+                .active_tab_mut()
+                .and_then(|tab| tab.term.selection.as_mut())
+        {
+            selection.update(cell.point, cell.side);
+        }
+        cx.notify();
+        lines != 0
+    }
+
+    fn keep_scrolling(&mut self, cx: &mut Context<Self>) {
+        self.autoscroll_task = Some(cx.spawn(async move |dock, cx| {
             loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(50))
-                    .await;
-                let keep = weak
-                    .update(cx, |this, cx| {
-                        let Some(pos) = this.drag_select_pos.filter(|_| this.selecting) else {
-                            this.autoscroll_task = None;
-                            return false;
-                        };
-                        let delta = this.drag_autoscroll_delta(pos);
-                        if delta == 0 {
-                            this.autoscroll_task = None;
-                            return false;
-                        }
-                        if let Some(tab) = this.active_tab_mut() {
-                            tab.term.scroll_display(Scroll::Delta(delta));
-                        }
-                        if let Some((pt, side, _, _)) = this.grid_coords_for_position(pos)
-                            && let Some(tab) = this.active_tab_mut()
-                        {
-                            update_selection(&mut tab.term, pt, side);
-                        }
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep {
+                cx.background_executor().timer(AUTOSCROLL_PAUSE).await;
+                let scrolls = dock.update(cx, |dock, cx| dock.drag_selection(cx));
+                if !scrolls.unwrap_or(false) {
                     break;
                 }
             }
+            dock.update(cx, |dock, _| dock.autoscroll_task = None).ok();
         }));
+    }
+
+    pub(super) fn stop_selecting(&mut self) {
+        self.selecting = false;
+        self.drag_select_pos = None;
+        self.autoscroll_task = None;
     }
 
     pub(super) fn on_mouse_move(
@@ -187,53 +179,26 @@ impl TerminalDock {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let pressed = event.pressed_button;
         if self.selecting {
-            if event.pressed_button != Some(MouseButton::Left) {
-                self.selecting = false;
-                self.drag_select_pos = None;
-                self.autoscroll_task = None;
-                return;
+            if pressed != Some(MouseButton::Left) {
+                return self.stop_selecting();
             }
             self.drag_select_pos = Some(event.position);
-            let auto_scroll = self.drag_autoscroll_delta(event.position);
-            if auto_scroll != 0 {
-                if let Some(tab) = self.active_tab_mut() {
-                    tab.term.scroll_display(Scroll::Delta(auto_scroll));
-                }
-                self.start_autoscroll_loop(cx);
-            } else {
+            if !self.drag_selection(cx) {
                 self.autoscroll_task = None;
-            }
-            if let Some((pt, side, _, _)) = self.grid_coords_for_position(event.position)
-                && let Some(tab) = self.active_tab_mut()
-            {
-                update_selection(&mut tab.term, pt, side);
-                cx.notify();
+            } else if self.autoscroll_task.is_none() {
+                self.keep_scrolling(cx);
             }
             return;
         }
-
-        if event.modifiers.shift {
-            return;
-        }
-        let Some(mode) = self.active_tab().map(|tab| *tab.term.mode()) else {
-            return;
-        };
-        let report = mode.contains(TermMode::MOUSE_MOTION)
-            || (mode.contains(TermMode::MOUSE_DRAG) && event.pressed_button.is_some());
-        if !report {
-            return;
-        }
-        if let Some((_, _, col, row)) = self.grid_coords_for_position(event.position) {
-            let btn = event
-                .pressed_button
-                .and_then(mouse_button_code)
-                .unwrap_or(3);
-            if let Some(bytes) =
-                encode_mouse_for_mode(mode, btn | 32, col, row, true, event.modifiers)
-            {
-                self.write_active_bytes(bytes, cx);
-            }
+        let mode = self.mode();
+        let is_wanted = mode.contains(TermMode::MOUSE_MOTION)
+            || (mode.contains(TermMode::MOUSE_DRAG) && pressed.is_some());
+        if is_wanted && !event.modifiers.shift {
+            let button = pressed.and_then(mouse_button_code).unwrap_or(NO_BUTTON);
+            let button = Some(button | WHILE_MOVING);
+            self.report_mouse(button, event.position, true, event.modifiers, cx);
         }
     }
 
@@ -243,63 +208,16 @@ impl TerminalDock {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.finish_mouse_release(event.button, event.position, event.modifiers, cx);
-    }
-
-    pub(super) fn on_mouse_up_out(
-        &mut self,
-        event: &MouseUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.finish_mouse_release(event.button, event.position, event.modifiers, cx);
-    }
-
-    fn finish_mouse_release(
-        &mut self,
-        button: MouseButton,
-        pos: Point<Pixels>,
-        mods: gpui::Modifiers,
-        cx: &mut Context<Self>,
-    ) {
-        if button == MouseButton::Left && self.selecting {
-            self.selecting = false;
-            self.drag_select_pos = None;
-            self.autoscroll_task = None;
-            if let Some(tab) = self.active_tab_mut()
-                && is_selection_empty(&tab.term)
-            {
-                tab.term.selection = None;
+        if event.button == MouseButton::Left && self.selecting {
+            self.stop_selecting();
+            if let Some(tab) = self.active_tab_mut() {
+                let selection = tab.term.selection.take();
+                tab.term.selection = selection.filter(|selection| !selection.is_empty());
             }
             cx.notify();
-            return;
-        }
-        let forward = self
-            .active_tab()
-            .is_some_and(|tab| should_forward_mouse(*tab.term.mode(), mods.shift));
-        if forward {
-            self.forward_mouse_button(button, pos, false, mods, cx);
-        }
-    }
-
-    fn forward_mouse_button(
-        &mut self,
-        button: MouseButton,
-        pos: Point<Pixels>,
-        pressed: bool,
-        mods: gpui::Modifiers,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(code) = mouse_button_code(button) else {
-            return;
-        };
-        let Some(mode) = self.active_tab().map(|tab| *tab.term.mode()) else {
-            return;
-        };
-        if let Some((_, _, col, row)) = self.grid_coords_for_position(pos)
-            && let Some(bytes) = encode_mouse_for_mode(mode, code, col, row, pressed, mods)
-        {
-            self.write_active_bytes(bytes, cx);
+        } else if self.program_takes_mouse(event.modifiers) {
+            let button = mouse_button_code(event.button);
+            self.report_mouse(button, event.position, false, event.modifiers, cx);
         }
     }
 
@@ -309,48 +227,45 @@ impl TerminalDock {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let line_h = self.viewport_geom.get().line_height.max(1.0);
-        let delta = match event.delta {
-            ScrollDelta::Lines(pt) => pt.y.round() as i32,
-            ScrollDelta::Pixels(pt) => (f32::from(pt.y) / line_h).round() as i32,
+        let line_height = self.viewport_geom.get().cell.height;
+        let lines = match event.delta {
+            ScrollDelta::Lines(by) => by.y,
+            ScrollDelta::Pixels(by) => f32::from(by.y) / line_height,
         };
-        if delta == 0 {
+        let lines = lines.round() as i32;
+        if lines == 0 {
             return;
         }
-        let coords = self.grid_coords_for_position(event.position);
-        let (col, row) = coords.map_or((0, 0), |(_, _, c, r)| (c, r));
-        let scroll_up = delta > 0;
-        let steps = delta.unsigned_abs().clamp(1, 5);
-
-        let forwarded = self.active_tab().and_then(|tab| {
-            encode_wheel_for_mode(*tab.term.mode(), scroll_up, col, row, event.modifiers)
-        });
-        if let Some(bytes) = forwarded {
-            let mut batch = Vec::with_capacity(bytes.len() * steps as usize);
-            for _ in 0..steps {
-                batch.extend_from_slice(&bytes);
-            }
-            self.write_active_bytes(batch, cx);
-            return;
-        }
-
-        if let Some(tab) = self.active_tab_mut() {
-            tab.term.scroll_display(Scroll::Delta(delta));
+        let cell = self.cell_at(event.position);
+        let (col, row) = cell.map_or((0, 0), |cell| (cell.point.column.0, cell.row));
+        let step = encode_wheel_for_mode(self.mode(), lines > 0, col, row, event.modifiers);
+        if let Some(step) = step {
+            self.write_to_program(step.repeat(lines.unsigned_abs().min(5) as usize), cx);
+        } else if let Some(tab) = self.active_tab_mut() {
+            tab.term.scroll_display(Scroll::Delta(lines));
             cx.notify();
         }
     }
 
-    /// Copies only the active terminal selection; does nothing when nothing is selected (`A8` / N8).
     pub(super) fn copy_selection(&self, cx: &mut Context<Self>) {
-        if let Some(text) = self.active_tab().and_then(|tab| selected_text(&tab.term)) {
+        let text = self
+            .active_tab()
+            .and_then(|tab| tab.term.selection_to_string());
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
     pub(super) fn select_all_active(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.active_tab_mut() {
-            select_all(&mut tab.term);
-            cx.notify();
-        }
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        let grid = tab.term.grid();
+        let top = GridPoint::new(grid.topmost_line(), Column(0));
+        let bottom = GridPoint::new(grid.bottommost_line(), grid.last_column());
+        let mut selection = Selection::new(SelectionType::Lines, top, Side::Left);
+        selection.update(bottom, Side::Right);
+        tab.term.selection = Some(selection);
+        cx.notify();
     }
 }

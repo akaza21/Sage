@@ -3,7 +3,7 @@
 //! on the left, `[shield <AccessMode> v]` on the right.
 
 use gpui::{
-    Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    App, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
@@ -11,9 +11,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 
 use super::pill::access_mode_icon;
+use super::popover_router::opens;
+use super::target::SlotProject;
 use super::{ComposerPopover, ComposerView};
 use crate::theme::SagePalette;
-use crate::ui::Labeled as _;
+use crate::ui::{KeyboardStop as _, Labeled as _, Named as _, tinted_icon, words};
 
 /// Resolved footer geometry for wide single-pane vs compact/split composer docks.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,56 +65,148 @@ pub const fn resolve_footer_layout(narrow: bool, split_active: bool) -> FooterLa
 }
 
 pub(super) struct FooterProps<'a> {
-    pub slot_tag: &'a str,
+    pub view: &'a ComposerView,
     pub narrow: bool,
     pub split_active: bool,
-    pub device_name: &'a str,
-    pub has_project: bool,
-    pub project_name: &'a str,
+    pub project: Option<&'a SlotProject>,
     pub branch_name: Option<&'a str>,
     pub access_mode: SessionAccessMode,
     pub access_label: &'a str,
     pub active_turn: bool,
-    pub active_popover: Option<ComposerPopover>,
 }
 
 pub(super) fn render_composer_footer(
     props: &FooterProps<'_>,
     composer: &Entity<ComposerView>,
     palette: &SagePalette,
+    cx: &App,
 ) -> impl IntoElement + use<> {
-    let slot_tag = props.slot_tag;
+    let (slot_tag, open) = (props.view.slot.tag(), props.view.active_popover);
     let layout = resolve_footer_layout(props.narrow, props.split_active);
+    let shows_names = layout.show_work_in_prefix;
     let hover = palette.row_hover;
-    let pill_bg = palette.row_hover.opacity(0.65);
-    let is_full_access = props.access_mode == SessionAccessMode::FullAccess;
-    let active_turn = props.active_turn;
-
-    let (dev_c, proj_c, branch_c, acc_c) = (
-        composer.clone(),
-        composer.clone(),
-        composer.clone(),
-        composer.clone(),
-    );
-
-    let border_for = |kind: ComposerPopover| {
-        if props.active_popover == Some(kind) {
-            palette.hairline_strong
+    let shell = |name: &str, menu: ComposerPopover| {
+        h_flex()
+            .named(format!("comp-foot-{name}-{slot_tag}"))
+            .h(px(25.0))
+            .min_w_0()
+            .px(px(layout.pill_px))
+            .gap(px(layout.pill_gap))
+            .items_center()
+            .rounded_full()
+            .bg(palette.row_hover.opacity(0.65))
+            .border_1()
+            .border_color(if open == Some(menu) {
+                palette.hairline_strong
+            } else {
+                palette.hairline
+            })
+    };
+    let place = |name: &str, menu, icon: Icon, text: &str, max_w: f32, is_set: bool| {
+        let (icon_color, color) = if is_set {
+            (palette.text_muted, palette.text_body)
         } else {
-            palette.hairline
-        }
+            (palette.text_dim, palette.text_muted)
+        };
+        let text = text.to_owned();
+        shell(name, menu)
+            .flex_shrink(if shows_names { 1.0 } else { 0.0 })
+            .cursor_pointer()
+            .hover(move |chip| chip.bg(hover))
+            .map(|chip| {
+                if menu == ComposerPopover::Project && open == Some(menu) {
+                    chip.role(Role::Button).aria_label(text.clone())
+                } else {
+                    chip.labeled(text.clone())
+                }
+            })
+            .keyboard_stop(palette)
+            .on_click(opens(composer, menu))
+            .child(tinted_icon(icon, layout.icon_px, icon_color).flex_shrink_0())
+            .when(shows_names, |chip| {
+                chip.child(
+                    words(11.5, color, text)
+                        .min_w_0()
+                        .max_w(px(max_w))
+                        .truncate(),
+                )
+            })
     };
 
-    let acc_icon_color = if is_full_access {
-        palette.warning
+    let state = props.view.state.read(cx);
+    let active_host = state.active_host_id();
+    let host_icon = if active_host.is_local() {
+        AssetIcon::Laptop
     } else {
-        palette.text_muted
+        AssetIcon::Cpu
     };
-    let acc_text_color = if is_full_access {
-        palette.warning
+    let host_name = state.host_display_name(&active_host);
+    let device = place(
+        "dev",
+        ComposerPopover::Device,
+        host_icon.into(),
+        &host_name,
+        layout.device_max_w,
+        true,
+    );
+    let project = place(
+        "proj",
+        ComposerPopover::Project,
+        IconName::Folder.into(),
+        props
+            .project
+            .map_or("Choose project", |project| &project.name),
+        layout.project_max_w,
+        props.project.is_some(),
+    );
+    let branch = props.branch_name.filter(|_| props.project.is_some());
+    let branch = branch.map(|branch| {
+        place(
+            "branch",
+            ComposerPopover::Branch,
+            AssetIcon::GitBranch.into(),
+            branch,
+            layout.branch_max_w,
+            true,
+        )
+    });
+    let is_full_access = props.access_mode == SessionAccessMode::FullAccess;
+    let (icon_color, color) = if is_full_access {
+        (palette.warning, palette.warning)
     } else {
-        palette.text_body
+        (palette.text_muted, palette.text_body)
     };
+    let access = shell("access", ComposerPopover::Access)
+        .flex_shrink(0.35)
+        .max_w(px(layout.access_max_w))
+        .when(is_full_access, |chip| {
+            chip.border_color(palette.warning.opacity(0.38))
+        })
+        .map(|chip| {
+            if props.active_turn {
+                return chip.opacity(0.45);
+            }
+            chip.cursor_pointer()
+                .hover(move |chip| chip.bg(hover))
+                .keyboard_stop(palette)
+                .on_click(opens(composer, ComposerPopover::Access))
+        })
+        .role(Role::Button)
+        .aria_label(format!("Access: {}", props.access_label))
+        .child(
+            tinted_icon(
+                access_mode_icon(props.access_mode),
+                layout.icon_px,
+                icon_color,
+            )
+            .flex_shrink_0(),
+        )
+        .child(
+            words(11.5, color, props.access_label.to_owned())
+                .min_w_0()
+                .truncate(),
+        )
+        .child(tinted_icon(IconName::ChevronDown, 10.0, palette.text_dim).flex_shrink_0());
 
     h_flex()
         .h(px(34.0))
@@ -120,208 +214,16 @@ pub(super) fn render_composer_footer(
         .px(px(layout.row_px))
         .gap(px(layout.row_gap))
         .items_center()
-        .when(layout.show_work_in_prefix, |row| {
+        .when(shows_names, |row| {
             row.child(
-                div()
+                words(11.5, palette.text_dim, "Work in")
                     .mr(px(1.0))
-                    .flex_shrink_0()
-                    .text_size(px(11.5))
-                    .text_color(palette.text_dim)
-                    .child("Work in"),
+                    .flex_shrink_0(),
             )
         })
-        .child({
-            let dev_tip: SharedString = props.device_name.to_owned().into();
-            let compact = props.narrow || props.split_active;
-            h_flex()
-                .id(SharedString::from(format!("comp-foot-dev-{slot_tag}")))
-                .h(px(25.0))
-                .min_w_0()
-                .flex_shrink(if compact { 0.0 } else { 1.0 })
-                .px(px(layout.pill_px))
-                .gap(px(layout.pill_gap))
-                .items_center()
-                .rounded_full()
-                .bg(pill_bg)
-                .border_1()
-                .border_color(border_for(ComposerPopover::Device))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .labeled(dev_tip)
-                .on_click(move |_, win, cx| {
-                    dev_c.update(cx, |c, cx| {
-                        c.toggle_popover(ComposerPopover::Device, win, cx);
-                    });
-                })
-                .child(
-                    Icon::new(AssetIcon::Laptop)
-                        .size(px(layout.icon_px))
-                        .flex_shrink_0()
-                        .text_color(palette.text_muted),
-                )
-                .when(!compact, |d| {
-                    d.child(
-                        div()
-                            .min_w_0()
-                            .max_w(px(layout.device_max_w))
-                            .truncate()
-                            .text_size(px(11.5))
-                            .text_color(palette.text_body)
-                            .child(props.device_name.to_owned()),
-                    )
-                })
-        })
-        .child({
-            let proj_tip: SharedString = props.project_name.to_owned().into();
-            let compact = props.narrow || props.split_active;
-            h_flex()
-                .id(SharedString::from(format!("comp-foot-proj-{slot_tag}")))
-                .debug_selector(move || format!("comp-foot-proj-{slot_tag}"))
-                .h(px(25.0))
-                .min_w_0()
-                .flex_shrink(if compact { 0.0 } else { 1.0 })
-                .px(px(layout.pill_px))
-                .gap(px(layout.pill_gap))
-                .items_center()
-                .rounded_full()
-                .bg(pill_bg)
-                .border_1()
-                .border_color(border_for(ComposerPopover::Project))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .map(|chip| {
-                    if props.active_popover == Some(ComposerPopover::Project) {
-                        chip.role(gpui::Role::Button).aria_label(proj_tip)
-                    } else {
-                        chip.labeled(proj_tip)
-                    }
-                })
-                .on_click(move |_, win, cx| {
-                    proj_c.update(cx, |c, cx| {
-                        c.toggle_popover(ComposerPopover::Project, win, cx);
-                    });
-                })
-                .child(
-                    Icon::new(IconName::Folder)
-                        .size(px(layout.icon_px))
-                        .flex_shrink_0()
-                        .text_color(if props.has_project {
-                            palette.text_muted
-                        } else {
-                            palette.text_dim
-                        }),
-                )
-                .when(!compact, |d| {
-                    d.child(
-                        div()
-                            .min_w_0()
-                            .max_w(px(layout.project_max_w))
-                            .truncate()
-                            .text_size(px(11.5))
-                            .text_color(if props.has_project {
-                                palette.text_body
-                            } else {
-                                palette.text_muted
-                            })
-                            .child(props.project_name.to_owned()),
-                    )
-                })
-        })
-        .when(props.has_project, |row| {
-            row.when_some(props.branch_name, |row, branch| {
-                let br_tip: SharedString = branch.to_owned().into();
-                let compact = props.narrow || props.split_active;
-                row.child(
-                    h_flex()
-                        .id(SharedString::from(format!("comp-foot-branch-{slot_tag}")))
-                        .debug_selector(move || format!("comp-foot-branch-{slot_tag}"))
-                        .h(px(25.0))
-                        .min_w_0()
-                        .flex_shrink(if compact { 0.0 } else { 1.0 })
-                        .px(px(layout.pill_px))
-                        .gap(px(layout.pill_gap))
-                        .items_center()
-                        .rounded_full()
-                        .bg(pill_bg)
-                        .border_1()
-                        .border_color(border_for(ComposerPopover::Branch))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .labeled(br_tip)
-                        .on_click(move |_, win, cx| {
-                            branch_c.update(cx, |c, cx| {
-                                c.toggle_popover(ComposerPopover::Branch, win, cx);
-                            });
-                        })
-                        .child(
-                            Icon::new(AssetIcon::GitBranch)
-                                .size(px(layout.icon_px))
-                                .flex_shrink_0()
-                                .text_color(palette.text_muted),
-                        )
-                        .when(!compact, |d| {
-                            d.child(
-                                div()
-                                    .min_w_0()
-                                    .max_w(px(layout.branch_max_w))
-                                    .truncate()
-                                    .text_size(px(11.5))
-                                    .text_color(palette.text_body)
-                                    .child(branch.to_owned()),
-                            )
-                        }),
-                )
-            })
-        })
+        .child(device)
+        .child(project)
+        .children(branch)
         .child(div().flex_1().min_w_0())
-        .child(
-            h_flex()
-                .id(SharedString::from(format!("comp-foot-access-{slot_tag}")))
-                .h(px(25.0))
-                .min_w_0()
-                .flex_shrink(0.35)
-                .max_w(px(layout.access_max_w))
-                .px(px(layout.pill_px))
-                .gap(px(layout.pill_gap))
-                .items_center()
-                .rounded_full()
-                .bg(pill_bg)
-                .border_1()
-                .border_color(if is_full_access {
-                    palette.warning.opacity(0.38)
-                } else {
-                    border_for(ComposerPopover::Access)
-                })
-                .when(active_turn, |b| b.opacity(0.45))
-                .when(!active_turn, |b| {
-                    b.cursor_pointer().hover(move |s| s.bg(hover))
-                })
-                .on_click(move |_, win, cx| {
-                    if !active_turn {
-                        acc_c.update(cx, |c, cx| {
-                            c.toggle_popover(ComposerPopover::Access, win, cx);
-                        });
-                    }
-                })
-                .child(
-                    Icon::new(access_mode_icon(props.access_mode))
-                        .size(px(layout.icon_px))
-                        .flex_shrink_0()
-                        .text_color(acc_icon_color),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(acc_text_color)
-                        .child(props.access_label.to_owned()),
-                )
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(px(10.0))
-                        .flex_shrink_0()
-                        .text_color(palette.text_dim),
-                ),
-        )
+        .child(access)
 }

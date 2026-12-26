@@ -14,12 +14,11 @@ use sage_host_protocol::rpc::{
 };
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
-    CleanupScope, DataCleanupStore, EditorBufferStore as _, StaleChatStore,
+    CleanupScope, EditorBufferStore as _, clean_up, stale_chat_count, stale_projects,
 };
 
 use super::BackendRuntime;
 use crate::agent::right_pane::artifact_model::{SaveOutcome, write_artifact_file};
-use crate::shell::chat_search::search_chats_full_text;
 use crate::shell::chat_search_text::ChatSearchHitRow;
 
 fn expect_bootstrap(resp: HostResponse, label: &str) -> AppResult<BootstrapSnapshot> {
@@ -176,14 +175,14 @@ impl BackendRuntime {
     }
 
     pub fn stale_chat_count(&self, scope: CleanupScope) -> AppResult<u64> {
-        self.inner.engine.database().stale_chat_count(scope)
+        stale_chat_count(self.inner.engine.database(), scope)
     }
 
     pub fn cleanup_stale_chats(&self, scope: CleanupScope) -> AppResult<Vec<String>> {
-        let projects = self.inner.engine.database().stale_projects(scope)?;
+        let projects = stale_projects(self.inner.engine.database(), scope)?;
         let mut deleted = Vec::new();
         for project in projects {
-            if let Ok(outcome) = self.inner.engine.database().clean_up(&project, scope) {
+            if let Ok(outcome) = clean_up(self.inner.engine.database(), &project, scope) {
                 deleted.extend(outcome.deleted);
             }
         }
@@ -356,17 +355,12 @@ impl BackendRuntime {
 
     pub fn search_chats_full_text_for_host(
         &self,
-        host_id: HostId,
+        _host_id: HostId,
         containers: &[ProjectListItem],
         raw_query: &str,
         limit: usize,
     ) -> Vec<ChatSearchHitRow> {
-        match host_id {
-            HostId::Local => {
-                search_chats_full_text(self.inner.engine.database(), containers, raw_query, limit)
-            }
-            HostId::Remote(_) => search_chats_in_containers(containers, raw_query, limit),
-        }
+        search_chats_in_containers(containers, raw_query, limit)
     }
 }
 

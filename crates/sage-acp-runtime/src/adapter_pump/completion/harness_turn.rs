@@ -8,7 +8,7 @@ use sage_acp_protocol::{
 
 use super::super::{
     AdapterPump, CompletedPumpParts, PumpHandoff, batch_journal::AdapterBatchJournal,
-    error::AdapterPumpError,
+    error::AdapterPumpError, ingress::unadmittable::StdoutRead,
 };
 
 pub(super) const REFUSED_TURN: &str = "The agent started a turn this chat cannot run with its current access or state, so the session was stopped. Send a message to continue.";
@@ -34,10 +34,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         self.turn_started
     }
 
-    pub(crate) fn harness_turn_authority(&self) -> Option<sage_acp_core::HarnessTurnAuthority> {
-        self.adapter.harness_turn_authority()
-    }
-
     pub async fn decline_started_turn(
         &mut self,
         now_millis: i64,
@@ -58,15 +54,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         };
         self.turn_started = false;
         crate::adapter_pump::write_idle_egress(&mut self.adapter, egress, transport)?;
-        let frame = if self.idle_decoder.has_pending_input() {
-            self.idle_decoder.drain_pending().map_err(|error| {
-                let method = self.idle_decoder.take_rejected_method();
-                AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
-            })?
-        } else {
-            None
-        };
-        self.read_idle_frames(frame, 0, now_millis, transport).await
+        self.read_idle_stdout(StdoutRead::Buffered, 0, now_millis, transport)
+            .await
     }
 
     pub fn bind_harness_turn(

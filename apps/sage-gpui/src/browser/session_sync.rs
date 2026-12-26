@@ -182,14 +182,12 @@ impl BrowserPane {
                 }
             }
             EngineSurface::Error(err) => Some(err.heading.clone()),
-            EngineSurface::BlankPage
-            | EngineSurface::Snapshot(_)
-            | EngineSurface::FrozenEvicted => self
+            EngineSurface::BlankPage => self
                 .current_url
                 .as_deref()
                 .map(|u| super::omnibox::format_display_url(u, false))
                 .filter(|h| !h.is_empty()),
-            EngineSurface::Idle => None,
+            EngineSurface::Idle | EngineSurface::Snapshot(_) | EngineSurface::FrozenEvicted => None,
         }
     }
 
@@ -255,6 +253,7 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         (self.can_go_back, self.can_go_forward) = (back, fwd);
+        let same_page = self.last_live_frame.as_ref().is_some_and(|p| p.url == url);
         let patch = |live: &mut LiveFrame| {
             if !title.trim().is_empty() || is_error || url != live.url {
                 live.title.clone_from(&title);
@@ -269,8 +268,10 @@ impl BrowserPane {
             patch(prev);
         }
         if !url.is_empty() && !is_error {
-            self.current_url = Some(url.clone());
-            self.sync_url_display(&url, cx);
+            if !same_page {
+                self.current_url = Some(url.clone());
+                self.sync_url_display(&url, cx);
+            }
             if !self.mode.is_artifact_sandbox()
                 && !title.trim().is_empty()
                 && let Some(clean) = super::omnibox_rules::sanitize_history_url(&url)
@@ -377,20 +378,14 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         let opener_tab_id = self.browser_tab_id;
-        let opener_pid = opener_tab_id.and_then(|tid| {
-            self.state
-                .read(cx)
-                .browser_tab_meta(tid)
-                .and_then(|m| m.project_id.clone())
-        });
         for handle in adopted_popups {
             self.state.update(cx, |s, cx| {
-                s.open_popup_browser_tab_after(opener_tab_id, opener_pid.clone(), handle, cx)
+                s.open_popup_browser_tab_after(opener_tab_id, handle, cx)
             });
         }
         for url in new_tab_urls {
             self.state.update(cx, |s, cx| {
-                s.open_browser_tab_after(opener_tab_id, opener_pid.clone(), Some(url), cx)
+                s.open_browser_tab_after(opener_tab_id, Some(url), cx)
             });
         }
     }

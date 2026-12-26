@@ -29,12 +29,6 @@ impl HarnessCatalog {
             .collect()
     }
 
-    pub fn binding_id_for_harness(&self, harness_id: &str) -> Option<String> {
-        self.registry
-            .for_harness(harness_id)
-            .map(|record| record.binding_id().to_owned())
-    }
-
     pub fn known_probed_usage(
         &self,
         harness_id: &str,
@@ -42,32 +36,6 @@ impl HarnessCatalog {
         let record = self.registry.for_harness(harness_id)?;
         let snapshot = record.known_probed_usage()?;
         Some((record.binding_id().to_owned(), snapshot))
-    }
-
-    pub fn probe_usage(
-        &self,
-        harness_id: &str,
-    ) -> Option<(String, sage_acp_protocol::usage::UsageSnapshot)> {
-        if harness_id == "codex" {
-            let _ = self.refresh_codex_registration();
-        }
-        let record = self.registry.for_harness(harness_id)?;
-        let snapshot = record.probe_usage()?;
-        Some((record.binding_id().to_owned(), snapshot))
-    }
-
-    /// The harness's name when its build should list models and its latest
-    /// probe listed none (it may still have been starting).
-    pub fn models_unlisted(&self, harness_id: &str) -> Option<String> {
-        self.registry
-            .for_harness(harness_id)
-            .filter(|record| record.launch_models_unlisted())?;
-        self.definitions()
-            .into_iter()
-            .find(|definition| {
-                definition.id == harness_id && definition.install_state == "available"
-            })
-            .map(|definition| definition.name)
     }
 
     fn models_for(
@@ -129,12 +97,6 @@ impl HarnessCatalog {
     }
 
     pub fn harness_id_for_binding(&self, binding_id: &str) -> Option<String> {
-        #[cfg(all(windows, feature = "fixture"))]
-        if self.characterization_available
-            && binding_id == sage_acp_service::CHARACTERIZATION_BINDING_ID
-        {
-            return Some("sage-characterization".into());
-        }
         if let Some(id) = self.registry.pending_claude_harness(binding_id) {
             return Some(id.into());
         }

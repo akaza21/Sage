@@ -1,3 +1,4 @@
+use sage_core::sync::lock;
 use std::sync::Mutex;
 
 use sage_acp_core::ProjectionChangedV1;
@@ -22,7 +23,7 @@ pub struct ProjectionMailbox {
 }
 
 impl ProjectionMailbox {
-    #[cfg(any(test, feature = "test-support", feature = "fixture"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn publish_committed(
         &self,
         event: ProjectionChangedV1,
@@ -30,10 +31,7 @@ impl ProjectionMailbox {
         if event.projection_revision == ProjectionRevision::ZERO {
             return Err(MailboxError::InvalidRevision);
         }
-        let mut pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut pending = lock(&self.pending);
         match pending.as_mut() {
             None => {
                 *pending = Some(event);
@@ -55,11 +53,8 @@ impl ProjectionMailbox {
         }
     }
 
-    #[cfg(any(test, feature = "test-support", feature = "fixture"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn take(&self) -> Option<ProjectionChangedV1> {
-        self.pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
+        lock(&self.pending).take()
     }
 }

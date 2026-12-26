@@ -98,19 +98,6 @@ fn is_legacy_default_accent(is_dark: bool, rgb_val: u32) -> bool {
     }
 }
 
-pub fn swatch_for_hex(hex: &str) -> Option<&'static AccentSwatch> {
-    let upper = hex.trim().to_ascii_uppercase();
-    if matches!(upper.as_str(), "#6E7BF2" | "#4F46E5") {
-        return ACCENT_SWATCHES.iter().find(|sw| sw.id == "indigo");
-    }
-    if matches!(upper.as_str(), "#3898EC" | "#4C9DF3") {
-        return ACCENT_SWATCHES.iter().find(|sw| sw.id == "blue");
-    }
-    ACCENT_SWATCHES
-        .iter()
-        .find(|sw| sw.dark_hex == upper || sw.light_hex == upper)
-}
-
 pub fn sync_appearance_tokens(appearance: &UiAppearance) {
     let dark_val = parse_hex_rgb(&appearance.dark_theme.accent)
         .filter(|v| !is_legacy_default_accent(true, *v))
@@ -178,34 +165,12 @@ pub fn active_diagram_theme_fingerprint(is_dark: bool) -> u32 {
     }
 }
 
-pub fn reset_appearance_tokens() {
-    ACTIVE_DARK_ACCENT.store(0, Ordering::Relaxed);
-    ACTIVE_LIGHT_ACCENT.store(0, Ordering::Relaxed);
-    ACTIVE_DARK_PRESET_ORIGINAL.store(false, Ordering::Relaxed);
-    ACTIVE_UI_FONT_SIZE.store(14, Ordering::Relaxed);
-    ACTIVE_UI_DENSITY.store(density_to_u8(UiDensity::Default), Ordering::Relaxed);
-    CONVERSATION_WIDTH.store(
-        conversation_width_px(ConversationWidth::Default),
-        Ordering::Relaxed,
-    );
-    SHOW_CONTEXT_USAGE.store(true, Ordering::Relaxed);
-}
-
 pub fn active_ui_font_size() -> u8 {
     ACTIVE_UI_FONT_SIZE.load(Ordering::Relaxed).clamp(12, 18)
 }
 
 pub fn active_ui_density() -> UiDensity {
     u8_to_density(ACTIVE_UI_DENSITY.load(Ordering::Relaxed))
-}
-
-pub fn active_accent_hex(is_dark: bool) -> Option<String> {
-    let raw = if is_dark {
-        ACTIVE_DARK_ACCENT.load(Ordering::Relaxed)
-    } else {
-        ACTIVE_LIGHT_ACCENT.load(Ordering::Relaxed)
-    };
-    (raw & ACCENT_SET_BIT != 0).then(|| format_rgb_hex(raw))
 }
 
 pub(super) fn apply_active_accent(palette: &mut SagePalette) {
@@ -299,13 +264,14 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     c.foreground = palette.text_primary;
     c.muted = palette.surface_elevated;
     c.muted_foreground = palette.text_muted;
+    c.table_head_foreground = palette.text_secondary;
     c.border = palette.hairline;
     c.input = if palette.is_dark {
         rgb(0x222225).into()
     } else {
         palette.hairline_strong
     };
-    c.ring = palette.hairline_strong;
+    c.ring = palette.accent;
     c.caret = palette.text_primary;
     // EE3/P3-17: neutral OS-style blue-slate text selection token from SagePalette.
     c.selection = palette.selection_bg;

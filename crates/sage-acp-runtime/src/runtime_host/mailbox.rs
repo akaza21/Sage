@@ -1,34 +1,34 @@
 use std::{
-    sync::{Condvar, Mutex, OnceLock, mpsc::SyncSender},
-    time::{Duration, Instant},
+    sync::{Condvar, Mutex, mpsc::SyncSender},
+    time::Instant,
 };
 
 use sage_acp_core::ReservedQueue;
 use sage_core::limits::{LIMITS, PROMPT_INTENT_BYTES};
+use sage_core::sync::lock;
 
-use super::types::{
-    ConfigCompletion, HostCommand, HostError, HostReply, NativeRpcCompletion, SteerCompletion,
-};
+use super::types::{Completion, HostCommand, HostError, HostReply};
+use crate::deadline::monotonic_deadline_millis;
+
+pub(super) type Reply = SyncSender<Result<HostReply, HostError>>;
 
 pub(super) struct Envelope {
     pub(super) command: HostCommand,
-    pub(super) reply: SyncSender<Result<HostReply, HostError>>,
+    pub(super) reply: Reply,
     pub(super) deadline: Instant,
 }
 
 struct State {
     queue: ReservedQueue<Envelope>,
-    config_completion: Option<ConfigCompletion>,
-    native_rpc_completion: Option<NativeRpcCompletion>,
-    steer_completion: Option<SteerCompletion>,
+    config_completion: Option<Completion>,
+    steer_completion: Option<Completion>,
     closed: bool,
 }
 
 pub(super) enum HostMessage {
-    Command(Envelope),
-    ConfigCompletion(ConfigCompletion),
-    NativeRpcCompletion(NativeRpcCompletion),
-    SteerCompletion(SteerCompletion),
+    Command(Box<Envelope>),
+    ConfigCompletion(Completion),
+    SteerCompletion(Completion),
     OperationDeadline,
 }
 
@@ -51,7 +51,6 @@ impl HostMailbox {
             state: Mutex::new(State {
                 queue,
                 config_completion: None,
-                native_rpc_completion: None,
                 steer_completion: None,
                 closed: false,
             }),
@@ -94,47 +93,29 @@ impl HostMailbox {
         Ok(())
     }
 
-    pub(super) fn complete_config(&self, completion: ConfigCompletion) {
-        let mut state = self.lock();
-        if state.closed {
-            return;
-        }
-        let replace = state
-            .config_completion
-            .as_ref()
-            .is_none_or(|retained| completion.operation_id > retained.operation_id);
-        if replace {
-            state.config_completion = Some(completion);
-            self.ready.notify_one();
-        }
+    pub(super) fn complete_config(&self, completion: Completion) {
+        self.complete(completion, |state| &mut state.config_completion);
     }
 
-    pub(super) fn complete_native_rpc(&self, completion: NativeRpcCompletion) {
-        let mut state = self.lock();
-        if state.closed {
-            return;
-        }
-        let replace = state
-            .native_rpc_completion
-            .as_ref()
-            .is_none_or(|retained| completion.operation_id > retained.operation_id);
-        if replace {
-            state.native_rpc_completion = Some(completion);
-            self.ready.notify_one();
-        }
+    pub(super) fn complete_steer(&self, completion: Completion) {
+        self.complete(completion, |state| &mut state.steer_completion);
     }
 
-    pub(super) fn complete_steer(&self, completion: SteerCompletion) {
+    fn complete(
+        &self,
+        completion: Completion,
+        slot: impl FnOnce(&mut State) -> &mut Option<Completion>,
+    ) {
         let mut state = self.lock();
         if state.closed {
             return;
         }
-        let replace = state
-            .steer_completion
+        let slot = slot(&mut state);
+        if slot
             .as_ref()
-            .is_none_or(|retained| completion.operation_id > retained.operation_id);
-        if replace {
-            state.steer_completion = Some(completion);
+            .is_none_or(|retained| completion.id > retained.id)
+        {
+            *slot = Some(completion);
             self.ready.notify_one();
         }
     }
@@ -147,9 +128,6 @@ impl HostMailbox {
                     if let Some(completion) = state.config_completion.take() {
                         return Some(HostMessage::ConfigCompletion(completion));
                     }
-                    if let Some(completion) = state.native_rpc_completion.take() {
-                        return Some(HostMessage::NativeRpcCompletion(completion));
-                    }
                     if let Some(completion) = state.steer_completion.take() {
                         return Some(HostMessage::SteerCompletion(completion));
                     }
@@ -157,7 +135,7 @@ impl HostMailbox {
                         Some(envelope) if Instant::now() >= envelope.deadline => {
                             break Some(envelope);
                         }
-                        Some(envelope) => return Some(HostMessage::Command(envelope)),
+                        Some(envelope) => return Some(HostMessage::Command(Box::new(envelope))),
                         None if state.closed => return None,
                         None => match operation_deadline {
                             Some(deadline) => {
@@ -173,7 +151,6 @@ impl HostMailbox {
                                 if timeout.timed_out()
                                     && state.config_completion.is_none()
                                     && state.steer_completion.is_none()
-                                    && state.native_rpc_completion.is_none()
                                     && state.queue.data_usage().0 == 0
                                     && state.queue.control_usage().0 == 0
                                 {
@@ -201,7 +178,6 @@ impl HostMailbox {
             let mut state = self.lock();
             state.closed = true;
             state.config_completion = None;
-            state.native_rpc_completion = None;
             let mut drained = Vec::new();
             while let Some(envelope) = state.queue.pop() {
                 drained.push(envelope);
@@ -215,16 +191,6 @@ impl HostMailbox {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
-}
-
-fn monotonic_deadline_millis(after: Duration) -> u64 {
-    static ORIGIN: OnceLock<Instant> = OnceLock::new();
-    let elapsed = ORIGIN.get_or_init(Instant::now).elapsed().as_millis();
-    elapsed
-        .saturating_add(after.as_millis())
-        .min(u128::from(u64::MAX)) as u64
 }

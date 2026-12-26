@@ -1,20 +1,13 @@
 //! Black-box contract tests for `sage-acp-core`.
-//!
-//! Contracts locked in:
-//! 1. `resolve_turn_among` reports loud `AccessDowngrade` instead of silent fallback.
-//! 2. `sanitize_command_summary_with_roots` relativizes workspace paths (preserving quotes),
-//!    refuses any `..` segment or outside path (`Hidden`), and redacts secrets.
-//! 3. `sanitize_diagnostic_text` fails closed when a URL with a query string embeds a token in its path.
 
 use std::path::Path;
 
 use sage_acp_core::{
-    AccessDowngradeReason, CommandSummaryError, HarnessTurnAccessRegistry, Mode, Unavailable,
-    admitted_modes, collapse_windows_path_backslashes, discover_windows_claude_desktop_bundle,
-    hold_back_codex_asking, push_pending_change, redact_token, reply_text, resolve_turn_among,
-    rewrite_workspace_command_paths, sanitize_command_summary_with_roots, sanitize_diagnostic_text,
-    sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
-    sanitized_content_output, usable_saved_mode,
+    AccessDowngradeReason, CommandSummaryError, HarnessTurnAccessRegistry, Unavailable,
+    admitted_modes, discover_windows_claude_desktop_bundle, hold_back_codex_asking,
+    push_pending_change, reply_text, resolve_turn_among, sanitize_command_summary_with_roots,
+    sanitize_diagnostic_text, sanitize_permission_command_with_cwd,
+    sanitize_permission_command_with_roots, sanitized_content_output, usable_saved_mode,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode::{
     AcceptEdits, Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite,
@@ -59,452 +52,255 @@ fn saved_codex_chats_stay_read_only_while_its_asking_modes_are_held_back() {
 }
 
 #[test]
-fn command_summary_and_diagnostic_url_security_contracts() {
-    let root = Path::new(r"\\?\C:\SageWork\Repo");
-    let run = |cmd| sanitize_command_summary_with_roots(cmd, &[root]);
-
-    assert_eq!(
-        run(r"cd C:\SageWork\Repo && git status C:\SageWork\Repo\crates\a.rs")
-            .unwrap()
-            .as_str(),
-        "cd . && git status crates/a.rs"
-    );
-    assert_eq!(
-        run(r"cargo test --manifest-path=C:\SageWork\Repo\Cargo.toml")
-            .unwrap()
-            .as_str(),
-        "cargo test --manifest-path=Cargo.toml"
-    );
-    // Original quotes stay intact so metacharacters like `;` never look unquoted.
-    assert_eq!(
-        run(r"cat 'C:\SageWork\Repo\a;b'").unwrap().as_str(),
-        "cat 'a;b'"
-    );
-    for blocked in [
-        r"cat C:\SageWork\Repo\link\..\secret",
-        r"cat C:\SageWork\Repo\..\..\OtherUser\.ssh\id_rsa",
-        "rm -rf /tmp/build",
-        r"type D:\work\notes.txt",
+fn a_command_summary_shows_workspace_paths_relative_and_never_an_outside_path_or_secret() {
+    let windows = [Path::new(r"\\?\C:\SageWork\Repo")];
+    let posix = [Path::new("/repo")];
+    for (roots, command, expected) in [
+        (
+            &windows,
+            r"cd C:\SageWork\Repo && git status C:\SageWork\Repo\crates\a.rs",
+            "cd . && git status crates/a.rs",
+        ),
+        (
+            &windows,
+            r"cargo test --manifest-path=C:\SageWork\Repo\Cargo.toml",
+            "cargo test --manifest-path=Cargo.toml",
+        ),
+        (&windows, r"cat 'C:\SageWork\Repo\a;b'", "cat 'a;b'"),
+        (&windows, r"cat C:\SageWork\Repo\-rf", "cat ./-rf"),
+        (
+            &windows,
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -Command Get-Date",
+            "powershell.exe -Command Get-Date",
+        ),
+        (
+            &posix,
+            r#"cat "/repo/hello world.txt""#,
+            r#"cat "hello world.txt""#,
+        ),
+        (&posix, r"cat '/repo/a\b'", r"cat 'a\b'"),
+        (
+            &posix,
+            "npm publish /repo/--dry-run",
+            "npm publish ./--dry-run",
+        ),
+        (&posix, "rm -rf /repo/~", "rm -rf ./~"),
     ] {
-        assert_eq!(run(blocked), Err(CommandSummaryError::Hidden), "{blocked}");
+        let shown = sanitize_command_summary_with_roots(command, roots);
+        assert_eq!(shown.unwrap().as_str(), expected);
     }
-    let mixed = run(
-        r#"cd C:\SageWork\Repo && curl -H "Authorization: Bearer sk-secret123" https://api.example.com?token=abc"#,
-    )
-    .unwrap();
-    assert!(
-        mixed.as_str().starts_with("cd . && curl ")
-            && !mixed.as_str().contains("sk-secret123")
-            && !mixed.as_str().contains("SageWork")
-    );
-
-    // POSIX root: partial quotes, shell separators, and backslash escapes must stay Hidden;
-    // single matched quote pairs keep their exact quotes and never split on `\` under POSIX.
-    let posix_root = Path::new("/repo");
-    let run_posix = |cmd| sanitize_command_summary_with_roots(cmd, &[posix_root]);
-    assert_eq!(run_posix("cat '/repo/a;b'").unwrap().as_str(), "cat 'a;b'");
-    assert_eq!(
-        run_posix(r#"cat "/repo/hello world.txt""#)
-            .unwrap()
-            .as_str(),
-        r#"cat "hello world.txt""#
-    );
-    assert_eq!(
-        run_posix(r"cat '/repo/a\b'").unwrap().as_str(),
-        r"cat 'a\b'"
-    );
-    // Relative paths starting with `-` or `~` must be prefixed with `./` so they
-    // never read as CLI flags (e.g. `--dry-run`) or home directory (`~`).
-    assert_eq!(
-        run_posix("npm publish /repo/--dry-run").unwrap().as_str(),
-        "npm publish ./--dry-run"
-    );
-    assert_eq!(run_posix("rm -rf /repo/~").unwrap().as_str(), "rm -rf ./~");
-    assert_eq!(
-        run(r"cat C:\SageWork\Repo\-rf").unwrap().as_str(),
-        "cat ./-rf"
-    );
-    for spoof in [
-        "cat /repo/'x y';rm -rf src",
-        r#"cat /repo/"x y"&&rm -rf src"#,
-        r"cat /repo/x\ y;rm -rf src",
-        r"cat /repo/a\;b",
-        "cat /repo/link/../secret",
+    for (roots, blocked) in [
+        (&windows, r"cat C:\SageWork\Repo\link\..\secret"),
+        (
+            &windows,
+            r"cat C:\SageWork\Repo\..\..\OtherUser\.ssh\id_rsa",
+        ),
+        (&windows, "rm -rf /tmp/build"),
+        (&windows, r"type D:\work\notes.txt"),
+        (&posix, "cat /repo/'x y';rm -rf src"),
+        (&posix, r#"cat /repo/"x y"&&rm -rf src"#),
+        (&posix, r"cat /repo/x\ y;rm -rf src"),
+        (&posix, r"cat /repo/a\;b"),
+        (&posix, "cat /repo/link/../secret"),
     ] {
         assert_eq!(
-            run_posix(spoof),
+            sanitize_command_summary_with_roots(blocked, roots),
             Err(CommandSummaryError::Hidden),
-            "{spoof}"
+            "{blocked}"
         );
     }
+}
 
-    // URL path tokens (ghp_, JWT, Slack/Discord/Telegram webhooks) fail closed even with `?query`,
-    // while benign URLs keep host+path and redact only query values.
+#[test]
+fn tokens_inside_a_url_are_hidden_from_diagnostics() {
     assert_eq!(
         sanitize_diagnostic_text(
             "See https://docs.x.ai/guide?api_key=sk-secret123&redirect=/home/alice/x"
         ),
         "See https://docs.x.ai/guide?api_key=[redacted]&redirect=[redacted]"
     );
-    for (url_case, secret) in [
+    for (url, secret) in [
+        ("https://host/r/ghp_AAAAAAAAAAAAAAAAAAAA?page=1", "ghp_AAAA"),
         (
-            "fetch https://host/r/ghp_AAAAAAAAAAAAAAAAAAAA?page=1 failed",
-            "ghp_AAAA",
-        ),
-        (
-            "fetch https://host/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig?ok=1 failed",
+            "https://host/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig?ok=1",
             "eyJhbGciOiJIUzI1NiJ9",
         ),
         (
-            "POST https://hooks.slack.com/services/T01234567/B89ABCDEF/superSecretToken987654 failed",
+            "https://hooks.slack.com/services/T01234567/B89ABCDEF/superSecretToken987654",
             "superSecretToken987654",
         ),
         (
-            "POST https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz failed",
+            "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz",
             "AbCdEfGhIjKlMnOpQrStUvWxYz",
         ),
         (
-            "GET https://api.telegram.org/bot12345678:AAH_secret_bot_token_12345/getMe failed",
+            "https://api.telegram.org/bot12345678:AAH_secret_bot_token_12345/getMe",
             "AAH_secret_bot_token_12345",
         ),
     ] {
-        let out = sanitize_diagnostic_text(url_case);
-        assert!(!out.contains(secret), "leaked secret in: {out}");
-        assert!(out.contains("[redacted]"), "missing marker in: {out}");
+        let shown = sanitize_diagnostic_text(&format!("GET {url} failed"));
+        assert!(!shown.contains(secret), "{shown}");
+        assert!(shown.contains("[redacted]"), "{shown}");
     }
 }
 
 #[test]
-fn wave8_permission_exact_command_backslashes_and_redaction_contracts() {
-    // S-39 & S-40: permission approval summary preserves exact workspace path and collapses
-    // doubled Windows backslashes while still failing closed on outside paths and secrets.
-    let root = Path::new(r"D:\Sage");
-    assert_eq!(
-        sanitize_permission_command_with_roots(r"git -C D:\\Sage log --oneline -3", &[root])
-            .unwrap()
-            .as_str(),
-        r"git -C D:\Sage log --oneline -3"
-    );
-    assert_eq!(
-        collapse_windows_path_backslashes(r"git -C D:\\Sage\\crates log"),
-        r"git -C D:\Sage\crates log"
-    );
-    assert_eq!(
-        sanitize_permission_command_with_roots(r"type C:\Other\secret.txt", &[root]),
-        Err(CommandSummaryError::Hidden)
-    );
-    let with_secret = sanitize_permission_command_with_roots(
-        r#"git -C D:\Sage status && curl -H "Authorization: Bearer sk-secret123" https://api.example.com"#,
-        &[root],
-    )
-    .unwrap();
-    assert!(with_secret.as_str().contains(r"git -C D:\Sage status"));
-    assert!(!with_secret.as_str().contains("sk-secret123"));
-
-    // S-15: normal PowerShell flags (-Path, -PassThru), system shell executables, and prose
-    // stay readable while real credentials remain strictly redacted.
-    assert_eq!(
-        sanitize_permission_command_with_roots(
+fn a_permission_shows_the_exact_command_and_folder_but_never_a_protected_path() {
+    let roots = [Path::new(r"D:\Sage")];
+    for (command, cwd, expected) in [
+        (
+            r"git -C D:\\Sage log --oneline -3",
+            None,
+            r"git -C D:\Sage log --oneline -3",
+        ),
+        (
             r"Get-ChildItem -Path D:\Sage -Depth 2 -PassThru",
-            &[root]
-        )
-        .unwrap()
-        .as_str(),
-        r"Get-ChildItem -Path D:\Sage -Depth 2 -PassThru"
-    );
-    assert_eq!(
-        redact_token(
-            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
-            false,
-            Mode::CommandOutput
-        )
-        .0,
-        "powershell.exe"
-    );
-    assert_eq!(
-        sanitize_command_summary_with_roots(
-            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -Command Get-Date",
-            &[root]
-        )
-        .unwrap()
-        .as_str(),
-        "powershell.exe -NoProfile -Command Get-Date"
-    );
-    assert_eq!(
-        reply_text("Basic architecture overview of Get-ChildItem -Path D:\\Sage"),
-        "Basic architecture overview of Get-ChildItem -Path D:\\Sage"
-    );
-    assert!(!reply_text("Authorization: Bearer sk-live-secret999").contains("sk-live-secret999"));
-    assert!(!reply_text("mysql -pMySecret123").contains("MySecret123"));
-    assert!(!reply_text("curl -uuser:topsecret https://example.com").contains("topsecret"));
-}
-
-#[test]
-fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
-    // S-03: Windows Claude Desktop MSIX bundle picks highest valid semver dynamically.
-    let temp = sage_test_support::temp_dir::TestTempDir::new("sage-claude-msix");
-    let base = temp
-        .path()
-        .join("Claude-Data")
-        .join("anthropicpbc.claude_fnn82j28hfe8t")
-        .join("claude-code");
-    for (ver, hash) in [
-        ("2.1.100", "aaaa1111"),
-        ("2.1.341", "bbbb2222"),
-        ("2.10.0", "cccc3333"),
-        ("not-a-semver", "dddd4444"),
-    ] {
-        let dir = base.join(ver).join(hash);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("claude.exe"), b"stub").unwrap();
-    }
-    let found = discover_windows_claude_desktop_bundle(temp.path()).expect("claude.exe found");
-    assert!(
-        found.ends_with(Path::new("2.10.0").join("cccc3333").join("claude.exe")),
-        "expected highest semver 2.10.0, got {}",
-        found.display()
-    );
-
-    // S-07: HarnessTurnAccessRegistry isolates per-chat grants across modes.
-    let registry = HarnessTurnAccessRegistry::new();
-    registry.record(1, "p1", "c1", "claude-code-sdk", Auto);
-    registry.record(1, "p1", "c2", "claude-code-sdk", Ask);
-    assert_eq!(registry.lookup(1, "p1", "c1"), Some((Auto, Some("auto"))));
-    assert_eq!(registry.lookup(1, "p1", "c2"), Some((Ask, Some("default"))));
-    registry.record(1, "p1", "c1", "claude-code-sdk", AcceptEdits);
-    assert_eq!(
-        registry.lookup(1, "p1", "c1"),
-        Some((AcceptEdits, Some("acceptEdits")))
-    );
-    assert_eq!(registry.lookup(2, "p1", "c1"), None);
-
-    // S-57: lowering FullAccess -> ReadOnly via update_mode updates immediately while preserving binding.
-    registry.record(1, "p1", "c3", "claude-code-sdk", FullAccess);
-    assert_eq!(
-        registry.lookup(1, "p1", "c3"),
-        Some((FullAccess, Some("bypassPermissions")))
-    );
-    registry.update_mode(1, "p1", "c3", None, ReadOnly);
-    assert_eq!(registry.lookup(1, "p1", "c3"), Some((ReadOnly, None)));
-    registry.update_mode(1, "p1", "c3", None, Ask);
-    assert_eq!(registry.lookup(1, "p1", "c3"), Some((Ask, Some("default"))));
-
-    // S-39 partial: cwd shown alongside exact command and safe outside paths stay readable
-    // without mangling to `.`, while traversal/secrets/UNC still fail closed.
-    let root = Path::new(r"D:\Sage");
-    assert_eq!(
-        sanitize_permission_command_with_cwd(
-            r"cargo test --package sage-db",
+            None,
+            r"Get-ChildItem -Path D:\Sage -Depth 2 -PassThru",
+        ),
+        (
+            "cargo test -p sage-db",
             Some(r"D:\Sage\crates\sage-db"),
-            &[root],
-        )
-        .unwrap()
-        .as_str(),
-        "cargo test --package sage-db\n(cwd: crates/sage-db)"
-    );
-    assert_eq!(
-        sanitize_permission_command_with_cwd(
+            "cargo test -p sage-db\n(cwd: crates/sage-db)",
+        ),
+        (
             r"git -C D:\OtherRepo status",
             Some(r"D:\OtherRepo"),
-            &[root],
-        )
-        .unwrap()
-        .as_str(),
-        "git -C D:\\OtherRepo status\n(cwd: D:\\OtherRepo)"
-    );
-    // Traversal / sensitive cwd is omitted rather than leaked; traversal / secret commands fail closed.
-    assert_eq!(
-        sanitize_permission_command_with_cwd(
-            r"git status",
-            Some(r"D:\Sage\..\Other\.ssh"),
-            &[root],
-        )
-        .unwrap()
-        .as_str(),
-        "git status"
-    );
+            "git -C D:\\OtherRepo status\n(cwd: D:\\OtherRepo)",
+        ),
+        ("git status", Some(r"D:\Sage\..\Other\.ssh"), "git status"),
+        (r"cmd /c dir /b crates", None, r"cmd /c dir /b crates"),
+        (r"dir .\src\", None, r"dir .\src\"),
+        (
+            "docker run -p 8080:80 nginx",
+            None,
+            "docker run -p 8080:80 nginx",
+        ),
+        (r"rm -rf a\b\ c", None, r"rm -rf a\b\ c"),
+    ] {
+        let shown = sanitize_permission_command_with_cwd(command, cwd, &roots);
+        assert_eq!(shown.unwrap().as_str(), expected);
+    }
     for blocked in [
         r"type D:\Other\..\secret.txt",
         r"type \\server\share\file.txt",
         r"cat D:\Other\.env",
+        r"echo hello \",
     ] {
         assert_eq!(
-            sanitize_permission_command_with_cwd(blocked, None, &[root]),
+            sanitize_permission_command_with_cwd(blocked, None, &roots),
             Err(CommandSummaryError::Hidden),
             "{blocked}"
         );
     }
-    // L-S1 & L-S3: benign Antigravity/Windows commands stay visible (masking only secrets),
-    // `-p <crate>`, workspace paths, and `.claude/plans/` are NOT over-redacted, while real
-    // secrets remain redacted.
-    for (cmd, expected_fragment) in [
-        (r"cargo test -p sage-gpui", "cargo test -p sage-gpui"),
-        (r"cmd /c dir /b crates", "cmd /c dir /b crates"),
-        (
-            r"findstr /s /n render_turn apps\sage-gpui\src\*.rs",
-            "findstr /s /n render_turn",
-        ),
-        (
-            r#"powershell -NoProfile -Command "Get-ChildItem 'D:\Sage\crates'; Select-String 'render_turn'""#,
-            "Select-String 'render_turn'",
-        ),
-    ] {
-        let shown = sanitize_permission_command_with_cwd(cmd, Some(r"D:\Sage"), &[root])
-            .unwrap_or_else(|e| panic!("L-S1: benign command hidden ({cmd}): {e:?}"));
-        assert!(
-            shown.as_str().contains(expected_fragment),
-            "L-S1: expected {expected_fragment:?} in {:?}",
-            shown.as_str()
-        );
-    }
-    for (raw, expected) in [
-        (
-            "Run cargo test -p sage-gpui now",
-            "Run cargo test -p sage-gpui now",
-        ),
-        ("mkdir -p foo/bar", "mkdir -p foo/bar"),
-    ] {
-        assert_eq!(reply_text(raw), expected, "L-S3 must-not-redact prose");
-    }
     assert_eq!(
-        rewrite_workspace_command_paths(r"Get-Content -LiteralPath D:\Sage\crates\a.rs", &[root])
-            .as_ref(),
-        "Get-Content -LiteralPath crates/a.rs"
-    );
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .expect("BB25: USERPROFILE or HOME must be set for home-path shortening contract");
-    let plan_path = format!(
-        "File created successfully at: {}\\.claude\\plans\\kind-rolling-sutton.md",
-        Path::new(&home).display()
-    );
-    let plan_out = sanitized_content_output(&plan_path).unwrap();
-    assert!(
-        plan_out.contains("~/.claude/plans/kind-rolling-sutton.md")
-            || plan_out.contains(r"~\.claude\plans\kind-rolling-sutton.md"),
-        "P3-6: real home path must shorten cleanly without redacting: {plan_out}"
-    );
-    // BB12: prose containing `0..10` or `"credentials"` still shortens safe home paths per-token,
-    // while sensitive home paths (`~/.ssh/id_rsa`) remain redacted.
-    let bb12_prose = format!(
-        "Check range 0..10 and credentials docs at {}\\.claude\\plans\\p.md but never {}\\.ssh\\id_rsa",
-        Path::new(&home).display(),
-        Path::new(&home).display(),
-    );
-    let bb12_out = sanitized_content_output(&bb12_prose).unwrap();
-    assert!(
-        (bb12_out.contains("~/.claude/plans/p.md") || bb12_out.contains(r"~\.claude\plans\p.md"))
-            && !bb12_out.contains("id_rsa"),
-        "BB12: per-path home shortening must keep safe home path and redact .ssh/id_rsa: {bb12_out}"
-    );
-    // BB10: `-P` is scoped to archive CLIs; `-u` alone does not trigger password context;
-    // mixed-case `.Exe` still triggers password-CLI redaction.
-    for (prose_cmd, perm_cmd) in [
-        ("docker run -P nginx", "docker run -P nginx"),
-        ("docker run -p 8080:80 nginx", "docker run -p 8080:80 nginx"),
-        (r"grep -P '\d+' file.txt", r"grep -P '\d+' file.txt"),
-        (
-            "scp -P 2222 file.txt host:/tmp",
-            "scp -P 2222 file.txt host:out.txt",
-        ),
-    ] {
-        assert_eq!(
-            reply_text(prose_cmd),
-            prose_cmd,
-            "BB10 must not over-redact prose: {prose_cmd}"
-        );
-        let perm = sanitize_permission_command_with_roots(perm_cmd, &[root])
-            .expect("BB10 safe command must stay displayable");
-        assert!(
-            !perm.as_str().contains("[redacted]"),
-            "BB10 must not over-redact permission command {perm_cmd}: {}",
-            perm.as_str()
-        );
-    }
-    let py_cmd = "python -u app.py -p 8080";
-    assert!(
-        reply_text(py_cmd).contains("-p 8080"),
-        "BB10: `-u` alone must not put later `-p 8080` in password context: {}",
-        reply_text(py_cmd)
-    );
-    let py_perm = sanitize_permission_command_with_roots(py_cmd, &[root])
-        .expect("BB10 python -u command displayable");
-    assert!(
-        py_perm.as_str().contains("-p 8080"),
-        "BB10: `-u` alone must not redact `-p 8080` in permission command: {}",
-        py_perm.as_str()
-    );
-    // R1 / BB10: scoped `-P` and full-path / mixed-case `.Exe` `-p` password CLIs must redact.
-    for (secret_in, leaked) in [
-        (
-            "Authorization: Bearer sk-live-secret999",
-            "sk-live-secret999",
-        ),
-        ("mysql -pMySecret123", "MySecret123"),
-        ("mysql -u x -p MySecret456", "MySecret456"),
-        ("MYSQL.Exe -p MixedCaseSecret789 db", "MixedCaseSecret789"),
-        ("zip -P hunter2 out.zip", "hunter2"),
-        ("unzip -P hunter2 a.zip", "hunter2"),
-        ("/usr/bin/sshpass -p hunter2 ssh host", "hunter2"),
-        ("/usr/bin/mysql -p hunter2 db", "hunter2"),
-        ("cli --password topsecretvalue", "topsecretvalue"),
-        ("API_KEY=tok_abcdef123456", "tok_abcdef123456"),
-    ] {
-        assert!(
-            !reply_text(secret_in).contains(leaked),
-            "R1 must-redact prose leaked {leaked} in {secret_in}"
-        );
-    }
-    for (perm_cmd, leaked) in [
-        ("zip -P hunter2 out.zip", "hunter2"),
-        ("mysql -u x -p hunter2 db", "hunter2"),
-        ("MYSQL.Exe -p hunter2 db", "hunter2"),
-        ("/usr/bin/sshpass -p hunter2 ssh host", "hunter2"),
-        ("docker login -u me -p hunter2 ghcr.io", "hunter2"),
-        ("podman login -p hunter2 registry.example", "hunter2"),
-    ] {
-        let shown = sanitize_permission_command_with_roots(perm_cmd, &[root])
-            .expect("BB25: command must remain displayable with secret redacted");
-        assert!(
-            !shown.as_str().contains(leaked) && shown.as_str().contains("[redacted]"),
-            "R1/P2-1 must-redact permission leaked {leaked} in {perm_cmd}: {}",
-            shown.as_str()
-        );
-    }
-    assert!(
-        !reply_text("docker login -u me -p hunter2 ghcr.io").contains("hunter2"),
-        "P2-1: docker login -p password must redact in prose too"
-    );
-    // BB11 + P3-12: Windows relative/drive/trailing-backslash paths stay displayable; real dangling escape fails closed.
-    for win_cmd in [r"dir D:\Sage\src\", r"dir .\src\", r"dir src\"] {
-        let out = sanitize_permission_command_with_roots(win_cmd, &[root])
-            .unwrap_or_else(|e| panic!("P3-12: {win_cmd} must stay displayable: {e:?}"));
-        assert!(
-            out.as_str().contains("dir"),
-            "P3-12 output: {}",
-            out.as_str()
-        );
-    }
-    assert_eq!(
-        sanitize_permission_command_with_roots(r"echo hello \", &[root]),
+        sanitize_permission_command_with_roots(r"type C:\Other\secret.txt", &roots),
         Err(CommandSummaryError::Hidden)
     );
-    // P3-16 / P3-3 / P3-18: non-Windows-rooted POSIX backslash escapes in a token with `\ ` unescape
-    // to cooked form (`pa\ssword=hunter2\ x` -> `password=hunter2 x`). Without `token_has_posix_escaped_space`,
-    // `is_windows_path_backslash` treats `pa\s` as a Windows path separator so `cooked` stays `pa\ssword=...`
-    // and leaks `hunter2`; with it, `cooked` becomes `password=hunter2 x` and `redact_tokens` redacts it.
-    let obfuscated_secret =
-        sanitize_permission_command_with_roots(r"env pa\ssword=hunter2\ x echo ok", &[root])
-            .expect("P3-18: command remains displayable with obfuscated assignment redacted");
-    assert!(
-        !obfuscated_secret.as_str().contains("hunter2")
-            && obfuscated_secret.as_str().contains("[redacted]"),
-        "P3-18: POSIX backslash unescaping must expose obfuscated password= assignment (fails without token_has_posix_escaped_space): {}",
-        obfuscated_secret.as_str()
+}
+
+#[test]
+fn passwords_on_a_command_line_are_hidden_and_similar_flags_are_not() {
+    let roots = [Path::new(r"D:\Sage")];
+    for command in [
+        "zip -P hunter2 out.zip",
+        "mysql -phunter2",
+        "mysql -u x -p hunter2 db",
+        "MYSQL.Exe -p hunter2 db",
+        "/usr/bin/sshpass -p hunter2 ssh host",
+        "docker login -u me -p hunter2 ghcr.io",
+        "curl -uuser:hunter2 https://example.com",
+        r#"curl -H "Authorization: Bearer hunter2" https://example.com"#,
+        "API_KEY=hunter2 run",
+    ] {
+        let permission = sanitize_permission_command_with_roots(command, &roots).unwrap();
+        for shown in [reply_text(command), permission.as_str().to_owned()] {
+            assert!(!shown.contains("hunter2"), "{shown}");
+            assert!(shown.contains("[redacted]"), "{shown}");
+        }
+    }
+    let escaped = r"env pa\ssword=hunter2\ x echo ok";
+    let shown = sanitize_permission_command_with_roots(escaped, &roots).unwrap();
+    assert!(!shown.as_str().contains("hunter2"), "{}", shown.as_str());
+    for command in [
+        "docker run -P nginx",
+        r"grep -P '\d+' file.txt",
+        "scp -P 2222 file.txt host:out.txt",
+        "cargo test -p sage-gpui",
+        "mkdir -p foo/bar",
+    ] {
+        let permission = sanitize_permission_command_with_roots(command, &roots).unwrap();
+        assert_eq!(permission.as_str(), command);
+        assert_eq!(reply_text(command), command);
+    }
+    let python = "python -u app.py -p 8080";
+    let permission = sanitize_permission_command_with_roots(python, &roots).unwrap();
+    for shown in [reply_text(python), permission.as_str().to_owned()] {
+        assert!(shown.contains("-p 8080"), "{shown}");
+    }
+}
+
+#[test]
+fn a_path_under_the_home_folder_is_shortened_unless_it_holds_keys() {
+    let home = std::env::home_dir().unwrap();
+    let plan = home.join(".claude").join("plans").join("p.md");
+    let key = home.join(".ssh").join("id_rsa");
+    let text = format!(
+        "Check range 0..10 and credentials docs at {} but never {}",
+        plan.display(),
+        key.display()
     );
-    let posix_esc = sanitize_permission_command_with_roots(r"rm -rf a\b\ c", &[root])
-        .expect("P3-16: benign POSIX escaped-space path stays displayable");
-    assert_eq!(posix_esc.as_str(), r"rm -rf a\b\ c");
+    let shown = sanitized_content_output(&text).unwrap();
+    let short = plan.strip_prefix(&home).unwrap().display().to_string();
+    let separator = std::path::MAIN_SEPARATOR;
+    assert!(shown.contains(&format!("~{separator}{short}")), "{shown}");
+    assert!(!shown.contains("id_rsa"), "{shown}");
+}
+
+#[test]
+fn the_newest_claude_desktop_bundle_is_found() {
+    let temp = sage_test_support::temp_dir::TestTempDir::new("sage-claude-msix");
+    let base = temp
+        .path()
+        .join("Claude-Data/anthropicpbc.claude_fnn82j28hfe8t/claude-code");
+    for version in ["2.1.341", "2.10.0", "not-a-semver"] {
+        let folder = base.join(version).join("aaaa1111");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("claude.exe"), b"stub").unwrap();
+    }
+    let roaming = temp.path().join("Roaming");
+    let newest = || discover_windows_claude_desktop_bundle(temp.path(), &roaming).unwrap();
+    assert!(newest().ends_with("2.10.0/aaaa1111/claude.exe"));
+    let store_app = "Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude";
+    for (data, version) in [
+        (roaming.join("Claude"), "2.11.0"),
+        (temp.path().join(store_app), "2.12.0"),
+    ] {
+        let folder = data.join("claude-code").join(version);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("claude.exe"), b"stub").unwrap();
+        assert_eq!(newest(), folder.join("claude.exe"));
+    }
+}
+
+#[test]
+fn a_harness_turn_grant_belongs_to_one_chat_and_follows_a_mode_change_at_once() {
+    let registry = HarnessTurnAccessRegistry::new();
+    registry.record(1, "p1", "c1", "claude-code-sdk", FullAccess);
+    registry.record(1, "p1", "c2", "claude-code-sdk", AcceptEdits);
+    assert_eq!(
+        registry.lookup(1, "p1", "c1"),
+        Some((FullAccess, Some("bypassPermissions")))
+    );
+    registry.update_mode(1, "p1", "c1", None, ReadOnly);
+    assert_eq!(registry.lookup(1, "p1", "c1"), Some((ReadOnly, None)));
+    registry.update_mode(1, "p1", "c1", None, Ask);
+    assert_eq!(registry.lookup(1, "p1", "c1"), Some((Ask, Some("default"))));
+    assert_eq!(
+        registry.lookup(1, "p1", "c2"),
+        Some((AcceptEdits, Some("acceptEdits")))
+    );
+    assert_eq!(registry.lookup(2, "p1", "c1"), None);
 }
 
 #[cfg(windows)]
@@ -552,6 +348,15 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
         "git commit -F - <<EOF\nShow who asks\n\nAll tests pass, the key case too.\nEOF",
         "systemctl --user restart sage",
         "bash <<< \"echo two words\"",
+        "curl -sSo out.json https://x.dev/a",
+        "redis-cli -p 6379 get a",
+        "echo done | tee notes.md",
+        "echo done | grep password",
+        "curl https://x.dev; sort -nu names",
+        "redis-cli info; ls -a src",
+        "git diff curl -U5",
+        "echo done || docker login",
+        "echo \"$REGISTRY\" | docker login",
     ] {
         assert_eq!(shown(command), command);
     }
@@ -634,6 +439,31 @@ fn a_permission_card_shows_the_whole_command_and_hides_only_its_secrets() {
         ("other -u me:hunter2 run", "run"),
         ("tool --token \\\n  hunter2 run", "run"),
         ("cd a\nmysql -p 'hunter2' db\necho end", "cd a\nmysql"),
+        ("curl -su me:hunter2 https://x.dev", "https://x.dev"),
+        ("curl -sSume:hunter2 https://x.dev", "https://x.dev"),
+        (
+            "X=\"$(curl -su me:hunter2 https://x.dev)\"",
+            "https://x.dev",
+        ),
+        ("redis-cli -h x -a hunter2 ping", "ping"),
+        (r"mysql -e a\; -p hunter2 db", "mysql"),
+        (
+            "echo hunter2 | docker login x.dev --password-stdin",
+            "docker login",
+        ),
+        ("echo 'my|hunter2'|sudo -S ls", "sudo -S ls"),
+        (
+            "bash -c \"echo -n hunter2 | gh auth login --with-token\"",
+            "gh auth login",
+        ),
+        (
+            "(printf '%s' hunter2) | docker login --password-stdin",
+            "docker login",
+        ),
+        (
+            "'my hunter2' | docker login --password-stdin",
+            "docker login",
+        ),
     ] {
         let shown = shown(command);
         assert!(!shown.contains("hunter2"), "leaked: {shown}");

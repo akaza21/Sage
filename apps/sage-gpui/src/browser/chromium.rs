@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 pub(super) use super::cdp_pipe::CdpError;
 use super::cdp_pipe::CdpPipeBus;
 use super::chromium_launch::detect_chromium_binary;
-use super::media_guard::AudioGuard;
+use super::media_guard::{AudioGuard, frame_scroll, scrolled};
 use super::preview_fallback::LaunchError;
 use super::shared_host::SharedBrowserHost;
 use super::target_handle::{AdoptedPopupHandle, BrowserTargetHandle, acquire_browser_target};
@@ -60,10 +60,6 @@ pub(super) struct ChromiumSession {
     pub(super) dark_mode: bool,
     pub(super) screencast_active: bool,
     pub(super) frozen: bool,
-    pub(super) settle_capture_at: Option<Instant>,
-    /// PR03-LIVE-D1 settle echo: `Some(None)` right after a settle capture restarted the screencast,
-    /// then `Some(hash)` of its forced redraw; frames repeating it are dropped until the page changes.
-    pub(super) settle_echo: Option<Option<u64>>,
     /// The owning pane's `Page.captureScreenshot` RPC counter (`W57-P2-2`).
     pub(super) capture_count: Arc<AtomicU64>,
     pub(super) input_frame_due: Option<Instant>,
@@ -76,8 +72,8 @@ pub(super) struct ChromiumSession {
     pub(super) last_error_h1: Option<(String, String)>,
     pub(super) sandbox: Option<ArtifactSandboxConfig>,
     pub(super) ephemeral_profile_fallback: bool,
-    pub(super) last_favicon_origin: Option<String>,
-    pub(super) favicon_attempts: Option<(String, u8)>,
+    pub(super) favicon_found: (String, Arc<AtomicBool>),
+    pub(super) favicon_attempts: (u64, u8),
     pub(super) favicon_in_flight: Arc<AtomicBool>,
     popup_rx: Option<mpsc::Receiver<(String, String)>>,
     popup_host: Option<(Arc<SharedBrowserHost>, String)>,
@@ -133,8 +129,6 @@ impl ChromiumSession {
             dark_mode,
             screencast_active: false,
             frozen: false,
-            settle_capture_at: None,
-            settle_echo: None,
             capture_count: Arc::default(),
             input_frame_due: None,
             last_title_poll: None,
@@ -146,8 +140,8 @@ impl ChromiumSession {
             last_error_h1: None,
             sandbox,
             ephemeral_profile_fallback,
-            last_favicon_origin: None,
-            favicon_attempts: None,
+            favicon_found: Default::default(),
+            favicon_attempts: (0, 0),
             favicon_in_flight: Arc::new(AtomicBool::new(false)),
             popup_rx,
             popup_host,
@@ -266,13 +260,16 @@ impl ChromiumSession {
                 .ok_or_else(|| CdpError::Timeout("Browser capture timed out".into()))
         };
         self.drain_and_process_events();
+        self.audio.pending_screencast = None;
         if let Err(err) = self.read_nav_state_timeout(rem()?)
             && err.is_transport()
         {
             return Err(err);
         }
         let (vw, vh) = (self.viewport_width, self.viewport_height);
-        let lm = self.layout_metrics_timeout(rem()?).ok();
+        let lm = self
+            .layout_metrics_timeout(rem()?.min(super::cdp_pipe::PAGE_ANSWER_TIMEOUT))
+            .ok();
         let cap_scale = self.physical_viewport().clip_scale();
         let params = lm.map_or_else(
             || json!({ "format": "jpeg", "quality": 90 }),
@@ -283,13 +280,18 @@ impl ChromiumSession {
         let shot = self
             .bus
             .send_command_timeout(sid, "Page.captureScreenshot", params, rem()?)?;
-        let scroll = lm.map(|m| (m.page_x, m.page_y));
-        if let Some(s) = scroll {
-            self.audio.last_scroll = s;
-        }
-        // W54-P3-2: drain pre-capture screencast frames so none paint out of order after capture.
+        let captured = lm.map_or(self.audio.last_scroll, |m| (m.page_x, m.page_y));
+        let before = std::mem::replace(&mut self.audio.last_scroll, captured);
+        let scroll = Some(captured);
         self.drain_and_process_events();
-        self.audio.pending_screencast = None;
+        let waiting = self.audio.pending_screencast.as_ref();
+        let changed = waiting
+            .and_then(frame_scroll)
+            .is_some_and(|at| scrolled(at, captured));
+        if changed || scrolled(before, captured) {
+            self.audio.pending_screencast = None;
+            self.audio.stream_behind_since = Some(Instant::now());
+        }
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
         })?;
@@ -298,6 +300,9 @@ impl ChromiumSession {
 
     pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {
         self.ensure_front(true);
+        if self.screencast_active {
+            return Ok(());
+        }
         let vp = self.physical_viewport();
         let params = json!({
             "format": "jpeg", "quality": 90,
@@ -312,13 +317,7 @@ impl ChromiumSession {
             super::cdp_pipe::INPUT_TIMEOUT,
         )?;
         self.screencast_active = true;
-        if self
-            .settle_capture_at
-            .take()
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
-        {
-            self.settle_echo = Some(None);
-        }
+        self.audio.stream_behind_since = None;
         Ok(())
     }
 
@@ -337,7 +336,7 @@ impl ChromiumSession {
     }
 
     pub(super) fn stop_screencast(&mut self) -> Result<(), CdpError> {
-        (self.audio.pending_screencast, self.settle_echo) = (None, None);
+        self.audio.pending_screencast = None;
         if !self.screencast_active {
             return Ok(());
         }
@@ -345,48 +344,18 @@ impl ChromiumSession {
         self.send_cdp("Page.stopScreencast", json!({})).map(|_| ())
     }
 
-    /// True for a screencast frame that only repeats the page the last settle capture showed: the
-    /// forced redraw of the restarted screencast and its duplicates (same pixels, scroll and size).
-    /// Above 100% zoom they are host-DSF (`W57-P2-2`) and would paint an upscaled copy over the
-    /// sharp capture.
-    pub(super) fn is_settle_echo(&mut self, msg: &Value) -> bool {
-        use std::hash::{Hash, Hasher};
-        let Some(echo) = self.settle_echo else {
-            return false;
-        };
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        msg.pointer("/params/data")
-            .and_then(Value::as_str)
-            .hash(&mut h);
-        for key in [
-            "scrollOffsetX",
-            "scrollOffsetY",
-            "deviceWidth",
-            "deviceHeight",
-            "offsetTop",
-        ] {
-            let v = msg
-                .pointer("/params/metadata")
-                .and_then(|m| m[key].as_f64());
-            v.map(f64::to_bits).hash(&mut h);
-        }
-        let hash = h.finish();
-        let repeat = echo.is_none_or(|first| first == hash);
-        self.settle_echo = repeat.then_some(Some(hash));
-        repeat
+    pub(super) fn drawn_size(&self) -> (u32, u32) {
+        let draw = |css: u32| (f64::from(css) * self.zoom).round().max(1.0) as u32;
+        (draw(self.viewport_width), draw(self.viewport_height))
     }
 
     pub(super) fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
+        let (drawn_width, drawn_height) = self.drawn_size();
         if let Some((host, tid)) = &self.popup_host {
-            host.ensure_window_covers(
-                tid,
-                &self.session_id,
-                self.viewport_width,
-                self.viewport_height,
-            );
+            host.ensure_window_covers(tid, &self.session_id, drawn_width, drawn_height);
             if self.sandbox.is_none() {
                 let ua = host.client_identity().ua_override_for(self.mobile).clone();
-                let _ = self.send_cdp("Emulation.setUserAgentOverride", ua);
+                self.send_cdp_async("Emulation.setUserAgentOverride", ua)?;
             }
         }
         let metrics = json!({
@@ -394,11 +363,15 @@ impl ChromiumSession {
             "screenWidth": self.viewport_width, "screenHeight": self.viewport_height,
             "positionX": 0, "positionY": 0,
             "deviceScaleFactor": self.device_scale, "mobile": self.mobile,
+            "scale": self.zoom, "dontSetVisibleSize": true,
         });
-        self.send_cdp("Emulation.setDeviceMetricsOverride", metrics)?;
+        self.send_cdp_async("Emulation.setDeviceMetricsOverride", metrics)?;
+        self.send_cdp_async(
+            "Emulation.setVisibleSize",
+            json!({ "width": drawn_width, "height": drawn_height }),
+        )?;
         let touch = json!({ "enabled": self.mobile });
-        let _ = self.send_cdp("Emulation.setTouchEmulationEnabled", touch);
-        Ok(())
+        self.send_cdp_async("Emulation.setTouchEmulationEnabled", touch)
     }
 
     pub(super) fn restart_screencast_if_active(&mut self) {
@@ -409,6 +382,11 @@ impl ChromiumSession {
                 .bus
                 .send_command_async(sid, "Page.stopScreencast", json!({}));
         }
+    }
+
+    pub(super) fn send_cdp_async(&self, method: &str, params: Value) -> Result<(), CdpError> {
+        self.bus
+            .send_command_async(Some(&self.session_id), method, params)
     }
 
     pub(super) fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {

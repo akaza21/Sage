@@ -2,54 +2,56 @@ use std::{fs, path::Path, time::Duration};
 
 use rusqlite::{Connection, OpenFlags, backup::Backup};
 use sage_db::error::SqliteResultExt;
+use uuid::Uuid;
 
-use sage_core::{
-    error::{AppError, AppResult},
-    time::now_millis,
-};
+use sage_core::{error::AppResult, time::now_millis};
 
 use super::{
     fingerprint::{
-        DatabaseFingerprint, classify_connection, database_fingerprint, file_fingerprint,
-        open_read_only,
+        DatabaseFingerprint, FileFingerprint, SchemaClass, classify_connection,
+        database_fingerprint, file_fingerprint, open_read_only,
     },
+    invalid, limit,
     limits::{MIGRATION_FREE_BYTES, TEMP_SQLITE_BYTES, preflight_original_schema},
-    manifest::{BackupBuildIntent, BackupManifest, BackupSource, read, write_stage},
-    paths::MigrationPaths,
+    manifest::{
+        AppIdentity, BackupBuildIntent, BackupManifest, BackupSource, ManifestVersion, read,
+        write_stage,
+    },
+    paths::{MigrationPaths, file_name},
     platform::{anchor_existing_sqlite, rename_synced, require_free_bytes, sync_file},
+    schema_upgrade::verify_foreign_keys,
     stage_owner,
 };
 use sage_core::files::remove_synced;
 
+/// A backup that holds exactly the rows of its source.
 pub(super) struct VerifiedBackup {
     pub(super) source: BackupSource,
-    pub(super) backup_file: super::fingerprint::FileFingerprint,
-    pub(super) backup_database: DatabaseFingerprint,
+    pub(super) backup_file: FileFingerprint,
 }
 
 pub(super) fn ensure(paths: &MigrationPaths) -> AppResult<VerifiedBackup> {
-    with_pinned_source(paths, |source_set| {
-        recover_backup_publication(paths, source_set)?;
-        if paths.backup_final.exists() && paths.manifest_final.exists() {
-            let verified = verify_final_pair(paths, source_set)?;
-            cleanup_backup_build(paths)?;
-            return Ok(verified);
+    with_pinned_source(paths, |source| {
+        recover_backup_publication(paths, source)?;
+        if !paths.backup_final.exists() || !paths.manifest_final.exists() {
+            let intent = begin_backup_build(paths, source)?;
+            create_backup_stage(paths, intent.nonce)?;
+            verify_copy(&paths.backup_stage, &source.database)?;
+            let manifest = BackupManifest {
+                schema_version: ManifestVersion,
+                app_identity: AppIdentity::Sage,
+                source: source.clone(),
+                backup: file_fingerprint(&paths.backup_stage)?,
+                backup_database: source.database.clone(),
+                created_at: now_millis(),
+            };
+            write_stage(&paths.manifest_stage, &manifest)?;
+            publish_stages(paths, source, intent.nonce)?;
         }
-
-        let build_intent = begin_backup_build(paths, source_set)?;
-        create_backup_stage(paths, &build_intent.nonce)?;
-        let backup_database = verify_backup_database(&paths.backup_stage, &source_set.database)?;
-        let backup_file = file_fingerprint(&paths.backup_stage)?;
-        let manifest = BackupManifest::new(
-            source_set.clone(),
-            backup_file.clone(),
-            backup_database.clone(),
-            now_millis(),
-        );
-        write_stage(&paths.manifest_stage, &manifest)?;
-        verify_stage_pair(paths, source_set)?;
-        publish_stages(paths, &build_intent.nonce)?;
-        let verified = verify_final_pair(paths, source_set)?;
+        let verified = load_retained_pair(paths)?;
+        if verified.source.database != source.database {
+            return invalid("retained backup is bound to a different source database");
+        }
         cleanup_backup_build(paths)?;
         Ok(verified)
     })
@@ -57,26 +59,19 @@ pub(super) fn ensure(paths: &MigrationPaths) -> AppResult<VerifiedBackup> {
 
 pub(super) fn recover_existing(
     paths: &MigrationPaths,
-    expected_schema: super::fingerprint::SchemaClass,
+    expected_schema: SchemaClass,
 ) -> AppResult<Option<VerifiedBackup>> {
     with_pinned_source(paths, |source| {
         if source.database.schema != expected_schema {
             return invalid("backup recovery source schema changed before its pinned open");
         }
         recover_backup_publication(paths, source)?;
-        let retained = if paths.backup_final.exists() && paths.manifest_final.exists() {
-            Some(load_retained_pair(paths)?)
-        } else {
-            None
-        };
+        let retained = (paths.backup_final.exists() && paths.manifest_final.exists())
+            .then(|| load_retained_pair(paths))
+            .transpose()?;
         if paths.backup_build_intent.exists() {
             let intent = read_backup_intent(paths, source)?;
-            stage_owner::retire_orphan_owner(
-                &paths.backup_stage,
-                &paths.backup_journal,
-                &paths.backup_stage_owner,
-                &intent.nonce,
-            )?;
+            stage_owner::retire_orphan_owner(paths.backup_build(), intent.nonce)?;
             cleanup_backup_build(paths)?;
         } else if paths.backup_stage_owner.exists() || paths.backup_journal.exists() {
             return invalid("unowned backup recovery artifacts are preserved");
@@ -100,9 +95,6 @@ fn with_pinned_source<T>(
         .execute_batch("PRAGMA busy_timeout=0; BEGIN IMMEDIATE;")
         .db()?;
     let class = classify_connection(&source)?;
-    if !class.requires_retained_backup() {
-        return invalid("backup source does not require an original-schema backup");
-    }
     preflight_original_schema(&source, &paths.live, class)?;
     verify_sqlite(&source)?;
     let source_set = source_set(paths, &source)?;
@@ -113,33 +105,33 @@ fn with_pinned_source<T>(
     Ok(result)
 }
 
-#[cfg(any(test, all(windows, feature = "fixture", feature = "test-support")))]
-pub(super) fn verify_retained_pair(paths: &MigrationPaths) -> AppResult<()> {
-    load_retained_pair(paths).map(|_| ())
+pub(super) fn load_retained_pair(paths: &MigrationPaths) -> AppResult<VerifiedBackup> {
+    read_pair(&paths.manifest_final, &paths.backup_final)
 }
 
-pub(super) fn load_retained_pair(paths: &MigrationPaths) -> AppResult<VerifiedBackup> {
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::record_retained_pair_load();
-    let manifest: BackupManifest = read(&paths.manifest_final)?;
-    manifest.validate_identity()?;
-    if !manifest.source.database.schema.requires_retained_backup()
-        || manifest.backup_database != manifest.source.database
-    {
-        return invalid("retained backup manifest has an invalid legacy source binding");
+fn read_pair(manifest: &Path, backup: &Path) -> AppResult<VerifiedBackup> {
+    let manifest: BackupManifest = read(manifest)?;
+    let source = &manifest.source.database;
+    if !source.schema.requires_retained_backup() || manifest.backup_database != *source {
+        return invalid("backup manifest has an invalid source binding");
     }
-    if file_fingerprint(&paths.backup_final)? != manifest.backup {
-        return invalid("retained backup bytes do not match its manifest");
+    if file_fingerprint(backup)? != manifest.backup {
+        return invalid("backup bytes do not match the manifest");
     }
-    let actual = verify_backup_database(&paths.backup_final, &manifest.source.database)?;
-    if actual != manifest.backup_database {
-        return invalid("retained backup logical fingerprint does not match its manifest");
-    }
+    verify_copy(backup, source)?;
     Ok(VerifiedBackup {
         source: manifest.source,
         backup_file: manifest.backup,
-        backup_database: manifest.backup_database,
     })
+}
+
+fn verify_copy(backup: &Path, source: &DatabaseFingerprint) -> AppResult<()> {
+    let connection = open_read_only(backup)?;
+    verify_sqlite(&connection)?;
+    if database_fingerprint(&connection)? != *source {
+        return invalid("backup is not a logical copy of its source");
+    }
+    Ok(())
 }
 
 fn recover_backup_publication(paths: &MigrationPaths, source: &BackupSource) -> AppResult<()> {
@@ -149,97 +141,70 @@ fn recover_backup_publication(paths: &MigrationPaths, source: &BackupSource) -> 
         paths.backup_final.exists(),
         paths.manifest_final.exists(),
     );
+    if matches!(
+        state,
+        (false, false, false, false) | (false, false, true, true)
+    ) {
+        return Ok(());
+    }
+    let nonce = read_backup_intent(paths, source)?.nonce;
     match state {
-        (false, false, false, false) | (false, false, true, true) => Ok(()),
         (true, false, false, false) => {
-            let intent = read_backup_intent(paths, source)?;
-            stage_owner::remove_owned_partial(
-                &paths.backup_stage,
-                &paths.backup_journal,
-                &paths.backup_stage_owner,
-                &intent.nonce,
-            )
+            stage_owner::remove_owned_partial(paths.backup_build(), nonce)
         }
-        (true, true, false, false) => {
-            let intent = read_backup_intent(paths, source)?;
-            let anchor = stage_owner::verify_bound_stage(
-                &paths.backup_stage,
-                &paths.backup_journal,
-                &paths.backup_stage_owner,
-                &intent.nonce,
-                false,
-            )?;
-            verify_stage_pair(paths, source)?;
-            anchor.verify_path(&paths.backup_stage)?;
-            drop(anchor);
-            publish_stages(paths, &intent.nonce)
-        }
+        (true, true, false, false) => publish_stages(paths, source, nonce),
         (false, true, true, false) => {
-            let intent = read_backup_intent(paths, source)?;
-            stage_owner::retire_orphan_owner(
-                &paths.backup_stage,
-                &paths.backup_journal,
-                &paths.backup_stage_owner,
-                &intent.nonce,
-            )?;
-            verify_manifest_and_backup(&paths.manifest_stage, &paths.backup_final, source)?;
+            stage_owner::retire_orphan_owner(paths.backup_build(), nonce)?;
+            verify_pair_of(source, &paths.manifest_stage, &paths.backup_final)?;
             rename_synced(&paths.manifest_stage, &paths.manifest_final)
         }
         _ => invalid("unlisted or corrupt backup publication state"),
     }
 }
 
-fn create_backup_stage(paths: &MigrationPaths, nonce: &str) -> AppResult<()> {
-    if paths.backup_stage.exists() {
-        return invalid("backup stage unexpectedly exists");
-    }
+fn create_backup_stage(paths: &MigrationPaths, nonce: Uuid) -> AppResult<()> {
     let source_anchor = anchor_existing_sqlite(&paths.live, false)?;
     let source = Connection::open_with_flags(
         &paths.live,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .db()?;
-    let destination_anchor = stage_owner::create_bound_stage(
-        &paths.backup_stage,
-        &paths.backup_journal,
-        &paths.backup_stage_owner,
-        nonce,
-    )?;
-    let mut destination = Connection::open(&paths.backup_stage).db()?;
-    destination
-        .pragma_update(None, "journal_mode", "TRUNCATE")
-        .db()?;
+    let bound = stage_owner::create_bound_stage(paths.backup_build(), nonce)?;
+    let copy = copy_database(&source, &paths.backup_stage)?;
+    source.close().map_err(|(_, error)| error).db()?;
+    source_anchor.verify_path(&paths.live)?;
+    seal_stage(copy, bound, &paths.backup_stage)
+}
+
+pub(super) fn copy_database(source: &Connection, stage: &Path) -> AppResult<Connection> {
+    let mut copy = Connection::open(stage).db()?;
+    copy.pragma_update(None, "journal_mode", "TRUNCATE").db()?;
     let page_size: i64 = source
         .pragma_query_value(None, "page_size", |row| row.get(0))
         .db()?;
-    destination
-        .pragma_update(None, "page_size", page_size)
-        .db()?;
-    destination
-        .pragma_update(
-            None,
-            "max_page_count",
-            (TEMP_SQLITE_BYTES as i64) / page_size.max(1),
-        )
-        .db()?;
-    Backup::new(&source, &mut destination)
+    copy.pragma_update(None, "page_size", page_size).db()?;
+    let pages = TEMP_SQLITE_BYTES as i64 / page_size.max(1);
+    copy.pragma_update(None, "max_page_count", pages).db()?;
+    Backup::new(source, &mut copy)
         .db()?
         .run_to_completion(256, Duration::ZERO, None)
         .db()?;
-    source.close().map_err(|(_, error)| error).db()?;
-    destination.close().map_err(|(_, error)| error).db()?;
-    source_anchor.verify_path(&paths.live)?;
-    destination_anchor.verify_path(&paths.backup_stage)?;
-    destination_anchor.sync()?;
-    drop(destination_anchor);
-    let bytes = fs::metadata(&paths.backup_stage)?.len();
-    if bytes > TEMP_SQLITE_BYTES {
-        return Err(AppError::ResourceLimit(
-            "backup stage exceeds the 1 GiB migration limit".into(),
-        ));
+    Ok(copy)
+}
+
+pub(super) fn seal_stage(
+    copy: Connection,
+    bound: stage_owner::BoundStage,
+    stage: &Path,
+) -> AppResult<()> {
+    copy.close().map_err(|(_, error)| error).db()?;
+    bound.stage.verify_path(stage)?;
+    bound.stage.sync()?;
+    drop(bound);
+    if fs::metadata(stage)?.len() > TEMP_SQLITE_BYTES {
+        return limit("migration stage exceeds the 1 GiB limit");
     }
-    sync_file(&paths.backup_stage)?;
-    Ok(())
+    sync_file(stage)
 }
 
 pub(super) fn begin_backup_build(
@@ -248,26 +213,20 @@ pub(super) fn begin_backup_build(
 ) -> AppResult<BackupBuildIntent> {
     if paths.backup_build_intent.exists() {
         let intent = read_backup_intent(paths, source)?;
-        stage_owner::retire_orphan_owner(
-            &paths.backup_stage,
-            &paths.backup_journal,
-            &paths.backup_stage_owner,
-            &intent.nonce,
-        )?;
+        stage_owner::retire_orphan_owner(paths.backup_build(), intent.nonce)?;
         return Ok(intent);
     }
-    if paths.backup_stage.exists()
-        || paths.backup_journal.exists()
-        || paths.backup_stage_owner.exists()
-    {
+    if paths.backup_build().any_exists() {
         return invalid("unowned backup build artifacts are preserved");
     }
-    let intent = BackupBuildIntent::new(
-        source.database.clone(),
-        file_name(&paths.backup_stage)?.into(),
-        file_name(&paths.backup_journal)?.into(),
-        uuid::Uuid::new_v4().to_string(),
-    );
+    let intent = BackupBuildIntent {
+        schema_version: ManifestVersion,
+        app_identity: AppIdentity::Sage,
+        source_database: source.database.clone(),
+        backup_stage_name: file_name(&paths.backup_stage)?.into(),
+        backup_journal_name: file_name(&paths.backup_journal)?.into(),
+        nonce: Uuid::new_v4(),
+    };
     write_stage(&paths.backup_build_intent, &intent)?;
     Ok(intent)
 }
@@ -277,7 +236,6 @@ fn read_backup_intent(
     source: &BackupSource,
 ) -> AppResult<BackupBuildIntent> {
     let intent: BackupBuildIntent = read(&paths.backup_build_intent)?;
-    intent.validate_identity()?;
     if intent.source_database != source.database
         || intent.backup_stage_name != file_name(&paths.backup_stage)?
         || intent.backup_journal_name != file_name(&paths.backup_journal)?
@@ -291,99 +249,32 @@ fn cleanup_backup_build(paths: &MigrationPaths) -> AppResult<()> {
     if paths.backup_journal.exists() || paths.backup_stage.exists() {
         return invalid("backup build artifacts remain after publication");
     }
-    stage_owner::retire_owner(&paths.backup_stage_owner)?;
+    remove_synced(&paths.backup_stage_owner)?;
     remove_synced(&paths.backup_build_intent)
 }
 
-fn file_name(path: &Path) -> AppResult<&str> {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| AppError::InvalidRequest("backup artifact filename is not UTF-8".into()))
-}
-
-fn verify_stage_pair(paths: &MigrationPaths, source: &BackupSource) -> AppResult<()> {
-    verify_manifest_and_backup(&paths.manifest_stage, &paths.backup_stage, source)
-}
-
-fn publish_stages(paths: &MigrationPaths, nonce: &str) -> AppResult<()> {
-    let mut anchors = stage_owner::verify_bound_stage(
-        &paths.backup_stage,
-        &paths.backup_journal,
-        &paths.backup_stage_owner,
-        nonce,
-        false,
-    )?;
-    anchors.retire_journal_if_present(&paths.backup_journal)?;
-    anchors.verify_path(&paths.backup_stage)?;
-    drop(anchors);
+fn publish_stages(paths: &MigrationPaths, source: &BackupSource, nonce: Uuid) -> AppResult<()> {
+    let build = paths.backup_build();
+    let bound = stage_owner::verify_bound_stage(build, nonce, false)?;
+    verify_pair_of(source, &paths.manifest_stage, &paths.backup_stage)?;
+    bound.retire_journal(build)?;
     rename_synced(&paths.backup_stage, &paths.backup_final)?;
     rename_synced(&paths.manifest_stage, &paths.manifest_final)
 }
 
-fn verify_final_pair(paths: &MigrationPaths, source: &BackupSource) -> AppResult<VerifiedBackup> {
-    let manifest: BackupManifest = read(&paths.manifest_final)?;
-    manifest.validate_identity()?;
-    if manifest.source.database != source.database {
-        return invalid("retained backup is bound to a different source database");
-    }
-    let backup_file = file_fingerprint(&paths.backup_final)?;
-    if backup_file != manifest.backup {
-        return invalid("retained backup bytes do not match its manifest");
-    }
-    let backup_database = verify_backup_database(&paths.backup_final, &manifest.source.database)?;
-    if backup_database != manifest.backup_database {
-        return invalid("retained backup logical fingerprint does not match its manifest");
-    }
-    Ok(VerifiedBackup {
-        source: manifest.source,
-        backup_file,
-        backup_database,
-    })
-}
-
-fn verify_manifest_and_backup(
-    manifest_path: &Path,
-    backup_path: &Path,
-    source: &BackupSource,
-) -> AppResult<()> {
-    let manifest: BackupManifest = read(manifest_path)?;
-    manifest.validate_identity()?;
-    if &manifest.source != source {
+fn verify_pair_of(source: &BackupSource, manifest: &Path, backup: &Path) -> AppResult<()> {
+    if read_pair(manifest, backup)?.source != *source {
         return invalid("backup publication source identity changed");
     }
-    if file_fingerprint(backup_path)? != manifest.backup {
-        return invalid("backup publication file digest mismatch");
-    }
-    let database = verify_backup_database(backup_path, &source.database)?;
-    if database != manifest.backup_database {
-        return invalid("backup publication logical fingerprint mismatch");
-    }
     Ok(())
-}
-
-fn verify_backup_database(
-    path: &Path,
-    expected: &DatabaseFingerprint,
-) -> AppResult<DatabaseFingerprint> {
-    let connection = open_read_only(path)?;
-    verify_sqlite(&connection)?;
-    let actual = database_fingerprint(&connection)?;
-    if &actual != expected {
-        return invalid("backup is not a logical copy of the pinned source");
-    }
-    Ok(actual)
 }
 
 pub(super) fn source_set(
     paths: &MigrationPaths,
     connection: &Connection,
 ) -> AppResult<BackupSource> {
-    let database = database_fingerprint(connection)?;
-    if !database.schema.requires_retained_backup() {
-        return invalid("source set does not require an original-schema backup");
-    }
     Ok(BackupSource {
-        database,
+        database: database_fingerprint(connection)?,
         main: file_fingerprint(&paths.live)?,
         wal: file_fingerprint(&paths.live_wal)?,
     })
@@ -396,19 +287,5 @@ pub(super) fn verify_sqlite(connection: &Connection) -> AppResult<()> {
     if quick != "ok" {
         return invalid("SQLite quick_check failed");
     }
-    let foreign_key_error: bool = connection
-        .query_row("PRAGMA foreign_key_check", [], |_| Ok(true))
-        .optional()
-        .db()?
-        .unwrap_or(false);
-    if foreign_key_error {
-        return invalid("SQLite foreign_key_check failed");
-    }
-    Ok(())
+    verify_foreign_keys(connection)
 }
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
-}
-
-use rusqlite::OptionalExtension;

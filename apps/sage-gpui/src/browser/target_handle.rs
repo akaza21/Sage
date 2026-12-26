@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::cdp_pipe::CdpPipeBus;
+use super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::chromium_launch::{LaunchedTarget, spawn_headless_target};
 use super::profile::{prepare_browser_profile, prepare_ephemeral_profile};
 use super::shared_host::{SharedBrowserHost, acquire_shared_host_tab};
@@ -111,10 +111,7 @@ impl Drop for BrowserTargetHandle {
 }
 
 fn attach_isolated_page(target: &LaunchedTarget) -> Result<String, String> {
-    if let Some(sid) = target
-        .bus
-        .attach_page_target_timeout(None, super::cdp_pipe::IO_TIMEOUT)?
-    {
+    if let Some(sid) = target.bus.attach_first_page()? {
         return Ok(sid);
     }
     let created = target
@@ -193,4 +190,20 @@ pub(super) fn acquire_browser_target(
         },
         warn,
     ))
+}
+
+impl CdpPipeBus {
+    fn attach_first_page(&self) -> Result<Option<String>, String> {
+        let targets = self
+            .send_command(None, "Target.getTargets", json!({}))
+            .map_err(CdpError::into_message)?;
+        let page = targets["targetInfos"].as_array().and_then(|infos| {
+            infos
+                .iter()
+                .find(|t| t["type"].as_str() == Some("page"))
+                .and_then(|t| t["targetId"].as_str())
+                .filter(|id| !id.is_empty())
+        });
+        page.map(|id| self.attach_target_id(id)).transpose()
+    }
 }

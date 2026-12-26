@@ -1,13 +1,3 @@
-use gpui::{
-    Div, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-    transparent_black,
-};
-use gpui_component::{Icon, IconName, h_flex};
-use gpui_kit_assets::IconName as AssetIcon;
-
-use crate::theme::SagePalette;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Layout {
     Wide,
@@ -71,37 +61,4 @@ impl Layout {
             },
         }
     }
-}
-
-pub(super) fn render_menu_button(
-    id: &'static str,
-    icon: AssetIcon,
-    name: SharedString,
-    layout: Layout,
-    palette: SagePalette,
-) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .relative()
-        .tab_index(0)
-        .h(px(30.0))
-        .px(px(9.0))
-        .gap(px(7.0))
-        .flex_shrink_0()
-        .items_center()
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(transparent_black())
-        .cursor_pointer()
-        .text_size(px(12.5))
-        .text_color(palette.text_secondary)
-        .hover(move |style| style.bg(palette.row_hover))
-        .focus_visible(move |style| style.border_color(palette.accent))
-        .role(Role::Button)
-        .child(Icon::new(icon).size(px(13.0)))
-        .when(layout != Layout::Narrow, |button| {
-            button.child(div().max_w(px(180.0)).truncate().child(name))
-        })
-        .child(Icon::new(IconName::ChevronDown).size(px(12.0)))
 }

@@ -7,8 +7,10 @@
 mod migrate;
 
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
+use sage_core::text::clip_utf8;
 use sage_db::error::SqliteResultExt;
+use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 pub(super) use self::migrate::{backup_before_migrate, migrate};
@@ -116,7 +118,7 @@ pub struct PullRequestRecord {
 fn validate_chat_id(chat_id: &str) -> AppResult<&str> {
     let trimmed = chat_id.trim();
     if trimmed.is_empty() || trimmed.len() > 128 || trimmed.chars().any(char::is_control) {
-        return Err(AppError::InvalidRequest("invalid chat identifier".into()));
+        return refuse("invalid chat identifier");
     }
     Ok(trimmed)
 }
@@ -127,11 +129,7 @@ fn clip(raw: &str, max: usize) -> String {
         .chars()
         .filter(|c| !c.is_control() || matches!(*c, ' ' | '\n'))
         .collect();
-    let mut end = clean.len().min(max);
-    while !clean.is_char_boundary(end) {
-        end -= 1;
-    }
-    clean[..end].to_owned()
+    clip_utf8(&clean, max).to_owned()
 }
 
 fn clip_opt(raw: Option<&str>, max: usize) -> Option<String> {
@@ -179,40 +177,32 @@ impl SettingsStore {
     /// Every chat link with its pull request, newest link first, bounded.
     pub fn load_chat_pull_request_links(&self) -> AppResult<Vec<(String, PullRequestRecord)>> {
         let connection = self.lock();
-        let mut stmt = connection
-            .prepare(&format!(
+        connection.rows(
+            &format!(
                 "SELECT l.chat_id, {RECORD_COLUMNS}
                  FROM chat_pull_request_links l
                  JOIN pull_requests p USING (host, repo, number)
                  ORDER BY l.linked_at_ms DESC, l.rowid DESC LIMIT ?1"
-            ))
-            .db()?;
-        let rows = stmt
-            .query_map([MAX_LOADED_LINKS], |row| {
-                Ok((row.get::<_, String>(0)?, record_from_row(row, 1)?))
-            })
-            .db()?;
-        rows.collect::<Result<Vec<_>, _>>().db()
+            ),
+            [MAX_LOADED_LINKS],
+            |row| Ok((row.get::<_, String>(0)?, record_from_row(row, 1)?)),
+        )
     }
 
     /// The pull requests one chat links, newest link first.
     pub fn list_chat_pull_requests(&self, chat_id: &str) -> AppResult<Vec<PullRequestRecord>> {
         let chat_id = validate_chat_id(chat_id)?;
         let connection = self.lock();
-        let mut stmt = connection
-            .prepare(&format!(
+        connection.rows(
+            &format!(
                 "SELECT {RECORD_COLUMNS}
                  FROM chat_pull_request_links l
                  JOIN pull_requests p USING (host, repo, number)
                  WHERE l.chat_id = ?1 ORDER BY l.linked_at_ms DESC, l.rowid DESC LIMIT ?2"
-            ))
-            .db()?;
-        let rows = stmt
-            .query_map(params![chat_id, MAX_LINKS_PER_CHAT], |row| {
-                record_from_row(row, 0)
-            })
-            .db()?;
-        rows.collect::<Result<Vec<_>, _>>().db()
+            ),
+            params![chat_id, MAX_LINKS_PER_CHAT],
+            |row| record_from_row(row, 0),
+        )
     }
 
     /// Persists `chat_id`'s links in one transaction using strictly descending
@@ -229,13 +219,10 @@ impl SettingsStore {
         }
         let connection = self.lock();
         let tx = connection.unchecked_transaction().db()?;
-        let current_max: i64 = tx
-            .query_row(
-                "SELECT COALESCE(MAX(linked_at_ms), 0) FROM chat_pull_request_links",
-                [],
-                |row| row.get(0),
-            )
-            .db()?;
+        let current_max: i64 = tx.value(
+            "SELECT COALESCE(MAX(linked_at_ms), 0) FROM chat_pull_request_links",
+            [],
+        )?;
         let base = now_ms().max(current_max);
         let total = ordered_newest_first.len() as i64;
         for (idx, record) in ordered_newest_first.iter().enumerate() {
@@ -244,27 +231,25 @@ impl SettingsStore {
             };
             let url = clip(&record.url, 512);
             let stamp = base + (total - idx as i64);
-            tx.execute(
+            tx.run(
                 "INSERT OR IGNORE INTO pull_requests (host, repo, number, url, state)
                  VALUES (?1, ?2, ?3, ?4, 'unknown')",
                 params![host, repo, number, url],
-            )
-            .db()?;
-            tx.execute(
+            )?;
+            tx.run(
                 "INSERT INTO chat_pull_request_links (chat_id, host, repo, number, linked_at_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(chat_id, host, repo, number) DO UPDATE SET linked_at_ms = excluded.linked_at_ms",
+                 ON CONFLICT(chat_id, host, repo, number) DO UPDATE
+                         SET linked_at_ms = excluded.linked_at_ms",
                 params![chat_id, host, repo, number, stamp],
-            )
-            .db()?;
+            )?;
         }
-        tx.execute(
+        tx.run(
             "DELETE FROM chat_pull_request_links WHERE chat_id = ?1 AND rowid IN (
                SELECT rowid FROM chat_pull_request_links WHERE chat_id = ?1
                ORDER BY linked_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?2)",
             params![chat_id, MAX_LINKS_PER_CHAT],
-        )
-        .db()?;
+        )?;
         prune_pull_requests(&tx)?;
         tx.commit().db()
     }
@@ -275,9 +260,8 @@ impl SettingsStore {
             return Ok(());
         };
         let connection = self.lock();
-        connection
-            .execute(
-                "INSERT INTO pull_requests (
+        connection.run(
+            "INSERT INTO pull_requests (
                    host, repo, number, url, title, state, head_ref, base_ref, author, body_preview,
                    merged_at_ms, closed_at_ms, updated_at_ms, last_error, fetched_at_ms
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, ?14)
@@ -288,24 +272,23 @@ impl SettingsStore {
                    merged_at_ms = excluded.merged_at_ms, closed_at_ms = excluded.closed_at_ms,
                    updated_at_ms = excluded.updated_at_ms, last_error = NULL,
                    fetched_at_ms = excluded.fetched_at_ms",
-                params![
-                    host,
-                    repo,
-                    number,
-                    clip(&record.url, 512),
-                    clip_opt(record.title.as_deref(), 256),
-                    record.state.as_str(),
-                    clip_opt(record.head_ref.as_deref(), 128),
-                    clip_opt(record.base_ref.as_deref(), 128),
-                    clip_opt(record.author.as_deref(), 64),
-                    clip_opt(record.body_preview.as_deref(), 512),
-                    record.merged_at_ms,
-                    record.closed_at_ms,
-                    record.updated_at_ms,
-                    record.fetched_at_ms.unwrap_or_else(now_ms),
-                ],
-            )
-            .db()?;
+            params![
+                host,
+                repo,
+                number,
+                clip(&record.url, 512),
+                clip_opt(record.title.as_deref(), 256),
+                record.state.as_str(),
+                clip_opt(record.head_ref.as_deref(), 128),
+                clip_opt(record.base_ref.as_deref(), 128),
+                clip_opt(record.author.as_deref(), 64),
+                clip_opt(record.body_preview.as_deref(), 512),
+                record.merged_at_ms,
+                record.closed_at_ms,
+                record.updated_at_ms,
+                record.fetched_at_ms.unwrap_or_else(now_ms),
+            ],
+        )?;
         Ok(())
     }
 
@@ -318,13 +301,11 @@ impl SettingsStore {
         let Some((host, repo, number)) = key_parts(record) else {
             return Ok(());
         };
-        self.lock()
-            .execute(
-                "UPDATE pull_requests SET last_error = ?4
+        self.lock().run(
+            "UPDATE pull_requests SET last_error = ?4
                  WHERE host = ?1 AND repo = ?2 AND number = ?3",
-                params![host, repo, number, clip(error, 256)],
-            )
-            .db()?;
+            params![host, repo, number, clip(error, 256)],
+        )?;
         Ok(())
     }
 
@@ -334,21 +315,14 @@ impl SettingsStore {
         F: FnMut(&str) -> AppResult<bool>,
     {
         let connection = self.lock();
-        let ids: Vec<String> = connection
-            .prepare("SELECT DISTINCT chat_id FROM chat_pull_request_links")
-            .db()?
-            .query_map([], |row| row.get(0))
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
+        let ids: Vec<String> =
+            connection.values("SELECT DISTINCT chat_id FROM chat_pull_request_links", [])?;
         for chat_id in ids {
             if !keep(&chat_id)? {
-                connection
-                    .execute(
-                        "DELETE FROM chat_pull_request_links WHERE chat_id = ?1",
-                        [&chat_id],
-                    )
-                    .db()?;
+                connection.run(
+                    "DELETE FROM chat_pull_request_links WHERE chat_id = ?1",
+                    [&chat_id],
+                )?;
             }
         }
         prune_pull_requests(&connection)
@@ -356,16 +330,13 @@ impl SettingsStore {
 }
 
 fn prune_pull_requests(connection: &Connection) -> AppResult<()> {
-    connection
-        .execute_batch(&format!(
-            "DELETE FROM pull_requests WHERE NOT EXISTS (
+    connection.script(&format!(
+        "DELETE FROM pull_requests WHERE NOT EXISTS (
                SELECT 1 FROM chat_pull_request_links l
                WHERE l.host = pull_requests.host AND l.repo = pull_requests.repo
                  AND l.number = pull_requests.number);
              DELETE FROM pull_requests WHERE rowid IN (
                SELECT rowid FROM pull_requests
                ORDER BY COALESCE(fetched_at_ms, 0) DESC LIMIT -1 OFFSET {MAX_PULL_REQUEST_ROWS});"
-        ))
-        .db()?;
-    Ok(())
+    ))
 }

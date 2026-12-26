@@ -1,7 +1,7 @@
 use sage_acp_core::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressResolution, EgressToken, Frame, HarnessAdapter, ResourceMapper as SharedResourceMapper,
-    request_payload_digest,
+    EgressResolution, EgressToken, Frame, HarnessAdapter, OrAdapterError,
+    ResourceMapper as SharedResourceMapper, request_payload_digest,
 };
 use sage_acp_protocol::{
     intent::CapabilitySnapshotV1,
@@ -34,7 +34,7 @@ impl HarnessAdapter for StandardAcpRuntime {
         &mut self,
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let id = sage_acp_core::response_id_for_discard(frame).ok_or(AdapterRuntimeError::Frame)?;
+        let id = sage_acp_core::response_id_for_discard(frame).or_frame()?;
         match self.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(id)) {
             sage_acp_core::OversizedResponseOutcome::Matched => {
                 AdapterBatch::new(vec![AdapterEvent::Absorbed], Vec::new())
@@ -97,7 +97,7 @@ impl HarnessAdapter for StandardAcpRuntime {
                 let digest = value
                     .get("id")
                     .is_some()
-                    .then(|| request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame))
+                    .then(|| request_payload_digest(frame).or_frame())
                     .transpose()?;
                 match self.ingest_notification(value, resources, digest, true) {
                     Ok(batch) => Ok(batch),
@@ -144,10 +144,9 @@ impl HarnessAdapter for StandardAcpRuntime {
     }
 
     fn receive_command_update(&mut self, frame: &Frame) -> Result<(), AdapterRuntimeError> {
-        let value =
-            serde_json::from_slice(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
-        let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
-        sage_acp_core::update_commands(&value, active.external_id.as_str(), &mut active.commands)
+        let value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
+        let active = self.active.as_mut().or_frame()?;
+        sage_acp_core::update_commands(&value, active.external_id.as_str(), &active.commands)
             .map(|_| ())
     }
     fn available_commands(&self) -> std::sync::Arc<sage_acp_core::CommandState> {
@@ -324,7 +323,7 @@ impl HarnessAdapter for StandardAcpRuntime {
         frame: &Frame,
         resources: &dyn SharedResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let value = decode_frame(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
+        let value = decode_frame(frame.as_bytes()).or_frame()?;
         self.ingest_decoded(frame, value, resources)
     }
 
@@ -344,7 +343,7 @@ impl HarnessAdapter for StandardAcpRuntime {
             let digest = value
                 .get("id")
                 .is_some()
-                .then(|| request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame))
+                .then(|| request_payload_digest(frame).or_frame())
                 .transpose()?;
             self.ingest_notification(value, resources, digest, false)
         } else {

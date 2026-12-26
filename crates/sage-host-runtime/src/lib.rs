@@ -39,6 +39,7 @@ mod git_worktrees;
 mod harness_catalog_ops;
 mod harness_catalog_wire;
 mod harness_discovery;
+mod live_config;
 mod local_engine_helpers;
 mod project_ops_extra;
 mod quota_ops;
@@ -48,9 +49,7 @@ mod terminal_stream;
 mod workspace_extra;
 mod workspace_unsaved;
 
-pub use acp_ops::{
-    ChatTurn, ChildTranscriptRequest, SendPromptRequest, SteerTurnRequest, diff_line,
-};
+pub use acp_ops::{ChatTurn, SendPromptRequest, SteerTurnRequest, diff_line};
 pub use acp_prompts::{build_command_prompt, build_goal_command_prompt};
 pub use acp_session::{
     EffortSelection, FORGETS_EARLIER_MESSAGES, ModelSelection, SaveFirst, SessionReusePlan,

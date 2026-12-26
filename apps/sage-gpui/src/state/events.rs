@@ -5,9 +5,12 @@ use std::collections::HashSet;
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
 use sage_host_protocol::id::HostId;
+use sage_workbench_store::ProjectRegistryStore as _;
 
-use super::{RightPaneLens, WorkbenchState};
+use super::WorkbenchState;
 use crate::runtime::BackendEvent;
+
+mod artifact_notices;
 
 impl WorkbenchState {
     pub fn reload_bootstrap(&mut self) {
@@ -21,12 +24,15 @@ impl WorkbenchState {
         }
         match self.runtime.bootstrap_for_host(host_id) {
             Ok(snap) => {
-                self.bootstrap_error = None;
                 self.apply_bootstrap_snapshot(snap, preferred_chat_id);
             }
             Err(err) => {
                 self.bootstrap_error = Some(err.to_string());
                 self.bootstrap_loaded = true;
+                if let Ok(projects) = self.runtime.engine().database().project_list() {
+                    self.projects = projects;
+                    self.rail_revision = self.rail_revision.wrapping_add(1);
+                }
             }
         }
     }
@@ -37,6 +43,7 @@ impl WorkbenchState {
         preferred_chat_id: Option<String>,
     ) {
         self.async_refresh.snapshot_replaced();
+        self.bootstrap_error = None;
         let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
         let prev_chat_id = self.active_chat_id.clone();
         let had_selected_harness = self.selected_harness_id.is_some();
@@ -74,8 +81,6 @@ impl WorkbenchState {
         let same_project = prev_project.as_deref().is_some()
             && prev_project.as_deref() == next_project_id.as_deref();
         if !same_project {
-            // N-001: save outgoing chat's scoped tabs BEFORE project browser-tab sync alters `right_pane_lens`.
-            self.save_right_pane_tabs_for_chat(prev_chat_id.as_deref());
             if is_local {
                 self.runtime.sync_active_project_to_acp();
             }
@@ -83,7 +88,7 @@ impl WorkbenchState {
             self.return_thread = None;
             self.overview_terminals.clear();
             self.overview_terminals_chat_id = None;
-            self.sync_right_pane_browser_tabs_for_active_project();
+            self.prune_removed_project_tabs();
             self.show_active_folder_tabs();
             self.park_folders_with_unsaved_text();
             self.activate_repo_state();
@@ -188,11 +193,7 @@ impl WorkbenchState {
             self.split_chats = None;
         }
         let next_chat_id = self.active_chat_id.clone();
-        if !same_project {
-            self.restore_right_pane_tabs_for_chat(next_chat_id.as_deref());
-        } else {
-            self.sync_right_pane_tabs_for_chat(prev_chat_id.as_deref(), next_chat_id.as_deref());
-        }
+        self.sync_right_pane_tabs();
         self.queue_visible_chat_loads();
         if self.active_host_id().is_local() {
             self.refresh_visible_delegated_subthreads();
@@ -204,8 +205,9 @@ impl WorkbenchState {
         self.sync_pull_requests_from_service();
     }
 
-    pub fn handle_backend_events(&mut self, events: Vec<BackendEvent>, cx: &mut Context<Self>) {
+    pub fn handle_backend_events(&mut self, mut events: Vec<BackendEvent>, cx: &mut Context<Self>) {
         self.flush_pending_chat_loads(cx);
+        events.retain(|event| !self.is_writing_in_hidden_chat(event));
         if events.is_empty() {
             return;
         }
@@ -275,18 +277,11 @@ impl WorkbenchState {
                     self.projection_revision = self.projection_revision.wrapping_add(1);
                     if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
                         self.sync_overview_db_artifacts_async(cx);
-                        let auto = self
-                            .runtime
-                            .settings()
-                            .artifact_preferences()
-                            .ok()
-                            .is_none_or(|p| p.auto_open_artifacts);
-                        if auto {
-                            self.prepare_right_pane_lens(RightPaneLens::Artifacts, cx);
-                        }
+                        self.auto_open_artifacts(cx);
                     }
                 }
             }
+            BackendEvent::ArtifactsNotice(notice) => self.apply_artifacts_notice(notice, cx),
             BackendEvent::OpenRequestsChanged => self.refresh_open_requests(cx),
             BackendEvent::HarnessesUpdated => self.on_harnesses_updated(cx),
             BackendEvent::HarnessRefreshFinished { error } => {

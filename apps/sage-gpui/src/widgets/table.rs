@@ -1,164 +1,122 @@
-//! Client-side sortable native GPUI table renderer for `WidgetNode::Table`.
-
-use gpui::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::*, px,
-};
-use gpui_component::scroll::ScrollableElement as _;
+use gpui::{AnyElement, FontWeight, div, prelude::*, px};
 use gpui_component::{h_flex, v_flex};
 
-use super::state::{WidgetLocalState, sort_table_row_indices};
-use crate::theme::SagePalette;
+use super::nodes::Painter;
+use super::state::TableSort;
+use crate::mermaid::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
+use crate::mermaid::viewers::compare_cells;
+use crate::ui::words;
 
-pub(super) struct TableProps<'a> {
-    pub(super) columns: &'a [String],
-    pub(super) rows: &'a [Vec<String>],
-    pub(super) sortable: bool,
-    pub(super) caption: Option<&'a str>,
-    pub(super) path: &'a str,
-}
-
-pub(super) fn render_table(
-    props: &TableProps<'_>,
-    local: &Entity<WidgetLocalState>,
-    p: &SagePalette,
-    cx: &App,
-) -> AnyElement {
-    let (columns, rows, sortable, caption, path) = (
-        props.columns,
-        props.rows,
-        props.sortable,
-        props.caption,
-        props.path,
-    );
-    let sort = local.read(cx).table_sort(path);
-    let ordered = sort_table_row_indices(rows, sort);
-    let min_col = if columns.len() <= 3 { 84.0 } else { 72.0 };
-    let (hover_bg, hover_fg) = (p.row_hover, p.text_primary);
-
-    let mut header_row = h_flex()
-        .w_full()
-        .bg(p.card)
-        .border_b_1()
-        .border_color(p.hairline);
-    for (ci, col) in columns.iter().enumerate() {
-        let arrow = match sort {
-            Some((sc, true)) if sc == ci => " ↑",
-            Some((sc, false)) if sc == ci => " ↓",
-            _ => "",
-        };
-        let text = format!("{col}{arrow}");
-        if sortable {
-            let tbl_path = path.to_owned();
-            let local_handle = local.clone();
-            let id = format!("widget-tbl-sort-{path}-{ci}");
-            let dbg = id.clone();
-            header_row = header_row.child(
-                h_flex()
-                    .id(SharedString::from(id))
-                    .debug_selector(move || dbg.clone())
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(format!("Sort by {col}")))
+impl Painter<'_> {
+    pub(super) fn table(
+        &self,
+        columns: &[String],
+        rows: &[Vec<String>],
+        sortable: bool,
+        caption: Option<&str>,
+        path: &str,
+    ) -> AnyElement {
+        let p = self.p;
+        let sort = self.local.read(self.cx).sorted.get(path).copied();
+        let column_width = px(if columns.len() <= 3 { 84.0 } else { 72.0 });
+        let header = columns.iter().enumerate().map(|(column, name)| {
+            let arrow = match sort.filter(|sort| sort.column == column) {
+                Some(sort) if sort.ascending => " ↑",
+                Some(_) => " ↓",
+                None => "",
+            };
+            let text = words(11.5, p.text_secondary, format!("{name}{arrow}"))
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate();
+            if !sortable {
+                return text
                     .flex_1()
-                    .min_w(px(min_col))
+                    .min_w(column_width)
                     .px(px(8.0))
                     .py(px(6.0))
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_secondary)
-                    .cursor_pointer()
-                    .hover(move |h| h.bg(hover_bg).text_color(hover_fg))
-                    .on_click(move |_, _, cx| {
-                        local_handle.update(cx, |st, cx| {
-                            st.toggle_table_sort(tbl_path.clone(), ci);
-                            cx.notify();
-                        });
-                    })
-                    .child(div().truncate().child(text)),
-            );
-        } else {
-            header_row = header_row.child(
-                div()
+                    .into_any_element();
+            }
+            let id = format!("widget-tbl-sort-{path}-{column}");
+            let table = path.to_owned();
+            self.button(id, format!("Sort by {name}"), move |local| {
+                local.sort_by(table.clone(), column);
+            })
+            .flex_1()
+            .min_w(column_width)
+            .px(px(8.0))
+            .py(px(6.0))
+            .text_size(px(11.5))
+            .text_color(p.text_secondary)
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(move |header| header.bg(p.row_hover).text_color(p.text_primary))
+            .child(div().truncate().child(format!("{name}{arrow}")))
+            .into_any_element()
+        });
+        let shown = sorted_rows(rows, sort).into_iter().enumerate();
+        let body = shown.map(|(place, row)| {
+            let selector = format!("widget-tbl-{path}-r{place}-src-{row}");
+            let cells = rows[row].iter().map(|cell| {
+                words(12.0, p.text_body, cell.clone())
                     .flex_1()
-                    .min_w(px(min_col))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_secondary)
-                    .truncate()
-                    .child(text),
-            );
-        }
-    }
-
-    let mut body = v_flex().w_full().min_w_0();
-    for (display_idx, row_idx) in ordered.into_iter().enumerate() {
-        let row = &rows[row_idx];
-        let row_dbg = format!("widget-tbl-{path}-r{display_idx}-src-{row_idx}");
-        let mut r = h_flex()
-            .debug_selector(move || row_dbg.clone())
-            .w_full()
-            .border_b_1()
-            .border_color(p.hairline)
-            .when(display_idx % 2 == 1, |d| d.bg(p.fill_soft));
-        for cell in row {
-            r = r.child(
-                div()
-                    .flex_1()
-                    .min_w(px(min_col))
+                    .min_w(column_width)
                     .px(px(8.0))
                     .py(px(5.0))
-                    .text_size(px(12.0))
-                    .text_color(p.text_body)
                     .truncate()
-                    .child(cell.clone()),
-            );
-        }
-        body = body.child(r);
-    }
-
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .rounded(px(8.0))
-        .bg(p.subcard)
-        .border_1()
-        .border_color(p.hairline)
-        .overflow_hidden()
-        .when_some(caption, |d, cap| {
-            d.child(
+            });
+            h_flex()
+                .debug_selector(move || selector)
+                .w_full()
+                .border_b_1()
+                .border_color(p.hairline)
+                .when(place % 2 == 1, |row| row.bg(p.fill_soft))
+                .children(cells)
+        });
+        let grid = v_flex()
+            .w_full()
+            .min_w(column_width * columns.len() as f32)
+            .child(
                 h_flex()
                     .w_full()
-                    .items_center()
+                    .bg(p.card)
+                    .border_b_1()
+                    .border_color(p.hairline)
+                    .children(header),
+            )
+            .children(body);
+        self.panel()
+            .overflow_hidden()
+            .children(caption.map(|caption| {
+                let count = format!("{} rows", rows.len());
+                h_flex()
+                    .w_full()
                     .justify_between()
                     .px(px(10.0))
                     .py(px(6.0))
                     .border_b_1()
                     .border_color(p.hairline)
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .truncate()
-                            .child(cap.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(p.text_muted)
-                            .flex_shrink_0()
-                            .child(format!("{} rows", rows.len())),
-                    ),
-            )
-        })
-        .child(
-            div()
-                .id(SharedString::from(format!("widget-tbl-scroll-{path}")))
-                .w_full()
-                .overflow_x_scrollbar()
-                .child(v_flex().w_full().child(header_row).child(body)),
-        )
-        .into_any_element()
+                    .child(self.title(12.0, caption).truncate())
+                    .child(words(10.5, p.text_muted, count).flex_shrink_0())
+            }))
+            .child(axis_locked_hscroll_box(
+                format!("widget-tbl-scroll-{path}"),
+                HScrollHeight::Auto,
+                None,
+                0.0,
+                Some(ScrollbarMode::Always),
+                grid.into_any_element(),
+            ))
+            .into_any_element()
+    }
+}
+
+fn sorted_rows(rows: &[Vec<String>], sort: Option<TableSort>) -> Vec<usize> {
+    let mut shown: Vec<_> = (0..rows.len()).collect();
+    if let Some(TableSort { column, ascending }) = sort {
+        let cell = |row: usize| rows[row].get(column).map_or("", String::as_str);
+        shown.sort_by(|&a, &b| {
+            let order = compare_cells(cell(a), cell(b));
+            if ascending { order } else { order.reverse() }
+        });
+    }
+    shown
 }

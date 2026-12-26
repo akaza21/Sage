@@ -4,35 +4,33 @@ use sage_core::error::AppResult;
 use sage_db::database::Database;
 
 #[cfg(test)]
+pub mod idle_engine;
+#[cfg(test)]
 pub mod rewind_history;
-pub mod runtime;
 mod seed;
 #[cfg(test)]
 pub mod turn_undo_fixture;
-pub use seed::{Bootstrap, BootstrapProject, ChatCreateStore, ProjectCreateStore, WorkbenchStore};
+pub use seed::{SeededProject, create_chat, create_project_with_chat};
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
     sage_core::rt::block_on(future)
 }
 
 pub fn open_database(path: &Path) -> AppResult<Database> {
-    let database = sage_acp_store::test_database::open_database(path)?;
-    if let Ok(root) = database.image_artifact_root() {
-        let _ = sage_workbench_store::reconcile_image_artifacts(&database, root);
-    }
-    Ok(database)
+    sage_acp_store::test_database::open_database(path)
 }
 
-#[cfg(all(test, windows, feature = "fixture", debug_assertions))]
-pub(crate) struct BrowserDocumentFixture;
-
-#[cfg(all(test, windows, feature = "fixture", debug_assertions))]
-impl BrowserDocumentFixture {
-    pub(crate) fn settled_tab(&self, label: &str) -> Result<(String, u64), String> {
-        (label == "browser-1")
-            .then(|| ("https://example.com/".to_owned(), 2))
-            .ok_or_else(|| "browser tab unavailable".to_owned())
+#[cfg(test)]
+pub fn prepare_turn(
+    owner: &sage_acp_protocol::scheduler::RuntimeOwner,
+) -> sage_acp_store::PrepareTurnCommand {
+    use sage_acp_protocol::contract::{ClientIntentId, ProjectGeneration, ProjectionRevision};
+    sage_acp_store::PrepareTurnCommand {
+        owner: owner.clone(),
+        project_generation: ProjectGeneration::new(1).unwrap(),
+        expected_projection_revision: ProjectionRevision::ZERO,
+        client_intent_id: ClientIntentId::new(),
+        prompt: sage_acp_core::Prompt::new("prompt", "hello").unwrap(),
+        now_millis: sage_core::time::now_millis(),
     }
-
-    pub(crate) fn late_metadata(&self) {}
 }

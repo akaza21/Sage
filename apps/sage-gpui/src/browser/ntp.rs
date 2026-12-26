@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_browser::BrowsingHistory;
 use sage_host_protocol::id::HostId;
 
@@ -19,6 +19,7 @@ use crate::loading::{
     DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner_unfocused,
 };
 use crate::theme::SagePalette;
+use crate::ui::{tinted_icon, words};
 
 use super::{
     BrowserPane,
@@ -182,11 +183,7 @@ pub(super) fn render_ntp(
                 .bg(p.composer)
                 .border_1()
                 .border_color(p.hairline_strong)
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(14.0))
-                        .text_color(p.text_muted),
-                )
+                .child(tinted_icon(IconName::Search, 14.0, p.text_muted))
                 .child(
                     div().flex_1().min_w_0().child(
                         Input::new(&pane.ntp_input)
@@ -342,17 +339,8 @@ fn ntp_link_row(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> gpui::Stateful<gpui::Div> {
-    let (pill, target, dbg, txt) = (
-        host_hint.is_none(),
-        url.to_owned(),
-        id.clone(),
-        label.to_owned(),
-    );
-    let (h, gap, col) = if pill {
-        (30.0, 6.0, p.text_primary)
-    } else {
-        (32.0, 8.0, p.text_body)
-    };
+    let (pill, target, dbg) = (host_hint.is_none(), url.to_owned(), id.clone());
+    let (h, gap) = if pill { (30.0, 6.0) } else { (32.0, 8.0) };
     h_flex()
         .id(SharedString::from(id))
         .debug_selector(move || dbg.clone())
@@ -371,22 +359,18 @@ fn ntp_link_row(
         .on_click(cx.listener(move |this, _, w, cx| this.load_url(target.clone(), w, cx)))
         .child(render_site_favicon(Some(url), 14.0, p.text_muted))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(col)
-                .child(txt),
+            words(
+                12.0,
+                if pill { p.text_primary } else { p.text_body },
+                label.to_owned(),
+            )
+            .flex_1()
+            .min_w_0()
+            .truncate(),
         )
-        .children(host_hint.map(|hint| {
-            div()
-                .max_w(px(160.0))
-                .truncate()
-                .text_size(px(11.0))
-                .text_color(p.text_muted)
-                .child(hint)
-        }))
+        .when_some(host_hint, |d, hint| {
+            d.child(words(11.0, p.text_muted, hint).max_w(px(160.0)).truncate())
+        })
 }
 
 /// Renders a browser tab pill's leading icon: ChatGPT-style 16 px ring (full dim track +

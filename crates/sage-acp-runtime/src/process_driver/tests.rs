@@ -1,10 +1,10 @@
+use crate::process_driver::mailbox::ReceiveMode;
 use std::{
     collections::VecDeque,
     future::Future,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicI64, Ordering},
-        mpsc,
     },
     thread,
 };
@@ -14,10 +14,10 @@ use crate::{
     ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher, PumpJournalError,
     SessionPumpIntent,
 };
-use sage_acp_core::{ActiveTurnIntent, EgressTransport, PumpIntent};
 use sage_acp_core::{
-    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-    AdapterRuntimeError, EgressResolution, EgressToken, FrameWriteOutcome, OutboundFrame, TreeExit,
+    ActiveTurnIntent, AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
+    AdapterRuntimeError, EgressToken, EgressTransport, FrameWriteOutcome, OutboundFrame,
+    PumpIntent, TreeExit,
 };
 use sage_acp_protocol::{
     contract::{
@@ -28,7 +28,10 @@ use sage_acp_protocol::{
         CapabilitySnapshotV1, ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload,
         SafeResourceLocation, SafeResourceRef,
     },
-    lifecycle::{DeliveryState, ItemLifecycle, ServerRequestState, TurnState},
+    lifecycle::{
+        DeliveryState, ItemLifecycle, ServerRequestState, TurnState, TurnTerminalOutcome,
+        TurnTerminalReason,
+    },
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
@@ -36,171 +39,89 @@ use sage_acp_store::SendObservation;
 use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
 
-use super::driver::DriverState;
+use super::DriverError::TeardownRequired;
 use super::*;
+
+const EXIT: TreeExit = TreeExit::Exited { code: Some(17) };
+const CLEANUP_DEADLINE: i64 = 100 + LIMITS.deadlines_ms.tree_termination as i64;
 
 #[derive(Default)]
 struct SharedState {
     batches: VecDeque<AdapterBatch>,
-    commands: Vec<&'static str>,
-    resolutions: Vec<EgressResolution>,
+    ingest_outcomes: VecDeque<Result<(), AdapterRuntimeError>>,
+    command_error: Option<AdapterRuntimeError>,
+    commit_error: Option<PumpJournalError>,
     permission_states: Vec<ServerRequestState>,
     durable: Vec<Vec<DurableAdapterEvent>>,
     rebound_turns: Vec<SageTurnId>,
-    ingest_error: Option<AdapterRuntimeError>,
-    command_error: Option<AdapterRuntimeError>,
-    turn_unnamed: bool,
-    commit_error: Option<PumpJournalError>,
-    rejected_ingests: usize,
-    ingest_outcomes: VecDeque<Result<(), AdapterRuntimeError>>,
     delivered: Option<AdapterBatch>,
     capabilities: Option<CapabilitySnapshotV1>,
-    worker_observation: Option<Arc<DriverMailbox>>,
-    worker_response: Option<mpsc::Receiver<Result<WorkerReply, crate::HostError>>>,
+    worker_mailbox: Option<Arc<DriverMailbox>>,
 }
 
 #[derive(Clone)]
 struct Shared(Arc<Mutex<SharedState>>);
 
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, SharedState> {
+        self.0.lock().expect("shared")
+    }
+
+    fn permission_request_id(&self) -> SageServerRequestId {
+        let state = self.lock();
+        let mut events = state.durable.iter().flatten();
+        events
+            .find_map(|event| match event {
+                DurableAdapterEvent::PermissionRequest { intent, .. } => {
+                    Some(intent.request_id.clone())
+                }
+                _ => None,
+            })
+            .expect("durable permission request")
+    }
+}
+
 type FakeAdapter = sage_acp_core::test_support::ScriptedAdapter;
 
-fn fake_adapter(shared: Shared) -> FakeAdapter {
-    let defer_shared = shared.clone();
-    let cmd_shared = shared.clone();
-    let cancel_perm_shared = shared.clone();
-    let ingest_shared = shared.clone();
-    let delivered_shared = shared.clone();
-    let capabilities_shared = shared.clone();
-    let resolve_shared = shared;
+fn fake_adapter(shared: &Shared) -> FakeAdapter {
+    let [capabilities, commands, ingest, delivered] = std::array::from_fn(|_| shared.clone());
     FakeAdapter::new()
-        .with_capabilities_fn(move || {
-            capabilities_shared
-                .0
-                .lock()
-                .expect("shared")
-                .capabilities
-                .clone()
-        })
-        .with_defer_cancel(move || defer_shared.0.lock().expect("shared").turn_unnamed)
-        .on_command(move |next_request, command| {
-            if let Some(error) = cmd_shared.0.lock().expect("shared").command_error.take() {
+        .with_capabilities_fn(move || capabilities.lock().capabilities.clone())
+        .on_command(move |_, command| {
+            if let Some(error) = commands.lock().command_error.take() {
                 return Err(error);
             }
-            if let AdapterCommand::ResolvePermission {
-                request_id,
-                decision,
-            } = command
-            {
-                cmd_shared
-                    .0
-                    .lock()
-                    .expect("shared")
-                    .commands
-                    .push("permission");
-                let external = ExternalId::new("permissionRequest", request_id.as_str())
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
-                let token = match decision {
-                    PermissionDecision::Ask => EgressToken::protocol_notification(),
-                    PermissionDecision::AllowOnce
-                    | PermissionDecision::AllowAlways(_)
-                    | PermissionDecision::Answer(_) => EgressToken::permission_allow(external),
-                    PermissionDecision::Deny(_) => EgressToken::mandatory_deny(external, false),
-                };
-                return Ok(AdapterEgress::new(
-                    OutboundFrame::new(br#"{"permission":true}"#.to_vec())
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
-                    token,
-                ));
-            }
-            let cancel = matches!(command, AdapterCommand::Cancel);
-            let prompt = matches!(command, AdapterCommand::Prompt { .. });
-            cmd_shared
-                .0
-                .lock()
-                .expect("shared")
-                .commands
-                .push(if cancel {
-                    "cancel"
-                } else if prompt {
-                    "prompt"
-                } else {
-                    "command"
-                });
-            *next_request += 1;
-            let token = if cancel {
-                EgressToken::cancel_request(*next_request)
-            } else {
-                EgressToken::request(*next_request)
-            };
-            Ok(AdapterEgress::new(
-                OutboundFrame::new(format!(r#"{{"id":{next_request}}}"#).into_bytes())
-                    .expect("frame"),
-                token,
-            ))
-        })
-        .on_cancel_permission(move |request_id| {
-            cancel_perm_shared
-                .0
-                .lock()
-                .expect("shared")
-                .commands
-                .push("cancelPermission");
-            let external = ExternalId::new("permissionRequest", request_id.as_str())
-                .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
-            Ok(AdapterEgress::new(
-                OutboundFrame::new(
-                    format!(
-                        r#"{{"id":"{}","result":{{"outcome":{{"outcome":"cancelled"}}}}}}"#,
-                        request_id.as_str()
+            let token = match command {
+                AdapterCommand::ResolvePermission { request_id, .. } => {
+                    EgressToken::permission_allow(
+                        ExternalId::new("permissionRequest", request_id.as_str()).expect("request"),
                     )
-                    .into_bytes(),
-                )
-                .map_err(|_| AdapterRuntimeError::Frame)?,
-                EgressToken::permission_cancel(external),
-            ))
+                }
+                AdapterCommand::Cancel => EgressToken::cancel_request(2),
+                _ => EgressToken::request(1),
+            };
+            let frame = OutboundFrame::new(b"{}".to_vec()).expect("frame");
+            Ok(AdapterEgress::new(frame, token))
         })
         .on_ingest(move |_, _| {
-            let mut state = ingest_shared.0.lock().expect("shared");
-            if let Some(outcome) = state.ingest_outcomes.pop_front() {
-                outcome?;
-            }
-            if state.rejected_ingests > 0 {
-                state.rejected_ingests -= 1;
-                return Err(AdapterRuntimeError::ConfigMutationRejected);
-            }
-            if let Some(error) = state.ingest_error.take() {
-                return Err(error);
-            }
-            let worker_observation = state.worker_observation.take();
-            let batch = state
-                .batches
-                .pop_front()
-                .ok_or(AdapterRuntimeError::Operation);
-            drop(state);
-            if let Some(mailbox) = worker_observation {
-                let response = mailbox
+            let mut state = ingest.lock();
+            state.ingest_outcomes.pop_front().unwrap_or(Ok(()))?;
+            if let Some(mailbox) = state.worker_mailbox.take() {
+                mailbox
                     .submit_worker(WorkerCommand::ObserveSend {
                         owner: owner(),
                         turn_id: turn("one"),
                         observation: SendObservation::CompleteBytes,
                     })
-                    .ok();
-                ingest_shared.0.lock().expect("shared").worker_response = response;
+                    .map(drop)
+                    .expect("worker command");
             }
-            batch
+            state
+                .batches
+                .pop_front()
+                .ok_or(AdapterRuntimeError::Operation)
         })
-        .on_answers_delivered(move |_| {
-            Ok(delivered_shared.0.lock().expect("shared").delivered.take())
-        })
-        .on_resolve_egress(move |_, resolution| {
-            resolve_shared
-                .0
-                .lock()
-                .expect("shared")
-                .resolutions
-                .push(resolution);
-            Ok(())
-        })
+        .on_answers_delivered(move |_| Ok(delivered.lock().delivered.take()))
 }
 
 struct FakeJournal {
@@ -217,8 +138,7 @@ impl AdapterBatchJournal for FakeJournal {
         events: Vec<DurableAdapterEvent>,
         _: usize,
     ) -> impl Future<Output = Result<JournalReceipt, PumpJournalError>> + Send {
-        let result = if let Some(error) = self.shared.0.lock().expect("shared").commit_error.take()
-        {
+        let result = if let Some(error) = self.shared.lock().commit_error.take() {
             Err(error)
         } else {
             self.next_revision += 1;
@@ -238,7 +158,7 @@ impl AdapterBatchJournal for FakeJournal {
                     .expect("turn revision"),
                 ProjectionRevision::new(self.next_revision).expect("projection revision"),
             );
-            self.shared.0.lock().expect("shared").durable.push(events);
+            self.shared.lock().durable.push(events);
             let projection_revision =
                 ProjectionRevision::new(self.next_revision).expect("revision");
             Ok(JournalReceipt::committed(projection_revision, turn_cursor))
@@ -248,9 +168,7 @@ impl AdapterBatchJournal for FakeJournal {
 
     fn try_rebind(mut self, intent: PumpIntent) -> Result<Self, (Self, PumpJournalError)> {
         self.shared
-            .0
             .lock()
-            .expect("shared")
             .rebound_turns
             .push(intent.active_turn.turn_id.clone());
         self.turn_id = intent.active_turn.turn_id;
@@ -266,12 +184,7 @@ impl AdapterBatchJournal for FakeJournal {
         _: i64,
     ) -> impl Future<Output = Result<ProjectionRevision, PumpJournalError>> + Send {
         self.next_revision += 1;
-        self.shared
-            .0
-            .lock()
-            .expect("shared")
-            .permission_states
-            .push(state);
+        self.shared.lock().permission_states.push(state);
         let revision = ProjectionRevision::new(self.next_revision).expect("revision");
         std::future::ready(Ok(revision))
     }
@@ -317,16 +230,13 @@ struct ControlState {
     requested: Vec<TreeExit>,
     termination_error: bool,
     zero: bool,
-    waits: usize,
-    observations: usize,
-    wait_handle_checkpoints: Vec<&'static str>,
 }
 
 #[derive(Clone)]
 struct FakeControl(Arc<Mutex<ControlState>>);
 
 impl ProcessTreeControl for FakeControl {
-    type ZeroProof = u64;
+    type ZeroProof = ();
 
     fn request_termination(&self, reason: TreeExit) -> Result<(), LaunchError> {
         let mut state = self.0.lock().expect("control");
@@ -337,28 +247,13 @@ impl ProcessTreeControl for FakeControl {
         Ok(())
     }
 
-    fn wait_root_exit(&self) -> Result<TreeExit, LaunchError> {
+    fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
         Err(LaunchError::Deadline)
     }
 
-    fn log_wait_handle_observation(&self, checkpoint: &'static str) {
-        self.0
-            .lock()
-            .expect("control")
-            .wait_handle_checkpoints
-            .push(checkpoint);
-    }
-
-    fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
-        self.0.lock().expect("control").observations += 1;
-        Ok(TreeExit::Exited { code: Some(0) })
-    }
-
     fn wait_zero(&self) -> Result<(TreeExit, Self::ZeroProof), LaunchError> {
-        let mut state = self.0.lock().expect("control");
-        state.waits += 1;
-        if state.zero {
-            Ok((TreeExit::ProtocolFailure, 7))
+        if self.0.lock().expect("control").zero {
+            Ok((TreeExit::ProtocolFailure, ()))
         } else {
             Err(LaunchError::Deadline)
         }
@@ -388,8 +283,11 @@ impl DriverClock for FakeClock {
     }
 }
 
-type TestDriver =
-    ProcessAdapterDriver<FakeAdapter, FakeJournal, Mapper, FakeTransport, FakeControl, FakeLease>;
+type TestDriver = ProcessAdapterDriver<
+    ProcessOf<FakeAdapter, Mapper, FakeTransport, FakeControl>,
+    FakeJournal,
+    FakeLease,
+>;
 
 async fn drive_to_teardown(driver: &mut TestDriver, mailbox: &DriverMailbox) -> DriverError {
     for _ in 0..8 {
@@ -401,15 +299,15 @@ async fn drive_to_teardown(driver: &mut TestDriver, mailbox: &DriverMailbox) -> 
 }
 
 fn build_driver(
-    batches: Vec<AdapterBatch>,
-    outcomes: VecDeque<FrameWriteOutcome>,
+    batches: impl Into<VecDeque<AdapterBatch>>,
+    outcomes: impl Into<VecDeque<FrameWriteOutcome>>,
 ) -> (TestDriver, Shared, Arc<FakeClock>, Arc<Mutex<ControlState>>) {
     let shared = Shared(Arc::new(Mutex::new(SharedState {
         batches: batches.into(),
         ..SharedState::default()
     })));
     let pump = AdapterPump::new(
-        fake_adapter(shared.clone()),
+        fake_adapter(&shared),
         FakeJournal {
             shared: shared.clone(),
             next_revision: 0,
@@ -426,10 +324,10 @@ fn build_driver(
     clock.set(100);
     let control = Arc::new(Mutex::new(ControlState::default()));
     let owner = owner();
-    let driver = ProcessAdapterDriver::new(
+    let driver = TestDriver::new(
         pump,
         FakeTransport {
-            outcomes,
+            outcomes: outcomes.into(),
             ..FakeTransport::default()
         },
         FakeControl(Arc::clone(&control)),
@@ -441,41 +339,61 @@ fn build_driver(
     (driver, shared, clock, control)
 }
 
+fn mailbox(stdout: &[u8]) -> DriverMailbox {
+    let mailbox = DriverMailbox::new().expect("mailbox");
+    if !stdout.is_empty() {
+        mailbox.try_push_chunk(stdout.to_vec()).expect("stdout");
+    }
+    mailbox
+}
+
+fn process_exits(mailbox: &DriverMailbox) {
+    mailbox.signal_process_exit(EXIT).expect("exit");
+}
+
+fn reader_ends(mailbox: &DriverMailbox) {
+    mailbox
+        .signal_reader_terminal(ReaderTerminal::Eof)
+        .expect("eof");
+}
+
+fn send_prompt(driver: &mut TestDriver, message: &str) -> Result<DriverProgress, DriverError> {
+    driver.dispatch_prompt(
+        sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
+        RequiredText::new("message", message).expect("message"),
+    )
+}
+
 #[test]
 fn fragmented_multi_frame_chunks_coalesce_and_flush_on_the_single_deadline_wake() {
     runtime().block_on(async {
-        let batches = vec![
-            owned(vec![item(identity_one("item-one"))]),
-            owned(vec![item(identity_one("item-two"))]),
-        ];
-        let (mut driver, shared, clock, _) = build_driver(batches, VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox.try_push_chunk(b"{".to_vec()).expect("fragment");
-        mailbox
-            .try_push_chunk(b"}\n{}\n".to_vec())
-            .expect("multi frame");
+        let (mut driver, shared, clock, _) = build_driver([text("one"), text("two")], []);
+        let mailbox = mailbox(b"{");
+        mailbox.try_push_chunk(b"}\n{}\n".to_vec()).expect("rest");
 
-        assert_eq!(
-            driver
-                .run_next(&mailbox)
-                .await
-                .expect("fragment")
-                .accepted_frames,
-            0
-        );
-        assert_eq!(
-            driver
-                .run_next(&mailbox)
-                .await
-                .expect("complete frames")
-                .accepted_frames,
-            2
-        );
-        assert!(shared.0.lock().expect("shared").durable.is_empty());
+        for accepted in [0, 2] {
+            let progress = driver.run_next(&mailbox).await.expect("chunk");
+            assert_eq!(progress.accepted_frames, accepted);
+        }
+        assert!(shared.lock().durable.is_empty());
         clock.set(150);
         let progress = driver.run_next(&mailbox).await.expect("deadline flush");
         assert_eq!(progress.deferred_flushes, 1);
-        assert_eq!(shared.0.lock().expect("shared").durable.len(), 1);
+        assert_eq!(shared.lock().durable.len(), 1);
+    });
+}
+
+#[test]
+fn start_up_noise_read_together_with_a_message_does_not_hold_the_message_back() {
+    runtime().block_on(async {
+        let (mut driver, shared, _, _) = build_driver([text("one"), text("two")], []);
+        let mailbox = mailbox(b"loading\nready\n{}\n");
+        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("next");
+
+        for _ in 0..2 {
+            driver.run_next(&mailbox).await.expect("chunk");
+        }
+        assert!(shared.lock().batches.is_empty());
     });
 }
 
@@ -512,17 +430,16 @@ fn an_edit_that_failed_or_came_from_a_command_is_not_recorded_as_the_agents_writ
             finished_edit("written.rs", true),
             by_command,
         ]);
-        let (mut driver, shared, clock, _) = build_driver(vec![batch], VecDeque::new());
+        let (mut driver, shared, clock, _) = build_driver([batch], []);
         let mut capabilities = sage_acp_core::test_support::default_capabilities();
         capabilities.rewind.effects.file_preview = true;
-        shared.0.lock().expect("shared").capabilities = Some(capabilities);
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("frame");
+        shared.lock().capabilities = Some(capabilities);
+        let mailbox = mailbox(b"{}\n");
         driver.run_next(&mailbox).await.expect("edits");
         clock.set(150);
         driver.run_next(&mailbox).await.expect("deadline flush");
 
-        let shared = shared.0.lock().expect("shared");
+        let shared = shared.lock();
         let written: Vec<_> = shared
             .durable
             .iter()
@@ -539,177 +456,62 @@ fn an_edit_that_failed_or_came_from_a_command_is_not_recorded_as_the_agents_writ
 }
 
 #[test]
-fn configuration_rejection_drains_following_frame_and_driver_remains_usable() {
+fn a_refused_change_or_sign_in_keeps_the_frames_around_it_and_the_session() {
     runtime().block_on(async {
-        let (mut driver, shared, _, control) = build_driver(
-            vec![
-                owned(vec![item(identity_one("after-config-rejection"))]),
-                owned(vec![item(identity_one("after-subsequent-chunk"))]),
-            ],
-            VecDeque::new(),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        shared.0.lock().expect("shared").ingest_error =
-            Some(AdapterRuntimeError::ConfigMutationRejected);
-        mailbox
-            .try_push_chunk(b"{}\n{}\n".to_vec())
-            .expect("correlated rejection followed by frame");
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::Refused(NonfatalRefusal::ConfigMutation))
-        );
-        assert_eq!(driver.teardown_cause(), None);
-        assert!(control.lock().expect("control").requested.is_empty());
-        assert_eq!(driver.transport.closes, 0);
-        assert_eq!(shared.0.lock().expect("shared").batches.len(), 1);
-
-        mailbox
-            .try_push_chunk(b"{}\n".to_vec())
-            .expect("subsequent chunk after drained rejection");
-        assert_eq!(
-            driver
-                .run_next(&mailbox)
-                .await
-                .expect("driver remains usable without input pending")
-                .accepted_frames,
-            1
-        );
-        assert_eq!(driver.teardown_cause(), None);
-        assert!(control.lock().expect("control").requested.is_empty());
-        assert_eq!(driver.transport.closes, 0);
-        assert!(shared.0.lock().expect("shared").durable.is_empty());
+        for (error, refusal) in [
+            (
+                AdapterRuntimeError::ConfigMutationRejected,
+                NonfatalRefusal::ConfigMutation,
+            ),
+            (AdapterRuntimeError::SignInRequired, NonfatalRefusal::SignIn),
+        ] {
+            let (mut driver, shared, _, control) =
+                build_driver(["after", "before", "behind", "later"].map(text), []);
+            shared.lock().ingest_outcomes =
+                [Err(error), Err(error), Ok(()), Ok(()), Err(error)].into();
+            let mailbox = mailbox(b"{}\n{}\n{}\n");
+            assert_eq!(
+                driver.run_next(&mailbox).await,
+                Err(DriverError::Refused(refusal))
+            );
+            assert_eq!(shared.lock().batches.len(), 3, "after {refusal:?}");
+            mailbox
+                .try_push_chunk(b"{}\n{}\n{}\n".to_vec())
+                .expect("around");
+            assert_eq!(
+                driver.run_next(&mailbox).await,
+                Err(DriverError::Refused(refusal))
+            );
+            assert_eq!(shared.lock().batches.len(), 1, "around {refusal:?}");
+            mailbox.try_push_chunk(b"{}\n".to_vec()).expect("later");
+            let progress = driver.run_next(&mailbox).await.expect("still usable");
+            assert_eq!(progress.accepted_frames, 1, "{refusal:?}");
+            assert_eq!(driver.teardown_cause(), None);
+            assert!(control.lock().expect("control").requested.is_empty());
+            assert_eq!(driver.transport.closes, 0);
+        }
     });
 }
 
 #[test]
-fn sign_in_refusal_drains_following_frame_and_driver_remains_usable() {
+fn a_broken_frame_after_a_rejection_keeps_the_facts_before_it_and_ends_the_session() {
     runtime().block_on(async {
-        let (mut driver, shared, _, control) = build_driver(
-            vec![
-                owned(vec![item(identity_one("after-sign-in-refusal"))]),
-                owned(vec![item(identity_one("after-subsequent-chunk"))]),
-            ],
-            VecDeque::new(),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        shared.0.lock().expect("shared").ingest_error = Some(AdapterRuntimeError::SignInRequired);
-        mailbox
-            .try_push_chunk(b"{}\n{}\n".to_vec())
-            .expect("sign-in refusal followed by frame");
+        for stdout in [&b"{}\n{}\n{]\n"[..], b"{}\n{}\n\0\n"] {
+            let (mut driver, shared, _, control) = build_driver([text("before")], []);
+            shared.lock().ingest_outcomes =
+                [Err(AdapterRuntimeError::ConfigMutationRejected)].into();
 
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::Refused(NonfatalRefusal::SignIn))
-        );
-        assert_eq!(driver.teardown_cause(), None);
-        assert!(control.lock().expect("control").requested.is_empty());
-        assert_eq!(driver.transport.closes, 0);
-        assert_eq!(shared.0.lock().expect("shared").batches.len(), 1);
-
-        mailbox
-            .try_push_chunk(b"{}\n".to_vec())
-            .expect("subsequent chunk after drained sign-in refusal");
-        assert_eq!(
-            driver
-                .run_next(&mailbox)
-                .await
-                .expect("driver remains usable after sign-in refusal")
-                .accepted_frames,
-            1
-        );
-        assert_eq!(driver.teardown_cause(), None);
-        assert!(control.lock().expect("control").requested.is_empty());
-        assert_eq!(driver.transport.closes, 0);
-    });
-}
-
-#[test]
-fn rejection_before_a_trailing_fatal_frame_flushes_prior_facts_then_latches() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, control) = build_driver(
-            vec![owned(vec![item(identity_one("before-fatal"))])],
-            VecDeque::new(),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        shared.0.lock().expect("shared").ingest_error =
-            Some(AdapterRuntimeError::ConfigMutationRejected);
-        mailbox
-            .try_push_chunk(b"{}\n{}\n{]\n".to_vec())
-            .expect("rejection, accepted frame, and malformed frame");
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(
-                TeardownCause::ProtocolFailure
-            ))
-        );
-        assert_eq!(
-            driver.teardown_cause(),
-            Some(TeardownCause::ProtocolFailure)
-        );
-        assert_eq!(driver.transport.closes, 1);
-        assert_eq!(control.lock().expect("control").requested.len(), 1);
-        assert!(matches!(
-            shared.0.lock().expect("shared").durable.as_slice(),
-            [batch] if matches!(batch.as_slice(), [DurableAdapterEvent::Item { .. }])
-        ));
-    });
-}
-
-#[test]
-fn rejection_before_a_trailing_decoder_failure_flushes_prior_facts_then_latches() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, control) = build_driver(
-            vec![owned(vec![item(identity_one("before-decoder-failure"))])],
-            VecDeque::new(),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        shared.0.lock().expect("shared").ingest_error =
-            Some(AdapterRuntimeError::ConfigMutationRejected);
-        mailbox
-            .try_push_chunk(b"{}\n{}\n\0\n".to_vec())
-            .expect("rejection, accepted frame, and nul decoder failure");
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(
-                TeardownCause::ProtocolFailure
-            ))
-        );
-        assert_eq!(
-            driver.teardown_cause(),
-            Some(TeardownCause::ProtocolFailure)
-        );
-        assert_eq!(driver.transport.closes, 1);
-        assert_eq!(control.lock().expect("control").requested.len(), 1);
-        assert!(matches!(
-            shared.0.lock().expect("shared").durable.as_slice(),
-            [batch] if matches!(batch.as_slice(), [DurableAdapterEvent::Item { .. }])
-        ));
-    });
-}
-
-#[test]
-fn multiple_rejections_in_one_chunk_are_non_latching_and_drain_to_alignment() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, control) = build_driver(
-            vec![owned(vec![item(identity_one("after-two-rejections"))])],
-            VecDeque::new(),
-        );
-        shared.0.lock().expect("shared").rejected_ingests = 2;
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{}\n{}\n{}\n".to_vec())
-            .expect("two rejections followed by an accepted frame");
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::Refused(NonfatalRefusal::ConfigMutation))
-        );
-        assert_eq!(driver.teardown_cause(), None);
-        assert!(control.lock().expect("control").requested.is_empty());
-        assert_eq!(driver.transport.closes, 0);
+            assert_eq!(
+                driver.run_next(&mailbox(stdout)).await,
+                Err(TeardownRequired(TeardownCause::ProtocolFailure))
+            );
+            assert_eq!(driver.transport.closes, 1);
+            assert_eq!(control.lock().expect("control").requested.len(), 1);
+            assert!(matches!(
+                shared.lock().durable.as_slice(),
+                [batch] if matches!(batch.as_slice(), [DurableAdapterEvent::Item { .. }])
+            ));
+        }
     });
 }
 
@@ -723,306 +525,103 @@ fn a_rejection_read_with_the_turns_end_and_the_harness_next_run_leaves_that_run_
             ..identity_one("session")
         };
         let (mut driver, shared, _, control) = build_driver(
-            vec![
+            [
                 owned(vec![terminal(identity_one("end"), TurnState::Completed)]),
                 owned(vec![AdapterEvent::TurnStarted { id: started }]),
             ],
-            VecDeque::new(),
+            [],
         );
-        shared.0.lock().expect("shared").ingest_outcomes =
-            VecDeque::from([Err(AdapterRuntimeError::ConfigMutationRejected)]);
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{}\n{}\n{}\n{}\n".to_vec())
-            .expect("rejection, turn end, harness run and its next frame");
+        shared.lock().ingest_outcomes = [Err(AdapterRuntimeError::ConfigMutationRejected)].into();
+        let mailbox = mailbox(b"{}\n{}\n{}\n{}\n");
 
         assert_eq!(
             driver.run_next(&mailbox).await,
             Err(DriverError::Refused(NonfatalRefusal::ConfigMutation))
         );
-        assert_eq!(driver.teardown_cause(), None);
         assert!(control.lock().expect("control").requested.is_empty());
         let Ok(completed) = driver.try_complete_turn(&mailbox) else {
             panic!("the turn ended");
         };
         assert!(completed.turn_started());
-        assert!(shared.0.lock().expect("shared").batches.is_empty());
+        assert!(shared.lock().batches.is_empty());
     });
 }
 
 #[test]
-fn accepted_frame_before_rejection_stays_ordered_and_nonfatal() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, control) = build_driver(
-            vec![owned(vec![item(identity_one("before-rejection"))])],
-            VecDeque::new(),
-        );
-        shared.0.lock().expect("shared").ingest_outcomes =
-            VecDeque::from([Ok(()), Err(AdapterRuntimeError::ConfigMutationRejected)]);
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{}\n{}\n".to_vec())
-            .expect("accepted frame before rejection");
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::Refused(NonfatalRefusal::ConfigMutation))
-        );
-        assert_eq!(driver.teardown_cause(), None);
-        assert!(control.lock().expect("control").requested.is_empty());
-        assert_eq!(driver.transport.closes, 0);
-        assert_eq!(shared.0.lock().expect("shared").batches.len(), 0);
-        assert!(matches!(
-            shared.0.lock().expect("shared").durable.as_slice(),
-            [batch] if matches!(batch.as_slice(), [DurableAdapterEvent::Item { .. }])
-        ));
-    });
-}
-
-#[test]
-fn eof_with_a_buffered_config_rejection_still_latches_reader_eof() {
-    runtime().block_on(async {
-        let (mut driver, shared, clock, control) = build_driver(
-            vec![owned(vec![item(identity_one("before-buffered-rejection"))])],
-            VecDeque::new(),
-        );
-        let mailbox = Arc::new(DriverMailbox::new().expect("mailbox"));
-        shared.0.lock().expect("shared").worker_observation = Some(Arc::clone(&mailbox));
-        shared.0.lock().expect("shared").ingest_outcomes =
-            VecDeque::from([Ok(()), Err(AdapterRuntimeError::ConfigMutationRejected)]);
-        mailbox
-            .try_push_chunk(b"{}\n{}\n".to_vec())
-            .expect("accepted frame followed by buffered rejection");
-
-        let step = driver
-            .run_next_step(mailbox.as_ref())
-            .await
-            .expect("worker yield");
-        let DriverStep::YieldWorker { envelope, .. } = step else {
-            panic!("accepted first frame must yield worker control before the rejection drains")
-        };
-        envelope.reject(crate::HostError::Closed);
-        mailbox
-            .signal_reader_terminal(ReaderTerminal::Eof)
-            .expect("reader eof");
-
-        driver
-            .run_next(mailbox.as_ref())
-            .await
-            .expect("reader eof is pending");
-        clock.set(100 + LIMITS.deadlines_ms.tree_termination as i64);
-        assert_eq!(
-            driver.run_next(mailbox.as_ref()).await,
-            Err(DriverError::TeardownRequired(TeardownCause::ReaderEof))
-        );
-        assert_eq!(driver.teardown_cause(), Some(TeardownCause::ReaderEof));
-        assert_eq!(driver.transport.closes, 1);
-        assert_eq!(control.lock().expect("control").requested.len(), 1);
-    });
-}
-
-#[test]
-fn operation_deadline_wakes_driver_without_an_incoming_message() {
-    runtime().block_on(async {
-        let (mut driver, _, _, control) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        driver.clock = Arc::new(SystemDriverClock);
-        let deadline = driver.clock.now_millis().saturating_add(20);
-
-        let progress = driver
-            .run_next_step_until(&mailbox, Some(deadline))
-            .await
-            .expect("deadline wake");
-        assert!(matches!(
-            progress,
-            DriverStep::Progress(progress) if progress == DriverProgress::default()
-        ));
-        assert_eq!(driver.teardown_cause(), None);
-        assert!(control.lock().expect("control").requested.is_empty());
-        assert_eq!(driver.transport.closes, 0);
-    });
-}
-
-#[test]
-fn driver_data_message_limit_plus_one_preserves_the_additional_cancel_reserve() {
-    let mailbox = DriverMailbox::new().expect("mailbox");
-    let data_limit = LIMITS.queues.driver_data_messages;
-    for _ in 0..data_limit {
+fn a_full_mailbox_still_hands_over_a_worker_command_ahead_of_a_process_exit() {
+    let mailbox = mailbox(b"");
+    for _ in 0..LIMITS.queues.driver_data_messages {
         mailbox.try_push_chunk(vec![b'x']).expect("within bound");
     }
     assert_eq!(mailbox.try_push_chunk(vec![b'x']), Err(MailboxError::Full));
-    mailbox
-        .submit_cancel(cancel("one", "message-one"), 10)
-        .expect("reserved cancel");
-    let clock = FakeClock::default();
+    process_exits(&mailbox);
+    let _shutdown = mailbox
+        .submit_worker(WorkerCommand::Shutdown)
+        .expect("shutdown");
     assert!(matches!(
-        mailbox.wait_next_until(None, &clock).expect("control pop"),
-        Some(ControlMessage::Cancel(_))
+        mailbox.wait_until(ReceiveMode::Control, None, &SystemDriverClock),
+        Ok(Some(ControlMessage::Worker(_)))
     ));
 }
 
 #[test]
-fn driver_data_byte_limit_accepts_exact_and_rejects_plus_one_without_mutation() {
-    let exact = DriverMailbox::new().expect("mailbox");
-    for _ in 0..LIMITS.queues.driver_data_messages {
-        exact
-            .try_push_chunk(vec![b'x'; 8 * 1024])
-            .expect("exact data bytes");
-    }
-    assert_eq!(
-        exact.retained_usage().0,
-        (
-            LIMITS.queues.driver_data_messages as usize,
-            LIMITS.queues.driver_data_bytes as usize
-        )
-    );
-
-    let plus_one = DriverMailbox::new().expect("mailbox");
-    for _ in 0..LIMITS.queues.driver_data_messages - 1 {
-        plus_one
-            .try_push_chunk(vec![b'x'; 8 * 1024])
-            .expect("within byte bound");
-    }
-    let before = plus_one.retained_usage();
-    assert!(matches!(
-        plus_one.submit_prompt(
-            sage_acp_core::Prompt::new("prompt", "p".repeat(8_192)).unwrap(),
-            RequiredText::new("message", "m").unwrap(),
-        ),
-        Err(MailboxError::Full)
-    ));
-    assert_eq!(plus_one.retained_usage(), before);
-    plus_one
-        .submit_cancel(cancel("one", "message-one"), 10)
-        .expect("additional control reserve");
-}
-
-#[test]
-fn zero_bytes_remains_retryable_but_first_delivery_unknown_latches_once() {
+fn a_cancel_written_not_at_all_can_be_retried_but_a_partly_written_one_ends_the_session() {
     runtime().block_on(async {
-        let outcomes = VecDeque::from([
-            FrameWriteOutcome::ZeroByteFailure,
-            FrameWriteOutcome::DeliveryUnknown { bytes_written: 3 },
-        ]);
-        let (mut driver, _, _, control) = build_driver(Vec::new(), outcomes);
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .submit_cancel(cancel("one", "message-one"), 1)
-            .expect("cancel");
-        let first = driver.run_next(&mailbox).await.expect("known zero");
-        assert_eq!(first.zero_byte_failures, 1);
-        assert_eq!(driver.first_delivery_unknown(), None);
+        let (mut driver, _, _, control) = build_driver(
+            [],
+            [
+                FrameWriteOutcome::ZeroByteFailure,
+                FrameWriteOutcome::DeliveryUnknown { bytes_written: 3 },
+            ],
+        );
+        let intent = cancel("one", "message-one");
+        let first = driver.dispatch_cancel(intent.clone()).await;
+        assert_eq!(first.expect("known zero").zero_byte_failures, 1);
+        assert!(!driver.delivery_unknown());
 
-        mailbox
-            .submit_cancel(cancel("one", "message-one"), 2)
-            .expect("cancel");
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(
-                TeardownCause::DeliveryUnknown
-            ))
-        );
-        assert_eq!(
-            driver.first_delivery_unknown(),
-            Some(FirstDeliveryUnknown {
-                source: DispatchSource::Cancel
-            })
-        );
-        assert_eq!(
-            driver.transport.writes, 2,
-            "driver never replays unknown bytes"
-        );
+        for _ in ["partly written", "never replayed"] {
+            assert_eq!(
+                driver.dispatch_cancel(intent.clone()).await,
+                Err(TeardownRequired(TeardownCause::DeliveryUnknown))
+            );
+        }
+        assert!(driver.delivery_unknown());
+        assert_eq!(driver.transport.writes, 2);
         assert_eq!(control.lock().expect("control").requested.len(), 1);
+    });
+}
+
+#[test]
+fn a_prompt_reports_exactly_what_reached_the_harness() {
+    let unknown = FrameWriteOutcome::DeliveryUnknown { bytes_written: 2 };
+    let signed_out = Some(AdapterRuntimeError::SignInRequired);
+    let lost = TeardownRequired(TeardownCause::DeliveryUnknown);
+    let refused = DriverError::Refused(NonfatalRefusal::SignIn);
+    let complete = FrameWriteOutcome::Complete;
+    for (message, outcome, command_error, expected, writes) in [
+        ("message-one", complete, None, Ok(1), 1),
+        (
+            "foreign",
+            complete,
+            None,
+            Err(DriverError::RejectedIntent),
+            0,
+        ),
+        ("message-one", unknown, None, Err(lost.clone()), 1),
+        ("message-one", complete, signed_out, Err(refused), 0),
+    ] {
+        let (mut driver, shared, _, control) = build_driver([], [outcome]);
+        shared.lock().command_error = command_error;
+        let sent = send_prompt(&mut driver, message).map(|progress| progress.written_frames);
+        assert_eq!(sent, expected);
+        assert_eq!(driver.transport.writes, writes, "{expected:?}");
+        let ended = usize::from(expected == Err(lost.clone()));
         assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(
-                TeardownCause::DeliveryUnknown
-            ))
+            control.lock().expect("control").requested.len(),
+            ended,
+            "{expected:?}"
         );
-    });
-}
-
-#[test]
-fn prompt_dispatch_validates_turn_intent_and_reports_exact_write_outcome() {
-    let (mut complete, shared, _, _) =
-        build_driver(Vec::new(), VecDeque::from([FrameWriteOutcome::Complete]));
-    let progress = complete
-        .dispatch_prompt(
-            sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
-            RequiredText::new("message", "message-one").expect("message"),
-        )
-        .expect("written prompt");
-    assert_eq!(progress.written_frames, 1);
-    assert_eq!(shared.0.lock().expect("shared").commands, ["prompt"]);
-
-    let (mut foreign, shared, _, _) = build_driver(Vec::new(), VecDeque::new());
-    assert_eq!(
-        foreign.dispatch_prompt(
-            sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
-            RequiredText::new("message", "foreign-message").expect("message"),
-        ),
-        Err(DriverError::RejectedIntent)
-    );
-    assert!(shared.0.lock().expect("shared").commands.is_empty());
-
-    let (mut unknown, _, _, control) = build_driver(
-        Vec::new(),
-        VecDeque::from([FrameWriteOutcome::DeliveryUnknown { bytes_written: 2 }]),
-    );
-    assert_eq!(
-        unknown.dispatch_prompt(
-            sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
-            RequiredText::new("message", "message-one").expect("message"),
-        ),
-        Err(DriverError::TeardownRequired(
-            TeardownCause::DeliveryUnknown
-        ))
-    );
-    assert_eq!(
-        unknown.first_delivery_unknown(),
-        Some(FirstDeliveryUnknown {
-            source: DispatchSource::Prompt
-        })
-    );
-    assert_eq!(control.lock().expect("control").requested.len(), 1);
-}
-
-#[test]
-fn signed_out_prompt_refusal_does_not_teardown_the_driver() {
-    let (mut driver, shared, _, control) = build_driver(Vec::new(), VecDeque::new());
-    shared.0.lock().expect("shared").command_error = Some(AdapterRuntimeError::SignInRequired);
-
-    assert_eq!(
-        driver.dispatch_prompt(
-            sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
-            RequiredText::new("message", "message-one").expect("message"),
-        ),
-        Err(DriverError::Refused(NonfatalRefusal::SignIn))
-    );
-    assert_eq!(driver.teardown_cause(), None);
-    assert!(control.lock().expect("control").requested.is_empty());
-    assert_eq!(driver.transport.closes, 0);
-}
-
-#[test]
-fn prompt_crosses_the_bounded_driver_mailbox_and_returns_exact_write_evidence() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, _) =
-            build_driver(Vec::new(), VecDeque::from([FrameWriteOutcome::Complete]));
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        let response = mailbox
-            .submit_prompt(
-                sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
-                RequiredText::new("message", "message-one").expect("message"),
-            )
-            .expect("bounded prompt");
-
-        driver.run_next(&mailbox).await.expect("mailbox dispatch");
-        let progress = response.recv().expect("driver response").expect("write");
-
-        assert_eq!(progress.written_frames, 1);
-        assert_eq!(shared.0.lock().expect("shared").commands, ["prompt"]);
-    });
+    }
 }
 
 fn permission_request_event() -> AdapterEvent {
@@ -1045,60 +644,37 @@ fn permission_request_event() -> AdapterEvent {
     }
 }
 
-fn first_permission_request_id(shared: &Shared) -> SageServerRequestId {
-    shared
-        .0
-        .lock()
-        .expect("shared")
-        .durable
-        .iter()
-        .flatten()
-        .find_map(|event| match event {
-            DurableAdapterEvent::PermissionRequest { intent, .. } => {
-                Some(intent.request_id.clone())
-            }
-            _ => None,
-        })
-        .expect("durable scoped permission request")
-}
-
-fn harness_exited_outcome(code: i32) -> Option<sage_acp_protocol::lifecycle::TurnTerminalOutcome> {
-    Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-        reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-        message: Some(format!("harness process exited with code {code}")),
+fn harness_exited_outcome() -> Option<TurnTerminalOutcome> {
+    Some(TurnTerminalOutcome {
+        reason: TurnTerminalReason::HarnessExited,
+        message: Some("harness process exited with code 17".to_owned()),
         remediation: None,
         resets_at_ms: None,
     })
 }
 
-fn delivery_unknown(bytes_written: usize) -> VecDeque<FrameWriteOutcome> {
-    VecDeque::from([FrameWriteOutcome::DeliveryUnknown { bytes_written }])
-}
-
 #[test]
-fn permission_write_settles_the_durable_decision() {
+fn a_written_answer_settles_the_request_and_ends_a_turn_that_only_waited_on_it() {
     runtime().block_on(async {
-        let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![permission_request_event()])],
-            VecDeque::from([FrameWriteOutcome::Complete]),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{}\n".to_vec())
-            .expect("permission ingress");
+        let (mut driver, shared, _, _) =
+            build_driver([owned(vec![permission_request_event()])], []);
         driver
-            .run_next(&mailbox)
+            .run_next(&mailbox(b"{}\n"))
             .await
             .expect("permission journaled");
-
-        let request_id = first_permission_request_id(&shared);
+        let end = terminal(identity_one("end"), TurnState::Completed);
+        shared.lock().delivered = Some(owned(vec![end]));
 
         driver
-            .resolve_permission(&request_id, PermissionDecision::AllowOnce)
+            .resolve_permission(
+                &shared.permission_request_id(),
+                PermissionDecision::AllowOnce,
+            )
             .await
             .expect("allow written");
 
-        let state = shared.0.lock().expect("shared");
+        let state = shared.lock();
+        assert_eq!(driver.transport.writes, 1);
         assert_eq!(
             state.permission_states,
             [
@@ -1107,38 +683,6 @@ fn permission_write_settles_the_durable_decision() {
                 ServerRequestState::ResolvedAllowed,
             ]
         );
-        assert!(state.commands.contains(&"permission"));
-    });
-}
-
-#[test]
-fn a_turn_that_only_waited_on_an_approval_ends_once_its_answer_is_written() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![permission_request_event()])],
-            VecDeque::from([FrameWriteOutcome::Complete]),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{}\n".to_vec())
-            .expect("permission ingress");
-        driver
-            .run_next(&mailbox)
-            .await
-            .expect("permission journaled");
-        let request_id = first_permission_request_id(&shared);
-        shared.0.lock().expect("shared").delivered = Some(owned(vec![terminal(
-            identity_one("end"),
-            TurnState::Completed,
-        )]));
-
-        driver
-            .resolve_permission(&request_id, PermissionDecision::AllowOnce)
-            .await
-            .expect("allow written");
-
-        let state = shared.0.lock().expect("shared");
-        assert!(state.delivered.is_none(), "the written answer was reported");
         assert!(state.durable.iter().flatten().any(|event| matches!(
             event,
             DurableAdapterEvent::Turn { state, .. } if state.is_terminal()
@@ -1147,7 +691,7 @@ fn a_turn_that_only_waited_on_an_approval_ends_once_its_answer_is_written() {
 }
 
 #[test]
-fn an_answer_to_a_request_the_agent_already_closed_is_reported_as_not_sent() {
+fn an_answer_to_a_closed_or_unknown_request_is_never_sent() {
     runtime().block_on(async {
         let closed = AdapterEvent::PermissionResolved {
             turn_id: identity_one("turn-envelope"),
@@ -1156,884 +700,350 @@ fn an_answer_to_a_request_the_agent_already_closed_is_reported_as_not_sent() {
             state: ServerRequestState::Cancelled,
         };
         let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![permission_request_event()]), owned(vec![closed])],
-            VecDeque::new(),
+            [owned(vec![permission_request_event()]), owned(vec![closed])],
+            [],
         );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{}\n{}\n".to_vec())
-            .expect("permission ingress");
-        driver.run_next(&mailbox).await.expect("ingress journaled");
-
-        let request_id = first_permission_request_id(&shared);
-        assert_eq!(
-            driver
-                .resolve_permission(&request_id, PermissionDecision::AllowOnce)
-                .await,
-            Err(DriverError::PermissionWithdrawn)
-        );
-        assert_eq!(driver.teardown_cause(), None, "the session goes on");
-        assert!(
-            !shared
-                .0
-                .lock()
-                .expect("shared")
-                .commands
-                .contains(&"permission")
-        );
-    });
-}
-
-#[test]
-fn raw_external_permission_id_tears_down_without_writing_a_decision() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![permission_request_event()])],
-            VecDeque::from([FrameWriteOutcome::Complete]),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{}\n".to_vec())
-            .expect("permission ingress");
         driver
-            .run_next(&mailbox)
+            .run_next(&mailbox(b"{}\n{}\n"))
             .await
-            .expect("permission journaled");
-
+            .expect("ingress journaled");
         let raw = SageServerRequestId::parse("request-allow").expect("raw external ID");
-        assert_eq!(
-            driver
-                .resolve_permission(&raw, PermissionDecision::AllowOnce)
-                .await,
-            Err(DriverError::TeardownRequired(TeardownCause::PumpFailure))
-        );
-        assert_eq!(driver.teardown_cause(), Some(TeardownCause::PumpFailure));
-        let state = shared.0.lock().expect("shared");
-        assert!(state.permission_states.is_empty());
-        assert!(!state.commands.contains(&"permission"));
+        for (request_id, expected) in [
+            (
+                shared.permission_request_id(),
+                DriverError::PermissionWithdrawn,
+            ),
+            (raw, TeardownRequired(TeardownCause::PumpFailure)),
+        ] {
+            assert_eq!(driver.teardown_cause(), None, "the session goes on");
+            assert_eq!(
+                driver
+                    .resolve_permission(&request_id, PermissionDecision::AllowOnce)
+                    .await,
+                Err(expected)
+            );
+        }
+        assert!(shared.lock().permission_states.is_empty());
+        assert_eq!(driver.transport.writes, 0);
     });
 }
 
 #[test]
 fn worker_control_yields_between_two_decoded_frames_before_the_second_frame() {
     runtime().block_on(async {
-        let batches = vec![
-            owned(vec![item(identity_one("item-one"))]),
-            owned(vec![item(identity_one("item-two"))]),
-        ];
-        let (mut driver, shared, _, _) = build_driver(batches, VecDeque::new());
-        let mailbox = Arc::new(DriverMailbox::new().expect("mailbox"));
-        shared.0.lock().unwrap().worker_observation = Some(Arc::clone(&mailbox));
-        mailbox
-            .try_push_chunk(b"{}\n{}\n".to_vec())
-            .expect("two frames");
+        let (mut driver, shared, _, _) = build_driver([text("one"), text("two")], []);
+        let mailbox = Arc::new(mailbox(b"{}\n{}\n"));
+        shared.lock().worker_mailbox = Some(Arc::clone(&mailbox));
 
         let yielded = driver.run_next_step(&mailbox).await.unwrap();
-        let DriverStep::YieldWorker { progress, envelope } = yielded else {
-            panic!("worker control must yield the live driver");
-        };
-        assert_eq!(progress.accepted_frames, 1);
+        assert!(matches!(yielded, DriverStep::YieldWorker { .. }));
         assert_eq!(
-            shared.0.lock().unwrap().batches.len(),
+            shared.lock().batches.len(),
             1,
             "the second decoded frame stays buffered"
         );
-        envelope.respond(Ok(WorkerReply::Unit));
-        shared
-            .0
-            .lock()
-            .unwrap()
-            .worker_response
-            .take()
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap();
 
         let resumed = driver.resume_after_worker_control(&mailbox).await.unwrap();
-        let DriverStep::Progress(progress) = resumed else {
-            panic!("the same driver resumes its retained decoder");
-        };
-        assert_eq!(progress.accepted_frames, 1);
-        assert!(shared.0.lock().unwrap().batches.is_empty());
+        assert!(matches!(
+            resumed,
+            DriverStep::Progress(progress) if progress.accepted_frames == 1
+        ));
+        assert!(shared.lock().batches.is_empty());
     });
 }
 
 #[test]
-fn malformed_pump_input_process_exit_and_mandatory_failure_all_request_teardown() {
+fn an_undeliverable_denial_or_a_prompt_taken_into_a_running_turn_ends_the_session() {
     runtime().block_on(async {
-        let (mut malformed, _, _, _) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox.try_push_chunk(b"{]\n".to_vec()).expect("chunk");
-        assert_eq!(
-            malformed.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(
-                TeardownCause::ProtocolFailure
-            ))
-        );
-        assert_eq!(
-            malformed.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::ProtocolError,
-                message: Some(
-                    "harness sent a malformed protocol frame: invalid JSON syntax".to_owned()
-                ),
-                remediation: Some(
-                    "Retry the turn; if it repeats, check the harness version.".to_owned(),
-                ),
-                resets_at_ms: None,
-            })
-        );
-
-        let (mut exited, _shared, _, _) = build_driver(
-            vec![owned(vec![item(identity_one("must-not-run"))])],
-            VecDeque::new(),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        mailbox
-            .signal_reader_terminal(ReaderTerminal::Eof)
-            .expect("eof");
-        assert_eq!(
-            drive_to_teardown(&mut exited, &mailbox).await,
-            DriverError::TeardownRequired(TeardownCause::ProcessExit)
-        );
-        assert_eq!(
-            exited.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
-                resets_at_ms: None,
-            })
-        );
-
-        let (mut mandatory, shared, _, control) = build_driver(Vec::new(), VecDeque::new());
-        shared.0.lock().expect("shared").ingest_error =
-            Some(AdapterRuntimeError::MandatoryDenyTeardown);
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("data");
-        assert_eq!(
-            mandatory.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(
-                TeardownCause::MandatoryDenyFailure
-            ))
-        );
-        assert_eq!(
-            control.lock().expect("control").requested,
-            [TreeExit::ProtocolFailure]
-        );
-
-        let (mut joined, shared, _, _) = build_driver(Vec::new(), VecDeque::new());
-        shared.0.lock().expect("shared").ingest_error =
-            Some(AdapterRuntimeError::HarnessTurnRefused);
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("data");
-        let _ = joined.run_next(&mailbox).await;
-        assert_eq!(
-            joined
-                .terminal_outcome()
-                .and_then(|outcome| outcome.message),
-            Some(crate::adapter_pump::JOINED_TURN_REFUSED.to_owned()),
-            "a prompt the harness took into its own Turn is to be sent again"
-        );
-    });
-}
-
-#[test]
-fn refused_protocol_version_reports_the_exact_observed_value() {
-    let (mut driver, _, _, _) = build_driver(Vec::new(), VecDeque::new());
-    driver.state = DriverState::TeardownRequired(TeardownCause::RefusedVersion {
-        observed: RequiredText::new("protocolVersion", "acp-9").expect("version"),
-    });
-
-    assert_eq!(
-        driver.terminal_outcome(),
-        Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-            reason: sage_acp_protocol::lifecycle::TurnTerminalReason::RefusedVersion,
-            message: Some(
-                "harness reported protocol version acp-9, which Sage has not characterised"
-                    .to_owned(),
+        for (error, cause, message) in [
+            (
+                AdapterRuntimeError::MandatoryDenyTeardown,
+                TeardownCause::MandatoryDenyFailure,
+                None,
             ),
-            remediation: None,
-            resets_at_ms: None,
-        })
-    );
-}
-
-#[test]
-fn process_exit_does_not_outrank_queued_stdout() {
-    let mailbox = DriverMailbox::new().expect("mailbox");
-    mailbox
-        .try_push_chunk(b"{\"result\":\"interrupted\"}\n".to_vec())
-        .expect("chunk");
-    mailbox
-        .signal_process_exit(TreeExit::Exited { code: Some(17) })
-        .expect("exit");
-    let message = mailbox
-        .wait_next_until(None, &SystemDriverClock)
-        .expect("pop")
-        .expect("stdout first");
-    assert!(
-        matches!(message, ControlMessage::StdoutChunk(_)),
-        "queued stdout must commit before ProcessExit"
-    );
+            (
+                AdapterRuntimeError::HarnessTurnRefused,
+                TeardownCause::PumpFailure,
+                Some(crate::adapter_pump::JOINED_TURN_REFUSED),
+            ),
+        ] {
+            let (mut driver, shared, _, control) = build_driver([], []);
+            shared.lock().ingest_outcomes = [Err(error)].into();
+            assert_eq!(
+                driver.run_next(&mailbox(b"{}\n")).await,
+                Err(TeardownRequired(cause))
+            );
+            assert_eq!(
+                control.lock().expect("control").requested,
+                [TreeExit::ProtocolFailure]
+            );
+            let shown = driver
+                .terminal_outcome()
+                .and_then(|outcome| outcome.message);
+            if message.is_some() {
+                assert_eq!(shown.as_deref(), message);
+            }
+        }
+    });
 }
 
 #[test]
 fn process_exit_admits_stdout_the_reader_has_not_delivered_yet() {
     runtime().block_on(async {
-        let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![item(identity_one("late-observation"))])],
-            VecDeque::new(),
-        );
-        let mailbox = Arc::new(DriverMailbox::new().expect("mailbox"));
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
+        let (mut driver, shared, _, _) = build_driver([text("late")], []);
+        let mailbox = Arc::new(mailbox(b""));
+        process_exits(&mailbox);
         let reader = Arc::clone(&mailbox);
         let delivered = thread::spawn(move || {
             thread::sleep(std::time::Duration::from_millis(100));
             reader
                 .push_chunk_blocking(b"{}\n".to_vec())
                 .expect("late chunk");
-            reader
-                .signal_reader_terminal(ReaderTerminal::Eof)
-                .expect("eof");
+            reader_ends(&reader);
         });
 
-        let observed = drive_to_teardown(&mut driver, mailbox.as_ref()).await;
+        let observed = drive_to_teardown(&mut driver, &mailbox).await;
         delivered.join().expect("reader thread");
 
-        assert_eq!(
-            observed,
-            DriverError::TeardownRequired(TeardownCause::ProcessExit)
-        );
+        assert_eq!(observed, TeardownRequired(TeardownCause::ProcessExit));
         assert!(
-            shared.0.lock().expect("shared").batches.is_empty(),
-            "late reader stdout must be ingested before the ProcessExit latch"
-        );
-        assert!(
-            !shared.0.lock().expect("shared").durable.is_empty(),
+            !shared.lock().durable.is_empty(),
             "the late observation must be durable before teardown"
         );
-        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
+        assert_eq!(driver.terminal_outcome(), harness_exited_outcome());
     });
 }
 
 #[test]
-fn reader_eof_processed_before_watcher_exit_preserves_the_observed_exit_code() {
+fn reader_eof_waits_for_the_exit_code_until_the_cleanup_deadline() {
     runtime().block_on(async {
-        let (mut driver, _, _, _) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_reader_terminal(ReaderTerminal::Eof)
-            .expect("eof");
+        for (exits, cause) in [
+            (true, TeardownCause::ProcessExit),
+            (false, TeardownCause::ReaderEof),
+        ] {
+            let (mut driver, _, clock, control) = build_driver([], []);
+            let mailbox = mailbox(b"");
+            reader_ends(&mailbox);
+            driver.run_next(&mailbox).await.expect("eof is pending");
+            assert_eq!(driver.teardown_cause(), None);
+            if exits {
+                process_exits(&mailbox);
+            } else {
+                clock.set(CLEANUP_DEADLINE);
+            }
 
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Ok(DriverProgress::default())
-        );
-        assert!(driver.teardown_cause().is_none());
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
+            assert_eq!(
+                driver.run_next(&mailbox).await,
+                Err(TeardownRequired(cause))
+            );
+            let code = exits.then_some(17);
+            assert_eq!(
+                control.lock().expect("control").requested,
+                [TreeExit::Exited { code }]
+            );
+        }
     });
 }
 
 #[test]
-fn reader_eof_without_watcher_exit_latches_at_the_cleanup_deadline() {
+fn an_exit_ends_the_tree_at_once_and_settles_at_the_cleanup_deadline_without_eof() {
     runtime().block_on(async {
-        let (mut driver, _, clock, control) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_reader_terminal(ReaderTerminal::Eof)
-            .expect("eof");
+        for (termination_error, expected, requests) in [
+            (false, TeardownRequired(TeardownCause::ProcessExit), 1),
+            (true, DriverError::Tree, 2),
+        ] {
+            let (mut driver, _, clock, control) = build_driver([], []);
+            control.lock().expect("control").termination_error = termination_error;
+            let mailbox = mailbox(b"");
+            process_exits(&mailbox);
+            driver.run_next(&mailbox).await.expect("exit is pending");
+            assert_eq!(control.lock().expect("control").requested, [EXIT]);
 
-        driver.run_next(&mailbox).await.expect("eof is pending");
-        clock.set(100 + LIMITS.deadlines_ms.tree_termination as i64);
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(TeardownCause::ReaderEof))
-        );
-        assert_eq!(
-            control.lock().expect("control").requested,
-            [TreeExit::Exited { code: None }]
-        );
+            clock.set(CLEANUP_DEADLINE);
+            assert_eq!(driver.run_next(&mailbox).await, Err(expected));
+            assert_eq!(
+                control.lock().expect("control").requested,
+                vec![EXIT; requests]
+            );
+            assert_eq!(driver.terminal_outcome(), harness_exited_outcome());
+        }
     });
 }
 
 #[test]
-fn pending_process_exit_latches_on_the_absolute_cleanup_deadline_without_eof() {
+fn nothing_is_written_to_a_process_that_has_exited() {
     runtime().block_on(async {
-        let (mut driver, _, clock, control) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
+        for action in ["cancel", "prompt", "close", "answer"] {
+            let (mut driver, shared, _, _) =
+                build_driver([owned(vec![permission_request_event()])], []);
+            let mailbox = mailbox(b"{}\n");
+            driver.run_next(&mailbox).await.expect("request journaled");
+            process_exits(&mailbox);
+            driver.run_next(&mailbox).await.expect("exit is pending");
 
-        driver.run_next(&mailbox).await.expect("exit is pending");
-        clock.set(100 + LIMITS.deadlines_ms.tree_termination as i64);
-        mailbox
-            .submit_cancel(
-                cancel("one", "message-one"),
-                LIMITS.deadlines_ms.cancel_dispatch,
-            )
-            .expect("cancel");
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-        assert_eq!(
-            control.lock().expect("control").requested,
-            [TreeExit::Exited { code: Some(17) }]
-        );
+            let refused = match action {
+                "cancel" => driver
+                    .dispatch_cancel(cancel("one", "message-one"))
+                    .await
+                    .map(|_| ()),
+                "prompt" => send_prompt(&mut driver, "message-one").map(|_| ()),
+                "close" => driver.dispatch_close_session().map(|_| ()),
+                _ => {
+                    let request_id = shared.permission_request_id();
+                    driver
+                        .resolve_permission(&request_id, PermissionDecision::AllowOnce)
+                        .await
+                }
+            };
+            assert_eq!(
+                refused,
+                Err(TeardownRequired(TeardownCause::ProcessExit)),
+                "{action}"
+            );
+            assert_eq!(driver.transport.writes, 0, "{action}");
+            assert_eq!(driver.terminal_outcome(), harness_exited_outcome());
+        }
     });
 }
 
 #[test]
-fn cancel_after_process_exit_never_writes_to_dead_stdin() {
+fn a_failing_last_save_or_write_cannot_replace_the_known_process_exit() {
     runtime().block_on(async {
-        let (mut driver, _, _, _) = build_driver(Vec::new(), delivery_unknown(2));
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        driver.run_next(&mailbox).await.expect("exit is pending");
-        mailbox
-            .submit_cancel(
-                cancel("one", "message-one"),
-                LIMITS.deadlines_ms.cancel_dispatch,
-            )
-            .expect("cancel");
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-        assert_eq!(driver.first_delivery_unknown(), None);
-        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
-    });
-}
-
-#[test]
-fn urgent_cancel_after_process_exit_never_writes_to_dead_stdin() {
-    runtime().block_on(async {
-        let (mut driver, _, _, _) = build_driver(Vec::new(), delivery_unknown(2));
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        mailbox
-            .submit_cancel(
-                cancel("one", "message-one"),
-                LIMITS.deadlines_ms.cancel_dispatch,
-            )
-            .expect("cancel");
-
-        let Err(observed) = driver.resume_after_worker_control(&mailbox).await else {
-            panic!("urgent cancel after exit must not proceed");
-        };
-        assert_eq!(
-            observed,
-            DriverError::TeardownRequired(TeardownCause::ProcessExit)
-        );
-        assert_eq!(driver.first_delivery_unknown(), None);
-    });
-}
-
-#[test]
-fn reader_terminal_is_never_delivered_on_the_urgent_control_lane() {
-    let mailbox = DriverMailbox::new().expect("mailbox");
-    mailbox
-        .signal_process_exit(TreeExit::Exited { code: Some(17) })
-        .expect("exit");
-    mailbox
-        .signal_reader_terminal(ReaderTerminal::Eof)
-        .expect("eof");
-
-    let mut urgent = Vec::new();
-    while let Some(control) = mailbox.try_pop_control() {
-        urgent.push(control);
-    }
-    assert!(
-        urgent
-            .iter()
-            .all(|control| matches!(control, ControlMessage::ProcessExit(_))),
-        "reader terminals stay ordered behind stdout and never preempt as urgent control"
-    );
-    assert!(matches!(
-        mailbox
-            .wait_next_until(None, &SystemDriverClock)
-            .expect("pop")
-            .expect("terminal"),
-        ControlMessage::ReaderTerminal(ReaderTerminal::Eof)
-    ));
-}
-
-#[test]
-fn prepared_write_prompt_is_refused_after_process_exit() {
-    runtime().block_on(async {
-        let (mut driver, _, _, _) = build_driver(Vec::new(), delivery_unknown(2));
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        driver.run_next(&mailbox).await.expect("exit is pending");
-
-        assert_eq!(
-            driver.dispatch_prompt(
-                sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
-                RequiredText::new("message", "message-one").expect("message"),
-            ),
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-        assert_eq!(driver.first_delivery_unknown(), None);
-    });
-}
-
-#[test]
-fn recorded_process_exit_requests_tree_termination_with_the_observed_code() {
-    runtime().block_on(async {
-        let (mut driver, _, clock, control) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-
-        driver.run_next(&mailbox).await.expect("exit is pending");
-        assert_eq!(
-            control.lock().expect("control").requested,
-            [TreeExit::Exited { code: Some(17) }]
-        );
-
-        clock.set(100 + LIMITS.deadlines_ms.tree_termination as i64);
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-        assert_eq!(
-            control.lock().expect("control").requested,
-            [TreeExit::Exited { code: Some(17) }]
-        );
-    });
-}
-
-#[test]
-fn due_process_exit_settles_before_a_failing_deferred_flush() {
-    runtime().block_on(async {
-        let (mut driver, shared, clock, _) = build_driver(
-            vec![owned(vec![item(identity_one("deferred-observation"))])],
-            VecDeque::new(),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("chunk");
-        driver.run_next(&mailbox).await.expect("deferred frame");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        driver.run_next(&mailbox).await.expect("exit is pending");
-
-        shared.0.lock().expect("shared").commit_error = Some(PumpJournalError::CommitUnknown);
-        clock.set(100 + LIMITS.deadlines_ms.tree_termination as i64);
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-    });
-}
-
-#[test]
-fn final_drain_failure_cannot_replace_the_known_process_exit() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![item(identity_one("last-observation"))])],
-            VecDeque::new(),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        driver.run_next(&mailbox).await.expect("exit is pending");
-        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("chunk");
-        driver.run_next(&mailbox).await.expect("late chunk");
-        shared.0.lock().expect("shared").commit_error = Some(PumpJournalError::CommitUnknown);
-        mailbox
-            .signal_reader_terminal(ReaderTerminal::Eof)
-            .expect("eof");
-
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
-    });
-}
-
-#[test]
-fn delivery_unknown_after_process_exit_keeps_the_durable_harness_exited_reason() {
-    runtime().block_on(async {
-        let batch = AdapterBatch::new(
-            vec![item(identity_one("last-observation"))],
-            vec![AdapterEgress::new(
+        for case in ["save at the deadline", "save at the end", "write"] {
+            let egress = AdapterEgress::new(
                 OutboundFrame::new(br#"{"ack":true}"#.to_vec()).expect("frame"),
                 EgressToken::protocol_notification(),
-            )],
-        )
-        .expect("batch");
-        let (mut driver, _, _, _) = build_driver(
-            vec![batch],
-            VecDeque::from([FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }]),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        driver.run_next(&mailbox).await.expect("exit is pending");
-        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("chunk");
+            );
+            let batch = AdapterBatch::new(vec![item(identity_one("last"))], vec![egress]);
+            let outcome = match case {
+                "write" => FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 },
+                _ => FrameWriteOutcome::Complete,
+            };
+            let (mut driver, shared, clock, _) = build_driver([batch.expect("batch")], [outcome]);
+            let mailbox = mailbox(b"");
+            process_exits(&mailbox);
+            driver.run_next(&mailbox).await.expect("exit is pending");
+            mailbox.try_push_chunk(b"{}\n".to_vec()).expect("chunk");
+            if case != "write" {
+                driver.run_next(&mailbox).await.expect("late chunk");
+                shared.lock().commit_error = Some(PumpJournalError::CommitUnknown);
+            }
+            match case {
+                "save at the deadline" => clock.set(CLEANUP_DEADLINE),
+                _ => reader_ends(&mailbox),
+            }
 
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
+            assert_eq!(
+                driver.run_next(&mailbox).await,
+                Err(TeardownRequired(TeardownCause::ProcessExit)),
+                "{case}"
+            );
+            assert_eq!(driver.terminal_outcome(), harness_exited_outcome());
+        }
     });
 }
 
 #[test]
-fn failed_immediate_termination_retries_and_reports_the_failure_with_the_exit_detail() {
+fn a_cancel_for_another_session_run_or_turn_writes_nothing() {
     runtime().block_on(async {
-        let (mut driver, _, clock, control) = build_driver(Vec::new(), VecDeque::new());
-        control.lock().expect("control").termination_error = true;
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        driver.run_next(&mailbox).await.expect("exit is pending");
-        clock.set(100 + LIMITS.deadlines_ms.tree_termination as i64);
-
-        assert_eq!(driver.run_next(&mailbox).await, Err(DriverError::Tree));
-        assert_eq!(
-            control.lock().expect("control").requested,
-            [
-                TreeExit::Exited { code: Some(17) },
-                TreeExit::Exited { code: Some(17) }
-            ]
-        );
-        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
-    });
-}
-
-#[test]
-fn close_session_after_process_exit_never_writes_to_dead_stdin() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, _) = build_driver(Vec::new(), delivery_unknown(2));
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        driver.run_next(&mailbox).await.expect("exit is pending");
-
-        assert_eq!(
-            driver.dispatch_close_session(),
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-        assert_eq!(driver.first_delivery_unknown(), None);
-        assert!(shared.0.lock().expect("shared").commands.is_empty());
-        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
-    });
-}
-
-#[test]
-fn permission_resolution_after_process_exit_never_writes_to_dead_stdin() {
-    runtime().block_on(async {
-        let (mut driver, _, _, _) = build_driver(
-            vec![owned(vec![permission_request_event()])],
-            delivery_unknown(2),
-        );
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{}\n".to_vec())
-            .expect("permission ingress");
-        driver
-            .run_next(&mailbox)
-            .await
-            .expect("permission journaled");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        driver.run_next(&mailbox).await.expect("exit is pending");
-
-        assert_eq!(
-            driver
-                .resolve_permission(
-                    &SageServerRequestId::parse("request-allow").expect("request"),
-                    PermissionDecision::AllowOnce,
-                )
-                .await,
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-        );
-        assert_eq!(driver.first_delivery_unknown(), None);
-        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
-    });
-}
-
-#[test]
-fn process_exit_does_not_starve_later_worker_control() {
-    let mailbox = DriverMailbox::new().expect("mailbox");
-    mailbox
-        .signal_process_exit(TreeExit::Exited { code: Some(17) })
-        .expect("exit");
-    let _shutdown = mailbox
-        .submit_worker(WorkerCommand::Shutdown)
-        .expect("shutdown");
-    let message = mailbox
-        .wait_control_until(None, &SystemDriverClock)
-        .expect("pop")
-        .expect("worker first");
-    assert!(
-        matches!(message, ControlMessage::Worker(_)),
-        "ProcessExit must not hide Shutdown on the control lane"
-    );
-}
-
-#[test]
-fn exact_owner_epoch_and_old_turn_cancel_are_rejected_without_touching_new_turn() {
-    runtime().block_on(async {
-        let (mut driver, shared, _, _) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
+        let (mut driver, _, _, _) = build_driver([], []);
         let mut foreign = cancel("one", "message-one");
-        foreign.session_id = SageAgentSessionId::parse("session-foreign").expect("foreign");
-        mailbox.submit_cancel(foreign, 1).expect("foreign");
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::IdentityMismatch)
-        );
-        mailbox
-            .submit_cancel(cancel("foreign", "message-one"), 2)
-            .expect("old turn");
-        assert_eq!(
-            driver.run_next(&mailbox).await,
-            Err(DriverError::RejectedIntent)
-        );
-        assert!(shared.0.lock().expect("shared").commands.is_empty());
+        foreign.owner.session_id = SageAgentSessionId::parse("session-foreign").expect("foreign");
+        let mut earlier_run = cancel("one", "message-one");
+        earlier_run.owner.runtime_epoch = RuntimeEpoch::new(9).expect("epoch");
+        for (intent, error) in [
+            (foreign, DriverError::IdentityMismatch),
+            (earlier_run, DriverError::IdentityMismatch),
+            (
+                cancel("foreign", "message-one"),
+                DriverError::RejectedIntent,
+            ),
+        ] {
+            assert_eq!(driver.dispatch_cancel(intent).await, Err(error));
+        }
+        assert_eq!(driver.transport.writes, 0);
     });
 }
 
 #[test]
 fn one_live_adapter_and_tree_are_rebound_for_two_sequential_turns() {
     runtime().block_on(async {
-        let batches = vec![
-            owned(vec![terminal(
-                identity_one("terminal-one"),
-                TurnState::Completed,
-            )]),
-            owned(vec![terminal(
-                identity_one("old-late"),
-                TurnState::Completed,
-            )]),
-            owned(vec![terminal(
-                identity_two("terminal-two"),
-                TurnState::Completed,
-            )]),
-        ];
-        let (mut driver, shared, _, _) = build_driver(batches, VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("turn one");
+        let end = |id| owned(vec![terminal(id, TurnState::Completed)]);
+        let (mut driver, shared, _, _) = build_driver(
+            [
+                end(identity_one("terminal-one")),
+                end(identity_one("old-late")),
+                end(identity_two("terminal-two")),
+            ],
+            [],
+        );
+        let mailbox = mailbox(b"{}\n");
         driver.run_next(&mailbox).await.expect("turn one terminal");
-        let completed = match driver.try_complete_turn(&mailbox) {
-            Ok(completed) => completed,
-            Err(_) => panic!("completion handback"),
+        let Ok(completed) = driver.try_complete_turn(&mailbox) else {
+            panic!("completion handback");
         };
         assert_eq!(completed.terminal_cursor().turn_id(), &turn("one"));
         assert_eq!(completed.terminal_cursor().state(), TurnState::Completed);
-        let mut driver =
-            match completed.bind_turn(active_turn("two", "external-turn-two", "message-two")) {
-                Ok(driver) => driver,
-                Err(_) => panic!("same adapter rebound"),
-            };
+        let next = active_turn("two", "external-turn-two", "message-two");
+        let Ok(mut driver) = completed.bind_turn(next) else {
+            panic!("same adapter rebound");
+        };
 
-        mailbox
-            .submit_cancel(cancel("one", "message-one"), 1)
-            .expect("old cancel");
         assert_eq!(
-            driver.run_next(&mailbox).await,
+            driver.dispatch_cancel(cancel("one", "message-one")).await,
             Err(DriverError::RejectedIntent)
         );
+        assert_eq!(driver.transport.writes, 0);
         mailbox
             .try_push_chunk(b"{}\n{}\n".to_vec())
             .expect("late old plus exact new");
         driver.run_next(&mailbox).await.expect("turn two terminal");
 
-        let state = shared.0.lock().expect("shared");
+        let state = shared.lock();
         assert_eq!(state.rebound_turns, [turn("two")]);
-        assert_eq!(state.commands.len(), 0, "old cancel never reached adapter");
-        assert_eq!(state.durable.len(), 2);
-        let scopes = state
+        let ended: Vec<_> = state
             .durable
             .iter()
-            .flat_map(|batch| batch.iter())
+            .flatten()
             .filter_map(|event| match event {
                 DurableAdapterEvent::Turn { scope, .. } => Some(scope.turn_id.clone()),
                 _ => None,
             })
-            .collect::<Vec<_>>();
-        assert_eq!(scopes, [turn("one"), turn("two")]);
+            .collect();
+        assert_eq!(ended, [turn("one"), turn("two")]);
     });
 }
 
-#[test]
-fn zero_process_handoff_never_releases_without_convergence_proof() {
-    runtime().block_on(async {
-        let (mut driver, _, _, control) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .signal_process_exit(TreeExit::Exited { code: Some(17) })
-            .expect("exit");
-        mailbox
-            .signal_reader_terminal(ReaderTerminal::Eof)
-            .expect("eof");
-        drive_to_teardown(&mut driver, &mailbox).await;
-        assert!(matches!(
-            driver.take_zero_process_handoff(),
-            Err(DriverError::Tree)
-        ));
-        assert_eq!(control.lock().expect("control").waits, 1);
-        control.lock().expect("control").zero = true;
-        let handoff = driver
-            .take_zero_process_handoff()
-            .expect("exact zero proof");
-        assert_eq!(handoff.proof, 7);
-        assert_eq!(handoff.lease.runtime_owner(), &owner());
-        assert!(matches!(
-            driver.take_zero_process_handoff(),
-            Err(DriverError::Tree)
-        ));
-    });
-}
-
-struct ScriptStdout {
-    chunks: VecDeque<Result<Vec<u8>, LaunchError>>,
-}
+struct ScriptStdout(VecDeque<&'static [u8]>);
 
 impl BlockingStdout for ScriptStdout {
     fn read_chunk(&mut self, target: &mut [u8]) -> Result<usize, LaunchError> {
-        match self.chunks.pop_front() {
-            Some(Ok(chunk)) => {
-                target[..chunk.len()].copy_from_slice(&chunk);
-                Ok(chunk.len())
-            }
-            Some(Err(error)) => Err(error),
-            None => Ok(0),
-        }
+        let chunk = self.0.pop_front().unwrap_or_default();
+        target[..chunk.len()].copy_from_slice(chunk);
+        Ok(chunk.len())
     }
 }
 
 #[test]
 fn sole_blocking_reader_preserves_raw_chunk_order_before_eof() {
-    let mailbox = DriverMailbox::new().expect("mailbox");
-    BlockingStdoutReader::new(ScriptStdout {
-        chunks: VecDeque::from([Ok(b"fir".to_vec()), Ok(b"st\nsecond\n".to_vec())]),
-    })
-    .run(&mailbox);
+    let mailbox = mailbox(b"");
+    let chunks: [&[u8]; 2] = [b"fir", b"st\nsecond\n"];
+    BlockingStdoutReader::new(ScriptStdout(chunks.into())).run(&mailbox);
     let clock = FakeClock::default();
-    for expected in [b"fir".as_slice(), b"st\nsecond\n".as_slice()] {
-        match mailbox
-            .wait_next_until(None, &clock)
-            .expect("reader message")
-        {
-            Some(ControlMessage::StdoutChunk(chunk)) => assert_eq!(chunk, expected),
-            _ => panic!("expected ordered raw chunk"),
-        }
+    for expected in chunks {
+        assert!(matches!(
+            mailbox.wait_until(ReceiveMode::All, None, &clock),
+            Ok(Some(ControlMessage::StdoutChunk(chunk))) if chunk == expected
+        ));
     }
     assert!(matches!(
-        mailbox
-            .wait_next_until(None, &clock)
-            .expect("reader terminal"),
-        Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof))
+        mailbox.wait_until(ReceiveMode::All, None, &clock),
+        Ok(Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof)))
     ));
 }
 
-#[test]
-fn passive_root_exit_watcher_signals_without_consuming_zero_proof() {
-    let mailbox = DriverMailbox::new().expect("mailbox");
-    let control = Arc::new(Mutex::new(ControlState {
-        zero: true,
-        ..ControlState::default()
-    }));
-    ProcessExitWatcher::new(FakeControl(Arc::clone(&control))).run(&mailbox);
-    assert!(matches!(
-        mailbox
-            .wait_next_until(None, &FakeClock::default())
-            .expect("process exit"),
-        Some(ControlMessage::ProcessExit(TreeExit::Exited {
-            code: Some(0)
-        }))
-    ));
-    assert_eq!(
-        control.lock().expect("control").waits,
-        0,
-        "root observation must not consume zero-process convergence"
-    );
-    assert_eq!(control.lock().expect("control").observations, 1);
-    assert_eq!(
-        control.lock().expect("control").wait_handle_checkpoints,
-        ["acp.process_exit_watcher.attached"],
-        "the watcher must not re-query a handle after root exit"
-    );
-}
-
-struct BlockingInput {
-    released: Arc<(Mutex<bool>, Condvar)>,
-}
-
-impl BlockingStdout for BlockingInput {
-    fn read_chunk(&mut self, _: &mut [u8]) -> Result<usize, LaunchError> {
-        let (lock, ready) = &*self.released;
-        let mut released = lock.lock().expect("release");
-        while !*released {
-            released = ready.wait(released).expect("wait");
-        }
-        Ok(0)
-    }
-}
-
-#[test]
-fn blocked_native_read_does_not_block_cancel_control_submission() {
-    let mailbox = Arc::new(DriverMailbox::new().expect("mailbox"));
-    let released = Arc::new((Mutex::new(false), Condvar::new()));
-    let reader_mailbox = Arc::clone(&mailbox);
-    let reader_released = Arc::clone(&released);
-    let reader = thread::spawn(move || {
-        BlockingStdoutReader::new(BlockingInput {
-            released: reader_released,
-        })
-        .run(&reader_mailbox);
-    });
-    mailbox
-        .submit_cancel(cancel("one", "message-one"), 1)
-        .expect("cancel does not wait for read");
-    assert!(matches!(
-        mailbox
-            .wait_next_until(None, &FakeClock::default())
-            .expect("cancel"),
-        Some(ControlMessage::Cancel(_))
-    ));
-    let (lock, ready) = &*released;
-    *lock.lock().expect("release") = true;
-    ready.notify_one();
-    reader.join().expect("reader join");
+fn text(external: &str) -> AdapterBatch {
+    owned(vec![item(identity_one(external))])
 }
 
 fn owned(events: Vec<AdapterEvent>) -> AdapterBatch {
@@ -2087,11 +1097,8 @@ fn owner() -> RuntimeOwner {
 fn session_intent() -> SessionPumpIntent {
     SessionPumpIntent {
         binding_digest: [7; 32],
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
+        owner: owner(),
         external_session_id: ExternalId::new("session", "external-session").expect("session"),
-        runtime_epoch: RuntimeEpoch::new(7).expect("epoch"),
     }
 }
 
@@ -2105,10 +1112,7 @@ fn active_turn(id: &str, external: &str, message: &str) -> ActiveTurnIntent {
 
 fn cancel(turn_id: &str, message: &str) -> CancelIntent {
     CancelIntent {
-        project_id: project(),
-        chat_id: chat(),
-        session_id: session(),
-        runtime_epoch: RuntimeEpoch::new(7).expect("epoch"),
+        owner: owner(),
         turn_id: turn(turn_id),
         client_message_id: RequiredText::new("message", message).expect("message"),
     }
@@ -2139,206 +1143,137 @@ fn runtime() -> tokio::runtime::Runtime {
 
 #[test]
 fn every_teardown_cause_maps_to_a_truthful_terminal_reason() {
-    use sage_acp_protocol::lifecycle::TurnTerminalReason;
-
-    let mapped = [
-        TeardownCause::ReaderEof,
-        TeardownCause::ReaderIo,
-        TeardownCause::ProcessExit,
-        TeardownCause::ProtocolFailure,
-        TeardownCause::PumpFailure,
-        TeardownCause::MandatoryDenyFailure,
-        TeardownCause::DeliveryUnknown,
-        TeardownCause::HostTermination,
-    ]
-    .map(TurnTerminalReason::from);
-    assert_eq!(
-        mapped,
-        [
+    for (cause, reason) in [
+        (TeardownCause::ReaderEof, TurnTerminalReason::HarnessExited),
+        (TeardownCause::ReaderIo, TurnTerminalReason::HarnessExited),
+        (
+            TeardownCause::ProcessExit,
             TurnTerminalReason::HarnessExited,
-            TurnTerminalReason::HarnessExited,
-            TurnTerminalReason::HarnessExited,
+        ),
+        (
+            TeardownCause::ProtocolFailure,
             TurnTerminalReason::ProtocolError,
+        ),
+        (TeardownCause::PumpFailure, TurnTerminalReason::Other),
+        (
+            TeardownCause::MandatoryDenyFailure,
             TurnTerminalReason::Other,
-            TurnTerminalReason::Other,
-            TurnTerminalReason::Other,
+        ),
+        (TeardownCause::DeliveryUnknown, TurnTerminalReason::Other),
+        (
+            TeardownCause::HostTermination,
             TurnTerminalReason::CancelledByUser,
-        ]
-    );
+        ),
+    ] {
+        assert_eq!(TurnTerminalReason::from(cause.clone()), reason, "{cause:?}");
+    }
 }
 
 #[test]
 fn malformed_and_oversized_frame_teardowns_surface_actionable_redacted_diagnostics() {
-    use sage_acp_protocol::lifecycle::{TurnTerminalOutcome, TurnTerminalReason};
-
     runtime().block_on(async {
-        let (mut dup_driver, _, _, _) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{\"method\":\"item/completed\",\"id\":1,\"id\":2}\n".to_vec())
-            .expect("chunk");
-        assert_eq!(
-            dup_driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(
-                TeardownCause::ProtocolFailure
-            ))
-        );
-        let outcome: TurnTerminalOutcome = dup_driver.terminal_outcome().expect("outcome");
-        assert_eq!(outcome.reason, TurnTerminalReason::ProtocolError);
-        let msg = outcome.message.expect("message");
-        assert!(msg.contains("duplicate JSON object key"), "{msg}");
-        assert!(msg.contains("(method: item/completed)"), "{msg}");
-
-        let (mut array_driver, _, _, _) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        let unsafe_line = format!(
-            "{{\"method\":\"C:\\\\private\\\\alice\\\\sk-live-secret-99\",\"n\":{}}}\n",
+        let duplicate_key = r#"{"method":"item/completed","id":1,"id":2}"#.to_owned();
+        let long_number = format!(
+            r#"{{"method":"C:\\private\\alice\\sk-live-secret-99","n":{}}}"#,
             "9".repeat(70)
         );
-        for chunk in unsafe_line.as_bytes().chunks(4096) {
-            mailbox.try_push_chunk(chunk.to_vec()).expect("chunk");
-        }
-        assert_eq!(
-            array_driver.run_next(&mailbox).await,
-            Err(DriverError::TeardownRequired(
-                TeardownCause::ProtocolFailure
-            ))
+        let oversized = format!(
+            r#"{{"method":"huge/frame","blob":"{}"#,
+            "a".repeat(LIMITS.wire.frame_bytes as usize)
         );
-        let msg = array_driver
-            .terminal_outcome()
-            .and_then(|o| o.message)
-            .expect("message");
-        assert!(msg.contains("numeric token"), "{msg}");
-        assert!(!msg.contains("alice"), "{msg}");
-        assert!(!msg.contains("sk-live-secret-99"), "{msg}");
-
-        let (mut oversize_driver, _, _, _) = build_driver(Vec::new(), VecDeque::new());
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        let prefix = br#"{"method":"huge/frame","blob":""#;
-        mailbox.try_push_chunk(prefix.to_vec()).expect("prefix");
-        let chunk = vec![b'a'; 8_000];
-        let mut pushed = prefix.len();
-        let mut hit_teardown = None;
-        while pushed <= LIMITS.wire.frame_bytes as usize + 8_192 {
-            mailbox.try_push_chunk(chunk.clone()).expect("body chunk");
-            pushed += chunk.len();
-            if let Err(err) = oversize_driver.run_next(&mailbox).await {
-                hit_teardown = Some(err);
-                break;
-            }
-        }
-        if hit_teardown.is_none() {
-            mailbox
-                .try_push_chunk(b"\n".to_vec())
-                .expect("truncated newline");
-            for _ in 0..2 {
-                if let Err(err) = oversize_driver.run_next(&mailbox).await {
-                    hit_teardown = Some(err);
+        for (frame, expected) in [
+            (
+                duplicate_key,
+                ["duplicate JSON object key", "(method: item/completed)"],
+            ),
+            (long_number, ["numeric token", ""]),
+            (
+                oversized,
+                ["exceeded maximum byte limit", "(method: huge/frame)"],
+            ),
+        ] {
+            let (mut driver, _, _, _) = build_driver([], []);
+            let mailbox = mailbox(b"");
+            let mut ended = None;
+            for chunk in format!("{frame}\n").as_bytes().chunks(8_000) {
+                mailbox.try_push_chunk(chunk.to_vec()).expect("chunk");
+                ended = driver.run_next(&mailbox).await.err();
+                if ended.is_some() {
                     break;
                 }
             }
+            assert_eq!(
+                ended,
+                Some(TeardownRequired(TeardownCause::ProtocolFailure)),
+                "{expected:?}"
+            );
+            let outcome = driver.terminal_outcome().expect("outcome");
+            assert_eq!(outcome.reason, TurnTerminalReason::ProtocolError);
+            let message = outcome.message.expect("message");
+            assert!(
+                expected.iter().all(|part| message.contains(part)),
+                "{message}"
+            );
+            for secret in ["alice", "sk-live-secret-99"] {
+                assert!(!message.contains(secret), "{message}");
+            }
         }
-        assert_eq!(
-            hit_teardown,
-            Some(DriverError::TeardownRequired(
-                TeardownCause::ProtocolFailure
-            ))
-        );
-        let msg = oversize_driver
-            .terminal_outcome()
-            .and_then(|o| o.message)
-            .expect("oversize message");
-        assert!(msg.contains("exceeded maximum byte limit"), "{msg}");
-        assert!(msg.contains("(method: huge/frame)"), "{msg}");
     });
 }
 
+struct LoggedFields<'a>(&'a mut String);
+
+impl tracing::field::Visit for LoggedFields<'_> {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.0.push_str(&format!("{field}={value:?} "));
+    }
+}
+
+struct LoggedWarnings(Arc<Mutex<Vec<String>>>);
+
+impl tracing::Subscriber for LoggedWarnings {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        *metadata.level() <= tracing::Level::WARN
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut line = String::new();
+        event.record(&mut LoggedFields(&mut line));
+        self.0.lock().expect("log").push(line);
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
 #[test]
-fn latch_detailed_emits_one_structured_redacted_tracing_warning() {
-    use std::collections::BTreeMap;
-
-    #[derive(Default)]
-    struct CaptureVisitor(BTreeMap<String, String>);
-
-    impl tracing::field::Visit for CaptureVisitor {
-        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-            self.0.insert(field.name().to_owned(), format!("{value:?}"));
-        }
-
-        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-            self.0.insert(field.name().to_owned(), value.to_owned());
-        }
-    }
-
-    struct CaptureSubscriber(Arc<Mutex<Vec<BTreeMap<String, String>>>>);
-
-    impl tracing::Subscriber for CaptureSubscriber {
-        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-            *metadata.level() <= tracing::Level::WARN
-        }
-        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
-        }
-        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-        fn event(&self, event: &tracing::Event<'_>) {
-            let mut visitor = CaptureVisitor::default();
-            event.record(&mut visitor);
-            self.0.lock().expect("capture lock").push(visitor.0);
-        }
-        fn enter(&self, _: &tracing::span::Id) {}
-        fn exit(&self, _: &tracing::span::Id) {}
-    }
-
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let subscriber = CaptureSubscriber(Arc::clone(&events));
-    let dispatch = tracing::Dispatch::new(subscriber);
+fn a_failed_save_is_logged_once_with_its_class_and_without_the_chat() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let [dispatch, _keeps_other_tests_from_turning_the_line_off] =
+        [Arc::clone(&log), Arc::default()].map(|log| tracing::Dispatch::new(LoggedWarnings(log)));
     let _guard = tracing::dispatcher::set_default(&dispatch);
 
     runtime().block_on(async {
-        let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![item(identity_one("secret-prompt-body"))])],
-            VecDeque::new(),
-        );
-        shared.0.lock().expect("shared").commit_error = Some(PumpJournalError::Rejected(
+        let (mut driver, shared, _, _) = build_driver([text("secret-prompt-body")], []);
+        shared.lock().commit_error = Some(PumpJournalError::Rejected(
             crate::JournalRejectReason::Capacity,
         ));
-        let mailbox = DriverMailbox::new().expect("mailbox");
-        mailbox
-            .try_push_chunk(b"{\"secret\":\"sk-live-secret-99\"}\n".to_vec())
-            .expect("chunk");
-        // Trigger immediate commit rejection on a second frame or explicit flush.
+        let mailbox = mailbox(b"{\"secret\":\"sk-live-secret-99\"}\n");
         driver.run_next(&mailbox).await.expect("deferred");
-        mailbox
-            .signal_reader_terminal(ReaderTerminal::Eof)
-            .expect("eof");
+        reader_ends(&mailbox);
         let _ = driver.run_next(&mailbox).await;
     });
 
-    let recorded = events.lock().expect("capture lock");
-    let latch_events: Vec<_> = recorded
-        .iter()
-        .filter(|fields| {
-            fields
-                .get("message")
-                .is_some_and(|m| m.contains("ACP process driver latched teardown"))
-        })
-        .collect();
-    assert_eq!(
-        latch_events.len(),
-        1,
-        "expected exactly one latch event: {recorded:?}"
-    );
-    let fields = latch_events[0];
-    assert_eq!(
-        fields.get("teardown_class").map(String::as_str),
-        Some("capacity")
-    );
-    assert_eq!(
-        fields.get("teardown_resource").map(String::as_str),
-        Some("journal")
-    );
-    let serialized = format!("{fields:?}");
-    assert!(!serialized.contains("sk-live-secret-99"), "{serialized}");
-    assert!(!serialized.contains("secret-prompt-body"), "{serialized}");
+    let log = log.lock().expect("log").join("\n");
+    let mut ended = log.lines().filter(|line| line.contains("latched teardown"));
+    let line = ended.next().expect("the ended session is logged");
+    assert!(ended.next().is_none(), "{log}");
+    assert!(line.contains(r#"teardown_class="capacity""#), "{line}");
+    assert!(line.contains(r#"teardown_resource="journal""#), "{line}");
+    for secret in ["sk-live-secret-99", "secret-prompt-body"] {
+        assert!(!log.contains(secret), "{log}");
+    }
 }

@@ -8,7 +8,7 @@ use sage_ui_model::{HarnessMark, RailSessionStatus};
 
 pub(super) use super::recent::is_during;
 use super::recent::{
-    no_project, project_name, recent_threads, subagent_state, subagent_status, threads_in_inbox,
+    no_project, project_name, recent_threads, subagent_state, threads_in_inbox,
     waits_to_start_subagent,
 };
 use crate::agent::{chat_brands, resolve_chat_brand};
@@ -23,6 +23,7 @@ pub(super) const SHORT_LIST: usize = 3;
 #[derive(Clone, PartialEq)]
 pub(super) struct ThreadRow {
     pub id: String,
+    pub opens: String,
     pub project_id: Option<String>,
     pub project: String,
     pub host_id: HostId,
@@ -125,7 +126,7 @@ impl NowModel {
     pub(super) fn build(s: &WorkbenchState, read_marks: Option<&HashMap<String, i64>>) -> Self {
         let host_id = s.active_host_id();
         let mut model = Self {
-            ready: s.bootstrap_loaded && read_marks.is_some(),
+            ready: s.bootstrap_loaded && s.open_requests.loaded && read_marks.is_some(),
             has_threads: s.has_threads(),
             error: s.bootstrap_error.clone(),
             scope: match s.projects.as_slice() {
@@ -177,6 +178,11 @@ impl NowModel {
             let thread_host = s.host_id_for_thread(&chat.id);
             let row = ThreadRow {
                 id: chat.id.clone(),
+                opens: match status {
+                    Status::Running => s.chat_that(RailSessionStatus::Working, &chat.id),
+                    Status::NeedsInput => s.chat_that(RailSessionStatus::Waiting, &chat.id),
+                    _ => s.chat_to_open(&chat.id, None),
+                },
                 project_id: Some(project.to_owned()),
                 project: project_name(s, project),
                 host_id: thread_host,
@@ -204,16 +210,19 @@ impl NowModel {
                     _ => chat.finished_at.or(chat.updated_at),
                 },
                 subagents: summary.map_or_else(Vec::new, |summary| {
-                    summary
-                        .delegated_subagents
-                        .iter()
-                        .map(|subagent| {
-                            let state = subagent_state(subagent);
-                            (subagent.subthread_id.clone(), subagent.title.clone(), state)
-                        })
+                    let delegated = summary.delegated_subagents.iter().map(|subagent| {
+                        let state = subagent_state(subagent);
+                        (&subagent.subthread_id, &subagent.title, state)
+                    });
+                    let native = summary.native_subagents.iter();
+                    let native = native.map(|agent| (&agent.item_id, &agent.label, agent.state));
+                    delegated
+                        .chain(native)
                         .filter(|(_, _, state)| state.is_active())
                         .take(MAX_SUBAGENTS)
-                        .map(|(id, title, state)| (id, title, subagent_status(state)))
+                        .map(|(id, title, state)| {
+                            (id.clone(), title.clone(), Status::of_subagent(state))
+                        })
                         .collect()
                 }),
             };
@@ -253,6 +262,7 @@ impl NowModel {
             };
             model.running.push(ThreadRow {
                 id: key.clone(),
+                opens: key.clone(),
                 project_id: row_pid,
                 project: row_proj,
                 host_id: row_host,
@@ -276,8 +286,10 @@ impl NowModel {
                 .into_iter()
                 .filter_map(|(req_host, request)| {
                     let card = RequestCard::new_for_host(s, req_host, request)?;
+                    let thread_id = request.thread_chat_id.as_str();
                     let thread = ThreadRow {
-                        id: request.thread_chat_id.as_str().to_owned(),
+                        id: thread_id.to_owned(),
+                        opens: s.chat_to_open(thread_id, Some(request)),
                         project_id: Some(request.item.project_id.as_str().to_owned()),
                         project: card.project.clone().unwrap_or_else(no_project),
                         host_id: req_host,

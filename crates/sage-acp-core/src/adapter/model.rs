@@ -1,4 +1,19 @@
 use super::*;
+use crate::background_terminals::TerminalAction;
+use crate::goal::{GoalAction, GoalState, NativeRead, NativeRpcReply};
+use crate::host::PumpIntent;
+use crate::title_admission::ForegroundLease;
+use crate::transport::{
+    BoundedMethodTag, CommandWirePath, EnvelopeId, EnvelopeSpec, ScannedEnvelope, StructuralError,
+};
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_protocol::session_config::{ConfigIntent, SessionConfig};
+use sage_acp_protocol::session_control::SessionControl;
+use sage_acp_protocol::usage::UsageCell;
+use serde_json::Value;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Authority needed to adopt work the harness started without a prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,7 +24,7 @@ pub enum HarnessTurnAuthority {
     Questions,
     /// Runs under this access, which the harness keeps from the last prompt
     /// Sage sent; it opens only while the chat allows that access.
-    Access(sage_acp_protocol::access_mode::SessionAccessMode),
+    Access(SessionAccessMode),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -28,13 +43,12 @@ impl AdapterIdentity {
     pub fn is_exact_session(
         &self,
         binding_digest: &[u8; 32],
-        runtime_epoch: RuntimeEpoch,
-        session_id: &SageAgentSessionId,
+        owner: &RuntimeOwner,
         external_session_id: &ExternalId,
     ) -> bool {
         &self.binding_digest == binding_digest
-            && self.runtime_epoch == runtime_epoch
-            && &self.session_id == session_id
+            && self.runtime_epoch == owner.runtime_epoch
+            && self.session_id == owner.session_id
             && &self.external_id == external_session_id
             && self.turn_id.is_none()
             && self.turn_client_message_id.is_none()
@@ -113,31 +127,29 @@ pub enum AdapterRuntimeError {
     EgressIntent,
 }
 
-pub type AdapterOptionalEgress = Result<Option<AdapterEgress>, AdapterRuntimeError>;
+pub(crate) type AdapterResult<T> = Result<T, AdapterRuntimeError>;
+pub type AdapterOptionalEgress = AdapterResult<Option<AdapterEgress>>;
 
 pub trait HarnessAdapter {
     /// Only known catalog fields may use the raw catalog ceiling. Bindings with
     /// request/reply protocols must correlate the response before declaring its path.
-    fn command_catalog_path(&self, frame: &Frame) -> crate::transport::CommandWirePath {
-        crate::transport::CommandWirePath::for_frame(frame.as_bytes())
+    fn command_catalog_path(&self, frame: &Frame) -> CommandWirePath {
+        CommandWirePath::for_frame(frame.as_bytes())
     }
-    fn decode_ingress(
-        &self,
-        frame: &Frame,
-    ) -> Result<serde_json::Value, crate::transport::StructuralError> {
+    fn decode_ingress(&self, frame: &Frame) -> Result<Value, StructuralError> {
         crate::transport::decode_structure_with_catalog(frame, || self.command_catalog_path(frame))
     }
-    fn validate_ingress(&self, frame: &Frame) -> Result<(), crate::transport::StructuralError> {
+    fn validate_ingress(&self, frame: &Frame) -> Result<(), StructuralError> {
         self.decode_ingress(frame).map(|_| ())
     }
 
-    fn foreground_turn(&self) -> Option<crate::title_admission::ForegroundLease> {
+    fn foreground_turn(&self) -> Option<ForegroundLease> {
         None
     }
     fn set_title_model_override(&mut self, _model_id: Option<String>) {}
-    fn title_started(&mut self, _intent: &crate::host::PumpIntent) {}
-    fn title_completed(&mut self, _intent: &crate::host::PumpIntent) {}
-    fn start_title(&mut self, _input: &str) -> Result<(), AdapterRuntimeError> {
+    fn title_started(&mut self, _intent: &PumpIntent) {}
+    fn title_completed(&mut self, _intent: &PumpIntent) {}
+    fn start_title(&mut self, _input: &str) -> AdapterResult<()> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     fn poll_title(&mut self) -> Option<AdapterEgress> {
@@ -148,7 +160,7 @@ pub trait HarnessAdapter {
         false
     }
     /// How long the driver may sleep before polling title work again.
-    fn title_poll_after(&self) -> Option<std::time::Duration> {
+    fn title_poll_after(&self) -> Option<Duration> {
         self.title_pending().then_some(crate::TITLE_POLL_INTERVAL)
     }
     /// Failed cleanup requires the existing supervisor to prove process exit.
@@ -161,17 +173,17 @@ pub trait HarnessAdapter {
         None
     }
 
-    fn receive_command_update(&mut self, _frame: &Frame) -> Result<(), AdapterRuntimeError> {
+    fn receive_command_update(&mut self, _frame: &Frame) -> AdapterResult<()> {
         Ok(())
     }
-    fn discover_commands(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+    fn discover_commands(&mut self) -> AdapterOptionalEgress {
         Ok(None)
     }
     /// Re-read the harness catalog; bindings use their existing request accounting.
     fn refresh_commands(&mut self) -> AdapterOptionalEgress {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
-    fn available_commands(&self) -> std::sync::Arc<crate::command_list::CommandState> {
+    fn available_commands(&self) -> Arc<crate::command_list::CommandState> {
         crate::command_list::CommandState::unsupported()
     }
 
@@ -179,7 +191,7 @@ pub trait HarnessAdapter {
     fn mcp_revision(&self) -> u64 {
         0
     }
-    fn model_config_hydration(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+    fn model_config_hydration(&mut self) -> AdapterOptionalEgress {
         Ok(None)
     }
     fn finish_model_config_hydration(&mut self) {}
@@ -201,19 +213,19 @@ pub trait HarnessAdapter {
         false
     }
     /// Deadline of retained requests that have not opened a visible card yet.
-    fn next_request_deadline(&self) -> Option<std::time::Instant> {
+    fn next_request_deadline(&self) -> Option<Instant> {
         None
     }
     fn poll_request_deadlines(
         &mut self,
         _resources: &dyn ResourceMapper,
-    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+    ) -> AdapterResult<Option<AdapterBatch>> {
         Ok(None)
     }
-    fn goal_get(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+    fn goal_get(&mut self) -> AdapterOptionalEgress {
         Ok(None)
     }
-    fn goal_state(&self) -> Option<&crate::goal::GoalState> {
+    fn goal_state(&self) -> Option<&GoalState> {
         None
     }
     fn goal_pending(&self) -> bool {
@@ -225,31 +237,20 @@ pub trait HarnessAdapter {
     fn child_read_pending(&self) -> bool {
         false
     }
-    fn native_read(
-        &mut self,
-        _read: &crate::goal::NativeRead,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    fn native_read(&mut self, _read: &NativeRead) -> AdapterResult<AdapterEgress> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     /// Harnesses without a characterised fork method fail closed.
-    fn fork_session(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
+    fn fork_session(&mut self) -> AdapterResult<AdapterEgress> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     /// `Ok(None)` means the harness holds nothing to release, and the reply is already available.
-    fn release_fork(
-        &mut self,
-        _fork: &sage_acp_protocol::intent::ExternalId,
-        _committed: bool,
-    ) -> AdapterOptionalEgress {
+    fn release_fork(&mut self, _fork: &ExternalId, _committed: bool) -> AdapterOptionalEgress {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     /// A Turn is running: remember the release for the next idle moment and
     /// answer the RPC now. False when the harness cannot defer it.
-    fn defer_fork_release(
-        &mut self,
-        _fork: &sage_acp_protocol::intent::ExternalId,
-        _committed: bool,
-    ) -> bool {
+    fn defer_fork_release(&mut self, _fork: &ExternalId, _committed: bool) -> bool {
         false
     }
     /// The next deferred fork release, written while the runtime is idle.
@@ -263,19 +264,16 @@ pub trait HarnessAdapter {
     fn frames_repeat_terminal(&self, _frames: &[Frame], _resources: &dyn ResourceMapper) -> bool {
         false
     }
-    fn envelope_spec(&self) -> crate::transport::EnvelopeSpec {
-        crate::transport::EnvelopeSpec::JSON_RPC
+    fn envelope_spec(&self) -> EnvelopeSpec {
+        EnvelopeSpec::JSON_RPC
     }
-    fn accept_oversized_response(
-        &mut self,
-        _id: &crate::transport::EnvelopeId,
-    ) -> OversizedResponseOutcome {
+    fn accept_oversized_response(&mut self, _id: &EnvelopeId) -> OversizedResponseOutcome {
         OversizedResponseOutcome::Unknown
     }
     fn accept_oversized_request(
         &mut self,
-        envelope: &crate::transport::ScannedEnvelope,
-    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        envelope: &ScannedEnvelope,
+    ) -> AdapterResult<Option<AdapterBatch>> {
         super::safe_reply::default_oversized_request_reply(self.envelope_spec(), envelope)
     }
     /// An oversized or dense notification was skipped. Adapters may synthesize
@@ -283,9 +281,9 @@ pub trait HarnessAdapter {
     /// oversized) or record dropped-frame telemetry.
     fn oversize_notification(
         &mut self,
-        _method: Option<crate::transport::BoundedMethodTag>,
+        _method: Option<BoundedMethodTag>,
         _bytes: u64,
-    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+    ) -> AdapterResult<Option<AdapterBatch>> {
         Ok(None)
     }
     /// Downgrades a harness reply that exceeded normal reply-lane capacity into
@@ -301,49 +299,34 @@ pub trait HarnessAdapter {
     /// without writing a frame: the answer waits in the native RPC reply.
     /// A control done once, such as an undo whose outcome Sage could not
     /// record, may then be confirmed again.
-    fn answered_control(
-        &mut self,
-        _control: &sage_acp_protocol::session_control::SessionControl,
-    ) -> bool {
+    fn answered_control(&mut self, _control: &SessionControl) -> bool {
         false
     }
-    fn session_control(
-        &mut self,
-        _control: &sage_acp_protocol::session_control::SessionControl,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    fn session_control(&mut self, _control: &SessionControl) -> AdapterResult<AdapterEgress> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
-    fn take_native_rpc_reply(&mut self) -> Option<crate::goal::NativeRpcReply> {
+    fn take_native_rpc_reply(&mut self) -> Option<NativeRpcReply> {
         None
     }
-    fn usage(&self) -> Option<std::sync::Arc<sage_acp_protocol::usage::UsageCell>> {
+    fn usage(&self) -> Option<Arc<UsageCell>> {
         None
     }
-    fn read_usage(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
+    fn read_usage(&mut self) -> AdapterResult<AdapterEgress> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     fn abandon_passive_read(&mut self) {}
-    fn background_terminals(
-        &mut self,
-        _action: &crate::background_terminals::TerminalAction,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    fn background_terminals(&mut self, _action: &TerminalAction) -> AdapterResult<AdapterEgress> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     /// A command-backed goal uses the normal command-turn admission path.
     /// True means a bounded GoalCommand reply is ready without wire egress.
-    fn prepare_goal_command(
-        &mut self,
-        _action: &crate::goal::GoalAction,
-    ) -> Result<bool, AdapterRuntimeError> {
+    fn prepare_goal_command(&mut self, _action: &GoalAction) -> AdapterResult<bool> {
         Ok(false)
     }
-    fn mutate_goal(
-        &mut self,
-        _action: crate::goal::GoalAction,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    fn mutate_goal(&mut self, _action: GoalAction) -> AdapterResult<AdapterEgress> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
-    fn session_config(&self) -> Option<sage_acp_protocol::session_config::SessionConfig> {
+    fn session_config(&self) -> Option<SessionConfig> {
         None
     }
     fn refusal_detail(&self) -> Option<RefusalDetail> {
@@ -351,20 +334,13 @@ pub trait HarnessAdapter {
     }
     /// Why `prompt`, asked under `access`, must not be sent: checked before
     /// its Turn is prepared, so the chat is told and the session runs on.
-    fn prompt_refusal(
-        &self,
-        _prompt: &crate::prompt::Prompt,
-        _access: sage_acp_protocol::access_mode::SessionAccessMode,
-    ) -> Option<&'static str> {
+    fn prompt_refusal(&self, _prompt: &Prompt, _access: SessionAccessMode) -> Option<&'static str> {
         None
     }
     fn config_pending(&self) -> bool {
         false
     }
-    fn configure(
-        &mut self,
-        _intent: &sage_acp_protocol::session_config::ConfigIntent,
-    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+    fn configure(&mut self, _intent: &ConfigIntent) -> AdapterOptionalEgress {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     fn capabilities(&self) -> Option<CapabilitySnapshotV1>;
@@ -374,20 +350,14 @@ pub trait HarnessAdapter {
     fn catalog_capabilities(&self) -> Option<CapabilitySnapshotV1> {
         None
     }
-    fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError>;
-    fn cancel_permission(
-        &mut self,
-        _request_id: &SageServerRequestId,
-    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+    fn command(&mut self, command: AdapterCommand) -> AdapterResult<AdapterEgress>;
+    fn cancel_permission(&mut self, _request_id: &SageServerRequestId) -> AdapterOptionalEgress {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     fn frame_rejection_note(&self) -> Option<&'static str> {
         None
     }
-    fn discard_invalid_response(
-        &mut self,
-        _frame: &Frame,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+    fn discard_invalid_response(&mut self, _frame: &Frame) -> AdapterResult<AdapterBatch> {
         Err(AdapterRuntimeError::Frame)
     }
     /// Handles a frame whose structural validation failed with `error`.
@@ -397,9 +367,9 @@ pub trait HarnessAdapter {
     fn recover_structural_frame(
         &mut self,
         frame: &Frame,
-        error: crate::transport::StructuralError,
+        error: StructuralError,
         _resources: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+    ) -> AdapterResult<AdapterBatch> {
         if !error.is_density_overflow() {
             return Err(AdapterRuntimeError::Frame);
         }
@@ -409,28 +379,28 @@ pub trait HarnessAdapter {
         &mut self,
         frame: &Frame,
         resources: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError>;
+    ) -> AdapterResult<AdapterBatch>;
     fn ingest_decoded(
         &mut self,
         frame: &Frame,
-        _value: serde_json::Value,
+        _value: Value,
         resources: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+    ) -> AdapterResult<AdapterBatch> {
         self.ingest(frame, resources)
     }
     /// Each reply of the active Turn still streaming, shown whole, once the
     /// harness's output has ended and nothing more of it can arrive.
-    fn unfinished_replies(&mut self) -> Result<Vec<AdapterEvent>, AdapterRuntimeError>;
+    fn unfinished_replies(&mut self) -> AdapterResult<Vec<AdapterEvent>>;
     /// Output the last batch held back because it filled up, as much as fits
     /// in one batch; the pump takes it until `None` before the next frame.
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError>;
+    fn held_batch(&mut self) -> AdapterResult<Option<AdapterBatch>>;
     /// Names the Turn the last `AdapterEvent::TurnStarted` announced and
     /// returns what the harness reported for it so far.
     fn adopt_turn(
         &mut self,
         _client_message_id: RequiredText<512>,
         _resources: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+    ) -> AdapterResult<AdapterBatch> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
     /// The harness session mode the Turn the last `AdapterEvent::TurnStarted`
@@ -438,28 +408,28 @@ pub trait HarnessAdapter {
     fn harness_turn_mode(&self) -> Option<&'static str> {
         None
     }
-    fn harness_turn_authority(&self) -> Option<super::HarnessTurnAuthority> {
+    fn harness_turn_authority(&self) -> Option<HarnessTurnAuthority> {
         self.harness_turn_mode()
-            .map(super::HarnessTurnAuthority::SessionMode)
+            .map(HarnessTurnAuthority::SessionMode)
     }
     /// What the harness reports once the answers Sage wrote reached it: a
     /// Turn that only waited on them ends. None when nothing changed.
     fn answers_delivered(
         &mut self,
         _resources: &dyn ResourceMapper,
-    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+    ) -> AdapterResult<Option<AdapterBatch>> {
         Ok(None)
     }
     /// Refuses the Turn the last `AdapterEvent::TurnStarted` announced: what
     /// it asked is declined, and its run is stopped and read to its end
     /// without being shown. Returns the frames that do so.
-    fn decline_turn(&mut self) -> Result<Vec<AdapterEgress>, AdapterRuntimeError> {
+    fn decline_turn(&mut self) -> AdapterResult<Vec<AdapterEgress>> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
-    fn commit_mandatory_egress(&mut self, token: &EgressToken) -> Result<(), AdapterRuntimeError>;
+    fn commit_mandatory_egress(&mut self, token: &EgressToken) -> AdapterResult<()>;
     fn resolve_egress(
         &mut self,
         token: EgressToken,
         resolution: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError>;
+    ) -> AdapterResult<()>;
 }

@@ -1,17 +1,15 @@
-use std::{
-    collections::{HashMap, HashSet},
-    time::{Duration, Instant},
-};
+use std::collections::{HashMap, hash_map::Entry};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::error::AppResult;
 use sage_db::{
     chat_search_index::{ChatSearchIndex, IndexedChatItem},
     database::Database,
     error::SqliteResultExt,
+    query::Query,
 };
 
-use super::{ChatRow, decode_primary_text, ensure_deadline, map_deadline, snippet};
+use super::{CHATS, Deadline, FoundChat, decode_primary_text, snippet};
 
 const MAX_FTS_CANDIDATES: usize = 512;
 
@@ -26,6 +24,9 @@ const EDITED_ITEMS_SQL: &str =
      FROM items INDEXED BY idx_items_project_updated
      WHERE project_id=?1 AND rowid <= ?2 AND updated_at > ?3
        AND origin='primary' AND kind IN ('text', 'userPrompt')";
+const HAS_CREATED_ITEMS_SQL: &str = "SELECT EXISTS(SELECT 1 FROM items INDEXED BY idx_items_owner
+     WHERE project_id=?1 AND rowid > ?2
+       AND origin='primary' AND kind IN ('text', 'userPrompt'))";
 const CREATED_ITEMS_SQL: &str =
     "SELECT rowid, id, chat_id, session_id, turn_id, created_at, ordinal, payload_json, updated_at
      FROM items NOT INDEXED
@@ -47,10 +48,9 @@ impl PendingSync<'_> {
         index: &ChatSearchIndex,
         mut rows: rusqlite::Rows<'_>,
         rowid_ordered: bool,
-        started: Instant,
-        deadline: Duration,
+        deadline: Deadline,
     ) -> AppResult<()> {
-        while let Some(row) = map_deadline(rows.next(), started, deadline)? {
+        while let Some(row) = deadline.read(rows.next())? {
             let rowid: i64 = row.get(0).db()?;
             let chat_id: String = row.get(2).db()?;
             let payload: String = row.get(7).db()?;
@@ -88,8 +88,7 @@ fn sync_fts_index(
     database: &Database,
     connection: &rusqlite::Connection,
     project_id: &str,
-    started: Instant,
-    deadline: Duration,
+    deadline: Deadline,
 ) -> AppResult<()> {
     let index = database.chat_search_index();
     let (last_rowid, last_updated_at) = index.watermark(project_id)?;
@@ -103,16 +102,21 @@ fn sync_fts_index(
     if last_rowid <= 0 {
         let mut initial = connection.prepare(COLD_START_ITEMS_SQL).db()?;
         let rows = initial.query(params![project_id]).db()?;
-        pending.collect(index, rows, true, started, deadline)?;
+        pending.collect(index, rows, true, deadline)?;
     } else {
-        let mut edited = connection.prepare(EDITED_ITEMS_SQL).db()?;
-        let rows = edited
-            .query(params![project_id, last_rowid, last_updated_at])
-            .db()?;
-        pending.collect(index, rows, false, started, deadline)?;
-        let mut created = connection.prepare(CREATED_ITEMS_SQL).db()?;
-        let rows = created.query(params![project_id, last_rowid]).db()?;
-        pending.collect(index, rows, true, started, deadline)?;
+        let is_first_reading_done = last_updated_at > 0;
+        if is_first_reading_done {
+            let mut edited = connection.prepare(EDITED_ITEMS_SQL).db()?;
+            let rows = edited
+                .query(params![project_id, last_rowid, last_updated_at])
+                .db()?;
+            pending.collect(index, rows, false, deadline)?;
+        }
+        if connection.value(HAS_CREATED_ITEMS_SQL, params![project_id, last_rowid])? {
+            let mut created = connection.prepare(CREATED_ITEMS_SQL).db()?;
+            let rows = created.query(params![project_id, last_rowid]).db()?;
+            pending.collect(index, rows, true, deadline)?;
+        }
     }
     if !pending.batch.is_empty()
         || pending.max_rowid != last_rowid
@@ -128,110 +132,75 @@ fn sync_fts_index(
     Ok(())
 }
 
-pub(super) fn load_fts_matches(
+pub(super) fn add_text_matches(
     database: &Database,
     connection: &rusqlite::Connection,
     project_id: &str,
     query: &str,
-    chats: &mut Vec<ChatRow>,
-    started: Instant,
-    deadline: Duration,
+    found: &mut Vec<FoundChat>,
+    deadline: Deadline,
 ) -> AppResult<()> {
-    sync_fts_index(database, connection, project_id, started, deadline)?;
-    ensure_deadline(started, deadline)?;
+    sync_fts_index(database, connection, project_id, deadline)?;
+    deadline.check()?;
     let hits = database
         .chat_search_index()
         .query(project_id, query, MAX_FTS_CANDIDATES)?;
-    if hits.is_empty() {
-        return Ok(());
-    }
-    let mut by_id = chats
+    let needle = query.to_lowercase();
+    let mut by_id: HashMap<String, usize> = found
         .iter()
         .enumerate()
-        .map(|(index, chat)| (chat.id.clone(), index))
-        .collect::<HashMap<_, _>>();
+        .map(|(index, found)| (found.chat.chat_id.clone(), index))
+        .collect();
     let mut welcome_turns: HashMap<String, Option<String>> = HashMap::new();
-    let mut invisible_turns: HashSet<(String, String)> = HashSet::new();
-    let mut visible_turns: HashSet<(String, String)> = HashSet::new();
+    let mut visible_turns: HashMap<(String, String), bool> = HashMap::new();
     for hit in hits {
-        if let Some(&index) = by_id.get(&hit.chat_id)
-            && chats[index].snippet.is_some()
-        {
+        let known = by_id.get(&hit.chat_id).copied();
+        if known.is_some_and(|index| found[index].chat.snippet.is_some()) {
             continue;
         }
-        let Some(position) = hit.content.find(query) else {
+        let Some(position) = hit.content.to_lowercase().find(&needle) else {
             continue;
         };
-        let welcome = if let Some(cached) = welcome_turns.get(&hit.chat_id) {
-            cached.as_deref()
-        } else {
-            let found = map_deadline(
+        let welcome = match welcome_turns.entry(hit.chat_id.clone()) {
+            Entry::Occupied(turn) => turn.into_mut(),
+            Entry::Vacant(turn) => turn.insert(deadline.read(
                 sage_acp_store::legacy_welcome_turn_id(connection, &hit.chat_id),
-                started,
-                deadline,
-            )?;
-            welcome_turns.insert(hit.chat_id.clone(), found);
-            welcome_turns
-                .get(&hit.chat_id)
-                .and_then(|value| value.as_deref())
+            )?),
         };
-        if welcome == Some(hit.turn_id.as_str()) {
+        if welcome.as_ref() == Some(&hit.turn_id) {
             continue;
         }
-        let turn_key = (hit.session_id.clone(), hit.turn_id.clone());
-        if invisible_turns.contains(&turn_key) {
-            continue;
-        }
-        if !visible_turns.contains(&turn_key) {
-            let is_visible: bool = connection
-                .query_row(
+        let visible = match visible_turns.entry((hit.session_id, hit.turn_id)) {
+            Entry::Occupied(turn) => *turn.get(),
+            Entry::Vacant(turn) => {
+                let visible = connection.value(
                     concat!(
                         "SELECT EXISTS(SELECT 1 FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
                         sage_acp_store::visible_turn!("t.session_id", "t.id"),
                         ")"
                     ),
-                    params![&hit.session_id, &hit.turn_id],
-                    |row| row.get(0),
-                )
-                .db()?;
-            if is_visible {
-                visible_turns.insert(turn_key);
-            } else {
-                invisible_turns.insert(turn_key);
-                continue;
+                    params![turn.key().0, turn.key().1],
+                )?;
+                *turn.insert(visible)
             }
-        }
-        let match_snippet = snippet(&hit.content, position);
-        if let Some(&index) = by_id.get(&hit.chat_id) {
-            chats[index].snippet = Some(match_snippet);
+        };
+        if !visible {
             continue;
         }
-        let chat_meta: Option<(String, bool, i64, i64)> = connection
-            .query_row(
-                "SELECT c.title,EXISTS(
-                   SELECT 1 FROM chat_tabs a WHERE a.project_id=c.project_id AND a.chat_id=c.id
-                 ),c.updated_at,c.ordinal
-                 FROM chats c
-                 WHERE c.project_id=?1 AND c.id=?2
-                   AND c.id NOT IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)",
-                params![project_id, &hit.chat_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()
-            .db()?;
-        if let Some((title, attached, updated_at, ordinal)) = chat_meta {
-            let index = chats.len();
-            by_id.insert(hit.chat_id.clone(), index);
-            chats.push(ChatRow {
-                id: hit.chat_id,
-                matched_title: title.contains(query),
-                title,
-                attached,
-                snippet: Some(match_snippet),
-                updated_at,
-                ordinal,
-            });
-        }
+        let index = if let Some(index) = known {
+            index
+        } else {
+            let chat = connection.maybe(
+                &format!("{CHATS} AND c.id=?2"),
+                [project_id, &hit.chat_id],
+                |row| FoundChat::read(row, &needle),
+            )?;
+            let Some(chat) = chat else { continue };
+            found.push(chat);
+            by_id.insert(hit.chat_id, found.len() - 1);
+            found.len() - 1
+        };
+        found[index].chat.snippet = Some(snippet(&hit.content, position));
     }
     Ok(())
 }

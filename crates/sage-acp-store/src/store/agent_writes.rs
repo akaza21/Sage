@@ -9,7 +9,7 @@ use sage_core::limits::LIMITS;
 use sage_db::database::Database;
 use sha2::{Digest, Sha256};
 
-use super::{AdapterStoreOwner, StoreError};
+use super::{AdapterStoreOwner, StoreError, rows::Rows};
 
 /// Distinct files recorded per session. A file first written past it goes
 /// unrecorded, so a rewind over it cannot verify it and keeps it.
@@ -49,12 +49,11 @@ pub fn record(
     digest: Option<&[u8; 32]>,
     now_millis: i64,
 ) -> Result<bool, StoreError> {
-    let session = owner.session_id.as_str();
+    let session = owner.owner.session_id.as_str();
     let (root, path) = (resource.root_id.as_str(), resource.relative_path.as_str());
-    let used: i64 = transaction.query_row(
+    let used: i64 = transaction.one(
         "SELECT fact_count FROM acp_session_usage WHERE session_id=?1",
         [session],
-        |row| row.get(0),
     )?;
     let reserved = used >= (LIMITS.durable.facts_per_session * HEADROOM_PERCENT / 100) as i64;
     let known: bool = transaction
@@ -73,10 +72,9 @@ pub fn record(
     let digest = digest.filter(|_| !reserved);
     // A new file only: the count runs over the session's primary-key prefix.
     if !known {
-        let files: i64 = transaction.query_row(
+        let files: i64 = transaction.one(
             "SELECT COUNT(*) FROM acp_agent_file_writes WHERE session_id=?1",
             [session],
-            |row| row.get(0),
         )?;
         if files >= FILES_PER_SESSION {
             return Ok(false);
@@ -166,11 +164,10 @@ impl Change {
         let Some(snapshot) = self.snapshot else {
             return Ok(None);
         };
-        let (found, written) = connection.query_row(
+        let (found, written) = connection.one::<(Vec<u8>, Vec<u8>)>(
             "SELECT old_blob, new_blob FROM acp_file_change_snapshots
              WHERE item_id=?1 AND snapshot_revision=?2",
             params![self.item, snapshot],
-            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
         )?;
         Ok(String::from_utf8(found)
             .ok()

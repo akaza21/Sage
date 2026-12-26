@@ -2,10 +2,6 @@ pub mod bridge;
 mod chrome;
 mod decode;
 mod dense;
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-pub mod fixture_admission;
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-mod fixture_runtime;
 mod manifest;
 pub use manifest::known_commands;
 pub mod native_admission;
@@ -13,17 +9,13 @@ mod native_runtime;
 mod probe;
 mod protocol;
 mod runtime;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod test_support;
 mod title_launch;
 mod title_reply;
 mod title_request;
 mod translator;
 
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-pub use fixture_runtime::PiFixtureRuntimeFactory;
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-pub(crate) use manifest::PI_SOURCE_COMMIT;
 pub use manifest::PI_VERSION;
 pub use native_runtime::PiNativeRuntimeFactory;
 pub use probe::launch_effort_option;

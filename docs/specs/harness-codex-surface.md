@@ -2,7 +2,7 @@
 
 - **Harness ID:** `codex`
 - **Binding ID:** `codex-app-server` (`crates/sage-binding-codex`)
-- **Latest Checked CLI / Protocol Surface:** `codex-cli 0.177.3` (`@openai/codex@0.177.3`), checked against repo wire contract `0.167.1` and proven builds registry (`codex_proven_builds.json`)
+- **Latest Checked CLI / Protocol Surface:** `codex-cli 0.177.3` (`@openai/codex@0.177.3`), checked against repo wire contract `0.167.1` and the tested version in `codex_compatibility.rs`
 - **Transport:** Out-of-process JSON-RPC 2.0 over stdio (`codex app-server`)
 - **Owner:** Rust backend (`sage-binding-codex`, `sage-acp-core`, `sage-acp-protocol`, `sage-acp-runtime`, `sage-acp-service`, `sage-acp-store`) -> `sage-ui-model` -> `apps/sage-gpui`
 
@@ -10,10 +10,10 @@
 
 ## 1. Discovery, Admission & Process Containment
 
-- **Discovery (`sage-harness-catalog`):** Locates `codex` (`codex.exe` / npm shim resolved to native `codex.exe` binary on Windows) and parses `codex --version`.
-- **Admission & Build Characterisation (`crates/sage-binding-codex`, `crates/sage-acp-protocol/src/codex_proven_builds.json`):**
+- **Discovery (`sage-harness-catalog`):** Locates `codex` (`codex.exe`, or on Windows the `codex.cmd` that npm, pnpm, yarn or Volta made, whose `codex.js` Sage starts with Node) and parses `codex --version`.
+- **Admission & Build Characterisation (`crates/sage-binding-codex`, `crates/sage-acp-protocol/src/codex_compatibility.rs`):**
   - Verifies executable canonical path, SHA-256, byte length, and `initialize` identity (`userAgent`, `codexHome`, platform fields).
-  - Proven builds table marks verified versions (`Characterised`); newer builds on the `0.x` line degrade gracefully or admit observed capabilities (`NewerThanTested`) without hard-failing when compatible.
+  - Versions up to the tested one are `Characterised`; newer builds on the `0.x` line degrade gracefully or admit observed capabilities (`NewerThanTested`) without hard-failing when compatible.
   - Updated for `0.177.3` compatibility (`0.167.1 -> 0.177.3` schema diff verified: zero breaking changes to the 19 `ThreadItem` variants; additive `thread/sample/textDelta`, `thread/search/partial`, `account/securitySetup/read`, `modelProvider/*`).
 - **Process Containment:** Both live sessions and short-lived `codex app-server` discovery/usage probes (`discovery/probe.rs`) run inside `ProcessTree` (Windows Job Object) / `ProcessGroup` (Unix) with strict `cleanup_end` deadline and zero-orphan verification (`MAX_UNRESOLVED = 4`).
 
@@ -34,7 +34,7 @@
 | `turn/start`, `turn/steer`, `turn/interrupt` | Prompt submit, active-turn steer, Stop | Live turn streaming & clean cancellation |
 | `review/start` | `/review` slash command | Native Codex review flow |
 | `thread/goal/{get,set,clear}` | Goal controls | Session goal tracking |
-| `mcpServerStatus/list` | `/mcp` panel | MCP server health & tools |
+| `mcpServerStatus/list` | Settings > Harnesses > Configure | MCP servers of the running chat: state, tools, error, sign-in |
 | `thread/backgroundTerminals/{list,terminate,clean}` | Background terminals (`AcpService::background_terminals`) | Overview `Background Tasks` list & Stop actions |
 
 ### 2.2 Server -> Client Notifications & Server Requests
@@ -47,7 +47,7 @@
 | `item/reasoning/summaryTextDelta`, `item/reasoning/summaryPartAdded` | `deltas.rs` | Streaming `NormalizedPayload::ThoughtSummary` (`item/reasoning/textDelta` raw reasoning intentionally dropped per privacy contract) | Collapsible `Thought for Xs` block |
 | `item/commandExecution/outputDelta` | `deltas.rs` | Bounded streaming command output (`retain_command_output`) | Live expanding command output in `Ran N commands` |
 | `item/mcpToolCall/progress` | `mcp_progress.rs` | Progress update on active MCP tool call | Live status in `Called N tools` |
-| `item/plan/delta`, `turn/plan/updated` | `deltas.rs`, `plan.rs` | `NormalizedPayload::Plan` + `NormalizedPlanEntry[]` | Floating Overview vertical `Tasks` stepper |
+| `item/plan/delta`, `turn/plan/updated` | `deltas.rs`, `plan.rs` | `NormalizedPayload::Plan` + `NormalizedPlanEntry[]` | Overview vertical `Tasks` stepper |
 | `account/rateLimits/updated` | `notifications.rs`, `rate_limits.rs` | `IngressDisposition::UsageUpdated(bucket)` -> `UsageCell` -> SQLite | Live Codex split-arc ring & popover update |
 | `account/updated` | `notifications.rs` | Resets stale usage cache on auth mode switch | Clean quota refresh |
 | `thread/tokenUsage/updated` | `notifications.rs` | `IncomingEvent::Usage` (context window fill) + `TurnSpendReport` | Composer context ring % & spend ledger |

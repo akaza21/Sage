@@ -2,25 +2,60 @@
 
 use std::sync::Arc;
 
-use sage_acp_service::AcpService;
+use sage_acp_service::{AcpService, ArtifactChange, ArtifactsNotice};
 use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,
     CreateArtifactInput,
 };
 use sage_core::error::AppResult;
 use sage_core::time::now_millis;
-use sage_host_protocol::event::HostEvent;
+use sage_host_protocol::event::{
+    HostEvent, WireArtifactChange, WireArtifactsNotice, WireUnsavedArtifact,
+};
 use sage_host_protocol::rpc::{ArtifactOpRequest, ArtifactOpResponse, HostRpcError};
 
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
+fn notice_to_wire(notice: ArtifactsNotice) -> WireArtifactsNotice {
+    let change = match notice.change {
+        ArtifactChange::Writing(artifact) => WireArtifactChange::Writing {
+            artifact: WireUnsavedArtifact {
+                tool_call_id: artifact.tool_call_id,
+                artifact_id: artifact.artifact_id,
+                title: artifact.title,
+                kind: artifact.kind.map(|k| k.as_str().to_owned()),
+                language: artifact.language,
+                content: artifact.content,
+                open: artifact.open,
+                is_patch: artifact.is_patch,
+            },
+        },
+        ArtifactChange::Saved {
+            artifact_id,
+            version,
+        } => WireArtifactChange::Saved {
+            artifact_id,
+            version,
+        },
+        ArtifactChange::Refused => WireArtifactChange::Refused,
+    };
+    WireArtifactsNotice {
+        project_id: notice.project_id,
+        chat_id: notice.chat_id,
+        change,
+    }
+}
+
 pub(crate) fn wire_artifacts_mcp(acp: &AcpService, emit: Arc<dyn Fn(HostEvent) + Send + Sync>) {
     acp.enable_artifacts_mcp();
-    acp.set_artifacts_notice_sink(Arc::new(move |ev| {
-        emit(HostEvent::ArtifactsChanged {
-            project_id: ev.project_id,
-            chat_id: ev.chat_id,
-        });
+    acp.set_artifacts_notice_sink(Arc::new(move |notice| {
+        if matches!(notice.change, ArtifactChange::Saved { .. }) {
+            emit(HostEvent::ArtifactsChanged {
+                project_id: notice.project_id.clone(),
+                chat_id: notice.chat_id.clone(),
+            });
+        }
+        emit(HostEvent::ArtifactsNotice(notice_to_wire(notice)));
     }));
 }
 

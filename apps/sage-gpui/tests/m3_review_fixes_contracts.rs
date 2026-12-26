@@ -78,7 +78,6 @@ fn sample_record(iid: HostInstanceId, name: &str, max: SessionAccessMode) -> Rem
 
 fn sample_bootstrap(chat_id: &str, title: &str) -> BootstrapSnapshot {
     BootstrapSnapshot {
-        transition_epoch: 0,
         projects: vec![ProjectListItem {
             id: "rem-p1".into(),
             name: "Remote Repo".into(),
@@ -98,21 +97,7 @@ fn sample_bootstrap(chat_id: &str, title: &str) -> BootstrapSnapshot {
             }],
             rail_archived: Vec::new(),
         }],
-        unscoped_chats: Vec::new(),
-        project: None,
-        tabs: Vec::new(),
-        archived_chats: Vec::new(),
-        active_tab_id: None,
-        selected_root_id: None,
-        selected_resource: None,
-        harnesses: Vec::new(),
-        session_id: None,
-        selected_harness_id: None,
-        selected_model_id: None,
-        messages: Vec::new(),
-        turn_changes: Vec::new(),
-        recovered_buffers: Vec::new(),
-        recovery_notice: None,
+        ..BootstrapSnapshot::default()
     }
 }
 

@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::image_artifacts::verify_image_reference;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     time::now_millis,
 };
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::{database::Database, error::SqliteResultExt, query::Query};
 use sage_images::attachment::ImageAttachedContext;
 
 pub fn replace_chat_queued_prompts_store(
@@ -19,18 +19,13 @@ pub fn replace_chat_queued_prompts_store(
 ) -> AppResult<()> {
     let mut connection = database.write_connection()?;
     let transaction = connection.transaction().db()?;
-    let belongs: Option<i64> = transaction
-        .query_row(
-            "SELECT 1 FROM chats WHERE project_id=?1 AND id=?2",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?;
+    let belongs: Option<i64> = transaction.maybe(
+        "SELECT 1 FROM chats WHERE project_id=?1 AND id=?2",
+        params![project_id, chat_id],
+        |row| row.get(0),
+    )?;
     if belongs.is_none() {
-        return Err(AppError::InvalidRequest(
-            "Queued Chat owner is absent".into(),
-        ));
+        return refuse("Queued Chat owner is absent");
     }
     let stored = stored_prompts(&transaction, project_id, chat_id)?;
     validate_against_stored(&stored)?;
@@ -38,69 +33,53 @@ pub fn replace_chat_queued_prompts_store(
         let root = database.image_artifact_root()?;
         for (id, (_, image)) in images {
             verify_image_reference(&transaction, root, project_id, chat_id, image)?;
-            let state: String = transaction
-                .query_row(
-                    "SELECT lifecycle FROM chat_image_artifacts WHERE id=?1",
-                    [id],
-                    |row| row.get(0),
-                )
-                .db()?;
+            let state: String = transaction.value(
+                "SELECT lifecycle FROM chat_image_artifacts WHERE id=?1",
+                [id],
+            )?;
             if !matches!(state.as_str(), "pending" | "queued") {
-                return Err(AppError::InvalidRequest(
-                    "Image artifact cannot enter a queued prompt".into(),
-                ));
+                return refuse("Image artifact cannot enter a queued prompt");
             }
         }
     }
-    let mut queued_statement = transaction
-        .prepare(
-            "SELECT id FROM chat_image_artifacts WHERE project_id=?1 AND chat_id=?2 AND lifecycle='queued' ORDER BY id",
-        )
-        .db()?;
-    let queued_rows = queued_statement
-        .query_map(params![project_id, chat_id], |row| row.get::<_, String>(0))
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    drop(queued_statement);
+    let queued_rows = transaction.values::<String>(
+        "SELECT id FROM chat_image_artifacts
+             WHERE project_id=?1 AND chat_id=?2 AND lifecycle='queued'
+             ORDER BY id",
+        params![project_id, chat_id],
+    )?;
     let mut retired = Vec::new();
     for id in queued_rows {
         if !images.contains_key(&id) {
-            transaction
-                .execute(
-                    "UPDATE chat_image_artifacts SET lifecycle='retired',queue_id=NULL,updated_at=?2 WHERE id=?1",
-                    params![id, now_millis()],
-                )
-                .db()?;
+            transaction.run(
+                "UPDATE chat_image_artifacts
+                        SET lifecycle='retired',queue_id=NULL,updated_at=?2 WHERE id=?1",
+                params![id, now_millis()],
+            )?;
             retired.push(id);
         }
     }
     for (id, (queue_id, _)) in images {
-        transaction
-            .execute(
-                "UPDATE chat_image_artifacts SET lifecycle='queued',queue_id=?2,updated_at=?3 WHERE id=?1",
-                params![id, queue_id, now_millis()],
-            )
-            .db()?;
+        transaction.run(
+            "UPDATE chat_image_artifacts SET lifecycle='queued',queue_id=?2,updated_at=?3
+                    WHERE id=?1",
+            params![id, queue_id, now_millis()],
+        )?;
     }
     if let Some(json) = prompts_json {
-        transaction
-            .execute(
-                "INSERT INTO chat_queued_prompts(project_id, chat_id, prompts_json, updated_at)
+        transaction.run(
+            "INSERT INTO chat_queued_prompts(project_id, chat_id, prompts_json, updated_at)
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(chat_id) DO UPDATE SET
                    prompts_json=excluded.prompts_json,
                    updated_at=excluded.updated_at",
-                params![project_id, chat_id, json, now_millis()],
-            )
-            .db()?;
+            params![project_id, chat_id, json, now_millis()],
+        )?;
     } else {
-        transaction
-            .execute(
-                "DELETE FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2",
-                params![project_id, chat_id],
-            )
-            .db()?;
+        transaction.run(
+            "DELETE FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2",
+            params![project_id, chat_id],
+        )?;
     }
     transaction.commit().db()?;
     if !retired.is_empty() {
@@ -143,22 +122,15 @@ pub fn load_project_queued_prompts_store<T>(
     }
     drop(rows);
     drop(statement);
-    let mut queued_statement = connection
-        .prepare(
-            "SELECT id FROM chat_image_artifacts WHERE project_id=?1 AND lifecycle='queued' ORDER BY id",
-        )
-        .db()?;
-    let queued_rows = queued_statement
-        .query_map([project_id], |row| row.get::<_, String>(0))
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
+    let queued_rows = connection.values::<String>(
+        "SELECT id FROM chat_image_artifacts
+             WHERE project_id=?1 AND lifecycle='queued' ORDER BY id",
+        [project_id],
+    )?;
     if queued_rows.len() != expected_images.len()
         || queued_rows.iter().any(|id| !expected_images.contains(id))
     {
-        return Err(AppError::InvalidRequest(
-            "Queued image artifacts disagree with durable Chat prompts".into(),
-        ));
+        return refuse("Queued image artifacts disagree with durable Chat prompts");
     }
     Ok(result)
 }
@@ -168,17 +140,13 @@ pub fn verify_queued_image_identity(
     artifact_id: &str,
     prompt_id: &str,
 ) -> AppResult<()> {
-    let identity: (String, String) = connection
-        .query_row(
-            "SELECT lifecycle,queue_id FROM chat_image_artifacts WHERE id=?1",
-            [artifact_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .db()?;
+    let identity: (String, String) = connection.one(
+        "SELECT lifecycle,queue_id FROM chat_image_artifacts WHERE id=?1",
+        [artifact_id],
+        |row| row.try_into(),
+    )?;
     if identity.0 != "queued" || identity.1 != prompt_id {
-        return Err(AppError::InvalidRequest(
-            "Queued image artifact has a mismatched queue identity".into(),
-        ));
+        return refuse("Queued image artifact has a mismatched queue identity");
     }
     Ok(())
 }
@@ -188,14 +156,11 @@ fn stored_prompts(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<HashMap<String, serde_json::Value>> {
-    let json: Option<String> = transaction
-        .query_row(
-            "SELECT prompts_json FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?;
+    let json: Option<String> = transaction.maybe(
+        "SELECT prompts_json FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2",
+        params![project_id, chat_id],
+        |row| row.get(0),
+    )?;
     let prompts = json
         .and_then(|json| serde_json::from_str::<Vec<serde_json::Value>>(&json).ok())
         .unwrap_or_default();

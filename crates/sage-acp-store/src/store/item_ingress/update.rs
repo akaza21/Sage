@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::facts::next_revision, *};
 
 pub(super) fn update_existing(
     transaction: &Transaction<'_>,
@@ -8,20 +8,18 @@ pub(super) fn update_existing(
     bytes: i64,
     file_revision: bool,
 ) -> Result<ItemIngressMutation, StoreError> {
-    if existing.project_id != command.project_id.as_str()
-        || existing.chat_id != command.chat_id.as_str()
+    if existing.project_id != command.owner.project_id.as_str()
+        || existing.chat_id != command.owner.chat_id.as_str()
         || existing.turn_id != command.turn_id.as_str()
         || existing.activity_id.as_deref() != command.activity_id.as_ref().map(|v| v.as_str())
     {
-        return Err(StoreError::Conflict {
-            resource: "itemIdentity",
-        });
+        return Err(StoreError::Conflict("itemIdentity"));
     }
-    let current = super::super::state::parse_item_lifecycle(&existing.lifecycle)?;
+    let current = ItemLifecycle::stored(&existing.lifecycle)?;
     let current_tool = existing
         .tool_state
         .as_deref()
-        .map(super::super::state::parse_tool_state)
+        .map(ToolState::stored)
         .transpose()?;
     if current == command.lifecycle
         && current_tool == command.tool_state
@@ -34,16 +32,16 @@ pub(super) fn update_existing(
         if !matches!(command.payload, NormalizedPayload::PermissionRequest { .. }) {
             return duplicate(transaction, command, existing);
         }
-        return Err(StoreError::TerminalConflict { resource: "item" });
+        return Err(StoreError::TerminalConflict("item"));
     }
     if current != command.lifecycle && !current.can_transition_to(command.lifecycle) {
-        return Err(StoreError::InvalidTransition { resource: "item" });
+        return Err(StoreError::InvalidTransition("item"));
     }
     if let (Some(old), Some(next)) = (current_tool, command.tool_state)
         && old != next
         && !old.can_transition_to(next)
     {
-        return Err(StoreError::InvalidTransition { resource: "tool" });
+        return Err(StoreError::InvalidTransition("tool"));
     }
     let delta = bytes
         .checked_sub(existing.payload_bytes)
@@ -51,14 +49,8 @@ pub(super) fn update_existing(
     if delta > 0 {
         let _ = super::super::item_usage::ensure_capacity(transaction, command, 0, delta)?;
     }
-    let next = entity_revision_from_i64(existing.revision)?
-        .next()
-        .map_err(|_| StoreError::CounterExhausted)?;
-    let projection = next_projection_revision(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-    )?;
+    let next = next_revision(existing.revision)?;
+    let write = SessionWrite::begin(transaction, command, command.now_millis)?;
     let terminal = command
         .lifecycle
         .is_terminal()
@@ -70,8 +62,8 @@ pub(super) fn update_existing(
         )?
         .execute(params![
             existing.item_id,
-            item_lifecycle_text(command.lifecycle),
-            command.tool_state.map(tool_state_text),
+            command.lifecycle.as_str(),
+            command.tool_state.map(ToolState::as_str),
             payload,
             bytes,
             command.payload_digest,
@@ -79,7 +71,11 @@ pub(super) fn update_existing(
             command.now_millis,
             terminal
         ])?;
-    super::super::item_usage::update(transaction, command, 0, delta)?;
+    super::super::usage::record(
+        transaction,
+        command.owner.session_id.as_str(),
+        super::super::usage::Growth::items(0, delta),
+    )?;
     let item_id =
         SageItemId::parse(existing.item_id).map_err(|_| StoreError::Corrupt("item id"))?;
     // Skip redundant `session_facts` rows on intermediate streaming text/thought
@@ -88,22 +84,11 @@ pub(super) fn update_existing(
         || current != command.lifecycle
         || current_tool != command.tool_state
     {
-        super::super::item_usage::append_fact(transaction, command, &item_id, projection)?;
+        write.state_fact("itemIngress", item_id.as_str(), command.lifecycle.as_str())?;
     }
-    publish_projection(
-        transaction,
-        command.project_id.as_str(),
-        command.chat_id.as_str(),
-        command.session_id.as_str(),
-        projection,
-        command.now_millis,
-    )?;
+    write.publish()?;
     Ok(ItemIngressMutation {
         item_id,
-        entity: EntityMutation {
-            revision: next,
-            projection_revision: projection,
-            disposition: MutationDisposition::Applied,
-        },
+        entity: applied(next, write.projection),
     })
 }

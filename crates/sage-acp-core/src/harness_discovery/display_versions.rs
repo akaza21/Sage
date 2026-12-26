@@ -1,8 +1,9 @@
+use sage_core::sync::lock;
 use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
 };
 
 use sage_acp_protocol::release_version::ReleaseVersion;
@@ -13,32 +14,31 @@ use super::binary_cache::{
     write_json_atomic,
 };
 use super::{
-    DiscoverySource, InstalledHarness, KNOWN_HARNESS_SPECS, ProbeLimits, candidates,
-    known_harness_spec, minimum_harness_version, parse_harness_display_version,
-    probe_target_for_source, run_version_command,
+    DiscoverySource, InstalledHarness, KNOWN_HARNESS_SPECS, candidates, known_harness_spec,
+    minimum_harness_version, probe_target_for_source, probe_version,
 };
 
 const MAX_PERSISTED_DISPLAY_VERSIONS: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum CachedDisplayOutcome {
-    Version(String),
-    FailedAt(u64),
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct PersistedDisplayEntry {
-    #[serde(flatten)]
-    id: BinaryFileIdentity,
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ProbeOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failed_at_ms: Option<u64>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedDisplayEntry {
+    #[serde(flatten)]
+    id: BinaryFileIdentity,
+    #[serde(flatten)]
+    outcome: ProbeOutcome,
+}
+
 #[derive(Debug, Default)]
 pub struct DisplayVersionCache {
-    entries: Mutex<HashMap<BinaryFileIdentity, CachedDisplayOutcome>>,
+    entries: Mutex<HashMap<BinaryFileIdentity, ProbeOutcome>>,
     persist_path: Option<PathBuf>,
 }
 
@@ -49,14 +49,15 @@ impl DisplayVersionCache {
             && let Ok(list) = serde_json::from_str::<Vec<PersistedDisplayEntry>>(&raw)
         {
             for item in list.into_iter().take(MAX_PERSISTED_DISPLAY_VERSIONS) {
-                let outcome = if let Some(v) = item.version.filter(|s| !s.is_empty()) {
-                    CachedDisplayOutcome::Version(v)
-                } else if let Some(at) = item.failed_at_ms {
-                    CachedDisplayOutcome::FailedAt(at)
-                } else {
-                    continue;
+                let version = item.outcome.version.filter(|version| !version.is_empty());
+                let failed_at_ms = item.outcome.failed_at_ms.filter(|_| version.is_none());
+                let outcome = ProbeOutcome {
+                    version,
+                    failed_at_ms,
                 };
-                map.insert(item.id, outcome);
+                if outcome != ProbeOutcome::default() {
+                    map.insert(item.id, outcome);
+                }
             }
         }
         Self {
@@ -66,33 +67,23 @@ impl DisplayVersionCache {
     }
 
     pub fn clear(&self) {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.entries);
         if !guard.is_empty() {
             guard.clear();
             self.persist_snapshot(&guard);
         }
     }
 
-    fn persist_snapshot(&self, snapshot: &HashMap<BinaryFileIdentity, CachedDisplayOutcome>) {
+    fn persist_snapshot(&self, snapshot: &HashMap<BinaryFileIdentity, ProbeOutcome>) {
         let Some(path) = &self.persist_path else {
             return;
         };
         let list: Vec<PersistedDisplayEntry> = snapshot
             .iter()
             .take(MAX_PERSISTED_DISPLAY_VERSIONS)
-            .map(|(id, outcome)| {
-                let (version, failed_at_ms) = match outcome {
-                    CachedDisplayOutcome::Version(v) => (Some(v.clone()), None),
-                    CachedDisplayOutcome::FailedAt(at) => (None, Some(*at)),
-                };
-                PersistedDisplayEntry {
-                    id: id.clone(),
-                    version,
-                    failed_at_ms,
-                }
+            .map(|(id, outcome)| PersistedDisplayEntry {
+                id: id.clone(),
+                outcome: outcome.clone(),
             })
             .collect();
         if let Ok(json) = serde_json::to_string(&list) {
@@ -101,27 +92,16 @@ impl DisplayVersionCache {
     }
 
     fn lookup(&self, identity: &BinaryFileIdentity) -> Option<Option<String>> {
-        let now = now_epoch_ms();
-        let guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match guard.get(identity)? {
-            CachedDisplayOutcome::Version(v) => Some(Some(v.clone())),
-            CachedDisplayOutcome::FailedAt(at)
-                if now.saturating_sub(*at) < BINARY_PROBE_FAILURE_BACKOFF_MS =>
-            {
-                Some(None)
-            }
-            CachedDisplayOutcome::FailedAt(_) => None,
-        }
+        let guard = lock(&self.entries);
+        let outcome = guard.get(identity)?;
+        let expired = outcome
+            .failed_at_ms
+            .is_some_and(|at| now_epoch_ms().saturating_sub(at) >= BINARY_PROBE_FAILURE_BACKOFF_MS);
+        (!expired).then(|| outcome.version.clone())
     }
 
-    fn insert_outcome(&self, identity: BinaryFileIdentity, outcome: CachedDisplayOutcome) {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn insert_outcome(&self, identity: BinaryFileIdentity, outcome: ProbeOutcome) {
+        let mut guard = lock(&self.entries);
         let changed = guard.get(&identity) != Some(&outcome);
         if guard.len() >= MAX_PERSISTED_DISPLAY_VERSIONS
             && !guard.contains_key(&identity)
@@ -136,10 +116,7 @@ impl DisplayVersionCache {
     }
 
     fn retain(&self, identities: &HashSet<BinaryFileIdentity>) {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.entries);
         let before = guard.len();
         guard.retain(|identity, _| identities.contains(identity));
         if guard.len() != before {
@@ -166,31 +143,16 @@ pub fn discover_installed_harness_presence_with_overrides(
         .collect()
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn enrich_installed_harness_versions(
-    present: &[InstalledHarness],
-    cache: &DisplayVersionCache,
-) -> Vec<InstalledHarness> {
-    enrich_installed_harness_versions_each(present, cache, |_| {})
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn enrich_installed_harness_versions_each(
-    present: &[InstalledHarness],
-    cache: &DisplayVersionCache,
-    on_each: impl Fn(&InstalledHarness) + Sync,
-) -> Vec<InstalledHarness> {
-    let probed = each_probed(
-        present,
-        |harness| display_version(harness, cache, false),
-        on_each,
-    );
-    let mut identities = HashSet::new();
-    for harness in &probed {
-        collect_harness_identities(harness, false, &mut identities);
-    }
-    cache.retain(&identities);
-    probed
+/// Every agent program and Node on this computer. It differs once one was added, updated or
+/// removed, and only reads file metadata.
+pub fn installed_programs(overrides: &HashMap<String, PathBuf>) -> HashSet<BinaryFileIdentity> {
+    candidates::installed_candidates(KNOWN_HARNESS_SPECS)
+        .into_iter()
+        .map(|candidate| candidate.executable)
+        .chain(overrides.values().cloned())
+        .chain(crate::node_candidates())
+        .filter_map(|program| read_binary_identity(&program))
+        .collect()
 }
 
 pub fn enrich_installed_harness_versions_each_with_sources(
@@ -292,88 +254,24 @@ fn each_probed_with_sources(
 ) -> Vec<(InstalledHarness, DiscoverySource)> {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    if present.is_empty() {
-        return Vec::new();
-    }
-    let (probe, on_each) = (&probe, &on_each);
     let next = AtomicUsize::new(0);
-    let results: Vec<Mutex<Option<(InstalledHarness, DiscoverySource)>>> =
-        (0..present.len()).map(|_| Mutex::new(None)).collect();
-    let workers = present.len().min(MAX_CONCURRENT_VERSION_PROBES);
+    let slots: Vec<OnceLock<_>> = present.iter().map(|_| OnceLock::new()).collect();
+    let work = || {
+        while let Some((item, slot)) = {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            present.get(index).zip(slots.get(index))
+        } {
+            let probed = probe(item);
+            on_each(&probed);
+            let _ = slot.set(probed);
+        }
+    };
     std::thread::scope(|scope| {
-        for _ in 0..workers {
-            let next = &next;
-            let results = &results;
-            scope.spawn(move || {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= present.len() {
-                        break;
-                    }
-                    let probed = probe(&present[index]);
-                    on_each(&probed);
-                    *results[index]
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(probed);
-                }
-            });
+        for _ in 0..present.len().min(MAX_CONCURRENT_VERSION_PROBES) {
+            scope.spawn(work);
         }
     });
-    results
-        .into_iter()
-        .filter_map(|slot| {
-            slot.into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        })
-        .collect()
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn each_probed(
-    present: &[InstalledHarness],
-    probe: impl Fn(&InstalledHarness) -> Option<String> + Sync,
-    on_each: impl Fn(&InstalledHarness) + Sync,
-) -> Vec<InstalledHarness> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    if present.is_empty() {
-        return Vec::new();
-    }
-    let (probe, on_each) = (&probe, &on_each);
-    let next = AtomicUsize::new(0);
-    let results: Vec<Mutex<Option<InstalledHarness>>> =
-        (0..present.len()).map(|_| Mutex::new(None)).collect();
-    let workers = present.len().min(MAX_CONCURRENT_VERSION_PROBES);
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            let next = &next;
-            let results = &results;
-            scope.spawn(move || {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= present.len() {
-                        break;
-                    }
-                    let harness = &present[index];
-                    let probed = InstalledHarness {
-                        version: probe(harness),
-                        ..harness.clone()
-                    };
-                    on_each(&probed);
-                    *results[index]
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(probed);
-                }
-            });
-        }
-    });
-    results
-        .into_iter()
-        .filter_map(|slot| {
-            slot.into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        })
-        .collect()
+    slots.into_iter().filter_map(OnceLock::into_inner).collect()
 }
 
 fn display_version(
@@ -389,16 +287,13 @@ fn display_version(
     if let Some(cached) = identity.as_ref().and_then(|id| cache.lookup(id)) {
         return cached;
     }
-    let version = spec.zip(target.as_deref()).and_then(|(spec, target)| {
-        let output = run_version_command(target, spec.launch_env, ProbeLimits::PRODUCTION)?;
-        parse_harness_display_version(spec.executable, &output.stdout)
-            .or_else(|| parse_harness_display_version(spec.executable, &output.stderr))
-            .map(|version| version.to_string())
-    });
+    let version = spec
+        .zip(target.as_deref())
+        .and_then(|(spec, target)| probe_version(spec, target));
     if let Some(identity) = identity {
-        let outcome = match &version {
-            Some(v) => CachedDisplayOutcome::Version(v.clone()),
-            None => CachedDisplayOutcome::FailedAt(now_epoch_ms()),
+        let outcome = ProbeOutcome {
+            version: version.clone(),
+            failed_at_ms: version.is_none().then(now_epoch_ms),
         };
         cache.insert_outcome(identity, outcome);
     }

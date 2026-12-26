@@ -10,6 +10,7 @@ use crate::service::{
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostError, LiveRunnerExit, LiveRunnerHandle};
 use sage_core::limits::LIMITS;
+use sage_core::sync::lock;
 
 use super::types::PendingCodexRecovery;
 
@@ -37,17 +38,12 @@ pub(super) fn after_launch(
     (operation + late, cleanup + late)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the exit observer owns every handle the finished runner releases"
-)]
 pub(super) fn observe_runner(
     slot: &Arc<RuntimeSlot>,
     owner: &RuntimeOwner,
     runner: &Arc<LiveRunnerHandle>,
     recovery: &Arc<std::sync::Mutex<Option<PendingCodexRecovery>>>,
     active: Arc<std::sync::Mutex<Option<ActiveCodexOperation>>>,
-    files: Arc<std::sync::Mutex<crate::service::prompt_files::FileStages>>,
     host: Option<Arc<dyn AcpHost>>,
     #[cfg(any(debug_assertions, feature = "diagnostics"))] identity: Arc<
         crate::service::runtime_identity::CodexRuntimeIdentityLedger,
@@ -58,10 +54,6 @@ pub(super) fn observe_runner(
     let recovery = Arc::downgrade(recovery);
     let owner = owner.clone();
     runner.observe_exit_once(move |exit| {
-        files
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear_chat(owner.project_id.as_str(), owner.chat_id.as_str());
         #[cfg(any(debug_assertions, feature = "diagnostics"))]
         identity.clear_exact(&owner);
         let preview_retired = retire_preview(host.as_ref(), &owner);
@@ -72,9 +64,7 @@ pub(super) fn observe_runner(
             if recovered
                 && let (Some(recovery), Some(runner)) = (recovery.upgrade(), weak_runner.upgrade())
             {
-                let mut retained = recovery
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut retained = lock(&recovery);
                 if retained.is_none() {
                     *retained = Some(PendingCodexRecovery::Runner {
                         owner: owner.clone(),
@@ -82,18 +72,10 @@ pub(super) fn observe_runner(
                     });
                 }
             }
-            if let Some(active) = active
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-            {
+            if let Some(active) = lock(&active).take() {
                 active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
             }
-        } else if let Some(active) = active
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
+        } else if let Some(active) = lock(&active).take() {
             active.settle(Ok(()));
         }
     });

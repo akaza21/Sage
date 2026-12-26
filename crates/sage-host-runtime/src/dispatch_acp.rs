@@ -320,11 +320,13 @@ impl LocalHostEngine {
                     .map(|o| o.binding_digest)
                     .unwrap_or_default();
                 let owner = BrowserPermissionOwner {
-                    project_id,
-                    chat_id,
-                    session_id,
+                    owner: sage_acp_protocol::scheduler::RuntimeOwner {
+                        project_id,
+                        chat_id,
+                        session_id,
+                        runtime_epoch,
+                    },
                     turn_id,
-                    runtime_epoch,
                     binding_digest,
                 };
                 let choice = match choice {

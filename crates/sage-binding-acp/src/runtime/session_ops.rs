@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError,
+    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError, OrAdapterError,
 };
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -83,37 +83,21 @@ pub(super) fn negotiate_initialize_capabilities(
         .is_some_and(Value::is_object);
 
     let capabilities = CapabilitySnapshotV1 {
-        schema_version: sage_acp_protocol::contract::SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", "1")
-            .map_err(|_| AdapterRuntimeError::Frame)?,
-        new_session: true,
         resume_session,
         load_session,
         close_session,
-        prompt: true,
-        cancel: true,
         rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
         native_session_import,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
         active_turn_steer: ceiling.active_turn_steer,
-        child_conversation_projection: false,
         child_transcript_read: ceiling.collaboration_event_projection,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
         collaboration_event_projection: ceiling.collaboration_event_projection,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
         prompt_resources: sage_acp_protocol::intent::offers_prompt_capability(
             value,
             "embeddedContext",
         ),
         prompt_images: ceiling.prompt_images
             && sage_acp_protocol::intent::offers_prompt_capability(value, "image"),
-        config_count: 0,
+        ..CapabilitySnapshotV1::new(RequiredText::new("protocolVersion", "1").or_frame()?)
     };
     Ok((capabilities, supports_additional_directories))
 }
@@ -124,21 +108,12 @@ impl StandardAcpRuntime {
         native_root: String,
         model: Option<ModelId>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.new_session)
-            || self.active.is_some()
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
-        let root = RequiredText::<16_384>::new("nativeRoot", native_root)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let additional = self.wire_additional_directories();
+        let additional = self.begin_session_open(|offers| offers.new_session)?;
+        let root = RequiredText::<16_384>::new("nativeRoot", native_root).or_operation()?;
         let value = self
             .handshake
             .new_session_with_dirs(root.as_str(), &additional)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let egress = self.reserve(PendingRequest::NewSession, value)?;
         self.pending_initial_model = model.clone();
         self.sign_in.remember_open(PendingSessionOpen::New {
@@ -154,21 +129,16 @@ impl StandardAcpRuntime {
         native_root: String,
         model: Option<ModelId>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.resume_session)
-            || self.active.is_some()
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
+        let offers = self.capabilities.as_ref();
+        if offers.is_some_and(|offers| !offers.resume_session) {
+            return Err(AdapterRuntimeError::SessionNotFound);
         }
-        let root = RequiredText::<16_384>::new("nativeRoot", native_root)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let additional = self.wire_additional_directories();
+        let additional = self.begin_session_open(|offers| offers.resume_session)?;
+        let root = RequiredText::<16_384>::new("nativeRoot", native_root).or_operation()?;
         let value = self
             .handshake
             .resume_session(external_session_id.as_str(), root.as_str(), &additional)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let egress = self.reserve(
             PendingRequest::ResumeSession {
                 expected_id: external_session_id.clone(),
@@ -188,21 +158,13 @@ impl StandardAcpRuntime {
         &mut self,
         external_session_id: ExternalId,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.load_session)
-            || self.active.is_some()
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
+        let additional = self.begin_session_open(|offers| offers.load_session)?;
         let cwd_path = sage_core::win32_path::simplified(&self.workspace_root);
-        let cwd = cwd_path.to_str().ok_or(AdapterRuntimeError::Operation)?;
-        let additional = self.wire_additional_directories();
+        let cwd = cwd_path.to_str().or_operation()?;
         let value = self
             .handshake
             .load_session(external_session_id.as_str(), cwd, &additional)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+            .or_operation()?;
         let egress = self.reserve(
             PendingRequest::LoadSession {
                 expected_id: external_session_id.clone(),
@@ -215,18 +177,25 @@ impl StandardAcpRuntime {
         Ok(egress)
     }
 
-    fn wire_additional_directories(&self) -> Vec<String> {
-        if !self.supports_additional_directories {
-            return Vec::new();
+    fn begin_session_open(
+        &self,
+        offered: impl FnOnce(&CapabilitySnapshotV1) -> bool,
+    ) -> Result<Vec<String>, AdapterRuntimeError> {
+        if !self.capabilities.as_ref().is_some_and(offered) || self.active.is_some() {
+            return Err(AdapterRuntimeError::UnsupportedCommand);
         }
-        self.additional_roots
+        if !self.supports_additional_directories {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .additional_roots
             .iter()
             .filter_map(|root| {
                 sage_core::win32_path::simplified(root)
                     .to_str()
                     .map(str::to_owned)
             })
-            .collect()
+            .collect())
     }
 
     pub(super) fn finish_session_open(
@@ -248,9 +217,10 @@ impl StandardAcpRuntime {
                 self.pending_initial_model = None;
                 return self.sign_in_required();
             }
-            accepted => accepted.map_err(handshake_error).and_then(|id| {
-                ExternalId::new("externalSessionId", id).map_err(|_| AdapterRuntimeError::Frame)
-            })?,
+            Err(StandardAcpHandshakeError::SessionUnread) => return self.open_session_again(),
+            accepted => accepted
+                .map_err(handshake_error)
+                .and_then(|id| ExternalId::new("externalSessionId", id).or_frame())?,
         };
         let result = value.get("result").unwrap_or(&Value::Null);
         let config = parse_session_config(result, None);

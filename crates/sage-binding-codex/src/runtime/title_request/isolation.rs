@@ -1,3 +1,4 @@
+use sage_acp_core::MessageFields;
 use serde_json::{Value, json};
 
 pub(super) fn disabled_config(reply: &Value, injected: Option<Value>) -> Option<Value> {
@@ -57,7 +58,7 @@ pub(super) fn disabled_config(reply: &Value, injected: Option<Value>) -> Option<
                 .entry(name.clone())
                 .or_insert_with(|| json!({"enabled":false}));
             for transport in ["command", "url"] {
-                if let Some(value) = server.get(transport).and_then(Value::as_str) {
+                if let Some(value) = server.text(transport) {
                     if value.len() > 4096 {
                         return None;
                     }

@@ -9,11 +9,12 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::SagePalette;
+use crate::ui::tinted_icon;
 
 pub(super) use super::context_menu::nav_icon_btn;
 use super::omnibox::{UrlSecurityKind, url_security_kind};
 use super::{BrowserPane, DeviceViewport};
-use crate::ui::Labeled as _;
+use crate::ui::{KeyboardStop as _, Labeled as _};
 
 pub(super) fn current_security_kind(pane: &BrowserPane) -> UrlSecurityKind {
     if matches!(pane.surface, super::EngineSurface::Error(_))
@@ -72,7 +73,7 @@ pub(super) fn render_toolbar(
     };
     let sec_icon = render_security_icon(security, sec_size, sec_color);
     let reload_or_stop = if loading {
-        nav_icon_btn("browser-stop", IconName::Close, "Stop loading", true, p)
+        nav_icon_btn("browser-reload", IconName::Close, "Stop loading", true, p)
             .debug_selector(|| "browser-stop".into())
             .on_click(cx.listener(|this, _, _, cx| this.stop_loading(cx)))
     } else {
@@ -100,6 +101,7 @@ pub(super) fn render_toolbar(
     let show_sec_badge = pane.url_focused
         || pane.url_dirty
         || pane.omnibox.site_info_open
+        || pane.site_info_focus.is_focused(window)
         || security != UrlSecurityKind::SecureHttps;
     let ask_pill = super::comment_ui::render_ask_harness_pill(pane, p, cx);
     let nav_hist_btn =
@@ -109,7 +111,8 @@ pub(super) fn render_toolbar(
          on: bool,
          on_nav: fn(&mut BrowserPane, &mut Context<BrowserPane>),
          on_menu: fn(&mut BrowserPane, &mut Context<BrowserPane>)| {
-            nav_icon_btn(id, icon, tip, on, p).when(on, |d| {
+            let button = nav_icon_btn(id, icon, tip, on, p).debug_selector(move || id.into());
+            button.when(on, |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| on_nav(this, cx)))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -161,9 +164,6 @@ pub(super) fn render_toolbar(
                 .bg(p.composer)
                 .border_1()
                 .border_color(p.hairline_strong)
-                .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                    this.on_toolbar_url_key_down(ev, window, cx);
-                }))
                 .when(show_sec_badge, |bar| {
                     bar.child(
                         div()
@@ -178,11 +178,16 @@ pub(super) fn render_toolbar(
                             .cursor_pointer()
                             .hover(|h| h.bg(p.row_hover))
                             .labeled("Site information")
+                            .track_focus(&pane.site_info_focus)
+                            .keyboard_stop(&p)
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.url_focused = false;
-                                window.focus(&this.pane_focus, cx);
                                 this.omnibox.site_info_open = !this.omnibox.site_info_open;
+                                if this.omnibox.site_info_open {
+                                    this.menu_opener = this.site_info_focus.clone();
+                                    window.focus(&this.menu_focus, cx);
+                                }
                                 this.menu_open = false;
                                 this.autofill_open = false;
                                 this.omnibox.open = false;
@@ -202,6 +207,11 @@ pub(super) fn render_toolbar(
                 .child(
                     div()
                         .id("browser-url-input-wrap")
+                        .capture_key_down(cx.listener(
+                            |this, ev: &gpui::KeyDownEvent, window, cx| {
+                                this.on_toolbar_url_key_down(ev, window, cx);
+                            },
+                        ))
                         .relative()
                         .flex_1()
                         .min_w_0()
@@ -271,12 +281,12 @@ pub(super) fn render_toolbar(
         .children(super::downloads_ui::render_downloads_toolbar_button(
             pane, p, cx,
         ))
-        .child({
-            let focused = pane.menu_trigger_focus.is_focused(window);
+        .child(
             div()
                 .id("browser-menu-trigger")
                 .debug_selector(|| "browser-menu-trigger".into())
                 .track_focus(&pane.menu_trigger_focus)
+                .button_stop("More options", &p)
                 .size(px(28.0))
                 .rounded(px(6.0))
                 .flex()
@@ -285,17 +295,10 @@ pub(super) fn render_toolbar(
                 .cursor_pointer()
                 .hover(|h| h.bg(p.row_hover))
                 .when(pane.menu_open, |d| d.bg(p.row_selected))
-                .when(focused && !pane.menu_open, |d| {
-                    d.border_1().border_color(p.accent)
-                })
                 .when(!pane.menu_open, |d| {
                     d.tooltip(|win, cx| Tooltip::new("More options").build(win, cx))
                 })
-                .child(
-                    Icon::new(IconName::Ellipsis)
-                        .size(px(14.0))
-                        .text_color(p.text_secondary),
-                )
+                .child(tinted_icon(IconName::Ellipsis, 14.0, p.text_secondary))
                 .on_click(cx.listener(|this, _, win, cx| {
                     this.menu_open = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
                         "browser-menu",
@@ -304,9 +307,13 @@ pub(super) fn render_toolbar(
                         cx,
                     );
                     this.autofill_open = false;
+                    if this.menu_open {
+                        this.menu_opener = this.menu_trigger_focus.clone();
+                        win.focus(&this.menu_focus, cx);
+                    }
                     cx.notify();
-                }))
-        });
+                })),
+        );
     bar.into_any_element()
 }
 
@@ -370,11 +377,7 @@ pub(super) fn render_device_bar(
                         .border_color(p.hairline)
                         .hover(|h| h.bg(p.row_hover))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_rotate(cx)))
-                        .child(
-                            Icon::new(IconName::RotateCw)
-                                .size(px(12.0))
-                                .text_color(p.text_body),
-                        )
+                        .child(tinted_icon(IconName::RotateCw, 12.0, p.text_body))
                         .child(
                             div()
                                 .text_size(px(11.5))

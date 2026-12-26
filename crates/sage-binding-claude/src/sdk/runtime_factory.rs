@@ -9,7 +9,7 @@ use super::{
     },
     ClaudeSdkRuntime, Steering,
 };
-use sage_acp_core::{AdapterRuntimeError, NativeRuntime, RuntimeFactory};
+use sage_acp_core::{AdapterRuntimeError, NativeRuntime, OrAdapterError, RuntimeFactory};
 
 pub struct ClaudeSdkRuntimeFactory {
     pub binding: Arc<AdmittedClaudeSdkBinding>,
@@ -23,9 +23,7 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Result<NativeRuntime, AdapterRuntimeError> {
-        self.binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        self.binding.revalidate().or_launch_unavailable()?;
         let usage = Arc::new(sage_acp_protocol::usage::UsageCell::default());
         if let Some(snapshot) = super::super::known_usage(&self.binding) {
             usage.replace(snapshot);

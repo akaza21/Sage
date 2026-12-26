@@ -1,258 +1,147 @@
+use crate::process_driver::mailbox::ReceiveMode;
 use crate::{
-    DriverClock, DriverError, HostError, NonfatalRefusal, PreparedProcessWrite,
-    ProjectIntentAuthority, SqliteAdapterBatchJournal, TeardownCause,
+    DriverClock, DriverError, HostError, PreparedProcessWrite, ProjectIntentAuthority,
+    ReaderTerminal, TeardownCause,
+    process_driver::{WorkerEnvelope, live_worker::boxed},
 };
-use sage_acp_core::{HarnessAdapter, ResourceMapper};
-use sage_acp_store::AdapterTurnCursor;
 
 use super::super::{
-    ControlMessage, DriverStep, FirstTurnWorkerContext, FirstTurnWorkerState, RunnerAction,
-    RunnerExit, StdinTransport,
-    classification::log_unexpected_mailbox,
-    configuration::{PendingConfig, fail_pending_config, handle_worker},
-    failed, process_tail,
+    ControlMessage, DriverMailbox, DriverStep, FirstTurnWorkerContext, FirstTurnWorkerState,
+    HarnessProcess, RunnerStep,
+    classification::{control_kind, log_unexpected_mailbox},
+    configuration::{PendingConfig, handle_worker, settle_refusal},
+    failed, process_exit, process_tail,
 };
 use super::wait_deadline;
-use crate::process_driver::live_worker::boxed;
 
-pub(super) async fn step<A, R, T, Auth, C>(
-    mut active: Box<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>,
+enum Next {
+    Continue,
+    Worker(Box<WorkerEnvelope>),
+    Reconcile,
+    Fail,
+    Lost,
+}
+
+pub(super) async fn step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    mut active: Box<PreparedProcessWrite<H>>,
     context: &FirstTurnWorkerContext<Auth>,
     pending_config: &mut Option<PendingConfig>,
     eof_deadline_millis: &mut Option<i64>,
-) -> Result<(RunnerAction<A, R, T, C>, Option<AdapterTurnCursor>), RunnerExit<A, R, T, C>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
+) -> RunnerStep<H> {
+    let next = next_step(&mut active, context, pending_config, eof_deadline_millis).await;
+    if matches!(next, Next::Reconcile) {
+        boxed(|| process_exit::reconcile(&mut active, context)).await;
+    }
+    let state = FirstTurnWorkerState::Active(active);
+    match next {
+        Next::Worker(envelope) => handle_worker(state, context, *envelope, pending_config).await,
+        Next::Lost => {
+            drop(pending_config.take());
+            Err(failed(state))
+        }
+        Next::Fail | Next::Reconcile => Err(failed(state)),
+        Next::Continue => Ok((state, None)),
+    }
+}
+
+async fn next_step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
+    active: &mut PreparedProcessWrite<H>,
+    context: &FirstTurnWorkerContext<Auth>,
+    pending_config: &mut Option<PendingConfig>,
+    eof_deadline_millis: &mut Option<i64>,
+) -> Next {
     let started = std::time::Instant::now();
-    if active.turn.driver.title_poll_deadline_millis().is_some()
-        && active.turn.driver.poll_title().is_err()
-    {
-        fail_pending_config(pending_config, HostError::RecoveryRequired);
-        return Err(failed(FirstTurnWorkerState::Active(active)));
+    let clock = context.clock.as_ref();
+    let mailbox = context.mailbox.as_ref();
+    let title_tick = active.turn.driver.title_poll_deadline_millis();
+    if title_tick.is_some() && active.turn.driver.poll_title().is_err() {
+        return Next::Fail;
     }
     if active.stdout_allowed() {
+        let deadline = turn_deadline(active, pending_config, *eof_deadline_millis, None, clock);
         return match active
             .turn
             .driver
-            .run_next_step_until(
-                context.mailbox.as_ref(),
-                wait_deadline(
-                    pending_config,
-                    [
-                        *eof_deadline_millis,
-                        active.turn.driver.pending_exit_deadline_millis(),
-                        active.pending_steer_deadline_millis(context.clock.as_ref()),
-                    ],
-                    context.clock.as_ref(),
-                ),
-            )
+            .run_next_step_until(mailbox, deadline)
             .await
         {
-            Ok(DriverStep::Progress(..)) => Ok((
-                RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                None,
-            )),
-            Ok(DriverStep::YieldWorker { envelope, .. }) => Ok(handle_worker(
-                FirstTurnWorkerState::Active(active),
-                context,
-                envelope,
-                pending_config,
-            )
-            .await),
-            Err(DriverError::Refused(NonfatalRefusal::ConfigMutation)) => {
-                let Some(config) = pending_config.take() else {
-                    return Err(failed(FirstTurnWorkerState::Active(active)));
-                };
-                config.complete(Err(HostError::ConfigMutationRejected));
-                Ok((
-                    RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                    None,
-                ))
+            Ok(DriverStep::Progress(..)) => Next::Continue,
+            Ok(DriverStep::YieldWorker { envelope, .. }) => Next::Worker(Box::new(envelope)),
+            Err(DriverError::Refused(refusal)) if settle_refusal(pending_config, refusal) => {
+                Next::Continue
             }
-            Err(DriverError::Refused(NonfatalRefusal::GoalMutation)) => {
-                let Some(config) = pending_config.take() else {
-                    return Err(failed(FirstTurnWorkerState::Active(active)));
-                };
-                config.complete(Err(HostError::GoalMutationRejected));
-                Ok((
-                    RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                    None,
-                ))
-            }
-            Err(DriverError::Refused(NonfatalRefusal::SignIn)) => Ok((
-                RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                None,
-            )),
-            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit)) => Err(boxed(|| {
-                super::super::process_exit::reconcile(*active, context, pending_config)
-            })
-            .await),
+            Err(DriverError::Refused(_)) => Next::Fail,
+            Err(DriverError::TeardownRequired(TeardownCause::ProcessExit)) => Next::Reconcile,
             Err(DriverError::Tree) if active.turn.driver.terminal_outcome().is_some() => {
-                Err(boxed(|| {
-                    super::super::process_exit::reconcile(*active, context, pending_config)
-                })
-                .await)
+                Next::Reconcile
             }
             Err(_) if active.has_durable_terminal() => {
-                match context.mailbox.wait_control_until(
-                    wait_deadline(
-                        pending_config,
-                        [
-                            *eof_deadline_millis,
-                            active.turn.driver.pending_exit_deadline_millis(),
-                            active.pending_steer_deadline_millis(context.clock.as_ref()),
-                        ],
-                        context.clock.as_ref(),
-                    ),
-                    context.clock.as_ref(),
-                ) {
-                    Ok(Some(ControlMessage::Worker(envelope))) => Ok(handle_worker(
-                        FirstTurnWorkerState::Active(active),
-                        context,
-                        envelope,
-                        pending_config,
-                    )
-                    .await),
-                    Ok(Some(message)) if process_tail(&message) => Ok((
-                        RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                        None,
-                    )),
-                    Ok(None) if pending_config.is_some() || active.steer_pending() => Ok((
-                        RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                        None,
-                    )),
-                    _ => Err(failed(FirstTurnWorkerState::Active(active))),
+                let deadline =
+                    turn_deadline(active, pending_config, *eof_deadline_millis, None, clock);
+                match mailbox.wait_until(ReceiveMode::Control, deadline, clock) {
+                    Ok(Some(ControlMessage::Worker(envelope))) => Next::Worker(Box::new(envelope)),
+                    Ok(Some(message)) if process_tail(&message) => Next::Continue,
+                    Ok(None) if pending_config.is_some() || active.steer_pending() => {
+                        Next::Continue
+                    }
+                    _ => Next::Lost,
                 }
             }
             Err(error) => {
-                fail_pending_config(pending_config, HostError::RecoveryRequired);
                 tracing::warn!(
                     activation_checkpoint = "live_runner.drive.active_stdout",
                     ?error,
                     "ACP live runner failed while awaiting stdout"
                 );
-                Err(failed(FirstTurnWorkerState::Active(active)))
+                Next::Fail
             }
         };
     }
     let title_tick = active.turn.driver.title_poll_deadline_millis();
-    let deadline = wait_deadline(
+    let deadline = turn_deadline(
+        active,
         pending_config,
-        [
-            *eof_deadline_millis,
-            active.turn.driver.pending_exit_deadline_millis(),
-            active.pending_steer_deadline_millis(context.clock.as_ref()),
-            title_tick,
-        ],
-        context.clock.as_ref(),
+        *eof_deadline_millis,
+        title_tick,
+        clock,
     );
-    let next = if active.awaiting_write_observation() {
-        context
-            .mailbox
-            .wait_write_observation_until(deadline, context.clock.as_ref())
+    let mode = if active.awaiting_write_observation() {
+        ReceiveMode::WriteObservation
     } else {
-        context
-            .mailbox
-            .wait_next_until(deadline, context.clock.as_ref())
+        ReceiveMode::All
     };
-    match next {
-        Ok(Some(ControlMessage::Worker(envelope))) => Ok(handle_worker(
-            FirstTurnWorkerState::Active(active),
-            context,
-            envelope,
-            pending_config,
-        )
-        .await),
-        Ok(Some(message)) if active.has_durable_terminal() && process_tail(&message) => Ok((
-            RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-            None,
-        )),
-        Ok(None) => {
-            match settle_due_exit(
-                &mut active,
-                context.mailbox.as_ref(),
-                context.clock.as_ref(),
-            )
-            .await
-            {
-                Some(
-                    Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-                    | Err(DriverError::Tree),
-                ) if active.turn.driver.terminal_outcome().is_some() => Err(boxed(|| {
-                    super::super::process_exit::reconcile(*active, context, pending_config)
-                })
-                .await),
-                Some(Err(_)) | Some(Ok(())) => Err(failed(FirstTurnWorkerState::Active(active))),
-                None if pending_config.is_some()
-                    || eof_deadline_millis.is_some()
-                    || active.steer_pending()
-                    || title_tick.is_some() =>
-                {
-                    Ok((
-                        RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                        None,
-                    ))
-                }
-                None => Err(failed(FirstTurnWorkerState::Active(active))),
-            }
+    match mailbox.wait_until(mode, deadline, clock) {
+        Ok(Some(ControlMessage::Worker(envelope))) => Next::Worker(Box::new(envelope)),
+        Ok(Some(message)) if active.has_durable_terminal() && process_tail(&message) => {
+            Next::Continue
         }
-        Ok(Some(ControlMessage::ReaderTerminal(crate::ReaderTerminal::Eof))) => {
-            match active
-                .turn
-                .driver
-                .observe_reader_eof(context.clock.now_millis())
-                .await
+        Ok(None) => match settle_due_exit(active, mailbox, clock).await {
+            Some(Ok(())) => Next::Lost,
+            Some(Err(error)) => after_exit(active, Err(error)),
+            None if pending_config.is_some()
+                || eof_deadline_millis.is_some()
+                || active.steer_pending()
+                || title_tick.is_some() =>
             {
-                Ok(()) => {
-                    *eof_deadline_millis = active.turn.driver.pending_exit_deadline_millis();
-                    Ok((
-                        RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                        None,
-                    ))
-                }
-                Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-                | Err(DriverError::Tree)
-                    if active.turn.driver.terminal_outcome().is_some() =>
-                {
-                    Err(boxed(|| {
-                        super::super::process_exit::reconcile(*active, context, pending_config)
-                    })
-                    .await)
-                }
-                Err(_) => Err(failed(FirstTurnWorkerState::Active(active))),
+                Next::Continue
             }
+            None => Next::Lost,
+        },
+        Ok(Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof))) => {
+            let now_millis = clock.now_millis();
+            let observed = active.turn.driver.observe_reader_eof(now_millis).await;
+            if observed.is_ok() {
+                *eof_deadline_millis = active.turn.driver.pending_exit_deadline_millis();
+            }
+            after_exit(active, observed)
         }
         Ok(Some(ControlMessage::ProcessExit(exit))) => {
-            match active
-                .turn
-                .driver
-                .observe_process_exit(exit, context.clock.now_millis())
-                .await
-            {
-                Ok(()) => Ok((
-                    RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
-                    None,
-                )),
-                Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
-                | Err(DriverError::Tree)
-                    if active.turn.driver.terminal_outcome().is_some() =>
-                {
-                    Err(boxed(|| {
-                        super::super::process_exit::reconcile(*active, context, pending_config)
-                    })
-                    .await)
-                }
-                Err(_) => Err(failed(FirstTurnWorkerState::Active(active))),
-            }
+            let now_millis = clock.now_millis();
+            let driver = &mut active.turn.driver;
+            let observed = driver.observe_process_exit(exit, now_millis).await;
+            after_exit(active, observed)
         }
         result => {
-            fail_pending_config(pending_config, HostError::RecoveryRequired);
             log_unexpected_mailbox("live_runner.drive.active_control", &result);
             crate::prompt_diagnostics::failed(
                 "runner.awaiting_write_observation",
@@ -264,7 +153,7 @@ where
                         .as_ref()
                         .ok()
                         .and_then(|message| message.as_ref())
-                        .map(super::super::classification::control_kind),
+                        .map(control_kind),
                     "stdout_allowed",
                     active.stdout_allowed(),
                     "ready_for_write",
@@ -273,22 +162,47 @@ where
                     active.turn.driver.terminal_outcome(),
                 ),
             );
-            Err(failed(FirstTurnWorkerState::Active(active)))
+            Next::Fail
         }
     }
 }
 
-async fn settle_due_exit<A, R, T, C>(
-    active: &mut PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
-    mailbox: &super::super::super::DriverMailbox,
+fn after_exit<H: HarnessProcess>(
+    active: &PreparedProcessWrite<H>,
+    observed: Result<(), DriverError>,
+) -> Next {
+    match observed {
+        Ok(()) => Next::Continue,
+        Err(DriverError::TeardownRequired(TeardownCause::ProcessExit) | DriverError::Tree)
+            if active.turn.driver.terminal_outcome().is_some() =>
+        {
+            Next::Reconcile
+        }
+        Err(_) => Next::Lost,
+    }
+}
+
+fn turn_deadline<H: HarnessProcess>(
+    active: &PreparedProcessWrite<H>,
+    pending_config: &Option<PendingConfig>,
+    eof_deadline_millis: Option<i64>,
+    title_tick: Option<i64>,
     clock: &dyn DriverClock,
-) -> Option<Result<(), DriverError>>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: crate::ProcessTreeControl,
-{
+) -> Option<i64> {
+    let deadlines = [
+        eof_deadline_millis,
+        active.turn.driver.pending_exit_deadline_millis(),
+        active.pending_steer_deadline_millis(clock),
+        title_tick,
+    ];
+    wait_deadline(pending_config, deadlines, clock)
+}
+
+async fn settle_due_exit<H: HarnessProcess>(
+    active: &mut PreparedProcessWrite<H>,
+    mailbox: &DriverMailbox,
+    clock: &dyn DriverClock,
+) -> Option<Result<(), DriverError>> {
     let deadline = active.turn.driver.pending_exit_deadline_millis()?;
     if clock.now_millis() < deadline {
         return None;

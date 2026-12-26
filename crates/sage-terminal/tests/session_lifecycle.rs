@@ -1,33 +1,17 @@
 mod common;
 
 use std::{
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
-use base64::Engine;
 use common::TestAuthority;
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId};
 use sage_terminal::{
-    INPUT_BYTES, MAX_COLUMNS, MAX_PER_CHAT, MAX_ROWS, TerminalError, TerminalEventSink,
-    TerminalHandle, TerminalOutputPushEvent, TerminalRevision, TerminalSessionPort,
+    INPUT_BYTES, MAX_COLUMNS, MAX_PER_CHAT, MAX_ROWS, TerminalError, TerminalHandle,
+    TerminalRevision, TerminalSessionPort,
 };
 use sage_test_support::{temp_dir::TestTempDir, test_wait::HANG_GUARD};
-
-#[derive(Default)]
-struct RecordingSink(Mutex<Vec<u8>>);
-impl RecordingSink {
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
-    }
-}
-impl TerminalEventSink for RecordingSink {
-    fn emit_output(&self, event: TerminalOutputPushEvent) {
-        if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(&event.bytes_base64) {
-            self.0.lock().unwrap().extend_from_slice(&decoded);
-        }
-    }
-}
 
 async fn until<T>(label: &str, mut ready: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + HANG_GUARD;
@@ -38,10 +22,6 @@ async fn until<T>(label: &str, mut ready: impl FnMut() -> Option<T>) -> T {
         assert!(Instant::now() < deadline, "{label}");
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-}
-
-async fn wait_for_text(sink: &RecordingSink, needle: &str) {
-    until(needle, || sink.text().contains(needle).then_some(())).await;
 }
 
 fn pid_alive(pid: u32) -> bool {
@@ -69,12 +49,8 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
     let auth = TestAuthority::new(temp.path().to_path_buf(), chat.clone());
     let scope = auth.scope(Some(chat));
     let port = TerminalSessionPort::desktop();
-    let sink = Arc::new(RecordingSink::default());
 
-    let c = port
-        .create(&auth, &scope, 80, 24, Some(Arc::clone(&sink) as _), None)
-        .await
-        .unwrap();
+    let c = port.create(&auth, &scope, 80, 24, None).await.unwrap();
     assert!(!c.shell_path.is_empty() && port.active_session_count().unwrap() == 1);
     #[cfg(windows)]
     assert!(
@@ -99,7 +75,18 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
     port.write_input(&auth, &scope, c.handle, env_cmd)
         .await
         .unwrap();
-    wait_for_text(&sink, "ENV_1_DONE").await;
+    let deadline = Instant::now() + HANG_GUARD;
+    loop {
+        let page = port
+            .read_output(&auth, &scope, c.handle, 0, false)
+            .await
+            .unwrap();
+        if String::from_utf8_lossy(&page.bytes).contains("ENV_1_DONE") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the shell did not answer");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     let dumped = std::fs::read_to_string(&env_file).unwrap();
     let keys: Vec<String> = dumped
         .lines()
@@ -122,12 +109,6 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
             "parent env var {forbidden} leaked into terminal child"
         );
     }
-    let page = port
-        .read_output(&auth, &scope, c.handle, 0, false)
-        .await
-        .unwrap();
-    assert!(String::from_utf8_lossy(&page.bytes).contains("ENV_1_DONE"));
-
     let pid_file = temp.path().join("child.pid");
     let spawn_cmd = if cfg!(windows) {
         "Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command','$PID | Set-Content child.pid; Start-Sleep 600'\r\n"
@@ -145,7 +126,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
             .ok()
     })
     .await;
-    port.close(&auth, &scope, c.handle).await.unwrap();
+    port.terminate_session(&scope, c.handle).unwrap();
     assert_eq!(port.active_session_count().unwrap(), 0);
     assert_eq!(
         port.read_output(&auth, &scope, c.handle, 0, false).await,
@@ -158,7 +139,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
 
     // Clean exit path reports Ended on subsequent input, and shell override is honored.
     let c2 = port
-        .create(&auth, &scope, 80, 24, None, Some("cmd"))
+        .create(&auth, &scope, 80, 24, Some("cmd"))
         .await
         .unwrap();
     #[cfg(windows)]
@@ -205,7 +186,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
         assert!(Instant::now() < end_deadline, "shell did not report Ended");
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    port.close(&auth, &scope, c2.handle).await.unwrap();
+    port.terminate_session(&scope, c2.handle).unwrap();
 }
 
 #[tokio::test]
@@ -218,32 +199,18 @@ async fn bounds_isolation_reader_exclusivity_capacity_and_shutdown() {
 
     for (cols, rows) in [(0, 24), (80, 0), (MAX_COLUMNS + 1, 24), (80, MAX_ROWS + 1)] {
         assert_eq!(
-            port.create(&auth, &chat_scope, cols, rows, None, None)
-                .await,
+            port.create(&auth, &chat_scope, cols, rows, None).await,
             Err(TerminalError::InvalidDimensions)
         );
     }
     assert_eq!(
-        port.create(
-            &auth,
-            &auth.scope(Some(SageChatId::new())),
-            80,
-            24,
-            None,
-            None
-        )
-        .await,
+        port.create(&auth, &auth.scope(Some(SageChatId::new())), 80, 24, None)
+            .await,
         Err(TerminalError::InvalidScope)
     );
 
-    let chat_t = port
-        .create(&auth, &chat_scope, 80, 24, None, None)
-        .await
-        .unwrap();
-    let ws_t = port
-        .create(&auth, &ws_scope, 80, 24, None, None)
-        .await
-        .unwrap();
+    let chat_t = port.create(&auth, &chat_scope, 80, 24, None).await.unwrap();
+    let ws_t = port.create(&auth, &ws_scope, 80, 24, None).await.unwrap();
     assert_eq!(
         port.write_input(&auth, &chat_scope, chat_t.handle, "")
             .await,
@@ -295,26 +262,24 @@ async fn bounds_isolation_reader_exclusivity_capacity_and_shutdown() {
 
     port.close_chat(&auth.project, &chat).unwrap();
     assert_eq!(port.active_session_count().unwrap(), 1);
-    port.close(&auth, &ws_scope, ws_t.handle).await.unwrap();
+    port.terminate_session(&ws_scope, ws_t.handle).unwrap();
 
     for _ in 0..MAX_PER_CHAT {
-        port.create(&auth, &chat_scope, 80, 24, None, None)
-            .await
-            .unwrap();
+        port.create(&auth, &chat_scope, 80, 24, None).await.unwrap();
     }
     assert_eq!(
-        port.create(&auth, &chat_scope, 80, 24, None, None).await,
+        port.create(&auth, &chat_scope, 80, 24, None).await,
         Err(TerminalError::Capacity)
     );
     auth.generation.store(1, Ordering::SeqCst);
     assert_eq!(
-        port.create(&auth, &chat_scope, 80, 24, None, None).await,
+        port.create(&auth, &chat_scope, 80, 24, None).await,
         Err(TerminalError::InvalidScope)
     );
     port.project_changed(&auth.project, ProjectGeneration::new(1).unwrap())
         .unwrap();
     assert_eq!(port.active_session_count().unwrap(), 0);
-    port.create(&auth, &auth.scope(None), 80, 24, None, None)
+    port.create(&auth, &auth.scope(None), 80, 24, None)
         .await
         .unwrap();
     port.shutdown().unwrap();
