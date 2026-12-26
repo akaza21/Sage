@@ -154,6 +154,19 @@ fn every_schema_upgrades_with_its_rows_and_a_verified_backup() {
 }
 
 #[test]
+fn early_versions_upgrade_with_their_own_marker() {
+    for version in 1..=4 {
+        let mut connection = Connection::open_in_memory().unwrap();
+        upgrade(&mut connection, version).unwrap();
+        connection
+            .pragma_update(None, "user_version", version)
+            .unwrap();
+        upgrade(&mut connection, LATEST_VERSION).unwrap();
+        assert_current(&connection, &format!("source v{version}"));
+    }
+}
+
+#[test]
 fn a_failed_upgrade_rolls_back_and_the_retry_succeeds() {
     for (version, failpoint) in [
         (5, "v6-schema"),
