@@ -134,6 +134,10 @@ pub enum HostRequest {
         project_id: String,
         chat_id: String,
         target_turn_id: String,
+        #[serde(default)]
+        restore_files: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message_id: Option<String>,
     },
     ListOpenRequests,
     ResolvePermission {
@@ -278,7 +282,20 @@ pub enum HostResponse {
         upload_id: String,
         complete: bool,
     },
+    ChatRewound {
+        summary: Option<String>,
+        access_mode: Option<SessionAccessMode>,
+        pictures: Vec<WireRewoundPicture>,
+    },
     HostStatus(HostStatusResponse),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireRewoundPicture {
+    pub media_type: String,
+    #[serde(with = "crate::b64_bytes")]
+    pub bytes: Vec<u8>,
 }
 
 impl PartialEq for HostResponse {

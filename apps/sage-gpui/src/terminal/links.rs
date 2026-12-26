@@ -11,7 +11,7 @@ use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::{RemoteOsKind, RemotePath};
 use sage_host_protocol::rpc::WorkspacePathClass;
 
-pub use self::osc7::{RemoteOsc7Scanner, parse_osc7_remote_path};
+pub use self::osc7::{RemoteOsc7Scanner, parse_osc7_remote_path, parse_osc7_remote_path_for_host};
 use super::cells::line_text;
 use super::events::TerminalEventListener;
 use crate::state::WorkbenchState;

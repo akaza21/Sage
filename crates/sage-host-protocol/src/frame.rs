@@ -143,6 +143,19 @@ impl WireFrame {
             Self::RpcRequest {
                 payload: HostRequest::StagePromptAttachment { .. },
                 ..
+            }
+            | Self::RpcResponse {
+                result:
+                    Ok(
+                        HostResponse::ChatPage(_)
+                        | HostResponse::ResyncSnapshot(_)
+                        | HostResponse::Bootstrap(_)
+                        | HostResponse::WorkspaceOp(_)
+                        | HostResponse::GitOp(_)
+                        | HostResponse::ArtifactOp(_)
+                        | HostResponse::ChatRewound { .. },
+                    ),
+                ..
             } => MAX_UPLOAD_FRAME_BYTES,
             _ => MAX_RPC_FRAME_BYTES,
         }

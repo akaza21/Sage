@@ -8,13 +8,21 @@ const MAX_OSC7_TAIL_BYTES: usize = 4096;
 #[derive(Default)]
 pub struct RemoteOsc7Scanner {
     tail: Vec<u8>,
+    own_hostname: Option<String>,
 }
 
 impl RemoteOsc7Scanner {
+    pub fn for_host(own_hostname: Option<String>) -> Self {
+        Self {
+            tail: Vec::new(),
+            own_hostname,
+        }
+    }
+
     pub fn push(&mut self, chunk: &[u8], os: RemoteOsKind) -> Option<RemotePath> {
         let mut buf = std::mem::take(&mut self.tail);
         buf.extend_from_slice(chunk);
-        let (latest, keep_from) = scan_osc7_remote_buffer(&buf, os);
+        let (latest, keep_from) = scan_osc7_remote_buffer(&buf, os, self.own_hostname.as_deref());
         if let Some(start) = keep_from {
             let rem = &buf[start..];
             if rem.len() <= MAX_OSC7_TAIL_BYTES {
@@ -26,15 +34,26 @@ impl RemoteOsc7Scanner {
 }
 
 /// Parses an OSC 7 `file://...` URI into an opaque `RemotePath` using `RemoteOsKind` rules,
-/// rejecting non-local hosts, UNC paths, NUL bytes, and non-`file` schemes.
+/// accepting an empty host, `localhost`, or the local machine's hostname, while rejecting
+/// other hostnames, UNC paths, NUL bytes, and non-`file` schemes.
 pub fn parse_osc7_remote_path(raw_uri: &str, os: RemoteOsKind) -> Option<RemotePath> {
+    let local_name = sage_acp_core::detect_local_device_name();
+    parse_osc7_remote_path_for_host(raw_uri, os, Some(local_name.as_str()))
+}
+
+/// Parses an OSC 7 `file://...` URI allowing empty host, `localhost`, or `own_hostname`
+/// (matching either the full name or short label before `.`), rejecting any other host.
+pub fn parse_osc7_remote_path_for_host(
+    raw_uri: &str,
+    os: RemoteOsKind,
+    own_hostname: Option<&str>,
+) -> Option<RemotePath> {
     let parsed = url::Url::parse(raw_uri.trim()).ok()?;
     if parsed.scheme() != "file" {
         return None;
     }
     if let Some(host) = parsed.host_str()
-        && !host.is_empty()
-        && !host.eq_ignore_ascii_case("localhost")
+        && !osc7_host_matches_machine(host, own_hostname)
     {
         return None;
     }
@@ -87,7 +106,23 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-fn scan_osc7_remote_buffer(bytes: &[u8], os: RemoteOsKind) -> (Option<RemotePath>, Option<usize>) {
+fn osc7_host_matches_machine(host: &str, own_hostname: Option<&str>) -> bool {
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let Some(own) = own_hostname.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let host_short = host.split('.').next().unwrap_or(host);
+    let own_short = own.split('.').next().unwrap_or(own);
+    host.eq_ignore_ascii_case(own) || host_short.eq_ignore_ascii_case(own_short)
+}
+
+fn scan_osc7_remote_buffer(
+    bytes: &[u8],
+    os: RemoteOsKind,
+    own_hostname: Option<&str>,
+) -> (Option<RemotePath>, Option<usize>) {
     const PREFIX: &[u8] = b"\x1b]7;";
     let mut latest: Option<RemotePath> = None;
     let mut i = 0;
@@ -132,7 +167,7 @@ fn scan_osc7_remote_buffer(bytes: &[u8], os: RemoteOsKind) -> (Option<RemotePath
         }
         if end > start
             && let Ok(raw_uri) = std::str::from_utf8(&bytes[start..end])
-            && let Some(rp) = parse_osc7_remote_path(raw_uri, os)
+            && let Some(rp) = parse_osc7_remote_path_for_host(raw_uri, os, own_hostname)
         {
             latest = Some(rp);
         }

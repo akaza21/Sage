@@ -378,3 +378,105 @@ fn remote_browser_tab_id_collision_is_rejected_contract(cx: &mut TestAppContext)
         assert_eq!(s.remote_browser_lease_host(local_tab_id + 99), None);
     });
 }
+
+#[gpui::test]
+fn remote_unsent_picture_not_duplicated_across_resyncs_and_failed_send_reuses_intent_id(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_dir("resync-unsent-dedup");
+    let rt = BackendRuntime::open_in(dir.clone()).expect("open runtime");
+    let _guard = RuntimeGuard(rt.clone(), dir);
+
+    let iid = HostInstanceId::new();
+    let remote = HostId::Remote(iid);
+    let rec = sample_record(iid, "Pic Box", SessionAccessMode::WorkspaceWrite);
+    rt.upsert_remote_host(rec).expect("upsert");
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.switch_host(remote, cx);
+        let snap = ResyncSnapshot {
+            bootstrap: sample_bootstrap("rem-pic-1", "Pic Chat"),
+            open_requests: Vec::new(),
+            visible_pages: Vec::new(),
+            harnesses: Vec::new(),
+            repo_state: None,
+            active_browser_tabs: Vec::new(),
+            event_log_id: Uuid::new_v4(),
+            event_seq: 1,
+        };
+        // Persist a picture-only unsent draft for the remote chat before first resync.
+        let tiny_png = vec![137u8, 80, 78, 71, 13, 10, 26, 10];
+        let att_body = serde_json::json!({
+            "label": "shot.png",
+            "kind": "image",
+            "content": "",
+            "size": tiny_png.len(),
+            "image": [
+                sage_acp_protocol::intent::ImageMediaType::Png,
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &tiny_png)
+            ],
+        })
+        .to_string();
+        s.runtime
+            .settings()
+            .save_unsent_work([
+                sage_workbench_store::UnsentWorkRow {
+                    chat_id: "rem-pic-1".into(),
+                    part: "host".into(),
+                    body: Some(iid.to_string()),
+                },
+                sage_workbench_store::UnsentWorkRow {
+                    chat_id: "rem-pic-1".into(),
+                    part: "attachment:att-1".into(),
+                    body: Some(att_body),
+                },
+            ])
+            .unwrap();
+
+        // Two resyncs in a row must keep exactly 1 restored picture, never 2.
+        s.apply_remote_resync_snapshot(iid, snap.clone(), cx);
+        s.apply_remote_resync_snapshot(iid, snap, cx);
+        assert_eq!(s.attachments_for("rem-pic-1").len(), 1);
+
+        // Failed send preserves client_intent_id across retry with unchanged prompt.
+        let snap_send = PendingSendSnapshot {
+            raw_draft: "run once".into(),
+            attachments: Vec::new(),
+            chips: Vec::new(),
+        };
+        s.pending_sends
+            .insert("rem-pic-1".into(), snap_send.clone());
+        let first_intent = "intent-stable-123".to_owned();
+        s.pending_send_turns.insert(
+            "rem-pic-1".into(),
+            sage_gpui::state::PendingSendTurn {
+                prompt_text: "run once".into(),
+                display_text: "run once".into(),
+                images: Vec::new(),
+                started_at: std::time::Instant::now(),
+                created_at_ms: 1,
+                client_intent_id: first_intent.clone(),
+                sending: true,
+                baseline_turn_count: 0,
+                baseline_latest_turn_id: None,
+            },
+        );
+        s.handle_host_event_envelope(
+            HostEventEnvelope {
+                host_id: remote,
+                event: HostEvent::SendFailed {
+                    chat_id: "rem-pic-1".into(),
+                    prompt: "run once".into(),
+                    error: "connection dropped".into(),
+                },
+            },
+            cx,
+        );
+        assert_eq!(
+            s.failed_send_intent_for("rem-pic-1"),
+            Some(&("run once".to_owned(), first_intent))
+        );
+    });
+}

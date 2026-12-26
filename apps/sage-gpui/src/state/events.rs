@@ -287,7 +287,13 @@ impl WorkbenchState {
             }
             BackendEvent::RepoStateChanged { project_id } => match project_id {
                 Some(project_id) => {
-                    let _ = self.apply_repo_snapshot(&project_id);
+                    let adopted = self.apply_repo_snapshot(&project_id);
+                    if !adopted && self.active_host_id().is_remote() {
+                        self.refresh_repo_state(
+                            &project_id,
+                            sage_repo_state::RefreshReason::FileWatch,
+                        );
+                    }
                 }
                 None => self.sync_pull_requests_from_service(),
             },
@@ -350,7 +356,9 @@ impl WorkbenchState {
                 prompt,
                 error,
             } => {
-                self.pending_send_turns.remove(&chat_id);
+                if let Some(pending) = self.pending_send_turns.remove(&chat_id) {
+                    self.remember_failed_send_intent(&chat_id, &prompt, pending.client_intent_id);
+                }
                 self.record_failed_send_draft(chat_id, prompt, error);
             }
             BackendEvent::Toast { message, is_error } => self.push_toast(message, is_error),

@@ -39,39 +39,73 @@ impl WorkbenchState {
         }));
     }
 
+    pub(in crate::state) fn cancel_editor_tabs_save_task(&mut self) {
+        self.editor_folders.save_task = None;
+    }
+
     pub fn flush_editor_tabs(&mut self) {
         let folders = self.take_changed_editor_folders();
         write_editor_folders(&self.runtime, folders);
     }
 
     fn take_changed_editor_folders(&mut self) -> Vec<(String, SavedEditorTabs)> {
-        std::mem::take(&mut self.editor_folders.changed)
-            .into_iter()
-            .filter(|id| self.projects.iter().any(|project| project.id == *id))
-            .filter_map(|id| self.saved_folder_tabs(&id).map(|tabs| (id, tabs)))
-            .collect()
+        let mut out: Vec<(String, SavedEditorTabs)> =
+            std::mem::take(&mut self.editor_folders.changed)
+                .into_iter()
+                .filter(|id| self.projects.iter().any(|project| project.id == *id))
+                .filter_map(|id| self.saved_folder_tabs(&id).map(|tabs| (id, tabs)))
+                .collect();
+        for (_, ws) in self.hosts.workspaces.iter_mut() {
+            let changed = std::mem::take(&mut ws.editor_folders.changed);
+            for id in changed {
+                if ws.projects.iter().any(|project| project.id == id)
+                    && let Some(tabs) = saved_folder_tabs_from(
+                        &ws.editor_folders,
+                        &ws.editor_tabs,
+                        ws.active_editor_tab_id.as_deref(),
+                        &id,
+                    )
+                {
+                    out.push((id, tabs));
+                }
+            }
+        }
+        out
     }
 
     fn saved_folder_tabs(&self, project_id: &str) -> Option<SavedEditorTabs> {
-        let folders = &self.editor_folders;
-        let side = |side: &EditorSide| saved_side(&side.tabs, side.active_tab_id.as_deref());
-        if folders.shown.as_deref() == Some(project_id) {
-            return Some(SavedEditorTabs {
-                active_side: saved_side(&self.editor_tabs, self.active_editor_tab_id.as_deref()),
-                other_side: folders.other_side.as_ref().map(side),
-                right_is_active: folders.right_is_active,
-            });
-        }
-        let (_, tabs) = folders
-            .parked
-            .iter()
-            .find(|(id, _)| id.as_deref() == Some(project_id))?;
-        Some(SavedEditorTabs {
-            active_side: side(&tabs.active_side),
-            other_side: tabs.other_side.as_ref().map(side),
-            right_is_active: tabs.right_is_active,
-        })
+        saved_folder_tabs_from(
+            &self.editor_folders,
+            &self.editor_tabs,
+            self.active_editor_tab_id.as_deref(),
+            project_id,
+        )
     }
+}
+
+fn saved_folder_tabs_from(
+    folders: &super::EditorFolders,
+    editor_tabs: &[EditorTab],
+    active_editor_tab_id: Option<&str>,
+    project_id: &str,
+) -> Option<SavedEditorTabs> {
+    let side = |side: &EditorSide| saved_side(&side.tabs, side.active_tab_id.as_deref());
+    if folders.shown.as_deref() == Some(project_id) {
+        return Some(SavedEditorTabs {
+            active_side: saved_side(editor_tabs, active_editor_tab_id),
+            other_side: folders.other_side.as_ref().map(side),
+            right_is_active: folders.right_is_active,
+        });
+    }
+    let (_, tabs) = folders
+        .parked
+        .iter()
+        .find(|(id, _)| id.as_deref() == Some(project_id))?;
+    Some(SavedEditorTabs {
+        active_side: side(&tabs.active_side),
+        other_side: tabs.other_side.as_ref().map(side),
+        right_is_active: tabs.right_is_active,
+    })
 }
 
 fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSide {

@@ -261,21 +261,17 @@ impl LocalHostEngine {
                 project_id,
                 chat_id,
                 target_turn_id,
+                restore_files,
+                message_id,
             } => {
-                let page = self
-                    .load_chat_page(&project_id, &chat_id)
-                    .map_err(map_app_error)?;
-                let sid = page
-                    .current_session_id
-                    .as_ref()
-                    .map(|s| s.as_str().to_owned())
-                    .ok_or_else(|| HostRpcError::NotFound {
-                        message: "chat has no active session to rewind".into(),
-                    })?;
-                self.rewind_chat_to_turn_async(&project_id, &chat_id, &sid, &target_turn_id, false)
-                    .await
-                    .map_err(map_app_error)?;
-                Ok(HostResponse::Ack)
+                self.rewind_chat_wire(
+                    &project_id,
+                    &chat_id,
+                    &target_turn_id,
+                    restore_files,
+                    message_id.as_deref(),
+                )
+                .await
             }
             HostRequest::ListOpenRequests => {
                 Ok(HostResponse::OpenRequests(self.list_open_requests_wire()?))

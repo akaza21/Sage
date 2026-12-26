@@ -7,7 +7,9 @@ use std::sync::{Arc, PoisonError};
 use futures_util::StreamExt;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::event::HostEvent;
-use sage_host_protocol::frame::{HostCapabilities, PROTOCOL_VERSION, WireFrame};
+use sage_host_protocol::frame::{
+    HostCapabilities, MAX_UPLOAD_FRAME_BYTES, PROTOCOL_VERSION, WireFrame,
+};
 use sage_host_protocol::rpc::HostRpcError;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc, watch};
@@ -69,7 +71,7 @@ async fn serve_client<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let mut assembler = FramePartAssembler::default();
+    let mut assembler = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
     let Ok(Some(hello)) = reader.read_frame(&mut assembler).await else {
         return;
     };

@@ -335,9 +335,11 @@ pub(crate) fn handle_inbound_frame(
             seq,
             event,
         } => {
-            let prev = inner.last_event_seq.swap(seq, Ordering::AcqRel);
-            if prev > 0 && seq > prev + 1 {
-                inner.emit_event(event_log_id, seq, HostEvent::Resync);
+            if seq > 0 {
+                let prev = inner.last_event_seq.swap(seq, Ordering::AcqRel);
+                if prev > 0 && seq > prev + 1 {
+                    inner.emit_event(event_log_id, seq, HostEvent::Resync);
+                }
             }
             if let HostEvent::TerminalEnded { handle } = &event {
                 inner

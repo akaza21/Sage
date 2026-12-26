@@ -7,16 +7,13 @@ mod map;
 use std::collections::HashSet;
 
 use gpui::Context;
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_host_protocol::event::{
     HostEvent, HostEventEnvelope, WireArtifactChange, WireArtifactsNotice,
 };
 use sage_host_protocol::id::{HostId, HostInstanceId};
-use sage_host_protocol::rpc::BrowserTabSyncEvent;
 
 use self::map::{is_host_only_event, map_host_event_to_backend};
 use super::WorkbenchState;
-use super::remote_browser_mcp::{RemoteBrowserLease, validate_desktop_external_url};
 use crate::runtime::{BackendEvent, RuntimeEvent};
 
 impl WorkbenchState {
@@ -131,6 +128,7 @@ impl WorkbenchState {
                     self.refresh_background_remote_thread(iid, project_id, chat_id, cx);
                 } else {
                     self.async_refresh.threads.all_changed();
+                    self.notify_background_host_turns_async(HostId::Local, cx);
                 }
             }
             HostEvent::HarnessModelsReady { harness_id, models } => {
@@ -149,7 +147,9 @@ impl WorkbenchState {
                 prompt,
                 error,
             } => {
-                self.pending_send_turns.remove(&chat_id);
+                if let Some(pending) = self.pending_send_turns.remove(&chat_id) {
+                    self.remember_failed_send_intent(&chat_id, &prompt, pending.client_intent_id);
+                }
                 let name = self.host_display_name(&host_id);
                 self.record_failed_send_draft(chat_id, prompt, format!("[{name}] {error}"));
             }
@@ -225,9 +225,36 @@ impl WorkbenchState {
                 if s.update_cached_remote_thread_members(iid, &members) {
                     s.async_refresh.threads.all_changed();
                     s.ensure_thread_list(cx);
+                    s.notify_background_host_turns_async(HostId::Remote(iid), cx);
                     cx.notify();
                 }
             });
+        })
+        .detach();
+    }
+
+    fn notify_background_host_turns_async(&self, host_id: HostId, cx: &mut Context<Self>) {
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let notifies = matches!(
+                rt.settings().notification_preference(),
+                Ok(sage_workbench_store::NotificationPreference::BackgroundTurns)
+            );
+            if !notifies {
+                return;
+            }
+            let snap = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move { rt.bootstrap().ok() })
+                    .await
+            } else {
+                rt.bootstrap_on_host(host_id).await.ok()
+            };
+            if let Some(snap) = snap {
+                let _ = this.update(cx, |s, cx| {
+                    s.notify_finished_turns(&snap, cx);
+                });
+            }
         })
         .detach();
     }
@@ -300,87 +327,6 @@ impl WorkbenchState {
             });
         })
         .detach();
-    }
-
-    pub(super) fn sync_desktop_browser_tab_attach(&mut self, tab_id: u64, raw_url: &str) {
-        let host_id = self.active_host_id();
-        if host_id.is_local() || self.remote_browser_leases.contains_key(&tab_id) {
-            return;
-        }
-        let Ok(url) = validate_desktop_external_url(raw_url) else {
-            return;
-        };
-        let Some((pid, cid)) = self
-            .active_project
-            .as_ref()
-            .and_then(|p| SageProjectId::parse(&p.id).ok())
-            .zip(
-                self.active_chat_id
-                    .as_deref()
-                    .and_then(|c| SageChatId::parse(c).ok()),
-            )
-        else {
-            return;
-        };
-        let lease = RemoteBrowserLease {
-            host_id,
-            project_id: pid.clone(),
-            chat_id: cid.clone(),
-            tab_revision: 1,
-            user_control: false,
-            agent_opened: false,
-            owner_client_id: None,
-            url,
-        };
-        let state = lease.to_wire(tab_id);
-        self.remote_browser_leases.insert(tab_id, lease);
-        self.emit_browser_tab_sync(host_id, pid, cid, BrowserTabSyncEvent::Attach { state });
-    }
-
-    pub(super) fn sync_desktop_browser_tab_navigated(&mut self, tab_id: u64, raw_url: &str) {
-        let host_id = self.active_host_id();
-        if host_id.is_local() {
-            return;
-        }
-        let Ok(url) = validate_desktop_external_url(raw_url) else {
-            return;
-        };
-        let Some(lease) = self.remote_browser_leases.get_mut(&tab_id) else {
-            return self.sync_desktop_browser_tab_attach(tab_id, &url);
-        };
-        if lease.url == url {
-            return;
-        }
-        lease.tab_revision = lease.tab_revision.saturating_add(1);
-        lease.url = url.clone();
-        let (l_host, pid, cid, rev) = (
-            lease.host_id,
-            lease.project_id.clone(),
-            lease.chat_id.clone(),
-            lease.tab_revision,
-        );
-        self.emit_browser_tab_sync(
-            l_host,
-            pid,
-            cid,
-            BrowserTabSyncEvent::Navigated {
-                tab_id,
-                url,
-                tab_revision: rev,
-            },
-        );
-    }
-
-    pub(super) fn sync_desktop_browser_tab_closed(&mut self, tab_id: u64) {
-        self.browser_panes.unregister(tab_id);
-        let Some(lease) = self.remote_browser_leases.remove(&tab_id) else {
-            return;
-        };
-        crate::browser::set_tab_host_context(tab_id, HostId::Local, false);
-        let event = BrowserTabSyncEvent::Closed {
-            tab_label: format!("browser-{tab_id}"),
-        };
-        self.emit_browser_tab_sync(lease.host_id, lease.project_id, lease.chat_id, event);
     }
 
     pub(super) fn resync_single_host(&mut self, host_id: HostId, cx: &mut Context<Self>) {

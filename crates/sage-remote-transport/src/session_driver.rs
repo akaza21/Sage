@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use sage_host_protocol::codec::{CodecError, FramePartAssembler};
 use sage_host_protocol::event::HostEvent;
-use sage_host_protocol::frame::{ClientCapabilities, PING_TIMEOUT_MS, PROTOCOL_VERSION, WireFrame};
+use sage_host_protocol::frame::{
+    ClientCapabilities, MAX_UPLOAD_FRAME_BYTES, PING_TIMEOUT_MS, PROTOCOL_VERSION, WireFrame,
+};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_host_protocol::rpc::HostRpcError;
 use tokio::sync::mpsc;
@@ -55,7 +57,7 @@ pub(crate) async fn perform_handshake(
         auth_proof: config.auth_proof.clone(),
     };
     stream.writer.write_frame(&hello, false).await?;
-    let mut asm = FramePartAssembler::default();
+    let mut asm = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
     let ack = tokio::time::timeout(Duration::from_secs(10), stream.reader.read_frame(&mut asm))
         .await
         .map_err(|_| TransportError::Timeout)??
@@ -317,7 +319,7 @@ async fn drive_active_connection(
     let (inbound_tx, mut inbound_rx) =
         mpsc::channel::<Result<Option<WireFrame>, TransportError>>(64);
     let _reader_abort = AbortOnDrop(tokio::spawn(async move {
-        let mut assembler = FramePartAssembler::default();
+        let mut assembler = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
         loop {
             let res = reader.read_frame(&mut assembler).await;
             let stop = !matches!(&res, Ok(Some(_)));

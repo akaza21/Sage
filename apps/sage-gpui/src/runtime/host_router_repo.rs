@@ -145,6 +145,8 @@ impl BackendRuntime {
             } else {
                 repo_state.set_window_focused(false);
             }
+        } else if focused && let Some(pid) = project_id {
+            self.refresh_repo_state(host_id, pid, RefreshReason::Focus);
         }
     }
 

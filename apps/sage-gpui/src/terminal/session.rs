@@ -260,6 +260,15 @@ impl TerminalDock {
             })
             .ok();
         });
+        let own_hostname = match shell.host_id {
+            HostId::Local => Some(sage_acp_core::detect_local_device_name()),
+            HostId::Remote(iid) => state
+                .hosts
+                .cached_summaries
+                .get(&iid)
+                .and_then(|s| s.host_name.clone())
+                .or_else(|| state.hosts.record_for(iid).map(|r| r.display_name.clone())),
+        };
         let tab = TerminalTab {
             host_id: shell.host_id,
             os_kind: shell.os_kind,
@@ -269,7 +278,7 @@ impl TerminalDock {
             cwd: shell.folder,
             is_scratch: project_id == HOME_TERMINAL_PROJECT_ID
                 || state.is_project_private(project_id),
-            osc7: RemoteOsc7Scanner::default(),
+            osc7: RemoteOsc7Scanner::for_host(own_hostname),
             pty: shell.pty,
             term: Term::new(config, &size, listener.clone()),
             listener,

@@ -113,6 +113,10 @@ impl HostWorkspaceMap {
     pub fn iter(&self) -> impl Iterator<Item = (&HostId, &HostWorkspaceSnapshot)> {
         self.entries.iter()
     }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&HostId, &mut HostWorkspaceSnapshot)> {
+        self.entries.iter_mut()
+    }
 }
 
 #[derive(Default)]
@@ -184,24 +188,26 @@ impl HostRegistryState {
                 }
             })
             .collect();
-        let active_turns = rows
-            .iter()
-            .filter(|r| {
-                r.rail
-                    .as_ref()
-                    .is_some_and(|m| m.status == sage_ui_model::RailSessionStatus::Working)
-            })
-            .count() as u32;
+        let has_loaded_state = rows.iter().any(|r| r.rail.is_some()) || rows.is_empty();
+        let active_turns = if has_loaded_state {
+            rows.iter()
+                .filter(|r| {
+                    r.rail
+                        .as_ref()
+                        .is_some_and(|m| m.status == sage_ui_model::RailSessionStatus::Working)
+                })
+                .count() as u32
+        } else {
+            self.cached_summaries
+                .get(&iid)
+                .map_or(0, |s| s.active_turns)
+        };
         let open_requests = self
             .workspaces
             .get(&HostId::Remote(iid))
             .map(|ws| ws.open_requests.list.len() as u32)
             .or_else(|| self.cached_summaries.get(&iid).map(|s| s.open_requests))
             .unwrap_or(0);
-        let prev_active = self
-            .cached_summaries
-            .get(&iid)
-            .map_or(0, |s| s.active_turns);
         self.cached_threads.insert(iid, rows);
         let thread_count = snap
             .projects
@@ -214,7 +220,7 @@ impl HostRegistryState {
             RemoteHostSummaryCache {
                 project_count: snap.projects.len() as u32,
                 thread_count,
-                active_turns: active_turns.max(prev_active),
+                active_turns,
                 open_requests,
                 host_name: self.record_for(iid).map(|r| r.display_name.clone()),
             },

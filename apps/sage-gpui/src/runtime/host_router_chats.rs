@@ -13,6 +13,23 @@ fn decode_chat_id(resp: HostResponse) -> AppResult<String> {
     }
 }
 
+pub struct RewindChatArgs<'a> {
+    pub host_id: HostId,
+    pub project_id: &'a str,
+    pub chat_id: &'a str,
+    pub session_id: &'a str,
+    pub turn_id: &'a str,
+    pub restore_files: bool,
+    pub message_id: Option<&'a str>,
+}
+
+pub struct RewindChatOutcome {
+    pub summary: Option<String>,
+    pub page: Option<sage_acp_store::AcpChatPage>,
+    pub access_mode: Option<sage_acp_protocol::access_mode::SessionAccessMode>,
+    pub pictures: AppResult<Vec<crate::runtime::Picture>>,
+}
+
 impl BackendRuntime {
     pub fn fork_chat_for_host(
         &self,
@@ -37,36 +54,69 @@ impl BackendRuntime {
         }
     }
 
-    pub fn rewind_chat_for_host(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-        chat_id: &str,
-        session_id: &str,
-        turn_id: &str,
-        restore_files: bool,
-    ) -> AppResult<(Option<String>, Option<sage_acp_store::AcpChatPage>)> {
-        match host_id {
-            HostId::Local => self.inner.engine.rewind_chat_to_turn(
-                project_id,
-                chat_id,
-                session_id,
-                turn_id,
-                restore_files,
-            ),
+    pub fn rewind_chat_for_host(&self, args: RewindChatArgs<'_>) -> AppResult<RewindChatOutcome> {
+        match args.host_id {
+            HostId::Local => {
+                let access_mode = self.turn_access(args.session_id, args.turn_id)?;
+                let pictures = args.message_id.map_or(Ok(Vec::new()), |mid| {
+                    self.pictures_sent_with_message(args.session_id, mid)
+                });
+                let (summary, page) = self.inner.engine.rewind_chat_to_turn(
+                    args.project_id,
+                    args.chat_id,
+                    args.session_id,
+                    args.turn_id,
+                    args.restore_files,
+                )?;
+                Ok(RewindChatOutcome {
+                    summary,
+                    page,
+                    access_mode,
+                    pictures,
+                })
+            }
             HostId::Remote(_) => {
-                self.call_host_blocking(
-                    host_id,
+                let resp = self.call_host_blocking(
+                    args.host_id,
                     HostRequest::RewindChat {
-                        project_id: project_id.to_owned(),
-                        chat_id: chat_id.to_owned(),
-                        target_turn_id: turn_id.to_owned(),
+                        project_id: args.project_id.to_owned(),
+                        chat_id: args.chat_id.to_owned(),
+                        target_turn_id: args.turn_id.to_owned(),
+                        restore_files: args.restore_files,
+                        message_id: args.message_id.map(str::to_owned),
                     },
                 )?;
+                let (summary, access_mode, pictures) = match resp {
+                    HostResponse::ChatRewound {
+                        summary,
+                        access_mode,
+                        pictures,
+                    } => {
+                        let pics: Vec<crate::runtime::Picture> = pictures
+                            .into_iter()
+                            .filter_map(|p| {
+                                sage_acp_protocol::intent::ImageMediaType::parse(&p.media_type)
+                                    .map(|mt| (mt, p.bytes))
+                            })
+                            .collect();
+                        (summary, access_mode, Ok(pics))
+                    }
+                    _ => (None, None, Ok(Vec::new())),
+                };
                 let page = self
-                    .load_chat_page_with_cursor_for_host(host_id, project_id, chat_id, None)
+                    .load_chat_page_with_cursor_for_host(
+                        args.host_id,
+                        args.project_id,
+                        args.chat_id,
+                        None,
+                    )
                     .ok();
-                Ok((None, page))
+                Ok(RewindChatOutcome {
+                    summary,
+                    page,
+                    access_mode,
+                    pictures,
+                })
             }
         }
     }

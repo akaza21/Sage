@@ -108,6 +108,29 @@ fn pure_markdown_links_and_remote_terminal_paths_contract() {
         parse_osc7_remote_path("file://otherhost/home/dev/repo", RemoteOsKind::Linux),
         None
     );
+    let own_machine = sage_acp_core::detect_local_device_name();
+    assert_eq!(
+        parse_osc7_remote_path(&format!("file://{own_machine}/tmp/a"), RemoteOsKind::Linux)
+            .map(|p| p.as_str().to_owned()),
+        Some("/tmp/a".to_owned())
+    );
+    assert_eq!(
+        sage_gpui::terminal::links::parse_osc7_remote_path_for_host(
+            "file://gpu-box.local/tmp/a",
+            RemoteOsKind::Linux,
+            Some("gpu-box"),
+        )
+        .map(|p| p.as_str().to_owned()),
+        Some("/tmp/a".to_owned())
+    );
+    assert_eq!(
+        sage_gpui::terminal::links::parse_osc7_remote_path_for_host(
+            "file://evil-other/tmp/a",
+            RemoteOsKind::Linux,
+            Some("gpu-box"),
+        ),
+        None
+    );
     assert_eq!(
         parse_osc7_remote_path("file:///C:/Users/dev/Caf%C3%A9", RemoteOsKind::Windows)
             .map(|p| p.as_str().to_owned()),

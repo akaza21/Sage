@@ -145,28 +145,26 @@ impl WorkbenchState {
             let res = cx
                 .background_executor()
                 .spawn(async move {
-                    let ran_as = if host_id.is_local() {
-                        rt.turn_access(&session_id, &turn_id)?
-                    } else {
-                        None
-                    };
-                    let pictures = if host_id.is_local() {
-                        let pics = message.map_or(Ok(Vec::new()), |message| {
-                            rt.pictures_sent_with_message(&session_id, &message)
-                        });
-                        if resends { Ok(pics?) } else { pics }
-                    } else {
-                        Ok(Vec::new())
-                    };
-                    rt.rewind_chat_for_host(
+                    let out = rt.rewind_chat_for_host(crate::runtime::RewindChatArgs {
                         host_id,
-                        &pid_bg,
-                        &cid_bg,
-                        &session_id,
-                        &turn_id,
+                        project_id: &pid_bg,
+                        chat_id: &cid_bg,
+                        session_id: &session_id,
+                        turn_id: &turn_id,
                         restore_files,
-                    )
-                    .map(|(summary, page)| (summary, page, ran_as, pictures))
+                        message_id: message.as_deref(),
+                    })?;
+                    let pictures = if resends {
+                        Ok(out.pictures?)
+                    } else {
+                        out.pictures
+                    };
+                    Ok::<_, sage_core::error::AppError>((
+                        out.summary,
+                        out.page,
+                        out.access_mode,
+                        pictures,
+                    ))
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {

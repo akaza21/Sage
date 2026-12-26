@@ -40,6 +40,7 @@ use tokio::task::AbortHandle;
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
 pub use self::event_batch::{coalesce_backend_events, coalesce_runtime_events};
 pub use self::git::ProjectWorktree;
+pub use self::host_router_chats::{RewindChatArgs, RewindChatOutcome};
 pub use self::host_router_threads::{
     CarriedSummaryInputs, ChatSelectionMeta, ThreadSummaryInputs, ThreadSummarySource,
     listed_threads_from_bootstrap,

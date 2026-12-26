@@ -139,3 +139,97 @@ fn usage_from_wire(
         updated_at_ms: wire.updated_at_ms,
     })
 }
+
+impl crate::state::WorkbenchState {
+    pub(in crate::state) fn sync_desktop_browser_tab_attach(&mut self, tab_id: u64, raw_url: &str) {
+        let host_id = self.active_host_id();
+        if host_id.is_local() || self.remote_browser_leases.contains_key(&tab_id) {
+            return;
+        }
+        let Ok(url) = crate::state::remote_browser_mcp::validate_desktop_external_url(raw_url)
+        else {
+            return;
+        };
+        let Some((pid, cid)) = self
+            .active_project
+            .as_ref()
+            .and_then(|p| sage_acp_protocol::contract::SageProjectId::parse(&p.id).ok())
+            .zip(
+                self.active_chat_id
+                    .as_deref()
+                    .and_then(|c| sage_acp_protocol::contract::SageChatId::parse(c).ok()),
+            )
+        else {
+            return;
+        };
+        let lease = crate::state::remote_browser_mcp::RemoteBrowserLease {
+            host_id,
+            project_id: pid.clone(),
+            chat_id: cid.clone(),
+            tab_revision: 1,
+            user_control: false,
+            agent_opened: false,
+            owner_client_id: None,
+            url,
+        };
+        let state = lease.to_wire(tab_id);
+        self.remote_browser_leases.insert(tab_id, lease);
+        self.emit_browser_tab_sync(
+            host_id,
+            pid,
+            cid,
+            sage_host_protocol::rpc::BrowserTabSyncEvent::Attach { state },
+        );
+    }
+
+    pub(in crate::state) fn sync_desktop_browser_tab_navigated(
+        &mut self,
+        tab_id: u64,
+        raw_url: &str,
+    ) {
+        let host_id = self.active_host_id();
+        if host_id.is_local() {
+            return;
+        }
+        let Ok(url) = crate::state::remote_browser_mcp::validate_desktop_external_url(raw_url)
+        else {
+            return;
+        };
+        let Some(lease) = self.remote_browser_leases.get_mut(&tab_id) else {
+            return self.sync_desktop_browser_tab_attach(tab_id, &url);
+        };
+        if lease.url == url {
+            return;
+        }
+        lease.tab_revision = lease.tab_revision.saturating_add(1);
+        lease.url = url.clone();
+        let (l_host, pid, cid, rev) = (
+            lease.host_id,
+            lease.project_id.clone(),
+            lease.chat_id.clone(),
+            lease.tab_revision,
+        );
+        self.emit_browser_tab_sync(
+            l_host,
+            pid,
+            cid,
+            sage_host_protocol::rpc::BrowserTabSyncEvent::Navigated {
+                tab_id,
+                url,
+                tab_revision: rev,
+            },
+        );
+    }
+
+    pub(in crate::state) fn sync_desktop_browser_tab_closed(&mut self, tab_id: u64) {
+        self.browser_panes.unregister(tab_id);
+        let Some(lease) = self.remote_browser_leases.remove(&tab_id) else {
+            return;
+        };
+        crate::browser::set_tab_host_context(tab_id, sage_host_protocol::id::HostId::Local, false);
+        let event = sage_host_protocol::rpc::BrowserTabSyncEvent::Closed {
+            tab_label: format!("browser-{tab_id}"),
+        };
+        self.emit_browser_tab_sync(lease.host_id, lease.project_id, lease.chat_id, event);
+    }
+}

@@ -89,6 +89,41 @@ pub(super) fn close_tab_in(
     true
 }
 
+impl EditorFolders {
+    pub(super) fn tabs_by_side_with<'a>(
+        &'a self,
+        active_tabs: &'a [EditorTab],
+    ) -> impl Iterator<Item = (EditorSideAt, &'a EditorTab)> {
+        let at = EditorSideAt::active(self.right_is_active);
+        let active = active_tabs.iter().map(move |tab| (at, tab));
+        let other = self
+            .other_side
+            .iter()
+            .flat_map(|s| &s.tabs)
+            .map(move |tab| (at.other(), tab));
+        let parked = self.parked.iter().flat_map(|(_, t)| t.tabs_by_side());
+        active.chain(other).chain(parked)
+    }
+
+    pub(super) fn tabs_by_side_mut_with<'a>(
+        &'a mut self,
+        active_tabs: &'a mut [EditorTab],
+    ) -> impl Iterator<Item = (EditorSideAt, &'a mut EditorTab)> {
+        let at = EditorSideAt::active(self.right_is_active);
+        let active = active_tabs.iter_mut().map(move |tab| (at, tab));
+        let other = self
+            .other_side
+            .iter_mut()
+            .flat_map(|s| &mut s.tabs)
+            .map(move |tab| (at.other(), tab));
+        let parked = self
+            .parked
+            .iter_mut()
+            .flat_map(|(_, t)| t.tabs_by_side_mut());
+        active.chain(other).chain(parked)
+    }
+}
+
 impl FolderTabs {
     fn sides(&self) -> impl Iterator<Item = &EditorSide> {
         std::iter::once(&self.active_side).chain(&self.other_side)

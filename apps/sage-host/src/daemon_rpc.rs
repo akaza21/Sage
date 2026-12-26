@@ -219,7 +219,12 @@ async fn forward_terminal_stream(
         }
     }
     loop {
-        match pending.rx.recv().await {
+        let next = tokio::select! {
+            biased;
+            _ = term_tx.closed() => break,
+            res = pending.rx.recv() => res,
+        };
+        match next {
             Ok(TerminalStreamEvent::Data { stream_seq, chunk }) => {
                 if stream_seq <= last_sent_seq {
                     continue;

@@ -8,6 +8,17 @@ use super::{
 };
 use crate::state::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
 
+fn parse_sending_mark(raw: &str) -> Option<(i64, Vec<String>)> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let since = v["since"].as_i64()?;
+    let parts = v["parts"]
+        .as_array()?
+        .iter()
+        .filter_map(|p| p.as_str().map(str::to_owned))
+        .collect();
+    Some((since, parts))
+}
+
 impl WorkbenchState {
     pub(in crate::state) fn restore_unsent_work(&mut self) {
         let rows = match self.runtime.settings().unsent_work() {
@@ -48,7 +59,14 @@ impl WorkbenchState {
             .extend(keys.map(|key| (key, UNKNOWN)));
     }
 
-    pub(in crate::state) fn restore_unsent_work_for_host(&mut self, iid: HostInstanceId) {
+    pub(in crate::state) fn restore_unsent_work_for_host(
+        &mut self,
+        iid: HostInstanceId,
+        bootstrap: &sage_domain::project::BootstrapSnapshot,
+    ) {
+        if !self.async_refresh.unsent.restored_remote_hosts.insert(iid) {
+            return;
+        }
         let Ok(rows) = self.runtime.settings().unsent_work() else {
             return;
         };
@@ -65,13 +83,45 @@ impl WorkbenchState {
             .into_iter()
             .filter(|r| host_chats.contains(&r.chat_id))
             .collect();
+        let rail_times: HashMap<&str, i64> = bootstrap
+            .projects
+            .iter()
+            .chain(&bootstrap.unscoped_chats)
+            .flat_map(|p| p.rail_chats.iter())
+            .map(|c| {
+                let latest = c.updated_at.unwrap_or(0).max(c.finished_at.unwrap_or(0));
+                (c.id.as_str(), latest)
+            })
+            .collect();
         let mut kept = HashSet::new();
         for cid in &host_chats {
-            if !self.composer_drafts.contains_key(cid) && !self.queued_prompts.contains_key(cid) {
+            let already_present = self.composer_drafts.contains_key(cid)
+                || self.composer_attachments.contains_key(cid)
+                || self.composer_context_chips.contains_key(cid)
+                || self.queued_prompts.contains_key(cid)
+                || self.async_refresh.unsent.sending.contains_key(cid)
+                || self.pending_send_turns.contains_key(cid);
+            let exists_on_host = cid.starts_with(DRAFT_CHAT_KEY)
+                || cid.starts_with(NEW_THREAD_KEY)
+                || rail_times.contains_key(cid.as_str());
+            if !already_present && exists_on_host {
                 kept.insert(cid.clone());
             }
         }
-        self.apply_restored_rows(&host_rows, &kept, &HashSet::new());
+        let mut sent = HashSet::new();
+        for row in host_rows.iter().filter(|r| r.part == super::SENDING) {
+            if let Some(body) = row.body.as_deref()
+                && let Some((since, parts)) = parse_sending_mark(body)
+                && rail_times
+                    .get(row.chat_id.as_str())
+                    .is_some_and(|&latest| latest >= since)
+            {
+                for part in parts {
+                    sent.insert((row.chat_id.clone(), part));
+                }
+            }
+        }
+        self.apply_restored_rows(&host_rows, &kept, &sent);
         let keys = host_rows.into_iter().map(|row| (row.chat_id, row.part));
         self.async_refresh
             .unsent

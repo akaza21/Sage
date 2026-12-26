@@ -1263,3 +1263,55 @@ fn a_save_cut_off_by_a_crash_leaves_the_text_and_no_stray_file(cx: &mut TestAppC
         []
     );
 }
+
+#[gpui::test]
+fn switching_hosts_keeps_unsaved_local_file_edits_and_undo(cx: &mut TestAppContext) {
+    let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
+    open(&state, api.file("one.txt"), &mut vcx);
+    vcx.simulate_keystrokes("end");
+    type_text("a", &mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    wait_until(&mut vcx, "kept copy after typing a", |_| {
+        rt.engine()
+            .database()
+            .unsaved_editor_files(&api.project_id)
+            .unwrap()
+            .len()
+            == 1
+    });
+
+    type_text("bcd", &mut vcx);
+    let remote =
+        sage_host_protocol::id::HostId::Remote(sage_host_protocol::id::HostInstanceId::new());
+    state.update(&mut vcx, |s, cx| s.switch_host(remote, cx));
+    settle(&mut vcx);
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.unsaved_files().count),
+        1,
+        "unsaved local file must still be counted while viewing remote host"
+    );
+
+    state.update(&mut vcx, |s, cx| {
+        s.switch_host(sage_host_protocol::id::HostId::Local, cx);
+    });
+    wait_until(&mut vcx, "editor body back on local", |vcx| {
+        vcx.debug_bounds("code-tab-editor-body").is_some()
+    });
+    click(&mut vcx, "code-tab-editor-body");
+    press("a", &mut vcx);
+    press("c", &mut vcx);
+    let text = vcx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert_eq!(text, "one\nabcd");
+
+    press("z", &mut vcx);
+    press("a", &mut vcx);
+    press("c", &mut vcx);
+    let after_undo = vcx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert_ne!(after_undo, "one\nabcd", "undo history must remain intact");
+}

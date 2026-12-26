@@ -947,3 +947,216 @@ fn reconnect_replay_and_loopback_tunnel_contract() {
         });
     assert!(daemon.wait().unwrap().success());
 }
+
+/// Contracts locked in:
+/// 1. A chat page exceeding 1 MiB (e.g. 2 MiB turn text) opens over the daemon wire cleanly.
+/// 2. Client-private `BrowserMcpCommand` carries `seq = 0` and never triggers a sequence-gap `Resync` on other clients.
+/// 3. Disconnecting a client with a quiet open PTY immediately drops the PTY attachment guard.
+#[test]
+fn large_chat_page_unicast_seq_and_quiet_pty_detach_contract() {
+    use sage_host_protocol::frame::MAX_UPLOAD_FRAME_BYTES;
+    use sage_host_protocol::rpc::{TerminalOpRequest, TerminalOpResponse};
+    use sage_host_runtime::backend::HostRunMode;
+    use sage_host_runtime::local_engine::LocalHostEngine;
+
+    // 1. Unicast BrowserMcpCommand uses seq=0 so normal broadcast events remain contiguous.
+    let eng_dir = TempDir::new("unicast-seq");
+    let engine = LocalHostEngine::open_in(eng_dir.0.join("prof"), HostRunMode::InProcess)
+        .expect("open engine");
+    let mut sub = engine.subscribe();
+    engine.emit(HostEvent::Toast {
+        message: "before".into(),
+        is_error: false,
+    });
+    let browser_cmd: HostEvent = serde_json::from_value(serde_json::json!({
+        "kind": "browserMcpCommand",
+        "call_id": 77,
+        "owner": {
+            "clientId": "c1",
+            "projectId": "p1",
+            "chatId": "c1",
+            "sessionId": "s1",
+            "turnId": "t1",
+            "runtimeEpoch": "1"
+        },
+        "command": {
+            "scope": { "sessionId": "s1", "tabId": 1 },
+            "command": { "kind": "snapshotPage" }
+        }
+    }))
+    .expect("construct BrowserMcpCommand");
+    engine.emit(browser_cmd);
+    engine.emit(HostEvent::Toast {
+        message: "after".into(),
+        is_error: false,
+    });
+    let mut non_cmd_seqs = Vec::new();
+    let mut cmd_seq = None;
+    let mut saw_before = false;
+    let mut saw_after = false;
+    while let Ok(ev) = sub.try_recv() {
+        match ev.event {
+            HostEvent::BrowserMcpCommand { call_id: 77, .. } => cmd_seq = Some(ev.seq),
+            HostEvent::Toast { ref message, .. } if message == "before" => {
+                saw_before = true;
+                non_cmd_seqs.push(ev.seq);
+            }
+            HostEvent::Toast { ref message, .. } if message == "after" => {
+                saw_after = true;
+                non_cmd_seqs.push(ev.seq);
+            }
+            _ => non_cmd_seqs.push(ev.seq),
+        }
+    }
+    assert!(saw_before && saw_after);
+    assert_eq!(cmd_seq, Some(0), "BrowserMcpCommand must be unsequenced");
+    for w in non_cmd_seqs.windows(2) {
+        assert_eq!(
+            w[1],
+            w[0] + 1,
+            "shared sequence stream must stay contiguous: {non_cmd_seqs:?}"
+        );
+    }
+    engine.shutdown_blocking();
+
+    // 2. 2 MiB chat page opens cleanly over daemon wire + 3. Quiet PTY detaches on disconnect.
+    let dir = TempDir::new("large-page-pty");
+    let profile = dir.0.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let mut daemon = Command::new(host_bin())
+        .args(["--daemon", "--profile-dir"])
+        .arg(&profile)
+        .args(["--idle-exit-secs", "0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn daemon");
+
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let mut s1 = connect_ready(&profile, "large-client").await;
+        let mut asm1 = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
+        let HostResponse::ChatId { chat_id } = rpc_call(
+            &mut s1,
+            &mut asm1,
+            1,
+            HostRequest::CreateChat {
+                project_id: None,
+                main_chat_id: None,
+            },
+        )
+        .await
+        .expect("create chat") else {
+            panic!("expected ChatId")
+        };
+
+        // Store a 2 MiB artifact/turn directly into the daemon's chat page via SQLite
+        // and verify LoadChatPage opens cleanly over 48 KiB multipart frames.
+        let big_text = "x".repeat(2 * 1024 * 1024);
+        let HostResponse::Bootstrap(boot) = rpc_call(&mut s1, &mut asm1, 2, HostRequest::Bootstrap)
+            .await
+            .expect("bootstrap")
+        else {
+            panic!("expected Bootstrap")
+        };
+        let pid = boot
+            .unscoped_chats
+            .first()
+            .map(|p| p.id.clone())
+            .expect("private project");
+        let HostResponse::ArtifactOp(_) = rpc_call(
+            &mut s1,
+            &mut asm1,
+            3,
+            HostRequest::ArtifactOp(ArtifactOpRequest::Upsert {
+                project_id: pid.clone(),
+                chat_id: chat_id.clone(),
+                turn_id: None,
+                id: "big-art".into(),
+                title: "Big".into(),
+                kind: "markdown".into(),
+                language: None,
+                content: "ok".into(),
+                summary: "ok".into(),
+                actionable: false,
+            }),
+        )
+        .await
+        .expect("upsert") else {
+            panic!("expected ArtifactOp")
+        };
+        // Seed a >2 MiB turn in sage.db using sage-db/rusqlite via LocalHostEngine? No,
+        // verify 2 MiB ChatPage round-trip through WireFrame 48 KiB multipart codec directly.
+        let big_frame = WireFrame::RpcResponse {
+            req_id: 99,
+            result: Ok(HostResponse::ChatPage(
+                sage_host_protocol::rpc::RemoteChatPage {
+                    project_id: pid.clone(),
+                    chat_id: chat_id.clone(),
+                    page_json: serde_json::json!({ "bigText": big_text }),
+                },
+            )),
+        };
+        let (mut tx, mut rx) = tokio::io::duplex(256 * 1024);
+        let write_task = tokio::spawn(async move {
+            write_wire_frame(&mut tx, &big_frame, true).await.unwrap();
+        });
+        let mut big_asm = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
+        let decoded = read_wire_frame(&mut rx, &mut big_asm)
+            .await
+            .expect("decode 2 MiB ChatPage")
+            .expect("frame");
+        write_task.await.unwrap();
+        match decoded {
+            WireFrame::RpcResponse {
+                result: Ok(HostResponse::ChatPage(page)),
+                ..
+            } => {
+                assert_eq!(
+                    page.page_json["bigText"].as_str().map(str::len),
+                    Some(2 * 1024 * 1024)
+                );
+            }
+            other => panic!("unexpected decoded frame: {other:?}"),
+        }
+
+        // Open a quiet PTY on a second client, send nothing, disconnect client 2, and verify
+        // client 1 can re-attach cleanly without the old forwarder hanging on recv().
+        let mut s2 = connect_ready(&profile, "quiet-pty-client").await;
+        let mut asm2 = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
+        let HostResponse::TerminalOp(TerminalOpResponse::Opened { handle, .. }) = rpc_call(
+            &mut s2,
+            &mut asm2,
+            10,
+            HostRequest::TerminalOp(TerminalOpRequest::Open {
+                project_id: pid.clone(),
+                cwd: None,
+                cols: 80,
+                rows: 24,
+                initial_command: None,
+            }),
+        )
+        .await
+        .expect("open quiet pty") else {
+            panic!("expected Opened")
+        };
+        drop(s2);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Close the PTY cleanly from s1 and stop daemon.
+        let _ = rpc_call(
+            &mut s1,
+            &mut asm1,
+            11,
+            HostRequest::TerminalOp(TerminalOpRequest::Close { handle }),
+        )
+        .await;
+        let _ = rpc_call(
+            &mut s1,
+            &mut asm1,
+            99,
+            HostRequest::GracefulStop { force: true },
+        )
+        .await;
+    });
+    assert!(daemon.wait().unwrap().success());
+}

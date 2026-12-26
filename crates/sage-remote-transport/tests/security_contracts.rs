@@ -554,17 +554,57 @@ fn socks_proxy_enforces_loopback_scoping_distinct_port_cap_8_and_joinset_abort()
             }
         });
 
+        let direct_echo_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direct_echo_port = direct_echo_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = direct_echo_listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0_u8; 32];
+                    if let Ok(n) = s.read(&mut buf).await {
+                        let _ = s.write_all(b"direct:").await;
+                        let _ = s.write_all(&buf[..n]).await;
+                    }
+                });
+            }
+        });
+
+        struct DirectMockDialer {
+            echo_port: u16,
+            calls: AtomicUsize,
+        }
+        impl sage_remote_transport::socks_proxy::DirectPublicDialer for DirectMockDialer {
+            fn dial_public(
+                &self,
+                _target: sage_remote_transport::socks_proxy::DirectTarget,
+            ) -> Pin<Box<dyn Future<Output = Result<BoxedTunnelStream, TransportError>> + Send + '_>>
+            {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let p = self.echo_port;
+                Box::pin(async move {
+                    let stream = TcpStream::connect(("127.0.0.1", p)).await?;
+                    Ok(Box::new(stream) as BoxedTunnelStream)
+                })
+            }
+        }
+
         let dialer = Arc::new(EchoTunnelDialer {
             echo_port,
             calls: AtomicUsize::new(0),
         });
-        let proxy = LocalSocks5Proxy::bind(dialer.clone()).await.unwrap();
+        let direct = Arc::new(DirectMockDialer {
+            echo_port: direct_echo_port,
+            calls: AtomicUsize::new(0),
+        });
+        let proxy =
+            LocalSocks5Proxy::bind_with_direct_dialer(dialer.clone(), direct.clone())
+                .await
+                .unwrap();
 
-        // Forbidden non-loopback and link-local targets never invoke tunnel dialer.
+        // Forbidden link-local, unspecified, and non-127.0.0.1 loopback targets are refused.
         for (atyp, host) in [
             (0x01_u8, &[169_u8, 254, 169, 254][..]),
-            (0x01, &[8, 8, 8, 8][..]),
-            (0x03, b"example.com"),
+            (0x01, &[0, 0, 0, 0][..]),
+            (0x01, &[127, 0, 0, 2][..]),
             (
                 0x04,
                 &[0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1][..],
@@ -573,6 +613,20 @@ fn socks_proxy_enforces_loopback_scoping_distinct_port_cap_8_and_joinset_abort()
             let (rep, _) = socks_connect_attempt(proxy.addr(), atyp, host, 80).await;
             assert_eq!(rep, 0x02);
         }
+        assert_eq!(dialer.calls.load(Ordering::Relaxed), 0);
+        assert_eq!(direct.calls.load(Ordering::Relaxed), 0);
+
+        // Public hosts route directly from this machine and never invoke the remote loopback tunnel.
+        for (atyp, host) in [(0x03_u8, &b"example.com"[..]), (0x01, &[93_u8, 184, 216, 34][..])] {
+            let (rep, stream) = socks_connect_attempt(proxy.addr(), atyp, host, 443).await;
+            assert_eq!(rep, 0x00);
+            let mut s = stream.unwrap();
+            s.write_all(b"hi").await.unwrap();
+            let mut out = [0_u8; 9];
+            s.read_exact(&mut out).await.unwrap();
+            assert_eq!(&out, b"direct:hi");
+        }
+        assert_eq!(direct.calls.load(Ordering::Relaxed), 2);
         assert_eq!(dialer.calls.load(Ordering::Relaxed), 0);
 
         // Multiple keep-alive sockets to the same target port count as 1 distinct target.

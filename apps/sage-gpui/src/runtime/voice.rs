@@ -34,6 +34,7 @@ use self::worker::{IdleWorker, Worker};
 use super::BackendEvent;
 
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
+#[cfg(windows)]
 const DATABASE_CLOSE_LIMIT: Duration = Duration::from_secs(1);
 
 #[cfg(windows)]

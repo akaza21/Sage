@@ -74,7 +74,13 @@ impl LocalHostEngine {
             let tx = events_tx.clone();
             let seq_counter = Arc::clone(&event_seq);
             Arc::new(move |event| {
-                let seq = seq_counter.fetch_add(1, Ordering::AcqRel) + 1;
+                // Client-private unicast commands must not advance the shared sequence stream,
+                // otherwise other connected clients observe a sequence gap and trigger Resync.
+                let seq = if matches!(event, HostEvent::BrowserMcpCommand { .. }) {
+                    0
+                } else {
+                    seq_counter.fetch_add(1, Ordering::AcqRel) + 1
+                };
                 let _ = tx.send(SequencedHostEvent {
                     event_log_id,
                     seq,

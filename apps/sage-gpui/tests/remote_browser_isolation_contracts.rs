@@ -33,7 +33,8 @@ fn remote_browser_proxy_profile_isolation_and_autofill_disabled_contracts(
     );
     drop((h1, h2));
 
-    // 2. Loopback-only PAC routing to SOCKS5 proxy (public pages load DIRECT; loopback has zero DIRECT fallback).
+    // 2. Remote preview uses --proxy-server=socks5 with --proxy-bypass-list=<-loopback>
+    // so Chromium sends localhost/127.0.0.1/::1 through the per-host SOCKS5 proxy.
     let proxied = build_chromium_launch_args_for_mode(
         Path::new("p"),
         1024,
@@ -42,14 +43,17 @@ fn remote_browser_proxy_profile_isolation_and_autofill_disabled_contracts(
         Some(1.0),
         Some(10808),
     );
-    let pac_arg = proxied
-        .iter()
-        .find(|a| {
-            a.starts_with("--proxy-pac-url=data:application/x-ns-proxy-autoconfig;charset=utf-8,")
-        })
-        .expect("expected loopback PAC url arg");
-    assert!(pac_arg.contains("SOCKS5%20127.0.0.1:10808"));
-    assert!(pac_arg.contains("return%20'DIRECT'"));
+    assert!(
+        proxied
+            .iter()
+            .any(|a| a == "--proxy-server=socks5://127.0.0.1:10808")
+    );
+    assert!(
+        proxied
+            .iter()
+            .any(|a| a == "--proxy-bypass-list=<-loopback>")
+    );
+    assert!(!proxied.iter().any(|a| a.starts_with("--proxy-pac-url=")));
     let local = build_chromium_launch_args_for_mode(Path::new("p"), 1024, 720, None, None, None);
     assert!(
         !local

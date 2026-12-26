@@ -51,7 +51,13 @@ impl WorkbenchState {
     }
 
     fn outlasts_quit(&self, tab: &EditorTab) -> bool {
-        tab.kind.is_untitled() && !self.editor_folders.lost_at_quit.contains(&tab.id)
+        let lost = self.editor_folders.lost_at_quit.contains(&tab.id)
+            || self
+                .hosts
+                .workspaces
+                .iter()
+                .any(|(_, ws)| ws.editor_folders.lost_at_quit.contains(&tab.id));
+        tab.kind.is_untitled() && !lost
     }
 
     pub fn unsaved_files(&self) -> UnsavedFiles {
@@ -108,6 +114,12 @@ impl WorkbenchState {
                 .map(|id| {
                     self.projects
                         .iter()
+                        .chain(
+                            self.hosts
+                                .workspaces
+                                .iter()
+                                .flat_map(|(_, ws)| ws.projects.iter()),
+                        )
                         .find(|p| p.id == id)
                         .map_or_else(|| "a chat without a folder".to_owned(), |p| p.name.clone())
                 })

@@ -33,6 +33,66 @@ pub trait LoopbackTunnelDialer: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = Result<BoxedTunnelStream, TransportError>> + Send + '_>>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DirectTarget {
+    Ip(IpAddr, u16),
+    Domain(String, u16),
+}
+
+pub trait DirectPublicDialer: Send + Sync + 'static {
+    fn dial_public(
+        &self,
+        target: DirectTarget,
+    ) -> Pin<Box<dyn Future<Output = Result<BoxedTunnelStream, TransportError>> + Send + '_>>;
+}
+
+struct SystemDirectDialer;
+
+impl DirectPublicDialer for SystemDirectDialer {
+    fn dial_public(
+        &self,
+        target: DirectTarget,
+    ) -> Pin<Box<dyn Future<Output = Result<BoxedTunnelStream, TransportError>> + Send + '_>> {
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = match target {
+                DirectTarget::Ip(ip, port) => {
+                    if is_blocked_direct_ip(ip) {
+                        return Err(TransportError::Io(std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            "blocked target IP",
+                        )));
+                    }
+                    vec![SocketAddr::new(ip, port)]
+                }
+                DirectTarget::Domain(host, port) => {
+                    let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+                        .await
+                        .map_err(TransportError::Io)?
+                        .filter(|a| !is_blocked_direct_ip(a.ip()))
+                        .collect();
+                    if resolved.is_empty() {
+                        return Err(TransportError::Io(std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            "domain resolved only to blocked addresses",
+                        )));
+                    }
+                    resolved
+                }
+            };
+            let mut last_err = None;
+            for addr in addrs {
+                match TcpStream::connect(addr).await {
+                    Ok(stream) => return Ok(Box::new(stream) as BoxedTunnelStream),
+                    Err(err) => last_err = Some(err),
+                }
+            }
+            Err(TransportError::Io(last_err.unwrap_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::AddrNotAvailable, "no reachable address")
+            })))
+        })
+    }
+}
+
 #[derive(Default)]
 struct ActiveTargets {
     by_port: HashMap<u16, usize>,
@@ -85,6 +145,13 @@ pub struct LocalSocks5Proxy {
 
 impl LocalSocks5Proxy {
     pub async fn bind(dialer: Arc<dyn LoopbackTunnelDialer>) -> Result<Self, TransportError> {
+        Self::bind_with_direct_dialer(dialer, Arc::new(SystemDirectDialer)).await
+    }
+
+    pub async fn bind_with_direct_dialer(
+        dialer: Arc<dyn LoopbackTunnelDialer>,
+        direct_dialer: Arc<dyn DirectPublicDialer>,
+    ) -> Result<Self, TransportError> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let active_targets = Arc::new(Mutex::new(ActiveTargets::default()));
@@ -102,9 +169,13 @@ impl LocalSocks5Proxy {
                                 continue;
                             }
                         };
-                        let (d, a) = (Arc::clone(&dialer), Arc::clone(&active_c));
+                        let (d, dir, a) = (
+                            Arc::clone(&dialer),
+                            Arc::clone(&direct_dialer),
+                            Arc::clone(&active_c),
+                        );
                         connections.spawn(async move {
-                            let _ = handle_socks_client(stream, peer, addr.port(), d, a).await;
+                            let _ = handle_socks_client(stream, peer, addr.port(), d, dir, a).await;
                         });
                     }
                     Some(_) = connections.join_next(), if !connections.is_empty() => {}
@@ -157,6 +228,33 @@ pub fn is_allowed_socks_target_host(host: &str) -> bool {
         || matches!(trimmed.parse::<IpAddr>(), Ok(IpAddr::V6(v6)) if v6 == Ipv6Addr::LOCALHOST)
 }
 
+fn is_blocked_direct_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| is_blocked_direct_ip(IpAddr::V4(v4)))
+        }
+    }
+}
+
+enum SocksRoute {
+    RemoteLoopback(u16),
+    Direct(DirectTarget),
+    Blocked,
+}
+
 async fn read_to(s: &mut TcpStream, buf: &mut [u8]) -> Result<(), ()> {
     tokio::time::timeout(SOCKS_HANDSHAKE_TIMEOUT, s.read_exact(buf))
         .await
@@ -174,6 +272,7 @@ async fn handle_socks_client(
     peer_addr: SocketAddr,
     local_port: u16,
     dialer: Arc<dyn LoopbackTunnelDialer>,
+    direct_dialer: Arc<dyn DirectPublicDialer>,
     active_targets: Arc<Mutex<ActiveTargets>>,
 ) -> Result<(), ()> {
     if peer_addr.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST)
@@ -202,26 +301,31 @@ async fn handle_socks_client(
         return Err(());
     }
 
-    let allowed = match req_head[3] {
+    let raw_target = match req_head[3] {
         0x01 => {
             let mut ip = [0_u8; 4];
             read_exact(&mut client, &mut ip).await?;
-            let v4 = Ipv4Addr::from(ip);
-            !v4.is_link_local() && v4 == Ipv4Addr::LOCALHOST
+            Ok(IpAddr::V4(Ipv4Addr::from(ip)))
         }
         0x03 => {
             let mut len = [0_u8; 1];
             read_exact(&mut client, &mut len).await?;
             let mut domain = vec![0_u8; len[0] as usize];
             read_exact(&mut client, &mut domain).await?;
-            std::str::from_utf8(&domain)
-                .ok()
-                .is_some_and(is_allowed_socks_target_host)
+            let host = std::str::from_utf8(&domain)
+                .map_err(|_| ())?
+                .trim()
+                .to_owned();
+            if host.is_empty() {
+                let _ = write_socks_reply(&mut client, 0x02, 0).await;
+                return Err(());
+            }
+            Err(host)
         }
         0x04 => {
             let mut ip = [0_u8; 16];
             read_exact(&mut client, &mut ip).await?;
-            Ipv6Addr::from(ip) == Ipv6Addr::LOCALHOST
+            Ok(IpAddr::V6(Ipv6Addr::from(ip)))
         }
         _ => {
             let _ = write_socks_reply(&mut client, 0x08, 0).await;
@@ -232,21 +336,59 @@ async fn handle_socks_client(
     let mut port_bytes = [0_u8; 2];
     read_exact(&mut client, &mut port_bytes).await?;
     let target_port = u16::from_be_bytes(port_bytes);
-
-    if !allowed || target_port == 0 {
+    if target_port == 0 {
         let _ = write_socks_reply(&mut client, 0x02, 0).await;
         return Err(());
     }
 
-    let Some(_guard) = ActiveTargetGuard::try_acquire(&active_targets, target_port) else {
-        let _ = write_socks_reply(&mut client, 0x01, 0).await;
-        return Err(());
+    let route = match raw_target {
+        Ok(ip)
+            if ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST) =>
+        {
+            SocksRoute::RemoteLoopback(target_port)
+        }
+        Ok(ip) if is_blocked_direct_ip(ip) => SocksRoute::Blocked,
+        Ok(ip) => SocksRoute::Direct(DirectTarget::Ip(ip, target_port)),
+        Err(host) if is_allowed_socks_target_host(&host) => SocksRoute::RemoteLoopback(target_port),
+        Err(host) => {
+            let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+            if let Ok(ip) = trimmed.parse::<IpAddr>() {
+                if is_blocked_direct_ip(ip) {
+                    SocksRoute::Blocked
+                } else {
+                    SocksRoute::Direct(DirectTarget::Ip(ip, target_port))
+                }
+            } else {
+                SocksRoute::Direct(DirectTarget::Domain(host, target_port))
+            }
+        }
     };
 
-    let Ok(mut upstream) = dialer.dial_loopback(target_port).await else {
-        let _ = write_socks_reply(&mut client, 0x05, 0).await;
-        return Err(());
+    let (mut upstream, _guard) = match route {
+        SocksRoute::Blocked => {
+            let _ = write_socks_reply(&mut client, 0x02, 0).await;
+            return Err(());
+        }
+        SocksRoute::RemoteLoopback(port) => {
+            let Some(guard) = ActiveTargetGuard::try_acquire(&active_targets, port) else {
+                let _ = write_socks_reply(&mut client, 0x01, 0).await;
+                return Err(());
+            };
+            let Ok(stream) = dialer.dial_loopback(port).await else {
+                let _ = write_socks_reply(&mut client, 0x05, 0).await;
+                return Err(());
+            };
+            (stream, Some(guard))
+        }
+        SocksRoute::Direct(target) => {
+            let Ok(stream) = direct_dialer.dial_public(target).await else {
+                let _ = write_socks_reply(&mut client, 0x05, 0).await;
+                return Err(());
+            };
+            (stream, None)
+        }
     };
+
     write_socks_reply(&mut client, 0x00, target_port)
         .await
         .map_err(|_| ())?;

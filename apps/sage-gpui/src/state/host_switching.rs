@@ -49,6 +49,8 @@ impl WorkbenchState {
         if let Some(outgoing_chat_id) = self.active_chat_id.clone() {
             self.save_right_pane_tabs(outgoing_chat_id);
         }
+        self.flush_editor_tabs();
+        self.cancel_editor_tabs_save_task();
         let outgoing_snap = self.take_active_host_workspace();
         self.hosts.workspaces.insert(outgoing_id, outgoing_snap);
 
@@ -247,14 +249,14 @@ impl WorkbenchState {
         .detach();
     }
 
-    pub(crate) fn apply_remote_resync_snapshot(
+    pub fn apply_remote_resync_snapshot(
         &mut self,
         iid: HostInstanceId,
         snap: ResyncSnapshot,
         cx: &mut Context<Self>,
     ) {
         self.cache_remote_bootstrap(iid, &snap.bootstrap);
-        self.restore_unsent_work_for_host(iid);
+        self.restore_unsent_work_for_host(iid, &snap.bootstrap);
         let target = HostId::Remote(iid);
         let mut open_reqs: Vec<OpenRequest> = Vec::with_capacity(snap.open_requests.len());
         for remote in snap.open_requests {

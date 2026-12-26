@@ -311,4 +311,43 @@ impl LocalHostEngine {
         let refreshed = self.load_chat_page(project_id, chat_id).ok();
         Ok((summary.map(|s| s.as_str().to_owned()), refreshed))
     }
+
+    pub(crate) async fn rewind_chat_wire(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        target_turn_id: &str,
+        restore_files: bool,
+        message_id: Option<&str>,
+    ) -> Result<sage_host_protocol::rpc::HostResponse, sage_host_protocol::rpc::HostRpcError> {
+        let page = self
+            .load_chat_page(project_id, chat_id)
+            .map_err(crate::local_engine::map_app_error)?;
+        let sid = page
+            .current_session_id
+            .as_ref()
+            .map(|s| s.as_str().to_owned())
+            .ok_or_else(|| sage_host_protocol::rpc::HostRpcError::NotFound {
+                message: "chat has no active session to rewind".into(),
+            })?;
+        let access_mode = self.turn_access(&sid, target_turn_id).ok().flatten();
+        let pictures = message_id
+            .and_then(|mid| self.pictures_sent_with_message(&sid, mid).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(mt, bytes)| sage_host_protocol::rpc::WireRewoundPicture {
+                media_type: mt.as_str().to_owned(),
+                bytes,
+            })
+            .collect();
+        let (summary, _) = self
+            .rewind_chat_to_turn_async(project_id, chat_id, &sid, target_turn_id, restore_files)
+            .await
+            .map_err(crate::local_engine::map_app_error)?;
+        Ok(sage_host_protocol::rpc::HostResponse::ChatRewound {
+            summary,
+            access_mode,
+            pictures,
+        })
+    }
 }

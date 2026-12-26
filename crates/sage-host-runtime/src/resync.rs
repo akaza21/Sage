@@ -116,9 +116,8 @@ impl LocalHostEngine {
         }
         let harnesses = self.harness_definitions();
         let repo_state = effective_project.as_deref().and_then(|pid| {
-            self.repo_state()
-                .snapshot(pid)
-                .map(|snap| snap.status.clone())
+            self.repo_state().watch_project(Some(pid));
+            self.repo_state().snapshot(pid).map(|s| s.status.clone())
         });
         let active_browser_tabs = self.active_browser_tabs_snapshot();
         Ok(ResyncSnapshot {

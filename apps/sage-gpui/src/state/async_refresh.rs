@@ -53,6 +53,7 @@ pub(super) struct AsyncRefreshState {
     pub pending_browser_unloads: Vec<u64>,
     pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
     pub unsent: super::unsent_work::UnsentWork,
+    pub failed_send_intents: std::collections::HashMap<String, (String, String)>,
     pub chat_of_draft: Option<String>,
     pub notified_chat: Option<(String, String)>,
     pub harness_toast_id: Option<u64>,

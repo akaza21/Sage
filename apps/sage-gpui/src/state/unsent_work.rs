@@ -43,6 +43,7 @@ type Body = Box<dyn FnOnce() -> String + Send>;
 #[derive(Default)]
 pub(super) struct UnsentWork {
     saved: HashMap<Key, u64>,
+    restored_remote_hosts: HashSet<sage_host_protocol::id::HostInstanceId>,
     commit_messages: HashMap<String, (String, String)>,
     merge_messages: HashMap<String, String>,
     sending: HashMap<String, Sending>,

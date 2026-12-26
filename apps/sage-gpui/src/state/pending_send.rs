@@ -91,13 +91,20 @@ impl WorkbenchState {
             .chat_pages
             .get(chat_key)
             .map_or((0, None), |loaded| turns_before_send(&loaded.page));
+        let client_intent_id = self
+            .async_refresh
+            .failed_send_intents
+            .get(chat_key)
+            .filter(|(saved_prompt, _)| saved_prompt == prompt)
+            .map(|(_, id)| id.clone())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         PendingSendTurn {
             prompt_text: prompt.to_owned(),
             display_text,
             images: image_previews_from_attachments(&snap.attachments),
             started_at: Instant::now(),
             created_at_ms: sage_core::time::now_millis(),
-            client_intent_id: uuid::Uuid::new_v4().to_string(),
+            client_intent_id,
             sending: true,
             baseline_turn_count,
             baseline_latest_turn_id,
@@ -124,7 +131,28 @@ impl WorkbenchState {
             self.pending_send_turns.remove(&evict);
         }
         self.pending_sends.insert(key.clone(), snap);
-        self.pending_send_turns.insert(key, turn);
+        self.pending_send_turns.insert(key.clone(), turn);
+        self.async_refresh.failed_send_intents.remove(&key);
+    }
+
+    pub fn failed_send_intent_for(&self, chat_id: &str) -> Option<&(String, String)> {
+        self.async_refresh.failed_send_intents.get(chat_id)
+    }
+
+    pub(super) fn remember_failed_send_intent(
+        &mut self,
+        chat_id: &str,
+        prompt: &str,
+        intent_id: String,
+    ) {
+        let map = &mut self.async_refresh.failed_send_intents;
+        if map.len() >= MAX_PENDING_SENDS
+            && !map.contains_key(chat_id)
+            && let Some(evict) = map.keys().next().cloned()
+        {
+            map.remove(&evict);
+        }
+        map.insert(chat_id.to_owned(), (prompt.to_owned(), intent_id));
     }
 
     /// Reconciles `PendingSendTurn` against the freshly loaded `chat_pages` entry for `chat_id`.
@@ -142,6 +170,7 @@ impl WorkbenchState {
             }
             if pending_turn_reconciled(pending, &loaded.page) {
                 self.pending_send_turns.remove(chat_id);
+                self.async_refresh.failed_send_intents.remove(chat_id);
                 if send_ended {
                     self.pending_sends.remove(chat_id);
                 }
