@@ -393,7 +393,8 @@ fn overview_keeps_the_artifacts_of_turns_that_leave_the_page(cx: &mut TestAppCon
     let mut bench = open_workbench(cx, 1280.0);
     add_session(&bench);
     let diagram = r#"{"kind":"text","payload":{"role":"assistant","text":"```mermaid\nflowchart TD\nA --> B\n```"}}"#;
-    add_items(&bench, 1, "text", diagram, 1);
+    add_turn(&bench, 1, "a.rs", 1);
+    add_items(&bench, 2, "text", diagram, 1);
     let listed_after = |bench: &mut Bench<'_>, turn: usize| {
         add_turn(bench, turn, "a.rs", 1);
         bench.state.update(bench.vcx, |s, cx| {
@@ -406,13 +407,26 @@ fn overview_keeps_the_artifacts_of_turns_that_leave_the_page(cx: &mut TestAppCon
         s.open_right_pane_lens(RightPaneLens::Files, cx);
         s.show_overview(cx);
     });
-    for turn in 2..=45 {
+    for turn in 3..=45 {
         assert!(listed_after(&mut bench, turn), "after turn {turn}");
     }
     for turn in 46..=70 {
         add_turn(&bench, turn, "a.rs", 1);
     }
     assert!(listed_after(&mut bench, 71), "after many turns at once");
+
+    run_sql(
+        &bench,
+        "INSERT INTO session_facts(project_id,chat_id,session_id,turn_id,sequence,kind,
+           payload_json,payload_bytes,payload_digest,projection_revision,created_at)
+         SELECT project_id,chat_id,session_id,id,ordinal,'turnUndone','{}',2,
+           printf('%064d',0),1,1 FROM turns WHERE ordinal>1;",
+    );
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_chat_page(&bench.project_id, &bench.chat, cx);
+    });
+    settle(bench.vcx);
+    assert!(!is_shown(bench.vcx, "ov-art-0"), "after its turn is undone");
 }
 
 #[gpui::test]
@@ -862,7 +876,7 @@ fn add_items(bench: &Bench<'_>, turn: usize, kind: &str, payload: &str, count: u
             "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
                client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
              VALUES('t-{turn}','{project}','{chat}','s',1,{turn},'t-{turn}','completed',
-               'correlated',1,1,1);
+               'correlated',{turn},{turn},{turn});
              WITH RECURSIVE items_of(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM items_of WHERE n<{count})
              INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
                origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,

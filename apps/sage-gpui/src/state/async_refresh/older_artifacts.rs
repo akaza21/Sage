@@ -41,6 +41,11 @@ impl WorkbenchState {
         let Some(shown) = self.chat_pages.get(chat_id).map(|loaded| &loaded.page) else {
             return;
         };
+        let newest = |page: &AcpChatPage| Some(page.turns.as_slice().first()?.created_at);
+        if newest(next) < newest(shown) {
+            self.overview_artifacts.older_loaded_chat = None;
+            return;
+        }
         let follows = (older.older_head_cursor.as_ref())
             .is_none_or(|head| shown.next_cursor.as_ref() == Some(head));
         if !follows || next.next_cursor.is_none() || next.next_cursor == shown.next_cursor {
