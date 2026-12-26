@@ -1,9 +1,13 @@
-use std::{any::Any, sync::Arc, time::Instant};
+use std::{
+    any::Any,
+    sync::{Arc, mpsc::SyncSender},
+    time::Instant,
+};
 
 use crate::{
     ActivationProcessDriver, BlockingStdout, ProjectIntentAuthority, RunnerProcessControl,
 };
-use sage_acp_core::TreeExit;
+use sage_acp_core::{HarnessAdapter, TreeExit};
 
 use super::{
     ActivationDriverError, BlockingStdoutReader, ControlMessage, DriverMailbox, DriverStep,
@@ -12,7 +16,7 @@ use super::{
 };
 use crate::{
     BoundedThread,
-    adapter_pump::session_config::{hydrate_goal, hydrate_model_config},
+    adapter_pump::session_config::{hydrate_model_config, offer},
 };
 
 mod activation;
@@ -42,10 +46,14 @@ struct RunOutcome {
 }
 
 impl RunOutcome {
-    fn failed(recovery: impl Any + Send) -> Self {
+    fn not_started<H: HarnessProcess<Tree: RunnerProcessControl>>(
+        ready: &SyncSender<Result<(), ActivationStartFailure<H>>>,
+        failure: ActivationStartFailure<H>,
+    ) -> Self {
+        let undelivered = ready.send(Err(failure)).err();
         Self {
             exit: LiveRunnerExit::Failed,
-            recovery: Some(Box::new(recovery)),
+            recovery: undelivered.map(|error| Box::new(error.0) as RetainedRunnerRecovery),
         }
     }
 }
@@ -95,13 +103,7 @@ fn run<
                 None,
                 cleanup_deadline,
             );
-            return match ready.send(Err(failure)) {
-                Ok(()) => RunOutcome {
-                    exit: LiveRunnerExit::Failed,
-                    recovery: None,
-                },
-                Err(error) => RunOutcome::failed(error.0),
-            };
+            return RunOutcome::not_started(&ready, failure);
         }
     };
     let watcher_mailbox = Arc::clone(&mailbox);
@@ -119,13 +121,7 @@ fn run<
                 None,
                 cleanup_deadline,
             );
-            return match ready.send(Err(failure)) {
-                Ok(()) => RunOutcome {
-                    exit: LiveRunnerExit::Failed,
-                    recovery: None,
-                },
-                Err(error) => RunOutcome::failed(error.0),
-            };
+            return RunOutcome::not_started(&ready, failure);
         }
     };
     let mut initial =
@@ -140,19 +136,13 @@ fn run<
                     Some(&mut watcher),
                     cleanup_deadline,
                 );
-                return match ready.send(Err(failure)) {
-                    Ok(()) => RunOutcome {
-                        exit: LiveRunnerExit::Failed,
-                        recovery: None,
-                    },
-                    Err(error) => RunOutcome::failed(error.0),
-                };
+                return RunOutcome::not_started(&ready, failure);
             }
         };
     if let FirstTurnWorkerState::Idle(parts) = &mut initial {
         let adapter = &mut parts.parts.adapter;
         hydrate_model_config(adapter, &mut parts.transport);
-        hydrate_goal(adapter, &mut parts.transport);
+        offer(adapter, &mut parts.transport, HarnessAdapter::goal_get);
     }
     if ready.send(Ok(())).is_err() {
         let (recovery, _) = finish(
@@ -196,39 +186,23 @@ fn recover_activation_startup<H: HarnessProcess<Tree: RunnerProcessControl>>(
     reader: Option<&mut BoundedThread>,
     watcher: Option<&mut BoundedThread>,
     deadline: Instant,
-) -> handle::ActivationStartFailure<H> {
+) -> ActivationStartFailure<H> {
     mailbox.close();
     let failure = match driver.take_projection_recovery_before(deadline) {
-        Ok(handoff) => handle::ActivationStartFailure::Projection { handoff, substep },
+        Ok(handoff) => ActivationStartFailure::Projection { handoff, substep },
         Err(failure) => {
-            let error = failure.error;
-            let mut driver = failure.driver;
-            driver.fail_before_runner();
-            if matches!(error, ActivationDriverError::Tree) {
+            if matches!(failure.error, ActivationDriverError::Tree) {
                 tracing::warn!(
                     activation_checkpoint = "live_runner.startup.recover",
-                    projection_error = ?error,
+                    projection_error = ?failure.error,
                     ?substep,
                     "ACP startup recovery retained driver after projection convergence timeout"
                 );
-                handle::ActivationStartFailure::Retained { driver, substep }
+                let mut driver = failure.driver;
+                driver.fail_before_runner();
+                ActivationStartFailure::Retained { driver, substep }
             } else {
-                match driver.take_zero_process_handoff_before(deadline) {
-                    Ok(handoff) => handle::ActivationStartFailure::Teardown { handoff, substep },
-                    Err(teardown_failure) => {
-                        tracing::warn!(
-                            activation_checkpoint = "live_runner.startup.recover",
-                            projection_error = ?error,
-                            teardown_error = ?teardown_failure.error,
-                            ?substep,
-                            "ACP startup recovery retained driver after teardown wait failed"
-                        );
-                        handle::ActivationStartFailure::Retained {
-                            driver: teardown_failure.driver,
-                            substep,
-                        }
-                    }
-                }
+                ActivationStartFailure::stopping(failure.driver, substep, deadline)
             }
         }
     };

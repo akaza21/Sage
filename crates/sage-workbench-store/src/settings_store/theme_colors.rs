@@ -1,7 +1,7 @@
 //! Per-appearance theme colors (`ThemeColors`), their `#RRGGBB` admission rules, and the
 //! one-time default-accent migration to the canonical Blue accent.
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use serde::{Deserialize, Serialize};
 
 /// Canonical default accents: Blue in both appearances. Green stays reserved for Git
@@ -69,9 +69,7 @@ pub(super) fn migrate_default_accents(
 fn validate_hex(value: &str) -> AppResult<String> {
     let bytes = value.as_bytes();
     if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
-        return Err(AppError::InvalidRequest(
-            "theme color must be a #RRGGBB hex value".into(),
-        ));
+        return refuse("theme color must be a #RRGGBB hex value");
     }
     Ok(value.to_ascii_uppercase())
 }
@@ -84,9 +82,7 @@ pub(super) fn validate_colors(colors: ThemeColors) -> AppResult<ThemeColors> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b' '))
     {
-        return Err(AppError::InvalidRequest(
-            "theme preset name is outside the supported format".into(),
-        ));
+        return refuse("theme preset name is outside the supported format");
     }
     Ok(ThemeColors {
         preset: preset.to_owned(),

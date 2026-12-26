@@ -352,13 +352,25 @@ fn validate_session_identity(
     {
         return Ok(());
     }
-    if session.binding_id != binding_id
-        || session.binding_digest != binding_digest
-        || session.harness_version.as_deref().unwrap_or_default() != harness_version
-    {
+    if session.binding_id != binding_id {
         return Err(CodexSessionError::Intent);
     }
-    Ok(())
+    let used = session.harness_version.as_deref().unwrap_or_default();
+    if session.binding_digest == binding_digest && used == harness_version {
+        return Ok(());
+    }
+    if session.external_session_id.is_none() && session.resumed_thread.is_none() {
+        return Err(CodexSessionError::LaunchSetup(
+            super::CodexLaunchSetupError::RunnerStartSessionNotFound,
+        ));
+    }
+    if head_continuation::precedes(harness_version, used) {
+        return Err(CodexSessionError::OlderAgent {
+            used: used.to_owned(),
+            installed: harness_version.to_owned(),
+        });
+    }
+    Err(CodexSessionError::OtherAgentCopy)
 }
 
 mod access_recycle;

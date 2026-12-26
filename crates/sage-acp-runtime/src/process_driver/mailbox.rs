@@ -14,7 +14,8 @@ use sage_core::sync::lock;
 use super::DriverClock;
 
 mod queue;
-use queue::{ReceiveMode, map_queue, pop_driver_message, reader_chunk_limit};
+pub(super) use queue::ReceiveMode;
+use queue::{map_queue, pop_driver_message, reader_chunk_limit};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CancelIntent {
@@ -95,18 +96,31 @@ impl DriverMailbox {
         if chunk.is_empty() || chunk.len() > reader_chunk_limit() {
             return Err(MailboxError::InvalidChunk);
         }
-        let bytes = chunk.len();
-        let mut retained = Some(chunk);
+        self.push_from_reader(chunk.len(), ControlMessage::StdoutChunk(chunk))
+    }
+
+    pub(crate) fn signal_reader_terminal(
+        &self,
+        terminal: ReaderTerminal,
+    ) -> Result<(), MailboxError> {
+        self.push_from_reader(1, ControlMessage::ReaderTerminal(terminal))
+    }
+
+    fn push_from_reader(&self, bytes: usize, message: ControlMessage) -> Result<(), MailboxError> {
+        let terminal = matches!(message, ControlMessage::ReaderTerminal(_));
+        let mut message = Some(message);
         let mut state = self.lock();
+        if terminal && state.terminal_queued {
+            return Ok(());
+        }
         loop {
             if state.closed {
                 return Err(MailboxError::Closed);
             }
-            let result = state.queue.try_push_data_with(bytes, || {
-                ControlMessage::StdoutChunk(retained.take().unwrap_or_default())
-            });
-            match result {
+            let mut take = || message.take().expect("reader message queued once");
+            match state.queue.try_push_data_with(bytes, &mut take) {
                 Ok(()) => {
+                    state.terminal_queued |= terminal;
                     self.ready.notify_one();
                     return Ok(());
                 }
@@ -143,42 +157,11 @@ impl DriverMailbox {
         self.try_push_control(1, 0, || ControlMessage::ProcessExit(exit))
     }
 
-    pub(crate) fn signal_reader_terminal(
+    pub(super) fn wait_until(
         &self,
-        terminal: ReaderTerminal,
-    ) -> Result<(), MailboxError> {
-        self.push_ordered_reader_terminal(terminal)
-    }
-
-    pub(super) fn wait_next_until(
-        &self,
-        deadline_millis: Option<i64>,
-        clock: &dyn DriverClock,
-    ) -> Result<Option<ControlMessage>, MailboxError> {
-        self.wait_until(deadline_millis, clock, ReceiveMode::All)
-    }
-
-    pub(super) fn wait_control_until(
-        &self,
-        deadline_millis: Option<i64>,
-        clock: &dyn DriverClock,
-    ) -> Result<Option<ControlMessage>, MailboxError> {
-        self.wait_until(deadline_millis, clock, ReceiveMode::Control)
-    }
-
-    pub(super) fn wait_write_observation_until(
-        &self,
-        deadline_millis: Option<i64>,
-        clock: &dyn DriverClock,
-    ) -> Result<Option<ControlMessage>, MailboxError> {
-        self.wait_until(deadline_millis, clock, ReceiveMode::WriteObservation)
-    }
-
-    fn wait_until(
-        &self,
-        deadline_millis: Option<i64>,
-        clock: &dyn DriverClock,
         mode: ReceiveMode,
+        deadline_millis: Option<i64>,
+        clock: &dyn DriverClock,
     ) -> Result<Option<ControlMessage>, MailboxError> {
         let mut state = self.lock();
         loop {
@@ -246,36 +229,6 @@ impl DriverMailbox {
     pub(super) fn retained_usage(&self) -> ((usize, usize), (usize, usize)) {
         let state = self.lock();
         (state.queue.data_usage(), state.queue.control_usage())
-    }
-
-    fn push_ordered_reader_terminal(&self, terminal: ReaderTerminal) -> Result<(), MailboxError> {
-        let mut retained = Some(terminal);
-        let mut state = self.lock();
-        if state.terminal_queued {
-            return Ok(());
-        }
-        loop {
-            if state.closed {
-                return Err(MailboxError::Closed);
-            }
-            let result = state.queue.try_push_data_with(1, || {
-                ControlMessage::ReaderTerminal(retained.take().unwrap_or(ReaderTerminal::Io))
-            });
-            match result {
-                Ok(()) => {
-                    state.terminal_queued = true;
-                    self.ready.notify_one();
-                    return Ok(());
-                }
-                Err(QueueError::CountCapacity | QueueError::ByteCapacity) => {
-                    state = self
-                        .space
-                        .wait(state)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                }
-                Err(_) => return Err(MailboxError::Full),
-            }
-        }
     }
 
     pub(super) fn try_push_data(

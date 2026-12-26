@@ -7,11 +7,10 @@ use sage_acp_core::{
     AdapterCommand, AdapterEgress, EgressToken, IncrementalFrameDecoder, NoResources,
     OutboundFrame, test_support::ScriptedAdapter,
 };
-use sage_acp_store::SendObservation;
 
 use super::*;
 use crate::{
-    IdleActivationParts, LiveRuntimePort,
+    IdleActivationParts, RuntimeEngine,
     process_driver::{
         BlockingStdoutReader, CompletedActivationDriverParts, DriverClock, ProcessExitWatcher,
         ProcessLivePort, ProcessOf, SystemDriverClock, live_runner::drive,
@@ -116,8 +115,6 @@ fn quitting_tells_a_working_agent_to_stop_so_it_leaves_before_the_grace_ends() {
     let quitting = std::thread::spawn(move || {
         let turn_id = port.prepare_prompt(&prompt).unwrap();
         port.dispatch_prompt(&owner, &turn_id).unwrap();
-        port.observe_send(&owner, &turn_id, SendObservation::CompleteBytes)
-            .unwrap();
         let asked = Instant::now();
         port.shutdown(asked + WAIT).unwrap();
         (turn_id, asked)

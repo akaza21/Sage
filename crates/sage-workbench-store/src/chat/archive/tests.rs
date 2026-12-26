@@ -1,5 +1,5 @@
 use super::*;
-use crate::chat::lifecycle::{ChatRenameStore, create::ChatCreateStore};
+use crate::chat::lifecycle::{create::ChatCreateStore, rename_chat};
 use crate::test_support::{TestProject, find_tab, new_tab};
 use sage_domain::chat::RenameChatRequest;
 
@@ -152,15 +152,16 @@ fn chats_of_a_project_in_the_background_change_without_opening_it() {
         .database
         .create_chat_on(&store.id, &store.layout())
         .unwrap();
-    store
-        .database
-        .rename_chat(&RenameChatRequest {
+    rename_chat(
+        &store.database,
+        &RenameChatRequest {
             project_id: store.id.clone(),
             chat_id: created.clone(),
             title: "Research".into(),
             current_layout: store.layout(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     archive(&store, &created).unwrap();
     let listed = store.listed(&store.id);
     assert_eq!(listed.rail_chats.len(), 1);

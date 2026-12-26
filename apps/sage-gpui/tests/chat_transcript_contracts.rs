@@ -1133,6 +1133,8 @@ rl.on('line', (line) => {{
     if (mode !== 'silent_models') send(models);
   }} else if (msg.method === 'thread/goal/get') {{
     send({{ id: msg.id, result: {{ goal: null }} }});
+  }} else if (msg.method === 'thread/start' && mode === 'signed_out') {{
+    send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
   }} else if (msg.method === 'thread/start') {{
     send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: runs() }} }});
   }} else if (msg.method === 'thread/fork') {{
@@ -1258,6 +1260,12 @@ rl.on('line', (line) => {{
         std::fs::write(self.base.join("mode.txt"), mode).unwrap();
     }
 
+    fn set_version(&self, from: &str, to: &str) {
+        let program = (self.base).join("bin/node_modules/@openai/codex/bin/codex.js");
+        let script = std::fs::read_to_string(&program).unwrap();
+        std::fs::write(program, script.replace(from, to)).unwrap();
+    }
+
     fn rpc_log(&self) -> String {
         std::fs::read_to_string(self.base.join("rpc.jsonl")).unwrap_or_default()
     }
@@ -1285,15 +1293,17 @@ rl.on('line', (line) => {{
         {
             std::thread::sleep(Duration::from_millis(20));
         }
-        rt.settings()
-            .set_harness_override(
-                "codex",
-                Some(self.codex_bin.to_str().unwrap()),
-                Some(self.base.join("codex-home").to_str().unwrap()),
-            )
-            .unwrap();
-        rt.rediscover_harnesses_blocking();
+        self.choose_config_dir(&rt, "codex-home");
         rt
+    }
+
+    fn choose_config_dir(&self, rt: &BackendRuntime, name: &str) {
+        let folder = self.base.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (program, folder) = (self.codex_bin.to_str(), folder.to_str());
+        let saved = rt.settings().set_harness_override("codex", program, folder);
+        saved.unwrap();
+        rt.rediscover_harnesses_blocking();
     }
 
     fn chat_with_one_turn(&self, rt: &BackendRuntime) -> (String, String) {
@@ -1515,6 +1525,17 @@ fn current_session(rt: &BackendRuntime, project: &str, chat: &str) -> SessionPro
 fn latest_turn(rt: &BackendRuntime, project: &str, chat: &str) -> TurnProjection {
     let page = rt.load_chat_page(project, chat).unwrap();
     page.turns.as_slice()[0].clone()
+}
+
+fn send_error(events: &mut tokio::sync::broadcast::Receiver<BackendEvent>) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "the send did not fail");
+        match events.try_recv() {
+            Ok(BackendEvent::SendFailed { error, .. }) => break error,
+            _ => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
 }
 
 fn codex_prompt(project: &str, chat: &str, effort: Option<&str>, text: &str) -> SendPromptRequest {
@@ -2426,6 +2447,81 @@ fn an_agent_that_ignores_stop_or_dies_never_holds_the_chat() {
 }
 
 #[test]
+fn a_chat_waits_for_an_update_when_its_agent_is_older_than_before() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    drop(rt);
+
+    let current = sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+    codex.set_version(current, "0.147.0");
+    let rt = codex.open_runtime();
+    let mut events = rt.subscribe();
+    send(&rt, &project, &chat, "second");
+    let error = send_error(&mut events);
+    let used = format!("was last used with version {current} of its agent");
+    assert!(
+        error.contains(&used) && error.contains("0.147.0"),
+        "{error}"
+    );
+    assert!(error.contains("Update the agent"), "{error}");
+    drop(rt);
+
+    codex.set_version("0.147.0", current);
+    let rt = codex.open_runtime();
+    send(&rt, &project, &chat, "second");
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert_eq!(codex.sent_turns()[1]["threadId"], "thr-parent");
+    assert!(page.session_notices.is_empty());
+}
+
+#[test]
+fn a_chat_that_never_started_begins_with_the_agent_installed_now() {
+    let codex = FakeCodex::install();
+    let current = sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+    for (before, after) in [(current, "0.175.0"), ("0.175.0", current)] {
+        let rt = codex.open_runtime_in(before);
+        let project = rt.create_project(&codex.base.join("repo")).unwrap();
+        let project = project.project.unwrap().id;
+        let chat = rt.create_chat(&project).unwrap();
+        codex.set_mode("signed_out");
+        let mut events = rt.subscribe();
+        send(&rt, &project, &chat, "first");
+        assert!(send_error(&mut events).contains("needs sign-in"));
+        drop(rt);
+
+        codex.set_version(before, after);
+        codex.set_mode("ok");
+        let rt = codex.open_runtime_in(before);
+        send(&rt, &project, &chat, "first");
+        let page = codex.wait_turn_complete(&rt, &project, &chat, 1);
+        assert!(page.session_notices.is_empty());
+        assert_eq!(page.turns.as_slice().len(), 1);
+        assert_eq!(codex.sent_turns().last().unwrap()["effort"], "high");
+    }
+}
+
+#[test]
+fn a_chat_waits_for_the_config_directory_it_was_used_with() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    drop(rt);
+
+    let rt = codex.open_runtime();
+    codex.choose_config_dir(&rt, "other-home");
+    let mut events = rt.subscribe();
+    send(&rt, &project, &chat, "second");
+    let error = send_error(&mut events);
+    assert!(error.contains("another config directory"), "{error}");
+
+    codex.choose_config_dir(&rt, "codex-home");
+    send(&rt, &project, &chat, "second");
+    codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert_eq!(codex.sent_turns()[1]["threadId"], "thr-parent");
+}
+
+#[test]
 fn a_conversation_that_cannot_be_reopened_says_so_and_keeps_trying() {
     for failure in ["damaged", "stops_while_loading"] {
         let codex = FakeCodex::install();
@@ -2436,14 +2532,7 @@ fn a_conversation_that_cannot_be_reopened_says_so_and_keeps_trying() {
         codex.set_mode(failure);
         let mut events = rt.subscribe();
         send(&rt, &project, &chat, "second");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let error = loop {
-            assert!(Instant::now() < deadline, "{failure}: the send failed");
-            match events.try_recv() {
-                Ok(BackendEvent::SendFailed { error, .. }) => break error,
-                _ => std::thread::sleep(Duration::from_millis(10)),
-            }
-        };
+        let error = send_error(&mut events);
         assert!(
             error.contains("The agent could not reopen this conversation. Send again to retry"),
             "{failure}: {error}"

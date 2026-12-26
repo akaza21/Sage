@@ -1,10 +1,9 @@
 use rusqlite::params;
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     time::now_millis,
 };
 use sage_db::database::Database;
-use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 use sage_domain::{
     chat::ProjectLayoutRequest,
@@ -13,9 +12,7 @@ use sage_domain::{
 };
 use sage_project::{MAX_PROJECTS, RootRecord};
 
-use super::bootstrap::{
-    OpenSession, empty_snapshot, load_chat_id, load_session, restore_harnesses,
-};
+use super::bootstrap::{OpenSession, load_chat_id, load_session, restore_harnesses};
 use super::harness_catalog::HarnessCatalogRestore;
 use super::persist_layout_in;
 use crate::chat_rows::archived_chats_in;
@@ -87,26 +84,25 @@ impl WorkbenchStore for Database {
             )));
         }
         let Some(project_id) = active_project_id else {
-            let mut snapshot = empty_snapshot(projects);
-            snapshot.unscoped_chats = unscoped_chats;
-            return Ok(snapshot);
+            return Ok(BootstrapSnapshot {
+                projects,
+                unscoped_chats,
+                ..BootstrapSnapshot::default()
+            });
         };
         let project = self.project_summary(&project_id)?;
         let roots = self.root_records(&project_id)?;
-        let (tabs, archived_chats, active_tab_id, selected_root_id, selected_resource, session) = {
+        let (restored, session, archived_chats) = {
             let connection = self.connection();
             let (restored, session) = open_project_in(&connection, &project_id, &roots)?;
-            let archived_chats = archived_chats_in(&connection, &project_id)?;
             (
-                restored.tabs,
-                archived_chats,
-                restored.active_tab_id,
-                restored.selected_root_id,
-                restored.selected_resource,
+                restored,
                 session,
+                archived_chats_in(&connection, &project_id)?,
             )
         };
-        let mut definitions = restore_harnesses(&self.connection(), &project_id, &tabs, harnesses)?;
+        let mut definitions =
+            restore_harnesses(&self.connection(), &project_id, &restored.tabs, harnesses)?;
         let (selected_harness_id, selected_model_id) = match &session {
             Some((_, binding_id, model_id)) => (
                 Some(harnesses.restore_binding(binding_id, &mut definitions)),
@@ -121,12 +117,12 @@ impl WorkbenchStore for Database {
             projects,
             unscoped_chats,
             project: Some(project),
-            tabs,
+            tabs: restored.tabs,
             archived_chats,
-            active_tab_id,
-            selected_root_id,
-            selected_resource,
-            session_id: session.as_ref().map(|value| value.0.clone()),
+            active_tab_id: restored.active_tab_id,
+            selected_root_id: restored.selected_root_id,
+            selected_resource: restored.selected_resource,
+            session_id: session.map(|(id, ..)| id),
             selected_harness_id,
             selected_model_id,
         })
@@ -145,47 +141,40 @@ impl WorkbenchStore for Database {
     }
 
     fn persist_project_layout(&self, request: &ProjectLayoutRequest) -> AppResult<()> {
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        if !is_active_project(&transaction, &request.project_id)? {
-            return Err(AppError::InvalidRequest(
-                "layout does not belong to the active project".into(),
-            ));
-        }
-        persist_layout_in(&transaction, request)?;
-        transaction.commit().db()
+        self.change(|transaction| {
+            if !is_active_project(transaction, &request.project_id)? {
+                return refuse("layout does not belong to the active project");
+            }
+            persist_layout_in(transaction, request)
+        })
     }
 
     fn set_active_tab_id(&self, project_id: &str, tab_id: &str) -> AppResult<()> {
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        let exists: bool = transaction.one(
-            "SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE project_id=?1 AND id=?2)",
-            params![project_id, tab_id],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            return Ok(());
-        }
-        let now = now_millis();
-        transaction.run(
-            "INSERT INTO project_layouts (project_id, active_tab_id, updated_at)
+        self.change(|transaction| {
+            let exists: bool = transaction.value(
+                "SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE project_id=?1 AND id=?2)",
+                params![project_id, tab_id],
+            )?;
+            if !exists {
+                return Ok(());
+            }
+            let now = now_millis();
+            transaction.run(
+                "INSERT INTO project_layouts (project_id, active_tab_id, updated_at)
                  VALUES (?1, ?2, ?3)
                  ON CONFLICT(project_id) DO UPDATE SET
                    active_tab_id = excluded.active_tab_id,
                    updated_at = excluded.updated_at",
-            params![project_id, tab_id, now],
-        )?;
-        transaction.commit().db()
+                params![project_id, tab_id, now],
+            )?;
+            Ok(())
+        })
     }
 
     fn switch_project(&self, request: &ProjectSwitchRequest) -> AppResult<()> {
         let roots = self.root_records(&request.target_project_id)?;
         open_project_in(&self.connection(), &request.target_project_id, &roots)?;
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        switch_project_in(&transaction, request)?;
-        transaction.commit().db()
+        self.change(|transaction| switch_project_in(transaction, request))
     }
 }
 
@@ -206,16 +195,12 @@ pub(crate) fn switch_project_in(
 ) -> AppResult<()> {
     if let Some(layout) = &request.current_layout {
         if !is_active_project(transaction, &layout.project_id)? {
-            return Err(AppError::InvalidRequest(
-                "project changed before the requested transition".into(),
-            ));
+            return refuse("project changed before the requested transition");
         }
         persist_layout_in(transaction, layout)?;
     }
     if !project_exists(transaction, &request.target_project_id)? {
-        return Err(AppError::InvalidRequest(
-            "target project does not exist".into(),
-        ));
+        return refuse("target project does not exist");
     }
     let now = now_millis();
     transaction.run(

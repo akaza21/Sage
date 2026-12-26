@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_db::query::Query;
 
 use super::SettingsStore;
@@ -37,9 +37,7 @@ fn valid_model_id(value: &str) -> bool {
 
 fn admit(preferences: TitlePreferences) -> AppResult<TitlePreferences> {
     if preferences.model_overrides.len() > MAX_MODEL_OVERRIDES {
-        return Err(AppError::InvalidRequest(
-            "too many thread title model overrides".into(),
-        ));
+        return refuse("too many thread title model overrides");
     }
     let mut cleaned = BTreeMap::new();
     for (harness, model) in preferences.model_overrides {
@@ -49,9 +47,7 @@ fn admit(preferences: TitlePreferences) -> AppResult<TitlePreferences> {
             continue;
         }
         if !valid_harness_id(harness) || !valid_model_id(model) {
-            return Err(AppError::InvalidRequest(
-                "invalid thread title model preference".into(),
-            ));
+            return refuse("invalid thread title model preference");
         }
         cleaned.insert(harness.to_owned(), model.to_owned());
     }

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use rusqlite::params;
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
@@ -53,9 +53,7 @@ impl SettingsStore {
     pub fn session_access_modes(&self) -> AppResult<SessionAccessModes> {
         let connection = self.lock();
         if migration_pending(&connection)? {
-            return Err(AppError::InvalidRequest(
-                "Access preferences must be restored before sending.".into(),
-            ));
+            return refuse("Access preferences must be restored before sending.");
         }
         read_modes(&connection)
     }
@@ -64,19 +62,18 @@ impl SettingsStore {
         &self,
         restored_binding: Option<&str>,
     ) -> AppResult<SessionAccessModes> {
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        if let Some(binding) = restored_binding {
-            transaction.run(
-                "INSERT OR IGNORE INTO binding_access_modes(binding_id,mode)
+        self.change(|transaction| {
+            if let Some(binding) = restored_binding {
+                transaction.run(
+                    "INSERT OR IGNORE INTO binding_access_modes(binding_id,mode)
                 SELECT ?1,mode FROM session_access_mode WHERE singleton=1",
-                [binding],
-            )?;
-        }
-        transaction.run("DELETE FROM session_access_mode WHERE singleton=1", [])?;
-        let modes = read_modes(&transaction)?;
-        transaction.commit().db()?;
-        Ok(modes)
+                    [binding],
+                )?;
+            }
+            transaction.run("DELETE FROM session_access_mode WHERE singleton=1", [])?;
+            let modes = read_modes(transaction)?;
+            Ok(modes)
+        })
     }
 
     pub fn set_session_access_modes(
@@ -84,18 +81,17 @@ impl SettingsStore {
         modes: &SessionAccessModes,
     ) -> AppResult<SessionAccessModes> {
         validate(modes)?;
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        transaction.run("DELETE FROM binding_access_modes", [])?;
-        for (binding, mode) in modes {
-            let mode = serde_json::to_value(mode).expect("access mode serializes");
-            transaction.run(
-                "INSERT INTO binding_access_modes(binding_id,mode) VALUES (?1,?2)",
-                params![binding, mode.as_str()],
-            )?;
-        }
-        transaction.commit().db()?;
-        Ok(modes.clone())
+        self.change(|transaction| {
+            transaction.run("DELETE FROM binding_access_modes", [])?;
+            for (binding, mode) in modes {
+                let mode = serde_json::to_value(mode).expect("access mode serializes");
+                transaction.run(
+                    "INSERT INTO binding_access_modes(binding_id,mode) VALUES (?1,?2)",
+                    params![binding, mode.as_str()],
+                )?;
+            }
+            Ok(modes.clone())
+        })
     }
 
     pub fn pending_access_migration(&self) -> AppResult<bool> {
@@ -141,18 +137,14 @@ fn read_modes(connection: &rusqlite::Connection) -> AppResult<SessionAccessModes
 
 fn validate(modes: &SessionAccessModes) -> AppResult<()> {
     if modes.values().any(|mode| !mode.is_default_eligible()) {
-        return Err(AppError::InvalidRequest(
-            "Full access applies to one chat and can't be saved as a default.".into(),
-        ));
+        return refuse("Full access applies to one chat and can't be saved as a default.");
     }
     if modes.len() > 8
         || modes
             .keys()
             .any(|binding| binding.is_empty() || binding.len() > 128)
     {
-        return Err(AppError::InvalidRequest(
-            "Access preferences exceed their binding limit.".into(),
-        ));
+        return refuse("Access preferences exceed their binding limit.");
     }
     Ok(())
 }

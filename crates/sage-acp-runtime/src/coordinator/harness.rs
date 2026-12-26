@@ -1,7 +1,5 @@
-use sage_acp_protocol::{
-    contract::{EntityRevision, SageTurnId},
-    lifecycle::{DeliveryState, TurnState},
-};
+use sage_acp_core::HarnessTurnAuthority;
+use sage_acp_protocol::contract::{EntityRevision, SageTurnId};
 
 use super::{prepare::prepare_failure, *};
 
@@ -9,17 +7,24 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
     pub async fn open_harness_turn(
         &self,
         tree: &TreeLease,
-        mode: Option<sage_acp_core::HarnessTurnAuthority>,
+        mode: Option<HarnessTurnAuthority>,
         now_millis: i64,
     ) -> Result<ActiveDispatch, Box<PrepareFailure>> {
         let owner = tree.owner();
-        use sage_acp_core::HarnessTurnAuthority;
-        use sage_acp_protocol::access_mode::SessionAccessMode;
-        if mode.is_none()
-            || matches!(mode, Some(HarnessTurnAuthority::SessionMode(mode)) if self.authority.harness_turn_mode(owner) != Some(mode))
-            || matches!(mode, Some(HarnessTurnAuthority::ApprovedChangeFrom(mode)) if self.authority.harness_turn_mode(owner) != Some(mode) || self.authority.access_chosen_since_message(owner))
-            || matches!(mode, Some(HarnessTurnAuthority::Access(access)) if access != SessionAccessMode::ReadOnly && self.authority.harness_turn_access(owner) != Some(access))
-        {
+        let runs_in = |mode| self.authority.harness_turn_mode(owner) == Some(mode);
+        let allowed = match mode {
+            None => false,
+            Some(HarnessTurnAuthority::Questions) => true,
+            Some(HarnessTurnAuthority::SessionMode(mode)) => runs_in(mode),
+            Some(HarnessTurnAuthority::ApprovedChangeFrom(mode)) => {
+                runs_in(mode) && !self.authority.access_chosen_since_message(owner)
+            }
+            Some(HarnessTurnAuthority::Access(access)) => {
+                access == SessionAccessMode::ReadOnly
+                    || self.authority.harness_turn_access(owner) == Some(access)
+            }
+        };
+        if !allowed {
             return Err(prepare_failure(CoordinatorError::Intent));
         }
         let command = TurnMutationCommand {
@@ -31,52 +36,21 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
         let reservation = tree
             .reserve_turn()
             .map_err(|error| prepare_failure(error.into()))?;
-        let (reservation, mutation, opened) = self
-            .open_reserved(
-                reservation,
-                StoreMutation::OpenHarnessTurn(command.clone()),
-                now_millis,
-                one_opened,
-            )
+        let mutation = StoreMutation::OpenHarnessTurn(command.clone());
+        let (reservation, opened) = self
+            .open_reserved(reservation, &mutation, now_millis, one_opened)
             .await?;
-        let lease = match reservation.bind_retained(command.turn_id.clone()) {
-            Ok(lease) => lease,
-            Err((reservation, error)) => {
-                return Err(self.ambiguous(reservation, mutation, error.into()));
-            }
+        let accepted = AcceptedTurn {
+            state: opened.state,
+            delivery: opened.delivery_state,
+            projection_revision: opened.projection_revision,
         };
-        let dispatch = ActiveDispatch {
-            journal: self.journal.clone(),
-            publisher: Arc::clone(&self.publisher),
-            lease: Some(lease),
-            command,
-            accepted_state: opened.state,
-            accepted_delivery: opened.delivery_state,
-            accepted_projection_revision: opened.projection_revision,
-            projection_retry_pending: false,
-            attempts: 0,
-            commit_unknown_reconciliations: 0,
-        };
-        if let Err(error) = publish(
-            &self.publisher,
-            &dispatch.command.owner.project_id,
-            &dispatch.command.owner.chat_id,
-            &dispatch.command.owner.session_id,
-            dispatch.accepted_projection_revision,
-        ) {
-            return Err(Box::new(PrepareFailure {
-                error,
-                recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
-            }));
-        }
-        Ok(dispatch)
+        self.activate(reservation, mutation, command, accepted)
     }
-}
 
-impl<A: ProjectIntentAuthority> SendCoordinator<A> {
     pub(crate) async fn notice_refused_harness_turn(
         &self,
-        owner: &sage_acp_protocol::scheduler::RuntimeOwner,
+        owner: &RuntimeOwner,
         now_millis: i64,
     ) -> Result<(), CoordinatorError> {
         let notice = crate::adapter_pump::refused_turn_notice()
@@ -86,26 +60,14 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
             notice,
             now_millis,
         });
-        let commit = self
-            .journal
-            .enqueue_one(
-                JournalLane::Control,
-                mutation,
-                super::deadline(now_millis, 5_000),
-            )?
-            .committed()
-            .await?;
+        let commit = commit(&self.journal, JournalLane::Control, mutation, now_millis).await?;
         match commit.results.as_slice() {
             [StoreMutationResult::Notice(revision)] if *revision == ProjectionRevision::ZERO => {
                 Ok(())
             }
-            [StoreMutationResult::Notice(revision)] => publish(
-                &self.publisher,
-                &owner.project_id,
-                &owner.chat_id,
-                &owner.session_id,
-                *revision,
-            ),
+            [StoreMutationResult::Notice(revision)] => {
+                publish(self.publisher.as_ref(), owner, *revision, TurnNotice::None)
+            }
             _ => Err(CoordinatorError::JournalProtocol),
         }
     }

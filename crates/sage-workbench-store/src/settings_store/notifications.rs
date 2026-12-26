@@ -1,5 +1,5 @@
 use rusqlite::params;
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
@@ -27,9 +27,7 @@ impl SettingsStore {
             None => Ok(NotificationPreference::Off),
             Some((value, 1)) => serde_json::from_str(&value)
                 .map_err(|_| AppError::InvalidRequest("invalid notification preference".into())),
-            Some(_) => Err(AppError::InvalidRequest(
-                "unsupported notification preference version".into(),
-            )),
+            Some(_) => refuse("unsupported notification preference version"),
         }
     }
 

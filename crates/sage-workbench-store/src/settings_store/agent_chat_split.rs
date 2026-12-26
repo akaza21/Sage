@@ -1,7 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_db::query::Query;
 use sage_domain::chat::{AgentChatSplit, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT};
 
@@ -12,14 +12,12 @@ const MAX_ID_BYTES: usize = 512;
 
 fn validate_id(label: &str, value: &str) -> AppResult<()> {
     if value.is_empty() || value.len() > MAX_ID_BYTES {
-        return Err(AppError::InvalidRequest(format!(
+        return refuse(format!(
             "{label} must be between 1 and {MAX_ID_BYTES} bytes"
-        )));
+        ));
     }
     if value.chars().any(char::is_control) {
-        return Err(AppError::InvalidRequest(format!(
-            "{label} contains control characters"
-        )));
+        return refuse(format!("{label} contains control characters"));
     }
     Ok(())
 }
@@ -27,9 +25,7 @@ fn validate_id(label: &str, value: &str) -> AppResult<()> {
 fn validate_persistent_chat_id(label: &str, value: &str) -> AppResult<()> {
     validate_id(label, value)?;
     if value.starts_with("side-") || value.starts_with("sub-") {
-        return Err(AppError::InvalidRequest(format!(
-            "{label} cannot be a temporary or delegated chat"
-        )));
+        return refuse(format!("{label} cannot be a temporary or delegated chat"));
     }
     Ok(())
 }
@@ -81,19 +77,16 @@ impl SettingsStore {
         validate_persistent_chat_id("primary_chat_id", &record.primary_chat_id)?;
         validate_persistent_chat_id("secondary_chat_id", &record.secondary_chat_id)?;
         if record.primary_chat_id == record.secondary_chat_id {
-            return Err(AppError::InvalidRequest(
-                "split chats must be distinct".into(),
-            ));
+            return refuse("split chats must be distinct");
         }
         record.split_percent = record
             .split_percent
             .clamp(MIN_SPLIT_PERCENT, MAX_SPLIT_PERCENT);
 
         let connection = self.lock();
-        let latest: i64 = connection.one(
+        let latest: i64 = connection.value(
             "SELECT COALESCE(MAX(updated_at), 0) FROM agent_chat_splits",
             [],
-            |row| row.get(0),
         )?;
         let updated_at = now_millis().max(latest.saturating_add(1));
         connection.run(

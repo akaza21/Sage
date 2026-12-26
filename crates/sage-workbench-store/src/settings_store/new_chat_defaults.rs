@@ -1,5 +1,5 @@
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
@@ -47,9 +47,9 @@ fn admitted_value(field: &str, value: Option<&str>) -> AppResult<()> {
         || value.trim() != value
         || value.chars().any(char::is_control)
     {
-        return Err(AppError::InvalidRequest(format!(
+        return refuse(format!(
             "new chat default {field} is not a valid identifier"
-        )));
+        ));
     }
     Ok(())
 }
@@ -59,9 +59,7 @@ pub(super) fn admitted_new_chat_defaults(value: &NewChatDefaults) -> AppResult<(
     admitted_value("model", value.model_id.as_deref())?;
     admitted_value("effort", value.effort.as_deref())?;
     if value.harness_id.is_none() && (value.model_id.is_some() || value.effort.is_some()) {
-        return Err(AppError::InvalidRequest(
-            "a new chat default model or effort needs its harness".into(),
-        ));
+        return refuse("a new chat default model or effort needs its harness");
     }
     Ok(())
 }

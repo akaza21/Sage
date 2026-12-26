@@ -270,10 +270,7 @@ pub fn mark_wake_accepted(
     wake_id: &str,
     mode: WakeDeliveryMode,
 ) -> AppResult<()> {
-    let mut connection = database.write_connection()?;
-    let tx = connection.transaction().db()?;
-    accept_wake(&tx, wake_id, Some(mode))?;
-    tx.commit().db()
+    database.change(|tx| accept_wake(tx, wake_id, Some(mode)))
 }
 
 pub fn mark_wake_deferred(database: &Database, wake_id: &str) -> AppResult<()> {
@@ -286,10 +283,7 @@ pub fn mark_wake_deferred(database: &Database, wake_id: &str) -> AppResult<()> {
 }
 
 pub fn mark_wake_lost(database: &Database, wake_id: &str) -> AppResult<()> {
-    let mut connection = database.write_connection()?;
-    let tx = connection.transaction().db()?;
-    lose_wake(&tx, wake_id)?;
-    tx.commit().db()
+    database.change(|tx| lose_wake(tx, wake_id))
 }
 
 fn read_offered_wake(row: &Row<'_>) -> Result<OfferedWakeRecord> {
@@ -339,12 +333,11 @@ pub fn find_lost_reofferable_wake(
     };
     let mut unread = Vec::new();
     for child in lost.children {
-        let is_unread: bool = connection.one(
+        let is_unread: bool = connection.value(
             "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
              WHERE project_id=?1 AND child_chat_id=?2 AND lifecycle <> 'orphaned'
                AND acked_generation < ?3)",
             params![project_id, child.child_chat_id, child.generation],
-            |row| row.get(0),
         )?;
         if is_unread {
             unread.push(child);

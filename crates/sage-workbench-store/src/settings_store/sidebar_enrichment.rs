@@ -172,9 +172,7 @@ impl SettingsStore {
 
     fn marked_chats(&self, table: &str) -> AppResult<HashSet<String>> {
         let newest = format!("SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1");
-        let chats = self
-            .lock()
-            .rows(&newest, [MAX_MARKED_CHATS], |row| row.get(0))?;
+        let chats = self.lock().values(&newest, [MAX_MARKED_CHATS])?;
         Ok(HashSet::from_iter(chats))
     }
 
@@ -212,35 +210,35 @@ impl SettingsStore {
         table: &str,
         chats: impl IntoIterator<Item = (&'a str, Option<i64>)>,
     ) -> AppResult<()> {
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        for (chat_id, done_at) in chats {
-            let chat_id = chat_id.trim();
-            if chat_id.is_empty() || chat_id.len() > 256 {
-                continue;
-            }
-            if let Some(done_at) = done_at {
-                transaction
-                    .prepare_cached(&format!(
-                        "INSERT INTO {table}(chat_id, marked_at_ms) VALUES (?1, ?2)
+        self.change(|transaction| {
+            for (chat_id, done_at) in chats {
+                let chat_id = chat_id.trim();
+                if chat_id.is_empty() || chat_id.len() > 256 {
+                    continue;
+                }
+                if let Some(done_at) = done_at {
+                    transaction
+                        .prepare_cached(&format!(
+                            "INSERT INTO {table}(chat_id, marked_at_ms) VALUES (?1, ?2)
                          ON CONFLICT(chat_id) DO UPDATE SET marked_at_ms = excluded.marked_at_ms"
-                    ))
-                    .and_then(|mut mark| mark.execute(params![chat_id, done_at]))
-            } else {
-                transaction
-                    .prepare_cached(&format!("DELETE FROM {table} WHERE chat_id = ?1"))
-                    .and_then(|mut reopen| reopen.execute([chat_id]))
+                        ))
+                        .and_then(|mut mark| mark.execute(params![chat_id, done_at]))
+                } else {
+                    transaction
+                        .prepare_cached(&format!("DELETE FROM {table} WHERE chat_id = ?1"))
+                        .and_then(|mut reopen| reopen.execute([chat_id]))
+                }
+                .db()?;
             }
-            .db()?;
-        }
-        transaction.run(
-            &format!(
-                "DELETE FROM {table} WHERE chat_id NOT IN (
+            transaction.run(
+                &format!(
+                    "DELETE FROM {table} WHERE chat_id NOT IN (
                        SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1
                      )"
-            ),
-            params![MAX_MARKED_CHATS],
-        )?;
-        transaction.commit().db()
+                ),
+                params![MAX_MARKED_CHATS],
+            )?;
+            Ok(())
+        })
     }
 }
