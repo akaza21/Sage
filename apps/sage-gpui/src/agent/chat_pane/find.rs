@@ -335,6 +335,7 @@ impl ChatPane {
         };
         h_flex()
             .id("chat-find-bar")
+            .debug_selector(|| "chat-find-bar".into())
             .w_full()
             .flex_shrink_0()
             .h(px(38.0))
@@ -352,20 +353,26 @@ impl ChatPane {
                     .text_color(palette.text_muted),
             )
             .child(
-                div().flex_1().max_w(px(280.0)).min_w(px(120.0)).child(
-                    Input::new(&self.find.input)
-                        .small()
-                        .appearance(false)
-                        .bordered(false)
-                        .cleanable(true)
-                        .text_size(px(13.0))
-                        .p_0(),
-                ),
+                div()
+                    .debug_selector(|| "chat-find-input".into())
+                    .flex_1()
+                    .max_w(px(280.0))
+                    .min_w(px(40.0))
+                    .child(
+                        Input::new(&self.find.input)
+                            .small()
+                            .appearance(false)
+                            .bordered(false)
+                            .cleanable(true)
+                            .text_size(px(13.0))
+                            .p_0(),
+                    ),
             )
             .child(
                 div()
                     .px(px(4.0))
-                    .flex_shrink_0()
+                    .min_w_0()
+                    .truncate()
                     .text_size(px(12.0))
                     .text_color(palette.text_muted)
                     .child(format!("{number}{}{loaded}", of_total.unwrap_or_default())),

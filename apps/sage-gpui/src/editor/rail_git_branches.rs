@@ -4,6 +4,7 @@ use gpui::{Context, Window};
 use sage_git::public_error;
 
 use crate::state::EditorRailTab;
+use crate::ui::toast;
 
 use super::rail::EditorRail;
 use super::rail_git::repository;
@@ -25,6 +26,10 @@ impl EditorRail {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.git.busy && !matches!(action, BranchAction::CreateWorktree) {
+            let words = "Git is still working. Pick the branch again when it is done.";
+            return toast(&self.state, words, true, cx);
+        }
         match action {
             BranchAction::Switch(branch) => self.switch_branch(root_id, branch, cx),
             BranchAction::CreateWorktree => {

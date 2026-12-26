@@ -107,7 +107,9 @@ impl WorkbenchState {
     }
 
     fn adopt_reported_model(&mut self, chat_id: &str) {
-        let unnamed = |sel: &ChatComposerSelection| sel.model_id.is_none();
+        let unnamed = |sel: &ChatComposerSelection| {
+            (sel.model_id.as_deref()).is_none_or(|model| model == ModelOption::AGENTS_OWN)
+        };
         if !self.chat_selections.get(chat_id).is_some_and(unnamed) {
             return;
         }
