@@ -121,6 +121,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The notice that pinned apps could not be loaded shows once. Before, every browser tab showed it again.
 - Screen readers name the `PNG` and `SVG` buttons in a diagram's menu, and the same words show as their tooltip.
 - A long question from an agent is shown whole in the chat, also when its answers have explanations. A scrollbar shows when there are more answers below.
+- A second click on an answer to an agent, such as `Deny`, does nothing. Before, it said `Your answer wasn't sent` although the first click had worked.
+- A picture an agent reads from the project shows once under its turn. Before, it counted as two.
 - A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
 - The first message of a thread started from Now no longer shows twice for a moment when the thread is opened in Agent.
 - Screen readers hear that a greyed out button or menu row is unavailable.

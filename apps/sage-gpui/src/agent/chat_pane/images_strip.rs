@@ -211,6 +211,7 @@ pub(super) fn render_viewed_images_section(
                     .id(SharedString::from(format!(
                         "img-thumb-{slot_tag}-{turn_id}-{idx}"
                     )))
+                    .debug_selector(move || format!("viewed-image-{idx}"))
                     .w(px(144.0))
                     .h(px(90.0))
                     .flex_shrink_0()

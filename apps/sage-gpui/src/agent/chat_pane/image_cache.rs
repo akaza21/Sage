@@ -1,6 +1,6 @@
 //! Bounded raster image decoding and caching for viewed turn images and user attachments (`S-73`).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -314,14 +314,19 @@ pub(super) fn resolve_chronological_turn_media(
         }
     }
 
-    let resolved_images: Vec<Vec<Option<Arc<Image>>>> = viewed_images
-        .iter()
-        .map(|imgs| {
-            imgs.iter()
-                .map(|img_item| resolve_cached_image(pane_ref, img_item, active_pid, cx))
-                .collect()
+    let (viewed_images, resolved_images) = viewed_images
+        .into_iter()
+        .map(|images| {
+            let mut seen = HashSet::new();
+            (images.into_iter())
+                .map(|image| {
+                    let picture = resolve_cached_image(pane_ref, &image, active_pid, cx);
+                    (image, picture)
+                })
+                .filter(|(_, picture)| picture.as_ref().is_none_or(|p| seen.insert(p.id)))
+                .unzip()
         })
-        .collect();
+        .unzip();
     ResolvedTurnMedia {
         viewed_images,
         resolved_images,
