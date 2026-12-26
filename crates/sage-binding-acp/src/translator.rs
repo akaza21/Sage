@@ -37,7 +37,7 @@ mod tool_detail;
 mod tool_execution;
 mod tool_input;
 mod tool_ledger_ops;
-mod tool_mcp;
+pub(crate) mod tool_mcp;
 mod tool_snapshots;
 mod tool_web;
 mod tools;

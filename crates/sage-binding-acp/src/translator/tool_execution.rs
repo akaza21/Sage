@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 
 use super::tool_classify::is_side_effect_other_tool_name;
 use super::tool_input::{command_cwd, command_exit_code};
-use super::tool_mcp::{McpToolInfo, tool_name_candidates};
+use super::tool_mcp::{McpToolInfo, parse_mcp_tool_name, tool_name_candidates};
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
 use sage_acp_protocol::{
     contract::SafeText,
@@ -45,18 +45,6 @@ impl CommandOutcome {
 }
 
 impl StandardAcpTranslator {
-    pub(crate) fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
-        if let Some(rest) = raw.strip_prefix("mcp__") {
-            let (server, tool) = rest.split_once("__")?;
-            return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
-        }
-        if let Some(rest) = raw.strip_prefix("mcp_") {
-            let (server, tool) = rest.split_once('_')?;
-            return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
-        }
-        None
-    }
-
     pub(crate) fn tracked_mcp_tool(&self, id: &str) -> Option<(&str, &str)> {
         if self.tool_categories.get(id) != Some(&ToolCategory::Mcp) {
             return None;
@@ -269,7 +257,7 @@ fn canonical_mcp_tool_name<'a>(
     .flatten()
     .filter_map(Value::as_str)
     {
-        if let Some((server, tool)) = StandardAcpTranslator::parse_mcp_tool_name(candidate) {
+        if let Some((server, tool)) = parse_mcp_tool_name(candidate) {
             if server == expected_server {
                 return Some(tool);
             }
@@ -289,7 +277,7 @@ fn canonical_mcp_tool_name<'a>(
         .or_else(|| title.strip_prefix("run "))
         .unwrap_or(title)
         .trim();
-    if let Some((server, tool)) = StandardAcpTranslator::parse_mcp_tool_name(body) {
+    if let Some((server, tool)) = parse_mcp_tool_name(body) {
         return (server == expected_server).then_some(tool);
     }
     (!body.is_empty() && !body.contains(char::is_whitespace) && !body.starts_with("mcp_"))

@@ -10,7 +10,7 @@ pub(super) struct McpToolInfo {
     pub(super) display_title: Option<SafeText<256>>,
 }
 
-pub(super) fn tool_name_candidates(update: &Map<String, Value>) -> impl Iterator<Item = &str> {
+pub(crate) fn tool_name_candidates(update: &Map<String, Value>) -> impl Iterator<Item = &str> {
     let meta = update.object("_meta");
     [
         update.get("name"),
@@ -50,7 +50,7 @@ pub(super) fn is_raw_mcp_title(title: &str) -> bool {
     body.starts_with("mcp_")
 }
 
-pub(super) fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
+pub(crate) fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
     if let Some(rest) = raw.strip_prefix("mcp__") {
         let (server, tool) = rest.split_once("__")?;
         return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));

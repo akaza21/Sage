@@ -4,24 +4,16 @@ use std::path::{Component, Path, PathBuf};
 const PATH_BYTES_MAX: usize = 16_384;
 
 pub(in super::super) fn normalize_acp_path_lexical(raw: &str) -> Option<PathBuf> {
-    if raw.is_empty()
-        || raw.len() > PATH_BYTES_MAX
-        || raw.bytes().any(|b| b == 0)
-        || raw.chars().any(char::is_control)
-    {
+    if raw.is_empty() || raw.len() > PATH_BYTES_MAX || raw.contains(char::is_control) {
         return None;
     }
-    let mut text = raw.to_owned();
-    let had_file_scheme = if let Some(rest) = strip_file_scheme(&text) {
-        text = rest;
-        true
-    } else {
-        false
-    };
-    if had_file_scheme || has_percent_drive_colon(&text) {
+    let from_uri = strip_file_scheme(raw);
+    let decode = from_uri.is_some() || has_percent_drive_colon(raw);
+    let mut text = from_uri.unwrap_or_else(|| raw.to_owned());
+    if decode {
         text = percent_decode_utf8(&text)?;
     }
-    if text.bytes().any(|b| b == 0) || text.chars().any(char::is_control) {
+    if text.contains(char::is_control) {
         return None;
     }
     if let Some(rest) = text.strip_prefix(r"\\?\") {
@@ -38,30 +30,19 @@ pub(in super::super) fn normalize_acp_path_lexical(raw: &str) -> Option<PathBuf>
     {
         text = rest.to_owned();
     }
-    if starts_with_windows_drive(&text) {
-        let mut chars = text.chars();
-        let drive = chars.next()?.to_ascii_uppercase();
-        let rest: String = chars.map(|ch| if ch == '/' { '\\' } else { ch }).collect();
-        text = format!("{drive}{rest}");
-        let path = PathBuf::from(&text);
-        if text.split('\\').any(|part| part == "..")
-            || path
-                .components()
-                .any(|part| matches!(part, Component::ParentDir))
-        {
+    let drive = starts_with_windows_drive(&text);
+    if drive {
+        text[..1].make_ascii_uppercase();
+        text = text.replace('/', "\\");
+        if text.split('\\').any(|part| part == "..") {
             return None;
         }
-        return Some(path);
     }
-    let path = PathBuf::from(&text);
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|part| matches!(part, Component::ParentDir))
-    {
-        return None;
-    }
-    Some(path)
+    let path = PathBuf::from(text);
+    let climbs = path
+        .components()
+        .any(|part| matches!(part, Component::ParentDir));
+    (!climbs && (drive || path.is_absolute())).then_some(path)
 }
 
 pub(super) fn normalized_wire_path(raw: &str) -> Cow<'_, str> {
@@ -77,10 +58,8 @@ pub(in super::super) fn normalize_acp_path(raw: &str) -> Option<PathBuf> {
 }
 
 pub(in super::super) fn same_workspace_path(left: &Path, right: &Path) -> bool {
-    let Some(a) = left.to_str().and_then(normalize_acp_path) else {
-        return false;
-    };
-    let Some(b) = right.to_str().and_then(normalize_acp_path) else {
+    let normalized = |path: &Path| path.to_str().and_then(normalize_acp_path);
+    let (Some(a), Some(b)) = (normalized(left), normalized(right)) else {
         return false;
     };
     let (Some(a), Some(b)) = (a.to_str(), b.to_str()) else {
@@ -133,61 +112,29 @@ fn strip_file_scheme(raw: &str) -> Option<String> {
     let rest = raw
         .strip_prefix("file://")
         .or_else(|| raw.strip_prefix("FILE://"))?;
-    if let Some(local) = rest.strip_prefix("localhost/") {
-        return Some(format!("/{local}"));
-    }
-    if rest.starts_with('/') {
-        return Some(rest.to_owned());
-    }
-    None
+    let local = rest.strip_prefix("localhost").unwrap_or(rest);
+    local.starts_with('/').then(|| local.to_owned())
 }
 
 fn has_percent_drive_colon(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.len() >= 5
-        && bytes[0] == b'/'
-        && bytes[1].is_ascii_alphabetic()
-        && bytes[2] == b'%'
-        && bytes[3] == b'3'
-        && matches!(bytes[4], b'a' | b'A')
+    matches!(text.as_bytes(), [b'/', drive, b'%', b'3', b'a' | b'A', ..] if drive.is_ascii_alphabetic())
 }
 
 fn starts_with_windows_drive(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/')
+    matches!(text.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
 }
 
 fn percent_decode_utf8(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = hex_digit(bytes[i + 1])?;
-            let lo = hex_digit(bytes[i + 2])?;
-            out.push((hi << 4) | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
+    let mut out = Vec::with_capacity(input.len());
+    let mut bytes = input.bytes();
+    while let Some(byte) = bytes.next() {
+        let mut hex_digit = || char::from(bytes.next()?).to_digit(16);
+        out.push(match byte {
+            b'%' => u8::try_from(hex_digit()? * 16 + hex_digit()?).ok()?,
+            _ => byte,
+        });
     }
     String::from_utf8(out).ok()
-}
-
-fn hex_digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
