@@ -1,13 +1,38 @@
 use std::collections::VecDeque;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use sage_core::sync::lock;
 
-use super::viewport_raster::DiagramId;
 use super::{RenderedDiagram, render_mermaid_svg, render_svg_diagram};
 
 const MAX_FINISHED: usize = 24;
 const MAX_FINISHED_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DiagramId {
+    pub(super) text: (u64, usize),
+    pub(super) raw: bool,
+    pub(super) dark: bool,
+    theme: u32,
+}
+
+impl DiagramId {
+    pub fn of(src: &str, raw: bool, dark: bool) -> Self {
+        let mut hasher = DefaultHasher::new();
+        src.hash(&mut hasher);
+        Self {
+            text: (hasher.finish(), src.len()),
+            raw,
+            dark: !raw && dark,
+            theme: if raw {
+                0
+            } else {
+                crate::theme::active_diagram_theme_fingerprint(dark)
+            },
+        }
+    }
+}
 
 type Finished = VecDeque<(DiagramId, Arc<RenderedDiagram>)>;
 

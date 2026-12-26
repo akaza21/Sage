@@ -44,6 +44,7 @@ pub use card::{
 };
 pub(crate) use export::SavedPicture;
 pub use export::prepare_export_svg;
+pub use finished::DiagramId;
 pub(crate) use markdown::is_text_drawing;
 pub use markdown::{
     JumpAnchorSlot, SegmentedFindCtx, may_contain_diagram, needs_segments,
@@ -72,7 +73,7 @@ pub use viewport_pool::{
     ViewportRasterRequest, release_all_viewport_rasters, viewport_raster_for_stage,
     viewport_raster_pool_bytes,
 };
-pub use viewport_raster::{DiagramId, clear_parsed_svg_cache, parsed_svg_cache_stats};
+pub use viewport_raster::{clear_parsed_svg_cache, parsed_svg_cache_stats};
 
 const MAX_INPUT_BYTES: usize = 32 * 1024;
 pub const MAX_DIAGRAMS_PER_MESSAGE: usize = 8;

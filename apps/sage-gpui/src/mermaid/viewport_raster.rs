@@ -1,12 +1,11 @@
 use std::collections::VecDeque;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use gpui::{ParsedSvg, SvgRenderer};
 use sage_core::sync::lock;
 
 use super::RenderedDiagram;
-use super::finished::render_diagram;
+use super::finished::{DiagramId, render_diagram};
 use super::hit_index::DiagramHitIndex;
 use super::normalize::{ViewportRasterPlan, ViewportRasterSpec, compute_viewport_raster_plan};
 use super::svg_safe::{
@@ -19,31 +18,6 @@ use super::text_overlay::should_use_native_text_overlay;
 
 const PARSED_SVG_LRU_CAP: usize = 4;
 const MAX_PARSED_SVG_CACHE_BYTES: usize = 2 * 1024 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DiagramId {
-    pub(super) text: (u64, usize),
-    pub(super) raw: bool,
-    pub(super) dark: bool,
-    theme: u32,
-}
-
-impl DiagramId {
-    pub fn of(src: &str, raw: bool, dark: bool) -> Self {
-        let mut hasher = DefaultHasher::new();
-        src.hash(&mut hasher);
-        Self {
-            text: (hasher.finish(), src.len()),
-            raw,
-            dark: !raw && dark,
-            theme: if raw {
-                0
-            } else {
-                crate::theme::active_diagram_theme_fingerprint(dark)
-            },
-        }
-    }
-}
 
 pub(super) fn text_and_hit_bytes(
     text: Option<&DiagramTextOverlay>,
