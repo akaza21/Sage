@@ -13,14 +13,15 @@ use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
 pub use super::approval::build_user_input_answers;
-use super::approval::{resolve_permission, resolve_permission_clearing};
+use super::approval::resolve_permission_clearing;
 use super::approval_ui::{pending_question, pending_question_for_chat, render_question_url_row};
 use super::request_answers::{Offer, one_step_question};
 use super::request_frame::{
-    RequestFrame, action_row, answer_button, answer_row, offered_answers, text_field,
+    RequestFrame, action_row, answer_button, answer_row, deny_button, offered_answers, text_field,
 };
 use crate::requests::tick;
 use crate::theme::SagePalette;
+use crate::ui::words;
 
 impl ChatPane {
     pub(super) fn submit_pending_question_answer(
@@ -86,26 +87,20 @@ impl ChatPane {
         let Some((req, _)) = pending_question_for_chat(self.state.read(cx), chat_id) else {
             return;
         };
-        for q in req.questions.as_slice() {
-            if !q.admits_text() {
-                continue;
-            }
+        let questions = req.questions.as_slice().iter();
+        for q in questions.filter(|question| question.admits_text()) {
             let placeholder = if q.options.is_some() {
                 "Other answer…"
             } else {
                 "Type your answer…"
             };
-            let secret = q.secret;
-            let initial = q.initial_text.as_ref().map(|t| t.as_str().to_owned());
             let inp = cx.new(|cx| {
-                let mut st = InputState::new(window, cx).placeholder(placeholder);
-                if secret {
-                    st.set_masked(true, window, cx);
+                let mut input = InputState::new(window, cx).placeholder(placeholder);
+                input.set_masked(q.secret, window, cx);
+                if let Some(initial) = &q.initial_text {
+                    input.set_value(initial.as_str().to_owned(), window, cx);
                 }
-                if let Some(init) = initial {
-                    st.set_value(init, window, cx);
-                }
-                st
+                input
             });
             let sub = cx.subscribe_in(&inp, window, |this, _, ev: &InputEvent, win, cx| match ev {
                 InputEvent::Change => cx.notify(),
@@ -160,11 +155,11 @@ pub(super) fn render_question_card(
         (None, answers)
     };
     let several = request.questions.as_slice().iter().enumerate();
-    for (index, question) in several.filter(|_| single.is_none()) {
-        parts = parts.child(render_one_of_several(
-            index, question, pane, pane_ref, palette,
-        ));
-    }
+    let several = several.filter(|_| single.is_none());
+    parts =
+        parts.children(several.map(|(index, question)| {
+            render_one_of_several(index, question, pane, pane_ref, palette)
+        }));
     let has_parts = request.url.is_some() || single.is_none() || above.is_some();
     let parts = has_parts.then(|| {
         let scroll = &pane_ref.answering.scroll;
@@ -191,12 +186,8 @@ pub(super) fn render_question_card(
             .debug_selector(|| "q-reply".into())
             .when(typed, |field| field.border_color(palette.accent))
     });
-    let (state, target) = (pane_ref.state.clone(), offer.target.clone());
-    let dismiss = answer_button(format!("q-deny-{slot_tag}"), "Dismiss", "", false, palette)
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            resolve_permission(&state, &target, PermissionDecision::DENY, cx);
-        });
+    let id = format!("q-deny-{slot_tag}");
+    let dismiss = deny_button(id, "Dismiss", &pane_ref.state, offer, palette);
     let submit = (typed || offer.choices.is_empty()).then(|| {
         let label = if request.url.is_some() && request.questions.as_slice().is_empty() {
             "Open link"
@@ -277,22 +268,11 @@ fn render_one_of_several(
     v_flex()
         .flex_shrink_0()
         .gap(px(6.0))
-        .text_size(px(13.0))
         .when(!header.trim().is_empty(), |column| {
-            column.child(
-                div()
-                    .text_size(px(12.0))
-                    .font_medium()
-                    .text_color(palette.text_secondary)
-                    .child(header.to_owned()),
-            )
+            column.child(words(12.0, palette.text_secondary, header.to_owned()).font_medium())
         })
         .when(!text.trim().is_empty(), |column| {
-            column.child(
-                div()
-                    .text_color(palette.text_primary)
-                    .child(text.to_owned()),
-            )
+            column.child(words(13.0, palette.text_primary, text.to_owned()))
         })
         .when(question.options.is_some(), |column| {
             column.child(answer_row().children(options))

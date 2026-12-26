@@ -27,6 +27,7 @@ use crate::shell::splitter::{
 use crate::state::{AgentRightPaneMode, DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
+use crate::ui::picks;
 
 pub(crate) use self::chat_actions::{
     archive_chat_with_undo, archived_place, confirm_delete_label, create_chat_in_project,
@@ -149,7 +150,6 @@ pub struct AgentView {
     pub(super) drag_right_pane_width: Option<f32>,
     pub(super) drag_overview_percent: Option<f32>,
     pub(super) drag_split_percent: Option<u8>,
-    was_agent_mode: bool,
     sidebar_hidden: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -171,15 +171,13 @@ impl AgentView {
         let secondary_chat =
             cx.new(|cx| ChatPane::new(state.clone(), ChatSlot::Secondary, window, cx));
         let right_pane = cx.new(|cx| AgentRightPane::new(state.clone(), terminal_dock, window, cx));
-        let was_agent_mode = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
-
         let sidebar_hidden = state.read(cx).sidebar_collapsed;
 
         let sub = cx.observe_in(&state, window, |this, state, window, cx| {
             let snap = state.read(cx);
             let in_agent = snap.window_mode == WorkbenchWindowMode::Agent;
             let hidden = snap.sidebar_collapsed;
-            if hidden && !std::mem::replace(&mut this.sidebar_hidden, hidden) {
+            if hidden && !this.sidebar_hidden {
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.give_up_focus(window, cx));
                 this.overview
@@ -187,10 +185,7 @@ impl AgentView {
             }
             this.sidebar_hidden = hidden;
             if in_agent {
-                this.was_agent_mode = true;
                 cx.notify();
-            } else if this.was_agent_mode {
-                this.was_agent_mode = false;
             }
         });
         let bounds_sub = cx.observe_window_bounds(window, |_, _, cx| cx.notify());
@@ -206,7 +201,6 @@ impl AgentView {
             drag_right_pane_width: None,
             drag_overview_percent: None,
             drag_split_percent: None,
-            was_agent_mode,
             sidebar_hidden,
             _subscriptions: vec![sub, bounds_sub],
         }
@@ -219,45 +213,32 @@ impl Render for AgentView {
             self.finish_drag(cx);
         }
         let viewport_w = f32::from(window.viewport_size().width);
-        let (palette, collapsed, split_pct, active_in_secondary, sidebar_w, layout_plan) = {
-            let s = self.state.read(cx);
-            let in_sec = s.split_chats.as_ref().is_some_and(|sp| {
-                s.active_chat_id.as_deref() == Some(sp.secondary_chat_id.as_str())
-            });
-            let pct = s
-                .split_chats
-                .as_ref()
-                .map(|sp| sp.split_percent)
-                .unwrap_or(DEFAULT_SPLIT_PERCENT);
-            let (sidebar_w, layout_plan) = s.resolve_agent_layout_with_overrides(
-                viewport_w,
-                self.drag_sidebar_width,
-                self.drag_right_pane_width,
-            );
-            (
-                s.palette(),
-                s.sidebar_collapsed,
-                self.drag_split_percent.unwrap_or(pct),
-                in_sec,
-                sidebar_w,
-                layout_plan,
-            )
-        };
+        let s = self.state.read(cx);
+        let (palette, collapsed) = (s.palette(), s.sidebar_collapsed);
+        let split = s.split_chats.as_ref();
+        let split_pct = split.map_or(DEFAULT_SPLIT_PERCENT, |split| split.split_percent);
+        let split_pct = self.drag_split_percent.unwrap_or(split_pct);
+        let (sidebar_w, layout_plan) = s.resolve_agent_layout_with_overrides(
+            viewport_w,
+            self.drag_sidebar_width,
+            self.drag_right_pane_width,
+        );
         let has_split = layout_plan.show_split;
         let right_mode = layout_plan.right_mode;
         let right_expanded = matches!(right_mode, AgentRightPaneMode::Expanded);
         let joined_right = matches!(right_mode, AgentRightPaneMode::Inline { .. });
 
-        let chat_card = |chat: &Entity<ChatPane>| {
+        let card = || {
             div()
-                .h_full()
-                .min_w_0()
                 .rounded(px(10.0))
                 .bg(palette.card)
                 .border_1()
                 .border_color(palette.hairline)
                 .overflow_hidden()
-                .child(ChatPane::render_cached(chat, window, cx))
+        };
+        let chat_card = |chat: &Entity<ChatPane>| {
+            let chat = ChatPane::render_cached(chat, window, cx);
+            card().h_full().min_w_0().child(chat)
         };
 
         let mut root = h_flex()
@@ -279,20 +260,15 @@ impl Render for AgentView {
                 root.child(self.render_sidebar(sidebar_w, palette, window, cx))
             });
 
-        let toggle_side_st = self.state.clone();
         root = root.child(render_vertical_splitter_with_click(
             "splitter-agent-sidebar",
             SplitterKind::AgentSidebar,
             !collapsed && viewport_w >= 960.0 && self.dragging == Some(SplitterKind::AgentSidebar),
             palette,
-            Some(
-                move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                    toggle_side_st.update(cx, |s, cx| {
-                        s.sidebar_collapsed = !s.sidebar_collapsed;
-                        cx.notify();
-                    });
-                },
-            ),
+            Some(picks(&self.state, |s, _, cx| {
+                s.sidebar_collapsed = !s.sidebar_collapsed;
+                cx.notify();
+            })),
         ));
 
         if !right_expanded {
@@ -319,51 +295,30 @@ impl Render for AgentView {
             } else {
                 // S-111: keep each split pane bound to its own chat so collapsing/restoring a split
                 // never swaps `last_chat_id` or wipes expanded turns, scroll, Find, or approval text.
-                let active_pane = if active_in_secondary {
-                    &self.secondary_chat
-                } else {
-                    &self.primary_chat
-                };
-                root = root.child(chat_card(active_pane).flex_1());
+                root = root.child(chat_card(self.active_pane(cx)).flex_1());
             }
         }
 
         if joined_right {
-            let toggle_right_st = self.state.clone();
             root = root.child(render_vertical_splitter_with_click(
                 "splitter-agent-right-pane",
                 SplitterKind::AgentRightPane,
                 self.dragging == Some(SplitterKind::AgentRightPane),
                 palette,
-                Some(
-                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                        toggle_right_st.update(cx, |s, cx| {
-                            s.set_right_pane(false, false, cx);
-                        });
-                    },
-                ),
+                Some(picks(&self.state, |s, _, cx| {
+                    s.set_right_pane(false, false, cx);
+                })),
             ));
         }
 
-        if matches!(
-            right_mode,
-            AgentRightPaneMode::Expanded | AgentRightPaneMode::Inline { .. }
-        ) {
-            let right_card = div()
-                .h_full()
-                .rounded(px(10.0))
-                .bg(palette.card)
-                .border_1()
-                .border_color(palette.hairline)
-                .overflow_hidden()
-                .child(self.right_pane.clone());
-            let right_card = match right_mode {
-                AgentRightPaneMode::Expanded => right_card.flex_1().min_w_0(),
-                AgentRightPaneMode::Inline { width } => right_card.w(px(width)).flex_shrink_0(),
-                _ => unreachable!(),
-            };
-            root = root.child(right_card);
-        }
+        let right_card = || card().child(self.right_pane.clone());
+        root = root.children(match right_mode {
+            AgentRightPaneMode::Expanded => Some(right_card().h_full().flex_1().min_w_0()),
+            AgentRightPaneMode::Inline { width } => {
+                Some(right_card().h_full().w(px(width)).flex_shrink_0())
+            }
+            _ => None,
+        });
 
         if let AgentRightPaneMode::OverlaySheet { width } = right_mode {
             let dismiss_st = self.state.clone();
@@ -379,22 +334,17 @@ impl Render for AgentView {
                         dismiss_st.update(cx, |s, cx| s.set_right_pane(false, false, cx));
                     })
                     .child(
-                        div()
+                        right_card()
                             .id("agent-right-drawer")
                             .absolute()
                             .top_0()
                             .bottom(px(8.0))
                             .right(px(8.0))
                             .w(px(width))
-                            .rounded(px(10.0))
-                            .bg(palette.card)
-                            .border_1()
                             .border_color(palette.hairline_strong)
                             .shadow_lg()
-                            .overflow_hidden()
                             .occlude()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(self.right_pane.clone()),
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
                     ),
             );
         }
