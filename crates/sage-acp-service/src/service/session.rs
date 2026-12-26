@@ -352,9 +352,17 @@ fn validate_session_identity(
     {
         return Ok(());
     }
-    let used = session.harness_version.as_deref().unwrap_or_default();
     if session.binding_id != binding_id {
         return Err(CodexSessionError::Intent);
+    }
+    let used = session.harness_version.as_deref().unwrap_or_default();
+    if session.binding_digest == binding_digest && used == harness_version {
+        return Ok(());
+    }
+    if session.external_session_id.is_none() && session.resumed_thread.is_none() {
+        return Err(CodexSessionError::LaunchSetup(
+            super::CodexLaunchSetupError::RunnerStartSessionNotFound,
+        ));
     }
     if head_continuation::precedes(harness_version, used) {
         return Err(CodexSessionError::OlderAgent {
@@ -362,10 +370,7 @@ fn validate_session_identity(
             installed: harness_version.to_owned(),
         });
     }
-    if session.binding_digest != binding_digest || used != harness_version {
-        return Err(CodexSessionError::OtherAgentCopy);
-    }
-    Ok(())
+    Err(CodexSessionError::OtherAgentCopy)
 }
 
 mod access_recycle;

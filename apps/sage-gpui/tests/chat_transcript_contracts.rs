@@ -1017,6 +1017,8 @@ rl.on('line', (line) => {{
     if (mode !== 'silent_models') send(models);
   }} else if (msg.method === 'thread/goal/get') {{
     send({{ id: msg.id, result: {{ goal: null }} }});
+  }} else if (msg.method === 'thread/start' && mode === 'signed_out') {{
+    send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
   }} else if (msg.method === 'thread/start') {{
     send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: runs() }} }});
   }} else if (msg.method === 'thread/fork') {{
@@ -2243,6 +2245,32 @@ fn a_chat_waits_for_an_update_when_its_agent_is_older_than_before() {
     let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
     assert_eq!(codex.sent_turns()[1]["threadId"], "thr-parent");
     assert!(page.session_notices.is_empty());
+}
+
+#[test]
+fn a_chat_that_never_started_begins_with_the_agent_installed_now() {
+    let codex = FakeCodex::install();
+    let current = sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+    for (before, after) in [(current, "0.175.0"), ("0.175.0", current)] {
+        let rt = codex.open_runtime_in(before);
+        let project = rt.create_project(&codex.base.join("repo")).unwrap();
+        let project = project.project.unwrap().id;
+        let chat = rt.create_chat(&project).unwrap();
+        codex.set_mode("signed_out");
+        let mut events = rt.subscribe();
+        send(&rt, &project, &chat, "first");
+        assert!(send_error(&mut events).contains("needs sign-in"));
+        drop(rt);
+
+        codex.set_version(before, after);
+        codex.set_mode("ok");
+        let rt = codex.open_runtime_in(before);
+        send(&rt, &project, &chat, "first");
+        let page = codex.wait_turn_complete(&rt, &project, &chat, 1);
+        assert!(page.session_notices.is_empty());
+        assert_eq!(page.turns.as_slice().len(), 1);
+        assert_eq!(codex.sent_turns().last().unwrap()["effort"], "high");
+    }
 }
 
 #[test]
