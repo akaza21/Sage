@@ -27,7 +27,6 @@ pub use candidates::{
     find_local_executable_in_path, look_for_installed_harnesses, path_candidates_for_basename,
 };
 pub use claude::cached_sha256_file;
-#[cfg(any(test, feature = "test-support"))]
 pub use claude::sha256_file;
 pub use display_versions::{
     DisplayVersionCache, discover_installed_harness_presence_with_overrides,

@@ -141,7 +141,6 @@ pub use goal::{
 pub use harness_discovery::claude::node_candidates;
 #[cfg(unix)]
 pub use harness_discovery::native_claude::target;
-#[cfg(any(test, feature = "test-support"))]
 pub use harness_discovery::sha256_file;
 pub use harness_discovery::shim_target;
 pub use harness_discovery::validation::authentic_descendant_file;
@@ -206,27 +205,16 @@ pub use probe_cache::{ProbeCache, known_or_probe};
 pub use process::EntryPointKind;
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub use process::ProcessIdentityReceipt;
-pub use process::graceful_exit::{
-    EXIT_GRACE, close_all, close_budget, close_budget_ms, end_tree_before,
-};
-#[cfg(all(any(test, feature = "test-support"), windows))]
-pub use process::launch_script_for_test;
-#[cfg(all(any(test, feature = "test-support"), not(windows)))]
-pub use process::launch_shell_for_test;
+pub use process::graceful_exit::{EXIT_GRACE, close_all, close_budget, close_budget_ms};
 pub use process::output_settle::output_settle_deadline;
 pub use process::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchFailure, LaunchRecovery,
     LaunchSpec, ManifestExpectation, ManifestGuard, PlatformSupervisor, ProcessDeadlines,
     RequiredContainment, RunningTree, StdinEndpoint, StdoutEndpoint, TreeCapacityLease,
-    TreeCapacityPool, TreeControl, TreeExit, TreeLimits, ZeroProcessToken,
-};
-#[cfg(windows)]
-pub use process::{
-    PreviewLaunchFailure, PreviewLaunchRecovery, PreviewWindowsProcess, windows_command_line,
-    windows_environment_block, windows_wide_z,
+    TreeCapacityPool, TreeControl, TreeExit, TreeLimits, ZeroProcessToken, end_tree_before,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use process::{launch_exiting_for_test, launch_fixture_for_test};
+pub use process::{launch_exiting_for_test, launch_fixture_for_test, launch_script_for_test};
 pub use projection_events::ProjectionChangedV1;
 pub use prompt::{
     Mention, Mentions, Prompt, PromptBlocksError, PromptContext, Resource, Resources,

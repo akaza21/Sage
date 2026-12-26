@@ -1,13 +1,12 @@
 use std::{
     fs,
-    io::{BufReader, Read},
     path::{Path, PathBuf},
 };
 
+use crate::payload::{hex, sha256_of};
 use sage_core::bounded_read::read_capped;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::{
     ProbeLimits,
@@ -136,10 +135,7 @@ pub fn sha256_file(path: &Path) -> Option<String> {
     if !(1..=HASHED_FILE_BYTES_MAX).contains(&length) {
         return None;
     }
-    let mut hash = Sha256::new();
-    let mut contents = BufReader::with_capacity(64 * 1024, file.take(length + 1));
-    let read = std::io::copy(&mut contents, &mut hash).ok()?;
-    (read == length).then(|| format!("{:x}", hash.finalize()))
+    sha256_of(file, length).map(|digest| hex(&digest))
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
