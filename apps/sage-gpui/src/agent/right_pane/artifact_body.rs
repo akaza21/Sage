@@ -19,7 +19,6 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::artifact_model::hash_artifact_text;
 use super::artifacts::ChatArtifact;
 use crate::ui::{ghost_icon_button, outlined_button, words};
 
@@ -39,6 +38,7 @@ pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind 
 
 pub(super) fn render_artifact_body(
     sel: &ChatArtifact,
+    text_id: &str,
     current: &str,
     marks: AnnotationMarks,
     state: Entity<WorkbenchState>,
@@ -60,7 +60,7 @@ pub(super) fn render_artifact_body(
         };
         file.render(viewer_kind)
     } else {
-        render_markdown_artifact_body(sel, current, marks, state, on_selection, p)
+        render_markdown_artifact_body(sel, text_id, current, marks, state, on_selection, p)
     };
     let Some(summary) = sel.summary.as_deref().filter(|s| !s.trim().is_empty()) else {
         return content;
@@ -83,13 +83,13 @@ pub(super) fn render_artifact_body(
 
 fn render_markdown_artifact_body(
     sel: &ChatArtifact,
+    id: &str,
     current: &str,
     marks: AnnotationMarks,
     state: Entity<WorkbenchState>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
 ) -> AnyElement {
-    let id = format!("rp-art-md-{}-{}", sel.id, hash_artifact_text(current));
     let text = |id: String, md: String, on_selection, marks| {
         SelectableMarkdown::new(id, md, SelectionScope::ArtifactPane)
             .on_selection_change(on_selection)
@@ -99,7 +99,7 @@ fn render_markdown_artifact_body(
         .then(|| split_mermaid_blocks(current))
         .filter(|segments| needs_segments(segments));
     let Some(segments) = segments else {
-        return text(id, current.to_owned(), on_selection, marks).into_any_element();
+        return text(id.to_owned(), current.to_owned(), on_selection, marks).into_any_element();
     };
     let prose = segments.iter().filter_map(|segment| match segment {
         MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => Some([md.as_str(), "\n"]),
