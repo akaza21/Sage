@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Task, Window};
 
-/// Works off the screen thread, then hands the result to the view if it is still there.
 pub fn load<V: 'static, T: Send + 'static>(
     cx: &Context<V>,
     work: impl FnOnce() -> T + Send + 'static,
@@ -28,7 +27,6 @@ pub fn load_in<V: 'static, T: Send + 'static>(
     })
 }
 
-/// Acts after a pause. Dropping the task calls it off.
 pub fn after<V: 'static>(
     pause: Duration,
     cx: &Context<V>,
