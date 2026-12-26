@@ -353,17 +353,17 @@ fn validate_session_identity(
         return Ok(());
     }
     let used = session.harness_version.as_deref().unwrap_or_default();
-    if session.binding_id == binding_id && head_continuation::precedes(harness_version, used) {
+    if session.binding_id != binding_id {
+        return Err(CodexSessionError::Intent);
+    }
+    if head_continuation::precedes(harness_version, used) {
         return Err(CodexSessionError::OlderAgent {
             used: used.to_owned(),
             installed: harness_version.to_owned(),
         });
     }
-    if session.binding_id != binding_id
-        || session.binding_digest != binding_digest
-        || used != harness_version
-    {
-        return Err(CodexSessionError::Intent);
+    if session.binding_digest != binding_digest || used != harness_version {
+        return Err(CodexSessionError::OtherAgentCopy);
     }
     Ok(())
 }

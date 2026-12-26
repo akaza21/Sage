@@ -1175,15 +1175,17 @@ rl.on('line', (line) => {{
         {
             std::thread::sleep(Duration::from_millis(20));
         }
-        rt.settings()
-            .set_harness_override(
-                "codex",
-                Some(self.codex_bin.to_str().unwrap()),
-                Some(self.base.join("codex-home").to_str().unwrap()),
-            )
-            .unwrap();
-        rt.rediscover_harnesses_blocking();
+        self.choose_config_dir(&rt, "codex-home");
         rt
+    }
+
+    fn choose_config_dir(&self, rt: &BackendRuntime, name: &str) {
+        let folder = self.base.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (program, folder) = (self.codex_bin.to_str(), folder.to_str());
+        let saved = rt.settings().set_harness_override("codex", program, folder);
+        saved.unwrap();
+        rt.rediscover_harnesses_blocking();
     }
 
     fn chat_with_one_turn(&self, rt: &BackendRuntime) -> (String, String) {
@@ -2241,6 +2243,26 @@ fn a_chat_waits_for_an_update_when_its_agent_is_older_than_before() {
     let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
     assert_eq!(codex.sent_turns()[1]["threadId"], "thr-parent");
     assert!(page.session_notices.is_empty());
+}
+
+#[test]
+fn a_chat_waits_for_the_config_directory_it_was_used_with() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    drop(rt);
+
+    let rt = codex.open_runtime();
+    codex.choose_config_dir(&rt, "other-home");
+    let mut events = rt.subscribe();
+    send(&rt, &project, &chat, "second");
+    let error = send_error(&mut events);
+    assert!(error.contains("another config directory"), "{error}");
+
+    codex.choose_config_dir(&rt, "codex-home");
+    send(&rt, &project, &chat, "second");
+    codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert_eq!(codex.sent_turns()[1]["threadId"], "thr-parent");
 }
 
 #[test]
