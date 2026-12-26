@@ -93,6 +93,14 @@ impl WorkbenchState {
                 (c.id.as_str(), latest)
             })
             .collect();
+        let archived_chats: HashSet<&str> = bootstrap
+            .projects
+            .iter()
+            .chain(&bootstrap.unscoped_chats)
+            .flat_map(|p| p.rail_archived.iter())
+            .map(|c| c.id.as_str())
+            .chain(bootstrap.archived_chats.iter().map(|c| c.id.as_str()))
+            .collect();
         let mut kept = HashSet::new();
         for cid in &host_chats {
             let already_present = self.composer_drafts.contains_key(cid)
@@ -103,7 +111,8 @@ impl WorkbenchState {
                 || self.pending_send_turns.contains_key(cid);
             let exists_on_host = cid.starts_with(DRAFT_CHAT_KEY)
                 || cid.starts_with(NEW_THREAD_KEY)
-                || rail_times.contains_key(cid.as_str());
+                || rail_times.contains_key(cid.as_str())
+                || archived_chats.contains(cid.as_str());
             if !already_present && exists_on_host {
                 kept.insert(cid.clone());
             }
@@ -122,7 +131,12 @@ impl WorkbenchState {
             }
         }
         self.apply_restored_rows(&host_rows, &kept, &sent);
-        let keys = host_rows.into_iter().map(|row| (row.chat_id, row.part));
+        // Only track restored rows in `saved`; leave unknown/unseen remote chats untouched
+        // so the next save cycle does not delete drafts whose chat was not in the bootstrap list.
+        let keys = host_rows
+            .into_iter()
+            .filter(|row| kept.contains(&row.chat_id))
+            .map(|row| (row.chat_id, row.part));
         self.async_refresh
             .unsent
             .saved

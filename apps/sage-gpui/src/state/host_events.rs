@@ -101,6 +101,16 @@ impl WorkbenchState {
                 self.resync_single_host(host_id, cx);
                 return;
             }
+            if host_id.is_remote()
+                && let HostEvent::RepoStateChanged {
+                    project_id: Some(ref pid),
+                } = event
+            {
+                if self.active_repo_project().as_deref() == Some(pid.as_str()) {
+                    self.refresh_repo_state(pid, sage_repo_state::RefreshReason::FileWatch);
+                }
+                return;
+            }
             if let Some(mapped) = map_host_event_to_backend(event) {
                 self.apply_backend_event(mapped, cx);
             }
@@ -128,7 +138,7 @@ impl WorkbenchState {
                     self.refresh_background_remote_thread(iid, project_id, chat_id, cx);
                 } else {
                     self.async_refresh.threads.all_changed();
-                    self.notify_background_host_turns_async(HostId::Local, cx);
+                    self.schedule_background_host_rail_refresh(HostId::Local, cx);
                 }
             }
             HostEvent::HarnessModelsReady { harness_id, models } => {
@@ -225,7 +235,7 @@ impl WorkbenchState {
                 if s.update_cached_remote_thread_members(iid, &members) {
                     s.async_refresh.threads.all_changed();
                     s.ensure_thread_list(cx);
-                    s.notify_background_host_turns_async(HostId::Remote(iid), cx);
+                    s.schedule_background_host_rail_refresh(HostId::Remote(iid), cx);
                     cx.notify();
                 }
             });
@@ -233,16 +243,52 @@ impl WorkbenchState {
         .detach();
     }
 
-    fn notify_background_host_turns_async(&self, host_id: HostId, cx: &mut Context<Self>) {
+    fn schedule_background_host_rail_refresh(&mut self, host_id: HostId, cx: &mut Context<Self>) {
+        let min_interval = super::async_refresh::RAIL_REFRESH_MIN_INTERVAL;
+        let slot = self
+            .async_refresh
+            .bg_rail_refresh
+            .entry(host_id)
+            .or_default();
+        if slot.in_flight {
+            return;
+        }
+        let elapsed = slot.last.map(|t| t.elapsed()).unwrap_or(min_interval);
+        if elapsed >= min_interval {
+            slot.task = None;
+            self.run_background_host_rail_refresh(host_id, cx);
+        } else if slot.task.is_none() {
+            let wait = min_interval.saturating_sub(elapsed);
+            slot.task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |s, cx| {
+                    if let Some(slot) = s.async_refresh.bg_rail_refresh.get_mut(&host_id) {
+                        slot.task = None;
+                    }
+                    if s.active_host_id() != host_id {
+                        s.run_background_host_rail_refresh(host_id, cx);
+                    }
+                });
+            }));
+        }
+    }
+
+    fn run_background_host_rail_refresh(&mut self, host_id: HostId, cx: &mut Context<Self>) {
+        let slot = self
+            .async_refresh
+            .bg_rail_refresh
+            .entry(host_id)
+            .or_default();
+        if slot.in_flight {
+            return;
+        }
+        slot.in_flight = true;
         let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
+        slot.task = Some(cx.spawn(async move |this, cx| {
             let notifies = matches!(
                 rt.settings().notification_preference(),
                 Ok(sage_workbench_store::NotificationPreference::BackgroundTurns)
             );
-            if !notifies {
-                return;
-            }
             let snap = if host_id.is_local() {
                 cx.background_executor()
                     .spawn(async move { rt.bootstrap().ok() })
@@ -250,13 +296,29 @@ impl WorkbenchState {
             } else {
                 rt.bootstrap_on_host(host_id).await.ok()
             };
-            if let Some(snap) = snap {
-                let _ = this.update(cx, |s, cx| {
-                    s.notify_finished_turns(&snap, cx);
-                });
-            }
-        })
-        .detach();
+            let _ = this.update(cx, |s, cx| {
+                if let Some(slot) = s.async_refresh.bg_rail_refresh.get_mut(&host_id) {
+                    slot.in_flight = false;
+                    slot.task = None;
+                    slot.last = Some(std::time::Instant::now());
+                }
+                if s.active_host_id() == host_id {
+                    return;
+                }
+                if let Some(snap) = snap {
+                    if notifies {
+                        s.notify_finished_turns_for_host(host_id, &snap, cx);
+                    }
+                    if let HostId::Remote(iid) = host_id {
+                        s.cache_remote_bootstrap(iid, &snap);
+                    }
+                    let ws = s.hosts.workspaces.entry_mut(host_id);
+                    ws.projects = snap.projects;
+                    ws.unscoped_chats = snap.unscoped_chats;
+                    ws.rail_dirty = false;
+                }
+            });
+        }));
     }
 
     pub(super) fn refresh_background_local_snapshot(&self, cx: &mut Context<Self>) {
@@ -327,38 +389,5 @@ impl WorkbenchState {
             });
         })
         .detach();
-    }
-
-    pub(super) fn resync_single_host(&mut self, host_id: HostId, cx: &mut Context<Self>) {
-        self.runtime.acknowledge_projection_bootstrap(host_id);
-        match host_id {
-            HostId::Local => {
-                if self.active_host_id() == HostId::Local {
-                    self.reload_bootstrap();
-                    self.refresh_open_requests(cx);
-                    for cid in self.visible_chat_ids() {
-                        self.drain_queued_prompt_if_idle(&cid, cx);
-                    }
-                } else {
-                    self.refresh_background_local_snapshot(cx);
-                }
-            }
-            HostId::Remote(iid) => {
-                self.spawn_remote_resync(iid, cx);
-                if self.active_host_id() == host_id {
-                    self.refresh_open_requests(cx);
-                    for cid in self.visible_chat_ids() {
-                        self.drain_queued_prompt_if_idle(&cid, cx);
-                    }
-                }
-            }
-        }
-    }
-
-    pub fn resync_all_connected_hosts(&mut self, cx: &mut Context<Self>) {
-        self.resync_single_host(HostId::Local, cx);
-        for iid in self.runtime.connected_remote_host_ids() {
-            self.resync_single_host(HostId::Remote(iid), cx);
-        }
     }
 }

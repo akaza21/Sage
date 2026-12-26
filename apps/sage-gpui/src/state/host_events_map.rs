@@ -232,4 +232,41 @@ impl crate::state::WorkbenchState {
         };
         self.emit_browser_tab_sync(lease.host_id, lease.project_id, lease.chat_id, event);
     }
+
+    pub(in crate::state) fn resync_single_host(
+        &mut self,
+        host_id: sage_host_protocol::id::HostId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.runtime.acknowledge_projection_bootstrap(host_id);
+        match host_id {
+            sage_host_protocol::id::HostId::Local => {
+                if self.active_host_id() == sage_host_protocol::id::HostId::Local {
+                    self.reload_bootstrap();
+                    self.refresh_open_requests(cx);
+                    for cid in self.visible_chat_ids() {
+                        self.drain_queued_prompt_if_idle(&cid, cx);
+                    }
+                } else {
+                    self.refresh_background_local_snapshot(cx);
+                }
+            }
+            sage_host_protocol::id::HostId::Remote(iid) => {
+                self.spawn_remote_resync(iid, cx);
+                if self.active_host_id() == host_id {
+                    self.refresh_open_requests(cx);
+                    for cid in self.visible_chat_ids() {
+                        self.drain_queued_prompt_if_idle(&cid, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn resync_all_connected_hosts(&mut self, cx: &mut gpui::Context<Self>) {
+        self.resync_single_host(sage_host_protocol::id::HostId::Local, cx);
+        for iid in self.runtime.connected_remote_host_ids() {
+            self.resync_single_host(sage_host_protocol::id::HostId::Remote(iid), cx);
+        }
+    }
 }

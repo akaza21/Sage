@@ -287,13 +287,7 @@ impl WorkbenchState {
             }
             BackendEvent::RepoStateChanged { project_id } => match project_id {
                 Some(project_id) => {
-                    let adopted = self.apply_repo_snapshot(&project_id);
-                    if !adopted && self.active_host_id().is_remote() {
-                        self.refresh_repo_state(
-                            &project_id,
-                            sage_repo_state::RefreshReason::FileWatch,
-                        );
-                    }
+                    let _ = self.apply_repo_snapshot(&project_id);
                 }
                 None => self.sync_pull_requests_from_service(),
             },

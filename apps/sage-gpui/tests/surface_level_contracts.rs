@@ -795,6 +795,49 @@ fn turns_of_hidden_chats_notify(cx: &mut TestAppContext) {
     );
     bench.press(label("cmd-2", "ctrl-2"));
     assert!(notices(&mut bench).is_empty(), "opened");
+
+    // Local turn finishing while a remote host is active must still notify once, and a second
+    // ProjectionChanged event must not re-notify for the same finished turn.
+    let remote =
+        sage_host_protocol::id::HostId::Remote(sage_host_protocol::id::HostInstanceId::new());
+    bench.state.update(bench.vcx, |s, cx| {
+        s.switch_host(remote, cx);
+    });
+    bench.settle();
+    let emit_local_proj = |bench: &mut Bench<'_>| {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.handle_host_event_envelope(
+                sage_host_protocol::event::HostEventEnvelope {
+                    host_id: sage_host_protocol::id::HostId::Local,
+                    event: sage_host_protocol::event::HostEvent::ProjectionChanged {
+                        project_id: project_id.clone(),
+                        chat_id: "t-1".into(),
+                    },
+                },
+                cx,
+            );
+        });
+        bench
+            .vcx
+            .executor()
+            .advance_clock(Duration::from_millis(300));
+        bench.settle();
+    };
+    finish(&mut bench, "t-1", 10..=10);
+    emit_local_proj(&mut bench);
+    assert_eq!(
+        notices(&mut bench),
+        ["Agent finished a turn in t 1"],
+        "background local turn must notify while viewing remote host"
+    );
+    bench.state.update(bench.vcx, |s, _| {
+        s.toasts.clear();
+    });
+    emit_local_proj(&mut bench);
+    assert!(
+        notices(&mut bench).is_empty(),
+        "second ProjectionChanged must not duplicate finished-turn notice"
+    );
 }
 
 #[gpui::test]

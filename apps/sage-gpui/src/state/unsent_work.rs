@@ -188,7 +188,7 @@ impl WorkbenchState {
         }
     }
 
-    pub(super) fn save_unsent_work_now(&mut self) {
+    pub fn save_unsent_work_now(&mut self) {
         self.queue_unsent_changes();
         self.write_waiting()();
     }

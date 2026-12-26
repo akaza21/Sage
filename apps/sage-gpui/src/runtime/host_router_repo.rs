@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::repository::ProjectRepositoryStatus;
-use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::rpc::{GitOpRequest, GitOpResponse, HostRequest, HostResponse};
 use sage_repo_state::{BranchHint, ForgeStatus, ProjectRepoSnapshot, RefreshReason};
@@ -53,11 +52,8 @@ impl BackendRuntime {
                         )),
                     );
                 }
-                rt.emit_host_event(HostEventEnvelope {
-                    host_id,
-                    event: HostEvent::RepoStateChanged {
-                        project_id: Some(pid),
-                    },
+                rt.emit(super::BackendEvent::RepoStateChanged {
+                    project_id: Some(pid),
                 });
             }
         });

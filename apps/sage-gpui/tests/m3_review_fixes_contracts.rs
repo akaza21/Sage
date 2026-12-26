@@ -383,6 +383,7 @@ fn remote_browser_tab_id_collision_is_rejected_contract(cx: &mut TestAppContext)
 fn remote_unsent_picture_not_duplicated_across_resyncs_and_failed_send_reuses_intent_id(
     cx: &mut TestAppContext,
 ) {
+    cx.background_executor.allow_parking();
     let dir = temp_dir("resync-unsent-dedup");
     let rt = BackendRuntime::open_in(dir.clone()).expect("open runtime");
     let _guard = RuntimeGuard(rt.clone(), dir);
@@ -479,4 +480,264 @@ fn remote_unsent_picture_not_duplicated_across_resyncs_and_failed_send_reuses_in
             Some(&("run once".to_owned(), first_intent))
         );
     });
+}
+
+struct RepoCountConnector {
+    host_id: HostInstanceId,
+    host_name: String,
+    git_status_calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl TransportConnector for RepoCountConnector {
+    fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
+        let host_id = self.host_id;
+        let host_name = self.host_name.clone();
+        let calls = Arc::clone(&self.git_status_calls);
+        Box::pin(async move {
+            let (client_io, server_io) = tokio::io::duplex(128 * 1024);
+            let (mut sr, mut sw) = tokio::io::split(server_io);
+            tokio::spawn(async move {
+                let mut asm = FramePartAssembler::default();
+                let Some(WireFrame::Hello { .. }) =
+                    read_ssh_wire_frame(&mut sr, &mut asm).await.ok().flatten()
+                else {
+                    return;
+                };
+                let ack = WireFrame::HelloAck {
+                    protocol_version: PROTOCOL_VERSION,
+                    host_id,
+                    event_log_id: Uuid::new_v4(),
+                    host_name,
+                    os: RemoteOsKind::Linux,
+                    arch: RemoteArch::X86_64,
+                    always_on: true,
+                    daemon_owned_by_us: true,
+                    host_version: "0.1.0".into(),
+                    daemon_pid: 1,
+                    remote_server_kind: RemoteServerKind::Daemon,
+                    capabilities: HostCapabilities::default(),
+                    resume_event_seq: 0,
+                    replay_available: true,
+                };
+                let _ = write_ssh_wire_frame(&mut sw, &ack, true).await;
+                while let Ok(Some(frame)) = read_ssh_wire_frame(&mut sr, &mut asm).await {
+                    if let WireFrame::RpcRequest {
+                        req_id, payload, ..
+                    } = frame
+                    {
+                        let res = match payload {
+                            HostRequest::GitOp(sage_host_protocol::rpc::GitOpRequest::Status {
+                                ..
+                            }) => {
+                                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                Ok(HostResponse::GitOp(
+                                    sage_host_protocol::rpc::GitOpResponse::Status(
+                                        sage_domain::repository::ProjectRepositoryStatus {
+                                            roots: Vec::new(),
+                                            truncated: false,
+                                            elapsed_ms: 1,
+                                        },
+                                    ),
+                                ))
+                            }
+                            HostRequest::ResyncSnapshot { .. } => {
+                                let mut boot = sample_bootstrap("rc-1", "Remote");
+                                boot.project = Some(sage_domain::project::ProjectSummary {
+                                    is_internal: false,
+                                    id: "rem-p1".into(),
+                                    name: "rem".into(),
+                                    roots: Vec::new(),
+                                });
+                                Ok(HostResponse::ResyncSnapshot(Box::new(ResyncSnapshot {
+                                    bootstrap: boot,
+                                    open_requests: Vec::new(),
+                                    visible_pages: Vec::new(),
+                                    harnesses: Vec::new(),
+                                    repo_state: None,
+                                    active_browser_tabs: Vec::new(),
+                                    event_log_id: Uuid::new_v4(),
+                                    event_seq: 1,
+                                })))
+                            }
+                            _ => Ok(HostResponse::Ack),
+                        };
+                        let _ = write_ssh_wire_frame(
+                            &mut sw,
+                            &WireFrame::RpcResponse {
+                                req_id,
+                                result: res,
+                            },
+                            true,
+                        )
+                        .await;
+                    }
+                }
+            });
+            let (cr, cw) = tokio::io::split(client_io);
+            Ok(WireTransportStream {
+                reader: Box::new(LengthPrefixedReader(cr)),
+                writer: Box::new(LengthPrefixedWriter(cw)),
+                route: RouteKind::DirectSsh {
+                    target: SshTarget::new(None, "ip-10-0-0-5", None, None, None).unwrap(),
+                },
+                guard: None,
+            })
+        })
+    }
+}
+
+#[gpui::test]
+fn remote_repo_event_for_other_project_does_not_loop_and_archived_draft_and_hostname_preserved(
+    cx: &mut TestAppContext,
+) {
+    cx.background_executor.allow_parking();
+    let dir = temp_dir("repo-loop-arch-host");
+    let rt = BackendRuntime::open_in(dir.clone()).expect("open runtime");
+    let _guard = RuntimeGuard(rt.clone(), dir);
+
+    let iid = HostInstanceId::new();
+    let remote = HostId::Remote(iid);
+    let rec = sample_record(iid, "Build server", SessionAccessMode::WorkspaceWrite);
+    rt.upsert_remote_host(rec.clone()).expect("upsert");
+
+    let git_status_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let conn = Arc::new(RepoCountConnector {
+        host_id: iid,
+        host_name: "ip-10-0-0-5".into(),
+        git_status_calls: Arc::clone(&git_status_calls),
+    });
+    rt.tokio_handle()
+        .block_on(rt.connect_test_remote_session(rec, conn))
+        .expect("connect");
+
+    // 1. Daemon HelloAck host_name ("ip-10-0-0-5") is kept separate from display_name ("Build server").
+    assert_eq!(
+        rt.remote_host_machine_name(iid).as_deref(),
+        Some("ip-10-0-0-5")
+    );
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.switch_host(remote, cx);
+        let mut boot = sample_bootstrap("rc-1", "Remote");
+        boot.projects[0]
+            .rail_archived
+            .push(sage_domain::chat::ArchivedChatSummary {
+                id: "rem-arch-1".into(),
+                title: "Archived Chat".into(),
+                other_chats: 0,
+            });
+        boot.project = Some(sage_domain::project::ProjectSummary {
+            is_internal: false,
+            id: "rem-p1".into(),
+            name: "rem".into(),
+            roots: Vec::new(),
+        });
+        s.runtime
+            .settings()
+            .save_unsent_work([
+                sage_workbench_store::UnsentWorkRow {
+                    chat_id: "rem-arch-1".into(),
+                    part: "host".into(),
+                    body: Some(iid.to_string()),
+                },
+                sage_workbench_store::UnsentWorkRow {
+                    chat_id: "rem-arch-1".into(),
+                    part: "text".into(),
+                    body: Some("keep archived draft".into()),
+                },
+                sage_workbench_store::UnsentWorkRow {
+                    chat_id: "rem-unseen-9".into(),
+                    part: "host".into(),
+                    body: Some(iid.to_string()),
+                },
+                sage_workbench_store::UnsentWorkRow {
+                    chat_id: "rem-unseen-9".into(),
+                    part: "text".into(),
+                    body: Some("do not delete unseen".into()),
+                },
+            ])
+            .unwrap();
+        let snap = ResyncSnapshot {
+            bootstrap: boot,
+            open_requests: Vec::new(),
+            visible_pages: Vec::new(),
+            harnesses: Vec::new(),
+            repo_state: None,
+            active_browser_tabs: Vec::new(),
+            event_log_id: Uuid::new_v4(),
+            event_seq: 1,
+        };
+        s.apply_remote_resync_snapshot(iid, snap, cx);
+        // 2. Archived remote chat draft is restored; unseen remote chat row is left untouched in DB.
+        assert_eq!(
+            s.composer_drafts.get("rem-arch-1").map(String::as_str),
+            Some("keep archived draft")
+        );
+        s.save_unsent_work_now();
+        let rows = s.runtime.settings().unsent_work().unwrap();
+        assert!(
+            rows.iter()
+                .any(|r| r.chat_id == "rem-unseen-9" && r.part == "text"),
+            "unseen remote chat draft must not be deleted"
+        );
+    });
+
+    let mut rt_rx = rt.subscribe_runtime_events();
+    let drain_events = |cx: &mut TestAppContext, rx: &mut tokio::sync::broadcast::Receiver<_>| {
+        for _ in 0..40 {
+            let mut batch = Vec::new();
+            while let Ok(ev) = rx.try_recv() {
+                batch.push(ev);
+            }
+            if !batch.is_empty() {
+                state.update(cx, |s, cx| s.handle_runtime_events(batch, cx));
+            }
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    // Drain any initial activation calls and reset counter.
+    drain_events(cx, &mut rt_rx);
+    git_status_calls.store(0, std::sync::atomic::Ordering::SeqCst);
+
+    // 3. RepoStateChanged for a non-shown project must emit 0 GitOp::Status requests (no loop).
+    state.update(cx, |s, cx| {
+        s.handle_host_event_envelope(
+            HostEventEnvelope {
+                host_id: remote,
+                event: HostEvent::RepoStateChanged {
+                    project_id: Some("other-project".into()),
+                },
+            },
+            cx,
+        );
+    });
+    drain_events(cx, &mut rt_rx);
+    assert_eq!(
+        git_status_calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "RepoStateChanged for non-shown project must not trigger GitOp::Status"
+    );
+
+    // 4. RepoStateChanged for the shown project triggers exactly 1 GitOp::Status (no loop).
+    state.update(cx, |s, cx| {
+        s.handle_host_event_envelope(
+            HostEventEnvelope {
+                host_id: remote,
+                event: HostEvent::RepoStateChanged {
+                    project_id: Some("rem-p1".into()),
+                },
+            },
+            cx,
+        );
+    });
+    drain_events(cx, &mut rt_rx);
+    assert_eq!(
+        git_status_calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "RepoStateChanged for shown project must trigger at most 1 GitOp::Status"
+    );
 }

@@ -67,6 +67,7 @@ pub(crate) async fn perform_handshake(
         protocol_version,
         host_id,
         event_log_id,
+        host_name,
         daemon_owned_by_us,
         capabilities,
         resume_event_seq,
@@ -104,6 +105,11 @@ pub(crate) async fn perform_handshake(
         .host_instance_id
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = host_id;
+    *inner
+        .daemon_host_name
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) =
+        (!host_name.trim().is_empty()).then_some(host_name);
     *inner
         .capabilities
         .lock()

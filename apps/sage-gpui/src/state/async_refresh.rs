@@ -13,7 +13,7 @@ mod older_artifacts;
 
 use older_artifacts::MAX_OLDER_ARTIFACTS;
 
-const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
 const MAX_INITIAL_OLDER_ARTIFACT_PAGES: usize = 32;
 const MAX_EXTRA_OLDER_ARTIFACT_PAGES: usize = 16;
@@ -29,12 +29,20 @@ struct OlderArtifactScan {
 }
 
 #[derive(Default)]
+pub(super) struct BgRailRefresh {
+    pub last: Option<std::time::Instant>,
+    pub in_flight: bool,
+    pub task: Option<gpui::Task<()>>,
+}
+
+#[derive(Default)]
 pub(super) struct AsyncRefreshState {
     pub(super) marked_done: super::marked_done::MarkedDone,
     pub last_rail_refresh: Option<std::time::Instant>,
     pub rail_refresh_task: Option<gpui::Task<()>>,
     pub rail_refresh_gen: u64,
     pub rail_refresh_in_flight: bool,
+    pub bg_rail_refresh: std::collections::HashMap<sage_host_protocol::id::HostId, BgRailRefresh>,
     /// The active project and generation of the Git snapshot held in `repositories`.
     pub repo_project: Option<String>,
     pub repo_generation: u64,

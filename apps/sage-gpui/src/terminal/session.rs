@@ -263,10 +263,15 @@ impl TerminalDock {
         let own_hostname = match shell.host_id {
             HostId::Local => Some(sage_acp_core::detect_local_device_name()),
             HostId::Remote(iid) => state
-                .hosts
-                .cached_summaries
-                .get(&iid)
-                .and_then(|s| s.host_name.clone())
+                .runtime
+                .remote_host_machine_name(iid)
+                .or_else(|| {
+                    state
+                        .hosts
+                        .cached_summaries
+                        .get(&iid)
+                        .and_then(|s| s.host_name.clone())
+                })
                 .or_else(|| state.hosts.record_for(iid).map(|r| r.display_name.clone())),
         };
         let tab = TerminalTab {

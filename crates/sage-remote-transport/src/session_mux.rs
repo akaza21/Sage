@@ -149,6 +149,14 @@ impl RemoteHostSession {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub fn host_name(&self) -> Option<String> {
+        self.inner
+            .daemon_host_name
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn daemon_owned_by_us(&self) -> bool {
         self.inner.daemon_owned_by_us.load(Ordering::Acquire)
     }

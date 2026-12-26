@@ -16,11 +16,30 @@ impl WorkbenchState {
         snapshot: &BootstrapSnapshot,
         cx: &Context<Self>,
     ) {
-        let known: HashMap<&str, Option<i64>> = self
-            .all_chat_containers()
-            .flat_map(|project| &project.rail_chats)
-            .map(|chat| (chat.id.as_str(), chat.finished_at))
-            .collect();
+        self.notify_finished_turns_for_host(self.active_host_id(), snapshot, cx);
+    }
+
+    pub(in crate::state) fn notify_finished_turns_for_host(
+        &mut self,
+        host_id: sage_host_protocol::id::HostId,
+        snapshot: &BootstrapSnapshot,
+        cx: &Context<Self>,
+    ) {
+        let known: HashMap<&str, Option<i64>> = if host_id == self.active_host_id() {
+            self.all_chat_containers()
+                .flat_map(|project| &project.rail_chats)
+                .map(|chat| (chat.id.as_str(), chat.finished_at))
+                .collect()
+        } else {
+            self.hosts
+                .workspaces
+                .get(&host_id)
+                .into_iter()
+                .flat_map(|ws| ws.projects.iter().chain(&ws.unscoped_chats))
+                .flat_map(|project| &project.rail_chats)
+                .map(|chat| (chat.id.as_str(), chat.finished_at))
+                .collect()
+        };
         let projects = snapshot.projects.iter().chain(&snapshot.unscoped_chats);
         let finished: Vec<_> = projects
             .flat_map(|project| project.rail_chats.iter().map(|chat| (&project.id, chat)))
@@ -41,13 +60,16 @@ impl WorkbenchState {
             .collect();
         let runtime = self.runtime.clone();
         cx.spawn(async move |state, cx| {
-            let ends = cx
-                .background_spawn(async move { runtime.load_rail_statuses(chats) })
-                .await;
+            let ends = if host_id.is_local() {
+                cx.background_spawn(async move { runtime.load_rail_statuses(chats) })
+                    .await
+            } else {
+                HashMap::new()
+            };
             let _ = state.update(cx, |state, cx| {
                 for (project_id, chat) in finished {
                     let end = ends.get(&chat.id).map(|rail| rail.status);
-                    state.notify_finished_turn(project_id, chat, end, cx);
+                    state.notify_finished_turn(host_id, project_id, chat, end, cx);
                 }
                 cx.notify();
             });
@@ -57,13 +79,15 @@ impl WorkbenchState {
 
     fn notify_finished_turn(
         &mut self,
+        host_id: sage_host_protocol::id::HostId,
         project_id: String,
         chat: AgentRailChat,
         end: Option<RailSessionStatus>,
         cx: &mut Context<Self>,
     ) {
         let is_away = cx.active_window().is_none();
-        if !is_away && self.chats_on_screen().contains(&chat.id) {
+        if !is_away && host_id == self.active_host_id() && self.chats_on_screen().contains(&chat.id)
+        {
             return;
         }
         let title = display_chat_title(&chat.title);

@@ -306,6 +306,12 @@ impl BackendRuntime {
             })
     }
 
+    pub fn remote_host_machine_name(&self, host_id: HostInstanceId) -> Option<String> {
+        lock(&self.inner.remote_hosts.by_instance)
+            .get(&host_id)
+            .and_then(|e| e.session.host_name())
+    }
+
     pub fn connected_remote_host_ids(&self) -> Vec<HostInstanceId> {
         lock(&self.inner.remote_hosts.by_instance)
             .iter()

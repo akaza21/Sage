@@ -40,6 +40,7 @@ pub(crate) struct ActiveSenders {
 
 pub(crate) struct MuxInner {
     pub(crate) host_instance_id: Mutex<HostInstanceId>,
+    pub(crate) daemon_host_name: Mutex<Option<String>>,
     pub(crate) pinned_host_id: Mutex<Option<HostInstanceId>>,
     pub(crate) state: Mutex<HostConnectionState>,
     pub(crate) capabilities: Mutex<HostCapabilities>,
@@ -66,6 +67,7 @@ impl MuxInner {
     ) -> Arc<Self> {
         Arc::new(Self {
             host_instance_id: Mutex::new(expected_host_id.unwrap_or_default()),
+            daemon_host_name: Mutex::new(None),
             pinned_host_id: Mutex::new(expected_host_id),
             state: Mutex::new(initial_state),
             capabilities: Mutex::new(HostCapabilities::default()),
