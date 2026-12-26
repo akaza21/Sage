@@ -1252,7 +1252,8 @@ impl tracing::Subscriber for LoggedWarnings {
 #[test]
 fn a_failed_save_is_logged_once_with_its_class_and_without_the_chat() {
     let log = Arc::new(Mutex::new(Vec::new()));
-    let dispatch = tracing::Dispatch::new(LoggedWarnings(Arc::clone(&log)));
+    let [dispatch, _keeps_other_tests_from_turning_the_line_off] =
+        [Arc::clone(&log), Arc::default()].map(|log| tracing::Dispatch::new(LoggedWarnings(log)));
     let _guard = tracing::dispatcher::set_default(&dispatch);
 
     runtime().block_on(async {
