@@ -1,6 +1,6 @@
 mod held_answers;
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use gpui::Context;
@@ -18,10 +18,13 @@ use super::WorkbenchState;
 use crate::requests::NumberKeys;
 use crate::requests::is_file_change;
 
+const MAX_ANSWERED: usize = 32;
+
 #[derive(Default)]
 pub struct OpenRequests {
     pub(super) list: Arc<[OpenRequest]>,
     answering: HashSet<String>,
+    answered: VecDeque<String>,
     pub(super) held: Vec<HeldAnswer>,
     peeked_chats: Vec<String>,
     refresh_gen: u64,
@@ -58,7 +61,13 @@ impl OpenRequests {
 
     pub fn is_answering(&self, request_id: &str) -> bool {
         self.answering.contains(request_id)
+            || self.was_answered(request_id)
             || self.held.iter().any(|h| h.request_id() == request_id)
+    }
+
+    fn was_answered(&self, request_id: &str) -> bool {
+        self.answered.iter().any(|id| id == request_id)
+            && !(self.list.iter()).any(|open| open.request_id.as_str() == request_id)
     }
 
     pub fn waiting(&self) -> impl Iterator<Item = &OpenRequest> {
@@ -196,7 +205,9 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Option<tokio::sync::oneshot::Receiver<bool>> {
         let request_id = target.request_id.as_str().to_owned();
-        if !self.open_requests.answering.insert(request_id.clone()) {
+        if self.open_requests.was_answered(&request_id)
+            || !self.open_requests.answering.insert(request_id.clone())
+        {
             return None;
         }
         self.open_requests.take_held(&request_id);
@@ -224,6 +235,11 @@ impl WorkbenchState {
                     tracing::warn!(%error, "an answer was refused");
                     state.push_toast("Your answer wasn't sent. Try again or open the chat.", true);
                 } else {
+                    let answered = &mut state.open_requests.answered;
+                    answered.push_back(request_id.clone());
+                    if answered.len() > MAX_ANSWERED {
+                        answered.pop_front();
+                    }
                     if let Some(mode) = started_in {
                         state.stop_planning(&chat_id, mode, cx);
                     }

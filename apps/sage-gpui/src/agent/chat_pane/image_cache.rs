@@ -1,7 +1,7 @@
 //! The pictures of a chat, decoded once and kept while the chat is open.
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -17,9 +17,9 @@ use crate::runtime::BackendRuntime;
 use crate::state::LightboxImageItem;
 
 const MAX_VIEWED_IMAGES: usize = 16;
-const MAX_IMAGES: usize = 48;
 const MAX_NAMES: usize = 256;
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_KEPT_BYTES: usize = 256 * 1024 * 1024;
 
 fn raster_format(kind: &str) -> Option<ImageFormat> {
     Some(match kind.trim().to_ascii_lowercase().as_str() {
@@ -87,34 +87,39 @@ pub(super) struct SentPicture {
 #[derive(Default)]
 pub(super) struct TurnImages {
     pub viewed: Vec<LightboxImageItem>,
+    pub viewed_in_all: usize,
     pub sent: Vec<SentPicture>,
 }
 
-/// A picture that could not be decoded stays as `None`, so it is tried only once.
+/// The pictures of the loaded turns. One that could not be decoded or no longer fits stays as
+/// `None`, so it is tried only once.
 #[derive(Default)]
 pub(super) struct ImageCache {
     images: HashMap<String, Option<Arc<Image>>>,
-    order: VecDeque<String>,
+    last_drawn: HashMap<String, Option<Arc<Image>>>,
     names: HashMap<String, Option<String>>,
 }
 
 impl ImageCache {
-    fn keep(&mut self, key: String, image: Option<Arc<Image>>) {
-        while self.images.len() >= MAX_IMAGES
-            && let Some(oldest) = self.order.pop_front()
-        {
-            self.images.remove(&oldest);
+    fn kept(&mut self, key: &str) -> Option<Option<Arc<Image>>> {
+        if let Some((key, image)) = self.last_drawn.remove_entry(key) {
+            self.images.insert(key, image);
         }
-        self.images.insert(key.clone(), image);
-        self.order.push_back(key);
+        self.images.get(key).cloned()
+    }
+
+    fn fitting(&self, image: Option<Arc<Image>>) -> Option<Arc<Image>> {
+        let kept = self.images.values().chain(self.last_drawn.values());
+        let kept_bytes: usize = kept.flatten().map(|image| image.bytes().len()).sum();
+        image.filter(|image| kept_bytes + image.bytes().len() <= MAX_KEPT_BYTES)
     }
 
     fn decoded(&mut self, key: String, data_url: &str) -> Option<Arc<Image>> {
-        if let Some(image) = self.images.get(&key) {
-            return image.clone();
+        if let Some(image) = self.kept(&key) {
+            return image;
         }
-        let image = decode_data_url_image(data_url);
-        self.keep(key, image.clone());
+        let image = self.fitting(decode_data_url_image(data_url));
+        self.images.insert(key, image.clone());
         image
     }
 
@@ -135,26 +140,41 @@ impl ImageCache {
         SentPicture { name, decoded }
     }
 
-    /// Pictures an agent looked at. Files that were not read before are added to `unread`.
+    /// The first pictures an agent looked at, and how many it looked at in all. An agent that
+    /// reads a file can also send the picture itself. Files that were not read before are added
+    /// to `unread`.
     fn viewed(
         &mut self,
         items: &[ItemProjection],
         sent: &[SageItemId],
         unread: &mut Vec<(String, ResourceRef)>,
-    ) -> Vec<LightboxImageItem> {
+    ) -> (Vec<LightboxImageItem>, usize) {
         let mut viewed = Vec::new();
+        let (mut pictures, mut files_seen) = (HashSet::new(), HashSet::new());
+        let (mut copies_to_come, mut left_out) = (0_usize, 0);
+        let mut is_new = |decoded: &Option<Arc<Image>>| {
+            (decoded.as_ref()).is_none_or(|image| pictures.insert(image.id))
+        };
         for item in items {
             match &item.content {
                 ItemContent::Image {
                     media_type,
                     data_url,
                     ..
-                } if !sent.contains(&item.id) && viewed.len() < MAX_VIEWED_IMAGES => {
+                } if !sent.contains(&item.id) => {
+                    let is_copy = copies_to_come > 0;
+                    copies_to_come = copies_to_come.saturating_sub(1);
+                    if viewed.len() >= MAX_VIEWED_IMAGES {
+                        left_out += usize::from(!is_copy);
+                        continue;
+                    }
                     let ending = media_type.as_str().rsplit('/').next().unwrap_or("img");
                     let label = format!("image-{}.{ending}", viewed.len() + 1);
                     let key = format!("img-item-{}", item.id.as_str());
                     let decoded = self.decoded(key, data_url.as_str());
-                    viewed.push(picture(label, "Viewed image".to_owned(), decoded));
+                    if is_new(&decoded) {
+                        viewed.push(picture(label, "Viewed image".to_owned(), decoded));
+                    }
                 }
                 ItemContent::ToolCall {
                     presentation:
@@ -165,26 +185,36 @@ impl ImageCache {
                     ..
                 } => {
                     let files = resources.as_slice().iter().filter_map(file_to_open);
-                    let images = files.filter(|file| format_of_file(&file.relative_path).is_some());
-                    for file in images.take(MAX_VIEWED_IMAGES - viewed.len()) {
+                    for file in files.filter(|f| format_of_file(&f.relative_path).is_some()) {
+                        copies_to_come += 1;
                         let path = file.relative_path.as_str();
-                        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                         let key = format!("img-res-{}:{path}", file.root_id);
-                        let decoded = self.images.get(&key).cloned().unwrap_or_else(|| {
-                            self.keep(key.clone(), None);
+                        if !files_seen.insert(key.clone()) {
+                            continue;
+                        }
+                        if viewed.len() >= MAX_VIEWED_IMAGES {
+                            left_out += 1;
+                            continue;
+                        }
+                        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+                        let decoded = self.kept(&key).unwrap_or_else(|| {
+                            self.images.insert(key.clone(), None);
                             unread.push((key, file.clone()));
                             None
                         });
-                        viewed.push(LightboxImageItem {
-                            resource: Some(file),
-                            ..picture(name, label.as_str().to_owned(), decoded)
-                        });
+                        if is_new(&decoded) {
+                            viewed.push(LightboxImageItem {
+                                resource: Some(file),
+                                ..picture(name, label.as_str().to_owned(), decoded)
+                            });
+                        }
                     }
                 }
                 _ => {}
             }
         }
-        viewed
+        let total = viewed.len() + left_out;
+        (viewed, total)
     }
 }
 
@@ -202,11 +232,12 @@ impl ChatPane {
             return Vec::new();
         };
         let (cache, runtime) = (&mut self.images, state.runtime.clone());
+        cache.last_drawn = std::mem::take(&mut cache.images);
         let mut unread = Vec::new();
         let turns = self.earlier_turns.chronological_turns(chat).into_iter();
         let turns = turns.map(|(vm, turn, _)| {
             let (items, sent_ids) = (turn.items.as_slice(), vm.attachment_item_ids.as_slice());
-            let viewed = cache.viewed(items, sent_ids, &mut unread);
+            let (viewed, viewed_in_all) = cache.viewed(items, sent_ids, &mut unread);
             let sent = sent_ids.iter().filter_map(|id| {
                 let item = items.iter().find(|item| &item.id == id)?;
                 let ItemContent::Image { data_url, .. } = &item.content else {
@@ -217,9 +248,11 @@ impl ChatPane {
             TurnImages {
                 sent: sent.collect(),
                 viewed,
+                viewed_in_all,
             }
         });
         let turns = turns.collect();
+        cache.last_drawn.clear();
         let Some(project_id) = project_id else {
             return turns;
         };
@@ -232,6 +265,7 @@ impl ChatPane {
             cx.spawn(async move |pane, cx| {
                 let image = read.await;
                 let _ = pane.update(cx, |pane, cx| {
+                    let image = pane.images.fitting(image);
                     if let Entry::Occupied(mut entry) = pane.images.images.entry(key) {
                         entry.insert(image);
                         cx.notify();

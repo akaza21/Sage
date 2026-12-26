@@ -73,11 +73,16 @@ pub(super) fn render_viewed_images(ctx: &TurnRenderCtx<'_>) -> Option<AnyElement
     let (slot_tag, turn_id) = (pane_ref.slot.tag(), ctx.turn.id.as_str());
     let key = format!("{slot_tag}-imgs-{turn_id}");
     let open = !pane_ref.collapsed_image_strips.contains(&key);
-    let label = format!("Viewed {}", counted(images.len(), "image"));
+    let (shown, all) = (images.len(), ctx.images.viewed_in_all);
+    let mut label = format!("Viewed {}", counted(all, "image"));
+    if shown < all {
+        label.push_str(&format!(", the first {shown} are shown"));
+    }
+    let count = format!("img-count-{slot_tag}-{turn_id}-{shown}-of-{all}");
     let icon = Icon::new(AssetIcon::Images).text_color(palette.text_muted);
     let header = fold_header(&key)
         .child(icon.size(px(14.0)))
-        .child(words(12.5, palette.text_muted, label))
+        .child(words(12.5, palette.text_muted, label).debug_selector(move || count))
         .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim));
     let header = folds(header, key, ctx.pane, palette, |pane, key| {
         flip(&mut pane.collapsed_image_strips, key);
@@ -107,10 +112,10 @@ pub(super) fn render_viewed_images(ctx: &TurnRenderCtx<'_>) -> Option<AnyElement
                     .into_any_element()
             }
         };
+        let id = SharedString::from(format!("img-thumb-{slot_tag}-{turn_id}-{at}"));
         div()
-            .id(SharedString::from(format!(
-                "img-thumb-{slot_tag}-{turn_id}-{at}"
-            )))
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
             .w(px(144.0))
             .h(px(90.0))
             .flex_shrink_0()

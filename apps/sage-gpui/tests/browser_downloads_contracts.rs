@@ -138,6 +138,20 @@ fn a_download_never_leaves_its_folder_replaces_a_file_or_runs_a_program() {
 }
 
 #[test]
+fn a_program_that_is_kept_asks_where_to_save_when_asking_is_on() {
+    let _downloads = claim_downloads();
+    sync_download_preferences(&BrowserPreferences {
+        ask_download: true,
+        ..BrowserPreferences::default()
+    });
+    finish_download("asked", "asked.exe", "MZ90");
+    let program = wait_for_download("asked.exe", DownloadRowState::AwaitingDangerousDecision);
+    keep_dangerous_download(program).unwrap();
+    wait_for_download("asked.exe", DownloadRowState::AwaitingSaveLocation);
+    assert!(keep_dangerous_download(program).is_err());
+}
+
+#[test]
 fn a_site_cannot_flood_downloads() {
     let _downloads = claim_downloads();
     let told = |part: &str| {

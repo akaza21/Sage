@@ -197,6 +197,7 @@ impl WorkbenchState {
     pub(super) fn finish_created_chat(
         &mut self,
         from_draft: bool,
+        draft_tabs: Vec<u64>,
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> String {
@@ -212,6 +213,9 @@ impl WorkbenchState {
         if !had_draft_sel {
             self.apply_new_chat_defaults_to_chat(&chat_id, cx);
         }
+        if let Some(project) = self.active_project.as_ref().map(|p| p.id.clone()) {
+            self.give_browser_tabs(draft_tabs, &chat_id, &project);
+        }
         chat_id
     }
 
@@ -222,11 +226,12 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let from_draft = self.active_chat_id.is_none();
+        let tabs = self.browser_tabs_of_draft();
         if !self.ensure_project_active(project_id, cx) {
             return None;
         }
         match self.runtime.create_chat(project_id) {
-            Ok(chat_id) => Some(self.finish_created_chat(from_draft, chat_id, cx)),
+            Ok(chat_id) => Some(self.finish_created_chat(from_draft, tabs, chat_id, cx)),
             Err(err) => {
                 self.push_toast(
                     format!("Could not create chat. {}", err.public_message()),
@@ -241,8 +246,9 @@ impl WorkbenchState {
     /// Creates a standalone chat without requiring a registered user project folder.
     pub fn create_private_chat(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let from_draft = self.active_chat_id.is_none();
+        let tabs = self.browser_tabs_of_draft();
         match self.runtime.create_private_chat() {
-            Ok(chat_id) => Some(self.finish_created_chat(from_draft, chat_id, cx)),
+            Ok(chat_id) => Some(self.finish_created_chat(from_draft, tabs, chat_id, cx)),
             Err(err) => {
                 self.push_toast(
                     format!("Could not create chat. {}", err.public_message()),
