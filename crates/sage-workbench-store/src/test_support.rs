@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     chat::lifecycle::create::ChatCreateStore, project_registry::create::ProjectCreateStore,
-    side_chat_storage::SideChatStore, workbench::persistence::store::WorkbenchStore,
+    side_chat_storage::purge_side_chats, workbench::persistence::store::WorkbenchStore,
 };
 
 pub(crate) fn open_database(path: &Path) -> AppResult<Database> {
@@ -31,7 +31,7 @@ pub(crate) fn open_database(path: &Path) -> AppResult<Database> {
             storage_limits: StorageLimits::production(),
         },
     )?;
-    let _ = database.purge_side_chats();
+    let _ = purge_side_chats(&database);
     crate::private_chat::cleanup_empty(&database);
     Ok(database)
 }

@@ -1,6 +1,6 @@
 use rusqlite::{Transaction, params};
 use sage_core::{error::AppResult, time::now_millis};
-use sage_db::{database::Database, error::SqliteResultExt, query::Query};
+use sage_db::{database::Database, query::Query};
 
 use super::wakes::{accept_wake, lose_wake, read_generations};
 
@@ -35,24 +35,22 @@ pub fn reconcile_delegation_on_startup(
     is_binding_missing: impl Fn(&str) -> bool,
 ) -> AppResult<ReconcileReport> {
     let mut report = ReconcileReport::default();
-    let mut connection = database.write_connection()?;
-    let tx = connection.transaction().db()?;
-    settle_offered_wakes(&tx, &mut report)?;
-    orphan_children_of_missing_bindings(&tx, is_binding_missing)?;
-    settle_active_children(&tx, &mut report)?;
-    tx.commit().db()?;
-    Ok(report)
+    database.change(|tx| {
+        settle_offered_wakes(tx, &mut report)?;
+        orphan_children_of_missing_bindings(tx, is_binding_missing)?;
+        settle_active_children(tx, &mut report)?;
+        Ok(report)
+    })
 }
 
 pub fn reconcile_missing_delegation_parent_bindings(
     database: &Database,
     is_binding_missing: impl Fn(&str) -> bool,
 ) -> AppResult<Vec<(String, String, String)>> {
-    let mut connection = database.write_connection()?;
-    let tx = connection.transaction().db()?;
-    let orphaned = orphan_children_of_missing_bindings(&tx, is_binding_missing)?;
-    tx.commit().db()?;
-    Ok(orphaned)
+    database.change(|tx| {
+        let orphaned = orphan_children_of_missing_bindings(tx, is_binding_missing)?;
+        Ok(orphaned)
+    })
 }
 
 fn settle_offered_wakes(tx: &Transaction<'_>, report: &mut ReconcileReport) -> AppResult<()> {
@@ -70,11 +68,10 @@ fn settle_offered_wakes(tx: &Transaction<'_>, report: &mut ReconcileReport) -> A
         let mut was_read = !children.is_empty();
         for child in &children {
             was_read = was_read
-                && tx.one(
+                && tx.value(
                     "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
                      WHERE project_id=?1 AND child_chat_id=?2 AND acked_generation >= ?3)",
                     params![project_id, child.child_chat_id, child.generation],
-                    |row| row.get(0),
                 )?;
         }
         if started_a_turn || was_read {
@@ -140,14 +137,13 @@ fn orphan_children_of_missing_bindings(
     tx: &Transaction<'_>,
     is_binding_missing: impl Fn(&str) -> bool,
 ) -> AppResult<Vec<(String, String, String)>> {
-    let parent_bindings: Vec<String> = tx.rows(
+    let parent_bindings: Vec<String> = tx.values(
         "SELECT DISTINCT s.binding_id FROM delegated_subthreads d
          JOIN chat_session_heads h
            ON h.project_id = d.project_id AND h.chat_id = d.parent_chat_id
          JOIN agent_sessions s ON s.id = h.session_id
          WHERE d.lifecycle <> 'orphaned'",
         [],
-        |row| row.get(0),
     )?;
     let mut orphaned = Vec::new();
     for binding in parent_bindings.iter().filter(|id| is_binding_missing(id)) {

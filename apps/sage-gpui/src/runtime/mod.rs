@@ -71,7 +71,7 @@ use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
 use sage_resource_monitor::{ResourceMonitor, ResourceSnapshot};
 use sage_terminal::TerminalSessionPort;
-use sage_workbench_store::{ProjectRegistryStore, SettingsStore, SideChatStore, WorkbenchStore};
+use sage_workbench_store::{ProjectRegistryStore, SettingsStore, WorkbenchStore};
 use sage_workspace::Workspace;
 use tokio::sync::broadcast;
 
@@ -234,7 +234,7 @@ impl BackendRuntime {
                 storage_limits: StorageLimits::production(),
             },
         )?;
-        let _ = database.purge_side_chats();
+        let _ = sage_workbench_store::purge_side_chats(&database);
         sage_workbench_store::cleanup_empty_private_chats(&database);
 
         let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;

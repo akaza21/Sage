@@ -131,8 +131,7 @@ impl SettingsStore {
         let (name, executable, args) = validate_custom_acp_agent(draft)?;
         let args_json =
             serde_json::to_string(&args).map_err(|_| invalid("arguments are invalid"))?;
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
+        self.change(|transaction| {
         match draft.id.as_deref() {
             Some(id) => {
                 let number = custom_acp_number(id).ok_or_else(|| invalid("id is unknown"))?;
@@ -146,7 +145,7 @@ impl SettingsStore {
                 }
             }
             None => {
-                let number = next_number(&transaction)?;
+                let number = next_number(transaction)?;
                 transaction.run(
                     "INSERT INTO custom_acp_agent_entries(number, name, executable, args_json, env_json)
                      VALUES (?1, ?2, ?3, ?4, '[]')",
@@ -154,7 +153,8 @@ impl SettingsStore {
                 )?;
             }
         }
-        transaction.commit().db()
+        Ok(())
+        })
     }
 
     pub fn remove_custom_acp_agent(&self, id: &str) -> AppResult<()> {

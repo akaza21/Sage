@@ -205,6 +205,10 @@ impl AppError {
 
 pub type AppResult<T> = Result<T, AppError>;
 
+pub fn refuse<T>(reason: impl Into<String>) -> AppResult<T> {
+    Err(AppError::InvalidRequest(reason.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,9 +2,9 @@ pub const READER_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_m
 
 use std::time::{Duration, Instant};
 
-use rusqlite::params;
-use sage_core::error::{AppError, AppResult};
-use sage_db::{database::Database, error::SqliteResultExt, query::Query};
+use rusqlite::{Connection, Row};
+use sage_core::error::{AppError, AppResult, refuse};
+use sage_db::{database::Database, error::SqliteResultExt};
 use serde::{Deserialize, Serialize};
 
 use sage_acp_protocol::intent::NormalizedPayload;
@@ -52,38 +52,64 @@ pub struct ProjectChatSearchResponse {
     pub elapsed_ms: u64,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct SearchLimits {
-    max_chat_rows: usize,
-    max_item_rows: usize,
-    max_item_bytes: usize,
-    max_results: usize,
-    max_response_bytes: usize,
-    deadline: Duration,
+struct FoundChat {
+    chat: ProjectChatSearchResult,
+    ordinal: i64,
 }
 
-impl Default for SearchLimits {
-    fn default() -> Self {
-        Self {
-            max_chat_rows: usize::MAX,
-            max_item_rows: usize::MAX,
-            max_item_bytes: usize::MAX,
-            max_results: MAX_CHAT_SEARCH_RESULTS,
-            max_response_bytes: MAX_CHAT_SEARCH_RESPONSE_BYTES,
-            deadline: MAX_CHAT_SEARCH_DURATION,
-        }
+const CHATS: &str = "SELECT c.id,c.title,EXISTS(
+       SELECT 1 FROM chat_tabs a WHERE a.project_id=c.project_id AND a.chat_id=c.id
+     ),c.updated_at,c.ordinal
+     FROM chats c
+     WHERE c.project_id=?1
+       AND c.id NOT IN (SELECT id FROM workbench_tabs
+       WHERE json_extract(metadata_json,'$.ephemeral')=1)";
+
+impl FoundChat {
+    fn read(row: &Row<'_>, needle: &str) -> rusqlite::Result<Self> {
+        let title: String = row.get(1)?;
+        Ok(Self {
+            chat: ProjectChatSearchResult {
+                chat_id: row.get(0)?,
+                matched_title: title.to_lowercase().contains(needle),
+                title,
+                attached: row.get(2)?,
+                snippet: None,
+                updated_at: row.get(3)?,
+            },
+            ordinal: row.get(4)?,
+        })
     }
 }
 
-#[derive(Debug)]
-struct ChatRow {
-    id: String,
-    title: String,
-    attached: bool,
-    matched_title: bool,
-    snippet: Option<String>,
-    updated_at: i64,
-    ordinal: i64,
+#[derive(Clone, Copy)]
+struct Deadline(Instant);
+
+impl Deadline {
+    fn check(self) -> AppResult<()> {
+        if Instant::now() >= self.0 {
+            return Err(Self::exceeded());
+        }
+        Ok(())
+    }
+
+    fn read<T>(self, result: rusqlite::Result<T>) -> AppResult<T> {
+        match result {
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::OperationInterrupted =>
+            {
+                Err(Self::exceeded())
+            }
+            other => {
+                self.check()?;
+                other.db()
+            }
+        }
+    }
+
+    fn exceeded() -> AppError {
+        AppError::ResourceLimit("Chat search deadline was exceeded".into())
+    }
 }
 
 pub fn validate_chat_search_request(request: &ProjectChatSearchRequest) -> AppResult<String> {
@@ -91,16 +117,12 @@ pub fn validate_chat_search_request(request: &ProjectChatSearchRequest) -> AppRe
         || request.project_id.len() > 512
         || request.project_id.chars().any(char::is_control)
     {
-        return Err(AppError::InvalidRequest(
-            "Chat search requires a valid Project identifier".into(),
-        ));
+        return refuse("Chat search requires a valid Project identifier");
     }
     if request.project_generation > MAX_SAFE_JAVASCRIPT_INTEGER
         || request.expected_transition_epoch > MAX_SAFE_JAVASCRIPT_INTEGER
     {
-        return Err(AppError::InvalidRequest(
-            "Chat search intent generation is invalid".into(),
-        ));
+        return refuse("Chat search intent generation is invalid");
     }
     let query = request.query.trim();
     if query.len() > MAX_CHAT_SEARCH_QUERY_BYTES {
@@ -109,9 +131,7 @@ pub fn validate_chat_search_request(request: &ProjectChatSearchRequest) -> AppRe
         )));
     }
     if query.chars().any(char::is_control) {
-        return Err(AppError::InvalidRequest(
-            "Chat search query must not contain control characters".into(),
-        ));
+        return refuse("Chat search query must not contain control characters");
     }
     Ok(query.into())
 }
@@ -120,171 +140,83 @@ pub fn search_project_chats(
     database: &Database,
     request: &ProjectChatSearchRequest,
 ) -> AppResult<ProjectChatSearchResponse> {
-    search_with_limits(database, request, SearchLimits::default())
-}
-
-fn search_with_limits(
-    database: &Database,
-    request: &ProjectChatSearchRequest,
-    limits: SearchLimits,
-) -> AppResult<ProjectChatSearchResponse> {
     let query = validate_chat_search_request(request)?;
     let started = Instant::now();
-    reader::with_snapshot(database, started + limits.deadline, |connection| {
-        ensure_deadline(started, limits.deadline)?;
-
-        let mut chats = if query.is_empty() {
-            load_title_matches(connection, &request.project_id, "", limits)?
-        } else {
-            if limits.max_item_rows < usize::MAX || limits.max_item_bytes < usize::MAX {
-                preflight_items(connection, &request.project_id, limits)?;
-            }
-            let needle = query.to_lowercase();
-            let mut matched = load_title_matches(connection, &request.project_id, &needle, limits)?;
-            fts::load_fts_matches(
+    let deadline = Deadline(started + MAX_CHAT_SEARCH_DURATION);
+    reader::with_snapshot(database, deadline.0, |connection| {
+        deadline.check()?;
+        let mut found = title_matches(connection, &request.project_id, &query.to_lowercase())?;
+        if !query.is_empty() {
+            fts::add_text_matches(
                 database,
                 connection,
                 &request.project_id,
                 &query,
-                &mut matched,
-                started,
-                limits.deadline,
+                &mut found,
+                deadline,
             )?;
-            matched.sort_by(|left, right| {
-                right
-                    .updated_at
-                    .cmp(&left.updated_at)
-                    .then_with(|| right.ordinal.cmp(&left.ordinal))
-                    .then_with(|| left.id.cmp(&right.id))
+            found.sort_by(|left, right| {
+                (right.chat.updated_at, right.ordinal)
+                    .cmp(&(left.chat.updated_at, left.ordinal))
+                    .then_with(|| left.chat.chat_id.cmp(&right.chat.chat_id))
             });
-            matched
-        };
-        ensure_deadline(started, limits.deadline)?;
-
-        let mut results = Vec::with_capacity(limits.max_results);
-        let mut has_more = false;
-        for chat in chats.drain(..) {
-            if !chat.matched_title && chat.snippet.is_none() {
-                continue;
-            }
-            let result = ProjectChatSearchResult {
-                chat_id: chat.id,
-                title: chat.title,
-                attached: chat.attached,
-                matched_title: chat.matched_title,
-                snippet: chat.snippet,
-                updated_at: chat.updated_at,
-            };
-            if results.len() == limits.max_results
-                || !fits_response_budget(
-                    request,
-                    &query,
-                    &results,
-                    &result,
-                    limits.max_response_bytes,
-                )?
-            {
-                has_more = true;
-                continue;
-            }
-            results.push(result);
         }
-        let response = ProjectChatSearchResponse {
+        deadline.check()?;
+
+        let mut response = ProjectChatSearchResponse {
             project_id: request.project_id.clone(),
             project_generation: request.project_generation,
             transition_epoch: request.expected_transition_epoch,
             query,
-            results,
-            has_more,
-            elapsed_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
+            results: Vec::new(),
+            has_more: true,
+            elapsed_ms: u64::MAX,
         };
-        if response_bytes(&response)? > limits.max_response_bytes {
-            return Err(AppError::ResourceLimit(
-                "Chat search response exceeds its byte ceiling".into(),
-            ));
+        let mut bytes = encoded_bytes(&response)?;
+        response.has_more = false;
+        for FoundChat { chat, .. } in found {
+            let more = encoded_bytes(&chat)? + usize::from(!response.results.is_empty());
+            if response.results.len() == MAX_CHAT_SEARCH_RESULTS
+                || bytes + more > MAX_CHAT_SEARCH_RESPONSE_BYTES
+            {
+                response.has_more = true;
+                continue;
+            }
+            bytes += more;
+            response.results.push(chat);
         }
+        response.elapsed_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
         Ok(response)
     })
 }
 
-fn load_title_matches(
-    connection: &rusqlite::Connection,
+fn title_matches(
+    connection: &Connection,
     project_id: &str,
     needle: &str,
-    limits: SearchLimits,
-) -> AppResult<Vec<ChatRow>> {
-    if limits.max_chat_rows < usize::MAX {
-        let count_limit = i64::try_from(limits.max_chat_rows.saturating_add(1)).unwrap_or(i64::MAX);
-        let total: i64 = connection.one(
-            "SELECT COUNT(*) FROM (SELECT 1 FROM chats WHERE project_id=?1 LIMIT ?2)",
-            params![project_id, count_limit],
-            |row| row.get(0),
-        )?;
-        if total < 0 || total as usize > limits.max_chat_rows {
-            return Err(AppError::ResourceLimit(
-                "Chat search Chat-row ceiling was exceeded".into(),
-            ));
-        }
-    }
-    let mut statement = connection
-        .prepare(
-            "SELECT c.id,c.title,EXISTS(
-               SELECT 1 FROM chat_tabs a WHERE a.project_id=c.project_id AND a.chat_id=c.id
-             ),c.updated_at,c.ordinal
-             FROM chats c
-             WHERE c.project_id=?1
-               AND c.id NOT IN (SELECT id FROM workbench_tabs
-               WHERE json_extract(metadata_json,'$.ephemeral')=1)
-             ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC",
-        )
-        .db()?;
-    let rows = statement
-        .query_map(params![project_id], |row| {
-            Ok(ChatRow {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                attached: row.get(2)?,
-                matched_title: true,
-                snippet: None,
-                updated_at: row.get(3)?,
-                ordinal: row.get(4)?,
-            })
+) -> AppResult<Vec<FoundChat>> {
+    connection
+        .prepare(&format!(
+            "{CHATS} ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC"
+        ))
+        .and_then(|mut statement| {
+            statement
+                .query_map([project_id], |row| FoundChat::read(row, needle))?
+                .filter(|found| {
+                    found
+                        .as_ref()
+                        .map_or(true, |found| found.chat.matched_title)
+                })
+                .take(MAX_CHAT_SEARCH_RESULTS + 1)
+                .collect()
         })
-        .db()?;
-    rows.filter(|chat| {
-        chat.as_ref()
-            .map_or(true, |chat| chat.title.to_lowercase().contains(needle))
-    })
-    .take(limits.max_results.saturating_add(1))
-    .collect::<Result<Vec<_>, _>>()
-    .db()
+        .db()
 }
 
-fn preflight_items(
-    connection: &rusqlite::Connection,
-    project_id: &str,
-    limits: SearchLimits,
-) -> AppResult<()> {
-    let limit = i64::try_from(limits.max_item_rows.saturating_add(1)).unwrap_or(i64::MAX);
-    let (rows, bytes): (i64, i64) = connection.one(
-        "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM (
-           SELECT payload_bytes FROM items INDEXED BY idx_items_owner
-           WHERE project_id=?1 LIMIT ?2
-         )",
-        params![project_id, limit],
-        |row| row.try_into(),
-    )?;
-    if rows < 0 || rows as usize > limits.max_item_rows {
-        return Err(AppError::ResourceLimit(
-            "Chat search item-row ceiling was exceeded".into(),
-        ));
-    }
-    if bytes < 0 || bytes as usize > limits.max_item_bytes {
-        return Err(AppError::ResourceLimit(
-            "Chat search primary-history byte ceiling was exceeded".into(),
-        ));
-    }
-    Ok(())
+fn encoded_bytes(value: &impl Serialize) -> AppResult<usize> {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .or_else(|_| refuse("Chat search response could not be encoded"))
 }
 
 fn decode_primary_text(payload: &str) -> Option<String> {
@@ -311,60 +243,4 @@ fn snippet(text: &str, match_start: usize) -> String {
         end -= 1;
     }
     text[start..end].into()
-}
-
-fn fits_response_budget(
-    request: &ProjectChatSearchRequest,
-    query: &str,
-    accepted: &[ProjectChatSearchResult],
-    candidate: &ProjectChatSearchResult,
-    maximum: usize,
-) -> AppResult<bool> {
-    let mut results = accepted.to_vec();
-    results.push(candidate.clone());
-    let probe = ProjectChatSearchResponse {
-        project_id: request.project_id.clone(),
-        project_generation: request.project_generation,
-        transition_epoch: request.expected_transition_epoch,
-        query: query.into(),
-        results,
-        has_more: true,
-        elapsed_ms: u64::MAX,
-    };
-    Ok(response_bytes(&probe)? <= maximum)
-}
-
-fn response_bytes(response: &ProjectChatSearchResponse) -> AppResult<usize> {
-    serde_json::to_vec(response)
-        .map(|bytes| bytes.len())
-        .map_err(|_| AppError::InvalidRequest("Chat search response could not be encoded".into()))
-}
-
-fn ensure_deadline(started: Instant, deadline: Duration) -> AppResult<()> {
-    if started.elapsed() >= deadline {
-        return Err(AppError::ResourceLimit(
-            "Chat search deadline was exceeded".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn map_deadline<T>(
-    result: Result<T, rusqlite::Error>,
-    started: Instant,
-    deadline: Duration,
-) -> AppResult<T> {
-    match result {
-        Err(rusqlite::Error::SqliteFailure(error, _))
-            if error.code == rusqlite::ErrorCode::OperationInterrupted =>
-        {
-            Err(AppError::ResourceLimit(
-                "Chat search deadline was exceeded".into(),
-            ))
-        }
-        other => {
-            ensure_deadline(started, deadline)?;
-            Ok(other.db()?)
-        }
-    }
 }

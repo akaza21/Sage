@@ -40,11 +40,11 @@ pub use browser_pinned_apps::types::{
 };
 pub use chat::archive::delete::{ArchivedChatDeleteStore, is_archived_chat, is_in_archived_thread};
 pub use chat::archive::{ArchivedThreadChat, ChatArchiveStore};
-pub use chat::fork::{ChatForkStore, FORK_UNFINISHED, ForkChatError};
-pub use chat::lifecycle::ChatRenameStore;
+pub use chat::fork::{FORK_UNFINISHED, ForkChatError, create_fork_chat};
 pub use chat::lifecycle::create::{ChatCreateStore, insert_new_chat};
-pub use chat::move_chat::ChatMoveStore;
-pub use chat::pin::ChatPinStore;
+pub use chat::lifecycle::rename_chat;
+pub use chat::move_chat::move_chat;
+pub use chat::pin::{set_chat_pinned, toggle_chat_pin};
 pub use chat::read_state::mark_read;
 pub use chat::search::{
     ProjectChatSearchRequest, ProjectChatSearchResponse, ProjectChatSearchResult,
@@ -56,8 +56,8 @@ pub use chat_queue::{
     verify_queued_image_identity,
 };
 pub use chat_rows::validate_chat_identifier;
-pub use data_cleanup::{CleanupOutcome, CleanupScope, DataCleanupStore};
-pub use data_cleanup_stale::{StaleChatStore, stale_scope};
+pub use data_cleanup::{CleanupOutcome, CleanupScope, clean_up};
+pub use data_cleanup_stale::{stale_chat_count, stale_projects, stale_scope};
 pub use delegation::lifecycle::{
     CancelSubthreadOutcome, SubthreadTransition, cancel_descendants_in_store,
     cancel_subthread_cascade, flush_last_progress_at, mark_descendants_orphaned, move_subthread,
@@ -147,7 +147,7 @@ pub use settings_store::ui_appearance::{
 pub use settings_store::unsent_work::UnsentWorkRow;
 pub use settings_store::voice_preferences::VoicePreferences;
 pub use settings_store::window_placement::WindowPlacement;
-pub use side_chat_storage::SideChatStore;
+pub use side_chat_storage::{main_chat_of, purge_side_chats};
 pub use workbench::persistence::harness_catalog::HarnessCatalogRestore;
 pub use workbench::persistence::store::WorkbenchStore;
 pub use workbench::restore::tab_projection::{tab_projection_bytes, validate_tab_projection};
