@@ -13,6 +13,12 @@ pub fn truncate_utf8(text: &mut String, max_bytes: usize) {
     text.truncate(clip_utf8(text, max_bytes).len());
 }
 
+/// The text after `prefix`, whose ASCII letters may be upper or lower case.
+pub fn after_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (start, rest) = text.split_at_checked(prefix.len())?;
+    start.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
 /// Overwrites every byte in `bytes` with zero using volatile writes and a
 /// compiler fence so secret buffers are not optimized away before release.
 pub fn wipe_bytes(bytes: &mut [u8]) {

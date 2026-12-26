@@ -1,3 +1,5 @@
+use sage_core::text::after_prefix;
+
 use super::version_probe::StreamOutput;
 use super::{HarnessExecutable, HarnessVersion};
 
@@ -21,13 +23,13 @@ fn parse_harness_version_line(harness: HarnessExecutable, line: &str) -> Option<
         return None;
     }
     let version = match harness {
-        HarnessExecutable::Antigravity => strip_prefix_ascii_ci(line, "agy ")
-            .or_else(|| strip_prefix_ascii_ci(line, "antigravity "))
+        HarnessExecutable::Antigravity => after_prefix(line, "agy ")
+            .or_else(|| after_prefix(line, "antigravity "))
             .unwrap_or(line),
-        HarnessExecutable::Codex => strip_prefix_ascii_ci(line, "codex-cli ")?,
+        HarnessExecutable::Codex => after_prefix(line, "codex-cli ")?,
         HarnessExecutable::Claude => strip_suffix_ascii_ci(line, " (Claude Code)")?,
         HarnessExecutable::Pi | HarnessExecutable::Gemini | HarnessExecutable::OpenCode => line,
-        HarnessExecutable::OhMyPi => strip_prefix_ascii_ci(line, "omp ")?,
+        HarnessExecutable::OhMyPi => after_prefix(line, "omp ")?,
         HarnessExecutable::CursorAgent => line,
     }
     .trim();
@@ -37,12 +39,6 @@ fn parse_harness_version_line(harness: HarnessExecutable, line: &str) -> Option<
         return Some(date_build.to_string());
     }
     parse_semver_with_optional_prerelease(version)
-}
-
-fn strip_prefix_ascii_ci<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = value.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix)
-        .then(|| &value[prefix.len()..])
 }
 
 fn strip_suffix_ascii_ci<'a>(value: &'a str, suffix: &str) -> Option<&'a str> {
