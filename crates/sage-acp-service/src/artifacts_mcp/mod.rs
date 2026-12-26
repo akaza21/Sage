@@ -6,6 +6,8 @@ mod widget_schema;
 
 use std::sync::Arc;
 
+use sage_acp_core::UnsavedArtifact;
+
 pub use mcp::{
     ArtifactsMcpPort, ArtifactsMcpServer, CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs,
     SavedArtifact, UpdateArtifactArgs, artifacts_mcp_tools,
@@ -21,11 +23,17 @@ pub(crate) const ARTIFACTS_MCP_ADDR_ENV: &str = "SAGE_ARTIFACTS_MCP_ADDR";
 pub(crate) const ARTIFACTS_MCP_TOKEN_ENV: &str = "SAGE_ARTIFACTS_MCP_TOKEN";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactsChangedNotice {
+pub struct ArtifactsNotice {
     pub project_id: String,
     pub chat_id: String,
-    pub artifact_id: String,
-    pub version: i64,
+    pub change: ArtifactChange,
 }
 
-pub type ArtifactsNoticeSink = Arc<dyn Fn(ArtifactsChangedNotice) + Send + Sync>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArtifactChange {
+    Writing(UnsavedArtifact),
+    Saved { artifact_id: String, version: i64 },
+    Refused,
+}
+
+pub type ArtifactsNoticeSink = Arc<dyn Fn(ArtifactsNotice) + Send + Sync>;
