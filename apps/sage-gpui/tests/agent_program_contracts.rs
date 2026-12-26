@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_acp_store::AcpChatPage;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
 use sage_test_support::TestTempDir;
 use sage_workbench_store::CustomAcpAgentDraft;
@@ -126,9 +127,39 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 });
 "#;
 
-#[test]
-fn an_own_agent_that_prints_first_and_cannot_resume_answers_before_and_after_a_restart() {
-    let folder = TestTempDir::new("sage-talkative-agent");
+fn answered(runtime: &BackendRuntime, project: &str, chat: &str, turns: usize) -> AcpChatPage {
+    let mut events = runtime.subscribe();
+    let prompt = SendPromptRequest {
+        project_id: project.into(),
+        chat_id: chat.into(),
+        binding_id: "custom-acp-1".into(),
+        model_id: None,
+        effort: None,
+        access_mode: SessionAccessMode::Ask,
+        prompt_text: "hello".into(),
+        images: Vec::new(),
+    };
+    runtime.send_prompt_async(prompt, Box::new(|| ()));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "message {turns} got no answer");
+        if let Ok(BackendEvent::SendFailed { error, .. }) = events.try_recv() {
+            panic!("message {turns}: {error}");
+        }
+        let page = runtime.load_chat_page(project, chat).unwrap();
+        let done = page.turns.as_slice().iter();
+        if done
+            .filter(|turn| turn.state == TurnState::Completed)
+            .count()
+            == turns
+        {
+            break page;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn with_talkative_agent(folder: &Path) -> (BackendRuntime, String) {
     let repo = folder.join("repo");
     std::fs::create_dir(&repo).unwrap();
     let script = folder.join("agent.js");
@@ -137,40 +168,7 @@ fn an_own_agent_that_prints_first_and_cannot_resume_answers_before_and_after_a_r
         .args(["-p", "process.execPath"])
         .output();
     let node = String::from_utf8(node.unwrap().stdout).unwrap();
-    let open = || BackendRuntime::open_in(folder.join("profile")).unwrap();
-    let answered = |runtime: &BackendRuntime, project: &str, chat: &str, turns: usize| {
-        let mut events = runtime.subscribe();
-        let prompt = SendPromptRequest {
-            project_id: project.into(),
-            chat_id: chat.into(),
-            binding_id: "custom-acp-1".into(),
-            model_id: None,
-            effort: None,
-            access_mode: SessionAccessMode::Ask,
-            prompt_text: "hello".into(),
-            images: Vec::new(),
-        };
-        runtime.send_prompt_async(prompt, Box::new(|| ()));
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            assert!(Instant::now() < deadline, "message {turns} got no answer");
-            if let Ok(BackendEvent::SendFailed { error, .. }) = events.try_recv() {
-                panic!("message {turns}: {error}");
-            }
-            let page = runtime.load_chat_page(project, chat).unwrap();
-            let done = page.turns.as_slice().iter();
-            if done
-                .filter(|turn| turn.state == TurnState::Completed)
-                .count()
-                == turns
-            {
-                break page;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-
-    let runtime = open();
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
     let agent = CustomAcpAgentDraft {
         id: None,
         name: "Talkative".into(),
@@ -179,6 +177,13 @@ fn an_own_agent_that_prints_first_and_cannot_resume_answers_before_and_after_a_r
     };
     runtime.save_custom_acp_agent(agent).unwrap();
     let project = runtime.create_project(&repo).unwrap().project.unwrap().id;
+    (runtime, project)
+}
+
+#[test]
+fn an_own_agent_that_prints_first_and_cannot_resume_answers_before_and_after_a_restart() {
+    let folder = TestTempDir::new("sage-talkative-agent");
+    let (runtime, project) = with_talkative_agent(&folder);
     let chat = runtime.create_chat(&project).unwrap();
     assert!(
         answered(&runtime, &project, &chat, 1)
@@ -188,8 +193,42 @@ fn an_own_agent_that_prints_first_and_cannot_resume_answers_before_and_after_a_r
     runtime.shutdown_background_workers();
     drop(runtime);
 
-    let runtime = open();
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
     let page = answered(&runtime, &project, &chat, 2);
+    let notice = &page.session_notices[0];
+    assert!(notice.text.as_str().contains("does not remember"));
+    runtime.shutdown_background_workers();
+}
+
+#[test]
+fn archiving_a_chat_ends_its_agent_and_undo_starts_a_new_one() {
+    let folder = TestTempDir::new("sage-archived-agent");
+    let (runtime, project) = with_talkative_agent(&folder);
+    let [open, archived] = [(); 2].map(|()| runtime.create_chat(&project).unwrap());
+    let agents = [&open, &archived].map(|chat| {
+        let page = answered(&runtime, &project, chat, 1);
+        page.current_owner().unwrap()
+    });
+    let is_live = || {
+        agents
+            .each_ref()
+            .map(|agent| runtime.acp().session_is_live(agent))
+    };
+    assert_eq!(is_live(), [true, true]);
+
+    runtime.archive_chat(&project, &archived).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while is_live()[1] {
+        assert!(
+            Instant::now() < deadline,
+            "the archived chat keeps its agent"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(is_live(), [true, false]);
+
+    runtime.restore_chat(&project, &archived).unwrap();
+    let page = answered(&runtime, &project, &archived, 2);
     let notice = &page.session_notices[0];
     assert!(notice.text.as_str().contains("does not remember"));
     runtime.shutdown_background_workers();
