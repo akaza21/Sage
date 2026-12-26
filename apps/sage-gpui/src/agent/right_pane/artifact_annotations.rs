@@ -14,8 +14,7 @@ use crate::agent::chat_pane::annotations::{
 };
 use crate::agent::chat_pane::selectable_md::{
     ActiveSelectionScope, AnnotationMark, SelectionCapture, SelectionScope,
-    format_selection_anchor, link_annotation_marks, occurrence_from_anchor,
-    occurrence_index_for_range,
+    format_selection_anchor, occurrence_from_anchor,
 };
 use crate::state::{CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY};
 use crate::theme::SagePalette;
@@ -186,17 +185,7 @@ impl AgentRightPane {
             .active_chat_id
             .clone()
             .unwrap_or_else(|| "draft".to_owned());
-        let occurrence = capture.occurrence.unwrap_or_else(|| {
-            capture.source_range.as_ref().map_or(0, |r| {
-                let md = self
-                    .artifact_editor
-                    .draft_for(&chat_id, &art.id)
-                    .map_or(art.markdown.as_str(), |d| d.edited.as_str());
-                let marks = self.artifact_annotation_marks(&art.id, cx);
-                let (linked, _) = link_annotation_marks(md, &marks.marks);
-                occurrence_index_for_range(&linked, &capture.selected_text, r.start)
-            })
-        });
+        let occurrence = capture.occurrence.unwrap_or(0);
         let anchor = TextSelectionAnchor {
             source: SelectionSource::ArtifactPreview,
             target_id: art.id.clone(),

@@ -1,255 +1,182 @@
-//! Right-aligned user message bubbles with a 6-line clamp, `Show full message` and inline
-//! clickable image chips.
-
-use std::sync::Arc;
+//! The bubble of a sent message, with its pictures and files, cut to a few lines until opened.
 
 use gpui::{
-    AnyElement, Div, Entity, FontWeight, Image, ImageSource, InteractiveElement, IntoElement,
-    ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage as _,
-    div, img, prelude::*, px, relative,
+    AnyElement, Div, Entity, FontWeight, ImageSource, InteractiveElement as _, IntoElement as _,
+    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, img, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_store::ItemProjection;
 
 use super::ChatPane;
-use super::format::{clamp_prompt_preview, format_relative_clock};
-use super::items::{FindHighlight, copy_button};
-use super::turn_actions::{
-    RewindControlProps, TurnMessageActions, retry_turn_button, rewind_turn_control,
-};
+use super::folds::flip;
+use super::format::clamp_prompt_preview;
+use super::images_strip::images_sent_with;
+use super::md_view::FindHighlight;
+use super::message_buttons::{button_row, copy_button, message_time};
+use super::turn_ctx::TurnRenderCtx;
 use super::user_bubble_body::render_user_bubble_body;
-use crate::mermaid::JumpAnchorSlot;
 use crate::popover::bounds_tracker;
-use crate::state::{LightboxImageItem, SentPrompt, WorkbenchState};
+use crate::state::LightboxImageItem;
 use crate::theme::SagePalette;
-use crate::ui::KeyboardStop as _;
+use crate::ui::words;
 
-pub(super) struct UserImageChip {
-    pub label: String,
-    pub decoded: Option<Arc<Image>>,
-    pub lightbox: LightboxImageItem,
-}
-
-pub(super) struct UserBubbleProps<'a> {
-    pub slot_tag: &'a str,
+pub(super) struct UserBubble<'a> {
+    pub pane_ref: &'a ChatPane,
+    pub pane: &'a Entity<ChatPane>,
+    pub palette: &'a SagePalette,
     pub item_id: &'a str,
-    pub turn_id: &'a str,
-    pub session_id: &'a str,
     pub text: &'a str,
-    pub created_at: i64,
-    pub expanded: bool,
-    pub chat_id: Option<&'a str>,
-    pub can_retry: bool,
-    pub actions: TurnMessageActions,
-    pub rewind_menu_open: bool,
-    pub has_unloaded_newer: bool,
+    pub sent_at: i64,
+    pub images: Vec<LightboxImageItem>,
     pub hl: FindHighlight<'a>,
-    pub jump_anchor: Option<JumpAnchorSlot>,
-    pub attached_images: &'a [UserImageChip],
+    /// What stands after Copy.
+    pub buttons: Vec<AnyElement>,
 }
 
-/// Renders a right-aligned `20px` radius user bubble (`max-width: 80%`, 6-line clamp
-/// with right-aligned `Show full message` / `Show less` toggle and inline image chips).
-pub(super) fn render_user_bubble(
-    props: &UserBubbleProps<'_>,
-    pane: &Entity<ChatPane>,
-    st: Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let effective_expanded = props.expanded || props.hl.is_active;
-    let (own_text, files) = sage_acp_core::split_attached_files(props.text);
-    let (preview, is_cut) = clamp_prompt_preview(&own_text);
-    let is_clamped = is_cut || !files.is_empty();
-    let preview = if effective_expanded {
-        props.text.to_owned()
-    } else {
-        preview
-    };
-    let time_label = format_relative_clock(props.created_at);
-    let copy = copy_button(
-        format!("copy-u-{}-{}", props.slot_tag, props.item_id),
-        "Copy prompt",
-        "Copied prompt",
-        props.text.to_owned(),
-        st.clone(),
-    );
-    let retry = props
-        .can_retry
-        .then_some(props.chat_id)
-        .flatten()
-        .map(|cid| {
-            retry_turn_button(
-                format!("retry-u-{}-{}", props.slot_tag, props.item_id),
-                SentPrompt::new(props.item_id, props.text),
-                cid.to_owned(),
-                props.session_id.to_owned(),
-                props.turn_id.to_owned(),
-                props.actions.retry_uses_rewind,
-                st.clone(),
-            )
+impl TurnRenderCtx<'_> {
+    pub(super) fn user_bubble(
+        &self,
+        item: &ItemProjection,
+        text: &str,
+        hl: FindHighlight<'_>,
+        buttons: Vec<AnyElement>,
+    ) -> AnyElement {
+        let bubble = UserBubble {
+            pane_ref: self.pane_ref,
+            pane: self.pane,
+            palette: self.palette,
+            item_id: item.id.as_str(),
+            text,
+            sent_at: item.created_at,
+            images: images_sent_with(item, self),
+            hl,
+            buttons,
+        };
+        bubble.render()
+    }
+}
+
+impl UserBubble<'_> {
+    pub(super) fn render(self) -> AnyElement {
+        let (hl, palette, state) = (self.hl, self.palette, &self.pane_ref.state);
+        let place = format!("{}-{}", self.pane_ref.slot.tag(), self.item_id);
+        let key = format!("{}-p-{}", self.pane_ref.slot.tag(), self.item_id);
+        let open = hl.is_active() || self.pane_ref.expanded_prompts.contains(&key);
+        let (own_text, files) = sage_acp_core::split_attached_files(self.text);
+        let (preview, is_cut) = clamp_prompt_preview(&own_text);
+        let can_open = is_cut || !files.is_empty();
+        let shown = if open { self.text } else { &preview };
+        let body = render_user_bubble_body(&place, shown, hl, palette);
+
+        let chips = (0..self.images.len())
+            .map(|at| self.image_chip(&place, at))
+            .chain(files.iter().map(|file| {
+                let icon = chip_icon(AssetIcon::FileText, palette);
+                attached_chip(icon, file.label.to_owned(), palette).into_any_element()
+            }));
+        let chips: Vec<_> = chips.collect();
+        let chips = (!chips.is_empty()).then(|| {
+            let row = h_flex().flex_wrap().gap(px(6.0)).pt(px(2.0));
+            row.children(chips)
         });
-    let fork = props.actions.fork_button(
-        format!("fork-u-{}-{}", props.slot_tag, props.turn_id),
-        props.chat_id,
-        props.turn_id,
-        &st,
-    );
-    let rewind = (props.actions.can_rewind_conversation
-        || props.actions.rewind_disabled_reason.is_some())
-    .then_some(props.chat_id)
-    .flatten()
-    .map(|cid| {
-        rewind_turn_control(
-            RewindControlProps {
-                id: format!("rewind-u-{}-{}", props.slot_tag, props.turn_id),
-                slot_tag: props.slot_tag,
-                chat_id: cid.to_owned(),
-                session_id: props.session_id.to_owned(),
-                turn_id: props.turn_id.to_owned(),
-                can_rewind_files: props.actions.can_rewind_files,
-                files_stay_changed: props.actions.files_stay_changed,
-                turns_removed: props.actions.turns_removed,
-                has_unloaded_newer: props.has_unloaded_newer,
-                menu_open: props.rewind_menu_open,
-                disabled_reason: props.actions.rewind_disabled_reason,
-                in_flight: props.actions.in_flight,
-            },
-            pane,
-            st.clone(),
-            palette,
-        )
-    });
-    let exp_pane = pane.clone();
-    let exp_key = format!("{}-p-{}", props.slot_tag, props.item_id);
-    let expanded = effective_expanded;
-    let (hover_bg, toggle_hover) = (palette.row_hover, palette.fill_soft);
-
-    let body_id = format!("{}-{}", props.slot_tag, props.item_id);
-    let body_el = render_user_bubble_body(&body_id, &preview, props.hl, palette);
-
-    let all_lb: Vec<LightboxImageItem> = props
-        .attached_images
-        .iter()
-        .map(|c| c.lightbox.clone())
-        .collect();
-
-    let bubble = v_flex()
-        .debug_selector(move || format!("user-prompt-{body_id}"))
-        .min_w_0()
-        .max_w(relative(0.80))
-        .px(px(16.0))
-        .py(px(10.0))
-        .gap(px(6.0))
-        .rounded(px(20.0))
-        .bg(palette.accent_surface)
-        .border_1()
-        .border_color(if props.hl.is_match {
+        let hover = palette.fill_soft;
+        let toggle = can_open.then(|| {
+            let label = if open {
+                "Show less"
+            } else {
+                "Show full message"
+            };
+            let toggle = words(11.5, palette.text_secondary, label)
+                .id(SharedString::from(format!("exp-u-{place}")))
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded(px(6.0))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(move |toggle| toggle.bg(hover));
+            let pane = self.pane.clone();
+            let toggle = toggle.on_click(move |_, _, cx| {
+                pane.update(cx, |pane, cx| {
+                    flip(&mut pane.expanded_prompts, &key);
+                    cx.notify();
+                });
+            });
+            h_flex().w_full().justify_end().pt(px(2.0)).child(toggle)
+        });
+        let border = if hl.is_match() {
             palette.accent
         } else {
             palette.accent_surface
-        })
-        .when(props.hl.is_active, |d| d.border_2())
-        .children(props.jump_anchor.clone().map(bounds_tracker))
-        .child(body_el)
-        .when(
-            !props.attached_images.is_empty() || !files.is_empty(),
-            |d| {
-                let mut row = h_flex().flex_wrap().gap(px(6.0)).pt(px(2.0));
-                for (i, chip) in props.attached_images.iter().enumerate() {
-                    let open_st = st.clone();
-                    let list = all_lb.clone();
-                    let thumb: AnyElement = if let Some(im) = chip.decoded.as_ref() {
-                        img(ImageSource::Image(im.clone()))
-                            .size(px(18.0))
-                            .rounded(px(4.0))
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()
-                    } else {
-                        Icon::new(AssetIcon::Images)
-                            .size(px(13.0))
-                            .text_color(palette.accent_text)
-                            .into_any_element()
-                    };
-                    row = row.child(
-                        attached_chip(thumb, chip.label.clone(), palette)
-                            .id(SharedString::from(format!(
-                                "uimg-{}-{}-{i}",
-                                props.slot_tag, props.item_id
-                            )))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(move |_, _, cx| {
-                                let items = list.clone();
-                                open_st.update(cx, |s, cx| s.open_lightbox(items, i, cx));
-                            }),
-                    );
-                }
-                d.child(row.children(files.into_iter().map(|file| {
-                    let icon = Icon::new(AssetIcon::FileText)
-                        .size(px(13.0))
-                        .text_color(palette.accent_text);
-                    attached_chip(icon.into_any_element(), file.label.to_owned(), palette)
-                })))
-            },
-        )
-        .when(is_clamped, |d| {
-            d.child(
-                h_flex().w_full().justify_end().pt(px(2.0)).child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "exp-u-{}-{}",
-                            props.slot_tag, props.item_id
-                        )))
-                        .px(px(8.0))
-                        .py(px(2.0))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(toggle_hover))
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_secondary)
-                        .on_click(move |_, _, cx| {
-                            exp_pane.update(cx, |this, cx| {
-                                if !this.expanded_prompts.remove(&exp_key) {
-                                    this.expanded_prompts.insert(exp_key.clone());
-                                }
-                                cx.notify();
-                            });
-                        })
-                        .child(if expanded {
-                            "Show less"
-                        } else {
-                            "Show full message"
-                        }),
-                ),
+        };
+        let copy = copy_button(
+            format!("copy-u-{place}"),
+            "Copy prompt",
+            "Copied prompt",
+            self.text,
+            state,
+        );
+        let bubble = v_flex()
+            .debug_selector(|| format!("user-prompt-{place}"))
+            .min_w_0()
+            .max_w(relative(0.80))
+            .px(px(16.0))
+            .py(px(10.0))
+            .gap(px(6.0))
+            .rounded(px(20.0))
+            .bg(palette.accent_surface)
+            .border_1()
+            .border_color(border)
+            .when(hl.is_active(), |bubble| bubble.border_2())
+            .children(
+                self.pane_ref
+                    .jump_anchor_of(self.item_id)
+                    .map(bounds_tracker),
             )
-        });
+            .child(body)
+            .children(chips)
+            .children(toggle);
+        let buttons = button_row("prompt-actions")
+            .children(message_time(self.sent_at, palette))
+            .child(copy)
+            .children(self.buttons);
+        v_flex()
+            .w_full()
+            .items_end()
+            .gap(px(4.0))
+            .child(bubble)
+            .child(buttons)
+            .into_any_element()
+    }
 
-    v_flex()
-        .w_full()
-        .items_end()
-        .gap(px(4.0))
-        .child(bubble)
-        .child(
-            h_flex()
-                .id("prompt-actions")
-                .show_when_reached()
-                .gap(px(6.0))
-                .items_center()
-                .when(!time_label.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child(time_label),
-                    )
-                })
-                .child(copy)
-                .when_some(retry, |d, btn| d.child(btn))
-                .when_some(fork, |d, btn| d.child(btn))
-                .when_some(rewind, |d, el| d.child(el)),
-        )
-        .into_any_element()
+    fn image_chip(&self, place: &str, at: usize) -> AnyElement {
+        let (palette, image) = (self.palette, &self.images[at]);
+        let (hover, images) = (palette.row_hover, self.images.clone());
+        let state = self.pane_ref.state.clone();
+        let thumb = match &image.decoded {
+            Some(picture) => img(ImageSource::Image(picture.clone()))
+                .size(px(18.0))
+                .rounded(px(4.0))
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+            None => chip_icon(AssetIcon::Images, palette),
+        };
+        attached_chip(thumb, image.label.clone(), palette)
+            .id(SharedString::from(format!("uimg-{place}-{at}")))
+            .cursor_pointer()
+            .hover(move |chip| chip.bg(hover))
+            .on_click(move |_, _, cx| {
+                let images = images.clone();
+                state.update(cx, |s, cx| s.open_lightbox(images, at, cx));
+            })
+            .into_any_element()
+    }
+}
+
+fn chip_icon(icon: AssetIcon, palette: &SagePalette) -> AnyElement {
+    let icon = Icon::new(icon).size(px(13.0));
+    icon.text_color(palette.accent_text).into_any_element()
 }
 
 fn attached_chip(icon: AnyElement, label: String, palette: &SagePalette) -> Div {
@@ -257,16 +184,10 @@ fn attached_chip(icon: AnyElement, label: String, palette: &SagePalette) -> Div 
         .h(px(24.0))
         .px(px(6.0))
         .gap(px(5.0))
-        .items_center()
         .rounded(px(6.0))
         .bg(palette.subcard)
         .border_1()
         .border_color(palette.hairline)
         .child(icon)
-        .child(
-            div()
-                .text_size(px(11.5))
-                .text_color(palette.accent_text)
-                .child(label),
-        )
+        .child(words(11.5, palette.accent_text, label))
 }

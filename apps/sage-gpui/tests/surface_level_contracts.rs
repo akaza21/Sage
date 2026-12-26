@@ -614,6 +614,9 @@ fn another_menu_forgets_the_project_about_to_be_removed(cx: &mut TestAppContext)
     bench.press(label("cmd-1", "ctrl-1"));
     bench.click("surface-rail-projects");
 
+    bench.press("shift-f10");
+    assert!(bench.shows("pa-rm"), "the first project has the menu");
+    bench.press("escape");
     bench.click(format!("surface-more-{other}").leak());
     bench.click("pa-rm");
     assert!(bench.shows("proj-rm-ok"));
@@ -1146,6 +1149,11 @@ fn archive_undo_restore_and_delete_take_the_whole_thread(cx: &mut TestAppContext
     bench.press("enter");
     bench.click("surface-delete-t-1");
     assert!(left(&bench)[0], "it asks first");
+    bench.click("page-search");
+    bench.vcx.simulate_input("x");
+    bench.press("backspace");
+    assert!(!bench.shows("archive-delete-t-1-ok"), "it must ask again");
+    bench.click("surface-delete-t-1");
     bench.click("archive-delete-t-1-ok");
     assert_eq!(left(&bench), [false, false, false, true, true]);
     assert_eq!(bench.read(draft), None);

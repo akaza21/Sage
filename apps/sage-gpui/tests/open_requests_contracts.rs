@@ -953,6 +953,114 @@ fn finished_work_can_be_reviewed_reopened_and_continued(cx: &mut TestAppContext)
     assert!(now.shows("carried-summary"), "it goes on in Surface");
 }
 
+fn answer_in_fork(
+    rt: &BackendRuntime,
+    project: &str,
+    [main, session, turn]: [&str; 3],
+    (fork, state): (&str, &str),
+) -> [String; 2] {
+    rt.database()
+        .write_connection()
+        .unwrap()
+        .execute(
+            "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,
+               parent_chat_id,source_session_id,source_turn_id,relation,created_at)
+             VALUES(?1,?2,?1,?3,?4,?5,'nativeFork',1)",
+            [project, fork, main, session, turn],
+        )
+        .unwrap();
+    let ids = seed_turn(rt, project, fork, state, 30);
+    seed_item(rt, fork, &ids, "completed", RESULT, 31);
+    ids
+}
+
+#[gpui::test]
+fn now_opens_the_chat_that_answered_works_or_asks(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (main, [session, turn]) = finished_chat(&mut now, "Fixed");
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let source = [&*main, &*session, &*turn];
+    let opened = |now: &mut NowBench, button: &'static str| {
+        now.state.update(now.cx, |s, cx| {
+            s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+            s.handle_backend_event(BackendEvent::Resync, cx);
+            s.handle_backend_event(BackendEvent::OpenRequestsChanged, cx);
+        });
+        for _ in 0..3 {
+            now.settle(1_000);
+        }
+        now.click(button);
+        now.settle(1_000);
+        now.state.read_with(now.cx, |s, _| s.active_chat_id.clone())
+    };
+    let answered = rt.create_chat(&project).unwrap();
+    answer_in_fork(&rt, &project, source, (&answered, "completed"));
+    assert_eq!(opened(&mut now, "now-card-open"), Some(answered));
+
+    let database = rt.database().write_connection().unwrap();
+    database
+        .execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,revision,created_at,updated_at)
+             SELECT 'works',project_id,chat_id,session_id,1,2,'works','running','correlated',1,50,50
+             FROM turns WHERE id=?1",
+            [&turn],
+        )
+        .unwrap();
+    drop(database);
+    assert_eq!(opened(&mut now, "now-only-open"), Some(main.clone()));
+
+    let asking = rt.create_chat(&project).unwrap();
+    let ids = answer_in_fork(&rt, &project, source, (&asking, "running"));
+    seed_request_in(&rt, &project, &asking, &ids, PERMISSION, 40);
+    assert_eq!(opened(&mut now, "now-card-open"), Some(asking));
+}
+
+#[gpui::test]
+fn a_reply_on_now_goes_to_the_chat_it_was_started_for(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (main, [session, turn]) = finished_chat(&mut now, "Fixed");
+    let (rt, project) =
+        (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
+    let refresh = |now: &mut NowBench| {
+        now.state.update(now.cx, |s, cx| {
+            s.harnesses.clear();
+            s.handle_backend_event(BackendEvent::Resync, cx);
+        });
+        for _ in 0..3 {
+            now.settle(1_000);
+        }
+    };
+    now.state.update(now.cx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+    });
+    refresh(&mut now);
+    now.click("now-reply");
+    now.cx.simulate_input("a");
+    now.settle(0);
+    assert!(!now.shows("now-reply-note"), "there is only one chat");
+    let fork = rt.create_chat(&project).unwrap();
+    answer_in_fork(
+        &rt,
+        &project,
+        [&main, &session, &turn],
+        (&fork, "completed"),
+    );
+    refresh(&mut now);
+    assert!(now.shows("now-reply-note"));
+    for (chat, text) in [(&main, "a"), (&fork, "b")] {
+        if chat == &fork {
+            now.click("now-reply");
+            now.cx.simulate_input("b");
+        }
+        now.press("enter");
+        now.settle(100);
+        let unsent = |s: &WorkbenchState, _: &gpui::App| s.restored_drafts.get(chat).cloned();
+        assert_eq!(now.state.read_with(now.cx, unsent).as_deref(), Some(text));
+    }
+}
+
 #[gpui::test]
 fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
@@ -1590,7 +1698,7 @@ fn typing_or_a_search_takes_a_selected_answer_back_on_now(cx: &mut TestAppContex
     now.press("2");
     now.settle(400);
     now.click("now-reply");
-    now.press("a");
+    now.cx.simulate_input("a");
     now.settle(400);
     assert!(!now.shows("confirm-with-enter"));
 
@@ -2288,6 +2396,53 @@ fn a_reply_that_cannot_be_sent_returns_to_the_reply_box(cx: &mut TestAppContext)
         assert_eq!(s.composer_drafts[&chat], "hi");
         assert!(s.restored_drafts.is_empty(), "the reply box shows it");
     });
+}
+
+#[gpui::test]
+fn a_reply_in_peek_goes_to_the_chat_it_was_started_for(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let [main, fork, _] = bench.chats.clone();
+    let ids = seed_turn(&bench.rt, &bench.project, &main, "completed", 1);
+    seed_item(&bench.rt, &main, &ids, "completed", RESULT, 2);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    bench.press("home space");
+    bench.play(SETTLED);
+    bench.state.update(bench.vcx, |s, _| s.harnesses.clear());
+    bench.click("peek-reply");
+    bench.press("a");
+    let [session, turn] = &ids;
+    let asked = answer_in_fork(
+        &bench.rt,
+        &bench.project,
+        [&main, session, turn],
+        (&fork, "running"),
+    );
+    seed_request_in(&bench.rt, &bench.project, &fork, &asked, PERMISSION, 40);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    assert!(bench.shows("peek-reply-note"));
+    bench.press("enter");
+    bench.play(Duration::from_millis(200));
+    assert_eq!(bench.held(), 0, "the text was not meant for the fork");
+    assert_eq!(bench.draft(0), "a");
+
+    seed_item(&bench.rt, &main, &ids, "completed", RESULT, 50);
+    bench.requests_changed();
+    bench.play(SETTLED);
+    bench.press("b enter");
+    bench.play(Duration::from_millis(400));
+    assert_eq!(bench.held(), 1, "it answers what the fork asks");
+    let drafts = |bench: &mut NotchBench<'_>| {
+        let draft = |s: &WorkbenchState, chat| s.composer_drafts.get(chat).cloned();
+        let both = |s: &WorkbenchState, _: &gpui::App| [draft(s, &main), draft(s, &fork)];
+        bench.state.read_with(bench.vcx, both)
+    };
+    let unsent = Some("a".to_owned());
+    assert_eq!(drafts(&mut bench), [unsent.clone(), None]);
+    bench.click("peek-undo");
+    bench.play(Duration::from_millis(400));
+    assert_eq!(drafts(&mut bench), [unsent, Some("b".to_owned())]);
 }
 
 #[gpui::test]

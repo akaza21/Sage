@@ -3,6 +3,7 @@ mod canvas_header;
 mod canvas_menu;
 mod card;
 pub mod export;
+mod finished;
 pub mod highlight;
 pub mod hit_index;
 mod hit_index_extract;
@@ -39,15 +40,14 @@ pub(crate) use canvas_header::menu_button;
 pub(crate) use canvas_menu::DiagramMenu;
 pub use card::{
     DiagramCache, DiagramCacheKey, DiagramEntryState, MAX_CACHE_BYTES, diagram_cache_bytes,
-    make_diagram_cache_key, measure_diagram_natural_size,
+    known_diagram_size, make_diagram_cache_key,
 };
 pub(crate) use export::SavedPicture;
 pub use export::prepare_export_svg;
+pub use finished::DiagramId;
 pub(crate) use markdown::is_text_drawing;
-pub use markdown::{
-    JumpAnchorSlot, SegmentedFindCtx, may_contain_diagram, needs_segments,
-    render_markdown_with_mermaid, split_mermaid_blocks,
-};
+pub(crate) use markdown::{ChatMarkdown, diagram_segments};
+pub use markdown::{JumpAnchorSlot, needs_segments, split_mermaid_blocks};
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
     MAX_LIGHTBOX_RASTER_PIXELS, ViewportRasterPlan, ViewportRasterSpec,
@@ -71,7 +71,7 @@ pub use viewport_pool::{
     ViewportRasterRequest, release_all_viewport_rasters, viewport_raster_for_stage,
     viewport_raster_pool_bytes,
 };
-pub use viewport_raster::{DiagramId, clear_parsed_svg_cache, parsed_svg_cache_stats};
+pub use viewport_raster::{clear_parsed_svg_cache, parsed_svg_cache_stats};
 
 const MAX_INPUT_BYTES: usize = 32 * 1024;
 pub const MAX_DIAGRAMS_PER_MESSAGE: usize = 8;
@@ -85,6 +85,15 @@ pub struct RenderedDiagram {
     pub kind: &'static str,
     pub text_boxes: Vec<Rect>,
     pub hit_index: Option<Arc<hit_index::DiagramHitIndex>>,
+}
+
+impl RenderedDiagram {
+    fn byte_size(&self) -> usize {
+        let hits = self.hit_index.as_deref();
+        self.svg.len()
+            + self.text_boxes.len() * std::mem::size_of::<Rect>()
+            + hits.map_or(0, hit_index::DiagramHitIndex::estimated_bytes)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,21 +327,9 @@ pub fn render_svg_diagram(source: &str) -> Result<RenderedDiagram, String> {
     })
 }
 
-fn render_diagram(source: &str, is_raw_svg: bool, dark: bool) -> Result<RenderedDiagram, String> {
-    if is_raw_svg {
-        render_svg_diagram(source)
-    } else {
-        render_mermaid_svg(source, dark)
-    }
-}
-
-fn diagram_natural_size(source: &str, is_raw_svg: bool, dark: bool) -> Option<(f32, f32)> {
-    if is_raw_svg {
-        let is_drawable = source.len() <= MAX_INPUT_BYTES && find_svg_open_tag(source).is_some();
-        return is_drawable.then(|| parse_svg_dimensions(source));
-    }
-    let drawn = render_mermaid(source, dark).ok()?;
-    Some((drawn.width, drawn.height))
+fn svg_natural_size(source: &str) -> Option<(f32, f32)> {
+    let is_drawable = source.len() <= MAX_INPUT_BYTES && find_svg_open_tag(source).is_some();
+    is_drawable.then(|| parse_svg_dimensions(source))
 }
 
 pub fn sanitize_svg(raw: &str) -> Result<String, String> {

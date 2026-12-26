@@ -19,6 +19,9 @@ pub use super::header_model::{lens_after_artifact, shown_tabs};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactOrigin {
     Db,
+    Writing {
+        is_patch: bool,
+    },
     Transcript {
         turn_id: String,
         turn_num: usize,
@@ -113,7 +116,7 @@ pub fn extract_markdown_headings(markdown: &str) -> Vec<MarkdownHeading> {
     headings
 }
 
-fn markdown_fence_for(body: &str) -> String {
+pub(super) fn markdown_fence_for(body: &str) -> String {
     let max_run = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     "`".repeat(max_run.max(2) + 1)
 }

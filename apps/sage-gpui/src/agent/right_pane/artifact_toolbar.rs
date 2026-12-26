@@ -10,7 +10,8 @@ use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::artifact_model::{
-    ARTIFACT_HEADER_HEIGHT_PX, ArtifactMenuKind, ArtifactViewMode, artifact_kind_icon,
+    ARTIFACT_HEADER_HEIGHT_PX, ArtifactMenuKind, ArtifactOrigin, ArtifactViewMode,
+    artifact_kind_icon,
 };
 use super::artifacts::ChatArtifact;
 use crate::ui::{
@@ -74,7 +75,12 @@ pub(super) fn render_artifact_header(
         .border_color(p.hairline)
         .bg(p.subcard)
         .child(render_title(pane, sel, header, p, cx))
-        .child(render_header_controls(pane, sel, header, p, cx))
+        .child(match sel.origin {
+            ArtifactOrigin::Writing { .. } => {
+                words(12.0, p.text_muted, "Writing…").into_any_element()
+            }
+            _ => render_header_controls(pane, sel, header, p, cx),
+        })
         .into_any_element()
 }
 

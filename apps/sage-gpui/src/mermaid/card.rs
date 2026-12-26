@@ -5,8 +5,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use gpui::{App, AppContext as _, Entity, RenderImage};
 use sage_core::sync::lock;
 
+use super::finished::DiagramId;
 use super::raster::{CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline};
-use super::viewport_raster::DiagramId;
 use crate::editor::image_tab::drop_render_image;
 use crate::state::WorkbenchState;
 
@@ -57,7 +57,7 @@ impl CachedEntry {
 
 pub struct DiagramCache {
     entries: VecDeque<CachedEntry>,
-    measured_sizes: VecDeque<(MeasuredSizeKey, Option<(f32, f32)>)>,
+    measured_sizes: VecDeque<(MeasuredSizeKey, (f32, f32))>,
     deferred: HashMap<DiagramCacheKey, (u64, usize)>,
     max_bytes: usize,
     frame: u64,
@@ -100,7 +100,7 @@ impl DiagramCache {
         self.entries.iter().map(CachedEntry::bytes).sum()
     }
 
-    fn record_measured_size(&mut self, key: MeasuredSizeKey, size: Option<(f32, f32)>) {
+    fn record_measured_size(&mut self, key: MeasuredSizeKey, size: (f32, f32)) {
         self.measured_sizes.retain(|(known, _)| *known != key);
         if self.measured_sizes.len() >= MEASURED_SIZE_CACHE_CAP {
             self.measured_sizes.pop_front();
@@ -108,7 +108,7 @@ impl DiagramCache {
         self.measured_sizes.push_back((key, size));
     }
 
-    fn measured_size(&self, key: MeasuredSizeKey) -> Option<Option<(f32, f32)>> {
+    fn measured_size(&self, key: MeasuredSizeKey) -> Option<(f32, f32)> {
         let known = self.measured_sizes.iter().find(|(known, _)| *known == key);
         known.map(|(_, size)| *size).or_else(|| {
             let mut drawn = self.entries.iter().rev().filter(|e| {
@@ -116,7 +116,7 @@ impl DiagramCache {
                 (id.text, id.raw) == key
             });
             let drawn = drawn.find_map(|entry| entry.state.drawn())?;
-            Some(Some((drawn.width, drawn.height)))
+            Some((drawn.width, drawn.height))
         })
     }
 
@@ -162,7 +162,7 @@ impl DiagramCache {
         let mut dropped = Vec::from_iter(replaced);
         if let Ok(diagram) = &out {
             let size = (diagram.width, diagram.height);
-            self.record_measured_size((key.0.text, key.0.raw), Some(size));
+            self.record_measured_size((key.0.text, key.0.raw), size);
             let bytes = diagram.byte_size;
             if let Some(room) = self.max_bytes.checked_sub(bytes) {
                 dropped.extend(self.evict_before(old.last_frame, CACHE_CAP - 1, room, None));
@@ -251,14 +251,9 @@ pub fn diagram_cache_bytes() -> usize {
     shared_cache().total_bytes()
 }
 
-pub fn measure_diagram_natural_size(source: &str, raw: bool, dark: bool) -> Option<(f32, f32)> {
-    let key = (DiagramId::of(source, raw, dark).text, raw);
-    if let Some(known) = shared_cache().measured_size(key) {
-        return known;
-    }
-    let size = super::diagram_natural_size(source, raw, dark);
-    shared_cache().record_measured_size(key, size);
-    size
+pub fn known_diagram_size(source: &str, raw: bool, dark: bool) -> Option<(f32, f32)> {
+    let known = shared_cache().measured_size((DiagramId::of(source, raw, dark).text, raw));
+    known.or_else(|| raw.then(|| super::svg_natural_size(source)).flatten())
 }
 
 pub(super) fn retry_cached_diagram(key: DiagramCacheKey, cx: &mut App) {

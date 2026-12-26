@@ -133,6 +133,14 @@ pub fn mask_bgra_boxes(
     }
 }
 
+pub(crate) fn web_address(value: &str) -> Option<url::Url> {
+    let url = url::Url::parse(value).ok()?;
+    let admitted = matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none();
+    admitted.then_some(url)
+}
+
 pub(super) fn admit_text(field: &str, value: &str) -> Result<(), BrowserFailure> {
     let cap = match field {
         "sessionId" => BROWSER_LIMITS.session_id_bytes,

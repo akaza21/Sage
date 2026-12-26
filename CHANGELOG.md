@@ -116,12 +116,27 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Usage: an older session no longer replaces newer numbers and rows of Claude's usage. When an agent works but sent no usage, its card says so and no longer claims that you must sign in. The note about a usage limit goes away within a minute after the limit has reset.
 - A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
 - A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
+- A chat with a large diagram opens at once, and `Rendering diagram…` stands in its place until it is drawn. Before, the whole window stood still while the diagram was measured, and the chat looked empty. The text you read stays where it is when the diagram arrives. Saving a diagram as SVG no longer stops the window either.
+- `Open in Agent` on Now and in Peek opens the fork or side thread whose answer or question is shown. Before, it opened the main chat of the thread.
+- A reply typed on Now or in Peek goes to the fork or side thread whose answer is shown, and a line under the box names that chat. If the card changes to another chat while you type, the reply still goes to the chat you started it for. Before, every reply went to the main chat of the thread.
+- In Projects and Threads, `Shift+F10` opens the menu of the first row when none is chosen yet. Before, it did nothing until an arrow key chose a row.
+- After a click on Refresh in Files, `Tab` goes on from there. Before, it could start at the top left of the window.
+- A large diagram can be saved as SVG. Before, Sage refused its own drawing with `SVG diagram exceeds the 32 KiB input limit`. Saving a diagram that is on screen, or opening it full size, takes the finished drawing instead of working it out again.
 - Clear Terminal in PowerShell leaves no empty lines at the top when you type right after it.
+- `Confirm` on a saved password in Settings goes back to `Delete` when you change the filter. The same holds for archived chats, when you search or turn the page. Before, it stayed ready, and one click later deleted the entry.
+- A site shows its icon also when the first page you opened there has none. Before, it kept the globe.
+- The address of a marked page element is right in the message and for the agent. Before, it ended with `%22`.
 - A file under Artifacts in Overview opens in Editor, as it does in the Artifacts tab. Before, the click did nothing you could see. With more than five artifacts, `Browse all` in the last row opens the list of all of them, with its search.
 - The notice that pinned apps could not be loaded shows once. Before, every browser tab showed it again.
 - Screen readers name the `PNG` and `SVG` buttons in a diagram's menu, and the same words show as their tooltip.
 - A long question from an agent is shown whole in the chat, also when its answers have explanations. A scrollbar shows when there are more answers below.
 - An OpenCode chat remembers its earlier messages after a restart of Sage. If the conversation was deleted in OpenCode, the chat goes on with a new one and says so.
+- A second click on an answer to an agent, such as `Deny`, does nothing. Before, it said `Your answer wasn't sent` although the first click had worked.
+- A picture an agent reads from the project shows once under its turn. Before, it counted as two.
+- Under a turn in which an agent looked at many pictures, the first 16 show and the line says how many there were. Before, about half of them showed, and nothing said that more were left out.
+- A site opened beside a new chat stays there when you send the first message or choose a project for the chat.
+- `Save link as…` in the browser always asks where to save, also when Sage is set to save downloads without asking. With asking on, a program you decided to keep asks too.
+- The reason why a message was not sent shows once, above the message box. The pop-up shows only when that chat is not on screen.
 - A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
 - The first message of a thread started from Now no longer shows twice for a moment when the thread is opened in Agent.
 - Screen readers hear that a greyed out button or menu row is unavailable.
@@ -193,6 +208,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A page that arrives late no longer takes the keyboard from the browser's find bar or menu, where the next keys went into the page.
 - A terminal opened from `New tab` with `Enter` has the keyboard at once. What you type while a shell starts is kept and goes to that shell.
 - The keyboard reaches the files in the right pane: `Tab` to the rows, arrows, `Home` and `End` to move, `Enter` to open, `Shift+F10` for the menu.
+- After a restart, Overview shows the artifacts of the chat, whichever tab is open in the right pane.
 - Screen readers get the names of the rows in Threads, Projects, Recents and the Archive, of the buttons at the message box, and of the pages, themes and switches in Settings.
 - Screen readers get the Editor's side bar, open file, and changes at any time, not only right after they are drawn, and the names of the menus from File to Help.
 - Changes side by side give both versions the same width and wrap long lines, so the new version is no longer cut off. While two files stand side by side, changes show inline.

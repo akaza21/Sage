@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Entity, Image, RenderImage, Window};
 
-use super::{rasterize_diagram_for_export, render_mermaid_svg, render_svg_diagram, sanitize_svg};
+use super::finished::render_diagram;
+use super::svg_safe::ensure_svg_xmlns;
+use super::{rasterize_diagram_for_export, sanitize_svg};
 pub use crate::native_dialog::ensure_save_extension;
 use crate::native_dialog::{
     ALL_FILES_SAVE_FILTER, PNG_SAVE_FILTER, SVG_SAVE_FILTER, extract_win32_hwnd,
@@ -80,13 +82,14 @@ fn png_of(image: &RenderImage) -> Result<Vec<u8>, String> {
 }
 
 pub fn prepare_export_svg(source: &str, is_raw_svg: bool, dark: bool) -> Result<Vec<u8>, String> {
-    let drawn = if is_raw_svg {
-        render_svg_diagram(source)?
-    } else {
-        render_mermaid_svg(source, dark)?
-    };
+    let drawn = render_diagram(source, is_raw_svg, dark)?;
     let text = std::str::from_utf8(&drawn.svg).map_err(|_| "Rendered SVG is not valid UTF-8.")?;
-    Ok(sanitize_svg(text)?.into_bytes())
+    let svg = if is_raw_svg {
+        sanitize_svg(text)?
+    } else {
+        ensure_svg_xmlns(text)
+    };
+    Ok(svg.into_bytes())
 }
 
 pub(super) fn export_diagram_svg(
@@ -96,13 +99,12 @@ pub(super) fn export_diagram_svg(
     window: &Window,
     cx: &mut App,
 ) {
-    match prepare_export_svg(source, is_raw_svg, dark) {
-        Ok(bytes) => {
-            let name = format!("{}.svg", sanitize_filename_stem(stem));
-            export_raw_bytes(bytes, &name, "SVG", state.clone(), window, cx);
-        }
-        Err(error) => toast(state, format!("Export SVG failed: {error}"), true, cx),
-    }
+    let (name, source) = (
+        format!("{}.svg", sanitize_filename_stem(stem)),
+        source.to_owned(),
+    );
+    let bytes = move || prepare_export_svg(&source, is_raw_svg, dark);
+    save_as(name, "SVG", bytes, state.clone(), window, cx);
 }
 
 pub fn export_raw_bytes(
