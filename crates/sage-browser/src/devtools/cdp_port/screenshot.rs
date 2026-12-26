@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
-use super::{CdpPort, CdpTransport, world::left};
+use super::{CdpPort, CdpTransport, parse, world::left};
 use crate::{BrowserFailure, developer::ScreenshotCapture};
 
 impl<T: CdpTransport> CdpPort<T> {
@@ -23,8 +23,7 @@ impl<T: CdpTransport> CdpPort<T> {
                     65_536,
                     left(deadline)?.min(Duration::from_secs(5)),
                 )?;
-                let metrics: Value =
-                    serde_json::from_str(&metrics).map_err(|_| BrowserFailure::Unavailable)?;
+                let metrics: Value = parse(&metrics)?;
                 let clip = if capture.beyond_viewport {
                     let content = &metrics["cssContentSize"];
                     json!({"x": content["x"], "y": content["y"],

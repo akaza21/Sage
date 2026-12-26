@@ -116,8 +116,11 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     };
     clear(vcx);
     settle(vcx);
-    let left = shown(vcx);
-    assert!(!left.trim().is_empty() && !left.contains("old"), "{left:?}");
+    wait_until(vcx, "the prompt after Clear", |vcx| {
+        let left = shown(vcx);
+        assert!(!left.contains("old"), "{left:?}");
+        !left.trim().is_empty()
+    });
     echo(vcx, "new");
     let after = shown(vcx);
     let blank_top = after.starts_with(['\r', '\n']);

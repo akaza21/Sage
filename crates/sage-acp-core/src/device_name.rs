@@ -18,9 +18,6 @@ pub fn detect_local_device_name() -> String {
 /// Normalizes a candidate device name into a safe, bounded single-line label.
 pub fn sanitize_device_name(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
     let without_local = trimmed
         .strip_suffix(".local")
         .or_else(|| trimmed.strip_suffix(".LOCAL"))
@@ -31,39 +28,24 @@ pub fn sanitize_device_name(raw: &str) -> Option<String> {
         .filter(|ch| !ch.is_control())
         .take(MAX_DEVICE_NAME_CHARS)
         .collect();
-    let final_str = cleaned.trim();
-    if final_str.is_empty() {
-        return None;
-    }
-    Some(normalize_case(final_str))
+    let name = cleaned.trim();
+    (!name.is_empty()).then(|| normalize_case(name))
 }
 
 /// Converts ALL-CAPS Windows NetBIOS names (e.g. `AKAZA` -> `Akaza`) into friendly
 /// title case while leaving intentionally mixed-case hostnames untouched.
 fn normalize_case(name: &str) -> String {
-    let has_alpha = name.chars().any(char::is_alphabetic);
-    let all_upper = has_alpha
-        && name
-            .chars()
-            .filter(|c| c.is_alphabetic())
-            .all(char::is_uppercase);
-    if !all_upper || name.chars().count() < 3 {
-        return name.to_owned();
-    }
-    // Preserve acronym-like names with digits/hyphens such as `DEV-01` or `PC-2`.
-    if name.contains('-') || name.chars().any(|c| c.is_ascii_digit()) {
+    let mut letters = name.chars().filter(|c| c.is_alphabetic()).peekable();
+    if letters.peek().is_none()
+        || !letters.all(char::is_uppercase)
+        || name.chars().count() < 3
+        || name.contains(|c: char| c == '-' || c.is_ascii_digit())
+    {
         return name.to_owned();
     }
     let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    let mut out = String::with_capacity(name.len());
-    out.extend(first.to_uppercase());
-    for ch in chars {
-        out.extend(ch.to_lowercase());
-    }
-    out
+    let first = chars.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(chars.flat_map(char::to_lowercase)).collect()
 }
 
 #[cfg(windows)]
@@ -108,12 +90,8 @@ fn os_computer_name() -> Option<String> {
 }
 
 fn env_computer_name() -> Option<String> {
-    for key in ["COMPUTERNAME", "HOSTNAME"] {
-        if let Ok(val) = std::env::var(key)
-            && !val.trim().is_empty()
-        {
-            return Some(val);
-        }
-    }
-    None
+    ["COMPUTERNAME", "HOSTNAME"]
+        .iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .find(|name| !name.trim().is_empty())
 }

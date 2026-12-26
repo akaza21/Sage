@@ -1,5 +1,6 @@
 use gpui::{App, Entity};
 use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput};
+use sage_core::text::counted;
 
 use crate::state::citation_format::{sanitize_multiline_bounded, sanitize_single_line_bounded};
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
@@ -126,10 +127,6 @@ fn title_or_artifact(title: &str) -> &str {
     }
 }
 
-fn count_of(count: usize, noun: &str) -> String {
-    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
-}
-
 pub fn compose_annotations_feedback(title: &str, notes: &[ArtifactAnnotation]) -> Option<String> {
     let open: Vec<_> = notes.iter().filter(|note| !note.resolved).collect();
     if open.is_empty() {
@@ -138,7 +135,7 @@ pub fn compose_annotations_feedback(title: &str, notes: &[ArtifactAnnotation]) -
     let mut out = format!(
         "Review feedback on \"{}\" ({}):\n",
         title_or_artifact(title),
-        count_of(open.len(), "open annotation")
+        counted(open.len(), "open annotation")
     );
     for (idx, note) in open.into_iter().enumerate() {
         let (anchor, version) = (note.anchor.trim(), format!("v{}", note.version));
@@ -174,7 +171,7 @@ pub fn stage_annotations_feedback_in_composer(
         return false;
     }
     let label = if open_count > 0 {
-        format!("{title} ({})", count_of(open_count, "comment"))
+        format!("{title} ({})", counted(open_count, "comment"))
     } else {
         format!("{title} feedback")
     };

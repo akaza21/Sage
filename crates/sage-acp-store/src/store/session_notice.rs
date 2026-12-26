@@ -14,7 +14,8 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use sage_db::database::Database;
 
 use super::{
-    RecoveryCandidate, StoreError, facts::owner_params, session_surface, terminalize::OPEN_TURNS,
+    RecoveryCandidate, StoreError, facts::owner_params, rows::Rows, session_surface,
+    terminalize::OPEN_TURNS,
 };
 
 const AGENT_ENDED: &str = "The agent sent something Sage could not read, so Sage ended the agent and any commands it left running. Your next message continues this conversation.";
@@ -77,16 +78,14 @@ pub(crate) fn note_agent_ended(
     candidate: &RecoveryCandidate,
     now_millis: i64,
 ) -> Result<(), StoreError> {
-    let turn_says_it = transaction.query_row(
+    let turn_says_it = transaction.one::<bool>(
         &format!(
             "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND ({OPEN_TURNS} OR (state='cancelled' AND ordinal=(SELECT MAX(ordinal) FROM turns WHERE session_id=?1))))"
         ),
         params![
             candidate.owner.session_id.as_str(),
             candidate.owner.runtime_epoch.get() as i64
-        ],
-        |row| row.get::<_, bool>(0),
-    )?;
+        ])?;
     if turn_says_it {
         return Ok(());
     }

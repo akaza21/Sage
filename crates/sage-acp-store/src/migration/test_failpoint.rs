@@ -37,7 +37,7 @@ pub(crate) fn arm(id: &'static str) {
     });
 }
 
-pub(crate) fn hit(id: &'static str) -> AppResult<()> {
+pub(crate) fn hit(id: &str) -> AppResult<()> {
     ARMED.with(|armed| {
         if armed.get() == Some(id) {
             armed.set(None);

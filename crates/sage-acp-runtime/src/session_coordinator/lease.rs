@@ -1,4 +1,5 @@
 use super::*;
+use crate::{CoordinatorError, PrepareFailure};
 
 mod terminal;
 
@@ -28,24 +29,11 @@ impl SessionTreeLease {
         &self,
         coordinator: &SendCoordinator<A>,
         command: sage_acp_store::PrepareTurnCommand,
-    ) -> Result<PrepareDispatch, Box<crate::PrepareFailure>> {
-        self.validate(&command.owner).map_err(|error| {
-            Box::new(crate::PrepareFailure {
-                error: map_session_prepare_error(error),
-                recovery: None,
-            })
-        })?;
-        coordinator
-            .prepare(
-                self.tree.as_ref().ok_or_else(|| {
-                    Box::new(crate::PrepareFailure {
-                        error: crate::CoordinatorError::Scheduler(SchedulerError::StaleToken),
-                        recovery: None,
-                    })
-                })?,
-                command,
-            )
-            .await
+    ) -> Result<PrepareDispatch, Box<PrepareFailure>> {
+        match &self.tree {
+            Some(tree) if command.owner == self.owner => coordinator.prepare(tree, command).await,
+            _ => Err(unprepared(CoordinatorError::Intent)),
+        }
     }
 
     pub async fn open_harness_turn<A: ProjectIntentAuthority>(
@@ -53,13 +41,10 @@ impl SessionTreeLease {
         coordinator: &SendCoordinator<A>,
         mode: Option<sage_acp_core::HarnessTurnAuthority>,
         now_millis: i64,
-    ) -> Result<crate::ActiveDispatch, Box<crate::PrepareFailure>> {
-        let tree = self.tree.as_ref().ok_or_else(|| {
-            Box::new(crate::PrepareFailure {
-                error: crate::CoordinatorError::Scheduler(SchedulerError::StaleToken),
-                recovery: None,
-            })
-        })?;
+    ) -> Result<crate::ActiveDispatch, Box<PrepareFailure>> {
+        let Some(tree) = &self.tree else {
+            return Err(unprepared(SchedulerError::StaleToken.into()));
+        };
         coordinator.open_harness_turn(tree, mode, now_millis).await
     }
 
@@ -76,38 +61,32 @@ impl SessionTreeLease {
             )
             .await?;
         validate_mutation(&self.owner, &mutation)?;
-        self.coordinator
-            .publish(&self.owner.project_id, &self.owner.chat_id, &mutation)?;
+        self.coordinator.publish_for(&self.owner, &mutation)?;
         Ok(mutation)
     }
 
-    pub async fn abort_activation_after_zero_process_retained(
+    pub async fn abort_activation_after_zero_process(
         &mut self,
         command: sage_acp_store::AbortActivationCommand,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_zero(&proof, &command.owner) {
-            return Err((error, proof));
-        }
-        self.commit_terminal_retained(StoreMutation::AbortActivation(command), proof)
+        proof: &ZeroProcessProof,
+    ) -> Result<SessionMutation, SessionCoordinatorError> {
+        self.validate(&command.owner)?;
+        self.commit_terminal(StoreMutation::AbortActivation(command), proof)
             .await
     }
 
-    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
-    pub fn abort_activation_after_zero_process_blocking_retained(
+    pub fn abort_activation_after_zero_process_blocking(
         &mut self,
         command: sage_acp_store::AbortActivationCommand,
-        proof: ZeroProcessProof,
-    ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
-        if let Err(error) = self.validate_zero(&proof, &command.owner) {
-            return Err((error, proof));
-        }
+        proof: &ZeroProcessProof,
+    ) -> Result<SessionMutation, SessionCoordinatorError> {
+        self.validate(&command.owner)?;
+        self.validate_proof(proof)?;
         let committed = self.coordinator.commit_blocking(
             JournalLane::Control,
             StoreMutation::AbortActivation(command),
-        );
+        )?;
         self.converge_committed(committed)
-            .map_err(|error| (error, proof))
     }
 
     pub(super) fn validate_proof(
@@ -120,15 +99,6 @@ impl SessionTreeLease {
         Ok(())
     }
 
-    pub(super) fn validate_zero(
-        &self,
-        proof: &ZeroProcessProof,
-        owner: &RuntimeOwner,
-    ) -> Result<(), SessionCoordinatorError> {
-        self.validate_proof(proof)?;
-        self.validate(owner)
-    }
-
     pub(super) fn validate(&self, owner: &RuntimeOwner) -> Result<(), SessionCoordinatorError> {
         if self.tree.is_none() || owner != &self.owner {
             return Err(SessionCoordinatorError::Intent);
@@ -137,15 +107,9 @@ impl SessionTreeLease {
     }
 }
 
-fn map_session_prepare_error(error: SessionCoordinatorError) -> crate::CoordinatorError {
-    match error {
-        SessionCoordinatorError::Intent | SessionCoordinatorError::Converged => {
-            crate::CoordinatorError::Intent
-        }
-        SessionCoordinatorError::Scheduler(error) => crate::CoordinatorError::Scheduler(error),
-        SessionCoordinatorError::Journal(error) => crate::CoordinatorError::Journal(error),
-        SessionCoordinatorError::Projection(error) => crate::CoordinatorError::Projection(error),
-        SessionCoordinatorError::JournalProtocol => crate::CoordinatorError::JournalProtocol,
-        SessionCoordinatorError::BootstrapRequired => crate::CoordinatorError::BootstrapRequired,
-    }
+fn unprepared(error: CoordinatorError) -> Box<PrepareFailure> {
+    Box::new(PrepareFailure {
+        error,
+        recovery: None,
+    })
 }

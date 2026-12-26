@@ -152,6 +152,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         session_mode: Some("build"),
         launch_policy: StandardAcpLaunchPolicy::OpenCodeAskConfig,
         capability_ceiling: StandardAcpCapabilityCeiling {
+            resume_session: true,
             collaboration_event_projection: true,
             ..StandardAcpCapabilityCeiling::CORE_ONLY
         },

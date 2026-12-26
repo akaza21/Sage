@@ -12,6 +12,7 @@ pub use types::{
     HostPromptIntent, HostSteerIntent, NativeRpcCompletionSink, OperationCompletionSink,
     PromptWrite, RuntimeEngine, RuntimeShutdownRecovery, SteerCompletionSink,
 };
+pub(crate) use types::{close_bytes, owner_bytes};
 
 #[cfg(test)]
 mod tests;

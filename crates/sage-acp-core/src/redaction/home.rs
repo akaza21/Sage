@@ -65,11 +65,7 @@ impl HomePrefix {
     pub fn new(path: &str) -> Option<Self> {
         let ordinary = sage_core::win32_path::simplified(Path::new(path));
         let path = ordinary.to_str()?;
-        let bytes = path.as_bytes();
-        let windows = bytes.len() >= 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && matches!(bytes[2], b'\\' | b'/');
+        let windows = super::paths::drive(path.as_bytes()).is_some();
         if !windows && !path.starts_with('/') {
             return None;
         }

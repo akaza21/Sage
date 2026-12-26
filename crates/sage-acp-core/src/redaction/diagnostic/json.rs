@@ -1,7 +1,13 @@
 use super::{
     QUOTE_SCAN_LIMIT, assignment_start, diagnostic_word, sanitize_words, sensitive_key, word_len,
 };
-use crate::redaction::text::credentials::decode_key;
+use crate::redaction::text::{
+    Mode,
+    credentials::{decode_key, encode_text, is_one_of},
+    paths::absolute_path,
+    secrets::REDACTED,
+    spans::{self, json_quote, skip_whitespace},
+};
 
 #[derive(PartialEq, Eq)]
 enum SpanKind {
@@ -41,8 +47,7 @@ pub(super) fn sanitize_word(
         let key_end = end - 1 - usize::from(escaped);
         let key = &value[cursor + 1..key_end];
         cursor = end;
-        let colon =
-            end + value[end..].len() - value[end..].trim_start_matches(char::is_whitespace).len();
+        let colon = skip_whitespace(value, end);
         if found_key && bytes.get(colon) == Some(&b'=') {
             output.push_str(&value[copied..start]);
             return Some((output, start));
@@ -51,77 +56,42 @@ pub(super) fn sanitize_word(
             continue;
         }
         found_key = true;
-        let decoded_key = decode_key(key, escaped);
-        let sensitive = sensitive_key(&decoded_key);
         if let Some(sanitized) =
             sanitize_span(value, start, end, escaped, json_depth, SpanKind::Key)
         {
-            output.push_str(&value[copied..start]);
-            output.push_str(&sanitized);
+            output.extend([&value[copied..start], &sanitized]);
             copied = end;
-            found_key = true;
         }
-        let colon_end = colon + 1;
-        let secret_start = colon_end + value[colon_end..].len()
-            - value[colon_end..]
-                .trim_start_matches(char::is_whitespace)
-                .len();
-        let secret = &value[secret_start..];
-        let quoted_start = if secret.starts_with("\\\"") {
-            Some((secret_start + 2, true))
-        } else if secret.starts_with('"') {
-            Some((secret_start + 1, false))
-        } else {
-            None
-        };
-        if !sensitive {
-            if let Some((content_start, escaped)) = quoted_start {
-                let bounded_end = quote_end(
-                    value,
-                    content_start,
-                    escaped,
-                    (content_start + QUOTE_SCAN_LIMIT).min(value.len()),
-                );
-                if let Some(end) = quote_end(value, content_start, escaped, value.len()) {
-                    output.push_str(&value[copied..secret_start]);
-                    if let Some(sanitized) = sanitize_span(
-                        value,
-                        secret_start,
-                        end,
-                        escaped,
-                        if bounded_end.is_some() { json_depth } else { 1 },
-                        if encoded_payload_key(&decoded_key) {
-                            SpanKind::EncodedValue
-                        } else {
-                            SpanKind::TextValue
-                        },
-                    ) {
-                        output.push_str(&sanitized);
-                    } else {
-                        output.push_str(&value[secret_start..end]);
-                    }
-                    copied = end;
-                    cursor = end;
-                    found_key = true;
-                    if cursor > limit {
-                        limit = cursor + word_len(&value[cursor..]);
-                    }
-                } else {
-                    break;
-                }
+        let key = decode_key(key, escaped);
+        let start = skip_whitespace(value, colon + 1);
+        let (end, shown) = if sensitive_key(&key) {
+            let end = value_end(value, start);
+            if start == end || value[start..].starts_with(REDACTED) {
+                cursor = end;
+                continue;
             }
-            continue;
-        }
-        found_key = true;
-        let secret_end = value_end(value, secret_start);
-        if secret_start == secret_end || secret.starts_with("[redacted]") {
-            cursor = secret_end;
-            continue;
-        }
-        output.push_str(&value[copied..secret_start]);
-        output.push_str("[redacted]");
-        copied = secret_end;
-        cursor = secret_end;
+            (end, Some(REDACTED.to_owned()))
+        } else {
+            let Some(delimiter) = json_quote(&value[start..]) else {
+                continue;
+            };
+            let (content, escaped) = (start + delimiter, delimiter == 2);
+            let Some(end) = quote_end(value, content, escaped, value.len()) else {
+                break;
+            };
+            let is_short = quote_end(value, content, escaped, content + QUOTE_SCAN_LIMIT).is_some();
+            let depth = if is_short { json_depth } else { 1 };
+            let kind = if encoded_payload_key(&key) {
+                SpanKind::EncodedValue
+            } else {
+                SpanKind::TextValue
+            };
+            (end, sanitize_span(value, start, end, escaped, depth, kind))
+        };
+        let shown = shown.as_deref().unwrap_or(&value[start..end]);
+        output.extend([&value[copied..start], shown]);
+        copied = end;
+        cursor = end;
         if cursor > limit {
             limit = cursor + word_len(&value[cursor..]);
         }
@@ -158,39 +128,29 @@ pub(super) fn scalar_tail(value: &str, token_len: usize) -> Option<usize> {
 
 fn starts_with_pair(value: &str) -> bool {
     value.starts_with('"')
-        && quote_end(value, 1, false, (1 + QUOTE_SCAN_LIMIT).min(value.len())).is_some_and(|end| {
-            value[end..]
-                .trim_start_matches(char::is_whitespace)
-                .starts_with(':')
-        })
+        && quote_end(value, 1, false, 1 + QUOTE_SCAN_LIMIT)
+            .is_some_and(|end| value[end..].trim_start().starts_with(':'))
+}
+
+pub(super) fn container(value: &str) -> Option<usize> {
+    (value.starts_with(['{', '[']) && !value.starts_with(REDACTED))
+        .then(|| spans::container_end(value, 0, Mode::Diagnostic).unwrap_or(value.len()))
 }
 
 fn value_end(value: &str, start: usize) -> usize {
     let secret = &value[start..];
-    let quoted_start = if secret.starts_with("\\\"") {
-        Some((start + 2, true))
-    } else if secret.starts_with('"') {
-        Some((start + 1, false))
-    } else {
-        None
-    };
-    if let Some((content_start, escaped)) = quoted_start {
-        quote_end(
-            value,
-            content_start,
-            escaped,
-            (content_start + QUOTE_SCAN_LIMIT).min(value.len()),
-        )
-        .unwrap_or(value.len())
-    } else if secret.starts_with(['{', '[']) && !secret.starts_with("[redacted]") {
-        container_end(value, start).unwrap_or(value.len())
+    if let Some(delimiter) = json_quote(secret) {
+        let content = start + delimiter;
+        quote_end(value, content, delimiter == 2, content + QUOTE_SCAN_LIMIT).unwrap_or(value.len())
     } else {
         start
-            + secret
-                .find(|character: char| {
-                    character.is_whitespace() || matches!(character, ',' | '}' | ']')
-                })
-                .unwrap_or(secret.len())
+            + container(secret).unwrap_or_else(|| {
+                secret
+                    .find(|character: char| {
+                        character.is_whitespace() || matches!(character, ',' | '}' | ']')
+                    })
+                    .unwrap_or(secret.len())
+            })
     }
 }
 
@@ -210,31 +170,28 @@ fn sanitize_span(
     }
     let sanitized = sanitize_words(&decoded, json_depth - 1);
     (sanitized != decoded).then(|| {
-        let mut encoded = sanitized.replace('\\', "\\\\").replace('"', "\\\"");
-        if escaped {
-            encoded = encoded.replace('\\', "\\\\");
-        }
-        format!(
-            "{}{}{}",
+        [
             &value[start..start + delimiter],
-            encoded,
-            &value[end - delimiter..end]
-        )
+            &encode_text(&sanitized, escaped),
+            &value[end - delimiter..end],
+        ]
+        .concat()
     })
 }
 
 fn encoded_payload_key(key: &str) -> bool {
-    [
-        "payload",
-        "data",
-        "base64",
-        "image",
-        "image/png",
-        "image/jpeg",
-        "image/jpg",
-    ]
-    .iter()
-    .any(|candidate| key.eq_ignore_ascii_case(candidate))
+    is_one_of(
+        key,
+        &[
+            "payload",
+            "data",
+            "base64",
+            "image",
+            "image/png",
+            "image/jpeg",
+            "image/jpg",
+        ],
+    )
 }
 
 fn base64_value(value: &str, kind: SpanKind) -> bool {
@@ -244,12 +201,7 @@ fn base64_value(value: &str, kind: SpanKind) -> bool {
         && value.len().is_multiple_of(4)
         && value.len() - payload.len() <= 2
         && (value.ends_with('=') || jpeg)
-        && (jpeg
-            || crate::redaction::text::paths::absolute_path(
-                value,
-                crate::redaction::text::Mode::Diagnostic,
-            )
-            .is_none())
+        && (jpeg || absolute_path(value, Mode::Diagnostic).is_none())
         && payload
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
@@ -281,21 +233,6 @@ fn jpeg_header(value: &str) -> bool {
     }
 }
 
-pub(super) fn container_end(value: &str, start: usize) -> Option<usize> {
-    crate::redaction::text::spans::container_end(
-        value,
-        start,
-        crate::redaction::text::Mode::Diagnostic,
-    )
-}
-
 fn quote_end(value: &str, cursor: usize, escaped: bool, limit: usize) -> Option<usize> {
-    crate::redaction::text::spans::quote_end(
-        value,
-        cursor,
-        b'"',
-        escaped,
-        limit,
-        crate::redaction::text::Mode::Diagnostic,
-    )
+    spans::quote_end(value, cursor, b'"', escaped, limit, Mode::Diagnostic)
 }

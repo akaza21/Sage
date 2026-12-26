@@ -1,7 +1,6 @@
 use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
-use super::shape::IngestMode;
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(crate) fn next_request_deadline_millis(&self, now_millis: i64) -> Option<i64> {
@@ -20,8 +19,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let Some(batch) = self.adapter.poll_request_deadlines(&self.resources)? else {
             return Ok(false);
         };
-        self.accept_ingested(batch, now_millis, IngestMode::Deferred)
-            .await?;
+        self.accept_ingested(batch, now_millis).await?;
         Ok(true)
     }
 }

@@ -12,7 +12,7 @@ use sage_acp_protocol::{lifecycle::TurnState, scheduler::RuntimeOwner};
 use super::{
     CompletedActivationDriverParts, CompletedDriverParts, DriverClock, DriverMailbox,
     HarnessProcess, PreparedActivationTurn, PreparedProcessWrite, WorkerCommand, WorkerEnvelope,
-    WorkerReply,
+    WorkerReply, WorkerZeroProof,
 };
 
 mod closing;
@@ -24,8 +24,8 @@ mod turn_park;
 mod turn_steer;
 mod turn_write;
 
-pub(super) use closing::ClosingStage;
-pub(super) use retained::RetainedRecoveryGuard;
+use closing::ClosingSession;
+pub(super) use retained::{RetainedRecoveryGuard, halted};
 use turn_write::TurnAttempt;
 
 pub struct FirstTurnWorkerContext<Auth> {
@@ -40,13 +40,15 @@ pub struct FirstTurnWorkerContext<Auth> {
 }
 
 impl<Auth> FirstTurnWorkerContext<Auth> {
-    fn next_zero_token(&self) -> Option<u64> {
-        self.zero_sequence
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
-                value.checked_add(1)
-            })
-            .ok()
-            .and_then(|previous| previous.checked_add(1))
+    fn next_zero_proof(&self) -> Option<WorkerZeroProof> {
+        let next = |value: u64| value.checked_add(1);
+        let previous = self
+            .zero_sequence
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, next);
+        Some(WorkerZeroProof {
+            owner: self.owner.clone(),
+            token: next(previous.ok()?)?,
+        })
     }
 }
 
@@ -59,7 +61,7 @@ pub(crate) enum FirstTurnWorkerState<H: HarnessProcess> {
     },
     Active(Box<PreparedProcessWrite<H>>),
     Reusable(Box<CompletedDriverParts<H>>),
-    Closing(Box<ClosingStage<H>>),
+    Closing(Box<ClosingSession<H>>),
     Closed,
     Recovery(FirstTurnWorkerRecovery<H>),
 }
@@ -67,7 +69,7 @@ pub(crate) enum FirstTurnWorkerState<H: HarnessProcess> {
 pub(crate) enum FirstTurnWorkerRecovery<H: HarnessProcess> {
     Halted(Box<RetainedRecoveryGuard<H>>),
     Turn(Box<TurnAttempt<H>>),
-    Closing(Box<ClosingStage<H>>),
+    Closing(Box<ClosingSession<H>>),
 }
 
 impl<H: HarnessProcess> FirstTurnWorkerState<H> {

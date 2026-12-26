@@ -1,5 +1,4 @@
-use crate::store::store_error::require;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sha2::{Digest, Sha256};
 
 use sage_acp_protocol::{
@@ -7,7 +6,7 @@ use sage_acp_protocol::{
     intent::PageCursor,
 };
 
-use super::{StoreError, history::TurnRow};
+use super::{StoreError, history::TurnRow, rows::Rows, store_error::require};
 
 const DOMAIN: &[u8] = b"sage-history-cursor-v2";
 
@@ -65,7 +64,7 @@ pub(super) fn resolve(
         return Err(StoreError::Conflict("pageCursor"));
     }
     let turn_id = connection
-        .query_row(
+        .maybe::<String>(
             "SELECT t.id FROM turns t
                  JOIN agent_sessions s ON s.id=t.session_id
                  WHERE t.project_id=?1 AND t.chat_id=?2
@@ -80,10 +79,7 @@ pub(super) fn resolve(
                 session_ordinal,
                 turn_ordinal,
                 fork.map(|f|f.sequence),fork.map(|f|f.session.as_str())
-            ],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
+            ])?
         .ok_or(StoreError::Conflict("pageCursor"))?;
     let expected = digest_for(
         project,

@@ -1,9 +1,6 @@
 use super::{ConfigId, ConfigValue, SessionConfig};
 use crate::{
-    contract::{
-        ContractError, ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId,
-    },
+    contract::{ContractError, ProjectionRevision, RuntimeEpoch, SageAgentSessionId},
     scheduler::RuntimeOwner,
 };
 use serde::{Deserialize, Serialize};
@@ -45,16 +42,6 @@ pub struct SessionConfigOverlay {
 }
 fn is_false(value: &bool) -> bool {
     !*value
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionConfigChangedV1 {
-    pub schema_version: u8,
-    pub sage_project_id: SageProjectId,
-    pub sage_chat_id: SageChatId,
-    pub sage_agent_session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
-    pub config_revision: ConfigRevision,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigMutation {

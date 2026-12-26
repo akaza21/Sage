@@ -6,6 +6,17 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The digest of `contents`, or nothing when they are not `length` bytes long.
+pub(crate) fn sha256_of(contents: impl std::io::Read, length: u64) -> Option<[u8; 32]> {
+    let mut digest = Sha256::new();
+    let mut contents = std::io::BufReader::with_capacity(
+        64 * 1024,
+        std::io::Read::take(contents, length.saturating_add(1)),
+    );
+    let read = std::io::copy(&mut contents, &mut digest).ok()?;
+    (read == length).then(|| digest.finalize().into())
+}
+
 pub fn digest_from_hex(hex: &str) -> Option<[u8; 32]> {
     if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;

@@ -33,8 +33,8 @@ use sage_gpui::agent::artifact_surface::{
 };
 use sage_gpui::agent::selectable_md::{
     ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
-    SelectionScope, link_annotation_marks, mark_ranges, occurrence_index_for_range,
-    scope_container, slice_marks_for_segment,
+    SelectionScope, link_annotation_marks, mark_ranges, marks_in_parts, occurrence_index_for_range,
+    scope_container,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
@@ -457,7 +457,11 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
             "it Friday",
             "See [it Friday](https://x.dev).",
         ),
-        ("Ship **it** Friday", "it Friday", "Ship **it** Friday"),
+        (
+            "- **Ship it** Friday, \\*it* _Friday_",
+            "it Friday",
+            "- **Ship [it](sage-annotation:0)**[ Friday](sage-annotation:0), \\*it* _Friday_",
+        ),
         ("one\ntwo", "one\ntwo", "one\ntwo"),
     ] {
         let (out, _) = link_annotation_marks(source, &[mark("a", quote, 0)]);
@@ -472,8 +476,12 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
             &["Review session one", "Review session two"][..],
         ),
         (
-            "**Review** session a.\n\nReview session b.",
-            &["Review session b"][..],
+            "**Review** session a.\n\nReview session b.\n\n- A **Review session** c.",
+            &[
+                "Review session b",
+                "Review session** c",
+                "Review** session a",
+            ][..],
         ),
     ] {
         let mut marks = Vec::new();
@@ -490,21 +498,29 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
         let text = view.read_with(cx, |view, _| view.rendered_text());
         for (span, start) in spans.into_iter().zip(starts) {
             let range = text.range_for_source(span.unwrap()).unwrap();
-            assert!(text.as_str()[range.start..].starts_with(start), "{start}");
+            let shown = &text.as_str()[range.start..];
+            assert!(shown.starts_with(&start.replace("**", "")), "{start}");
         }
     }
 
     let marks = AnnotationMarks {
-        marks: Arc::new(vec![mark("a", "note", 0), mark("b", "note", 1)]),
+        marks: Arc::new((0..4).map(|n| mark(&n.to_string(), quote, n)).collect()),
         on_click: Arc::new(|_, _, _| {}),
     };
-    let mut seen = [0, 0];
-    slice_marks_for_segment(&marks, "first note\n", &mut seen);
-    let second = slice_marks_for_segment(&marks, "second note", &mut seen);
-    let [only] = &second.marks[..] else {
-        panic!("one mark in the second segment");
-    };
-    assert_eq!((only.id.as_ref(), only.occurrence), ("b", 0));
+    let around_a_diagram = [
+        "Review **session** one, Review session two.",
+        "Then Review session three, `Review session` four.",
+    ];
+    let shown = marks_in_parts(&marks, &around_a_diagram).into_iter();
+    let shown = shown.map(|part| {
+        let marks = part.marks.iter();
+        marks
+            .map(|m| (m.id.clone(), m.occurrence))
+            .collect::<Vec<_>>()
+    });
+    let expected = [[("0", 0), ("2", 1)], [("1", 0), ("3", 1)]];
+    let expected = expected.map(|part| part.map(|(id, n)| (id.to_owned(), n)).to_vec());
+    assert_eq!(shown.collect::<Vec<_>>(), expected);
     let overlapping = ["it Friday", "Friday and", "launch", "absent"].map(|q| mark("a", q, 0));
     let ranges = mark_ranges("Ship it Friday and launch", None, &overlapping, &[]);
     assert_eq!(ranges, [5..14, 19..25]);
@@ -533,9 +549,9 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
 
     let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
     open_artifact(vcx, &state, "plan");
-    assert!(click_line(vcx, 25.));
+    assert!(click_line(vcx, 64.));
     assert!(shown(vcx, "ann-focused-card-note-1"));
-    assert!(click_line(vcx, 56.));
+    assert!(click_line(vcx, 95.));
     assert!(shown(vcx, "ann-focused-card-note-2"));
     assert!(!shown(vcx, "ann-focused-card-note-1"));
     click(vcx, "rp-art-ann-edit-note-2");
@@ -578,8 +594,29 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
     assert_eq!(read(&restarted).unresolved_annotations.len(), 2);
     let (state, vcx) = open_artifacts_pane(cx, restarted, &saved);
     open_artifact(vcx, &state, "plan");
-    click_line(vcx, 56.);
+    click_line(vcx, 95.);
     assert!(shown(vcx, "ann-focused-card-note-2"));
+}
+
+fn artifact_notice(saved: &ProjectWithChat, chat: &str, change: ArtifactChange) -> BackendEvent {
+    BackendEvent::ArtifactsNotice(ArtifactsNotice {
+        project_id: saved.project.id.clone(),
+        chat_id: chat.to_owned(),
+        change,
+    })
+}
+
+fn unsaved(call: &str, id: Option<&str>, kind: ArtifactKind, content: &str) -> UnsavedArtifact {
+    UnsavedArtifact {
+        tool_call_id: call.to_owned(),
+        artifact_id: id.map(str::to_owned),
+        title: Some("Page".to_owned()),
+        kind: Some(kind),
+        language: None,
+        content: content.to_owned(),
+        open: true,
+        is_patch: false,
+    }
 }
 
 #[gpui::test]
@@ -590,24 +627,9 @@ fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
     save_artifact(&saved, "plan", ArtifactKind::Markdown, "The plan");
     let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
     open_artifact(vcx, &state, "plan");
-    let notice = |chat: &str, change| {
-        BackendEvent::ArtifactsNotice(ArtifactsNotice {
-            project_id: saved.project.id.clone(),
-            chat_id: chat.to_owned(),
-            change,
-        })
-    };
+    let notice = |chat: &str, change| artifact_notice(&saved, chat, change);
     let writing = |call: &str, id: Option<&str>, content: &str| {
-        ArtifactChange::Writing(UnsavedArtifact {
-            tool_call_id: call.to_owned(),
-            artifact_id: id.map(str::to_owned),
-            title: Some("Page".to_owned()),
-            kind: Some(ArtifactKind::Html),
-            language: None,
-            content: content.to_owned(),
-            open: true,
-            is_patch: false,
-        })
+        ArtifactChange::Writing(unsaved(call, id, ArtifactKind::Html, content))
     };
     let send = |vcx: &mut VisualTestContext, events: Vec<BackendEvent>| {
         state.update(vcx, |state, cx| state.handle_backend_events(events, cx));
@@ -690,4 +712,68 @@ fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
         !shown(vcx, WRITING),
         "it ended while the other chat was open"
     );
+}
+
+#[gpui::test]
+fn the_reader_keeps_the_place_when_the_artifact_is_saved(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    save_artifact(&saved, "plan", ArtifactKind::Markdown, "The plan");
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    let send = |vcx: &mut VisualTestContext, events: Vec<BackendEvent>| {
+        state.update(vcx, |state, cx| state.handle_backend_events(events, cx));
+        settle(vcx);
+    };
+    let writes = |artifact| artifact_notice(&saved, &saved.chat, ArtifactChange::Writing(artifact));
+    let save = |vcx: &mut VisualTestContext, version, text: &str| {
+        save_artifact(&saved, "guide", ArtifactKind::Markdown, text);
+        let change = ArtifactChange::Saved {
+            artifact_id: "guide".to_owned(),
+            version,
+        };
+        let reload = BackendEvent::ArtifactsChanged {
+            project_id: saved.project.id.clone(),
+            chat_id: saved.chat.clone(),
+        };
+        send(
+            vcx,
+            vec![reload, artifact_notice(&saved, &saved.chat, change)],
+        );
+        wait_for(vcx, "the saved artifact", |vcx| {
+            shown(vcx, "rp-artifact-active-guide")
+        });
+    };
+    let below_end = |vcx: &mut VisualTestContext| {
+        let view = vcx.debug_bounds("rp-artifact-preview").unwrap();
+        vcx.debug_bounds("rp-art-reference").unwrap().bottom() - view.bottom()
+    };
+
+    let guide = "One more line of the guide.\n\n".repeat(400);
+    for end in [40, 4_000, guide.len()] {
+        let new = unsaved("call-1", None, ArtifactKind::Markdown, &guide[..end]);
+        send(vcx, vec![writes(new)]);
+    }
+    save(vcx, 1, &guide);
+    let at_end = below_end(vcx);
+    assert!(at_end < px(40.), "still at the end, {at_end:?} above it");
+
+    let view = vcx.debug_bounds("rp-artifact-preview").unwrap();
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: view.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(900.))),
+        ..Default::default()
+    });
+    settle(vcx);
+    let scrolled = below_end(vcx);
+    assert!(scrolled > px(800.), "{scrolled:?}");
+
+    let edited = guide.replacen("One more", "Another", 1);
+    let mut patch = unsaved("call-2", Some("guide"), ArtifactKind::Markdown, &edited);
+    patch.is_patch = true;
+    send(vcx, vec![writes(patch)]);
+    save(vcx, 2, &edited);
+    assert_eq!(below_end(vcx), scrolled);
+
+    open_artifact(vcx, &state, "plan");
+    open_artifact(vcx, &state, "guide");
+    assert!(below_end(vcx) > scrolled, "opened again from its start");
 }

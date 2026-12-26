@@ -12,8 +12,10 @@ use sage_core::limits::LIMITS;
 use super::{
     EntityMutation, StoreError, StoredName,
     facts::{SessionWrite, commit, turn_params},
-    store_error::require,
+    rows::{Rows, row},
+    store_error::{at_most_one, require},
     terminal::{applied, duplicate as duplicate_entity},
+    turn_admission::turn_is_live,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,57 +193,36 @@ fn apply_ingress_in(
     })
 }
 
-struct ExistingItem {
-    item_id: String,
-    project_id: String,
-    chat_id: String,
-    turn_id: String,
-    lifecycle: String,
-    tool_state: Option<String>,
-    activity_id: Option<String>,
-    payload_digest: String,
-    payload_bytes: i64,
-    revision: i64,
+row! {
+    struct ExistingItem {
+        item_id: String,
+        project_id: String,
+        chat_id: String,
+        turn_id: String,
+        lifecycle: String,
+        tool_state: Option<String>,
+        activity_id: Option<String>,
+        payload_digest: String,
+        payload_bytes: i64,
+        revision: i64,
+    }
 }
 fn existing_item(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
 ) -> Result<Option<ExistingItem>, StoreError> {
-    let mut statement = transaction.prepare(
+    let matches = transaction.rows(
         "SELECT id,project_id,chat_id,turn_id,lifecycle,tool_state,activity_id,payload_digest,
                 payload_bytes,revision FROM items WHERE session_id=?1 AND runtime_epoch=?2
          AND kind=?3 AND external_item_id=?4 LIMIT 2",
-    )?;
-    let rows = statement.query_map(
         params![
             command.owner.session_id.as_str(),
             command.owner.runtime_epoch.get() as i64,
             command.payload.kind().as_str(),
             command.external_item_id.as_str()
         ],
-        |r| {
-            Ok(ExistingItem {
-                item_id: r.get(0)?,
-                project_id: r.get(1)?,
-                chat_id: r.get(2)?,
-                turn_id: r.get(3)?,
-                lifecycle: r.get(4)?,
-                tool_state: r.get(5)?,
-                activity_id: r.get(6)?,
-                payload_digest: r.get(7)?,
-                payload_bytes: r.get(8)?,
-                revision: r.get(9)?,
-            })
-        },
     )?;
-    let mut matches = Vec::with_capacity(2);
-    for row in rows {
-        matches.push(row?);
-    }
-    if matches.len() > 1 {
-        return Err(StoreError::Conflict("itemIdentity"));
-    }
-    Ok(matches.pop())
+    at_most_one(matches, "itemIdentity")
 }
 
 pub(crate) mod update;
@@ -268,19 +249,8 @@ fn verify_turn_owner(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
 ) -> Result<(), StoreError> {
-    let valid: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns t
-         JOIN agent_sessions s ON s.id=t.session_id
-         JOIN session_runtime_epochs e ON e.session_id=t.session_id
-           AND e.runtime_epoch=t.runtime_epoch
-         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
-           AND t.runtime_epoch=?5 AND t.state NOT IN (
-             'completed','interrupted','cancelled','failed','deliveryUnknown'
-           ) AND s.state IN ('ready','active') AND e.state='running')",
-        turn_params![command],
-        |row| row.get(0),
-    )?;
-    require(valid, "itemOwner")
+    let live = turn_is_live(transaction, &command.owner, command.turn_id.as_str(), None)?;
+    require(live, "itemOwner")
 }
 fn duplicate(
     transaction: &Transaction<'_>,

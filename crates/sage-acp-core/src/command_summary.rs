@@ -1,4 +1,4 @@
-use std::{borrow::Cow, fmt::Write, path::Path};
+use std::{borrow::Cow, path::Path};
 
 #[path = "command_summary/exact.rs"]
 mod exact;
@@ -12,19 +12,21 @@ pub use exact::{
     sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 
-use sage_acp_protocol::contract::SafeText;
+use sage_acp_protocol::contract::{ContractError, SafeText};
 pub use set_aside::hide_piped_secrets;
 use token_redaction::redact_tokens;
 
+pub use crate::redaction::text::is_hidden_format;
 use crate::redaction::text::{
     self, Mode,
     credentials::{sensitive_assignment, sensitive_flag, sensitive_key},
     home::HomePrefix,
     paths,
-    shell::shell_tokens,
+    shell::{ShellToken, shell_tokens},
 };
 
 const MAX_COMMAND_BYTES: usize = 65_536;
+const COMMAND_FIELD: &str = "permissionCommand";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandSummaryError {
@@ -33,10 +35,13 @@ pub enum CommandSummaryError {
     Hidden,
 }
 
-pub fn sanitize_command_summary(
-    command: &str,
-) -> Result<SafeText<MAX_COMMAND_BYTES>, CommandSummaryError> {
-    sanitize_command_summary_with_roots(command, &[])
+impl From<ContractError> for CommandSummaryError {
+    fn from(error: ContractError) -> Self {
+        match error {
+            ContractError::InvalidLength { .. } => Self::TooLong,
+            _ => Self::Hidden,
+        }
+    }
 }
 
 /// Rewrites admitted workspace paths (to `.` or workspace-relative) and home paths (to `~/...`)
@@ -46,12 +51,23 @@ pub fn rewrite_workspace_command_paths<'a>(
     command: &'a str,
     workspace_roots: &[&Path],
 ) -> Cow<'a, str> {
-    let unescaped = collapse_windows_path_backslashes(command);
-    match rewrite_admitted_command_paths(unescaped.as_ref(), workspace_roots, HomePrefix::current())
-    {
-        Cow::Owned(rewritten) => Cow::Owned(rewritten),
-        Cow::Borrowed(_) => unescaped,
+    let home = HomePrefix::current().map(HomePrefix::as_str);
+    let knows_folder = home.is_some() || !workspace_roots.is_empty();
+    let rewrite =
+        |path: &str| knows_folder.then(|| rewrite_admitted_path(path, workspace_roots, home))?;
+    match collapse_windows_path_backslashes(command) {
+        Cow::Borrowed(command) => rewrite_command_paths(command, rewrite),
+        Cow::Owned(command) => Cow::Owned(rewrite_command_paths(&command, rewrite).into_owned()),
     }
+}
+
+fn rewrite_command_paths(
+    command: &str,
+    rewrite: impl FnMut(&str) -> Option<String>,
+) -> Cow<'_, str> {
+    shell_tokens(command).map_or(Cow::Borrowed(command), |tokens| {
+        rewrite_paths(command, tokens, rewrite)
+    })
 }
 
 /// Sanitizes a shell command for display in approval cards and tool rows.
@@ -68,25 +84,17 @@ pub fn sanitize_command_summary_with_roots(
 ) -> Result<SafeText<MAX_COMMAND_BYTES>, CommandSummaryError> {
     let neutral = neutral_command(command)?;
     let neutral = hide_piped_secrets(&neutral);
-    let unescaped = collapse_windows_path_backslashes(&neutral);
-    let normalized =
-        rewrite_admitted_command_paths(unescaped.as_ref(), workspace_roots, HomePrefix::current());
+    let normalized = rewrite_workspace_command_paths(&neutral, workspace_roots);
     let redacted = text::redact(
-        "permissionCommand",
-        normalized.as_ref(),
+        COMMAND_FIELD,
+        &normalized,
         MAX_COMMAND_BYTES,
         Mode::Permission,
-    )
-    .map_err(|error| match error {
-        sage_acp_protocol::contract::ContractError::InvalidLength { .. } => {
-            CommandSummaryError::TooLong
-        }
-        _ => CommandSummaryError::Hidden,
-    })?;
+    )?;
     let single_line = redacted.replace(['\n', '\r'], " ");
     let tokens = shell_tokens(&single_line).map_err(|_| CommandSummaryError::Hidden)?;
     let shown = redact_tokens(&single_line, tokens);
-    SafeText::new("permissionCommand", shown).map_err(|_| CommandSummaryError::TooLong)
+    SafeText::new(COMMAND_FIELD, shown).map_err(|_| CommandSummaryError::TooLong)
 }
 
 fn neutral_command(command: &str) -> Result<String, CommandSummaryError> {
@@ -98,157 +106,90 @@ fn neutral_command(command: &str) -> Result<String, CommandSummaryError> {
     }
     Ok(command
         .chars()
-        .filter_map(|ch| {
-            if is_hidden_format(ch) {
-                None
-            } else if ch.is_control() && !matches!(ch, '\n' | '\r') {
-                Some(' ')
-            } else {
-                Some(ch)
-            }
+        .filter(|ch| !is_hidden_format(*ch))
+        .map(|ch| match ch {
+            '\n' | '\r' => ch,
+            _ if ch.is_control() => ' ',
+            _ => ch,
         })
         .collect())
 }
 
-fn rewrite_admitted_command_paths<'a>(
-    input: &'a str,
-    workspace_roots: &[&Path],
-    home: Option<&HomePrefix>,
-) -> Cow<'a, str> {
-    if workspace_roots.is_empty() && home.is_none() {
-        return Cow::Borrowed(input);
-    }
-    let Ok(tokens) = shell_tokens(input) else {
-        return Cow::Borrowed(input);
-    };
-    let home_path = home.map(|prefix| prefix.as_str());
+fn rewrite_paths(
+    input: &str,
+    tokens: Vec<ShellToken>,
+    mut rewrite: impl FnMut(&str) -> Option<String>,
+) -> Cow<'_, str> {
     let mut output = String::new();
-    let mut cursor = 0;
-    let mut changed = false;
+    let mut copied = 0;
     for token in tokens {
         let raw = &input[token.start..token.end];
-        if let Some(rewritten) = rewrite_shell_token(raw, &token.cooked, workspace_roots, home_path)
-        {
-            if !changed {
-                output.reserve(input.len());
-                changed = true;
-            }
-            output.push_str(&input[cursor..token.start]);
-            output.push_str(&rewritten);
-            cursor = token.end;
+        if let Some(shown) = rewrite_token(raw, &token.cooked, &mut rewrite) {
+            output.extend([&input[copied..token.start], &shown]);
+            copied = token.end;
         }
     }
-    if !changed {
+    if copied == 0 {
         return Cow::Borrowed(input);
     }
-    output.push_str(&input[cursor..]);
+    output.push_str(&input[copied..]);
     Cow::Owned(output)
 }
 
-fn rewrite_shell_token(
+fn rewrite_token(
     raw: &str,
     cooked: &str,
-    workspace_roots: &[&Path],
-    home: Option<&str>,
+    rewrite: impl FnOnce(&str) -> Option<String>,
 ) -> Option<String> {
     // Handle `flag=path` (e.g. `--manifest-path=C:\repo\Cargo.toml` or
     // `--manifest-path="C:\repo\Cargo.toml"`) without touching sensitive
-    // assignments (leave secret-key tokens for redaction).
-    if let Some((prefix, raw_value)) = raw.split_once('=')
-        && !prefix.is_empty()
-        && !sensitive_key(prefix)
-        && !sensitive_flag(prefix)
-        && !sensitive_assignment(prefix, '=', raw_value)
-    {
-        let (val_quote, value) = admit_raw_path_token(raw_value, None)?;
-        if paths::absolute_path(value, Mode::Permission).is_some()
-            && let Some(rel) = rewrite_admitted_path(value, workspace_roots, home)
+    // assignments (leave secret-key tokens for redaction). Any other token is a
+    // plain or single-pair quoted path. Never fall back to `cooked` and never
+    // invent new quotes: mixed/escaped tokens must fail closed to `Hidden`.
+    let (flag, (quote, path)) = match raw.split_once('=') {
+        Some((flag, value))
+            if !flag.is_empty()
+                && !sensitive_key(flag)
+                && !sensitive_flag(flag)
+                && !sensitive_assignment(flag, '=', value) =>
         {
-            return Some(format_flag_path(prefix, &rel, val_quote));
+            (&raw[..=flag.len()], admit_raw_path_token(value, None)?)
         }
-        return None;
-    }
-    // Plain or single-pair quoted path token. Never fall back to `cooked` and
-    // never invent new quotes: mixed/escaped tokens must fail closed to `Hidden`.
-    let (quote, candidate) = admit_raw_path_token(raw, Some(cooked))?;
-    paths::absolute_path(candidate, Mode::Permission)?;
-    let rel = rewrite_admitted_path(candidate, workspace_roots, home)?;
-    Some(match quote {
-        Some(q) => format!("{q}{rel}{q}"),
-        None => rel,
-    })
+        _ => ("", admit_raw_path_token(raw, Some(cooked))?),
+    };
+    paths::absolute_path(path, Mode::Permission)?;
+    let shown = rewrite(path)?;
+    Some([flag, quote, &shown, quote].concat())
 }
 
-fn admit_raw_path_token<'a>(raw: &'a str, cooked: Option<&str>) -> Option<(Option<char>, &'a str)> {
-    if let Some((q, inner)) = strip_matching_quotes(raw) {
+fn admit_raw_path_token<'a>(raw: &'a str, cooked: Option<&str>) -> Option<(&'a str, &'a str)> {
+    if let Some((quote, inner)) = strip_matching_quotes(raw) {
         // Under POSIX double-quotes, backslashes are escapes; refuse so quoted
         // escapes never change meaning when rewritten.
-        if q == '"' && inner.starts_with('/') && inner.contains('\\') {
-            return None;
-        }
-        return Some((Some(q), inner));
+        let has_escape = quote == "\"" && inner.starts_with('/') && inner.contains('\\');
+        return (!has_escape).then_some((quote, inner));
     }
     // Unquoted token: reject any quotes, whitespace, or shell control characters
     // so command separators like `;`, `&&`, `|`, or partial quotes can never be
     // absorbed into a rewritten path token.
-    if raw.chars().any(is_unsafe_unquoted_path_char) {
+    let is_unsafe = |ch: char| ch.is_whitespace() || "'\";&|$`()<>*?[]!#".contains(ch);
+    if raw.contains(is_unsafe)
+        || (raw.starts_with('/')
+            && (raw.contains('\\') || cooked.is_some_and(|cooked| cooked != raw)))
+    {
         return None;
     }
-    if raw.starts_with('/') {
-        if raw.contains('\\') {
-            return None;
-        }
-        if let Some(cooked) = cooked
-            && raw != cooked
-        {
-            return None;
-        }
-    }
-    Some((None, raw))
+    Some(("", raw))
 }
 
-fn is_unsafe_unquoted_path_char(ch: char) -> bool {
-    ch.is_whitespace()
-        || matches!(
-            ch,
-            '\'' | '"'
-                | ';'
-                | '&'
-                | '|'
-                | '$'
-                | '`'
-                | '('
-                | ')'
-                | '<'
-                | '>'
-                | '*'
-                | '?'
-                | '['
-                | ']'
-                | '!'
-                | '#'
-        )
-}
-
-fn strip_matching_quotes(value: &str) -> Option<(char, &str)> {
-    let first = value.chars().next()?;
-    if !matches!(first, '"' | '\'') || value.len() < 2 || !value.ends_with(first) {
-        return None;
-    }
-    let inner = &value[1..value.len() - 1];
-    // Must be ONE matched quote pair with no embedded quote of the same kind
-    // and no trailing backslash escaping the closing double quote.
-    if inner.contains(first) || (first == '"' && inner.ends_with('\\')) {
-        return None;
-    }
-    Some((first, inner))
-}
-
-fn format_flag_path(prefix: &str, path: &str, quote: Option<char>) -> String {
-    match quote {
-        Some(q) => format!("{prefix}={q}{path}{q}"),
-        None => format!("{prefix}={path}"),
-    }
+fn strip_matching_quotes(value: &str) -> Option<(&str, &str)> {
+    ["\"", "'"].into_iter().find_map(|quote| {
+        let inner = value.strip_prefix(quote)?.strip_suffix(quote)?;
+        // Must be ONE matched quote pair with no embedded quote of the same kind
+        // and no trailing backslash escaping the closing double quote.
+        let is_one_pair = !inner.contains(quote) && (quote == "'" || !inner.ends_with('\\'));
+        is_one_pair.then_some((quote, inner))
+    })
 }
 
 fn rewrite_admitted_path(
@@ -260,116 +201,69 @@ fn rewrite_admitted_path(
         return Some(shell_name.to_owned());
     }
     let parsed = LexicalPath::parse(candidate)?;
-    for root in workspace_roots {
-        let Some(root_str) = root.to_str() else {
-            continue;
-        };
-        let Some(root_parsed) = LexicalPath::parse(root_str) else {
-            continue;
-        };
-        if let Some(rel) = parsed.strip_strict_prefix(&root_parsed) {
-            let joined = rel.join("/");
-            return Some(if joined.is_empty() {
-                ".".to_owned()
-            } else if joined.starts_with(['-', '~']) {
-                // Prefix `./` so a workspace entry starting with `-` or `~` never
-                // renders as a CLI flag (e.g. `--dry-run`) or home directory (`~`).
-                format!("./{joined}")
-            } else {
-                joined
-            });
-        }
-    }
-    if let Some(home_str) = home
-        && let Some(home_parsed) = LexicalPath::parse(home_str)
-        && let Some(rel) = parsed.strip_strict_prefix(&home_parsed)
-    {
-        return Some(if rel.is_empty() {
-            "~".to_owned()
+    if let Some(rest) = parsed.below_any(workspace_roots) {
+        let joined = rest.join("/");
+        return Some(if joined.is_empty() {
+            ".".to_owned()
+        } else if joined.starts_with(['-', '~']) {
+            // Prefix `./` so a workspace entry starting with `-` or `~` never
+            // renders as a CLI flag (e.g. `--dry-run`) or home directory (`~`).
+            format!("./{joined}")
         } else {
-            format!("~/{}", rel.join("/"))
+            joined
         });
     }
-    None
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum LexicalRoot {
-    WindowsDrive(u8),
-    Posix,
+    let home = LexicalPath::parse(home?)?;
+    let rest = parsed.below(&home)?;
+    Some([&["~"], rest].concat().join("/"))
 }
 
 #[derive(Debug)]
-struct LexicalPath {
-    root: LexicalRoot,
-    segments: Vec<String>,
+struct LexicalPath<'a> {
+    drive: Option<u8>,
+    segments: Vec<&'a str>,
 }
 
-impl LexicalPath {
-    fn parse(raw: &str) -> Option<Self> {
-        let stripped = raw
-            .strip_prefix("\\\\?\\")
+impl<'a> LexicalPath<'a> {
+    /// UNC paths (`\\server\share`) and relative paths are never admitted here.
+    fn parse(raw: &'a str) -> Option<Self> {
+        let path = raw
+            .strip_prefix(r"\\?\")
             .or_else(|| raw.strip_prefix("//?/"))
             .unwrap_or(raw);
-        let bytes = stripped.as_bytes();
-        let (root, rest) = if bytes.len() >= 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && matches!(bytes[2], b'\\' | b'/')
-        {
-            (
-                LexicalRoot::WindowsDrive(bytes[0].to_ascii_lowercase()),
-                &stripped[3..],
-            )
-        } else if bytes.starts_with(b"/") && !bytes.starts_with(b"//") {
-            (LexicalRoot::Posix, &stripped[1..])
+        let drive = paths::drive(path.as_bytes());
+        let (rest, separators): (_, &[char]) = if drive.is_some() {
+            (&path[3..], &['\\', '/'])
         } else {
-            // UNC paths (`\\server\share`) and relative paths are never admitted here.
-            return None;
-        };
-        let mut segments = Vec::new();
-        let parts: Box<dyn Iterator<Item = &str>> = match root {
-            LexicalRoot::WindowsDrive(_) => Box::new(rest.split(['\\', '/'])),
             // Under a POSIX root, `\` is not a path separator.
-            LexicalRoot::Posix => Box::new(rest.split('/')),
-        };
-        for part in parts {
-            match part {
-                "" | "." => continue,
-                // Never collapse `..` lexically: a symlink inside the workspace
-                // followed by `..` can resolve outside the workspace on disk.
-                ".." => return None,
-                normal => segments.push(normal.to_owned()),
+            let rest = path.strip_prefix('/')?;
+            if rest.starts_with('/') {
+                return None;
             }
-        }
-        Some(Self { root, segments })
+            (rest, &['/'])
+        };
+        let segments: Vec<&str> = rest
+            .split(separators)
+            .filter(|segment| !matches!(*segment, "" | "."))
+            .collect();
+        // Never collapse `..` lexically: a symlink inside the workspace
+        // followed by `..` can resolve outside the workspace on disk.
+        (!segments.contains(&"..")).then_some(Self { drive, segments })
     }
 
-    fn strip_strict_prefix(&self, prefix: &Self) -> Option<&[String]> {
-        if self.root != prefix.root || self.segments.len() < prefix.segments.len() {
-            return None;
-        }
-        let case_insensitive = matches!(self.root, LexicalRoot::WindowsDrive(_));
-        let matches_prefix =
-            self.segments
-                .iter()
-                .zip(prefix.segments.iter())
-                .all(|(cand, root)| {
-                    if case_insensitive {
-                        cand.eq_ignore_ascii_case(root)
-                    } else {
-                        cand == root
-                    }
-                });
-        matches_prefix.then_some(&self.segments[prefix.segments.len()..])
+    fn below(&self, folder: &LexicalPath<'_>) -> Option<&[&'a str]> {
+        let (start, rest) = self.segments.split_at_checked(folder.segments.len())?;
+        let is_same = start.iter().zip(&folder.segments).all(|(own, other)| {
+            own == other || (self.drive.is_some() && own.eq_ignore_ascii_case(other))
+        });
+        (self.drive == folder.drive && is_same).then_some(rest)
     }
-}
 
-pub fn is_hidden_format(ch: char) -> bool {
-    matches!(ch,
-        '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-        | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'
-    )
+    fn below_any(&self, folders: &[&Path]) -> Option<&[&'a str]> {
+        folders
+            .iter()
+            .find_map(|folder| self.below(&LexicalPath::parse(folder.to_str()?)?))
+    }
 }
 
 pub fn escape_hidden_format(
@@ -385,7 +279,7 @@ pub fn escape_hidden_format(
     let mut shown = String::with_capacity(input.len());
     for ch in input.chars() {
         if is_hidden_format(ch) {
-            write!(shown, "\\u{{{:04X}}}", u32::from(ch)).expect("write to string");
+            shown.push_str(&format!("\\u{{{:04X}}}", u32::from(ch)));
         } else {
             shown.push(ch);
         }

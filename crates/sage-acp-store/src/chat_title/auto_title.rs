@@ -1,3 +1,4 @@
+use crate::store::rows::Rows;
 use rusqlite::{Transaction, params};
 use sage_acp_core::{ChatTitleSource, prompt_title};
 
@@ -8,7 +9,7 @@ pub fn auto_title_first_prompt_in(
     prompt: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
-    let eligible: bool = transaction.query_row(
+    let eligible: bool = transaction.one(
         concat!(
             "SELECT EXISTS(SELECT 1 FROM chats c
              WHERE c.project_id=?1 AND c.id=?2 AND c.title_source=?3
@@ -17,7 +18,6 @@ pub fn auto_title_first_prompt_in(
             " LIMIT 1))"
         ),
         params![project_id, chat_id, ChatTitleSource::Default.as_str()],
-        |row| row.get(0),
     )?;
     if !eligible {
         return Ok(());

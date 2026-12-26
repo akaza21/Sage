@@ -2,20 +2,19 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Bounds, Entity, IntoElement, ParentElement, Pixels, ScrollHandle, SharedString,
-    Styled, div, prelude::*, px,
+    AnyElement, Bounds, Div, Entity, Hsla, IntoElement, ParentElement, Pixels, ScrollHandle,
+    SharedString, Styled, div, prelude::*, px,
 };
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_component::v_flex;
 
 use super::canvas::{DiagramCanvasOptions, render_diagram_canvas_with_options};
 use super::svg_safe::svg_tag_starts;
 use super::{MAX_DIAGRAMS_PER_MESSAGE, MarkdownSegment};
-use crate::agent::chat_pane::selectable_md::{SelectableMarkdown, SelectionScope};
+use crate::agent::annotations::ScopedAnnotationMarks;
+use crate::agent::chat_pane::selectable_md::{FindHighlight, SelectableMarkdown, SelectionScope};
 use crate::popover::bounds_tracker;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::copy_and_toast;
-use crate::ui::ghost_icon_button;
 
 fn is_drawn_line(line: &str) -> bool {
     let line = line.trim();
@@ -28,7 +27,7 @@ pub(crate) fn is_text_drawing(code: &str) -> bool {
     let drawn = code.lines().filter(|line| is_drawn_line(line)).count();
     drawn > 1 || drawn == 1 && code.lines().count() == 1
 }
-pub fn may_contain_diagram(markdown: &str) -> bool {
+fn may_contain_diagram(markdown: &str) -> bool {
     markdown.contains("```")
         || markdown
             .as_bytes()
@@ -39,6 +38,11 @@ pub fn needs_segments(segments: &[MarkdownSegment]) -> bool {
     segments
         .iter()
         .any(|s| !matches!(s, MarkdownSegment::Prose(_)))
+}
+/// The parts of `text` when it holds a diagram or a text drawing.
+pub(crate) fn diagram_segments(text: &str) -> Option<Vec<MarkdownSegment>> {
+    let segments = may_contain_diagram(text).then(|| split_mermaid_blocks(text));
+    segments.filter(|segments| needs_segments(segments))
 }
 struct Fence {
     mark: char,
@@ -163,105 +167,89 @@ fn push_prose_with_raw_svgs(
 }
 
 pub type JumpAnchorSlot = Rc<Cell<Option<Bounds<Pixels>>>>;
-pub struct SegmentedFindCtx<'a> {
-    pub item_id: &'a str,
-    pub is_match: bool,
-    pub is_active: bool,
-    pub query: Option<&'a str>,
-    pub active_seg: Option<usize>,
-    pub active_occurrence: Option<usize>,
-    pub jump_nonce: u64,
-    pub scroll_handle: ScrollHandle,
-    pub jump_anchor: Option<(&'a str, JumpAnchorSlot)>,
-    pub annotation_marks: Option<&'a crate::agent::annotations::ScopedAnnotationMarks>,
+pub(crate) struct ChatMarkdown<'a> {
+    pub(crate) id: String,
+    pub(crate) item_id: &'a str,
+    pub(crate) find: FindHighlight<'a>,
+    pub(crate) scope: SelectionScope,
+    pub(crate) scroll_handle: ScrollHandle,
+    pub(crate) jump_anchor: Option<(&'a str, JumpAnchorSlot)>,
+    pub(crate) annotation_marks: Option<&'a ScopedAnnotationMarks>,
+    pub(crate) color: Hsla,
 }
-pub fn render_markdown_with_mermaid(
-    id_prefix: &str,
-    segments: Vec<MarkdownSegment>,
-    copy_source: Option<String>,
-    find_ctx: Option<SegmentedFindCtx<'_>>,
-    scope: SelectionScope,
-    state: Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
-    let is_match = find_ctx.as_ref().is_some_and(|f| f.is_match);
-    let is_active = find_ctx.as_ref().is_some_and(|f| f.is_active);
-    let body = v_flex().w_full().gap(px(10.0)).when(is_match, |d| {
-        let d = d.px(px(10.0)).py(px(8.0)).rounded(px(10.0));
-        d.border_color(p.accent)
-    });
-    let body = body.when(is_active, |d| d.border_2());
-    let mut body = body.when(is_match && !is_active, |d| d.border_1());
 
-    let mut diagrams = 0..;
-    let mut diagram = |idx: usize, source: &str, is_svg: bool| {
-        let (tag, anchor) = if is_svg { ("s", "svg") } else { ("m", "mmd") };
-        let find = find_ctx.as_ref();
-        let options = DiagramCanvasOptions {
-            scrolls_in: find.map(|find| (scope, find.scroll_handle.clone())),
-            ..DiagramCanvasOptions::inline_chat(format!("{id_prefix}-{tag}{idx}"), source, is_svg)
+impl ChatMarkdown<'_> {
+    pub(crate) fn render(
+        self,
+        text: &str,
+        state: &Entity<WorkbenchState>,
+        palette: &SagePalette,
+    ) -> AnyElement {
+        let Some(segments) = diagram_segments(text) else {
+            let words = self.words(
+                self.id.clone(),
+                0,
+                MarkdownSegment::Prose(text.to_owned()),
+                state,
+            );
+            let selector = self.id;
+            let words = words.debug_selector(move || selector);
+            let words = words.line_height(px(22.75)).text_color(self.color);
+            return self.find.frame(words, palette).into_any_element();
         };
-        let card = render_diagram_canvas_with_options(options, state.clone(), p);
-        let number = diagrams.next().unwrap_or(0);
-        let Some(find) = find else {
-            return card;
-        };
-        let anchor = format!("{}-{anchor}-{number}", find.item_id);
-        let jumps_here = find
-            .jump_anchor
-            .as_ref()
-            .filter(|(wanted, _)| *wanted == anchor);
-        div()
-            .debug_selector(|| format!("diag-anchor-{anchor}"))
-            .relative()
-            .w_full()
-            .children(jumps_here.map(|(_, bounds)| bounds_tracker(bounds.clone())))
-            .child(card)
-            .into_any_element()
-    };
-    for (idx, seg) in segments.into_iter().enumerate() {
-        let keeps_lines = matches!(seg, MarkdownSegment::Drawing(_));
-        let child = match seg {
-            MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
-                let id = SharedString::from(format!("{id_prefix}-p{idx}"));
-                let mut md_el = SelectableMarkdown::new(id, md, scope)
-                    .state(state.clone())
-                    .keep_lines(keeps_lines);
-                if let Some(ref fctx) = find_ctx {
-                    md_el = md_el
-                        .find_item(fctx.item_id.to_owned(), idx)
-                        .find_highlight(
-                            fctx.query.map(|q| SharedString::from(q.to_owned())),
-                            fctx.active_occurrence
-                                .filter(|_| fctx.active_seg == Some(idx)),
-                        )
-                        .find_jump_nonce(fctx.jump_nonce)
-                        .reveal_in(fctx.scroll_handle.clone());
-                    if let Some(marks) = fctx
-                        .annotation_marks
-                        .and_then(|scoped| scoped.for_block(fctx.item_id, idx))
-                    {
-                        md_el = md_el.annotation_marks(marks.clone());
-                    }
+        let mut diagrams = 0;
+        let parts = segments.into_iter().enumerate().map(|(ix, segment)| {
+            let (tag, name, source) = match segment {
+                MarkdownSegment::Mermaid(source) => ("m", "mmd", source),
+                MarkdownSegment::Svg(source) => ("s", "svg", source),
+                MarkdownSegment::Prose(_) | MarkdownSegment::Drawing(_) => {
+                    let id = format!("{}-p{ix}", self.id);
+                    let words = self.words(id, ix, segment, state);
+                    return words.line_height(px(23.0)).text_color(palette.text_body);
                 }
-                let d = div().w_full().text_size(px(14.0)).line_height(px(23.0));
-                d.text_color(p.text_body).child(md_el).into_any_element()
-            }
-            MarkdownSegment::Mermaid(source) => diagram(idx, &source, false),
-            MarkdownSegment::Svg(source) => diagram(idx, &source, true),
-        };
-        body = body.child(child);
+            };
+            let id = format!("{}-{tag}{ix}", self.id);
+            let options = DiagramCanvasOptions {
+                scrolls_in: Some((self.scope, self.scroll_handle.clone())),
+                ..DiagramCanvasOptions::inline_chat(id, &source, name == "svg")
+            };
+            let card = render_diagram_canvas_with_options(options, state.clone(), palette);
+            let anchor = format!("{}-{name}-{diagrams}", self.item_id);
+            diagrams += 1;
+            let jump = self.jump_anchor.as_ref();
+            let jump = jump.filter(|(wanted, _)| *wanted == anchor);
+            div()
+                .debug_selector(|| format!("diag-anchor-{anchor}"))
+                .relative()
+                .w_full()
+                .children(jump.map(|(_, bounds)| bounds_tracker(bounds.clone())))
+                .child(card)
+        });
+        let body = v_flex().w_full().gap(px(10.0)).children(parts);
+        self.find.frame(body, palette).into_any_element()
     }
 
-    let mut wrap = v_flex().w_full().gap(px(6.0)).child(body);
-    if let Some(full_text) = copy_source {
-        let st_copy = state;
-        let cid = SharedString::from(format!("{id_prefix}-copy-all"));
-        let copy =
-            ghost_icon_button(cid, IconName::Copy, "Copy response").on_click(move |_, _, cx| {
-                copy_and_toast(&st_copy, full_text.clone(), "Copied response", cx);
-            });
-        wrap = wrap.child(h_flex().gap(px(6.0)).items_center().child(copy));
+    fn words(
+        &self,
+        id: String,
+        ix: usize,
+        segment: MarkdownSegment,
+        state: &Entity<WorkbenchState>,
+    ) -> Div {
+        let keeps_lines = matches!(segment, MarkdownSegment::Drawing(_));
+        let (MarkdownSegment::Prose(text)
+        | MarkdownSegment::Drawing(text)
+        | MarkdownSegment::Mermaid(text)
+        | MarkdownSegment::Svg(text)) = segment;
+        let scroll_handle = self.scroll_handle.clone();
+        let mut words = SelectableMarkdown::new(SharedString::from(id), text, self.scope)
+            .state(state.clone())
+            .keep_lines(keeps_lines)
+            .find_in(self.item_id, ix, self.find, scroll_handle);
+        let marks = self.annotation_marks;
+        if let Some(marks) = marks.and_then(|marks| marks.for_block(self.item_id, ix)) {
+            words = words.annotation_marks(marks.clone());
+        }
+        div().w_full().text_size(px(14.0)).child(words)
     }
-    wrap.into_any_element()
 }

@@ -129,6 +129,10 @@ impl StandardAcpRuntime {
         native_root: String,
         model: Option<ModelId>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let offers = self.capabilities.as_ref();
+        if offers.is_some_and(|offers| !offers.resume_session) {
+            return Err(AdapterRuntimeError::SessionNotFound);
+        }
         let additional = self.begin_session_open(|offers| offers.resume_session)?;
         let root = RequiredText::<16_384>::new("nativeRoot", native_root).or_operation()?;
         let value = self
@@ -213,6 +217,7 @@ impl StandardAcpRuntime {
                 self.pending_initial_model = None;
                 return self.sign_in_required();
             }
+            Err(StandardAcpHandshakeError::SessionUnread) => return self.open_session_again(),
             accepted => accepted
                 .map_err(handshake_error)
                 .and_then(|id| ExternalId::new("externalSessionId", id).or_frame())?,

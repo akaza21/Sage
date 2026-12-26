@@ -8,8 +8,8 @@ use crate::service::{CodexLaunchSetupError, CodexSessionError, live_lanes::Lane}
 use sage_acp_core::NativeResourceMapper;
 use sage_acp_runtime::{
     ActivationPump, CoordinatorActivationJournal, DriverClock, DriverMailbox,
-    FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort, RuntimeHost,
-    SendCoordinator, SystemDriverClock,
+    FirstTurnWorkerContext, LiveRunnerHandle, ProcessLivePort, RuntimeHost, SendCoordinator,
+    SystemDriverClock,
 };
 use sage_acp_store::ActivateSessionCommand;
 
@@ -102,11 +102,14 @@ impl Lane<'_> {
             }
         };
         let (runtime, slot) = (&mut prepared.runtime, &self.runtime);
-        runtime.attach_commands(abort.owner.clone(), Arc::clone(&slot.commands));
-        runtime.attach_mcp(abort.owner.clone(), Arc::clone(&slot.mcp));
-        runtime.attach_config(abort.owner.clone(), Arc::clone(&slot.config));
-        runtime.attach_goal(abort.owner.clone(), Arc::clone(&slot.goal));
-        runtime.attach_usage(abort.owner.clone(), Arc::clone(&slot.usage));
+        let channels = sage_acp_core::RuntimeChannels {
+            commands: Arc::clone(&slot.commands),
+            mcp: Arc::clone(&slot.mcp),
+            config: Arc::clone(&slot.config),
+            goal: Arc::clone(&slot.goal),
+            usage: Arc::clone(&slot.usage),
+        };
+        runtime.attach_channels(abort.owner.clone(), channels);
         runtime.observe_usage(crate::service::usage::quota_observer(
             self.database.clone(),
             binding_id.clone(),
@@ -138,8 +141,7 @@ impl Lane<'_> {
             prepared.intent,
         ) {
             Ok(pump) => pump,
-            Err(error) => {
-                let (_, journal, _, _) = *error;
+            Err(journal) => {
                 let session_lease = journal
                     .into_pending_lease()
                     .map_err(|_| recovery_required("pump assembly kept the lease"))?;
@@ -166,16 +168,13 @@ impl Lane<'_> {
         ) {
             Ok(activation) => activation,
             Err(failure) => {
-                let (mut pump, mut stdin, control, _, _, _) = *failure;
+                let (mut pump, mut stdin, control) = *failure;
                 pump.force_teardown();
-                let teardown = match pump.try_into_teardown_parts() {
-                    Ok(teardown) => teardown,
-                    Err(_) => {
-                        return Err(recovery_required("driver assembly kept its parts"));
-                    }
+                let Ok(stopped) = pump.try_into_stopped_parts() else {
+                    return Err(recovery_required("driver assembly kept its parts"));
                 };
-                let (_, journal, _) = teardown.into_parts();
-                let session_lease = journal
+                let session_lease = stopped
+                    .journal
                     .into_teardown_lease()
                     .map_err(|_| recovery_required("driver assembly kept the lease"))?;
                 return Err(self
@@ -201,10 +200,7 @@ impl Lane<'_> {
             }
             port
         };
-        let host = match RuntimeHost::start_with_shutdown_recovery(
-            LiveRuntimeEngine::new(port),
-            Arc::clone(&runner),
-        ) {
+        let host = match RuntimeHost::start_with_shutdown_recovery(port, Arc::clone(&runner)) {
             Ok(host) => Arc::new(host),
             Err(_) => {
                 return Err(self

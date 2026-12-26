@@ -1,8 +1,9 @@
 use super::{
     Mode,
-    credentials::{decode_key, sensitive_key},
+    credentials::{decode_key, encode_text, sensitive_key},
     paths::absolute_path,
-    secrets::append,
+    secrets::Bounded,
+    spans::{json_quote, skip_whitespace},
 };
 use sage_acp_protocol::contract::ContractError;
 use std::borrow::Cow;
@@ -15,56 +16,41 @@ pub(super) fn redact<'a>(
     field: &'static str,
     require_complete: bool,
 ) -> Result<Cow<'a, str>, ContractError> {
-    let bytes = input.as_bytes();
     let mut cursor = 0;
     let mut copied = 0;
-    let mut output = String::new();
-    while cursor < bytes.len() {
-        if bytes[cursor] != b'"' {
-            cursor += 1;
-            continue;
-        }
-        let escaped = cursor > 0 && bytes[cursor - 1] == b'\\';
-        let Some(end) = quote_end(input, cursor + 1, escaped) else {
+    let mut output = Bounded::new(field, maximum);
+    while let Some(found) = input[cursor..].find('"') {
+        let open = cursor + found;
+        let escaped = input[..open].ends_with('\\');
+        let Some(end) = quote_end(input, open + 1, escaped) else {
             break;
         };
-        let key = decode_key(&input[cursor + 1..end - 1 - usize::from(escaped)], escaped);
+        let key = decode_key(&input[open + 1..end - 1 - usize::from(escaped)], escaped);
         cursor = end;
-        let colon =
-            end + input[end..].len() - input[end..].trim_start_matches(char::is_whitespace).len();
-        if bytes.get(colon) != Some(&b':') || sensitive_key(&key) {
+        let colon = skip_whitespace(input, end);
+        if !input[colon..].starts_with(':') || sensitive_key(&key) {
             continue;
         }
-        let after = colon + 1;
-        let start = after + input[after..].len()
-            - input[after..].trim_start_matches(char::is_whitespace).len();
-        let escaped = input[start..].starts_with("\\\"");
-        let delimiter = 1 + usize::from(escaped);
-        if !escaped && bytes.get(start) != Some(&b'"') {
+        let start = skip_whitespace(input, colon + 1);
+        let Some(delimiter) = json_quote(&input[start..]) else {
             continue;
-        }
-        let end = if let Some(end) = quote_end(input, start + delimiter, escaped) {
-            end
-        } else {
-            let Some(end) = super::spans::quote_end(
-                input,
-                start + delimiter,
-                b'"',
-                escaped,
-                input.len(),
-                Mode::Diagnostic,
-            ) else {
-                break;
-            };
-            // Complete approval summaries scan the already-bounded argument
-            // string too, so a long value cannot swallow subsequent fields.
-            if !require_complete {
-                cursor = end;
-                continue;
-            }
-            end
         };
-        let decoded = decode_key(&input[start + delimiter..end - delimiter], escaped);
+        let (start, escaped) = (start + delimiter, delimiter == 2);
+        let bounded_end = quote_end(input, start, escaped);
+        let any_end = || {
+            let mode = Mode::Diagnostic;
+            super::spans::quote_end(input, start, b'"', escaped, input.len(), mode)
+        };
+        let Some(end) = bounded_end.or_else(any_end) else {
+            break;
+        };
+        cursor = end;
+        // Complete approval summaries scan the already-bounded argument
+        // string too, so a long value cannot swallow subsequent fields.
+        if bounded_end.is_none() && !require_complete {
+            continue;
+        }
+        let decoded = decode_key(&input[start..end - delimiter], escaped);
         if mode == Mode::Permission
             && decoded
                 .split_whitespace()
@@ -76,8 +62,7 @@ pub(super) fn redact<'a>(
         }
         let sanitized = match mode {
             Mode::Prose => {
-                let redacted =
-                    super::prose::redact_prose_settling(field, &decoded, maximum, path_display)?;
+                let redacted = super::prose::redact_prose(field, &decoded, maximum, path_display)?;
                 if require_complete && redacted.truncated {
                     return Err(ContractError::ForbiddenContent { field });
                 }
@@ -86,27 +71,17 @@ pub(super) fn redact<'a>(
             _ => super::command::redact(field, &decoded, maximum, mode)?,
         };
         if sanitized != decoded {
-            let mut encoded = sanitized.replace('\\', "\\\\").replace('"', "\\\"");
-            if escaped {
-                encoded = encoded.replace('\\', "\\\\");
-            }
-            append(
-                &mut output,
-                &input[copied..start + delimiter],
-                maximum,
-                field,
-            )?;
-            append(&mut output, &encoded, maximum, field)?;
-            append(&mut output, &input[end - delimiter..end], maximum, field)?;
+            output.push(&input[copied..start])?;
+            output.push(&encode_text(&sanitized, escaped))?;
+            output.push(&input[end - delimiter..end])?;
             copied = end;
         }
-        cursor = end;
     }
     if copied == 0 {
         return Ok(Cow::Borrowed(input));
     }
-    append(&mut output, &input[copied..], maximum, field)?;
-    Ok(Cow::Owned(output))
+    output.push(&input[copied..])?;
+    Ok(Cow::Owned(output.text))
 }
 
 fn quote_end(value: &str, cursor: usize, escaped: bool) -> Option<usize> {

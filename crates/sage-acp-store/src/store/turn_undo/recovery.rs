@@ -9,6 +9,7 @@
 //! session rather than resuming it or claiming a completed workspace restore.
 //! SDK contract: https://code.claude.com/docs/en/agent-sdk/typescript#rewindfilesresult
 use super::*;
+use crate::store::rows::Rows;
 
 // Keep the affinity-free receipt comparison used by intent::PENDING_SQL.
 pub const RECOVER_PARKED_SQL: &str = "SELECT f.project_id,f.chat_id FROM session_facts f
@@ -54,9 +55,7 @@ pub fn recover_parked(
 ) -> Result<(usize, Option<ProjectionRevision>), StoreError> {
     let (mut recovered, mut latest) = (0, None);
     loop {
-        let row: Option<(String, String)> = connection
-            .query_row(RECOVER_PARKED_SQL, [], |row| row.try_into())
-            .optional()?;
+        let row: Option<(String, String)> = connection.maybe(RECOVER_PARKED_SQL, [])?;
         let Some((project, chat)) = row else {
             return Ok((recovered, latest));
         };
@@ -65,7 +64,7 @@ pub fn recover_parked(
             .ok_or(StoreError::Corrupt("parked undo intent"))?;
         let command = &mut intent.command;
         command.now_millis = now;
-        let (state, residency): (String, String) = tx.query_row(
+        let (state, residency): (String, String) = tx.one(
             "SELECT s.state,s.residency FROM agent_sessions s
              JOIN session_runtime_epochs e ON e.session_id=s.id AND e.runtime_epoch=?2
              WHERE s.id=?1 AND e.state IN ('exited','failed','aborted')",
@@ -73,7 +72,6 @@ pub fn recover_parked(
                 command.owner.session_id.as_str(),
                 command.owner.runtime_epoch.get() as i64
             ],
-            |row| row.try_into(),
         )?;
         // Uncertain native effects are never resumed. A terminal
         // session already supplies that boundary and stays immutable.

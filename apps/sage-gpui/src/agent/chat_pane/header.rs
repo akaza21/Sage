@@ -1,15 +1,13 @@
 //! Chat pane header (breadcrumb, split controls) and Find bar (`C12`).
 
 use gpui::{
-    App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Styled, Window, div, prelude::*, px,
+    App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, Window, div, prelude::*, px,
 };
-use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::ChatSlot;
-use super::ChatPane;
 use super::header_breadcrumb::{
     HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb,
 };
@@ -19,7 +17,7 @@ use crate::agent::widgets::open_chat_in_editor_button;
 use crate::shell::{FindInChat, with_keys};
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, picks, status_label, tinted_icon, words};
+use crate::ui::{ghost_icon_button, picks, status_label, words};
 
 pub(super) struct HeaderRenderProps<'a> {
     pub slot: ChatSlot,
@@ -169,84 +167,6 @@ fn acts(
     }
 }
 
-pub(super) fn render_find_bar(
-    state: &Entity<WorkbenchState>,
-    find_input: &Entity<InputState>,
-    match_idx: usize,
-    total: usize,
-    has_unloaded_history: bool,
-    palette: &SagePalette,
-    pane: &Entity<ChatPane>,
-) -> impl IntoElement {
-    let suffix = if has_unloaded_history {
-        " (loaded)"
-    } else {
-        ""
-    };
-    let label = if total == 0 {
-        format!("0{suffix}")
-    } else {
-        format!("{} of {total}{suffix}", (match_idx % total) + 1)
-    };
-
-    h_flex()
-        .id("chat-find-bar")
-        .w_full()
-        .flex_shrink_0()
-        .h(px(38.0))
-        .px(px(14.0))
-        .gap(px(8.0))
-        .items_center()
-        .justify_end()
-        .bg(palette.surface_elevated)
-        .border_b_1()
-        .border_color(palette.hairline)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(tinted_icon(IconName::Search, 14.0, palette.text_muted).flex_shrink_0())
-        .child(
-            div().flex_1().max_w(px(280.0)).min_w(px(120.0)).child(
-                Input::new(find_input)
-                    .small()
-                    .appearance(false)
-                    .bordered(false)
-                    .cleanable(true)
-                    .text_size(px(13.0))
-                    .p_0(),
-            ),
-        )
-        .child(
-            words(12.0, palette.text_muted, label)
-                .px(px(4.0))
-                .flex_shrink_0(),
-        )
-        .child(
-            ghost_icon_button("find-prev", IconName::ChevronUp, "Previous match")
-                .on_click(picks(pane, |pane, _, cx| pane.step_find_match(-1, cx))),
-        )
-        .child(
-            ghost_icon_button("find-next", IconName::ChevronDown, "Next match")
-                .on_click(picks(pane, |pane, _, cx| pane.step_find_match(1, cx))),
-        )
-        .child(
-            ghost_icon_button("find-close", IconName::Close, "Close search").on_click(picks(
-                state,
-                |s, _, cx| {
-                    s.chat_find_open = false;
-                    cx.notify();
-                },
-            )),
-        )
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FindMatch {
-    pub turn_idx: usize,
-    pub item_idx: usize,
-    pub seg_idx: usize,
-    pub occurrence_in_item: usize,
-    pub is_user_prompt: bool,
-}
-
 /// Sticky follow-bottom state machine for `ChatPane`.
 ///
 /// Keeps the transcript pinned to the bottom across async >4 KiB markdown parses
@@ -366,35 +286,4 @@ pub(super) fn slot_owns_chat_controls(
     } else {
         slot == ChatSlot::Primary
     }
-}
-
-/// Applies the Find-bar open/close transition: focuses + selects all existing query text on open
-/// (`W22-L6`), and clears transient Find state on close while leaving the scroll position intact
-/// (consistent with clearing the query, `Y3`).
-pub(super) fn sync_find_bar_visibility(
-    pane: &mut ChatPane,
-    open: bool,
-    window: &mut gpui::Window,
-    cx: &mut gpui::Context<ChatPane>,
-) {
-    if open && !pane.was_find_open {
-        pane.find_has_jumped = false;
-        pane.find_pending_enter_jump = false;
-        pane.find_debounced_query = pane.find_input.read(cx).value().trim().to_lowercase();
-        pane.find_input.update(cx, |inp, cx| {
-            inp.focus(window, cx);
-            let len = inp.text().len();
-            if len > 0 {
-                inp.set_selected_range(0..len, cx);
-            }
-        });
-    } else if !open && pane.was_find_open {
-        TranscriptScrollOwner::disarm_find_reveal(pane.scope(), cx);
-        pane.find_debounce_task = None;
-        pane.find_temp_expanded_turn = None;
-        pane.find_has_jumped = false;
-        pane.find_pending_enter_jump = false;
-        pane.find_jump_nonce = 0;
-    }
-    pane.was_find_open = open;
 }

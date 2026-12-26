@@ -1,5 +1,7 @@
 use std::time::Instant;
 
+use sage_core::sync::lock;
+
 use super::{ConfigChannel, ConfigMutation, RuntimeOwner, SessionConfig, SessionConfigOverlay};
 
 /// Where a session is in reading what it offers (a catalogue its options
@@ -18,18 +20,15 @@ impl ConfigChannel {
     /// what it offers. Its stored choices are not restored until it has, or
     /// until a wait for it has run out.
     pub fn set_hydrating(&self, owner: &RuntimeOwner, hydrating: bool) {
-        let mut state = self.lock();
-        let Some(entry) = state.entry.as_mut().filter(|e| &e.owner == owner) else {
-            return;
-        };
-        let next = match (entry.hydration, hydrating) {
-            (Hydration::Lapsed, _) => Hydration::Lapsed,
-            (_, true) => Hydration::Reading,
-            (_, false) => Hydration::Done,
-        };
-        if entry.hydration != next {
-            entry.hydration = next;
-            drop(state);
+        let settled = self.with(owner, |entry| {
+            let next = match (entry.hydration, hydrating) {
+                (Hydration::Lapsed, _) => Hydration::Lapsed,
+                (_, true) => Hydration::Reading,
+                (_, false) => Hydration::Done,
+            };
+            std::mem::replace(&mut entry.hydration, next) != next
+        });
+        if settled == Some(true) {
             self.changed.notify_all();
         }
     }
@@ -45,15 +44,17 @@ impl ConfigChannel {
         held: &[ConfigMutation],
         ready: impl FnOnce(&SessionConfig) -> bool,
     ) -> Option<(SessionConfigOverlay, bool)> {
-        let mut state = self.lock();
-        let entry = state.entry.as_mut().filter(|e| {
-            e.live && e.restore_pending && e.hydration != Hydration::Reading && &e.owner == owner
-        })?;
-        let overlay = entry.overlay.as_ref().filter(|o| ready(&o.config))?.clone();
-        entry.restore_pending = false;
-        entry.restoring = true;
-        entry.held = held.to_vec();
-        Some((overlay, entry.new_session))
+        self.with(owner, |entry| {
+            if !entry.live || !entry.restore_pending || entry.hydration == Hydration::Reading {
+                return None;
+            }
+            let overlay = entry.current().filter(|o| ready(&o.config))?.clone();
+            entry.restore_pending = false;
+            entry.restoring = true;
+            entry.held = held.to_vec();
+            Some((overlay, entry.new_session))
+        })
+        .flatten()
     }
     /// Waits, until `deadline`, while the runtime `owner` names has a
     /// restore pending and its session is still reading the options it
@@ -62,9 +63,9 @@ impl ConfigChannel {
     /// Returns at once otherwise. A session still reading at `deadline` has
     /// lapsed, and no restore waits for it again.
     pub fn wait_while_hydrating(&self, owner: &RuntimeOwner, deadline: Instant) {
-        let mut state = self.lock();
+        let mut state = lock(&self.entry);
         loop {
-            let Some(entry) = state.entry.as_mut().filter(|e| {
+            let Some(entry) = state.as_mut().filter(|e| {
                 e.live
                     && e.restore_pending
                     && e.hydration == Hydration::Reading

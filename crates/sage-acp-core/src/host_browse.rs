@@ -25,42 +25,23 @@ pub fn admit_browse_url(raw: &str) -> Option<String> {
         "::1" | "[::1]" => "[::1]",
         _ => return None,
     };
-    let path = parsed.path();
-    let query = parsed
-        .query()
-        .map(|query| format!("?{query}"))
-        .unwrap_or_default();
-    let fragment = parsed
-        .fragment()
-        .map(|fragment| format!("#{fragment}"))
-        .unwrap_or_default();
     Some(format!(
-        "{}://{host}:{port}{path}{query}{fragment}",
-        parsed.scheme()
+        "{}://{host}:{port}{}",
+        parsed.scheme(),
+        &parsed[url::Position::BeforePath..]
     ))
 }
 
 pub fn admitted_browse_href_from_tool(update: &Map<String, Value>) -> Option<String> {
-    let mut candidates = Vec::new();
-    if let Some(url) = update.get("url").and_then(Value::as_str) {
-        candidates.push(url);
-    }
-    if let Some(locations) = update.get("locations").and_then(Value::as_array) {
-        for location in locations.iter().take(8) {
-            if let Some(url) = location.get("url").and_then(Value::as_str) {
-                candidates.push(url);
-            }
-        }
-    }
-    if let Some(title) = update
-        .get("title")
-        .or_else(|| update.get("name"))
-        .and_then(Value::as_str)
-        && admit_browse_url(title).is_some()
-    {
-        candidates.insert(0, title);
-    }
-    candidates.into_iter().find_map(admit_browse_url)
+    let title = update.get("title").or_else(|| update.get("name"));
+    let locations = update.get("locations").and_then(Value::as_array);
+    let located = (locations.into_iter().flatten().take(8)).filter_map(|place| place.get("url"));
+    title
+        .into_iter()
+        .chain(update.get("url"))
+        .chain(located)
+        .filter_map(Value::as_str)
+        .find_map(admit_browse_url)
 }
 
 pub fn browse_tool_summary(

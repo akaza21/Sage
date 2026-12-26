@@ -1,13 +1,15 @@
 //! Durable `chat_lineage` queries and cold-fork external-session rebinding (`P2-1`, `P2-3`).
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_acp_protocol::{
     contract::{SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
     intent::ExternalId,
 };
 use sage_db::database::Database;
 
-use super::{StoreError, chat_change::ChatChange, store_error::ensure_one};
+use super::{
+    StoreError, chat_change::ChatChange, facts::parse, rows::Rows, store_error::ensure_one,
+};
 
 /// Durable parent lineage recorded when a Chat was forked (`P2-1`, `P2-3`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,11 +21,9 @@ pub struct ForkLineage {
 
 /// Returns true when `chat_id` still exists in durable ACP storage (`P3-2`).
 pub fn chat_exists(database: &Database, chat_id: &str) -> Result<bool, StoreError> {
-    let exists = database.read_connection().query_row(
-        "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
-        [chat_id],
-        |r| r.get(0),
-    )?;
+    let exists = database
+        .read_connection()
+        .one("SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)", [chat_id])?;
     Ok(exists)
 }
 
@@ -34,21 +34,16 @@ pub fn fork_lineage_for_child(
     child_chat_id: &SageChatId,
 ) -> Result<Option<ForkLineage>, StoreError> {
     let conn = database.connection();
-    conn.query_row(
+    conn.maybe::<(String, String, String)>(
         "SELECT parent_chat_id, source_session_id, source_turn_id FROM chat_lineage
          WHERE child_project_id=?1 AND child_chat_id=?2 AND relation='nativeFork' LIMIT 1",
         params![project_id.as_str(), child_chat_id.as_str()],
-        |r| <(String, String, String)>::try_from(r),
-    )
-    .optional()?
+    )?
     .map(|(parent, sess, turn)| {
         Ok(ForkLineage {
-            parent_chat_id: SageChatId::parse(parent)
-                .map_err(|_| StoreError::Corrupt("fork parent chat id"))?,
-            source_session_id: SageAgentSessionId::parse(sess)
-                .map_err(|_| StoreError::Corrupt("fork source session id"))?,
-            source_turn_id: SageTurnId::parse(turn)
-                .map_err(|_| StoreError::Corrupt("fork source turn id"))?,
+            parent_chat_id: parse(parent, SageChatId::parse, "fork parent chat id")?,
+            source_session_id: parse(sess, SageAgentSessionId::parse, "fork source session id")?,
+            source_turn_id: parse(turn, SageTurnId::parse, "fork source turn id")?,
         })
     })
     .transpose()
@@ -65,30 +60,23 @@ pub fn resolve_fork_lineage_chat(
     let conn = database.connection();
     let mut cur = chat_id.as_str().to_owned();
     for _ in 0..=4 {
-        let owned: Option<String> = conn
-            .query_row(
-                "SELECT h.session_id FROM chat_session_heads h
+        let owned: Option<String> = conn.maybe(
+            "SELECT h.session_id FROM chat_session_heads h
                  JOIN turns t ON t.session_id = h.session_id
                  WHERE h.project_id=?1 AND h.chat_id=?2 AND t.id=?3 LIMIT 1",
-                params![project_id.as_str(), &cur, turn_id.as_str()],
-                |r| r.get(0),
-            )
-            .optional()?;
+            params![project_id.as_str(), &cur, turn_id.as_str()],
+        )?;
         if let Some(sid) = owned {
             return Ok(Some((
                 SageChatId::parse(cur).map_err(|_| StoreError::Corrupt("fork chat id"))?,
-                SageAgentSessionId::parse(sid)
-                    .map_err(|_| StoreError::Corrupt("fork session id"))?,
+                parse(sid, SageAgentSessionId::parse, "fork session id")?,
             )));
         }
-        let next_parent: Option<String> = conn
-            .query_row(
-                "SELECT parent_chat_id FROM chat_lineage
+        let next_parent: Option<String> = conn.maybe(
+            "SELECT parent_chat_id FROM chat_lineage
                  WHERE child_project_id=?1 AND child_chat_id=?2 AND relation='nativeFork' LIMIT 1",
-                params![project_id.as_str(), &cur],
-                |r| r.get(0),
-            )
-            .optional()?;
+            params![project_id.as_str(), &cur],
+        )?;
         match next_parent {
             Some(p) => cur = p,
             None => break,
@@ -110,21 +98,17 @@ pub fn rebind_fork_external_session(
 ) -> Result<SageAgentSessionId, StoreError> {
     let mut conn = database.connection();
     let tx = conn.transaction()?;
-    let own_turns: i64 = tx.query_row(
+    let own_turns: i64 = tx.one(
         "SELECT COUNT(*) FROM turns WHERE session_id=?1",
         [session_id.as_str()],
-        |r| r.get(0),
     )?;
     if own_turns > 0 {
         return Err(StoreError::Conflict("forkRebind"));
     }
-    let active_head: Option<String> = tx
-        .query_row(
-            "SELECT session_id FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2 LIMIT 1",
-            params![project_id.as_str(), chat_id.as_str()],
-            |r| r.get(0),
-        )
-        .optional()?;
+    let active_head: Option<String> = tx.maybe(
+        "SELECT session_id FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2 LIMIT 1",
+        params![project_id.as_str(), chat_id.as_str()],
+    )?;
     if active_head
         .as_deref()
         .is_some_and(|head| head != session_id.as_str())
@@ -132,23 +116,20 @@ pub fn rebind_fork_external_session(
         return Err(StoreError::Conflict("forkRebind"));
     }
     let (old_state, existing_ext): (String, Option<String>) = tx
-        .query_row(
+        .maybe(
             "SELECT state,external_session_id
              FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND residency='cold'",
             params![session_id.as_str(), project_id.as_str(), chat_id.as_str()],
-            |r| r.try_into(),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("forkRebind"))?;
     if existing_ext.as_deref() == Some(external_session_id.as_str())
         && !matches!(old_state.as_str(), "closed" | "failed" | "incompatible")
     {
         return Ok(session_id.clone());
     }
-    let has_lineage: bool = tx.query_row(
+    let has_lineage: bool = tx.one(
         "SELECT EXISTS(SELECT 1 FROM chat_lineage WHERE child_chat_id=?1)",
         [chat_id.as_str()],
-        |r| r.get(0),
     )?;
     if old_state != "ready" || !has_lineage {
         return Err(StoreError::Conflict("forkRebind"));

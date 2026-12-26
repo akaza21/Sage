@@ -1,9 +1,11 @@
 mod chat_turns;
 mod project_with_chat;
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chat_turns::{loaded, turn};
 use gpui::{
     AppContext as _, Entity, Hsla, Modifiers, TestAppContext, VisualTestContext, point, px,
@@ -13,14 +15,15 @@ use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
-    SageServerRequestId,
+    SageRootId, SageServerRequestId,
 };
 use sage_acp_protocol::intent::session_event::{
     SessionNotice, SessionNoticeLevel, UsageLimitNotice,
 };
 use sage_acp_protocol::intent::{
-    BindingId, CapabilitySnapshotV1, ImageMediaType, PermissionOptionKind, RewindCapability,
-    RewindEffects, RewindTargets, ToolCategory,
+    BindingId, CapabilitySnapshotV1, ImageMediaType, ImageSource, PermissionOptionKind,
+    RewindCapability, RewindEffects, RewindTargets, SafeResourceLocation, SafeResourceRef,
+    ToolCategory,
 };
 use sage_acp_protocol::lifecycle::{
     Residency, ServerRequestState, SessionState, ToolState, TurnState, TurnTerminalReason,
@@ -31,7 +34,7 @@ use sage_acp_store::{
     AcpChatPage, ItemContent, PENDING_CAPABILITIES_JSON, PermissionRequestSource, PlanEntry,
     PlanEntryState, SessionProjection, TextRole, ToolPresentation, TurnProjection, hex_digest,
 };
-use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_domain::harness::HarnessDefinition;
 use sage_gpui::agent::artifact_surface::merge_chat_artifacts;
 use sage_gpui::agent::selectable_md::{
@@ -317,6 +320,12 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
     let with_match = text.replacen("Notes", "Zebra", 1);
     update_turns(&state, vcx, with_text(&page, &with_match));
     assert!((text_top(vcx) - before).abs() < 24.0);
+
+    vcx.simulate_keystrokes(&["backspace"; 5].join(" "));
+    find(vcx, "routing");
+    let at_the_first = text_top(vcx);
+    vcx.simulate_keystrokes("shift-enter");
+    assert!(text_top(vcx) < at_the_first - 1_000.0);
 }
 
 #[gpui::test]
@@ -356,9 +365,11 @@ fn a_diagram_that_gets_its_size_late_never_moves_the_text_below_it(cx: &mut Test
     panic!("the diagram was never drawn");
 }
 
-fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32) {
+fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32, role: &str) {
     let (project, chat) = (page.project_id.as_str(), page.chat_id.as_str());
-    let message = r#"{"kind":"text","payload":{"role":"user","text":"A message of the history"}}"#;
+    let message = format!(
+        r#"{{"kind":"text","payload":{{"role":"{role}","text":"A message of the history"}}}}"#
+    );
     let conn = rt.database().write_connection().unwrap();
     conn.execute_batch(&format!(
         "PRAGMA foreign_keys=OFF;
@@ -390,7 +401,7 @@ fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32) {
 #[gpui::test]
 fn scrolling_through_a_long_history_never_jumps(cx: &mut TestAppContext) {
     let (_folder, rt, page) = empty_chat();
-    add_finished_turns(&rt, &page, 150);
+    add_finished_turns(&rt, &page, 150, "user");
     let page = rt
         .load_chat_page(page.project_id.as_str(), page.chat_id.as_str())
         .unwrap();
@@ -463,9 +474,40 @@ fn scrolling_through_a_long_history_never_jumps(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn page_keys_work_after_the_message_you_clicked_is_unloaded(cx: &mut TestAppContext) {
+    let (_folder, rt, page) = empty_chat();
+    add_finished_turns(&rt, &page, 150, "assistant");
+    let page = rt
+        .load_chat_page(page.project_id.as_str(), page.chat_id.as_str())
+        .unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let clicked = "md-primary-item-turn-150";
+    let text = vcx.debug_bounds(clicked).unwrap().origin;
+    vcx.simulate_click(text + point(px(20.0), px(8.0)), Modifiers::none());
+    for _ in 0..60 {
+        if vcx.debug_bounds("jump-latest-primary").is_none() {
+            wheel(vcx, 6_000.0);
+            settle(vcx);
+        }
+    }
+    assert!(vcx.debug_bounds("jump-latest-primary").is_some());
+    assert_eq!(vcx.debug_bounds(clicked), None);
+    let shown = (1..=150).find_map(|turn| {
+        let row: &'static str = format!("turn-row-turn-{turn}").leak();
+        let top = vcx.debug_bounds(row)?.top();
+        (top > px(80.0)).then_some((row, top))
+    });
+    let (row, before) = shown.unwrap();
+    vcx.simulate_keystrokes("pagedown");
+    settle(vcx);
+    let after = vcx.debug_bounds(row).map(|row| row.top());
+    assert!(after.is_none_or(|after| after < before - px(100.0)));
+}
+
+#[gpui::test]
 fn a_mark_for_every_message_you_sent_leads_to_it(cx: &mut TestAppContext) {
     let (_folder, rt, page) = empty_chat();
-    add_finished_turns(&rt, &page, 150);
+    add_finished_turns(&rt, &page, 150, "user");
     let page = rt.load_chat_page(page.project_id.as_str(), page.chat_id.as_str());
     let (state, vcx) = show_chat(cx, rt, page.unwrap());
     vcx.update(|_, cx| {
@@ -859,7 +901,7 @@ fn fork_and_rewind_are_offered_only_where_they_can_work() {
 #[gpui::test]
 fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut TestAppContext) {
     let (_folder, rt, mut page) = empty_chat();
-    add_finished_turns(&rt, &page, 1);
+    add_finished_turns(&rt, &page, 1, "user");
     let edit = ItemContent::ToolCall {
         presentation: ToolPresentation::Edit {
             label: words("Edit src/lib.rs"),
@@ -911,6 +953,8 @@ fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut T
     page.current_session_id = Some(answered.session_id.clone());
     page.sessions = session(REWINDS_EVERYTHING);
     page.turns = BoundedVec::new("turns", vec![answered.clone()]).unwrap();
+    let later = (2..=20).map(|at| turn(&page, at, TurnState::Completed, Vec::new()));
+    let turns = later.rev().chain([answered.clone()]).collect();
     let chat = page.chat_id.as_str().to_owned();
     let (state, vcx) = show_chat(cx, rt, page);
     vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
@@ -929,6 +973,19 @@ fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut T
             .iter()
             .all(|choice| vcx.debug_bounds(choice).is_some())
     );
+    update_turns(&state, vcx, turns);
+    for width in [360.0, 720.0] {
+        vcx.simulate_resize(gpui::size(px(width), px(760.0)));
+        settle(vcx);
+        let shown = vcx.debug_bounds("chat-pane-primary").unwrap();
+        for part in ["rewind-menu-primary-turn-1", choices[0], choices[1]] {
+            let part = vcx.debug_bounds(part).unwrap();
+            assert!(
+                shown.contains(&part.origin) && shown.contains(&part.bottom_right()),
+                "{width}: {part:?} in {shown:?}"
+            );
+        }
+    }
     vcx.simulate_keystrokes("escape");
     settle(vcx);
     assert!(
@@ -973,6 +1030,43 @@ fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut T
     let before = state.read_with(vcx, shown);
     click(vcx, "fork-a-primary-turn-1");
     assert_eq!(state.read_with(vcx, shown), before);
+}
+
+#[gpui::test]
+fn every_picture_of_a_chat_with_many_pictures_is_shown(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    let page = saved.runtime.load_chat_page(&saved.project.id, &saved.chat);
+    let page = page.unwrap();
+    let root = SageRootId::parse(saved.project.roots[0].id.clone()).unwrap();
+    let looks_at_pictures = |ordinal: u64| {
+        let pictures = (0..13).map(|at| {
+            let name = format!("picture-{ordinal}-{at}.png");
+            std::fs::write(saved.folder.join("repo").join(&name), &name).unwrap();
+            let resource = SafeResourceRef::new(root.clone(), name).unwrap();
+            SafeResourceLocation::Resource { resource }
+        });
+        let look = ItemContent::ToolCall {
+            presentation: ToolPresentation::ImageView {
+                label: words("Viewed pictures"),
+                resources: BoundedVec::new("resources", pictures.collect()).unwrap(),
+            },
+            input_summary: None,
+            output_summary: None,
+        };
+        let done = Some(ToolState::Completed);
+        turn(&page, ordinal, TurnState::Completed, vec![(done, look)])
+    };
+    let mut page = page.clone();
+    page.turns = BoundedVec::new("turns", (1..5).map(looks_at_pictures).collect()).unwrap();
+    let (state, vcx) = show_chat(cx, saved.runtime, page);
+    wait_while("the pictures of the last turn are shown", || {
+        settle(vcx);
+        click(vcx, "img-thumb-primary-turn-4-0");
+        state.update(vcx, |s, _| {
+            let shown = s.lightbox.take().unwrap().images;
+            shown.len() != 13 || shown.iter().any(|picture| picture.decoded.is_none())
+        })
+    });
 }
 
 struct FakeCodex {
@@ -1054,6 +1148,8 @@ rl.on('line', (line) => {{
     if (mode !== 'silent_models') send(models);
   }} else if (msg.method === 'thread/goal/get') {{
     send({{ id: msg.id, result: {{ goal: null }} }});
+  }} else if (msg.method === 'thread/start' && mode === 'signed_out') {{
+    send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
   }} else if (msg.method === 'thread/start') {{
     send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: runs() }} }});
   }} else if (msg.method === 'thread/fork') {{
@@ -1186,6 +1282,12 @@ rl.on('line', (line) => {{
         std::fs::write(self.base.join("mode.txt"), mode).unwrap();
     }
 
+    fn set_version(&self, from: &str, to: &str) {
+        let program = (self.base).join("bin/node_modules/@openai/codex/bin/codex.js");
+        let script = std::fs::read_to_string(&program).unwrap();
+        std::fs::write(program, script.replace(from, to)).unwrap();
+    }
+
     fn rpc_log(&self) -> String {
         std::fs::read_to_string(self.base.join("rpc.jsonl")).unwrap_or_default()
     }
@@ -1213,15 +1315,17 @@ rl.on('line', (line) => {{
         {
             std::thread::sleep(Duration::from_millis(20));
         }
-        rt.settings()
-            .set_harness_override(
-                "codex",
-                Some(self.codex_bin.to_str().unwrap()),
-                Some(self.base.join("codex-home").to_str().unwrap()),
-            )
-            .unwrap();
-        rt.rediscover_harnesses_blocking();
+        self.choose_config_dir(&rt, "codex-home");
         rt
+    }
+
+    fn choose_config_dir(&self, rt: &BackendRuntime, name: &str) {
+        let folder = self.base.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (program, folder) = (self.codex_bin.to_str(), folder.to_str());
+        let saved = rt.settings().set_harness_override("codex", program, folder);
+        saved.unwrap();
+        rt.rediscover_harnesses_blocking();
     }
 
     fn chat_with_one_turn(&self, rt: &BackendRuntime) -> (String, String) {
@@ -1425,7 +1529,10 @@ fn show_chat(
         s
     });
     let shown = state.clone();
-    let (_, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(shown, w, cx));
+    let (_, vcx) = cx.add_window_view(move |w, cx| {
+        let view = cx.new(|cx| WorkbenchView::new(shown, w, cx));
+        gpui_component::Root::new(view, w, cx)
+    });
     settle(vcx);
     (state, vcx)
 }
@@ -1440,6 +1547,17 @@ fn current_session(rt: &BackendRuntime, project: &str, chat: &str) -> SessionPro
 fn latest_turn(rt: &BackendRuntime, project: &str, chat: &str) -> TurnProjection {
     let page = rt.load_chat_page(project, chat).unwrap();
     page.turns.as_slice()[0].clone()
+}
+
+fn send_error(events: &mut tokio::sync::broadcast::Receiver<BackendEvent>) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(Instant::now() < deadline, "the send did not fail");
+        match events.try_recv() {
+            Ok(BackendEvent::SendFailed { error, .. }) => break error,
+            _ => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
 }
 
 fn codex_prompt(project: &str, chat: &str, effort: Option<&str>, text: &str) -> SendPromptRequest {
@@ -1637,6 +1755,115 @@ fn keys_and_selected_text_survive_scrolling_far_away_in_a_long_chat(cx: &mut Tes
     vcx.simulate_keystrokes("end");
     rest(vcx);
     assert_eq!(selected(vcx), all);
+}
+
+#[gpui::test]
+fn the_first_drag_in_the_other_chat_of_a_split_selects_its_text(cx: &mut TestAppContext) {
+    let (_folder, rt, page) = empty_chat();
+    let project = page.project_id.as_str().to_owned();
+    let first = page.chat_id.as_str().to_owned();
+    let second = rt.create_chat(&project).unwrap();
+    let other = rt.load_chat_page(&project, &second).unwrap();
+    let answered = |page: &AcpChatPage, ordinal| {
+        let said = says(TextRole::Assistant, "Made both files.");
+        turn(page, ordinal, TurnState::Completed, vec![(None, said)])
+    };
+    let shown = loaded(
+        other.clone(),
+        vec![answered(&other, 2), answered(&other, 1)],
+    );
+    let mut page = page;
+    page.turns = BoundedVec::new("turns", vec![answered(&page, 1)]).unwrap();
+    let (state, vcx) = show_chat(cx, rt, page);
+    state.update(vcx, |state, cx| {
+        state.chat_pages.insert(second.clone(), shown);
+        state.split_chats = Some(AgentChatSplit {
+            project_id: project,
+            primary_chat_id: first,
+            secondary_chat_id: second,
+            split_percent: 50,
+        });
+        cx.notify();
+    });
+    settle(vcx);
+    let scopes = [ChatScopeSlot::Primary, ChatScopeSlot::Secondary].map(SelectionScope::ChatPane);
+    let selected = |vcx: &VisualTestContext| {
+        let text = |scope| vcx.read(|cx| ActiveSelectionScope::selected_text_in_scope(scope, cx).0);
+        scopes.map(text)
+    };
+    let drag = |vcx: &mut VisualTestContext, text: &'static str, above: f32| {
+        let text = vcx.debug_bounds(text).unwrap().origin;
+        let held = Some(gpui::MouseButton::Left);
+        vcx.simulate_mouse_move(text + point(px(1.0), px(8.0)), None, Modifiers::none());
+        settle(vcx);
+        let before = selected(vcx);
+        let from = text + point(px(1.0), px(8.0 - above));
+        vcx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+        for x in [40.0, 250.0] {
+            vcx.simulate_mouse_move(text + point(px(x), px(8.0)), held, Modifiers::none());
+        }
+        let to = text + point(px(250.0), px(8.0));
+        vcx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+        settle(vcx);
+        before
+    };
+    let (none, all) = (String::new(), "Made both files.".to_owned());
+    drag(vcx, "md-primary-item-1-0", 0.0);
+    assert_eq!(selected(vcx), [all.clone(), none.clone()]);
+    let before = drag(vcx, "md-secondary-item-1-0", 0.0);
+    assert_eq!(before, [all.clone(), none.clone()], "pointing keeps it");
+    assert_eq!(selected(vcx), [none.clone(), all.clone()]);
+
+    let text = vcx.debug_bounds("md-secondary-item-1-0").unwrap().top();
+    let above = text + px(14.0) - vcx.debug_bounds("chat-scope-secondary").unwrap().top();
+    let above = f32::from(above);
+    drag(vcx, "md-primary-item-1-0", 0.0);
+    drag(vcx, "md-secondary-item-1-0", above);
+    assert_eq!(selected(vcx), [none.clone(), none.clone()], "never in both");
+    click(vcx, "chat-scope-primary");
+    drag(vcx, "md-secondary-item-1-0", above);
+    assert_eq!(selected(vcx), [none, all], "from above the transcript");
+}
+
+#[gpui::test]
+fn a_quick_drag_quotes_all_the_words_and_knows_which_ones_they_are(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let answer =
+        "Made both files.\n\nMade **both** files.\n\n- **Made both** files.\n\nMade both files.";
+    let said = vec![(None, says(TextRole::Assistant, answer))];
+    let answered = turn(&page, 1, TurnState::Completed, said);
+    page.turns = BoundedVec::new("turns", vec![answered]).unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let text = vcx.debug_bounds("md-primary-item-1-0").unwrap();
+    let mut quoted = Vec::new();
+    for y in (4..f32::from(text.size.height) as i32).step_by(6) {
+        let at = |x: f32| text.origin + point(px(x), px(y as f32));
+        let held = Some(gpui::MouseButton::Left);
+        vcx.simulate_mouse_down(at(1.0), gpui::MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_move(at(40.0), held, Modifiers::none());
+        settle(vcx);
+        let moved = gpui::MouseMoveEvent {
+            position: at(400.0),
+            pressed_button: held,
+            ..Default::default()
+        };
+        let released = gpui::MouseUpEvent {
+            position: at(400.0),
+            click_count: 1,
+            ..Default::default()
+        };
+        vcx.update(|window, cx| {
+            window.dispatch_event(gpui::PlatformInput::MouseMove(moved), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(released), cx);
+        });
+        settle(vcx);
+        if let Some(capture) = vcx.read(ActiveSelectionScope::last_capture) {
+            quoted.push((capture.selected_text, capture.occurrence));
+        }
+    }
+    quoted.dedup();
+    let places = [0, 2, 3, 1].map(|nth| ("Made both files.".to_owned(), Some(nth)));
+    assert_eq!(quoted, places);
 }
 
 #[gpui::test]
@@ -2269,6 +2496,81 @@ fn an_agent_that_ignores_stop_or_dies_never_holds_the_chat() {
 }
 
 #[test]
+fn a_chat_waits_for_an_update_when_its_agent_is_older_than_before() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    drop(rt);
+
+    let current = sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+    codex.set_version(current, "0.147.0");
+    let rt = codex.open_runtime();
+    let mut events = rt.subscribe();
+    send(&rt, &project, &chat, "second");
+    let error = send_error(&mut events);
+    let used = format!("was last used with version {current} of its agent");
+    assert!(
+        error.contains(&used) && error.contains("0.147.0"),
+        "{error}"
+    );
+    assert!(error.contains("Update the agent"), "{error}");
+    drop(rt);
+
+    codex.set_version("0.147.0", current);
+    let rt = codex.open_runtime();
+    send(&rt, &project, &chat, "second");
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert_eq!(codex.sent_turns()[1]["threadId"], "thr-parent");
+    assert!(page.session_notices.is_empty());
+}
+
+#[test]
+fn a_chat_that_never_started_begins_with_the_agent_installed_now() {
+    let codex = FakeCodex::install();
+    let current = sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+    for (before, after) in [(current, "0.175.0"), ("0.175.0", current)] {
+        let rt = codex.open_runtime_in(before);
+        let project = rt.create_project(&codex.base.join("repo")).unwrap();
+        let project = project.project.unwrap().id;
+        let chat = rt.create_chat(&project).unwrap();
+        codex.set_mode("signed_out");
+        let mut events = rt.subscribe();
+        send(&rt, &project, &chat, "first");
+        assert!(send_error(&mut events).contains("needs sign-in"));
+        drop(rt);
+
+        codex.set_version(before, after);
+        codex.set_mode("ok");
+        let rt = codex.open_runtime_in(before);
+        send(&rt, &project, &chat, "first");
+        let page = codex.wait_turn_complete(&rt, &project, &chat, 1);
+        assert!(page.session_notices.is_empty());
+        assert_eq!(page.turns.as_slice().len(), 1);
+        assert_eq!(codex.sent_turns().last().unwrap()["effort"], "high");
+    }
+}
+
+#[test]
+fn a_chat_waits_for_the_config_directory_it_was_used_with() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    drop(rt);
+
+    let rt = codex.open_runtime();
+    codex.choose_config_dir(&rt, "other-home");
+    let mut events = rt.subscribe();
+    send(&rt, &project, &chat, "second");
+    let error = send_error(&mut events);
+    assert!(error.contains("another config directory"), "{error}");
+
+    codex.choose_config_dir(&rt, "codex-home");
+    send(&rt, &project, &chat, "second");
+    codex.wait_turn_complete(&rt, &project, &chat, 2);
+    assert_eq!(codex.sent_turns()[1]["threadId"], "thr-parent");
+}
+
+#[test]
 fn a_conversation_that_cannot_be_reopened_says_so_and_keeps_trying() {
     for failure in ["damaged", "stops_while_loading"] {
         let codex = FakeCodex::install();
@@ -2279,14 +2581,7 @@ fn a_conversation_that_cannot_be_reopened_says_so_and_keeps_trying() {
         codex.set_mode(failure);
         let mut events = rt.subscribe();
         send(&rt, &project, &chat, "second");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let error = loop {
-            assert!(Instant::now() < deadline, "{failure}: the send failed");
-            match events.try_recv() {
-                Ok(BackendEvent::SendFailed { error, .. }) => break error,
-                _ => std::thread::sleep(Duration::from_millis(10)),
-            }
-        };
+        let error = send_error(&mut events);
         assert!(
             error.contains("The agent could not reopen this conversation. Send again to retry"),
             "{failure}: {error}"
@@ -2493,6 +2788,44 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
             assert!(top > shown_above, "{part} is out of order while {state:?}");
             shown_above = top;
         }
+    }
+}
+
+#[gpui::test]
+fn commands_and_tools_named_in_any_language_are_shown(cx: &mut TestAppContext) {
+    let command = ToolPresentation::Execute {
+        label: words("cd été"),
+        display_command: None,
+        cwd: None,
+        exit_code: Some(0),
+        output_tail: None,
+        output_truncated: false,
+        output_head: None,
+        output_total_bytes: None,
+        output_omitted_bytes: None,
+        output_omitted_lines: None,
+        output_spill: None,
+        resources: BoundedVec::default(),
+        activity: Default::default(),
+    };
+    let other = ToolPresentation::Other {
+        label: words("git add été"),
+        raw_kind: None,
+    };
+    for presentation in [command, other] {
+        let (_folder, rt, mut page) = empty_chat();
+        let tool = ItemContent::ToolCall {
+            presentation,
+            input_summary: None,
+            output_summary: None,
+        };
+        let said = vec![(None, says(TextRole::User, "Go on")), (None, tool)];
+        let shown = turn(&page, 1, TurnState::Completed, said);
+        page.turns = BoundedVec::new("turns", vec![shown]).unwrap();
+        let (_, vcx) = show_chat(cx, rt, page);
+        click(vcx, "turn-work-hdr:closed:Worked for 3s · 1 action");
+        let opened = vcx.debug_bounds("turn-work-hdr:open:Worked for 3s · 1 action");
+        assert!(opened.is_some());
     }
 }
 
@@ -3001,6 +3334,94 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             let left = !asks_for_answer(vcx);
             assert!(left, "the message leaves with the question");
         }
+    }
+}
+
+#[gpui::test]
+fn a_picture_an_agent_reads_is_shown_once(cx: &mut TestAppContext) {
+    let ProjectWithChat {
+        folder,
+        runtime: rt,
+        project,
+        chat,
+    } = ProjectWithChat::new();
+    let mut page = rt.load_chat_page(&project.id, &chat).unwrap();
+    let read = |name: &str| {
+        let file = SafeResourceLocation::Resource {
+            resource: SafeResourceRef {
+                root_id: SageRootId::parse(&project.roots[0].id).unwrap(),
+                relative_path: words(name),
+            },
+        };
+        let presentation = ToolPresentation::Read {
+            label: words(name),
+            resources: BoundedVec::new("resources", vec![file]).unwrap(),
+            line_start: None,
+            line_end: None,
+        };
+        ItemContent::ToolCall {
+            presentation,
+            input_summary: None,
+            output_summary: None,
+        }
+    };
+    let picture = |bytes: &[u8]| ItemContent::Image {
+        media_type: ImageMediaType::Png,
+        data_url: words(&format!("data:image/png;base64,{}", STANDARD.encode(bytes))),
+        source: ImageSource::Agent,
+    };
+    let turns = [(1, 1), (2, 30)].map(|(ordinal, files)| {
+        let mut contents = Vec::new();
+        for at in 0..=files {
+            let shade = (ordinal * 40 + at) as u8;
+            let png = sage_workbench_store::encode_bgra_png(8, 8, &[shade; 8 * 8 * 4]).unwrap();
+            if at < files {
+                let name = format!("shot-{ordinal}-{at}.png");
+                std::fs::write(folder.join("repo").join(&name), &png).unwrap();
+                contents.push((Some(ToolState::Completed), read(&name)));
+            }
+            contents.push((None, picture(&png)));
+        }
+        turn(&page, ordinal, TurnState::Completed, contents)
+    });
+    page.turns = BoundedVec::new("turns", turns.to_vec()).unwrap();
+    let (_, vcx) = show_chat(cx, rt, page);
+    settle(vcx);
+    for (last, after) in [
+        ("img-thumb-primary-turn-1-1", "img-thumb-primary-turn-1-2"),
+        ("img-thumb-primary-turn-2-15", "img-thumb-primary-turn-2-16"),
+    ] {
+        assert!(vcx.debug_bounds(last).is_some(), "{last}");
+        assert!(vcx.debug_bounds(after).is_none(), "{after}");
+    }
+    let shown = "img-count-primary-turn-2-16-of-31";
+    assert!(vcx.debug_bounds(shown).is_some());
+}
+
+#[gpui::test]
+fn a_second_click_on_an_answer_does_nothing(cx: &mut TestAppContext) {
+    for answer in [PermissionDecision::AllowOnce, PermissionDecision::DENY] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let (project, chat) = codex.chat_that_is_asked(&rt, "asks");
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        let target = (page.turns.as_slice().iter())
+            .flat_map(|turn| turn.items.as_slice())
+            .find_map(PermissionTarget::from_item)
+            .unwrap();
+        let (state, vcx) = show_chat(cx, rt.clone(), page);
+        let click = |vcx: &mut VisualTestContext| {
+            state.update(vcx, |s, cx| {
+                s.answer_request(&target, answer.clone(), None, cx)
+            })
+        };
+        let first = RefCell::new(click(vcx).unwrap());
+        settle_while(vcx, "the answer arrives", || {
+            first.borrow_mut().try_recv() != Ok(true)
+        });
+        assert!(click(vcx).is_none());
+        settle(vcx);
+        state.read_with(vcx, |s, _| assert!(s.toasts.is_empty(), "{answer:?}"));
     }
 }
 

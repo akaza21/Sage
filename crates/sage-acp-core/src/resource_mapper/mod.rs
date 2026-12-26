@@ -64,10 +64,7 @@ impl NativeResourceMapper {
     pub fn new(
         roots: impl IntoIterator<Item = ConfiguredResourceRoot>,
     ) -> Result<Self, ResourceMapError> {
-        let mut canonical_roots = Vec::new();
-        canonical_roots
-            .try_reserve_exact(MAX_PROJECT_ROOTS)
-            .map_err(|_| ResourceMapError::RootPathBytes)?;
+        let mut canonical_roots: Vec<CanonicalRoot> = Vec::new();
         let mut retained_path_bytes = 0usize;
 
         for configured in roots {
@@ -159,16 +156,19 @@ impl NativeResourceMapper {
         Ok(resource)
     }
 
+    fn root(&self, resource: &SafeResourceRef) -> Option<&CanonicalRoot> {
+        self.roots
+            .iter()
+            .find(|root| root.root_id == resource.root_id)
+    }
+
     fn root_for(&self, actual: &Path) -> Result<&CanonicalRoot, ResourceMapError> {
-        let mut selected = None;
-        for (index, root) in self.roots.iter().enumerate() {
-            if actual.strip_prefix(&root.native_root).is_ok() && selected.replace(index).is_some() {
-                return Err(ResourceMapError::AmbiguousRoot);
-            }
+        let mut holding = (self.roots.iter()).filter(|root| actual.starts_with(&root.native_root));
+        match (holding.next(), holding.next()) {
+            (Some(root), None) => Ok(root),
+            (Some(_), Some(_)) => Err(ResourceMapError::AmbiguousRoot),
+            _ => Err(ResourceMapError::ForeignPath),
         }
-        selected
-            .map(|index| &self.roots[index])
-            .ok_or(ResourceMapError::ForeignPath)
     }
 }
 
@@ -243,23 +243,12 @@ fn canonical_relative_path(relative: &Path) -> Result<String, ResourceMapError> 
         let Component::Normal(value) = component else {
             return Err(ResourceMapError::InvalidResource);
         };
-        let value = value.to_str().ok_or(ResourceMapError::InvalidResource)?;
-        let separator = usize::from(!result.is_empty());
-        let next_len = result
-            .len()
-            .checked_add(separator)
-            .and_then(|bytes| bytes.checked_add(value.len()))
-            .filter(|bytes| *bytes <= limit)
-            .ok_or(ResourceMapError::InvalidResource)?;
-        result
-            .try_reserve_exact(next_len - result.len())
-            .map_err(|_| ResourceMapError::InvalidResource)?;
-        if separator == 1 {
+        if !result.is_empty() {
             result.push('/');
         }
-        result.push_str(value);
+        result.push_str(value.to_str().ok_or(ResourceMapError::InvalidResource)?);
     }
-    if result.is_empty() {
+    if result.is_empty() || result.len() > limit {
         return Err(ResourceMapError::InvalidResource);
     }
     Ok(result)

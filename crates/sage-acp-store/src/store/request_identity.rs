@@ -5,40 +5,42 @@ use sage_core::limits::LIMITS;
 
 use super::{
     StoreError,
-    facts::{hex_digest, turn_params},
+    facts::hex_digest,
+    rows::{Rows, row},
     sessions::valid_digest,
-    store_error::require,
+    store_error::{at_most_one, require},
+    turn_admission::turn_is_live,
 };
 
-pub(super) struct RequestRow {
-    id: String,
-    project_id: String,
-    chat_id: String,
-    session_id: String,
-    turn_id: String,
-    runtime_epoch: i64,
-    binding_digest: String,
-    external_id: String,
-    kind: String,
-    payload_digest: String,
-    payload_json: String,
-    pub(super) state: String,
-    pub(super) revision: i64,
+row! {
+    pub(super) struct RequestRow {
+        id: String,
+        project_id: String,
+        chat_id: String,
+        session_id: String,
+        turn_id: String,
+        runtime_epoch: i64,
+        binding_digest: String,
+        external_id: String,
+        kind: String,
+        payload_digest: String,
+        payload_json: String,
+        pub(super) state: String,
+        pub(super) revision: i64,
+    }
 }
 
 pub(super) fn find(
     connection: &rusqlite::Connection,
     intent: &PermissionIntent,
 ) -> Result<Option<RequestRow>, StoreError> {
-    let mut statement = connection.prepare(
+    let matches = connection.rows(
         "SELECT id,project_id,chat_id,session_id,turn_id,runtime_epoch,binding_digest,
                 external_request_id,kind,payload_digest,normalized_payload_json,state,revision
          FROM server_requests WHERE id=?1 OR (
            binding_digest=?2 AND session_id=?3 AND runtime_epoch=?4
            AND external_request_id=?5 AND kind=?6
          ) ORDER BY id LIMIT 2",
-    )?;
-    let rows = statement.query_map(
         params![
             intent.request_id.as_str(),
             intent.binding_digest,
@@ -47,32 +49,8 @@ pub(super) fn find(
             intent.external_request_id.as_str(),
             intent.kind.as_str()
         ],
-        |row| {
-            Ok(RequestRow {
-                id: row.get(0)?,
-                project_id: row.get(1)?,
-                chat_id: row.get(2)?,
-                session_id: row.get(3)?,
-                turn_id: row.get(4)?,
-                runtime_epoch: row.get(5)?,
-                binding_digest: row.get(6)?,
-                external_id: row.get(7)?,
-                kind: row.get(8)?,
-                payload_digest: row.get(9)?,
-                payload_json: row.get(10)?,
-                state: row.get(11)?,
-                revision: row.get(12)?,
-            })
-        },
     )?;
-    let mut matches = Vec::with_capacity(2);
-    for row in rows {
-        matches.push(row?);
-    }
-    if matches.len() > 1 {
-        return Err(StoreError::Conflict("requestIdentity"));
-    }
-    Ok(matches.pop())
+    at_most_one(matches, "requestIdentity")
 }
 
 pub(super) fn verify(row: &RequestRow, intent: &PermissionIntent) -> Result<(), StoreError> {
@@ -97,20 +75,13 @@ pub(super) fn verify_owner(
     transaction: &Transaction<'_>,
     intent: &PermissionIntent,
 ) -> Result<(), StoreError> {
-    let valid: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns t
-         JOIN agent_sessions s ON s.id=t.session_id
-         JOIN session_runtime_epochs e ON e.session_id=t.session_id
-           AND e.runtime_epoch=t.runtime_epoch
-         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
-           AND t.runtime_epoch=?5 AND s.binding_digest=?6 AND s.state IN ('ready','active')
-           AND e.state='running' AND t.state NOT IN (
-             'completed','interrupted','cancelled','failed','deliveryUnknown'
-           ))",
-        turn_params![intent, intent.binding_digest],
-        |row| row.get(0),
+    let live = turn_is_live(
+        transaction,
+        &intent.owner,
+        intent.turn_id.as_str(),
+        Some(&intent.binding_digest),
     )?;
-    require(valid, "requestOwner")
+    require(live, "requestOwner")
 }
 
 pub(super) fn validate_payload(intent: &PermissionIntent) -> Result<(), StoreError> {
