@@ -196,11 +196,14 @@ pub fn render_markdown_with_mermaid(
     let mut diagrams = 0..;
     let mut diagram = |idx: usize, source: &str, is_svg: bool| {
         let (tag, anchor) = if is_svg { ("s", "svg") } else { ("m", "mmd") };
-        let options =
-            DiagramCanvasOptions::inline_chat(format!("{id_prefix}-{tag}{idx}"), source, is_svg);
+        let find = find_ctx.as_ref();
+        let options = DiagramCanvasOptions {
+            scrolls_in: find.map(|find| (scope, find.scroll_handle.clone())),
+            ..DiagramCanvasOptions::inline_chat(format!("{id_prefix}-{tag}{idx}"), source, is_svg)
+        };
         let card = render_diagram_canvas_with_options(options, state.clone(), p);
         let number = diagrams.next().unwrap_or(0);
-        let Some(find) = &find_ctx else {
+        let Some(find) = find else {
             return card;
         };
         let anchor = format!("{}-{anchor}-{number}", find.item_id);

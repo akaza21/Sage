@@ -2,6 +2,7 @@ mod answers;
 mod content;
 mod panel;
 mod pull_requests;
+mod reply;
 mod shown;
 
 use std::time::{Duration, Instant};
@@ -16,8 +17,8 @@ use sage_domain::resource::ResourceRef;
 use self::answers::Reading;
 pub(super) use self::panel::width_beside_page;
 use self::shown::Shown;
-use crate::requests::{RequestChoice, typed_answer};
-use crate::state::{HeldAnswer, SurfacePage, WorkbenchState};
+use crate::requests::RequestChoice;
+use crate::state::{SurfacePage, WorkbenchState};
 
 const QUICK_STEP: Duration = Duration::from_millis(150);
 const FADE_OUT: Duration = Duration::from_millis(70);
@@ -45,6 +46,8 @@ pub(super) struct Peek {
     pick_task: Option<Task<()>>,
     reply: Entity<TextareaState>,
     draft: String,
+    reply_to: Option<String>,
+    is_typed: bool,
     reply_error: Option<String>,
     reading: Reading,
     slides: bool,
@@ -77,7 +80,7 @@ impl Peek {
                 cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
                 cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
-                        InputEvent::Change => this.keep_draft(cx),
+                        InputEvent::Change => this.keep_typed(window, cx),
                         InputEvent::PressEnter { shift: false, .. } => this.send_reply(window, cx),
                         _ => {}
                     }
@@ -100,6 +103,8 @@ impl Peek {
             pick_task: None,
             reply,
             draft: String::new(),
+            reply_to: None,
+            is_typed: false,
             reply_error: None,
             reading: Reading::default(),
             slides: false,
@@ -158,14 +163,8 @@ impl Peek {
         if !was_open {
             self.slide(cx);
         }
-        self.draft.clear();
-        self.reply
-            .update(cx, |reply, cx| reply.set_value("", window, cx));
+        self.stop_reply(window, cx);
         self.sync(window, cx);
-        let title = self.shown.as_ref().map(|shown| shown.title.clone());
-        let hint = format!("Reply to {}…", title.unwrap_or_default());
-        self.reply
-            .update(cx, |reply, cx| reply.set_placeholder(hint, window, cx));
     }
 
     pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -183,8 +182,9 @@ impl Peek {
         let Some(thread) = self.thread.clone() else {
             return false;
         };
+        let shown = self.shown.as_ref().map(|shown| shown.opens.clone());
         self.state.update(cx, |state, cx| {
-            state.open_chat_in_agent(&thread.project_id, thread.thread_id, cx)
+            state.open_chat_in_agent(&thread.project_id, shown.unwrap_or(thread.thread_id), cx)
         })
     }
 
@@ -194,91 +194,6 @@ impl Peek {
                 state.open_diff_in_right_pane(file, cx);
             });
         }
-    }
-
-    fn send_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.reply.read(cx).value().trim().to_owned();
-        let (Some(thread), Some(shown)) = (self.thread.clone(), &self.shown) else {
-            return;
-        };
-        if text.is_empty() {
-            return;
-        }
-        let request = shown.request.as_ref().filter(|(_, card)| card.takes_reply);
-        if let Some((request, _)) = request {
-            if self.ignores_answers(cx) {
-                return;
-            }
-            match typed_answer(request, &text) {
-                Ok((decision, follow_up)) => {
-                    if !self.hold(decision, follow_up, cx) {
-                        return;
-                    }
-                }
-                Err(error) => {
-                    self.reply_error = Some(error);
-                    cx.notify();
-                    return;
-                }
-            }
-        } else {
-            self.state.update(cx, |state, cx| {
-                state.reply_to_thread(&thread.project_id, &thread.thread_id, text, cx);
-            });
-        }
-        self.set_reply("", window, cx);
-    }
-
-    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sent) = self.shown.as_ref().and_then(|shown| shown.sent.as_ref()) else {
-            return;
-        };
-        let request_id = sent.request_id.clone();
-        let held = self
-            .state
-            .update(cx, |state, cx| state.undo_answer(&request_id, cx));
-        if let Some(text) = held.as_ref().and_then(HeldAnswer::typed_text) {
-            let text = join_texts(text, &self.reply.read(cx).value());
-            self.set_reply(&text, window, cx);
-        }
-        cx.emit(PeekEvent::Used);
-    }
-
-    fn set_reply(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.reply.update(cx, |reply, cx| {
-            reply.set_value(text.to_owned(), window, cx);
-        });
-        self.keep_draft(cx);
-    }
-
-    fn keep_draft(&mut self, cx: &mut Context<Self>) {
-        self.reply_error = None;
-        self.draft = self.reply.read(cx).value().to_string();
-        if let Some(thread) = &self.thread {
-            self.state.update(cx, |state, cx| {
-                state.set_composer_draft(&thread.thread_id, self.draft.clone(), cx);
-            });
-        }
-        cx.notify();
-    }
-
-    fn show_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(thread) = &self.thread else {
-            return;
-        };
-        let state = self.state.read(cx);
-        let draft = state.composer_drafts.get(&thread.thread_id);
-        let draft = draft.map_or("", String::as_str);
-        let text = match state.restored_drafts.get(&thread.thread_id) {
-            Some(unsent) => join_texts(unsent, draft),
-            None if draft != self.draft => draft.to_owned(),
-            None => return,
-        };
-        let thread_id = thread.thread_id.clone();
-        self.state.update(cx, |state, _| {
-            state.restored_drafts.remove(&thread_id);
-        });
-        self.set_reply(&text, window, cx);
     }
 
     fn send_held_answers(&mut self, cx: &mut Context<Self>) {
@@ -367,6 +282,7 @@ impl Peek {
             cx.emit(PeekEvent::Close);
             return;
         };
+        self.aim_reply(&shown.opens, window, cx);
         self.show_draft(window, cx);
         let before = self.shown.as_ref();
         shown.branch = before
@@ -390,13 +306,5 @@ impl Peek {
         self.state
             .update(cx, |state, cx| state.set_peeked_chats(chats, cx));
         cx.notify();
-    }
-}
-
-fn join_texts(unsent: &str, typed: &str) -> String {
-    if typed.trim().is_empty() {
-        unsent.to_owned()
-    } else {
-        format!("{unsent}\n\n{typed}")
     }
 }

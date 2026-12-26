@@ -9,6 +9,7 @@ use sage_acp_core::ProjectionChangedV1;
 use sage_acp_runtime::{
     NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
 };
+use sage_acp_service::{ArtifactChange, ArtifactsNotice};
 use tokio::sync::broadcast;
 
 use super::BackendEvent;
@@ -93,6 +94,11 @@ fn replaced_by_newer(event: &BackendEvent) -> Option<[Option<String>; 2]> {
             project_id,
             parent_chat_id: chat_id,
         } => Some([of(project_id), of(chat_id)]),
+        BackendEvent::ArtifactsNotice(ArtifactsNotice {
+            chat_id,
+            change: ArtifactChange::Writing(artifact),
+            ..
+        }) => Some([of(chat_id), of(&artifact.tool_call_id)]),
         BackendEvent::HarnessModelsReady { harness_id, .. } => Some([of(harness_id), None]),
         BackendEvent::RepoStateChanged { project_id } => Some([project_id.clone(), None]),
         BackendEvent::Resync
@@ -102,6 +108,7 @@ fn replaced_by_newer(event: &BackendEvent) -> Option<[Option<String>; 2]> {
         | BackendEvent::QuotaUpdated(_)
         | BackendEvent::VoiceProgress(_) => Some([None, None]),
         BackendEvent::OpenRequestsChanged
+        | BackendEvent::ArtifactsNotice(_)
         | BackendEvent::HarnessRefreshFinished { .. }
         | BackendEvent::QuotaProbeFinished { .. }
         | BackendEvent::VoiceDownloadFinished(_)

@@ -492,6 +492,11 @@ fn the_keyboard_opens_folders_and_files_in_the_right_pane(cx: &mut TestAppContex
             draw_settle(vcx);
         }
     };
+    click(vcx, "rp-tree-refresh");
+    vcx.update(|window, cx| window.focus_next(cx));
+    press(vcx, "down shift-f10");
+    assert!(vcx.debug_bounds("rp-files-tree-ctx").is_some());
+    press(vcx, "escape home");
     let refresh = vcx.debug_bounds("rp-tree-refresh").unwrap();
     let filter = refresh.center() - point(px(60.0), px(0.0));
     vcx.simulate_click(filter, Modifiers::default());

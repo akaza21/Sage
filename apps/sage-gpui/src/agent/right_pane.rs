@@ -15,6 +15,7 @@ mod artifact_render;
 mod artifact_store;
 pub(super) mod artifact_sync;
 mod artifact_toolbar;
+mod artifact_writing;
 mod artifacts;
 mod browser_tab_hover;
 mod browser_tabs;
@@ -105,6 +106,7 @@ pub struct AgentRightPane {
     pub(super) selected_artifact_id: Option<String>,
     focus_tracker: header_model::RightPaneFocusTracker,
     db_artifacts: artifact_store::DbArtifactsCache,
+    writing: artifact_writing::WritingView,
     artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
     artifact_explorer: artifact_explorer::ArtifactExplorerState,
@@ -268,6 +270,7 @@ impl AgentRightPane {
             selected_artifact_id: None,
             focus_tracker,
             db_artifacts: Default::default(),
+            writing: Default::default(),
             artifact_annotations,
             artifact_editor,
             artifact_explorer,
