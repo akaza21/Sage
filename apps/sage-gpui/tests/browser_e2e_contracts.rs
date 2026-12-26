@@ -296,6 +296,34 @@ fn only_a_small_png_becomes_a_site_icon(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_site_gets_its_icon_from_the_first_page_that_has_one(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let png = sage_workbench_store::encode_bgra_png(16, 16, &[200; 16 * 16 * 4]).unwrap();
+    let icon = STANDARD.encode(&png);
+    let port = serve(move |path, _| match path {
+        "/plain" => html("<title>Plain</title>"),
+        "/icon" => html(&format!(
+            "<title>Icon</title><link rel=icon href='data:image/png;base64,{icon}'>"
+        )),
+        _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+    });
+    let folder = TestTempDir::new("sage-site-icon");
+    let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
+    let history = runtime.browsing_history();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let site = format!("http://127.0.0.1:{port}");
+    for (path, title) in [("plain", "Plain"), ("icon", "Icon")] {
+        load(&mut vcx, &pane, &format!("{site}/{path}"));
+        wait_for_title(&mut vcx, &pane, title);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    wait_for(&mut vcx, "the icon", |_| {
+        history.load_favicons().unwrap() == [(site.clone(), png.clone())]
+    });
+}
+
+#[gpui::test]
 fn tabs_belong_to_their_project_and_come_back_asleep_after_a_restart(cx: &mut TestAppContext) {
     let _chromium = claim_shared_chromium(cx);
     let folder = TestTempDir::new("sage-browser-tabs");

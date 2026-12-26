@@ -78,12 +78,14 @@ impl SettingsView {
             on_change(&device_name_input, cx, |_, cx| cx.notify()),
             on_change(&harness_cfg_input, cx, |_, cx| cx.notify()),
             on_change(&search_input, cx, |this, cx| {
+                this.confirm_delete = None;
                 match this.shown_section(&this.listed_sections(cx)) {
                     Some(first) if first != this.active_section => this.select_section(first, cx),
                     _ => cx.notify(),
                 }
             }),
             on_change(&password_search_input, cx, |this, cx| {
+                this.confirm_delete = None;
                 if this.active_section == SettingsSection::Passwords {
                     this.refresh_passwords_overview(cx);
                 }
