@@ -209,7 +209,10 @@ impl ChatMarkdown<'_> {
                 }
             };
             let id = format!("{}-{tag}{ix}", self.id);
-            let options = DiagramCanvasOptions::inline_chat(id, &source, name == "svg");
+            let options = DiagramCanvasOptions {
+                scrolls_in: Some((self.scope, self.scroll_handle.clone())),
+                ..DiagramCanvasOptions::inline_chat(id, &source, name == "svg")
+            };
             let card = render_diagram_canvas_with_options(options, state.clone(), palette);
             let anchor = format!("{}-{name}-{diagrams}", self.item_id);
             diagrams += 1;

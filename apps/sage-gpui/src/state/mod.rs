@@ -44,6 +44,7 @@ mod steer;
 mod subagent_ops;
 mod threads;
 mod types;
+mod unsaved_artifacts;
 mod unsent_work;
 mod voice_ops;
 mod workbench_extras;
@@ -262,7 +263,6 @@ impl WorkbenchState {
         let planning = settings.planning_chat_ids().unwrap_or_default();
         let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
         let layout = Self::load_initial_layout(&runtime);
-        let sidebar_show_branches = settings.show_branches().unwrap_or(true);
         let rail_view = settings.agent_rail_view().unwrap_or_default();
         let keep_in_tray = runtime.keep_in_tray();
         let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);
@@ -274,6 +274,7 @@ impl WorkbenchState {
             transcript_display: settings.transcript_display_prefs().unwrap_or_default(),
             editor_settings: settings.editor_settings().unwrap_or_default(),
             onboarding_completed: settings.onboarding_completed().unwrap_or(false),
+            sidebar_show_branches: settings.show_branches().unwrap_or(true),
             runtime,
             window_mode: layout.window_mode,
             theme: appearance.theme,
@@ -334,7 +335,6 @@ impl WorkbenchState {
             editor_tool_rail_width: layout.editor_tool_rail_width,
             editor_panel_height: layout.editor_panel_height,
             surface_page: SurfacePage::Now,
-            sidebar_show_branches,
             sidebar_show_timestamps: rail_view.show_timestamps,
             sidebar_show_badges: rail_view.show_status_badges,
             sidebar_auto_pin: rail_view.auto_pin,

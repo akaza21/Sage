@@ -798,3 +798,43 @@ fn planning_stays_read_only_and_ends_with_the_next_message() {
         runtime.feed_ok(turn_completed(&turn, "completed"));
     }
 }
+
+#[derive(Default)]
+struct ShownArtifacts(std::sync::Mutex<Vec<sage_acp_core::UnsavedArtifact>>);
+
+impl sage_acp_core::ArtifactCapability for ShownArtifacts {
+    fn call(&self, _: &str, _: Value) -> Result<Value, sage_acp_core::ArtifactToolError> {
+        Ok(Value::Null)
+    }
+
+    fn show_unsaved(&self, artifact: sage_acp_core::UnsavedArtifact) {
+        self.0.lock().unwrap().push(artifact);
+    }
+}
+
+#[test]
+fn an_artifact_that_codex_sends_is_shown_before_it_is_saved() {
+    let mut runtime = active_runtime();
+    let shown = std::sync::Arc::new(ShownArtifacts::default());
+    runtime.mcp.set_artifact_capability(shown.clone());
+    for (method, server, id) in [
+        ("item/started", "other", "call-1"),
+        ("item/started", "sage-artifacts", "call-2"),
+        ("item/completed", "sage-artifacts", "call-2"),
+        ("item/completed", "sage-artifacts", "call-3"),
+    ] {
+        runtime.feed_ok(json!({"method":method,"params":{
+            "threadId":"thread-1","turnId":"turn-1","item":{
+                "type":"mcpToolCall","id":id,"server":server,"status":"inProgress",
+                "tool":"sage_create_artifact",
+                "arguments":{"title":"Plan","kind":"markdown","content":"One"}
+            }
+        }}));
+    }
+    let shown = shown.0.lock().unwrap();
+    let [artifact] = &shown[..] else {
+        panic!("{shown:?}")
+    };
+    assert_eq!(artifact.tool_call_id, "call-2");
+    assert_eq!(artifact.content, "One");
+}

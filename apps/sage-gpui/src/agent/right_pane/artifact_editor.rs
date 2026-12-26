@@ -7,10 +7,10 @@ use crate::agent::chat_pane::selectable_md::SelectionCapture;
 
 use super::AgentRightPane;
 use super::artifact_menus::artifact_menu_popover_id;
-use super::artifact_model::suggest_artifact_path_for;
 pub(super) use super::artifact_model::{
     ArtifactComment, ArtifactMenuKind, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES,
 };
+use super::artifact_model::{ArtifactOrigin, suggest_artifact_path_for};
 use crate::popover::PopoverDismissRegistry;
 use crate::ui::toast;
 
@@ -243,7 +243,9 @@ impl AgentRightPane {
 
     pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_db_artifacts_async(cx);
-        if let Some((chat_id, art)) = self.resolve_active_artifact(cx) {
+        if let Some((chat_id, art)) = self.resolve_active_artifact(cx)
+            && !matches!(art.origin, ArtifactOrigin::Writing { .. })
+        {
             let chat_changed = (self.artifact_editor.active_key.as_ref())
                 .is_some_and(|(previous, _)| *previous != chat_id);
             if chat_changed && self.selected_artifact_id.as_ref() != Some(&art.id) {

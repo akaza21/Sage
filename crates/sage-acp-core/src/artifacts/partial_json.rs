@@ -1,8 +1,6 @@
-use sage_core::text::clip_utf8;
+use serde_json::{Map, Value};
 
 use crate::host_tools::ends_with_tool;
-
-const MAX_ACTIVE_EXCERPT_BYTES: usize = 240;
 
 pub fn canonical_artifact_tool_name(name: &str) -> Option<&'static str> {
     [
@@ -14,191 +12,41 @@ pub fn canonical_artifact_tool_name(name: &str) -> Option<&'static str> {
     .find(|tool| ends_with_tool(name.trim(), tool, &['_', '/', ':', '.']))
 }
 
-pub(crate) fn extract_active_block_excerpt(content: &str, offset: usize) -> Option<String> {
-    if content.is_empty() {
-        return None;
-    }
-    let safe_offset = clip_utf8(content, offset).len();
-    let line_start = content[..safe_offset]
-        .rfind('\n')
-        .map_or(0, |index| index + 1);
-    let line_end = content[safe_offset..]
-        .find('\n')
-        .map_or(content.len(), |delta| safe_offset + delta);
-    let candidate = content[line_start..line_end].trim();
-    let chosen = if !candidate.is_empty() {
-        candidate
-    } else {
-        content[..safe_offset]
-            .lines()
-            .rev()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .or_else(|| {
-                content[safe_offset..]
-                    .lines()
-                    .map(str::trim)
-                    .find(|line| !line.is_empty())
-            })?
-    };
-    let clipped = clip_utf8(chosen, MAX_ACTIVE_EXCERPT_BYTES).to_owned();
-    (!clipped.is_empty()).then_some(clipped)
-}
-
-fn decode_json_string_prefix(bytes: &[u8], start: usize) -> Option<(String, usize)> {
-    let mut out = String::new();
-    let mut idx = start;
-    while idx < bytes.len() {
-        let byte = bytes[idx];
-        if byte == b'"' {
-            return Some((out, idx + 1));
-        }
-        if byte != b'\\' {
-            let tail = std::str::from_utf8(&bytes[idx..]).ok()?;
-            let ch = tail.chars().next()?;
-            out.push(ch);
-            idx += ch.len_utf8();
-            continue;
-        }
-        if idx + 1 >= bytes.len() {
-            break;
-        }
-        match bytes[idx + 1] {
-            b'"' => {
-                out.push('"');
-                idx += 2;
-            }
-            b'\\' => {
-                out.push('\\');
-                idx += 2;
-            }
-            b'/' => {
-                out.push('/');
-                idx += 2;
-            }
-            b'b' => {
-                out.push('\u{0008}');
-                idx += 2;
-            }
-            b'f' => {
-                out.push('\u{000C}');
-                idx += 2;
-            }
-            b'n' => {
-                out.push('\n');
-                idx += 2;
-            }
-            b'r' => {
-                out.push('\r');
-                idx += 2;
-            }
-            b't' => {
-                out.push('\t');
-                idx += 2;
-            }
-            b'u' => {
-                if idx + 6 > bytes.len() {
-                    break;
-                }
-                let hex = std::str::from_utf8(&bytes[idx + 2..idx + 6]).ok()?;
-                let code = u16::from_str_radix(hex, 16).ok()?;
-                idx += 6;
-                if (0xD800..=0xDBFF).contains(&code) {
-                    if idx + 6 > bytes.len() || &bytes[idx..idx + 2] != b"\\u" {
-                        break;
-                    }
-                    let low_hex = std::str::from_utf8(&bytes[idx + 2..idx + 6]).ok()?;
-                    let low = u16::from_str_radix(low_hex, 16).ok()?;
-                    if (0xDC00..=0xDFFF).contains(&low) {
-                        let cp = 0x10000 + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
-                        if let Some(ch) = char::from_u32(cp) {
-                            out.push(ch);
-                        }
-                    }
-                    idx += 6;
-                } else if let Some(ch) = char::from_u32(code as u32) {
-                    out.push(ch);
-                }
-            }
-            _ => break,
-        }
-    }
-    Some((out, idx))
-}
-
-fn find_top_level_field_value_start(raw: &str, target_key: &str) -> Option<usize> {
-    let bytes = raw.as_bytes();
-    let mut idx = 0;
-    let mut depth = 0usize;
+pub(super) fn read_unfinished_object(raw: &str) -> Option<Map<String, Value>> {
+    let mut closers = Vec::new();
     let mut in_string = false;
-    while idx < bytes.len() {
-        let byte = bytes[idx];
-        if in_string {
-            if byte == b'\\' {
-                idx = idx.saturating_add(2);
-                continue;
-            }
-            if byte == b'"' {
-                in_string = false;
-            }
-            idx += 1;
-            continue;
-        }
+    let mut last_escapes = [0; 2];
+    let mut last_field_end = 0;
+    let mut bytes = raw.bytes().enumerate();
+    while let Some((at, byte)) = bytes.next() {
         match byte {
-            b'{' => {
-                depth += 1;
-                idx += 1;
-            }
-            b'}' => {
-                depth = depth.saturating_sub(1);
-                idx += 1;
-            }
-            b'"' if depth == 1 => {
-                let (key, after_key) = decode_json_string_prefix(bytes, idx + 1)?;
-                let mut cursor = after_key;
-                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-                    cursor += 1;
-                }
-                if cursor < bytes.len() && bytes[cursor] == b':' {
-                    cursor += 1;
-                    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-                        cursor += 1;
-                    }
-                    if key == target_key {
-                        return Some(cursor);
-                    }
-                    idx = cursor;
-                    continue;
-                }
-                idx = after_key;
-            }
             b'"' => {
-                in_string = true;
-                idx += 1;
+                in_string = !in_string;
+                last_escapes = [at + 1; 2];
             }
-            _ => idx += 1,
+            b'\\' if in_string => {
+                last_escapes = [last_escapes[1], at];
+                bytes.next();
+            }
+            _ if in_string => {}
+            b'{' => closers.push('}'),
+            b'[' => closers.push(']'),
+            b'}' | b']' => {
+                closers.pop();
+            }
+            b',' if closers.len() == 1 => last_field_end = at,
+            _ => {}
         }
     }
-    None
-}
-
-pub(crate) fn extract_partial_json_string(raw: &str, field: &str) -> Option<String> {
-    let start = find_top_level_field_value_start(raw, field)?;
-    let bytes = raw.as_bytes();
-    if bytes.get(start).copied() != Some(b'"') {
-        return None;
-    }
-    decode_json_string_prefix(bytes, start + 1).map(|(value, _)| value)
-}
-
-pub(crate) fn extract_partial_json_bool(raw: &str, field: &str) -> Option<bool> {
-    let start = find_top_level_field_value_start(raw, field)?;
-    let tail = raw.get(start..)?;
-    if tail.starts_with("true") {
-        Some(true)
-    } else if tail.starts_with("false") {
-        Some(false)
-    } else {
-        None
-    }
+    let quote = if in_string { "\"" } else { "" };
+    let closing: String = quote.chars().chain(closers.into_iter().rev()).collect();
+    let [earlier_escape, last_escape] = last_escapes;
+    [
+        (raw.len(), closing.as_str()),
+        (last_escape, &closing),
+        (earlier_escape, &closing),
+        (last_field_end, "}"),
+    ]
+    .into_iter()
+    .find_map(|(end, closing)| serde_json::from_str(&format!("{}{closing}", &raw[..end])).ok())
 }

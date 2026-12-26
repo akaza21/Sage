@@ -15,9 +15,11 @@ use gpui::{
 use gpui_component::text::TextViewState;
 use gpui_component::{Root, h_flex};
 use project_with_chat::ProjectWithChat;
+use sage_acp_core::UnsavedArtifact;
 use sage_acp_protocol::contract::{BoundedVec, SafeText, SageRootId};
 use sage_acp_protocol::intent::{SafeResourceLocation, SafeResourceRef};
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_acp_service::{ArtifactChange, ArtifactsNotice};
 use sage_acp_store::{
     AcpChatPage, FileChangeProjection, FileOperation, FilePairState, ItemContent, TextRole,
     TurnProjection,
@@ -35,7 +37,7 @@ use sage_gpui::agent::selectable_md::{
     scope_container,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::state::{EditorTabKind, LoadedChat, RightPaneLens, WorkbenchState};
 use sage_test_support::TestTempDir;
 
@@ -594,4 +596,114 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
     open_artifact(vcx, &state, "plan");
     click_line(vcx, 56.);
     assert!(shown(vcx, "ann-focused-card-note-2"));
+}
+
+#[gpui::test]
+fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
+    cx: &mut TestAppContext,
+) {
+    let saved = ProjectWithChat::new();
+    save_artifact(&saved, "plan", ArtifactKind::Markdown, "The plan");
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    open_artifact(vcx, &state, "plan");
+    let notice = |chat: &str, change| {
+        BackendEvent::ArtifactsNotice(ArtifactsNotice {
+            project_id: saved.project.id.clone(),
+            chat_id: chat.to_owned(),
+            change,
+        })
+    };
+    let writing = |call: &str, id: Option<&str>, content: &str| {
+        ArtifactChange::Writing(UnsavedArtifact {
+            tool_call_id: call.to_owned(),
+            artifact_id: id.map(str::to_owned),
+            title: Some("Page".to_owned()),
+            kind: Some(ArtifactKind::Html),
+            language: None,
+            content: content.to_owned(),
+            open: true,
+            is_patch: false,
+        })
+    };
+    let send = |vcx: &mut VisualTestContext, events: Vec<BackendEvent>| {
+        state.update(vcx, |state, cx| state.handle_backend_events(events, cx));
+        settle(vcx);
+    };
+    const WRITING: &str = "rp-artifact-writing";
+
+    send(vcx, vec![notice("other", writing("call-0", None, "<p>"))]);
+    assert!(!shown(vcx, WRITING), "another chat");
+
+    state.update(vcx, |state, cx| {
+        state.open_right_pane_lens(RightPaneLens::Files, cx);
+    });
+    for lines in [1, 90, 180] {
+        let page = "<p>line</p>\n".repeat(lines);
+        send(
+            vcx,
+            vec![notice(&saved.chat, writing("call-1", None, &page))],
+        );
+        assert!(shown(vcx, WRITING), "{lines}");
+        assert!(!shown(vcx, "rp-art-mode-preview"), "nothing to edit yet");
+    }
+    assert!(
+        !shown(vcx, "rp-art-v-unsaved-call-1-html-live"),
+        "unfinished page"
+    );
+
+    save_artifact(&saved, "page", ArtifactKind::Markdown, "The page");
+    let change = ArtifactChange::Saved {
+        artifact_id: "page".to_owned(),
+        version: 1,
+    };
+    let project_id = saved.project.id.clone();
+    let chat_id = saved.chat.clone();
+    let reload = BackendEvent::ArtifactsChanged {
+        project_id,
+        chat_id,
+    };
+    send(vcx, vec![reload, notice(&saved.chat, change)]);
+    wait_for(vcx, "the saved artifact", |vcx| {
+        shown(vcx, "rp-artifact-active-page")
+    });
+    send(
+        vcx,
+        vec![notice(&saved.chat, writing("call-1", None, "late"))],
+    );
+    assert!(!shown(vcx, WRITING), "the call is over");
+
+    send(
+        vcx,
+        vec![notice(&saved.chat, writing("call-2", Some("page"), "new"))],
+    );
+    assert!(shown(vcx, WRITING), "a new version of the open artifact");
+    send(vcx, vec![notice(&saved.chat, ArtifactChange::Refused)]);
+    assert!(shown(vcx, "rp-artifact-active-page") && !shown(vcx, WRITING));
+
+    let beside = saved.runtime.create_chat(&saved.project.id).unwrap();
+    let focus = |vcx: &mut VisualTestContext, chat: &str, tab| {
+        state.update(vcx, |state, cx| {
+            state.focus_visible_chat(chat.to_owned(), cx);
+            state.open_right_pane_lens(tab, cx);
+        });
+        settle(vcx);
+    };
+    state.update(vcx, |state, cx| state.open_chat_to_side(beside.clone(), cx));
+    focus(vcx, &saved.chat, RightPaneLens::Files);
+    send(
+        vcx,
+        vec![notice(
+            &saved.chat,
+            writing("call-3", Some("page"), "newer"),
+        )],
+    );
+    assert!(shown(vcx, WRITING));
+    focus(vcx, &saved.chat, RightPaneLens::Files);
+    focus(vcx, &beside, RightPaneLens::Files);
+    send(vcx, vec![notice(&saved.chat, ArtifactChange::Refused)]);
+    focus(vcx, &saved.chat, RightPaneLens::Artifacts);
+    assert!(
+        !shown(vcx, WRITING),
+        "it ended while the other chat was open"
+    );
 }
