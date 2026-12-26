@@ -1,8 +1,7 @@
 use sage_binding_acp::ExecutableRefusal;
-use sage_binding_codex::{CodexAdmissionUnavailable, NativeApiKey};
+use sage_binding_codex::CodexAdmissionUnavailable;
 pub use sage_binding_codex::{
-    CodexAuthDeadline as CodexAuthWindow, CodexDiscoveryDeadline as CodexDiscoveryWindow,
-    CodexDiscoveryRunError as CodexRunError,
+    CodexDiscoveryDeadline as CodexDiscoveryWindow, CodexDiscoveryRunError as CodexRunError,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -22,16 +21,6 @@ impl From<CodexAdmissionUnavailable> for CodexAdmissionRefusal {
             CodexAdmissionUnavailable::Drift => Self::Drift,
             CodexAdmissionUnavailable::Projection(_) => Self::Projection,
         }
-    }
-}
-
-#[derive(Debug, serde::Deserialize)]
-#[serde(transparent)]
-pub struct CodexApiKey(NativeApiKey);
-
-impl CodexApiKey {
-    pub(crate) fn binding(&self) -> &NativeApiKey {
-        &self.0
     }
 }
 

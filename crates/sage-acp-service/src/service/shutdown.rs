@@ -18,7 +18,6 @@ impl AcpService {
         {
             failure = Some(map_discovery_shutdown(error));
         }
-        self.codex_auth.invalidate();
         self.shutdown_codex_recovery(started + budget)?;
         let mut runtime_failure = None;
         let runtimes: Vec<_> = self
@@ -124,7 +123,6 @@ impl Drop for AcpService {
         let _ = self
             .codex_discovery
             .shutdown(budget.saturating_sub(started.elapsed()));
-        self.codex_auth.invalidate();
         let mut runtime_stopped = vec![true; self.lanes.len()];
         let runtimes: Vec<_> = self
             .lanes()

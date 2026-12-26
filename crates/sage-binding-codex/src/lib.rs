@@ -1,5 +1,4 @@
 mod admission;
-mod auth;
 mod child_transcript;
 mod degrade;
 mod discovery;
@@ -32,13 +31,6 @@ pub use admission::{
     AdmittedCodexBinding, CodexAdmissionUnavailable, CodexBindingRegistration, EntrypointIdentity,
     admit_discovered_codex_with_config_dir, startup_codex_binding_registration,
 };
-pub use auth::{
-    AuthBrowser, AuthTransport, CodexAuthDeadline, CodexAuthError, CodexAuthOutcome,
-    CodexAuthProtocol, CodexAuthRequest, NativeApiKey, NativeAuthUrl, NativeBrowser, NativeLoginId,
-    ProductionAuthTransport, run_account_protocol, run_api_key_protocol, run_login_protocol,
-    run_logout_protocol,
-};
-pub(crate) use auth::{CodexAuthMode, CodexAuthNotification};
 #[cfg(any(test, feature = "test-support"))]
 pub use child_transcript::ChildTranscriptError;
 pub(crate) use child_transcript::normalize_child_user_message;

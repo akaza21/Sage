@@ -6353,8 +6353,6 @@ dependencies = [
  "thiserror 2.0.19",
  "toml 0.8.23",
  "tracing",
- "url",
- "uuid",
  "windows-sys 0.61.2",
 ]
 

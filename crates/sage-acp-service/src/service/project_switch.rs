@@ -17,7 +17,6 @@ impl AcpService {
         for lane in self.lanes() {
             lane.scheduler.project_switched(active_project);
         }
-        self.codex_auth.invalidate();
         if let Some(notifier) = &self.notifier {
             notifier.set_active_project(active_project.clone());
         }
