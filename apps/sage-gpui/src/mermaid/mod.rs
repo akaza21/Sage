@@ -3,6 +3,7 @@ mod canvas_header;
 mod canvas_menu;
 mod card;
 pub mod export;
+mod finished;
 pub mod highlight;
 pub mod hit_index;
 mod hit_index_extract;
@@ -85,6 +86,15 @@ pub struct RenderedDiagram {
     pub kind: &'static str,
     pub text_boxes: Vec<Rect>,
     pub hit_index: Option<Arc<hit_index::DiagramHitIndex>>,
+}
+
+impl RenderedDiagram {
+    fn byte_size(&self) -> usize {
+        let hits = self.hit_index.as_deref();
+        self.svg.len()
+            + self.text_boxes.len() * std::mem::size_of::<Rect>()
+            + hits.map_or(0, hit_index::DiagramHitIndex::estimated_bytes)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,14 +326,6 @@ pub fn render_svg_diagram(source: &str) -> Result<RenderedDiagram, String> {
         text_boxes: Vec::new(),
         hit_index: None,
     })
-}
-
-fn render_diagram(source: &str, is_raw_svg: bool, dark: bool) -> Result<RenderedDiagram, String> {
-    if is_raw_svg {
-        render_svg_diagram(source)
-    } else {
-        render_mermaid_svg(source, dark)
-    }
 }
 
 fn svg_natural_size(source: &str) -> Option<(f32, f32)> {

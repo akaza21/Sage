@@ -131,6 +131,7 @@ const EVERY_DIAGRAM: [(&str, &str); 23] = [
 
 #[gpui::test]
 fn every_kind_of_diagram_is_drawn_and_exported(cx: &mut TestAppContext) {
+    let _pictures = claim_pictures();
     let renderer = cx.update(|cx| cx.svg_renderer());
     let spec = DiagramRasterSpec { scale_factor: 1. };
     for (kind, source) in EVERY_DIAGRAM {
@@ -149,6 +150,27 @@ fn every_kind_of_diagram_is_drawn_and_exported(cx: &mut TestAppContext) {
         assert!(drawn.contains(label), "{label}");
         assert!(!drawn.contains(&format!("{label}&quot;")), "{label}");
     }
+}
+
+#[gpui::test]
+fn a_large_diagram_on_screen_is_saved_without_drawing_it_again(cx: &mut TestAppContext) {
+    let _pictures = claim_pictures();
+    let renderer = cx.update(|cx| cx.svg_renderer());
+    let steps = (0..30).map(|step| format!("  S{step}[Step {step}] -->|next| S{}\n", step + 1));
+    let source = format!("flowchart TD\n{}", steps.collect::<String>());
+    let spec = DiagramRasterSpec { scale_factor: 1. };
+
+    let started = Instant::now();
+    rasterize_diagram_for_inline(&source, false, true, spec, &renderer).unwrap();
+    let drawing = started.elapsed();
+    let started = Instant::now();
+    let saved = String::from_utf8(prepare_export_svg(&source, false, true).unwrap()).unwrap();
+    let saving = started.elapsed();
+
+    assert!(saved.len() > 32 * 1024 && saved.contains("Step 29"));
+    assert!(saving * 4 < drawing, "{saving:?} after {drawing:?}");
+    let from_outside = prepare_export_svg(&saved, true, true);
+    assert!(from_outside.unwrap_err().contains("32 KiB input limit"));
 }
 
 #[test]

@@ -117,6 +117,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
 - A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
 - A chat with a large diagram opens at once, and `Rendering diagram…` stands in its place until it is drawn. Before, the whole window stood still while the diagram was measured, and the chat looked empty. The text you read stays where it is when the diagram arrives. Saving a diagram as SVG no longer stops the window either.
+- A large diagram can be saved as SVG. Before, Sage refused its own drawing with `SVG diagram exceeds the 32 KiB input limit`. Saving a diagram that is on screen, or opening it full size, takes the finished drawing instead of working it out again.
 - Clear Terminal in PowerShell leaves no empty lines at the top when you type right after it.
 - A file under Artifacts in Overview opens in Editor, as it does in the Artifacts tab. Before, the click did nothing you could see. With more than five artifacts, `Browse all` in the last row opens the list of all of them, with its search.
 - The notice that pinned apps could not be loaded shows once. Before, every browser tab showed it again.
