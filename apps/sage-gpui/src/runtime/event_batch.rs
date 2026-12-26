@@ -153,6 +153,9 @@ pub fn coalesce_runtime_events(events: Vec<RuntimeEvent>) -> Vec<RuntimeEvent> {
                     BackendEvent::PinnedAppsChanged => !out.iter().any(|seen| {
                         matches!(seen, RuntimeEvent::Local(BackendEvent::PinnedAppsChanged))
                     }),
+                    BackendEvent::Resync => !out
+                        .iter()
+                        .any(|seen| matches!(seen, RuntimeEvent::Local(BackendEvent::Resync))),
                     _ => true,
                 };
                 if keep {

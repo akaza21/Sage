@@ -73,9 +73,18 @@ impl SettingsView {
             rec.always_on = p == IdleShutdownPolicy::KeepAlive;
         }
         let rt = self.state.read(cx).runtime.clone();
+        let saved_id = rec.host_id.clone();
         if let Err(err) = rt.upsert_remote_host(rec) {
             toast(&self.state, format!("Update failed: {err}"), true, cx);
         } else {
+            if let Some(m) = mode {
+                cx.spawn(async move |_, _| {
+                    let _ = rt
+                        .sync_remote_host_max_access_mode(&saved_id, Some(m))
+                        .await;
+                })
+                .detach();
+            }
             self.reload_remote_hosts_snapshot(cx);
             self.sync_remote_hosts_to_state(cx);
         }

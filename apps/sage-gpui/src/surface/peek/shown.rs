@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use gpui::SharedString;
 use sage_acp_store::OpenRequest;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
 use sage_workbench_store::PullRequestRecord;
 
@@ -15,6 +16,7 @@ use crate::ui::Status;
 
 #[derive(PartialEq)]
 pub(super) struct Shown {
+    pub(super) host_id: HostId,
     pub(super) title: SharedString,
     pub(super) project_id: String,
     pub(super) details: RowDetails,
@@ -42,7 +44,7 @@ pub(super) struct SentAnswer {
 
 impl SentAnswer {
     fn new(state: &WorkbenchState, held: &HeldAnswer) -> Option<Self> {
-        let card = RequestCard::new(state, &held.request)?;
+        let card = RequestCard::new_for_host(state, held.host_id, &held.request)?;
         let choice = card.choices.iter().find(|c| c.decision == held.decision);
         Some(Self {
             request_id: held.request_id().to_owned(),
@@ -66,14 +68,27 @@ impl Shown {
                 .iter()
                 .any(|id| id == request.item.chat_id.as_str())
         };
-        let requests = &state.open_requests;
-        let request = requests
-            .waiting()
-            .find(|request| is_here(request))
-            .and_then(|request| Some((request.clone(), RequestCard::new(state, request)?)));
-        let held = requests.held().iter().rev();
+        let request = state
+            .open_requests_for_host(row.host_id)
+            .and_then(|requests| {
+                requests
+                    .waiting()
+                    .find(|request| {
+                        is_here(request)
+                            && !state
+                                .open_requests
+                                .is_answering(request.request_id.as_str())
+                    })
+                    .and_then(|request| {
+                        Some((
+                            request.clone(),
+                            RequestCard::new_for_host(state, row.host_id, request)?,
+                        ))
+                    })
+            });
+        let held = state.open_requests.held().iter().rev();
         let sent = held
-            .filter(|held| is_here(&held.request))
+            .filter(|held| held.host_id == row.host_id && is_here(&held.request))
             .find_map(|held| SentAnswer::new(state, held));
         let status = if request.is_none() && sent.is_some() {
             Some(Status::Running)
@@ -90,6 +105,7 @@ impl Shown {
         }
         let host_name = state.host_display_name(&row.host_id);
         Some(Self {
+            host_id: row.host_id,
             title: display_chat_title(&row.thread.title).into(),
             project_id: row.thread.project_id.clone(),
             details,

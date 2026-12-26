@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use sage_acp_core::DisplayVersionCache;
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_service::{AcpService, BrowserTabQueryError};
 use sage_browser::BrowserFailure;
@@ -253,6 +254,7 @@ pub(crate) struct EngineInner {
     pub(crate) client_intents: Mutex<BoundedIntentLedger>,
     pub(crate) resolved_permissions: Mutex<BoundedPermissionLedger>,
     pub(crate) staged_uploads: Mutex<StagedUploadRegistry>,
+    pub(crate) max_access_mode: Mutex<Option<SessionAccessMode>>,
     pub(crate) remote_browser: Arc<RemoteBrowserState>,
     pub(crate) event_log_id: Uuid,
     pub(crate) event_seq: Arc<AtomicU64>,
@@ -414,9 +416,7 @@ impl LocalHostEngine {
     }
 
     pub fn set_chat_page_load_delay(&self, delay: Option<std::time::Duration>) {
-        let ms = delay
-            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-            .unwrap_or(0);
+        let ms = delay.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         self.inner
             .chat_page_load_delay_ms
             .store(ms, Ordering::Relaxed);
@@ -426,4 +426,20 @@ impl LocalHostEngine {
         let ms = self.inner.chat_page_load_delay_ms.load(Ordering::Relaxed);
         (ms > 0).then(|| std::time::Duration::from_millis(ms))
     }
+
+    pub fn set_max_access_mode(&self, max_access_mode: Option<SessionAccessMode>) {
+        *lock_or_recover(&self.inner.max_access_mode) = max_access_mode;
+    }
+
+    pub fn max_access_mode(&self) -> Option<SessionAccessMode> {
+        *lock_or_recover(&self.inner.max_access_mode)
+    }
+
+    pub fn set_staged_upload_ttl(&self, ttl: std::time::Duration) {
+        lock_or_recover(&self.inner.staged_uploads).set_pending_ttl(ttl);
+    }
+}
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

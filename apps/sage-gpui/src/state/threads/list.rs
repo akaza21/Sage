@@ -1,15 +1,17 @@
+#[path = "list_page.rs"]
+mod page;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{AsyncApp, Context, Task, WeakEntity};
-use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ListedThread, ThreadMember};
 use sage_host_protocol::id::HostId;
 
+use self::page::{cached_rows_for_remote, is_untouched_draft, load_page};
 use super::{ChatWork, SideChat, ThreadRow};
 use crate::runtime::BackendRuntime;
-use crate::shell::display_chat_title;
 use crate::state::WorkbenchState;
 use crate::ui::Status;
 
@@ -115,6 +117,7 @@ impl ThreadList {
         only: Option<&[String]>,
         listed: Vec<ListedThread>,
         other_rows: Option<Vec<Arc<ThreadRow>>>,
+        active_cached: Option<Vec<Arc<ThreadRow>>>,
     ) -> bool {
         let (known, mut rows): (Vec<_>, Vec<_>) = self.rows.iter().cloned().partition(|row| {
             row.host_id == active_host && only.is_none_or(|ids| ids.contains(&row.thread.thread_id))
@@ -123,20 +126,25 @@ impl ThreadList {
             rows.retain(|row| row.host_id == active_host);
             rows.extend(extra);
         }
-        let known: HashMap<&str, &Arc<ThreadRow>> = known
-            .iter()
-            .map(|row| (row.thread.thread_id.as_str(), row))
-            .collect();
-        rows.extend(listed.into_iter().map(|thread| {
-            Arc::new(match known.get(thread.thread_id.as_str()) {
-                Some(row) => {
-                    let mut updated = row.relisted(thread);
-                    updated.offline_cached = false;
-                    updated
-                }
-                None => ThreadRow::unloaded_for_host(active_host, thread),
-            })
-        }));
+        if let Some(cached) = active_cached {
+            rows.retain(|row| row.host_id != active_host);
+            rows.extend(cached);
+        } else {
+            let known: HashMap<&str, &Arc<ThreadRow>> = known
+                .iter()
+                .map(|row| (row.thread.thread_id.as_str(), row))
+                .collect();
+            rows.extend(listed.into_iter().map(|thread| {
+                Arc::new(match known.get(thread.thread_id.as_str()) {
+                    Some(row) => {
+                        let mut updated = row.relisted(thread);
+                        updated.offline_cached = false;
+                        updated
+                    }
+                    None => ThreadRow::unloaded_for_host(active_host, thread),
+                })
+            }));
+        }
         let first = !std::mem::replace(&mut self.loaded, true);
         self.replace(rows) || first
     }
@@ -192,7 +200,7 @@ impl WorkbenchState {
     }
 
     pub fn listed_thread_status(&self, row: &ThreadRow) -> Option<Status> {
-        self.status_of_thread(&row.thread.thread_id, &row.chat_ids, row.rail)
+        self.status_of_thread_on_host(row.host_id, &row.thread.thread_id, &row.chat_ids, row.rail)
     }
 
     pub fn ensure_thread_list(&mut self, cx: &mut Context<Self>) {
@@ -266,13 +274,29 @@ async fn load_threads(
         })
         .map_err(closed)?;
     let (rt, ids) = (runtime.clone(), only.clone());
+    let mut active_offline = !active_connected && active_host.is_remote();
     let mut listed = if active_connected {
-        cx.background_executor()
+        let res = cx
+            .background_executor()
             .spawn(async move { rt.list_threads_for_host(active_host, ids.as_deref()) })
-            .await?
+            .await;
+        match res {
+            Ok(rows) => rows,
+            Err(_) if active_host.is_remote() => {
+                active_offline = true;
+                Vec::new()
+            }
+            Err(err) => return Err(err),
+        }
     } else {
         Vec::new()
     };
+    let mut active_cached: Option<Vec<Arc<ThreadRow>>> =
+        if active_offline && let HostId::Remote(iid) = active_host {
+            Some(cached_rows_for_remote(&cached_map, iid, true))
+        } else {
+            None
+        };
     let mut extra_rows: Option<Vec<Arc<ThreadRow>>> = if only.is_none() {
         let rt_extra = runtime.clone();
         Some(
@@ -280,24 +304,21 @@ async fn load_threads(
                 .spawn(async move {
                     let mut out = Vec::new();
                     for (host, connected) in known_hosts {
-                        let include_cached = host != active_host || !active_connected;
-                        if !include_cached {
+                        if host == active_host {
                             continue;
                         }
-                        if connected {
-                            if let Ok(rows) = rt_extra.list_threads_for_host(host, None) {
-                                for thread in rows {
-                                    out.push(Arc::new(ThreadRow::unloaded_for_host(host, thread)));
+                        match host {
+                            HostId::Local => {
+                                if let Ok(rows) = rt_extra.list_threads_for_host(host, None) {
+                                    for thread in rows {
+                                        out.push(Arc::new(ThreadRow::unloaded_for_host(
+                                            host, thread,
+                                        )));
+                                    }
                                 }
                             }
-                        } else if let HostId::Remote(iid) = host
-                            && let Some(cached) = cached_map.get(&iid)
-                        {
-                            for row in cached {
-                                let mut cached_row = (**row).clone();
-                                cached_row.host_id = host;
-                                cached_row.offline_cached = true;
-                                out.push(Arc::new(cached_row));
+                            HostId::Remote(iid) => {
+                                out.extend(cached_rows_for_remote(&cached_map, iid, !connected));
                             }
                         }
                     }
@@ -313,8 +334,11 @@ async fn load_threads(
             listed.retain(|thread| {
                 !is_untouched_draft(thread) || state.holds_unsent_content(&thread.thread_id)
             });
-            if let Some(extra) = extra_rows.as_mut() {
-                extra.retain(|row| {
+            for bucket in [active_cached.as_mut(), extra_rows.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                bucket.retain(|row| {
                     !is_untouched_draft(&row.thread)
                         || state.holds_unsent_content(&row.thread.thread_id)
                 });
@@ -328,7 +352,13 @@ async fn load_threads(
     state
         .update(cx, |state, cx| {
             state.update_thread_list(cx, |list| {
-                list.apply_listed(active_host, only.as_deref(), listed, extra_rows)
+                list.apply_listed(
+                    active_host,
+                    only.as_deref(),
+                    listed,
+                    extra_rows,
+                    active_cached,
+                )
             });
         })
         .map_err(closed)?;
@@ -341,6 +371,7 @@ async fn load_threads(
             .await;
         let (members, reopened, unread) = match loaded {
             Ok(page) => page,
+            Err(_) if active_host.is_remote() => break,
             Err(error) => {
                 failed.get_or_insert(error);
                 continue;
@@ -351,6 +382,9 @@ async fn load_threads(
                 for thread_id in &reopened {
                     state.done_chat_ids.remove(thread_id);
                 }
+                if let HostId::Remote(iid) = active_host {
+                    state.update_cached_remote_thread_members(iid, &members);
+                }
                 state.update_thread_list(cx, |list| {
                     list.apply_members(members, &unread) || !reopened.is_empty()
                 });
@@ -358,62 +392,4 @@ async fn load_threads(
             .map_err(closed)?;
     }
     failed.map_or(Ok(()), Err)
-}
-
-fn is_untouched_draft(thread: &ListedThread) -> bool {
-    thread.binding_id.is_none() && display_chat_title(&thread.title) == "New chat"
-}
-
-type LoadedPage = (Vec<ThreadMember>, Vec<String>, HashSet<String>);
-
-fn load_page(
-    runtime: &BackendRuntime,
-    host_id: HostId,
-    threads: &[(String, String)],
-) -> Result<LoadedPage, String> {
-    let mut by_project: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (project_id, thread_id) in threads {
-        by_project.entry(project_id).or_default().push(thread_id);
-    }
-    let mut members = Vec::new();
-    for (project_id, thread_ids) in by_project {
-        members.extend(runtime.load_thread_members_for_host(host_id, project_id, &thread_ids)?);
-    }
-    let results = members.iter().filter_map(newest_result);
-    let reopened = runtime.settings().reopen_done_before(results);
-    let reopened = reopened.map_err(|error| error.to_string())?;
-    let marks = runtime.settings().chat_read_marks();
-    let marks = marks.map_err(|error| error.to_string())?.marks;
-    let read = marks
-        .iter()
-        .map(|mark| (mark.chat_id.as_str(), mark.read_through));
-    let read: HashMap<_, _> = read.collect();
-    let unread = members
-        .iter()
-        .filter_map(|member| Some((member.status.chat_id.as_str(), finished_at(member)?)))
-        .filter(|(id, at)| read.get(id).is_none_or(|read| read < at))
-        .map(|(id, _)| id.to_owned())
-        .collect();
-    Ok((members, reopened, unread))
-}
-
-fn finished_at(member: &ThreadMember) -> Option<i64> {
-    let turn = member.status.latest_turn.as_ref()?;
-    let finished =
-        matches!(turn.state, TurnState::Completed | TurnState::Failed) && !member.subagent;
-    finished.then_some(turn.terminal_at)?
-}
-
-fn newest_result(member: &ThreadMember) -> Option<(&str, i64)> {
-    let turn = member.status.latest_turn.as_ref()?;
-    let result = matches!(turn.state, TurnState::Completed | TurnState::Failed);
-    let is_main = member.status.chat_id.as_str() == member.thread_id;
-    let at = if is_main {
-        Some(turn.created_at)
-    } else {
-        turn.terminal_at
-    };
-    (result && !member.subagent)
-        .then_some(at)?
-        .map(|at| (member.thread_id.as_str(), at))
 }

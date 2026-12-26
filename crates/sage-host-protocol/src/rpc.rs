@@ -56,6 +56,13 @@ pub enum HostRequest {
         chat_id: String,
         cursor: Option<PageCursor>,
     },
+    LoadThreadMembers {
+        project_id: String,
+        thread_ids: Vec<String>,
+    },
+    SetMaxAccessMode {
+        max_access_mode: Option<SessionAccessMode>,
+    },
     CreateProject {
         folder: RemotePath,
     },
@@ -235,6 +242,7 @@ pub enum HostResponse {
     Bootstrap(Box<BootstrapSnapshot>),
     ResyncSnapshot(Box<ResyncSnapshot>),
     ChatPage(RemoteChatPage),
+    ThreadMembers(Vec<WireThreadMember>),
     ProjectSummary(ProjectSummary),
     ChatId {
         chat_id: String,

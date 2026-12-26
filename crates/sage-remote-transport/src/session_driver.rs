@@ -9,13 +9,12 @@ use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::frame::{ClientCapabilities, PING_TIMEOUT_MS, PROTOCOL_VERSION, WireFrame};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_host_protocol::rpc::HostRpcError;
-use sage_host_runtime::backend::TerminalStreamEvent;
 use tokio::sync::mpsc;
 
 use crate::TransportError;
 use crate::session_wire::{
     ActiveSenders, MuxInner, PingCohort, SessionConfig, TransportConnector, WireTransportStream,
-    jittered_backoff,
+    handle_inbound_frame, init_jitter_seed, jittered_backoff, next_jitter_seed,
 };
 
 const CONTROL_CAP: usize = 64;
@@ -80,12 +79,22 @@ pub(crate) async fn perform_handshake(
             host_version: protocol_version,
         }));
     }
-    if let Some(expected) = inner.expected_host_id
-        && expected != host_id
     {
-        return Err(TransportError::Connect(
-            HostConnectError::HostIdentityMismatch,
-        ));
+        let mut pinned = inner
+            .pinned_host_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match *pinned {
+            Some(expected) if expected != host_id => {
+                return Err(TransportError::Connect(
+                    HostConnectError::HostIdentityMismatch,
+                ));
+            }
+            None => {
+                *pinned = Some(host_id);
+            }
+            Some(_) => {}
+        }
     }
 
     *inner
@@ -137,11 +146,19 @@ pub(crate) fn activate_connection_channels(
     let (reply_tx, reply_rx) = mpsc::channel::<WireFrame>(REPLY_CAP);
     let (data_tx, data_rx) = mpsc::channel::<WireFrame>(DATA_CAP);
 
-    *inner.senders.lock().unwrap_or_else(PoisonError::into_inner) = Some(ActiveSenders {
-        control_tx: control_tx.clone(),
-        reply_tx,
-        data_tx,
-    });
+    {
+        let mut senders = inner.senders.lock().unwrap_or_else(PoisonError::into_inner);
+        let conn_gen = inner
+            .connection_gen
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
+        *senders = Some(ActiveSenders {
+            conn_gen,
+            control_tx: control_tx.clone(),
+            reply_tx,
+            data_tx,
+        });
+    }
     *inner.state.lock().unwrap_or_else(PoisonError::into_inner) = HostConnectionState::Connected {
         active_route: conn.stream.route.clone(),
         rtt_ms: None,
@@ -169,6 +186,7 @@ pub(crate) async fn run_session_loop(
 ) {
     let mut pending = initial;
     let mut attempt = 0_u32;
+    let mut session_seed = init_jitter_seed();
 
     while !inner.closed.load(Ordering::Acquire) {
         let (conn, channels) = match pending.take() {
@@ -184,7 +202,7 @@ pub(crate) async fn run_session_loop(
                             return;
                         }
                         attempt = attempt.saturating_add(1);
-                        let delay = jittered_backoff(attempt, u64::from(attempt) ^ 0x5a5a);
+                        let delay = jittered_backoff(attempt, next_jitter_seed(&mut session_seed));
                         *inner.state.lock().unwrap_or_else(PoisonError::into_inner) =
                             HostConnectionState::Reconnecting {
                                 last_error: connect_err.to_string(),
@@ -209,7 +227,7 @@ pub(crate) async fn run_session_loop(
                     }
                     Err(err) => {
                         attempt = attempt.saturating_add(1);
-                        let delay = jittered_backoff(attempt, u64::from(attempt) ^ 0x3c3c);
+                        let delay = jittered_backoff(attempt, next_jitter_seed(&mut session_seed));
                         *inner.state.lock().unwrap_or_else(PoisonError::into_inner) =
                             HostConnectionState::Reconnecting {
                                 last_error: err.to_string(),
@@ -230,9 +248,6 @@ pub(crate) async fn run_session_loop(
         if connected_at.elapsed() >= Duration::from_secs(HEALTHY_RESET_SECS) {
             attempt = 0;
         }
-        inner.fail_all_in_flight(&HostRpcError::Disconnected {
-            message: "remote host connection lost".into(),
-        });
     }
 }
 
@@ -327,7 +342,9 @@ async fn drive_active_connection(
         }
     }
 
-    *inner.senders.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    inner.disconnect_and_fail_in_flight(&HostRpcError::Disconnected {
+        message: "remote host connection lost".into(),
+    });
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
@@ -335,60 +352,5 @@ struct AbortOnDrop(tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
-    }
-}
-
-fn handle_inbound_frame(inner: &MuxInner, control_tx: &mpsc::Sender<WireFrame>, frame: WireFrame) {
-    match frame {
-        WireFrame::Ping { nonce } => {
-            let _ = control_tx.try_send(WireFrame::Pong { nonce });
-        }
-        WireFrame::Pong { .. } => {}
-        WireFrame::RpcResponse { req_id, result } => {
-            if let Some(tx) = inner
-                .in_flight
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&req_id)
-            {
-                let _ = tx.send(result);
-            }
-        }
-        WireFrame::Event {
-            event_log_id,
-            seq,
-            event,
-        } => {
-            let prev = inner.last_event_seq.swap(seq, Ordering::AcqRel);
-            if prev > 0 && seq > prev + 1 {
-                inner.emit_event(event_log_id, seq, HostEvent::Resync);
-            }
-            if let HostEvent::TerminalEnded { handle } = &event
-                && let Some(tx) = inner
-                    .terminals
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(handle)
-            {
-                let _ = tx.send(TerminalStreamEvent::Ended);
-            }
-            inner.emit_event(event_log_id, seq, event);
-        }
-        WireFrame::TerminalData {
-            handle,
-            stream_seq,
-            chunk,
-        } => {
-            if let Some(tx) = inner
-                .terminals
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&handle)
-                .cloned()
-            {
-                let _ = tx.send(TerminalStreamEvent::Data { stream_seq, chunk });
-            }
-        }
-        _ => {}
     }
 }

@@ -1,12 +1,13 @@
+use super::tcp_pipe::{TcpPipe, spawn_parent_watch};
 use super::{
     BrowserMcpError, BrowserMcpServer, BrowserMcpSessionState, BrowserMcpToken, Handshake,
-    MessagePipe, NO_REPLY, now_ms, relay_stdio,
+    MessagePipe, NO_REPLY, now_ms, peer_owner, relay_stdio,
 };
 use crate::BrowserCapability;
 use crate::mcp::MAX_SESSION_CONNECTIONS;
 use sage_core::limits::BROWSER_LIMITS;
-use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{self, BufReader, BufWriter};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 pub(super) const ENV_ADDR: &str = "SAGE_BROWSER_MCP_ADDR";
@@ -21,9 +22,17 @@ const POLL_READ_TIMEOUT: Duration = Duration::from_millis(50);
 const IDLE_MIN_MS: u64 = 10;
 const IDLE_MAX_MS: u64 = 200;
 
+enum HandshakeOutcome {
+    Authenticated,
+    Unauthorized,
+    TransientPeer,
+    Fatal(BrowserMcpError),
+}
+
 pub struct BrowserMcpTcpHost {
     listener: TcpListener,
     addr: String,
+    local_port: u16,
 }
 
 impl BrowserMcpTcpHost {
@@ -33,11 +42,14 @@ impl BrowserMcpTcpHost {
         listener
             .set_nonblocking(true)
             .map_err(|_| BrowserMcpError::Unavailable)?;
-        let addr = listener
+        let local_addr = listener
             .local_addr()
-            .map_err(|_| BrowserMcpError::Unavailable)?
-            .to_string();
-        Ok(Self { listener, addr })
+            .map_err(|_| BrowserMcpError::Unavailable)?;
+        Ok(Self {
+            listener,
+            addr: local_addr.to_string(),
+            local_port: local_addr.port(),
+        })
     }
 
     pub fn addr(&self) -> &str {
@@ -65,20 +77,27 @@ impl BrowserMcpTcpHost {
     ) -> Result<(), BrowserMcpError> {
         let mut failed_auth = 0_u8;
         let first = loop {
-            let stream = accept_when_live(&self.listener, &session_state)?;
-            let mut pipe = TcpPipe::from_stream(stream, Some(POLL_READ_TIMEOUT))?;
+            let (stream, peer_addr) = accept_when_live(&self.listener, &session_state)?;
+            if !is_verified_local_peer(peer_addr, self.local_port) {
+                drop(stream);
+                continue;
+            }
+            let Ok(mut pipe) = TcpPipe::from_stream(stream, Some(POLL_READ_TIMEOUT)) else {
+                continue;
+            };
             match read_and_authenticate(&mut pipe, server, session_id, false, &session_state) {
-                Ok(()) => {
+                HandshakeOutcome::Authenticated => {
                     pipe.write(b"OK")?;
                     break pipe;
                 }
-                Err(BrowserMcpError::Unauthorized) => {
+                HandshakeOutcome::Unauthorized => {
                     failed_auth += 1;
                     if failed_auth >= MAX_AUTH_FAILURES {
                         return Err(BrowserMcpError::Unauthorized);
                     }
                 }
-                Err(err) => return Err(err),
+                HandshakeOutcome::TransientPeer => continue,
+                HandshakeOutcome::Fatal(err) => return Err(err),
             }
         };
 
@@ -92,25 +111,27 @@ impl BrowserMcpTcpHost {
                 && failed_auth < MAX_AUTH_FAILURES
             {
                 match self.listener.accept() {
-                    Ok((stream, _)) => {
-                        if let Ok(mut candidate) =
-                            TcpPipe::from_stream(stream, Some(POLL_READ_TIMEOUT))
+                    Ok((stream, peer_addr)) => {
+                        if is_verified_local_peer(peer_addr, self.local_port)
+                            && let Ok(mut candidate) =
+                                TcpPipe::from_stream(stream, Some(POLL_READ_TIMEOUT))
                         {
-                            if read_and_authenticate(
+                            match read_and_authenticate(
                                 &mut candidate,
                                 server,
                                 session_id,
                                 true,
                                 &session_state,
-                            )
-                            .is_ok()
-                                && candidate.write(b"OK").is_ok()
-                            {
-                                active = Some(candidate);
-                                accepted += 1;
-                                idle_ms = IDLE_MIN_MS;
-                            } else {
-                                failed_auth += 1;
+                            ) {
+                                HandshakeOutcome::Authenticated
+                                    if candidate.write(b"OK").is_ok() =>
+                                {
+                                    active = Some(candidate);
+                                    accepted += 1;
+                                    idle_ms = IDLE_MIN_MS;
+                                }
+                                HandshakeOutcome::Unauthorized => failed_auth += 1,
+                                _ => {}
                             }
                         }
                     }
@@ -158,6 +179,11 @@ impl BrowserMcpTcpHost {
     }
 }
 
+fn is_verified_local_peer(peer_addr: SocketAddr, local_port: u16) -> bool {
+    peer_addr.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST)
+        && peer_owner::verify_local_socket_owner(peer_addr.port(), local_port)
+}
+
 pub(super) fn run_stdio_helper() -> Result<(), BrowserMcpError> {
     let addr = std::env::var(ENV_ADDR).map_err(|_| BrowserMcpError::Unauthorized)?;
     let pid = std::env::var(ENV_PID)
@@ -180,51 +206,10 @@ pub(super) fn run_stdio_helper() -> Result<(), BrowserMcpError> {
     )
 }
 
-fn spawn_parent_watch(pid: u32) {
-    let _ = std::thread::Builder::new()
-        .name("sage-browser-mcp-watch".into())
-        .spawn(move || {
-            #[cfg(windows)]
-            {
-                use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-                use windows_sys::Win32::System::Threading::{
-                    OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
-                };
-                // SAFETY: `OpenProcess` with `PROCESS_SYNCHRONIZE` returns null or a valid waitable handle.
-                let parent = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-                if !parent.is_null() {
-                    // SAFETY: `parent` is a valid synchronization handle owned by this thread.
-                    while unsafe { WaitForSingleObject(parent, 500) } != WAIT_OBJECT_0 {}
-                    // SAFETY: `parent` is closed once before process exit.
-                    unsafe { CloseHandle(parent) };
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(unix)]
-            {
-                if let Ok(raw_pid) = libc::pid_t::try_from(pid)
-                    && raw_pid > 0
-                {
-                    loop {
-                        std::thread::sleep(Duration::from_millis(500));
-                        // SAFETY: `kill(pid, 0)` checks process existence without sending a signal.
-                        let alive = unsafe { libc::kill(raw_pid, 0) } == 0
-                            || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
-                        if !alive {
-                            std::process::exit(1);
-                        }
-                    }
-                }
-            }
-            #[cfg(not(any(windows, unix)))]
-            let _ = pid;
-        });
-}
-
 fn accept_when_live(
     listener: &TcpListener,
     session_state: &impl Fn() -> BrowserMcpSessionState,
-) -> Result<TcpStream, BrowserMcpError> {
+) -> Result<(TcpStream, SocketAddr), BrowserMcpError> {
     let pending_deadline = Instant::now() + PENDING_TIMEOUT;
     let mut idle_ms = IDLE_MIN_MS;
     loop {
@@ -240,9 +225,9 @@ fn accept_when_live(
             BrowserMcpSessionState::Live => {}
         }
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((stream, peer_addr)) => {
                 ensure_live(session_state)?;
-                return Ok(stream);
+                return Ok((stream, peer_addr));
             }
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(idle_ms));
@@ -259,29 +244,49 @@ fn read_and_authenticate<P: BrowserCapability>(
     session_id: &str,
     reconnect: bool,
     session_state: &impl Fn() -> BrowserMcpSessionState,
-) -> Result<(), BrowserMcpError> {
+) -> HandshakeOutcome {
     let deadline = Instant::now() + HELLO_TIMEOUT;
     let limit = handshake_limit();
     let bytes = loop {
-        ensure_live(session_state)?;
-        if Instant::now() >= deadline {
-            return Err(BrowserMcpError::Unauthorized);
+        if ensure_live(session_state).is_err() {
+            return HandshakeOutcome::Fatal(BrowserMcpError::Unavailable);
         }
-        if let Some(frame) = pipe.read_once(limit)? {
-            break frame;
+        if Instant::now() >= deadline {
+            return HandshakeOutcome::TransientPeer;
+        }
+        match pipe.read_once(limit) {
+            Ok(Some(frame)) => break frame,
+            Ok(None) => continue,
+            Err(BrowserMcpError::Unavailable | BrowserMcpError::Capacity) => {
+                return HandshakeOutcome::TransientPeer;
+            }
+            Err(err) => return HandshakeOutcome::Fatal(err),
         }
     };
-    let hello: Handshake =
-        serde_json::from_slice(&bytes).map_err(|_| BrowserMcpError::Unauthorized)?;
+    let Ok(hello) = serde_json::from_slice::<Handshake>(&bytes) else {
+        return HandshakeOutcome::Unauthorized;
+    };
     if hello.session_id != session_id {
-        return Err(BrowserMcpError::Unauthorized);
+        return HandshakeOutcome::Unauthorized;
     }
-    ensure_live(session_state)?;
-    let token = BrowserMcpToken::from_env_value(hello.token)?;
-    if reconnect {
+    if ensure_live(session_state).is_err() {
+        return HandshakeOutcome::Fatal(BrowserMcpError::Unavailable);
+    }
+    let Ok(token) = BrowserMcpToken::from_env_value(hello.token) else {
+        return HandshakeOutcome::Unauthorized;
+    };
+    let res = if reconnect {
         server.reconnect(&token, &hello.session_id)
     } else {
-        server.connect(&token, &hello.session_id, now_ms()?)
+        match now_ms() {
+            Ok(ts) => server.connect(&token, &hello.session_id, ts),
+            Err(err) => Err(err),
+        }
+    };
+    match res {
+        Ok(()) => HandshakeOutcome::Authenticated,
+        Err(BrowserMcpError::Unauthorized) => HandshakeOutcome::Unauthorized,
+        Err(err) => HandshakeOutcome::Fatal(err),
     }
 }
 
@@ -297,116 +302,4 @@ fn handshake_limit() -> usize {
 
 fn next_backoff(current_ms: u64) -> u64 {
     (current_ms.saturating_mul(2)).clamp(IDLE_MIN_MS, IDLE_MAX_MS)
-}
-
-struct TcpPipe {
-    stream: TcpStream,
-    buf: Vec<u8>,
-}
-
-impl TcpPipe {
-    fn from_stream(
-        stream: TcpStream,
-        read_timeout: Option<Duration>,
-    ) -> Result<Self, BrowserMcpError> {
-        stream
-            .set_nonblocking(false)
-            .map_err(|_| BrowserMcpError::Unavailable)?;
-        stream
-            .set_read_timeout(read_timeout)
-            .map_err(|_| BrowserMcpError::Unavailable)?;
-        let _ = stream.set_nodelay(true);
-        Ok(Self {
-            stream,
-            buf: Vec::new(),
-        })
-    }
-
-    fn read_once(&mut self, maximum: usize) -> Result<Option<Vec<u8>>, BrowserMcpError> {
-        if let Some(line) = take_complete_line(&mut self.buf, maximum)? {
-            return Ok(Some(line));
-        }
-        let mut chunk = [0_u8; 4096];
-        loop {
-            match self.stream.read(&mut chunk) {
-                Ok(0) => {
-                    if self.buf.is_empty() {
-                        return Err(BrowserMcpError::Unavailable);
-                    }
-                    if self.buf.len() > maximum {
-                        return Err(BrowserMcpError::Capacity);
-                    }
-                    let mut line = std::mem::take(&mut self.buf);
-                    if line.ends_with(b"\r") {
-                        line.pop();
-                    }
-                    return Ok(Some(line));
-                }
-                Ok(n) => {
-                    let allowed = maximum.saturating_add(1);
-                    if let Some(pos) = chunk[..n].iter().position(|&b| b == b'\n') {
-                        if self.buf.len().saturating_add(pos) > maximum {
-                            return Err(BrowserMcpError::Capacity);
-                        }
-                        self.buf.extend_from_slice(&chunk[..n]);
-                        return take_complete_line(&mut self.buf, maximum);
-                    }
-                    if self.buf.len().saturating_add(n) > allowed {
-                        return Err(BrowserMcpError::Capacity);
-                    }
-                    self.buf.extend_from_slice(&chunk[..n]);
-                }
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    return Ok(None);
-                }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => return Err(BrowserMcpError::Unavailable),
-            }
-        }
-    }
-}
-
-impl MessagePipe for TcpPipe {
-    fn read(&mut self, maximum: usize) -> Result<Option<Vec<u8>>, BrowserMcpError> {
-        self.read_once(maximum)
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> Result<(), BrowserMcpError> {
-        let trimmed = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-        let trimmed = trimmed.strip_suffix(b"\r").unwrap_or(trimmed);
-        if bytes.is_empty() || trimmed.contains(&b'\n') {
-            return Err(BrowserMcpError::Capacity);
-        }
-        self.stream
-            .write_all(trimmed)
-            .and_then(|_| self.stream.write_all(b"\n"))
-            .and_then(|_| self.stream.flush())
-            .map_err(|_| BrowserMcpError::Unavailable)
-    }
-}
-
-fn take_complete_line(
-    buf: &mut Vec<u8>,
-    maximum: usize,
-) -> Result<Option<Vec<u8>>, BrowserMcpError> {
-    let Some(pos) = buf.iter().position(|&b| b == b'\n') else {
-        if buf.len() > maximum {
-            return Err(BrowserMcpError::Capacity);
-        }
-        return Ok(None);
-    };
-    let mut line: Vec<u8> = buf.drain(..=pos).collect();
-    line.pop();
-    if line.ends_with(b"\r") {
-        line.pop();
-    }
-    if line.len() > maximum {
-        return Err(BrowserMcpError::Capacity);
-    }
-    Ok(Some(line))
 }

@@ -95,6 +95,8 @@ fn read_required(pipe: &mut impl MessagePipe, maximum: usize) -> Result<Vec<u8>,
     }
 }
 
+mod peer_owner;
 pub(crate) mod tcp;
+mod tcp_pipe;
 #[cfg(windows)]
 pub(crate) mod windows;

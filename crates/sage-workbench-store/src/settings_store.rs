@@ -35,6 +35,7 @@ mod onboarding;
 mod project_editor_settings;
 pub(crate) mod pull_requests;
 pub(crate) mod remote_hosts;
+pub(crate) mod remote_hosts_types;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
 pub(crate) mod saved_thread_views;

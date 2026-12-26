@@ -16,9 +16,9 @@ use sage_browser::{
     PendingBrowserResult,
 };
 use sage_host_protocol::event::{BrowserCommandOwner, HostEvent};
+use sage_host_protocol::rpc::RemoteBrowserTabState;
 use tokio::sync::oneshot;
 
-use crate::dispatch_acp::sync_completed_browser_lease;
 use crate::local_engine::{MAX_IN_FLIGHT_BROWSER_CALLS, PendingBrowserCall, RemoteBrowserState};
 use crate::resync::{from_wire_browser_result, validate_external_url};
 
@@ -286,4 +286,68 @@ fn to_wire_browser_request(req: &BrowserRequest) -> sage_host_protocol::event::H
         tab_id: req.scope.tab_id,
     };
     HostBrowserRequest { scope, command }
+}
+
+fn sync_completed_browser_lease(
+    service: &AcpService,
+    remote_browser: &RemoteBrowserState,
+    perm_owner: &BrowserPermissionOwner,
+    client_id: &str,
+    req: &BrowserRequest,
+    result: &BrowserResult,
+    lease_sync: Option<RemoteBrowserTabState>,
+) {
+    if let Some(mut state) = lease_sync {
+        if state.owner_client_id.is_none() {
+            state.owner_client_id = Some(client_id.to_owned());
+        }
+        let is_user_attached = !matches!(req.command, BrowserCommand::OpenTab { .. })
+            && service
+                .browser_attachment(&state.project_id, &state.chat_id)
+                .is_some_and(|l| l.tab_label == state.tab_label);
+        if is_user_attached {
+            let _ = service.sync_remote_browser_attach(
+                &state.project_id,
+                &state.chat_id,
+                &state.tab_label,
+                &state.url,
+                state.tab_revision,
+                state.user_control,
+            );
+        } else {
+            let _ = service.sync_remote_browser_agent_attach(
+                &state.project_id,
+                &state.chat_id,
+                perm_owner.session_id.as_str(),
+                &state.tab_label,
+                &state.url,
+                state.tab_revision,
+                state.user_control,
+            );
+        }
+        remote_browser.upsert_tab(state);
+    } else if let (BrowserCommand::OpenTab { url }, BrowserResult::OpenTab { tab_id }) =
+        (&req.command, result)
+    {
+        let label = format!("browser-{tab_id}");
+        let _ = service.sync_remote_browser_agent_attach(
+            &perm_owner.project_id,
+            &perm_owner.chat_id,
+            perm_owner.session_id.as_str(),
+            &label,
+            url,
+            1,
+            false,
+        );
+        remote_browser.upsert_tab(RemoteBrowserTabState {
+            project_id: perm_owner.project_id.clone(),
+            chat_id: perm_owner.chat_id.clone(),
+            tab_id: *tab_id,
+            tab_label: label,
+            url: url.clone(),
+            tab_revision: 1,
+            user_control: false,
+            owner_client_id: Some(client_id.to_owned()),
+        });
+    }
 }

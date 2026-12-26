@@ -82,6 +82,7 @@ impl WorkbenchState {
                         let admitted = harness.map_or(&[][..], |h| &h.access_modes);
                         let access = access.unwrap_or(SessionAccessMode::ReadOnly);
                         let access = resolve_harness_access_mode(admitted, Some(access), false);
+                        let access = state.clamp_access_mode_for_host(host_id, access);
                         selection.access_mode = Some(access);
                         state.insert_chat_selection(chat_id.clone(), selection);
                         if is_new {

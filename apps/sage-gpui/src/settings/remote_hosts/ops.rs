@@ -94,6 +94,14 @@ impl SettingsView {
         let rt = self.state.read(cx).runtime.clone();
         match rt.upsert_remote_host(rec) {
             Ok(saved) => {
+                let saved_id = saved.host_id.clone();
+                let max_mode = saved.max_access_mode;
+                cx.spawn(async move |_, _| {
+                    let _ = rt
+                        .sync_remote_host_max_access_mode(&saved_id, Some(max_mode))
+                        .await;
+                })
+                .detach();
                 self.remote_hosts.form_open = false;
                 self.remote_hosts.form.form_error = None;
                 self.remote_hosts.feedback = Some((false, format!("Saved {}", saved.display_name)));
@@ -221,7 +229,10 @@ impl SettingsView {
                 self.remote_hosts.status_panel = None;
                 self.remote_hosts.feedback = Some((false, "Removed remote host.".into()));
                 self.reload_remote_hosts_snapshot(cx);
-                self.sync_remote_hosts_to_state(cx);
+                self.state.update(cx, |s, cx| {
+                    s.remove_deleted_host_state(&host_id, cx);
+                    cx.notify();
+                });
             }
             Err(err) => toast(&self.state, format!("Remove failed: {err}"), true, cx),
         }

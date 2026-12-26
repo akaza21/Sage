@@ -98,11 +98,13 @@ impl LocalHostEngine {
         };
         match self.inner.acp.resolve_permission_decision(intent) {
             Ok(_) => {
-                self.inner
-                    .resolved_permissions
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .record(key, decision);
+                if !matches!(decision, WirePermissionDecision::Ask) {
+                    self.inner
+                        .resolved_permissions
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .record(key, decision);
+                }
                 self.emit(HostEvent::OpenRequestsChanged);
                 Ok(false)
             }
@@ -115,11 +117,13 @@ impl LocalHostEngine {
                     });
                 };
                 if permission_state_matches_decision(state, &decision) {
-                    self.inner
-                        .resolved_permissions
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .record(key, decision);
+                    if !matches!(decision, WirePermissionDecision::Ask) {
+                        self.inner
+                            .resolved_permissions
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .record(key, decision);
+                    }
                     Ok(true)
                 } else {
                     Err(HostRpcError::Conflict {

@@ -1,9 +1,6 @@
-//! Length-prefixed SSH wire framing (`48 KiB` multipart) and `PortForwardLease`
-//! tracking (`<= 8` active forwards, refusing non-loopback targets).
+//! Length-prefixed SSH wire framing (`48 KiB` multipart), stderr classification,
+//! and `StdioProxyStream` lifecycle guards.
 
-use std::collections::HashSet;
-use std::io::ErrorKind;
-use std::net::TcpListener;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,91 +17,6 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use crate::TransportError;
-
-pub const MAX_PORT_FORWARDS: usize = 8;
-
-#[derive(Debug, Default)]
-pub struct PortForwardRegistry {
-    active: Mutex<HashSet<u16>>,
-}
-
-impl PortForwardRegistry {
-    pub fn try_reserve(&self, local_port: u16) -> Result<(), TransportError> {
-        if local_port == 0 {
-            return Err(TransportError::Connect(HostConnectError::LoopbackRefused));
-        }
-        let mut guard = self.active.lock().unwrap_or_else(PoisonError::into_inner);
-        if guard.len() >= MAX_PORT_FORWARDS {
-            return Err(TransportError::CapacityExceeded {
-                max: MAX_PORT_FORWARDS,
-            });
-        }
-        guard.insert(local_port);
-        Ok(())
-    }
-
-    pub fn release(&self, local_port: u16) {
-        self.active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&local_port);
-    }
-
-    pub fn active_count(&self) -> usize {
-        self.active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
-    }
-}
-
-pub struct PortForwardLease {
-    local_port: u16,
-    remote_port: u16,
-    registry: Arc<PortForwardRegistry>,
-    cancel_fn: Option<Box<dyn FnOnce(u16, u16) + Send>>,
-}
-
-impl PortForwardLease {
-    pub fn new(
-        local_port: u16,
-        remote_port: u16,
-        registry: Arc<PortForwardRegistry>,
-        cancel_fn: Option<Box<dyn FnOnce(u16, u16) + Send>>,
-    ) -> Result<Self, TransportError> {
-        if remote_port == 0 {
-            return Err(TransportError::Connect(HostConnectError::LoopbackRefused));
-        }
-        registry.try_reserve(local_port)?;
-        Ok(Self {
-            local_port,
-            remote_port,
-            registry,
-            cancel_fn,
-        })
-    }
-
-    pub const fn local_port(&self) -> u16 {
-        self.local_port
-    }
-
-    pub const fn remote_port(&self) -> u16 {
-        self.remote_port
-    }
-
-    pub fn local_addr(&self) -> std::net::SocketAddr {
-        std::net::SocketAddr::from(([127, 0, 0, 1], self.local_port))
-    }
-}
-
-impl Drop for PortForwardLease {
-    fn drop(&mut self) {
-        self.registry.release(self.local_port);
-        if let Some(cancel) = self.cancel_fn.take() {
-            cancel(self.local_port, self.remote_port);
-        }
-    }
-}
 
 pub async fn read_ssh_wire_frame<R: AsyncRead + Unpin>(
     reader: &mut R,
@@ -211,12 +123,20 @@ pub fn parse_tailscale_login_url(stderr: &str) -> Option<String> {
     (url.len() > PREFIX.len() && !url.contains('@')).then_some(url)
 }
 
-pub fn classify_ssh_stderr(stderr: &str) -> Option<HostConnectError> {
+/// Classifies OpenSSH authentication failures only when `ssh` itself exits `255`
+/// and stderr matches OpenSSH's own authentication rejection patterns (never
+/// remote shell command errors such as `mkdir: ... Permission denied`).
+pub fn classify_ssh_stderr(exit_code: Option<i32>, stderr: &str) -> Option<HostConnectError> {
+    if exit_code != Some(255) {
+        return None;
+    }
     let lower = stderr.to_ascii_lowercase();
-    if lower.contains("permission denied")
+    if lower.contains("permission denied (publickey")
+        || lower.contains("permission denied (password")
+        || lower.contains("permission denied (keyboard-interactive")
+        || lower.contains("permission denied (gssapi")
         || lower.contains("authentication failed")
         || lower.contains("too many authentication failures")
-        || lower.contains("enter verification code")
         || lower.contains("no more authentication methods")
     {
         return Some(HostConnectError::AuthFailed);
@@ -247,7 +167,7 @@ pub(crate) struct StderrCapture {
 impl StderrCapture {
     pub(crate) fn spawn(
         mut stderr: tokio::process::ChildStderr,
-        notice_tx: Option<tokio::sync::mpsc::Sender<String>>,
+        pre_auth_notice_tx: Option<tokio::sync::mpsc::Sender<String>>,
     ) -> Self {
         let buf = Arc::new(Mutex::new(String::new()));
         let buf_c = Arc::clone(&buf);
@@ -258,8 +178,8 @@ impl StderrCapture {
                     break;
                 }
                 let text = String::from_utf8_lossy(&chunk[..n]);
-                if let Some(url) = parse_tailscale_login_url(&text)
-                    && let Some(tx) = &notice_tx
+                if let Some(tx) = &pre_auth_notice_tx
+                    && let Some(url) = parse_tailscale_login_url(&text)
                 {
                     let _ = tx.try_send(url);
                 }
@@ -289,6 +209,8 @@ impl StderrCapture {
 }
 
 const STDERR_DRAIN_BUDGET: Duration = Duration::from_millis(250);
+
+pub type StdioProxyStream = SshStdioStream;
 
 pub struct SshStdioStream {
     pub(crate) child: Child,
@@ -322,28 +244,6 @@ impl Drop for SshStdioGuard {
     }
 }
 
-pub(crate) struct ForwardChildGuard {
-    pub(crate) child: Option<Child>,
-    pub(crate) tree: Option<ProcessTree>,
-}
-
-impl ForwardChildGuard {
-    pub(crate) fn shutdown(&mut self) {
-        if let Some(tree) = self.tree.take() {
-            let _ = tree.terminate();
-        }
-        if let Some(mut child) = self.child.take() {
-            let _ = child.start_kill();
-        }
-    }
-}
-
-impl Drop for ForwardChildGuard {
-    fn drop(&mut self) {
-        self.shutdown();
-    }
-}
-
 pub(crate) async fn wait_for_connect_ready(
     child: &mut Child,
     tree: &ProcessTree,
@@ -360,7 +260,7 @@ pub(crate) async fn wait_for_connect_ready(
                     Some(cap) => cap.finish(STDERR_DRAIN_BUDGET).await,
                     None => String::new(),
                 };
-                let err = classify_ssh_stderr(&stderr).unwrap_or_else(|| {
+                let err = classify_ssh_stderr(status.code(), &stderr).unwrap_or_else(|| {
                     HostConnectError::Transport(concise_ssh_stderr(&stderr, status))
                 });
                 return Err(TransportError::Connect(err));
@@ -372,60 +272,6 @@ pub(crate) async fn wait_for_connect_ready(
             return Ok(false);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let _ = tree.terminate();
-    let _ = child.start_kill();
-    Err(TransportError::Timeout)
-}
-
-pub(crate) async fn wait_for_direct_forward(
-    mut child: Child,
-    tree: ProcessTree,
-    capture: Option<StderrCapture>,
-    local_port: u16,
-) -> Result<ForwardChildGuard, TransportError> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while tokio::time::Instant::now() < deadline {
-        if let Ok(Some(status)) = child.try_wait() {
-            tree.mark_root_reaped();
-            let stderr = match capture {
-                Some(cap) => cap.finish(STDERR_DRAIN_BUDGET).await,
-                None => String::new(),
-            };
-            if let Some(auth_err) = classify_ssh_stderr(&stderr) {
-                return Err(TransportError::Connect(auth_err));
-            }
-            return Err(TransportError::Ssh {
-                stage: "port_forward",
-                detail: concise_ssh_stderr(&stderr, status),
-            });
-        }
-        match TcpListener::bind(("127.0.0.1", local_port)) {
-            Err(err) if err.kind() == ErrorKind::AddrInUse => {
-                if let Ok(Some(status)) = child.try_wait() {
-                    tree.mark_root_reaped();
-                    let stderr = match capture {
-                        Some(cap) => cap.finish(STDERR_DRAIN_BUDGET).await,
-                        None => String::new(),
-                    };
-                    return Err(TransportError::Ssh {
-                        stage: "port_forward",
-                        detail: concise_ssh_stderr(&stderr, status),
-                    });
-                }
-                return Ok(ForwardChildGuard {
-                    child: Some(child),
-                    tree: Some(tree),
-                });
-            }
-            Ok(probe) => drop(probe),
-            Err(err) => {
-                let _ = tree.terminate();
-                let _ = child.start_kill();
-                return Err(err.into());
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let _ = tree.terminate();
     let _ = child.start_kill();

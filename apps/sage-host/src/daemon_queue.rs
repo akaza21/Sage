@@ -1,7 +1,7 @@
 //! Bounded 512-event replay ring buffer and 256-event / 4 MiB per-client shedding queue.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use sage_host_protocol::event::{HostEvent, SequencedHostEvent};
@@ -18,11 +18,33 @@ pub(crate) struct ClientHandle {
     pub(crate) event_notify: Arc<Notify>,
 }
 
+#[derive(Default)]
+pub(crate) struct AcceptGate {
+    pub(crate) closed: bool,
+    pub(crate) pending_handshakes: u32,
+}
+
+pub(crate) struct HandshakeGuard {
+    state: Arc<DaemonState>,
+}
+
+impl Drop for HandshakeGuard {
+    fn drop(&mut self) {
+        let mut gate = self
+            .state
+            .accept_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        gate.pending_handshakes = gate.pending_handshakes.saturating_sub(1);
+    }
+}
+
 pub(crate) struct DaemonState {
     pub(crate) engine: Arc<LocalHostEngine>,
     pub(crate) clients: Mutex<HashMap<String, ClientHandle>>,
     pub(crate) ring: Mutex<EventRingBuffer>,
     pub(crate) active_remote_children: AtomicU32,
+    pub(crate) accept_gate: Mutex<AcceptGate>,
     pub(crate) shutdown_tx: watch::Sender<bool>,
 }
 
@@ -30,6 +52,60 @@ impl DaemonState {
     pub(crate) fn connected_client_count(&self) -> u32 {
         let guard = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
         u32::try_from(guard.len()).unwrap_or(u32::MAX)
+    }
+
+    pub(crate) fn try_begin_handshake(self: &Arc<Self>) -> Option<HandshakeGuard> {
+        let mut gate = self
+            .accept_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if gate.closed {
+            return None;
+        }
+        gate.pending_handshakes = gate.pending_handshakes.saturating_add(1);
+        Some(HandshakeGuard {
+            state: Arc::clone(self),
+        })
+    }
+
+    pub(crate) fn has_activity(&self) -> bool {
+        let pending = self
+            .accept_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending_handshakes;
+        pending > 0
+            || self.connected_client_count() > 0
+            || self.engine.active_turn_count() > 0
+            || self.engine.active_pty_count() > 0
+            || self.active_remote_children.load(Ordering::Acquire) > 0
+    }
+
+    pub(crate) fn try_begin_shutdown(&self, force: bool, max_allowed_clients: u32) -> bool {
+        let mut gate = self
+            .accept_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if gate.closed {
+            return true;
+        }
+        gate.closed = true;
+        if !force {
+            let clients = self.connected_client_count();
+            let turns = self.engine.active_turn_count();
+            let ptys = self.engine.active_pty_count();
+            let children = self.active_remote_children.load(Ordering::Acquire);
+            if gate.pending_handshakes > 0
+                || clients > max_allowed_clients
+                || turns > 0
+                || ptys > 0
+                || children > 0
+            {
+                gate.closed = false;
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -46,6 +122,10 @@ pub struct EventRingBuffer {
 }
 
 impl EventRingBuffer {
+    pub fn latest_seq(&self) -> u64 {
+        self.latest_seq
+    }
+
     pub fn push(&mut self, event: SequencedHostEvent) {
         let size = estimate_event_bytes(&event);
         self.latest_seq = self.latest_seq.max(event.seq);

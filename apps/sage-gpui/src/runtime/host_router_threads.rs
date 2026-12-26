@@ -1,5 +1,8 @@
 //! `HostId`-scoped thread listing, summaries, subagents, selection metadata, and read marks.
 
+#[path = "host_router_threads_wire.rs"]
+mod wire;
+
 use std::collections::HashSet;
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
@@ -11,9 +14,11 @@ use sage_acp_store::{
 };
 use sage_core::error::AppResult;
 use sage_host_protocol::id::HostId;
-use sage_host_protocol::rpc::{HostRequest, HostResponse};
+use sage_host_protocol::rpc::HostRequest;
 use sage_workbench_store::{ChatReadMark, SideChatStore, UnsentWorkRow, chat_tab_exists};
 
+pub use self::wire::listed_threads_from_bootstrap;
+use self::wire::{decode_subthreads, decode_thread_members, parse_sending_mark};
 use super::BackendRuntime;
 
 pub enum ThreadSummarySource {
@@ -165,7 +170,37 @@ impl BackendRuntime {
                 load_thread_members(self.inner.engine.database(), &project, thread_ids)
                     .map_err(|e| e.to_string())
             }
-            HostId::Remote(_) => Ok(Vec::new()),
+            HostId::Remote(_) => {
+                let req = HostRequest::LoadThreadMembers {
+                    project_id: project_id.to_owned(),
+                    thread_ids: thread_ids.iter().map(|s| (*s).to_owned()).collect(),
+                };
+                decode_thread_members(self.call_host_blocking(host_id, req))
+            }
+        }
+    }
+
+    pub async fn load_thread_members_on_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        thread_ids: Vec<String>,
+    ) -> Result<Vec<ThreadMember>, String> {
+        match host_id {
+            HostId::Local => {
+                let refs: Vec<&str> = thread_ids.iter().map(String::as_str).collect();
+                self.load_thread_members_for_host(host_id, project_id, &refs)
+            }
+            HostId::Remote(_) => decode_thread_members(
+                self.call_host(
+                    host_id,
+                    HostRequest::LoadThreadMembers {
+                        project_id: project_id.to_owned(),
+                        thread_ids,
+                    },
+                )
+                .await,
+            ),
         }
     }
 
@@ -338,54 +373,4 @@ impl BackendRuntime {
         }
         (kept, sent)
     }
-}
-
-pub fn listed_threads_from_bootstrap(
-    snap: &sage_domain::project::BootstrapSnapshot,
-    ids: Option<&[String]>,
-) -> Vec<ListedThread> {
-    let mut out = Vec::new();
-    for container in snap.projects.iter().chain(&snap.unscoped_chats) {
-        let project_name = (!container.name.trim().is_empty()).then(|| container.name.clone());
-        for chat in &container.rail_chats {
-            if let Some(filter) = ids
-                && !filter.iter().any(|id| id == &chat.id)
-            {
-                continue;
-            }
-            let updated = chat.updated_at.or(chat.finished_at).unwrap_or(0);
-            out.push(ListedThread {
-                project_id: container.id.clone(),
-                project_name: project_name.clone(),
-                thread_id: chat.id.clone(),
-                title: chat.title.clone(),
-                updated_at: updated,
-                pinned: chat.pinned,
-                binding_id: chat.last_binding_id.clone(),
-                created_at: updated,
-            });
-        }
-    }
-    out
-}
-
-fn decode_subthreads(resp: AppResult<HostResponse>) -> Vec<SubthreadView> {
-    match resp {
-        Ok(HostResponse::Subthreads { items_json }) => items_json
-            .into_iter()
-            .filter_map(|v| serde_json::from_value(v).ok())
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn parse_sending_mark(body: &str) -> Option<(i64, Vec<String>)> {
-    let v: serde_json::Value = serde_json::from_str(body).ok()?;
-    let since = v["since"].as_i64()?;
-    let parts = v["parts"]
-        .as_array()?
-        .iter()
-        .filter_map(|p| p.as_str().map(str::to_owned))
-        .collect();
-    Some((since, parts))
 }

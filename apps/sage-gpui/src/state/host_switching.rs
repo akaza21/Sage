@@ -1,13 +1,15 @@
 //! `HostId` workspace switching, remote resync application, and auto-connect startup.
 
+#[path = "host_switching_tabs.rs"]
+mod tabs;
+
 use std::collections::HashSet;
 
 use gpui::Context;
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::OpenRequest;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::HostConnectionState;
-use sage_host_protocol::rpc::{BrowserTabSyncEvent, RemoteBrowserTabState, ResyncSnapshot};
+use sage_host_protocol::rpc::{RemoteBrowserTabState, ResyncSnapshot};
 
 use super::hosts::HostWorkspaceSnapshot;
 use super::remote_browser_mcp::RemoteBrowserLease;
@@ -50,8 +52,6 @@ impl WorkbenchState {
         self.return_thread = None;
         self.overview_terminals.clear();
         self.overview_terminals_chat_id = None;
-        self.pending_sends.clear();
-        self.pending_send_turns.clear();
         self.async_refresh.repo_project = None;
         self.async_refresh.repo_generation = 0;
 
@@ -287,7 +287,13 @@ impl WorkbenchState {
             if let Some(repo) = snap.repo_state {
                 entry.repositories = repo;
             }
-            entry.open_requests.replace_list(open_reqs.into());
+            let next_reqs: std::sync::Arc<[OpenRequest]> = open_reqs.into();
+            let reqs_changed = *entry.open_requests.list() != next_reqs;
+            entry.open_requests.replace_list(next_reqs);
+            if reqs_changed {
+                self.hosts.open_requests_revision =
+                    self.hosts.open_requests_revision.wrapping_add(1);
+            }
             self.reconcile_remote_browser_tabs(iid, &snap.active_browser_tabs, cx);
             self.ensure_thread_list(cx);
         }
@@ -322,10 +328,26 @@ impl WorkbenchState {
             }
         }
         for remote in active {
-            let entry = self
-                .remote_browser_leases
-                .entry(remote.tab_id)
-                .or_insert_with(|| RemoteBrowserLease {
+            if let Some(existing) = self.remote_browser_leases.get_mut(&remote.tab_id) {
+                if existing.host_id != target {
+                    continue;
+                }
+                existing.tab_revision = remote.tab_revision;
+                existing.user_control = remote.user_control;
+                existing.url = remote.url.clone();
+                continue;
+            }
+            let collides_other_host = (self.active_host_id() != target
+                && self.browser_tabs.iter().any(|t| t.id == remote.tab_id))
+                || self.hosts.workspaces.iter().any(|(hid, ws)| {
+                    *hid != target && ws.browser_tabs.iter().any(|t| t.id == remote.tab_id)
+                });
+            if collides_other_host {
+                continue;
+            }
+            self.remote_browser_leases.insert(
+                remote.tab_id,
+                RemoteBrowserLease {
                     host_id: target,
                     project_id: remote.project_id.clone(),
                     chat_id: remote.chat_id.clone(),
@@ -334,10 +356,8 @@ impl WorkbenchState {
                     agent_opened: false,
                     owner_client_id: remote.owner_client_id.clone(),
                     url: remote.url.clone(),
-                });
-            entry.tab_revision = remote.tab_revision;
-            entry.user_control = remote.user_control;
-            entry.url = remote.url.clone();
+                },
+            );
         }
     }
 
@@ -362,58 +382,5 @@ impl WorkbenchState {
                 .or_insert(HostConnectionState::Disconnected);
             self.connect_and_sync_remote_host(iid, cx);
         }
-    }
-
-    pub fn take_over_remote_browser_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        self.set_remote_user_control(tab_id, true, cx);
-    }
-
-    pub fn hand_back_remote_browser_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        self.set_remote_user_control(tab_id, false, cx);
-    }
-
-    fn set_remote_user_control(&mut self, tab_id: u64, user_control: bool, cx: &mut Context<Self>) {
-        let Some(lease) = self.remote_browser_leases.get_mut(&tab_id) else {
-            return;
-        };
-        if lease.user_control == user_control {
-            return;
-        }
-        lease.user_control = user_control;
-        let (host_id, pid, cid) = (
-            lease.host_id,
-            lease.project_id.clone(),
-            lease.chat_id.clone(),
-        );
-        crate::browser::set_tab_host_context(tab_id, host_id, !user_control);
-        if let Some(pane) = self.browser_panes.get(tab_id) {
-            pane.update(cx, |p, cx| p.apply_remote_agent_control(!user_control, cx));
-        }
-        let tab_label = format!("browser-{tab_id}");
-        let ev = if user_control {
-            BrowserTabSyncEvent::TakeOver { tab_label }
-        } else {
-            BrowserTabSyncEvent::HandBack { tab_label }
-        };
-        self.emit_browser_tab_sync(host_id, pid, cid, ev);
-        cx.notify();
-    }
-
-    pub(super) fn emit_browser_tab_sync(
-        &self,
-        host_id: HostId,
-        project_id: SageProjectId,
-        chat_id: SageChatId,
-        event: BrowserTabSyncEvent,
-    ) {
-        if host_id.is_local() {
-            return;
-        }
-        let rt = self.runtime.clone();
-        rt.tokio_handle().spawn(async move {
-            let _ = rt
-                .send_browser_tab_sync(host_id, project_id, chat_id, event)
-                .await;
-        });
     }
 }

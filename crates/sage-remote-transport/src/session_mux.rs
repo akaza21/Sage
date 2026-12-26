@@ -2,6 +2,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use sage_host_protocol::event::SequencedHostEvent;
 use sage_host_protocol::frame::{HostCapabilities, MAX_IN_FLIGHT_RPCS, RpcLane, WireFrame};
@@ -9,15 +10,65 @@ use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
 use sage_host_runtime::backend::{HostBackend, HostBackendFuture, TerminalStreamEvent};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::TransportError;
 use crate::session_driver::{activate_connection_channels, perform_handshake, run_session_loop};
+use crate::session_tunnel::attach_loopback_tunnel;
 use crate::session_wire::{
     MuxInner, TERMINAL_BROADCAST_CAP, TransportConnector, lane_for_request, shared_default_cohort,
 };
+use crate::socks_proxy::BoxedTunnelStream;
 
+pub use crate::session_tunnel_entry::TUNNEL_CREDIT_WINDOW;
 pub use crate::session_wire::SessionConfig;
+
+const CONTROL_RPC_DEADLINE: Duration = Duration::from_secs(30);
+const REPLY_RPC_DEADLINE: Duration = Duration::from_secs(30);
+const DATA_RPC_DEADLINE: Duration = Duration::from_secs(60);
+
+fn rpc_deadline(lane: RpcLane) -> Duration {
+    match lane {
+        RpcLane::Control => CONTROL_RPC_DEADLINE,
+        RpcLane::Reply => REPLY_RPC_DEADLINE,
+        RpcLane::Data => DATA_RPC_DEADLINE,
+    }
+}
+
+struct InFlightGuard {
+    inner: Arc<MuxInner>,
+    req_id: u64,
+    control_tx: mpsc::Sender<WireFrame>,
+    sent: bool,
+    armed: bool,
+}
+
+impl InFlightGuard {
+    fn mark_sent(&mut self) {
+        self.sent = true;
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.inner
+                .in_flight
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&self.req_id);
+            if self.sent {
+                let _ = self.control_tx.try_send(WireFrame::RpcCancel {
+                    req_id: self.req_id,
+                });
+            }
+        }
+    }
+}
 
 pub struct RemoteHostSession {
     inner: Arc<MuxInner>,
@@ -107,6 +158,34 @@ impl RemoteHostSession {
         self.inner.reconnect_now.notify_waiters();
     }
 
+    pub async fn open_loopback_tunnel(
+        &self,
+        client_id: &str,
+        target_port: u16,
+    ) -> Result<BoxedTunnelStream, TransportError> {
+        if target_port == 0 {
+            return Err(TransportError::Connect(
+                sage_host_protocol::route::HostConnectError::LoopbackRefused,
+            ));
+        }
+        let req = HostRequest::OpenTunnel {
+            target_host: "127.0.0.1".to_owned(),
+            target_port,
+        };
+        let HostResponse::TunnelOpened { tunnel_id } = self
+            .call(client_id, req)
+            .await
+            .map_err(TransportError::Rpc)?
+        else {
+            return Err(TransportError::Connect(
+                sage_host_protocol::route::HostConnectError::Transport(
+                    "unexpected OpenTunnel response".into(),
+                ),
+            ));
+        };
+        attach_loopback_tunnel(&self.inner, tunnel_id)
+    }
+
     pub fn shutdown(&self) {
         self.inner.closed.store(true, Ordering::Release);
         self.inner.reconnect_now.notify_waiters();
@@ -118,14 +197,10 @@ impl RemoteHostSession {
         {
             h.abort();
         }
-        *self
-            .inner
-            .senders
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
-        self.inner.fail_all_in_flight(&HostRpcError::Disconnected {
-            message: "session shut down".into(),
-        });
+        self.inner
+            .disconnect_and_fail_in_flight(&HostRpcError::Disconnected {
+                message: "session shut down".into(),
+            });
     }
 }
 
@@ -164,8 +239,15 @@ impl HostBackend for RemoteHostSession {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()
-                .map(|s| (s.control_tx.clone(), s.reply_tx.clone(), s.data_tx.clone()));
-            let Some((control_tx, reply_tx, data_tx)) = senders else {
+                .map(|s| {
+                    (
+                        s.conn_gen,
+                        s.control_tx.clone(),
+                        s.reply_tx.clone(),
+                        s.data_tx.clone(),
+                    )
+                });
+            let Some((conn_gen, control_tx, reply_tx, data_tx)) = senders else {
                 return Err(HostRpcError::Disconnected {
                     message: "remote host not connected".into(),
                 });
@@ -185,6 +267,18 @@ impl HostBackend for RemoteHostSession {
                 }
                 map.insert(req_id, tx);
             }
+            let mut guard = InFlightGuard {
+                inner: Arc::clone(&self.inner),
+                req_id,
+                control_tx: control_tx.clone(),
+                sent: false,
+                armed: true,
+            };
+            if self.inner.connection_gen.load(Ordering::SeqCst) != conn_gen {
+                return Err(HostRpcError::Disconnected {
+                    message: "remote host disconnected during RPC registration".into(),
+                });
+            }
             let lane = lane_for_request(&req);
             let frame = WireFrame::RpcRequest {
                 req_id,
@@ -197,19 +291,22 @@ impl HostBackend for RemoteHostSession {
                 RpcLane::Data => &data_tx,
             };
             if target.send(frame).await.is_err() {
-                self.inner
-                    .in_flight
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&req_id);
                 return Err(HostRpcError::Disconnected {
                     message: "transport outbound queue closed".into(),
                 });
             }
-            match rx.await {
-                Ok(res) => res,
-                Err(_) => Err(HostRpcError::Disconnected {
+            guard.mark_sent();
+            let deadline = rpc_deadline(lane);
+            match tokio::time::timeout(deadline, rx).await {
+                Ok(Ok(res)) => {
+                    guard.disarm();
+                    res
+                }
+                Ok(Err(_)) => Err(HostRpcError::Disconnected {
                     message: "RPC response channel dropped".into(),
+                }),
+                Err(_) => Err(HostRpcError::Timeout {
+                    message: format!("RPC {req_id} timed out after {}s", deadline.as_secs()),
                 }),
             }
         })

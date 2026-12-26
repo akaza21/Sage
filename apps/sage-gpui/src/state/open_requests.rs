@@ -1,4 +1,6 @@
 mod held_answers;
+mod multi_host;
+mod reply;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -11,7 +13,8 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_service::PermissionDecisionIntent;
-use sage_acp_store::{AcpChatPage, ItemContent, ItemProjection, OpenRequest};
+use sage_acp_store::{ItemContent, ItemProjection, OpenRequest};
+use sage_host_protocol::id::HostId;
 use sage_ui_model::RailAttention;
 
 pub use self::held_answers::{ANSWER_HOLD, HeldAnswer};
@@ -159,6 +162,10 @@ impl WorkbenchState {
 
     pub fn settled_chat_ids(&self) -> HashSet<String> {
         let mut settled = self.done_chat_ids.clone();
+        for (_, request) in self.all_waiting_open_requests() {
+            settled.remove(request.item.chat_id.as_str());
+            settled.remove(request.thread_chat_id.as_str());
+        }
         for request in self.open_requests.list.iter() {
             settled.remove(request.item.chat_id.as_str());
             settled.remove(request.thread_chat_id.as_str());
@@ -198,9 +205,10 @@ impl WorkbenchState {
         .detach();
     }
 
-    fn set_open_requests(&mut self, list: Arc<[OpenRequest]>, cx: &mut Context<Self>) {
+    pub(super) fn set_open_requests(&mut self, list: Arc<[OpenRequest]>, cx: &mut Context<Self>) {
         if self.open_requests.list != list {
             self.open_requests.list = list;
+            self.hosts.open_requests_revision = self.hosts.open_requests_revision.wrapping_add(1);
             self.drop_withdrawn_answers(cx);
             self.rail_revision = self.rail_revision.wrapping_add(1);
             cx.notify();
@@ -209,6 +217,20 @@ impl WorkbenchState {
 
     pub fn answer_request(
         &mut self,
+        target: &PermissionTarget,
+        decision: PermissionDecision,
+        follow_up: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<tokio::sync::oneshot::Receiver<bool>> {
+        let host_id = self
+            .open_request_host(target.request_id.as_str())
+            .unwrap_or_else(|| self.host_id_for_chat(target.chat_id.as_str()));
+        self.answer_request_on_host(host_id, target, decision, follow_up, cx)
+    }
+
+    pub fn answer_request_on_host(
+        &mut self,
+        host_id: HostId,
         target: &PermissionTarget,
         decision: PermissionDecision,
         follow_up: Option<String>,
@@ -228,7 +250,6 @@ impl WorkbenchState {
         .filter(|_| target.is_plan_approval);
         let intent = target.intent(decision);
         let runtime = self.runtime.clone();
-        let host_id = self.host_id_for_chat(target.chat_id.as_str());
         let project_id = target.project_id.as_str().to_owned();
         let chat_id = target.chat_id.as_str().to_owned();
         let (accepted, answer) = tokio::sync::oneshot::channel();
@@ -247,20 +268,21 @@ impl WorkbenchState {
                     tracing::warn!(%error, "an answer was refused");
                     state.push_toast("Your answer wasn't sent. Try again or open the chat.", true);
                 } else {
-                    if let Some(mode) = started_in {
+                    if let Some(mode) = started_in
+                        && state.active_host_id() == host_id
+                    {
                         state.stop_planning(&chat_id, mode, cx);
                     }
-                    let open = state.open_requests.list.iter();
-                    let open = open.filter(|open| open.request_id.as_str() != request_id);
-                    state.set_open_requests(open.cloned().collect(), cx);
-                    if state.chat_pages.contains_key(&chat_id) {
+                    state.remove_resolved_open_request(host_id, &request_id, cx);
+                    if state.active_host_id() == host_id && state.chat_pages.contains_key(&chat_id)
+                    {
                         state.reload_chat_page(&project_id, &chat_id, cx);
                     }
                     if let Some(prompt) = follow_up {
                         state.reply_to_thread(&project_id, &chat_id, prompt, cx);
                     }
                 }
-                state.refresh_open_requests(cx);
+                state.refresh_open_requests_for_host(host_id, cx);
                 cx.notify();
             });
         })
@@ -294,116 +316,5 @@ impl WorkbenchState {
             .iter()
             .filter_map(|target| self.answer_request(target, PermissionDecision::DENY, None, cx))
             .collect()
-    }
-
-    pub fn reply_to_thread(
-        &mut self,
-        project_id: &str,
-        chat_id: &str,
-        prompt: String,
-        cx: &mut Context<Self>,
-    ) {
-        let plan_mode = self.composer_plan_modes.get(chat_id) == Some(&true);
-        let idle = self
-            .chat_pages
-            .get(chat_id)
-            .map(|loaded| loaded.view.cancellable_turn_id.is_none());
-        let sent = match idle {
-            Some(true) => self
-                .dispatch_prompt_to_chat(Some(chat_id.to_owned()), prompt.clone(), plan_mode, cx)
-                .is_ok(),
-            Some(false) => self
-                .enqueue_prompt(chat_id, prompt.clone(), plan_mode, Vec::new(), cx)
-                .map(|id| self.steer_when_declined(chat_id.to_owned(), id, Vec::new(), cx))
-                .is_some(),
-            None => {
-                self.with_unloaded_page(
-                    project_id,
-                    chat_id,
-                    cx,
-                    move |state, project, chat, page, cx| {
-                        let sent = page.is_some_and(|page| {
-                            state.send_to_unloaded_chat(
-                                project,
-                                &chat,
-                                &page,
-                                prompt.clone(),
-                                plan_mode,
-                                cx,
-                            )
-                        });
-                        if !sent {
-                            state.keep_unsent_text(chat, prompt, cx);
-                        }
-                    },
-                );
-                return;
-            }
-        };
-        if !sent {
-            self.keep_unsent_text(chat_id.to_owned(), prompt, cx);
-        }
-    }
-
-    pub(crate) fn return_typed_text(
-        &mut self,
-        chat_id: String,
-        text: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.merge_restored_draft(chat_id, text);
-        self.push_toast(
-            "The reply you typed is waiting in the chat's text box.",
-            false,
-        );
-        cx.notify();
-    }
-
-    fn send_to_unloaded_chat(
-        &mut self,
-        project_id: String,
-        chat_id: &str,
-        page: &AcpChatPage,
-        prompt: String,
-        plan_mode: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.chat_selections.contains_key(chat_id) {
-            let selection = self.selection_from_page(page, true);
-            let Some(selection) = selection.filter(|s| s.harness_id.is_some()) else {
-                return false;
-            };
-            self.insert_chat_selection(chat_id.to_owned(), selection);
-        }
-        let latest = page.turns.as_slice().first();
-        if latest.is_none_or(|turn| turn.state.is_terminal()) && !self.is_chat_busy(chat_id) {
-            let queued = self.queued_prompt(chat_id, prompt, plan_mode, Vec::new());
-            let sent = self
-                .dispatch_queued_entry(Some(project_id), chat_id.to_owned(), &queued, cx)
-                .is_ok();
-            if let Some(snapshot) = self.pending_sends.get(chat_id).cloned().filter(|_| sent) {
-                self.last_send_errors.remove(chat_id);
-                let turn = self.build_pending_send_turn(chat_id, &queued.text, &snapshot);
-                self.insert_pending_send(chat_id.to_owned(), snapshot, turn);
-            }
-            return sent;
-        }
-        let queued = self.queue_prompt_with_plan(chat_id, prompt, plan_mode, cx);
-        self.drain_background_queued_chat(&project_id, chat_id, cx);
-        queued
-    }
-
-    pub(crate) fn keep_unsent_text(
-        &mut self,
-        chat_id: String,
-        text: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.merge_restored_draft(chat_id, text);
-        self.push_toast(
-            "Your message could not be sent. It is waiting in the chat's text box.",
-            true,
-        );
-        cx.notify();
     }
 }

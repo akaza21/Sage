@@ -1,12 +1,25 @@
 //! `HostId`-scoped turn dispatch, steering, cancel, and chat lifecycle routing on `BackendRuntime`.
 
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::ClientIntentId;
+use sage_acp_service::access_rank;
 use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::{HostRequest, HostResponse};
 
 use super::{BackendRuntime, SaveFirst, SendPromptRequest, SteerTurnRequest};
+
+pub fn clamp_access_mode_to_host_max(
+    requested: SessionAccessMode,
+    max_access_mode: SessionAccessMode,
+) -> SessionAccessMode {
+    if access_rank(requested) <= access_rank(max_access_mode) {
+        requested
+    } else {
+        max_access_mode
+    }
+}
 
 fn decode_chat_id(resp: HostResponse) -> AppResult<String> {
     match resp {
@@ -16,6 +29,28 @@ fn decode_chat_id(resp: HostResponse) -> AppResult<String> {
 }
 
 impl BackendRuntime {
+    pub fn remote_host_max_access_mode(&self, host_id: HostId) -> Option<SessionAccessMode> {
+        let HostId::Remote(iid) = host_id else {
+            return None;
+        };
+        self.settings()
+            .get_remote_host(&iid.to_string())
+            .ok()
+            .flatten()
+            .map(|r| r.max_access_mode)
+    }
+
+    pub fn clamp_access_mode_for_host(
+        &self,
+        host_id: HostId,
+        requested: SessionAccessMode,
+    ) -> SessionAccessMode {
+        match self.remote_host_max_access_mode(host_id) {
+            Some(max) => clamp_access_mode_to_host_max(requested, max),
+            None => requested,
+        }
+    }
+
     pub fn send_prompt_for_host(
         &self,
         host_id: HostId,
@@ -62,6 +97,7 @@ impl BackendRuntime {
                 }
                 staged_attachment_ids.push(upload_id);
             }
+            let access_mode = rt.clamp_access_mode_for_host(host_id, req.access_mode);
             let wire = HostRequest::SendPrompt {
                 client_intent_id: ClientIntentId::new(),
                 project_id: req.project_id,
@@ -69,7 +105,7 @@ impl BackendRuntime {
                 binding_id: req.binding_id,
                 model_id: req.model_id,
                 effort: req.effort,
-                access_mode: req.access_mode,
+                access_mode,
                 prompt_text: req.prompt_text.clone(),
                 staged_attachment_ids,
             };
@@ -99,6 +135,9 @@ impl BackendRuntime {
         let rt = self.clone();
         self.tokio_handle().spawn(async move {
             save_first();
+            let plans_under = req
+                .plans_under
+                .map(|m| rt.clamp_access_mode_for_host(host_id, m));
             let wire = HostRequest::SteerTurn {
                 project_id: req.project_id,
                 chat_id: req.chat_id.clone(),
@@ -108,7 +147,7 @@ impl BackendRuntime {
                 queue_id: req.queue_id,
                 prompt_text: req.prompt_text,
                 staged_attachment_ids: Vec::new(),
-                plans_under: req.plans_under,
+                plans_under,
             };
             if rt.call_host(host_id, wire).await.is_err() {
                 rt.emit_host_event(HostEventEnvelope {

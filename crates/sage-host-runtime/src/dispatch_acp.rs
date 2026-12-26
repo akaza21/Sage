@@ -3,21 +3,50 @@
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
 
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_runtime::HostError;
-use sage_acp_service::{AcpService, BrowserPermissionOwner};
-use sage_browser::{BrowserCommand, BrowserPermissionChoice, BrowserRequest, BrowserResult};
+use sage_acp_service::BrowserPermissionOwner;
+use sage_browser::BrowserPermissionChoice;
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::rpc::{
-    HostRequest, HostResponse, HostRpcError, RemoteBrowserTabState, WireBrowserPermissionChoice,
+    HostRequest, HostResponse, HostRpcError, WireBrowserPermissionChoice,
 };
 
 use crate::acp_ops::SendPromptRequest;
-use crate::engine_state_types::BoundedIntentLedger;
-use crate::local_engine::{LocalHostEngine, RemoteBrowserState, map_app_error};
+use crate::engine_state_types::{BoundedIntentLedger, IntentReserveOutcome};
+use crate::local_engine::{LocalHostEngine, map_app_error};
 
 struct IntentReservationGuard<'a> {
     ledger: &'a std::sync::Mutex<BoundedIntentLedger>,
     intent_id: Option<String>,
+    tx: Option<tokio::sync::watch::Sender<Option<Result<(), HostRpcError>>>>,
+}
+
+impl IntentReservationGuard<'_> {
+    fn commit(mut self, project_id: String, chat_id: String) {
+        if let Some(id) = self.intent_id.take() {
+            self.ledger
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .commit(id, project_id, chat_id);
+        }
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some(Ok(())));
+        }
+    }
+
+    fn fail(mut self, err: HostRpcError) -> HostRpcError {
+        if let Some(id) = self.intent_id.take() {
+            self.ledger
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .release_in_flight(&id);
+        }
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some(Err(err.clone())));
+        }
+        err
+    }
 }
 
 impl Drop for IntentReservationGuard<'_> {
@@ -28,7 +57,30 @@ impl Drop for IntentReservationGuard<'_> {
                 .unwrap_or_else(PoisonError::into_inner)
                 .release_in_flight(&id);
         }
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some(Err(HostRpcError::HostBusy {
+                message: "turn dispatch cancelled before completion".into(),
+            })));
+        }
     }
+}
+
+fn enforce_max_access_mode(
+    engine: &LocalHostEngine,
+    requested: SessionAccessMode,
+) -> Result<(), HostRpcError> {
+    if let Some(cap) = engine.max_access_mode()
+        && sage_acp_service::access_rank(requested) > sage_acp_service::access_rank(cap)
+    {
+        return Err(HostRpcError::PermissionDenied {
+            message: format!(
+                "requested access mode '{}' exceeds host cap '{}'",
+                requested.label(),
+                cap.label()
+            ),
+        });
+    }
+    Ok(())
 }
 
 impl LocalHostEngine {
@@ -49,33 +101,53 @@ impl LocalHostEngine {
                 prompt_text,
                 staged_attachment_ids,
             } => {
+                enforce_max_access_mode(self, access_mode)?;
                 self.inner
                     .remote_browser
                     .note_client_activity(client_id, Some((&project_id, &chat_id)));
-                let reserved = self
+                let reserve_outcome = self
                     .inner
                     .client_intents
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .try_reserve(client_intent_id.as_str());
-                if !reserved {
-                    return Ok(HostResponse::TurnDispatched {
-                        client_intent_id,
-                        already_recorded: true,
-                    });
-                }
-                let mut reservation = IntentReservationGuard {
+                let tx = match reserve_outcome {
+                    IntentReserveOutcome::AlreadyCommitted => {
+                        return Ok(HostResponse::TurnDispatched {
+                            client_intent_id,
+                            already_recorded: true,
+                        });
+                    }
+                    IntentReserveOutcome::InFlight(mut rx) => {
+                        let outcome = loop {
+                            let current = rx.borrow().clone();
+                            if let Some(res) = current {
+                                break res;
+                            }
+                            if rx.changed().await.is_err() {
+                                break Err(HostRpcError::HostBusy {
+                                    message: "turn dispatch already in progress for this intent"
+                                        .into(),
+                                });
+                            }
+                        };
+                        return match outcome {
+                            Ok(()) => Ok(HostResponse::TurnDispatched {
+                                client_intent_id,
+                                already_recorded: true,
+                            }),
+                            Err(err) => Err(err),
+                        };
+                    }
+                    IntentReserveOutcome::Reserved(tx) => tx,
+                };
+                let reservation = IntentReservationGuard {
                     ledger: &self.inner.client_intents,
                     intent_id: Some(client_intent_id.as_str().to_owned()),
+                    tx: Some(tx),
                 };
                 if turn_has_client_intent(self, &project_id, &chat_id, &client_intent_id) {
-                    if let Some(id) = reservation.intent_id.take() {
-                        self.inner
-                            .client_intents
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .commit(id, project_id, chat_id);
-                    }
+                    reservation.commit(project_id, chat_id);
                     return Ok(HostResponse::TurnDispatched {
                         client_intent_id,
                         already_recorded: true,
@@ -87,7 +159,10 @@ impl LocalHostEngine {
                         .staged_uploads
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
-                    staged.take_staged(&staged_attachment_ids)
+                    match staged.take_staged(&staged_attachment_ids) {
+                        Ok(imgs) => imgs,
+                        Err(err) => return Err(reservation.fail(err)),
+                    }
                 };
                 let req = SendPromptRequest {
                     project_id: project_id.clone(),
@@ -100,16 +175,13 @@ impl LocalHostEngine {
                     images,
                 };
                 let cancelled = AtomicBool::new(false);
-                self.send_prompt_with_intent(&req, Some(client_intent_id.clone()), &cancelled)
+                if let Err(err) = self
+                    .send_prompt_with_intent(&req, Some(client_intent_id.clone()), &cancelled)
                     .await
-                    .map_err(map_app_error)?;
-                if let Some(id) = reservation.intent_id.take() {
-                    self.inner
-                        .client_intents
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .commit(id, project_id, chat_id);
+                {
+                    return Err(reservation.fail(map_app_error(err)));
                 }
+                reservation.commit(project_id, chat_id);
                 Ok(HostResponse::TurnDispatched {
                     client_intent_id,
                     already_recorded: false,
@@ -126,6 +198,9 @@ impl LocalHostEngine {
                 staged_attachment_ids,
                 plans_under,
             } => {
+                if let Some(mode) = plans_under {
+                    enforce_max_access_mode(self, mode)?;
+                }
                 self.inner
                     .remote_browser
                     .note_client_activity(client_id, Some((&project_id, &chat_id)));
@@ -134,7 +209,7 @@ impl LocalHostEngine {
                     .staged_uploads
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .take_staged(&staged_attachment_ids);
+                    .take_staged(&staged_attachment_ids)?;
                 let req = crate::acp_ops::SteerTurnRequest {
                     project_id,
                     chat_id,
@@ -325,68 +400,4 @@ fn turn_has_client_intent(
         .as_deref()
             == Some(client_intent_id.as_str())
     })
-}
-
-pub(crate) fn sync_completed_browser_lease(
-    service: &AcpService,
-    remote_browser: &RemoteBrowserState,
-    perm_owner: &BrowserPermissionOwner,
-    client_id: &str,
-    req: &BrowserRequest,
-    result: &BrowserResult,
-    lease_sync: Option<RemoteBrowserTabState>,
-) {
-    if let Some(mut state) = lease_sync {
-        if state.owner_client_id.is_none() {
-            state.owner_client_id = Some(client_id.to_owned());
-        }
-        let is_user_attached = !matches!(req.command, BrowserCommand::OpenTab { .. })
-            && service
-                .browser_attachment(&state.project_id, &state.chat_id)
-                .is_some_and(|l| l.tab_label == state.tab_label);
-        if is_user_attached {
-            let _ = service.sync_remote_browser_attach(
-                &state.project_id,
-                &state.chat_id,
-                &state.tab_label,
-                &state.url,
-                state.tab_revision,
-                state.user_control,
-            );
-        } else {
-            let _ = service.sync_remote_browser_agent_attach(
-                &state.project_id,
-                &state.chat_id,
-                perm_owner.session_id.as_str(),
-                &state.tab_label,
-                &state.url,
-                state.tab_revision,
-                state.user_control,
-            );
-        }
-        remote_browser.upsert_tab(state);
-    } else if let (BrowserCommand::OpenTab { url }, BrowserResult::OpenTab { tab_id }) =
-        (&req.command, result)
-    {
-        let label = format!("browser-{tab_id}");
-        let _ = service.sync_remote_browser_agent_attach(
-            &perm_owner.project_id,
-            &perm_owner.chat_id,
-            perm_owner.session_id.as_str(),
-            &label,
-            url,
-            1,
-            false,
-        );
-        remote_browser.upsert_tab(RemoteBrowserTabState {
-            project_id: perm_owner.project_id.clone(),
-            chat_id: perm_owner.chat_id.clone(),
-            tab_id: *tab_id,
-            tab_label: label,
-            url: url.clone(),
-            tab_revision: 1,
-            user_control: false,
-            owner_client_id: Some(client_id.to_owned()),
-        });
-    }
 }

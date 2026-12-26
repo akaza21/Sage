@@ -2,10 +2,12 @@
 
 use std::path::Path;
 
+use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::rpc::{
-    HostRpcError, WorkspaceEntryCreateKind, WorkspaceOpRequest, WorkspaceOpResponse,
-    WorkspaceSearchHitWire,
+    HostRpcError, WireProjectRootPath, WorkspaceEntryCreateKind, WorkspaceOpRequest,
+    WorkspaceOpResponse, WorkspaceSearchHitWire,
 };
+use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::search::{SearchControl, WorkspaceSearchOptions};
 
 use crate::local_engine::{LocalHostEngine, map_app_error};
@@ -173,6 +175,24 @@ impl LocalHostEngine {
                     .classify_workspace_paths(&project_id, paths)
                     .map_err(map_app_error)?;
                 Ok(WorkspaceOpResponse::ClassifiedPaths { results })
+            }
+            WorkspaceOpRequest::ProjectRootPaths { project_id } => {
+                let records = self
+                    .database()
+                    .root_records(&project_id)
+                    .map_err(map_app_error)?;
+                let mut roots = Vec::with_capacity(records.len());
+                for record in records {
+                    let path = RemotePath::new(record.absolute_path.to_string_lossy().into_owned())
+                        .map_err(|err| HostRpcError::InvalidRequest {
+                            message: err.to_string(),
+                        })?;
+                    roots.push(WireProjectRootPath {
+                        root_id: record.id,
+                        path,
+                    });
+                }
+                Ok(WorkspaceOpResponse::RootPaths { roots })
             }
         }
     }

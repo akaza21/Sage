@@ -1,6 +1,7 @@
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
@@ -10,11 +11,13 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::intent::{
     AlwaysAllowScopes, ExternalId, NormalizedPayload, ToolCategory, user_input::UserInputRequest,
 };
+use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::{PermissionIntent, PermissionJournal as _};
 use sage_acp_service::test_support::runtime::{prepare_turn, seat_ready_session};
 use sage_acp_store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, PermissionDecisionJournal,
-    PrepareTurnStore as _, apply_adapter_inbound_batch, hex_digest,
+    PrepareTurnStore as _, RequestStateCommand, apply_adapter_inbound_batch, apply_request_state,
+    hex_digest,
 };
 use sage_core::time::now_millis;
 use sage_domain::editor::{BufferRebaseRequest, DocumentVersion, TextEncoding};
@@ -279,8 +282,16 @@ fn host_id_resync_client_intent_staging_and_ports_contract() {
     else {
         panic!("expected ClassifiedPaths");
     };
-    assert_eq!(results[0].1, WorkspacePathClass::File);
-    assert_eq!(results[1].1, WorkspacePathClass::Missing);
+    assert_eq!(results[0].class, WorkspacePathClass::File);
+    assert_eq!(
+        results[0]
+            .resource
+            .as_ref()
+            .map(|r| r.relative_path.as_str()),
+        Some("a.txt")
+    );
+    assert_eq!(results[1].class, WorkspacePathClass::Missing);
+    assert!(results[1].resource.is_none());
 
     // ListDevPorts probes bounded candidate ports and detects an active listener.
     let listener = [7777_u16, 8787, 9001, 4321, 6006]
@@ -632,5 +643,365 @@ fn dispatch_async_git_delete_editor_rebase_and_terminal_open_contract() {
             .await;
         assert!(!staged_file.exists());
     });
+    engine.shutdown_blocking();
+}
+
+/// Contracts locked in:
+/// 1. `SetMaxAccessMode` rejects escalating `SendPrompt`/`SteerTurn.plans_under` with `PermissionDenied`.
+/// 2. Abandoned uploads expire by TTL and evict oldest at 16; missing staged IDs fail atomically with `NotFound`.
+/// 3. `Ask` does not block a later `AllowOnce`; `ResyncSnapshot` captures `event_seq` before reads; multi-root classify, `ProjectRootPaths`, and `LoadThreadMembers` return expected wire structs.
+#[test]
+fn shard1_runtime_contracts_max_access_uploads_ask_resync_and_roots() {
+    let dir = TempDir::new("shard1");
+    let (root1, root2) = (dir.0.join("root1"), dir.0.join("root2"));
+    std::fs::create_dir_all(root1.join("src")).unwrap();
+    std::fs::create_dir_all(root2.join("nested")).unwrap();
+    std::fs::write(root1.join("src").join("a.rs"), "fn a() {}").unwrap();
+    std::fs::write(root2.join("nested").join("b.rs"), "fn b() {}").unwrap();
+    let mode = HostRunMode::Daemon {
+        idle_exit_secs: 0,
+        started_by_us: false,
+        server_kind: RemoteServerKind::Daemon,
+    };
+    let engine = Arc::new(LocalHostEngine::open_in(dir.0.join("profile"), mode).expect("open"));
+    let snap = engine.create_project(&root1).expect("create project");
+    let pid = snap.project.as_ref().unwrap().id.clone();
+    let r1 = snap.project.as_ref().unwrap().roots[0].id.clone();
+    let r2 = engine
+        .add_project_root(&pid, &root2)
+        .unwrap()
+        .roots
+        .into_iter()
+        .find(|r| r.id != r1)
+        .unwrap()
+        .id;
+    let cid = snap
+        .active_tab_id
+        .unwrap_or_else(|| engine.create_chat(&pid).unwrap());
+    let backend = InProcessHostBackend::new(Arc::clone(&engine));
+
+    Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            backend
+                .call(
+                    "c1",
+                    HostRequest::SetMaxAccessMode {
+                        max_access_mode: Some(SessionAccessMode::Ask),
+                    },
+                )
+                .await
+                .unwrap();
+            let send_denied = backend
+                .call(
+                    "c1",
+                    HostRequest::SendPrompt {
+                        client_intent_id: ClientIntentId::new(),
+                        project_id: pid.clone(),
+                        chat_id: cid.clone(),
+                        binding_id: "codex-acp".into(),
+                        model_id: None,
+                        effort: None,
+                        access_mode: SessionAccessMode::Auto,
+                        prompt_text: "hi".into(),
+                        staged_attachment_ids: vec![],
+                    },
+                )
+                .await;
+            assert!(matches!(
+                send_denied,
+                Err(HostRpcError::PermissionDenied { .. })
+            ));
+            let steer_denied = backend
+                .call(
+                    "c1",
+                    HostRequest::SteerTurn {
+                        project_id: pid.clone(),
+                        chat_id: cid.clone(),
+                        session_id: String::new(),
+                        turn_id: String::new(),
+                        binding_id: String::new(),
+                        queue_id: 1,
+                        prompt_text: "hi".into(),
+                        staged_attachment_ids: vec![],
+                        plans_under: Some(SessionAccessMode::WorkspaceWrite),
+                    },
+                )
+                .await;
+            assert!(matches!(
+                steer_denied,
+                Err(HostRpcError::PermissionDenied { .. })
+            ));
+            backend
+                .call(
+                    "c1",
+                    HostRequest::SetMaxAccessMode {
+                        max_access_mode: None,
+                    },
+                )
+                .await
+                .unwrap();
+
+            engine.set_staged_upload_ttl(Duration::from_millis(30));
+            backend
+                .call(
+                    "c1",
+                    HostRequest::StagePromptAttachment {
+                        upload_id: "ttl-up".into(),
+                        chunk_index: 0,
+                        total_chunks: 2,
+                        media_type: "image/png".into(),
+                        data: TINY_PNG[..4].to_vec(),
+                    },
+                )
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let expired = backend
+                .call(
+                    "c1",
+                    HostRequest::StagePromptAttachment {
+                        upload_id: "ttl-up".into(),
+                        chunk_index: 1,
+                        total_chunks: 2,
+                        media_type: "image/png".into(),
+                        data: TINY_PNG[4..].to_vec(),
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                expired,
+                HostResponse::AttachmentStaged {
+                    complete: false,
+                    ..
+                }
+            ));
+            engine.set_staged_upload_ttl(Duration::from_secs(300));
+            for i in 0..16_u32 {
+                backend
+                    .call(
+                        "c1",
+                        HostRequest::StagePromptAttachment {
+                            upload_id: format!("ab-{i}"),
+                            chunk_index: 0,
+                            total_chunks: 2,
+                            media_type: "image/png".into(),
+                            data: b"p".to_vec(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            let evicted = backend
+                .call(
+                    "c1",
+                    HostRequest::StagePromptAttachment {
+                        upload_id: "ready-16".into(),
+                        chunk_index: 0,
+                        total_chunks: 1,
+                        media_type: "image/png".into(),
+                        data: TINY_PNG.to_vec(),
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                evicted,
+                HostResponse::AttachmentStaged { complete: true, .. }
+            ));
+            let staged_file = engine
+                .database()
+                .image_artifact_root()
+                .unwrap()
+                .join("ready-16.png");
+            let missing = backend
+                .call(
+                    "c1",
+                    HostRequest::SteerTurn {
+                        project_id: pid.clone(),
+                        chat_id: cid.clone(),
+                        session_id: String::new(),
+                        turn_id: String::new(),
+                        binding_id: String::new(),
+                        queue_id: 1,
+                        prompt_text: "hi".into(),
+                        staged_attachment_ids: vec!["ready-16".into(), "missing-id".into()],
+                        plans_under: None,
+                    },
+                )
+                .await;
+            assert!(matches!(missing, Err(HostRpcError::NotFound { .. })));
+            assert!(staged_file.exists());
+
+            let (owner, _, turn_id, req_id, _) = {
+                let eng = engine.clone();
+                let p = pid.clone();
+                let c = cid.clone();
+                tokio::task::spawn_blocking(move || seed_session_turn_and_request(&eng, &p, &c))
+                    .await
+                    .unwrap()
+            };
+            {
+                let mut conn = engine.database().write_connection().unwrap();
+                apply_request_state(
+                    &mut conn,
+                    RequestStateCommand {
+                        project_id: owner.project_id.clone(),
+                        chat_id: owner.chat_id.clone(),
+                        session_id: owner.session_id.clone(),
+                        turn_id: turn_id.clone(),
+                        runtime_epoch: owner.runtime_epoch,
+                        request_id: req_id.clone(),
+                        state: ServerRequestState::Asked,
+                        kept_answers: None,
+                        user_deny_note: None,
+                        now_millis: now_millis(),
+                    },
+                )
+                .unwrap();
+            }
+            assert!(
+                engine
+                    .resolve_permission_wire(
+                        owner.project_id.clone(),
+                        owner.chat_id.clone(),
+                        owner.session_id.clone(),
+                        turn_id.clone(),
+                        owner.runtime_epoch,
+                        req_id.clone(),
+                        None,
+                        WirePermissionDecision::Ask,
+                    )
+                    .unwrap()
+            );
+            {
+                let mut conn = engine.database().write_connection().unwrap();
+                apply_request_state(
+                    &mut conn,
+                    RequestStateCommand {
+                        project_id: owner.project_id.clone(),
+                        chat_id: owner.chat_id.clone(),
+                        session_id: owner.session_id.clone(),
+                        turn_id: turn_id.clone(),
+                        runtime_epoch: owner.runtime_epoch,
+                        request_id: req_id.clone(),
+                        state: ServerRequestState::AllowPending,
+                        kept_answers: None,
+                        user_deny_note: None,
+                        now_millis: now_millis(),
+                    },
+                )
+                .unwrap();
+            }
+            assert!(
+                engine
+                    .resolve_permission_wire(
+                        owner.project_id,
+                        owner.chat_id,
+                        owner.session_id,
+                        turn_id,
+                        owner.runtime_epoch,
+                        req_id,
+                        None,
+                        WirePermissionDecision::AllowOnce,
+                    )
+                    .unwrap()
+            );
+
+            engine.set_chat_page_load_delay(Some(Duration::from_millis(80)));
+            let emitter = Arc::clone(&engine);
+            let emit_task = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                emitter.emit(HostEvent::OpenRequestsChanged);
+            });
+            let HostResponse::ResyncSnapshot(resync) = backend
+                .call(
+                    "c1",
+                    HostRequest::ResyncSnapshot {
+                        active_project_id: Some(pid.clone()),
+                        visible_chat_ids: vec![cid.clone()],
+                    },
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("expected ResyncSnapshot")
+            };
+            emit_task.await.unwrap();
+            engine.set_chat_page_load_delay(None);
+            assert!(resync.event_seq < engine.event_seq());
+
+            let HostResponse::WorkspaceOp(WorkspaceOpResponse::RootPaths { roots }) = backend
+                .call(
+                    "c1",
+                    HostRequest::WorkspaceOp(WorkspaceOpRequest::ProjectRootPaths {
+                        project_id: pid.clone(),
+                    }),
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("expected RootPaths")
+            };
+            assert_eq!(roots.len(), 2);
+            let HostResponse::WorkspaceOp(WorkspaceOpResponse::ClassifiedPaths { results }) =
+                backend
+                    .call(
+                        "c1",
+                        HostRequest::WorkspaceOp(WorkspaceOpRequest::ClassifyWorkspacePaths {
+                            project_id: pid.clone(),
+                            paths: vec![
+                                root1
+                                    .join("src")
+                                    .join("a.rs")
+                                    .to_string_lossy()
+                                    .into_owned(),
+                                "nested/b.rs".into(),
+                                "../escape.txt".into(),
+                            ],
+                        }),
+                    )
+                    .await
+                    .unwrap()
+            else {
+                panic!("expected ClassifiedPaths")
+            };
+            assert_eq!(results[0].class, WorkspacePathClass::File);
+            assert_eq!(
+                results[0].resource,
+                Some(ResourceRef {
+                    root_id: r1,
+                    relative_path: "src/a.rs".into()
+                })
+            );
+            assert_eq!(results[1].class, WorkspacePathClass::File);
+            assert_eq!(
+                results[1].resource,
+                Some(ResourceRef {
+                    root_id: r2,
+                    relative_path: "nested/b.rs".into()
+                })
+            );
+            assert_eq!(results[2].class, WorkspacePathClass::Missing);
+            assert!(results[2].resource.is_none());
+
+            let HostResponse::ThreadMembers(members) = backend
+                .call(
+                    "c1",
+                    HostRequest::LoadThreadMembers {
+                        project_id: pid,
+                        thread_ids: vec![cid.clone()],
+                    },
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("expected ThreadMembers")
+            };
+            assert!(members.iter().any(|m| m.chat_id.as_str() == cid));
+        });
     engine.shutdown_blocking();
 }

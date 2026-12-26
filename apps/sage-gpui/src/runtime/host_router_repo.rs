@@ -1,22 +1,17 @@
 //! `HostId`-scoped repository state and GitHub pull-request queries on `BackendRuntime`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::rpc::{GitOpRequest, GitOpResponse, HostRequest, HostResponse};
-use sage_host_runtime::HostBackend as _;
-use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
-use sage_remote_transport::session_wire::TransportConnector;
 use sage_repo_state::{BranchHint, ForgeStatus, ProjectRepoSnapshot, RefreshReason};
-use sage_workbench_store::{PullRequestRecord, RemoteHostRecord};
-use tokio::sync::broadcast::error::RecvError;
+use sage_workbench_store::PullRequestRecord;
 
-use super::remote_hosts::transport::{ActiveRemoteSession, lock};
-use super::{BackendRuntime, RuntimeEvent};
+use super::BackendRuntime;
 
 impl BackendRuntime {
     pub fn is_repo_refreshing(&self, host_id: HostId, project_id: &str) -> bool {
@@ -236,70 +231,7 @@ impl BackendRuntime {
         &self,
         host_id: HostInstanceId,
     ) -> Result<u16, String> {
-        let entry = self.active_remote_by_instance(host_id)?;
-        super::remote_hosts::transport::register_tunnel_session(
-            &entry.ssh_master,
-            self.inner.remote_hosts.client_id.clone(),
-            &entry.session,
-        );
         self.open_socks_proxy_for_host(host_id).await
-    }
-
-    #[doc(hidden)]
-    pub async fn connect_test_remote_session(
-        &self,
-        rec: RemoteHostRecord,
-        connector: Arc<dyn TransportConnector>,
-    ) -> Result<HostInstanceId, String> {
-        let expected = HostInstanceId::parse(&rec.host_id).ok();
-        let cfg = SessionConfig {
-            client_id: self.inner.remote_hosts.client_id.clone(),
-            client_version: env!("CARGO_PKG_VERSION").to_owned(),
-            expected_host_id: expected,
-            auth_proof: None,
-            ping_cohort: None,
-        };
-        let session = self
-            .tokio_handle()
-            .spawn(async move { RemoteHostSession::connect_once(connector, cfg).await })
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-        let iid = session.host_instance_id();
-        let mut rx = session.subscribe();
-        let tx = self.inner.runtime_events.clone();
-        let bridge = self
-            .tokio_handle()
-            .spawn(async move {
-                loop {
-                    match rx.recv().await {
-                        Ok(seq_ev) => {
-                            let _ = tx.send(RuntimeEvent::Host(HostEventEnvelope {
-                                host_id: HostId::Remote(iid),
-                                event: seq_ev.event,
-                            }));
-                        }
-                        Err(RecvError::Lagged(_)) => {
-                            let _ = tx.send(RuntimeEvent::Host(HostEventEnvelope {
-                                host_id: HostId::Remote(iid),
-                                event: HostEvent::Resync,
-                            }));
-                        }
-                        Err(RecvError::Closed) => break,
-                    }
-                }
-            })
-            .abort_handle();
-        let entry = Arc::new(ActiveRemoteSession {
-            instance_id: iid,
-            session,
-            ssh_master: Arc::new(Mutex::new(None)),
-            socks_proxy: tokio::sync::Mutex::new(None),
-            event_bridge: Mutex::new(Some(bridge)),
-        });
-        lock(&self.inner.remote_hosts.sessions).insert(rec.host_id, Arc::clone(&entry));
-        lock(&self.inner.remote_hosts.by_instance).insert(iid, entry);
-        Ok(iid)
     }
 
     pub fn archive_chat_for_host(

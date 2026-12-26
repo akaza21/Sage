@@ -20,7 +20,11 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
 use crate::TransportError;
+use crate::session_wire::{BoxFuture, FrameReader, FrameWriter};
 use crate::tailscale_creds::{to_https_endpoint, to_wss_base, to_wss_endpoint};
+use crate::tailscale_discovery::{
+    TailscaleStatus, probe_tailscale_peers, verify_tailscale_serve_target,
+};
 use crate::tailscale_http::{build_rustls_config, https_post};
 
 pub use crate::tailscale_creds::{
@@ -58,7 +62,32 @@ pub async fn pair_with_host(
     store: &CredentialStore,
     tls: &TlsClientOptions,
 ) -> Result<PairedHostCredential, TransportError> {
+    pair_with_host_pinned(wss_url, code, label, None, store, tls).await
+}
+
+pub async fn pair_with_host_pinned(
+    wss_url: &str,
+    code: &str,
+    label: &str,
+    pinned_tailnet: Option<&str>,
+    store: &CredentialStore,
+    tls: &TlsClientOptions,
+) -> Result<PairedHostCredential, TransportError> {
     let endpoint = to_https_endpoint(wss_url, "/sage/v1/pair", None)?;
+    let discovered_tailnet = if let Some(expected_tailnet) = pinned_tailnet {
+        let status = probe_tailscale_peers().await?;
+        verify_tailscale_serve_target(&status, Some(expected_tailnet), None)?;
+        status.tailnet_name
+    } else if tls.connect_addr.is_none() {
+        if let Ok(status) = probe_tailscale_peers().await {
+            verify_tailscale_serve_target(&status, None, None)?;
+            status.tailnet_name
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let body = serde_json::to_vec(&serde_json::json!({
         "code": code.trim(),
         "label": label,
@@ -78,6 +107,7 @@ pub async fn pair_with_host(
         os: parsed.os,
         arch: parsed.arch,
         token: parsed.token,
+        tailnet_name: discovered_tailnet,
     };
     store.save(&cred)?;
     Ok(cred)
@@ -156,6 +186,34 @@ pub struct TailscaleWssWriter(SplitSink<WebSocketStream<MaybeTlsStream<TokioTcpS
 pub struct TailscaleWssTransport;
 
 impl TailscaleWssTransport {
+    pub async fn connect_pinned(
+        wss_url: &str,
+        token: &str,
+        pinned_tailnet: Option<&str>,
+        tls: &TlsClientOptions,
+    ) -> Result<(Box<dyn FrameReader>, Box<dyn FrameWriter>), TransportError> {
+        enforce_wss_url(wss_url)?;
+        if let Some(expected_tailnet) = pinned_tailnet {
+            let status = probe_tailscale_peers().await?;
+            verify_tailscale_serve_target(&status, Some(expected_tailnet), None)?;
+        }
+        let (r, w) = Self::connect(wss_url, token, tls).await?;
+        Ok((Box::new(r), Box::new(w)))
+    }
+
+    pub async fn connect_with_verified_status(
+        wss_url: &str,
+        token: &str,
+        status: &TailscaleStatus,
+        pinned_tailnet: Option<&str>,
+        tls: &TlsClientOptions,
+    ) -> Result<(Box<dyn FrameReader>, Box<dyn FrameWriter>), TransportError> {
+        enforce_wss_url(wss_url)?;
+        verify_tailscale_serve_target(status, pinned_tailnet, None)?;
+        let (r, w) = Self::connect(wss_url, token, tls).await?;
+        Ok((Box::new(r), Box::new(w)))
+    }
+
     pub async fn connect(
         wss_url: &str,
         paired_token: &str,
@@ -289,6 +347,29 @@ impl TailscaleWssWriter {
                 .map_err(map_ws_err)?;
         }
         Ok(())
+    }
+}
+
+impl FrameReader for TailscaleWssReader {
+    fn read_frame<'a>(
+        &'a mut self,
+        assembler: &'a mut FramePartAssembler,
+    ) -> BoxFuture<'a, Result<Option<WireFrame>, TransportError>> {
+        Box::pin(TailscaleWssReader::read_frame(self, assembler))
+    }
+}
+
+impl FrameWriter for TailscaleWssWriter {
+    fn write_frame<'a>(
+        &'a mut self,
+        frame: &'a WireFrame,
+        allow_48k_parts: bool,
+    ) -> BoxFuture<'a, Result<(), TransportError>> {
+        Box::pin(TailscaleWssWriter::write_frame(
+            self,
+            frame,
+            allow_48k_parts,
+        ))
     }
 }
 

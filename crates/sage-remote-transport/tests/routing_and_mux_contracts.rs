@@ -31,6 +31,7 @@ use sage_remote_transport::tailscale_discovery::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::runtime::Builder;
+use tokio::sync::Notify;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -463,5 +464,227 @@ fn notify_system_wake_interrupts_handshake_backoff_and_reconnects_immediately() 
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         sess.shutdown();
+    });
+}
+
+fn test_hello_ack(host_id: HostInstanceId) -> WireFrame {
+    WireFrame::HelloAck {
+        protocol_version: PROTOCOL_VERSION,
+        host_id,
+        event_log_id: Uuid::new_v4(),
+        host_name: "test-host".into(),
+        os: RemoteOsKind::Linux,
+        arch: RemoteArch::X86_64,
+        always_on: true,
+        daemon_owned_by_us: true,
+        host_version: "0.1.0".into(),
+        daemon_pid: 1,
+        remote_server_kind: RemoteServerKind::Daemon,
+        capabilities: HostCapabilities {
+            port_forward_tunnel: true,
+            ..HostCapabilities::default()
+        },
+        resume_event_seq: 0,
+        replay_available: true,
+    }
+}
+
+struct MultiModeConnector {
+    ids: Vec<HostInstanceId>,
+    attempts: std::sync::atomic::AtomicUsize,
+    drop_first: Option<Arc<Notify>>,
+    hold_probe: Arc<std::sync::atomic::AtomicBool>,
+    closed_tunnels: Arc<std::sync::Mutex<Vec<u64>>>,
+}
+
+impl TransportConnector for MultiModeConnector {
+    fn connect(
+        &self,
+    ) -> sage_remote_transport::session_wire::BoxFuture<
+        '_,
+        Result<WireTransportStream, TransportError>,
+    > {
+        let idx = self
+            .attempts
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let host_id = self.ids[idx.min(self.ids.len() - 1)];
+        let drop_first = self.drop_first.clone();
+        let hold_probe = Arc::clone(&self.hold_probe);
+        let closed_tunnels = Arc::clone(&self.closed_tunnels);
+        Box::pin(async move {
+            let (client_io, server_io) = tokio::io::duplex(512 * 1024);
+            let (mut sr, mut sw) = tokio::io::split(server_io);
+            tokio::spawn(async move {
+                let mut asm = FramePartAssembler::default();
+                if !matches!(
+                    read_ssh_wire_frame(&mut sr, &mut asm).await.ok().flatten(),
+                    Some(WireFrame::Hello { .. })
+                ) {
+                    return;
+                }
+                let _ = write_ssh_wire_frame(&mut sw, &test_hello_ack(host_id), true).await;
+                if idx == 0
+                    && let Some(drop_notify) = drop_first
+                {
+                    drop_notify.notified().await;
+                    return;
+                }
+                let mut seq = 1_u64;
+                while let Ok(Some(frame)) = read_ssh_wire_frame(&mut sr, &mut asm).await {
+                    match frame {
+                        WireFrame::RpcRequest {
+                            req_id, payload, ..
+                        } => {
+                            let resp = match payload {
+                                HostRequest::OpenTunnel { .. } => {
+                                    Ok(HostResponse::TunnelOpened { tunnel_id: 7 })
+                                }
+                                HostRequest::CloseTunnel { tunnel_id } => {
+                                    closed_tunnels.lock().unwrap().push(tunnel_id);
+                                    Ok(HostResponse::Ack)
+                                }
+                                HostRequest::ProbeQuota { .. }
+                                    if hold_probe.load(std::sync::atomic::Ordering::Acquire) =>
+                                {
+                                    continue;
+                                }
+                                _ => Ok(HostResponse::Ack),
+                            };
+                            let _ = write_ssh_wire_frame(
+                                &mut sw,
+                                &WireFrame::RpcResponse {
+                                    req_id,
+                                    result: resp,
+                                },
+                                true,
+                            )
+                            .await;
+                        }
+                        WireFrame::TunnelData {
+                            tunnel_id, chunk, ..
+                        } => {
+                            let _ = write_ssh_wire_frame(
+                                &mut sw,
+                                &WireFrame::TunnelData {
+                                    tunnel_id,
+                                    stream_seq: seq,
+                                    chunk,
+                                },
+                                true,
+                            )
+                            .await;
+                            seq += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            let (cr, cw) = tokio::io::split(client_io);
+            Ok(WireTransportStream {
+                reader: Box::new(LengthPrefixedReader(cr)),
+                writer: Box::new(LengthPrefixedWriter(cw)),
+                route: RouteKind::DirectSsh {
+                    target: SshTarget::new(None, "tun.lan", None, None, None).unwrap(),
+                },
+                guard: None,
+            })
+        })
+    }
+}
+
+#[test]
+fn session_pins_host_id_after_first_ack_reclaims_cancelled_rpc_slots_and_bridges_tunnel() {
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let (host_a, host_b) = (HostInstanceId::new(), HostInstanceId::new());
+        let drop_first = Arc::new(Notify::new());
+        let sess = RemoteHostSession::connect_once(
+            Arc::new(MultiModeConnector {
+                ids: vec![host_a, host_b],
+                attempts: std::sync::atomic::AtomicUsize::new(0),
+                drop_first: Some(Arc::clone(&drop_first)),
+                hold_probe: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                closed_tunnels: Arc::new(std::sync::Mutex::new(Vec::new())),
+            }),
+            SessionConfig {
+                client_id: "c-pin".into(),
+                client_version: "0.1.0".into(),
+                expected_host_id: None,
+                auth_proof: None,
+                ping_cohort: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(sess.host_instance_id(), host_a);
+        drop_first.notify_one();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !matches!(
+            sess.connection_state(),
+            HostConnectionState::Failed {
+                error: HostConnectError::HostIdentityMismatch
+            }
+        ) {
+            assert!(
+                Instant::now() < deadline,
+                "expected terminal HostIdentityMismatch"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        sess.shutdown();
+
+        let hold_probe = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let closed_tunnels = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let tun_sess = RemoteHostSession::connect_once(
+            Arc::new(MultiModeConnector {
+                ids: vec![host_a],
+                attempts: std::sync::atomic::AtomicUsize::new(0),
+                drop_first: None,
+                hold_probe: Arc::clone(&hold_probe),
+                closed_tunnels: Arc::clone(&closed_tunnels),
+            }),
+            SessionConfig {
+                client_id: "c-tun".into(),
+                client_version: "0.1.0".into(),
+                expected_host_id: Some(host_a),
+                auth_proof: None,
+                ping_cohort: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let cancelled: Vec<_> = (0..MAX_IN_FLIGHT_RPCS)
+            .map(|_| {
+                let s = Arc::clone(&tun_sess);
+                tokio::spawn(async move {
+                    s.call("c-tun", HostRequest::ProbeQuota { harness_id: None })
+                        .await
+                })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        for handle in cancelled {
+            handle.abort();
+            let _ = handle.await;
+        }
+        hold_probe.store(false, std::sync::atomic::Ordering::Release);
+        assert_eq!(
+            tun_sess
+                .call("c-tun", HostRequest::ProbeQuota { harness_id: None })
+                .await,
+            Ok(HostResponse::Ack)
+        );
+
+        let mut stream = tun_sess.open_loopback_tunnel("c-tun", 3000).await.unwrap();
+        stream.write_all(b"hello-tunnel").await.unwrap();
+        stream.flush().await.unwrap();
+        let mut echoed = [0_u8; 12];
+        stream.read_exact(&mut echoed).await.unwrap();
+        assert_eq!(&echoed, b"hello-tunnel");
+        drop(stream);
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(closed_tunnels.lock().unwrap().contains(&7));
+        tun_sess.shutdown();
     });
 }

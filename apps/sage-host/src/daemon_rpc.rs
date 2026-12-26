@@ -1,8 +1,7 @@
-//! Per-connection bounded RPC execution, cancellation slots, and PTY stream forwarding.
+//! Per-connection bounded RPC execution, cancellation slots, and PTY/tunnel stream forwarding.
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use sage_host_protocol::event::HostEvent;
@@ -15,8 +14,14 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::task::AbortHandle;
 
 use crate::daemon_queue::DaemonState;
+use crate::daemon_tunnels::{ClientTunnels, PendingTunnelRead};
 
 pub(crate) type InFlightRpcs = Arc<std::sync::Mutex<HashMap<u64, (u64, AbortHandle)>>>;
+
+enum PostResponseStream {
+    Terminal(u64, broadcast::Receiver<TerminalStreamEvent>),
+    Tunnel(PendingTunnelRead),
+}
 
 struct RpcSlotGuard {
     in_flight: InFlightRpcs,
@@ -57,6 +62,7 @@ pub(crate) async fn dispatch_rpc_request(
     state: &Arc<DaemonState>,
     client_id: &str,
     in_flight: &InFlightRpcs,
+    tunnels: &Arc<ClientTunnels>,
     next_rpc_seq: &mut u64,
     req_id: u64,
     lane: RpcLane,
@@ -81,6 +87,7 @@ pub(crate) async fn dispatch_rpc_request(
             let task_seq = *next_rpc_seq;
             *next_rpc_seq = next_rpc_seq.wrapping_add(1);
             let state_c = Arc::clone(state);
+            let tunnels_c = Arc::clone(tunnels);
             let client_id_c = client_id.to_owned();
             let target_tx = lane_sender(lane, control_tx, reply_tx, data_tx).clone();
             let data_tx_c = data_tx.clone();
@@ -92,14 +99,19 @@ pub(crate) async fn dispatch_rpc_request(
                     task_seq,
                     armed: true,
                 };
-                let (result, initial_term_rx) =
-                    execute_daemon_rpc(&state_c, &client_id_c, payload).await;
+                let (result, post_stream) =
+                    execute_daemon_rpc(&state_c, &tunnels_c, &client_id_c, payload, &data_tx_c)
+                        .await;
                 slot_guard.release();
                 let _ = target_tx
                     .send(WireFrame::RpcResponse { req_id, result })
                     .await;
-                if let Some((handle, term_rx)) = initial_term_rx {
-                    tokio::spawn(forward_terminal_stream(handle, term_rx, data_tx_c));
+                match post_stream {
+                    Some(PostResponseStream::Terminal(handle, term_rx)) => {
+                        tokio::spawn(forward_terminal_stream(handle, term_rx, data_tx_c));
+                    }
+                    Some(PostResponseStream::Tunnel(pending)) => pending.start(),
+                    None => {}
                 }
             });
             map.insert(req_id, (task_seq, join.abort_handle()));
@@ -123,6 +135,15 @@ pub(crate) fn cancel_rpc_request(in_flight: &InFlightRpcs, req_id: u64) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&req_id)
     {
+        abort.abort();
+    }
+}
+
+pub(crate) fn cancel_all_rpcs(in_flight: &InFlightRpcs) {
+    let mut map = in_flight
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (_, (_, abort)) in map.drain() {
         abort.abort();
     }
 }
@@ -171,11 +192,13 @@ async fn forward_terminal_stream(
 
 async fn execute_daemon_rpc(
     state: &Arc<DaemonState>,
+    tunnels: &Arc<ClientTunnels>,
     client_id: &str,
     payload: HostRequest,
+    data_tx: &mpsc::Sender<WireFrame>,
 ) -> (
     Result<HostResponse, HostRpcError>,
-    Option<(u64, broadcast::Receiver<TerminalStreamEvent>)>,
+    Option<PostResponseStream>,
 ) {
     match payload {
         HostRequest::TerminalOp(TerminalOpRequest::Open {
@@ -191,13 +214,32 @@ async fn execute_daemon_rpc(
         {
             Ok((resp, rx)) => {
                 let initial = match &resp {
-                    TerminalOpResponse::Opened { handle, .. } => Some((*handle, rx)),
+                    TerminalOpResponse::Opened { handle, .. } => {
+                        Some(PostResponseStream::Terminal(*handle, rx))
+                    }
                     _ => None,
                 };
                 (Ok(HostResponse::TerminalOp(resp)), initial)
             }
             Err(err) => (Err(err), None),
         },
+        HostRequest::OpenTunnel {
+            target_host,
+            target_port,
+        } => match tunnels
+            .open_tunnel(&target_host, target_port, data_tx.clone())
+            .await
+        {
+            Ok((tunnel_id, pending)) => (
+                Ok(HostResponse::TunnelOpened { tunnel_id }),
+                Some(PostResponseStream::Tunnel(pending)),
+            ),
+            Err(err) => (Err(err), None),
+        },
+        HostRequest::CloseTunnel { tunnel_id } => {
+            tunnels.close_tunnel(tunnel_id);
+            (Ok(HostResponse::Ack), None)
+        }
         HostRequest::HostStatus => (
             Ok(HostResponse::HostStatus(
                 state.engine.status_snapshot(state.connected_client_count()),
@@ -205,21 +247,15 @@ async fn execute_daemon_rpc(
             None,
         ),
         HostRequest::GracefulStop { force } => {
-            if !force {
-                let other_clients = state.connected_client_count() > 1;
-                let active_turns = state.engine.active_turn_count() > 0;
-                let active_ptys = state.engine.active_pty_count() > 0;
-                let active_children = state.active_remote_children.load(Ordering::Acquire) > 0;
-                if other_clients || active_turns || active_ptys || active_children {
-                    return (
-                        Err(HostRpcError::Conflict {
-                            message:
-                                "active clients, turns, or terminals remain; pass force=true to stop"
-                                    .into(),
-                        }),
-                        None,
-                    );
-                }
+            if !state.try_begin_shutdown(force, 1) {
+                return (
+                    Err(HostRpcError::Conflict {
+                        message:
+                            "active clients, turns, or terminals remain; pass force=true to stop"
+                                .into(),
+                    }),
+                    None,
+                );
             }
             state.engine.emit(HostEvent::HostShuttingDown {
                 reason: "gracefulStop".into(),

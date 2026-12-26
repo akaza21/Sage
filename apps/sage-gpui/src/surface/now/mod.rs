@@ -3,7 +3,9 @@ mod deck;
 mod inbox_card;
 mod model;
 mod number_keys;
+mod recent;
 mod sections;
+mod sig;
 mod thread_rows;
 mod welcome;
 
@@ -17,69 +19,21 @@ use gpui::{
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::chat::WorkbenchWindowMode;
-use sage_host_protocol::id::HostId;
-use sage_workbench_store::UiTheme;
 
 use crate::surface::host_popover::{render_now_host_pill, render_now_host_popover};
 
 use self::away::Away;
 use self::inbox_card::InboxCard;
-pub(super) use self::model::threads_in_inbox;
-use self::model::{NowModel, recent_threads};
+use self::model::NowModel;
+use self::recent::recent_threads;
+pub(super) use self::recent::threads_in_inbox;
+use self::sig::NowSig;
 use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
-use crate::state::{SurfacePage, WorkbenchState};
-use crate::theme::{DarkThemePreset, SagePalette};
+use crate::state::WorkbenchState;
+use crate::theme::SagePalette;
 
 const STACK_BELOW_PX: f32 = 960.0;
-
-#[derive(PartialEq)]
-struct NowSig {
-    rail_revision: u64,
-    projection_revision: u64,
-    threads_revision: u64,
-    list_revision: u64,
-    pending: Vec<String>,
-    failed_sends: usize,
-    done: usize,
-    held: usize,
-    projects: usize,
-    selections: usize,
-    bootstrap: (bool, bool),
-    covered: bool,
-    look: (UiTheme, DarkThemePreset),
-    host: (HostId, String, bool, usize),
-}
-
-impl NowSig {
-    fn capture(s: &WorkbenchState) -> Option<Self> {
-        let shown =
-            s.window_mode == WorkbenchWindowMode::Surface && s.surface_page == SurfacePage::Now;
-        let active_host = s.active_host_id();
-        shown.then(|| Self {
-            rail_revision: s.rail_revision,
-            projection_revision: s.projection_revision,
-            threads_revision: s.threads_revision(),
-            list_revision: s.thread_list().revision(),
-            pending: s.pending_send_turns.keys().cloned().collect(),
-            failed_sends: s.last_send_errors.len(),
-            done: s.done_chat_ids.len(),
-            held: s.open_requests.held().len(),
-            projects: s.projects.len(),
-            selections: s.chat_selections.len(),
-            bootstrap: (s.bootstrap_loaded, s.bootstrap_error.is_some()),
-            covered: s.overlay.is_some() || s.lightbox.is_some(),
-            look: (s.theme, s.dark_preset),
-            host: (
-                active_host,
-                s.host_display_name(&active_host),
-                s.is_host_connected(&active_host),
-                s.hosts.records.len(),
-            ),
-        })
-    }
-}
 
 pub(super) struct NowPage {
     state: Entity<WorkbenchState>,

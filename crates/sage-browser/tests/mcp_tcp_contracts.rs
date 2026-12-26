@@ -51,6 +51,12 @@ fn browser_mcp_tcp_handshake_and_security_rejection_contracts() {
         })
     });
 
+    // Spurious connect+EOF probes before auth must not terminate serve or exhaust auth failures.
+    for _ in 0..6 {
+        let probe = TcpStream::connect(&addr).expect("connect spurious probe");
+        drop(probe);
+    }
+
     // Wrong token and wrong session must be rejected without receiving OK.
     for (label, hello) in [
         (

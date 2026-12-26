@@ -1,8 +1,8 @@
 //! Security & containment contracts (Section 8.4 #16, #17, #19, #21):
-//! 1. Table-driven SSH option/shell injection rejection & safe argv construction.
-//! 2. Probe-first bootstrap & 1-bit SHA-256 tamper refusal.
-//! 3. HTTPS/WSS downgrade & loopback refusal before opening any socket.
-//! 4. Local-OS-verified SOCKS5 proxy & PortForwardLease loopback scoping + cap 8.
+//! 1. Table-driven SSH option/shell injection rejection, control dir checks & stderr classification.
+//! 2. Probe-first bootstrap (version + live status) & 1-bit SHA-256 tamper refusal.
+//! 3. HTTPS/WSS downgrade, loopback & pinned TailnetName refusal before opening any socket.
+//! 4. Local-OS-verified SOCKS5 proxy loopback scoping, distinct-port cap 8 & JoinSet drop abort.
 
 use std::future::Future;
 use std::path::Path;
@@ -10,28 +10,30 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, SshTarget};
-use sage_remote_transport::TransportError;
 use sage_remote_transport::bootstrap::{
     ReleaseChecksum, RemoteBootstrapExecutor, RemoteExecFuture, ensure_remote_binary,
-    parse_remote_probe, verify_sha256,
+    parse_remote_probe, remote_probe_script, verify_sha256,
 };
 use sage_remote_transport::socks_proxy::{
     BoxedTunnelStream, LocalSocks5Proxy, LoopbackTunnelDialer,
 };
 use sage_remote_transport::ssh_argv::{
-    ControlMasterOptions, build_control_child_args, build_control_master_args,
-    build_direct_child_ssh_args, build_direct_port_forward_args,
-    build_direct_port_forward_args_checked, build_direct_ssh_args, build_port_forward_args,
+    ControlMasterOptions, build_control_child_args, build_control_exit_args,
+    build_control_master_args, build_direct_child_ssh_args, build_direct_ssh_args,
     supports_control_master, validate_ssh_target,
 };
 use sage_remote_transport::ssh_transport::{
-    PortForwardLease, PortForwardRegistry, classify_ssh_stderr,
+    MAX_CONTROL_SOCKET_PATH_BYTES, classify_ssh_stderr, ensure_secure_control_dir,
+    make_control_socket_path,
 };
+use sage_remote_transport::tailscale_discovery::parse_tailscale_status_json;
 use sage_remote_transport::tailscale_transport::{
-    CredentialStore, TlsClientOptions, enforce_wss_url, mint_ws_ticket, pair_with_host,
-    upload_prompt_attachment,
+    CredentialStore, PairedHostCredential, TailscaleWssTransport, TlsClientOptions,
+    enforce_wss_url, mint_ws_ticket, pair_with_host, upload_prompt_attachment,
 };
+use sage_remote_transport::{TailscaleCliError, TransportError};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -142,7 +144,16 @@ fn ssh_target_and_argv_reject_injection_table_and_enforce_safe_flags() {
     .collect();
     assert_eq!(&child[0..2], ["-F", "none"]);
     assert!(child.iter().any(|a| a == "ProxyCommand=false"));
-    assert!(build_port_forward_args(&valid, Path::new("/tmp/cm-1"), false, 0, 3000).is_err());
+    assert!(child.iter().any(|a| a == "ClearAllForwardings=yes"));
+
+    let exit_args: Vec<String> = build_control_exit_args(&valid, Path::new("/tmp/s-0123456789ab"))
+        .unwrap()
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(&exit_args[0..2], ["-F", "none"]);
+    assert!(exit_args.windows(2).any(|w| w == ["-O", "exit"]));
+    assert!(exit_args.iter().any(|a| a == "ClearAllForwardings=yes"));
 
     let direct: Vec<String> = build_direct_ssh_args(
         &valid,
@@ -186,34 +197,6 @@ fn ssh_target_and_argv_reject_injection_table_and_enforce_safe_flags() {
             "unexpected {forbidden} in direct ssh args"
         );
     }
-
-    assert!(
-        build_direct_port_forward_args(&valid, ControlMasterOptions::default(), 0, 3000).is_err()
-    );
-    let direct_fwd: Vec<String> =
-        build_direct_port_forward_args(&valid, ControlMasterOptions::default(), 41234, 3000)
-            .unwrap()
-            .into_iter()
-            .map(|s| s.to_string_lossy().into_owned())
-            .collect();
-    for required in [
-        "ExitOnForwardFailure=yes",
-        "-N",
-        "-L",
-        "127.0.0.1:41234:127.0.0.1:3000",
-        "--",
-        "dev@gpu-box.internal",
-    ] {
-        assert!(
-            direct_fwd.iter().any(|a| a == required),
-            "missing {required}"
-        );
-    }
-    assert!(
-        !direct_fwd
-            .iter()
-            .any(|a| a == "ClearAllForwardings=yes" || a == "-F" || a.starts_with("ControlPath="))
-    );
     assert_eq!(supports_control_master(), !cfg!(windows));
 
     // Windows direct child spawns without an attached askpass env must force BatchMode=yes.
@@ -231,25 +214,80 @@ fn ssh_target_and_argv_reject_injection_table_and_enforce_safe_flags() {
         .map(|s| s.to_string_lossy().into_owned())
         .collect();
         assert!(child_direct.iter().any(|a| a == expected_batch));
-        let fwd_direct: Vec<String> =
-            build_direct_port_forward_args_checked(&valid, sso_askpass, has_env, 41234, 3000)
-                .unwrap()
-                .into_iter()
-                .map(|s| s.to_string_lossy().into_owned())
-                .collect();
-        assert!(fwd_direct.iter().any(|a| a == expected_batch));
     }
 
-    assert_eq!(
-        classify_ssh_stderr("Permission denied (publickey)."),
-        Some(HostConnectError::AuthFailed)
-    );
-    assert_eq!(
-        classify_ssh_stderr(
-            "getsockname failed: Not a socket\r\nRead from remote host: Unknown error"
+    // S2-P1-3: short s-<12hex> control socket path + refusal of overlong path and non-dir/symlink.
+    let short_sock = make_control_socket_path(Path::new("/tmp/sage-ctl"), &valid, Uuid::new_v4())
+        .expect("short control socket path");
+    let fname = short_sock.file_name().unwrap().to_string_lossy();
+    assert!(fname.starts_with("s-") && fname.len() == 14);
+    assert!(short_sock.as_os_str().len() <= MAX_CONTROL_SOCKET_PATH_BYTES);
+    let long_dir = Path::new("/tmp").join("a".repeat(MAX_CONTROL_SOCKET_PATH_BYTES));
+    assert!(make_control_socket_path(&long_dir, &valid, Uuid::new_v4()).is_err());
+
+    let ctl_root = std::env::temp_dir().join(format!("sage-ctl-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&ctl_root).unwrap();
+    let regular_file = ctl_root.join("not-a-dir");
+    std::fs::write(&regular_file, b"x").unwrap();
+    assert!(ensure_secure_control_dir(&regular_file).is_err());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let real_dir = ctl_root.join("real");
+        std::fs::create_dir(&real_dir).unwrap();
+        let link = ctl_root.join("link");
+        symlink(&real_dir, &link).unwrap();
+        assert!(ensure_secure_control_dir(&link).is_err());
+        let ok_dir = ensure_secure_control_dir(&ctl_root.join("priv")).unwrap();
+        let mode = std::fs::symlink_metadata(&ok_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+    let _ = std::fs::remove_dir_all(&ctl_root);
+
+    // S2-P2-3: only exit 255 + OpenSSH auth rejection patterns classify as AuthFailed.
+    for (code, stderr, expected) in [
+        (
+            Some(255),
+            "Permission denied (publickey).",
+            Some(HostConnectError::AuthFailed),
         ),
-        None
-    );
+        (
+            Some(255),
+            "Permission denied (keyboard-interactive).",
+            Some(HostConnectError::AuthFailed),
+        ),
+        (
+            Some(255),
+            "Too many authentication failures",
+            Some(HostConnectError::AuthFailed),
+        ),
+        (Some(1), "Permission denied (publickey).", None),
+        (
+            Some(1),
+            "mkdir: cannot create directory '/root/.sage': Permission denied",
+            None,
+        ),
+        (
+            Some(255),
+            "mkdir: cannot create directory '/root/.sage': Permission denied",
+            None,
+        ),
+        (
+            Some(255),
+            "getsockname failed: Not a socket\r\nRead from remote host: Unknown error",
+            None,
+        ),
+    ] {
+        assert_eq!(
+            classify_ssh_stderr(code, stderr),
+            expected,
+            "code={code:?} stderr={stderr:?}"
+        );
+    }
 }
 
 struct MockScriptExec {
@@ -298,11 +336,40 @@ fn bootstrap_probes_before_download_and_refuses_single_bit_sha256_tamper() {
         Err(HostConnectError::BinaryVerifyFailed)
     ));
 
+    let probe_script = remote_probe_script("0.1.0").unwrap();
+    assert!(probe_script.contains("\"$BIN\" --status"));
+
     let rt = Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
-        let probe_sock = "Linux\nx86_64\nSOCK=1\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=\n";
+        // S2-P2-4: stale socket alone (VER empty) MUST NOT skip install/upgrade.
+        let probe_stale_sock =
+            "Linux\nx86_64\nSOCK=1\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=\n";
+        let exec_stale = MockScriptExec {
+            probe_stdout: probe_stale_sock.into(),
+            fail_download_with_tamper: false,
+            downloads_attempted: AtomicUsize::new(0),
+        };
+        let res_stale = ensure_remote_binary(
+            &exec_stale,
+            "0.1.0",
+            Some(&ReleaseChecksum {
+                target: "x86_64-unknown-linux-gnu",
+                sha256_hex: hex_static,
+                download_url: "https://example.invalid/sage-host",
+            }),
+            Some((payload, &hex)),
+            &mut |_| {},
+        )
+        .await
+        .expect("stale socket without matching version triggers install");
+        assert!(!res_stale.used_existing);
+        assert_eq!(exec_stale.downloads_attempted.load(Ordering::Relaxed), 1);
+
+        // Version-matched binary short-circuits download.
+        let probe_matched =
+            "Linux\nx86_64\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=sage-host 0.1.0\nSOCK=1\n";
         let exec_existing = MockScriptExec {
-            probe_stdout: probe_sock.into(),
+            probe_stdout: probe_matched.into(),
             fail_download_with_tamper: false,
             downloads_attempted: AtomicUsize::new(0),
         };
@@ -319,7 +386,7 @@ fn bootstrap_probes_before_download_and_refuses_single_bit_sha256_tamper() {
             &mut |st| stages.push(st),
         )
         .await
-        .expect("existing socket short-circuits download");
+        .expect("version-matched binary short-circuits download");
         assert!(res.used_existing);
         assert_eq!(stages, vec![BootstrapStage::CheckingBinary]);
         assert_eq!(exec_existing.downloads_attempted.load(Ordering::Relaxed), 0);
@@ -388,6 +455,39 @@ fn tailscale_transport_refuses_insecure_ws_or_http_and_loopback_urls() {
             );
         });
     }
+    // S2-P2-7: pinned TailnetName mismatch refuses connection before dialing, and
+    // PairedHostCredential keeps backwards-compatible optional tailnetName.
+    let ts_json = br#"{"BackendState":"Running","CurrentTailnet":{"Name":"work.ts.net"},"Self":{"ID":"self-1","DNSName":"me.work.ts.net.","CapMap":{"https":{}}},"Peer":{}}"#;
+    let status = parse_tailscale_status_json(ts_json).unwrap();
+    rt.block_on(async {
+        let err = TailscaleWssTransport::connect_with_verified_status(
+            "wss://gpu.work.ts.net/sage/v1/ws",
+            "tok",
+            &status,
+            Some("other.ts.net"),
+            &tls,
+        )
+        .await
+        .err()
+        .expect("mismatched pinned tailnet must fail closed");
+        assert!(matches!(
+            err,
+            TransportError::Tailscale {
+                kind: TailscaleCliError::PermissionDenied
+            }
+        ));
+    });
+    let host_id = HostInstanceId::new();
+    let legacy_json = serde_json::json!({
+        "hostId": host_id,
+        "wssUrl": "wss://gpu.work.ts.net",
+        "hostName": "gpu",
+        "os": RemoteOsKind::Linux,
+        "arch": RemoteArch::X86_64,
+        "token": "secret"
+    });
+    let legacy: PairedHostCredential = serde_json::from_value(legacy_json).unwrap();
+    assert_eq!(legacy.tailnet_name, None);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -437,21 +537,7 @@ async fn socks_connect_attempt(
 }
 
 #[test]
-fn socks_proxy_and_port_forward_enforce_loopback_scoping_and_cap_of_8() {
-    // PortForwardLease cap at 8, loopback enforcement, and release on Drop.
-    let reg = Arc::new(PortForwardRegistry::default());
-    assert!(PortForwardLease::new(30001, 0, Arc::clone(&reg), None).is_err());
-    let mut leases = Vec::new();
-    for i in 0..8_u16 {
-        leases.push(PortForwardLease::new(40000 + i, 3000 + i, Arc::clone(&reg), None).unwrap());
-    }
-    assert!(matches!(
-        PortForwardLease::new(40099, 3099, Arc::clone(&reg), None),
-        Err(TransportError::CapacityExceeded { max: 8 })
-    ));
-    drop(leases.pop());
-    assert!(PortForwardLease::new(40099, 3099, Arc::clone(&reg), None).is_ok());
-
+fn socks_proxy_enforces_loopback_scoping_distinct_port_cap_8_and_joinset_abort() {
     let rt = Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let echo_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -463,7 +549,7 @@ fn socks_proxy_and_port_forward_enforce_loopback_scoping_and_cap_of_8() {
                     if let Ok(n) = s.read(&mut buf).await {
                         let _ = s.write_all(&buf[..n]).await;
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 });
             }
         });
@@ -489,9 +575,9 @@ fn socks_proxy_and_port_forward_enforce_loopback_scoping_and_cap_of_8() {
         }
         assert_eq!(dialer.calls.load(Ordering::Relaxed), 0);
 
-        // Allowed localhost / 127.0.0.1 / ::1 route through tunnel and cap at 8 concurrent.
+        // Multiple keep-alive sockets to the same target port count as 1 distinct target.
         let mut active_streams = Vec::new();
-        for i in 0..8_usize {
+        for i in 0..10_usize {
             let (atyp, host): (u8, &[u8]) = match i % 3 {
                 0 => (0x03, b"localhost"),
                 1 => (0x01, &[127, 0, 0, 1]),
@@ -506,8 +592,30 @@ fn socks_proxy_and_port_forward_enforce_loopback_scoping_and_cap_of_8() {
             assert_eq!(&out, b"ping");
             active_streams.push(s);
         }
-        let (overflow_rep, _) = socks_connect_attempt(proxy.addr(), 0x03, b"localhost", 3000).await;
+        assert_eq!(proxy.active_count(), 1);
+        assert_eq!(proxy.active_connections(), 10);
+
+        // Distinct target ports cap at 8 (3000 + 3001..=3007); 9th distinct port is refused.
+        for port in 3001..3008_u16 {
+            let (rep, stream) = socks_connect_attempt(proxy.addr(), 0x03, b"localhost", port).await;
+            assert_eq!(rep, 0x00);
+            active_streams.push(stream.unwrap());
+        }
+        assert_eq!(proxy.active_count(), 8);
+        let (overflow_rep, _) = socks_connect_attempt(proxy.addr(), 0x03, b"localhost", 3008).await;
         assert_ne!(overflow_rep, 0x00);
+
+        // Dropping proxy aborts tracked JoinSet connection tasks immediately.
+        let mut probe = active_streams.pop().unwrap();
+        drop(proxy);
+        let mut eof_buf = [0_u8; 8];
+        let closed = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            probe.read(&mut eof_buf),
+        )
+        .await
+        .expect("proxy drop must abort active SOCKS connection tasks");
+        assert!(matches!(closed, Ok(0) | Err(_)));
         drop(active_streams);
     });
 }

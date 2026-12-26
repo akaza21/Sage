@@ -1,6 +1,9 @@
 //! Terminal hyperlink detection (`T7`), host-aware OSC 7 `RemotePath` parsing,
 //! and async `HostId`-scoped workspace file target activation (`M2b`).
 
+#[path = "links_osc7.rs"]
+mod osc7;
+
 use std::path::Path;
 
 use alacritty_terminal::Term;
@@ -10,9 +13,8 @@ use alacritty_terminal::term::cell::Flags as CellFlags;
 use sage_host_protocol::id::{RemoteOsKind, RemotePath};
 use sage_host_protocol::rpc::WorkspacePathClass;
 
+pub use self::osc7::{RemoteOsc7Scanner, parse_osc7_remote_path};
 use super::events::TerminalEventListener;
-
-const MAX_OSC7_TAIL_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalLinkTarget {
@@ -22,111 +24,6 @@ pub enum TerminalLinkTarget {
         line: Option<usize>,
         col: Option<usize>,
     },
-}
-
-/// Stateful chunk-spanning OSC 7 scanner returning `RemotePath` formatted per `RemoteOsKind`.
-#[derive(Default)]
-pub struct RemoteOsc7Scanner {
-    tail: Vec<u8>,
-}
-
-impl RemoteOsc7Scanner {
-    pub fn push(&mut self, chunk: &[u8], os: RemoteOsKind) -> Option<RemotePath> {
-        let mut buf = std::mem::take(&mut self.tail);
-        buf.extend_from_slice(chunk);
-        let (latest, keep_from) = scan_osc7_remote_buffer(&buf, os);
-        if let Some(start) = keep_from {
-            let rem = &buf[start..];
-            if rem.len() <= MAX_OSC7_TAIL_BYTES {
-                self.tail.extend_from_slice(rem);
-            }
-        }
-        latest
-    }
-}
-
-/// Parses an OSC 7 `file://...` URI into an opaque `RemotePath` using `RemoteOsKind` rules,
-/// rejecting UNC paths and non-`file` schemes.
-pub fn parse_osc7_remote_path(raw_uri: &str, os: RemoteOsKind) -> Option<RemotePath> {
-    let parsed = url::Url::parse(raw_uri.trim()).ok()?;
-    if parsed.scheme() != "file" {
-        return None;
-    }
-    let decoded = parsed.path().replace("%20", " ");
-    if decoded.is_empty() || decoded.starts_with("//") || decoded.starts_with(r"\\") {
-        return None;
-    }
-    let normalized = match os {
-        RemoteOsKind::Windows => {
-            if let Some(host) = parsed.host_str()
-                && !host.is_empty()
-                && !host.eq_ignore_ascii_case("localhost")
-            {
-                return None;
-            }
-            let trimmed = decoded.strip_prefix('/').unwrap_or(&decoded);
-            if trimmed.as_bytes().get(1) != Some(&b':') {
-                return None;
-            }
-            trimmed.replace('/', "\\")
-        }
-        RemoteOsKind::Linux | RemoteOsKind::MacOs => decoded,
-    };
-    RemotePath::new(normalized).ok()
-}
-
-fn scan_osc7_remote_buffer(bytes: &[u8], os: RemoteOsKind) -> (Option<RemotePath>, Option<usize>) {
-    const PREFIX: &[u8] = b"\x1b]7;";
-    let mut latest: Option<RemotePath> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        let Some(rel) = bytes[i..].iter().position(|&b| b == 0x1b) else {
-            return (latest, None);
-        };
-        let esc = i + rel;
-        let rem = &bytes[esc..];
-        if rem.len() < PREFIX.len() {
-            if PREFIX.starts_with(rem) {
-                return (latest, Some(esc));
-            }
-            i = esc + 1;
-            continue;
-        }
-        if !rem.starts_with(PREFIX) {
-            i = esc + 1;
-            continue;
-        }
-        let start = esc + PREFIX.len();
-        let mut end = start;
-        let mut term_len = 0usize;
-        while end < bytes.len() {
-            if bytes[end] == 0x07 {
-                term_len = 1;
-                break;
-            }
-            if bytes[end] == 0x1b {
-                if end + 1 == bytes.len() {
-                    return (latest, Some(esc));
-                }
-                if bytes[end + 1] == b'\\' {
-                    term_len = 2;
-                    break;
-                }
-            }
-            end += 1;
-        }
-        if term_len == 0 {
-            return (latest, Some(esc));
-        }
-        if end > start
-            && let Ok(raw_uri) = std::str::from_utf8(&bytes[start..end])
-            && let Some(rp) = parse_osc7_remote_path(raw_uri, os)
-        {
-            latest = Some(rp);
-        }
-        i = end + term_len;
-    }
-    (latest, None)
 }
 
 /// Inspects the terminal cell at `point` for an OSC 8 hyperlink, inline HTTP(S) URL, or
@@ -359,68 +256,92 @@ pub(super) fn activate_terminal_link(
             state.update(cx, |s, cx| s.open_or_focus_browser_url(url, cx));
         }
         TerminalLinkTarget::FilePath { path, line, .. } => {
-            let (host_id, host_os, proj_id, roots, runtime) = {
+            let (host_id, host_os, proj_id, local_roots, runtime) = {
                 let s = state.read(cx);
                 let Some(proj) = s.active_project.as_ref() else {
                     return;
                 };
-                let roots: Vec<(String, Option<RemotePath>)> =
+                let host_id = s.active_host_id();
+                let local_roots: Vec<RemotePath> = if host_id.is_local() {
                     proj.roots
                         .iter()
-                        .map(|r| {
-                            let rp = s.runtime.project_root_path(&proj.id, &r.id).and_then(|p| {
+                        .filter_map(|r| {
+                            s.runtime.project_root_path(&proj.id, &r.id).and_then(|p| {
                                 RemotePath::new(p.to_string_lossy().into_owned()).ok()
-                            });
-                            (r.id.clone(), rp)
+                            })
                         })
-                        .collect();
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 (
-                    s.active_host_id(),
+                    host_id,
                     s.active_host_os(),
                     proj.id.clone(),
-                    roots,
+                    local_roots,
                     s.runtime.clone(),
                 )
             };
-            let mut candidates: Vec<(String, String)> = Vec::new();
-            for (root_id, root_rp) in &roots {
-                for cand in resolve_remote_relative_path_with_cwd(
-                    root_rp.as_ref(),
-                    shell_cwd,
-                    host_os,
-                    &path,
-                ) {
-                    candidates.push((root_id.clone(), cand));
-                }
-            }
-            if candidates.is_empty() {
-                return;
-            }
-            let raw_paths: Vec<String> = candidates.iter().map(|(_, p)| p.clone()).collect();
+            let cwd_owned = shell_cwd.cloned();
             let st = state.clone();
             cx.spawn(async move |cx| {
-                let Ok(classified) = runtime
-                    .classify_workspace_paths_for_host(host_id, &proj_id, raw_paths)
-                    .await
-                else {
+                let root_paths: Vec<RemotePath> = if host_id.is_remote() {
+                    runtime
+                        .fetch_project_root_paths_for_host(host_id, &proj_id)
+                        .await
+                        .map(|v| v.into_iter().map(|(_, p)| p).collect())
+                        .unwrap_or_default()
+                } else {
+                    local_roots
+                };
+                let mut raw_paths: Vec<String> = Vec::new();
+                if root_paths.is_empty() {
+                    raw_paths = resolve_remote_relative_path_with_cwd(
+                        None,
+                        cwd_owned.as_ref(),
+                        host_os,
+                        &path,
+                    );
+                } else {
+                    for root_rp in &root_paths {
+                        for cand in resolve_remote_relative_path_with_cwd(
+                            Some(root_rp),
+                            cwd_owned.as_ref(),
+                            host_os,
+                            &path,
+                        ) {
+                            if !raw_paths.contains(&cand) {
+                                raw_paths.push(cand);
+                            }
+                        }
+                    }
+                }
+                if raw_paths.is_empty() {
+                    return;
+                }
+                let query = raw_paths.clone();
+                let classified = cx
+                    .background_executor()
+                    .spawn(async move {
+                        runtime
+                            .classify_workspace_paths_for_host(host_id, &proj_id, query)
+                            .await
+                    })
+                    .await;
+                let Ok(classified) = classified else {
                     return;
                 };
-                let matched = candidates.into_iter().find(|(_, cand)| {
-                    classified
-                        .iter()
-                        .any(|(p, cls)| p == cand && *cls == WorkspacePathClass::File)
+                let matched = raw_paths.iter().find_map(|cand| {
+                    classified.iter().find_map(|entry| {
+                        (entry.raw == *cand && entry.class == WorkspacePathClass::File)
+                            .then(|| entry.resource.clone())
+                            .flatten()
+                    })
                 });
-                if let Some((root_id, rel_path)) = matched {
+                if let Some(resource) = matched {
                     cx.update(|cx| {
                         st.update(cx, |s, cx| {
-                            s.open_file_in_editor_at_line(
-                                sage_domain::resource::ResourceRef {
-                                    root_id,
-                                    relative_path: rel_path,
-                                },
-                                line,
-                                cx,
-                            );
+                            s.open_file_in_editor_at_line(resource, line, cx);
                         });
                     });
                 }

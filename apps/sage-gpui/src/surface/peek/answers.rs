@@ -70,11 +70,15 @@ impl Peek {
         follow_up: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((request, _)) = self.shown.as_ref().and_then(|s| s.request.as_ref()) else {
+        let Some(shown) = self.shown.as_ref() else {
             return false;
         };
+        let Some((request, _)) = shown.request.as_ref() else {
+            return false;
+        };
+        let host_id = shown.host_id;
         let held = self.state.update(cx, |state, cx| {
-            state.hold_answer(request, decision, follow_up, cx)
+            state.hold_answer_on_host(host_id, request, decision, follow_up, cx)
         });
         self.picked = None;
         cx.notify();

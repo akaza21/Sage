@@ -2,6 +2,7 @@ use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
 };
 use sage_acp_protocol::intent::user_input::UserInputAnswers;
+use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 use sage_domain::{
     harness::HarnessDefinition, project::BootstrapSnapshot, repository::ProjectRepositoryStatus,
 };
@@ -14,6 +15,38 @@ use crate::{
 };
 
 pub use crate::rpc_fs_git::*;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireTurnStatus {
+    pub state: TurnState,
+    pub updated_at: i64,
+    pub created_at: i64,
+    pub terminal_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted_on_close: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_reason: Option<TurnTerminalReason>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireThreadMember {
+    pub project_id: SageProjectId,
+    pub chat_id: SageChatId,
+    pub title: String,
+    pub thread_id: String,
+    pub parent_chat_id: Option<String>,
+    pub subagent: bool,
+    pub created_at: i64,
+    pub lifecycle: Option<String>,
+    pub wait_reason: Option<String>,
+    pub latest_turn: Option<WireTurnStatus>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

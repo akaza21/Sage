@@ -1,12 +1,16 @@
 //! Multi-host `RuntimeEvent` / `HostEventEnvelope` routing so background events from
 //! inactive hosts update their scoped `HostWorkspaceMap` without mutating the active host.
 
+#[path = "host_events_map.rs"]
+mod map;
+
 use gpui::Context;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
-use sage_host_protocol::id::HostId;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::rpc::BrowserTabSyncEvent;
 
+use self::map::{is_host_only_event, map_host_event_to_backend};
 use super::WorkbenchState;
 use super::remote_browser_mcp::{RemoteBrowserLease, validate_desktop_external_url};
 use crate::runtime::{BackendEvent, RuntimeEvent};
@@ -52,6 +56,10 @@ impl WorkbenchState {
             return;
         }
         if host_id == self.active_host_id() {
+            if matches!(event, HostEvent::Resync) {
+                self.resync_single_host(host_id, cx);
+                return;
+            }
             if let Some(mapped) = map_host_event_to_backend(event) {
                 self.apply_backend_event(mapped, cx);
             }
@@ -67,14 +75,21 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         match event {
-            HostEvent::ProjectionChanged { .. } => {
+            HostEvent::ProjectionChanged {
+                project_id,
+                chat_id,
+            } => {
                 self.hosts
                     .workspaces
                     .entry_mut(host_id)
                     .thread_list
-                    .all_changed();
-                self.async_refresh.threads.all_changed();
-                self.schedule_rail_refresh(cx);
+                    .chat_changed(&chat_id);
+                if let HostId::Remote(iid) = host_id {
+                    self.refresh_background_remote_thread(iid, project_id, chat_id, cx);
+                } else {
+                    self.async_refresh.threads.all_changed();
+                    self.schedule_rail_refresh(cx);
+                }
             }
             HostEvent::HarnessModelsReady { harness_id, models } => {
                 let entry = self.hosts.workspaces.entry_mut(host_id);
@@ -88,12 +103,25 @@ impl WorkbenchState {
                 self.push_toast(format!("[{name}] {message}"), is_error);
             }
             HostEvent::SendFailed {
-                chat_id: _,
-                prompt: _,
+                chat_id,
+                prompt,
                 error,
             } => {
+                self.pending_send_turns.remove(&chat_id);
                 let name = self.host_display_name(&host_id);
-                self.push_toast(format!("[{name}] Send failed: {error}"), true);
+                self.record_failed_send_draft(chat_id, prompt, format!("[{name}] {error}"));
+            }
+            HostEvent::SteerAccepted { chat_id, queue_id } => {
+                self.remove_queued_prompt(&chat_id, queue_id, cx);
+            }
+            HostEvent::SteerFallback { chat_id, queue_id } => {
+                if let Some(item) = self
+                    .queued_prompts
+                    .get_mut(&chat_id)
+                    .and_then(|l| l.iter_mut().find(|q| q.id == queue_id))
+                {
+                    item.steering = false;
+                }
             }
             HostEvent::Resync => match host_id {
                 HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
@@ -127,7 +155,42 @@ impl WorkbenchState {
         }
     }
 
-    fn refresh_background_local_snapshot(&self, cx: &mut Context<Self>) {
+    fn refresh_background_remote_thread(
+        &mut self,
+        iid: HostInstanceId,
+        project_id: String,
+        chat_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let known_thread_id = self.hosts.cached_threads.get(&iid).and_then(|rows| {
+            rows.iter()
+                .find(|r| r.thread.thread_id == chat_id || r.chat_ids.iter().any(|c| c == &chat_id))
+                .map(|r| r.thread.thread_id.clone())
+        });
+        let Some(thread_id) = known_thread_id else {
+            self.spawn_remote_resync(iid, cx);
+            return;
+        };
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(members) = rt
+                .load_thread_members_on_host(HostId::Remote(iid), &project_id, vec![thread_id])
+                .await
+            else {
+                return;
+            };
+            let _ = this.update(cx, |s, cx| {
+                if s.update_cached_remote_thread_members(iid, &members) {
+                    s.async_refresh.threads.all_changed();
+                    s.ensure_thread_list(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn refresh_background_local_snapshot(&self, cx: &mut Context<Self>) {
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let loaded = cx
@@ -153,7 +216,12 @@ impl WorkbenchState {
                     entry.bootstrap_error = None;
                 }
                 if let Ok(reqs) = loaded.1 {
+                    let changed = *entry.open_requests.list() != reqs;
                     entry.open_requests.replace_list(reqs);
+                    if changed {
+                        s.hosts.open_requests_revision =
+                            s.hosts.open_requests_revision.wrapping_add(1);
+                    }
                 }
                 entry.harnesses = loaded.2;
                 s.async_refresh.threads.all_changed();
@@ -164,7 +232,7 @@ impl WorkbenchState {
         .detach();
     }
 
-    fn refresh_background_local_open_requests(&self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_background_local_open_requests(&self, cx: &mut Context<Self>) {
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let loaded = cx
@@ -176,11 +244,13 @@ impl WorkbenchState {
                     return;
                 }
                 if let Ok(reqs) = loaded {
-                    s.hosts
-                        .workspaces
-                        .entry_mut(HostId::Local)
-                        .open_requests
-                        .replace_list(reqs);
+                    let entry = s.hosts.workspaces.entry_mut(HostId::Local);
+                    let changed = *entry.open_requests.list() != reqs;
+                    entry.open_requests.replace_list(reqs);
+                    if changed {
+                        s.hosts.open_requests_revision =
+                            s.hosts.open_requests_revision.wrapping_add(1);
+                    }
                     s.async_refresh.threads.all_changed();
                     s.ensure_thread_list(cx);
                     cx.notify();
@@ -270,134 +340,37 @@ impl WorkbenchState {
         };
         self.emit_browser_tab_sync(lease.host_id, lease.project_id, lease.chat_id, event);
     }
-}
 
-fn is_host_only_event(event: &HostEvent) -> bool {
-    matches!(
-        event,
-        HostEvent::OpenExternalUrl { .. }
-            | HostEvent::RemotePortsChanged { .. }
-            | HostEvent::TerminalEnded { .. }
-            | HostEvent::BrowserMcpCommand { .. }
-            | HostEvent::BrowserTabLifecycle { .. }
-            | HostEvent::HostShuttingDown { .. }
-    )
-}
-
-fn map_host_event_to_backend(event: HostEvent) -> Option<BackendEvent> {
-    match event {
-        HostEvent::ProjectionChanged {
-            project_id,
-            chat_id,
-        } => Some(BackendEvent::ProjectionChanged {
-            project_id,
-            chat_id,
-        }),
-        HostEvent::ArtifactsChanged {
-            project_id,
-            chat_id,
-        } => Some(BackendEvent::ArtifactsChanged {
-            project_id,
-            chat_id,
-        }),
-        HostEvent::SubthreadsChanged {
-            project_id,
-            parent_chat_id,
-        } => Some(BackendEvent::SubthreadsChanged {
-            project_id,
-            parent_chat_id,
-        }),
-        HostEvent::OpenRequestsChanged => Some(BackendEvent::OpenRequestsChanged),
-        HostEvent::HarnessesUpdated => Some(BackendEvent::HarnessesUpdated),
-        HostEvent::HarnessRefreshFinished { error } => {
-            Some(BackendEvent::HarnessRefreshFinished { error })
+    pub(super) fn resync_single_host(&mut self, host_id: HostId, cx: &mut Context<Self>) {
+        self.runtime.acknowledge_projection_bootstrap(host_id);
+        match host_id {
+            HostId::Local => {
+                if self.active_host_id() == HostId::Local {
+                    self.reload_bootstrap();
+                    self.refresh_open_requests(cx);
+                    for cid in self.visible_chat_ids() {
+                        self.drain_queued_prompt_if_idle(&cid, cx);
+                    }
+                } else {
+                    self.refresh_background_local_snapshot(cx);
+                }
+            }
+            HostId::Remote(iid) => {
+                self.spawn_remote_resync(iid, cx);
+                if self.active_host_id() == host_id {
+                    self.refresh_open_requests(cx);
+                    for cid in self.visible_chat_ids() {
+                        self.drain_queued_prompt_if_idle(&cid, cx);
+                    }
+                }
+            }
         }
-        HostEvent::HarnessModelsReady { harness_id, models } => {
-            Some(BackendEvent::HarnessModelsReady { harness_id, models })
-        }
-        HostEvent::CommandsChanged => Some(BackendEvent::CommandsChanged),
-        HostEvent::PinnedAppsChanged => Some(BackendEvent::PinnedAppsChanged),
-        HostEvent::RepoStateChanged { project_id } => {
-            Some(BackendEvent::RepoStateChanged { project_id })
-        }
-        HostEvent::QuotaUpdated(wire) => usage_from_wire(wire).map(BackendEvent::QuotaUpdated),
-        HostEvent::QuotaProbeFinished { summary, error } => {
-            Some(BackendEvent::QuotaProbeFinished {
-                summary: summary.and_then(usage_from_wire),
-                error,
-            })
-        }
-        HostEvent::SteerAccepted { chat_id, queue_id } => {
-            Some(BackendEvent::SteerAccepted { chat_id, queue_id })
-        }
-        HostEvent::SteerFallback { chat_id, queue_id } => {
-            Some(BackendEvent::SteerFallback { chat_id, queue_id })
-        }
-        HostEvent::SendFailed {
-            chat_id,
-            prompt,
-            error,
-        } => Some(BackendEvent::SendFailed {
-            chat_id,
-            prompt,
-            error,
-        }),
-        HostEvent::Toast { message, is_error } => Some(BackendEvent::Toast { message, is_error }),
-        HostEvent::Resync => Some(BackendEvent::Resync),
-        _ => None,
     }
-}
 
-fn usage_from_wire(
-    wire: sage_host_protocol::event::ProviderUsageSummaryDto,
-) -> Option<sage_acp_service::ProviderUsageSummaryDto> {
-    let map_totals =
-        |t: sage_host_protocol::event::SpendTotalsDto| sage_acp_service::SpendTotalsDto {
-            input_tokens: t.input_tokens,
-            output_tokens: t.output_tokens,
-            cache_read_tokens: t.cache_read_tokens,
-            cache_write_tokens: t.cache_write_tokens,
-            total_tokens: t.total_tokens,
-            cost_usd: t.cost_usd,
-            turn_count: t.turn_count,
-        };
-    Some(sage_acp_service::ProviderUsageSummaryDto {
-        quotas: wire
-            .quotas
-            .into_iter()
-            .map(|q| sage_acp_service::HarnessQuotaDto {
-                harness_id: q.harness_id,
-                plan: q.plan,
-                limit_reached: q.limit_reached,
-                remaining_credits: q.remaining_credits,
-                updated_at_ms: q.updated_at_ms,
-                windows: q
-                    .windows
-                    .into_iter()
-                    .map(|w| sage_acp_service::QuotaWindowDto {
-                        label: w.label,
-                        window_minutes: w.window_minutes,
-                        used_percent: w.used_percent,
-                        resets_at_ms: w.resets_at_ms,
-                        updated_at_ms: w.updated_at_ms,
-                    })
-                    .collect(),
-            })
-            .collect(),
-        providers: wire
-            .providers
-            .into_iter()
-            .map(|p| sage_acp_service::ProviderSpendDto {
-                provider_id: p.provider_id,
-                label: p.label,
-                harnesses: p.harnesses,
-                day: map_totals(p.day),
-                week: map_totals(p.week),
-                daily_usd_cap: p.daily_usd_cap,
-                weekly_usd_cap: p.weekly_usd_cap,
-                last_recorded_at_ms: p.last_recorded_at_ms,
-            })
-            .collect(),
-        updated_at_ms: wire.updated_at_ms,
-    })
+    pub fn resync_all_connected_hosts(&mut self, cx: &mut Context<Self>) {
+        self.resync_single_host(HostId::Local, cx);
+        for iid in self.runtime.connected_remote_host_ids() {
+            self.resync_single_host(HostId::Remote(iid), cx);
+        }
+    }
 }

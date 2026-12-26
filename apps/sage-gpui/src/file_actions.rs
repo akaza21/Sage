@@ -209,24 +209,64 @@ pub(crate) fn full_path(
     Some(root.join(&resource.relative_path).components().collect())
 }
 
+fn copy_remote_full_path(
+    state: &Entity<WorkbenchState>,
+    host_id: HostId,
+    host_os: RemoteOsKind,
+    project_id: &str,
+    resource: &ResourceRef,
+    cx: &mut App,
+) {
+    let cached = match host_id {
+        HostId::Remote(iid) => {
+            state
+                .read(cx)
+                .runtime
+                .cached_remote_root_path(iid, project_id, &resource.root_id)
+        }
+        HostId::Local => None,
+    };
+    if let Some(root) = cached {
+        let formatted =
+            format_remote_resource_path(Some(root.as_str()), &resource.relative_path, host_os);
+        copy_and_toast(state, formatted, "Copied remote path", cx);
+        return;
+    }
+    let runtime = state.read(cx).runtime.clone();
+    let pid = project_id.to_owned();
+    let root_id = resource.root_id.clone();
+    let rel = resource.relative_path.clone();
+    let st = state.clone();
+    cx.spawn(async move |cx| {
+        let root = runtime
+            .fetch_project_root_paths_for_host(host_id, &pid)
+            .await
+            .ok()
+            .and_then(|roots| {
+                roots
+                    .into_iter()
+                    .find(|(id, _)| *id == root_id)
+                    .map(|(_, path)| path)
+            });
+        let formatted =
+            format_remote_resource_path(root.as_ref().map(RemotePath::as_str), &rel, host_os);
+        cx.update(|cx| copy_and_toast(&st, formatted, "Copied remote path", cx));
+    })
+    .detach();
+}
+
 pub(crate) fn copy_full_path(
     state: &Entity<WorkbenchState>,
     project_id: &str,
     resource: &ResourceRef,
     cx: &mut App,
 ) {
-    let (host_id, host_os, root_str) = {
+    let (host_id, host_os) = {
         let s = state.read(cx);
-        let root = s
-            .runtime
-            .project_root_path(project_id, &resource.root_id)
-            .map(|p| p.to_string_lossy().into_owned());
-        (s.active_host_id(), s.active_host_os(), root)
+        (s.active_host_id(), s.active_host_os())
     };
     if host_id.is_remote() {
-        let path =
-            format_remote_resource_path(root_str.as_deref(), &resource.relative_path, host_os);
-        copy_and_toast(state, path, "Copied remote path", cx);
+        copy_remote_full_path(state, host_id, host_os, project_id, resource, cx);
         return;
     }
     if let Some(path) = full_path(state, project_id, resource, cx) {
@@ -292,14 +332,7 @@ pub fn system_file_rows(
             "file-ctx-copy-remote-path",
             "Copy remote path",
             move |_, cx| {
-                let root = copy_state
-                    .read(cx)
-                    .runtime
-                    .project_root_path(&copy_pid, &copy_res.root_id)
-                    .map(|p| p.to_string_lossy().into_owned());
-                let formatted =
-                    format_remote_resource_path(root.as_deref(), &copy_res.relative_path, host_os);
-                copy_and_toast(&copy_state, formatted, "Copied remote path", cx);
+                copy_remote_full_path(&copy_state, host_id, host_os, &copy_pid, &copy_res, cx);
             },
         );
         let download_row = (!is_dir).then(|| {

@@ -94,12 +94,19 @@ pub fn remote_probe_script(version: &str) -> Result<String, TransportError> {
     validate_version_token(version)?;
     Ok(format!(
         "uname -s; uname -m; \
-         if [ -S \"$HOME/.sage/run/host.sock\" ]; then echo SOCK=1; else echo SOCK=0; fi; \
          BIN=\"$HOME/.sage/bin/sage-host-{version}\"; \
-         if [ -x \"$BIN\" ] && \"$BIN\" --status >/dev/null 2>&1 || [ -x \"$BIN\" ]; then \
+         echo \"BIN=$BIN\"; \
+         if [ -x \"$BIN\" ]; then \
            VER=$(\"$BIN\" --version 2>/dev/null || true); \
-           echo \"BIN=$BIN\"; echo \"VER=$VER\"; \
-         else echo \"BIN=$BIN\"; echo \"VER=\"; fi"
+           echo \"VER=$VER\"; \
+           if [ -S \"$HOME/.sage/run/host.sock\" ] && \"$BIN\" --status >/dev/null 2>&1; then \
+             echo SOCK=1; \
+           else \
+             echo SOCK=0; \
+           fi; \
+         else \
+           echo \"VER=\"; echo SOCK=0; \
+         fi"
     ))
 }
 
@@ -149,7 +156,10 @@ pub fn parse_remote_probe(
             found_version = v.to_owned();
         }
     }
-    let installed_version_matches = found_version.contains(expected_version);
+    let installed_version_matches = !found_version.is_empty()
+        && found_version
+            .split_whitespace()
+            .any(|tok| tok == expected_version || tok.strip_prefix('v') == Some(expected_version));
     Ok(RemoteProbeResult {
         os,
         arch,
@@ -221,7 +231,7 @@ pub async fn ensure_remote_binary<E: RemoteBootstrapExecutor>(
     let probe_out = executor.exec_script(&probe_script).await?;
     let probe = parse_remote_probe(&probe_out, version)?;
 
-    if probe.has_live_sock || probe.installed_version_matches {
+    if probe.installed_version_matches {
         return Ok(BootstrappedBinary {
             remote_path: probe.binary_path,
             os: probe.os,

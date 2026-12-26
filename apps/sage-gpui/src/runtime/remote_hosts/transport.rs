@@ -1,18 +1,16 @@
-//! Remote host transport state, `RemoteConnector`, and SOCKS5 SSH loopback dialer.
+//! Remote host transport state, `RemoteConnector`, and multiplexed loopback tunnel dialer.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::task::{Context as TaskContext, Poll};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sage_core::error::AppError;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
-use sage_host_protocol::id::{HostId, HostInstanceId, RemoteArch, RemoteOsKind};
+use sage_host_protocol::id::{HostId, HostInstanceId, RemoteArch, RemoteOsKind, RemotePath};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
-use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError, HostStatusResponse};
-use sage_host_runtime::backend::HostBackend as _;
+use sage_host_protocol::rpc::{HostRpcError, HostStatusResponse};
 use sage_remote_transport::TransportError;
 use sage_remote_transport::askpass::{AskpassBroker, AskpassPromptHandler};
 use sage_remote_transport::bootstrap::ensure_remote_binary;
@@ -26,13 +24,11 @@ use sage_remote_transport::socks_proxy::{
     BoxedTunnelStream, LocalSocks5Proxy, LoopbackTunnelDialer,
 };
 use sage_remote_transport::ssh_argv::ControlMasterOptions;
-use sage_remote_transport::ssh_transport::{PortForwardLease, SshControlMaster};
+use sage_remote_transport::ssh_transport::SshControlMaster;
 use sage_remote_transport::tailscale_transport::{
     CredentialStore, TailscaleWssTransport, TlsClientOptions, cred_store_dir,
 };
 use sage_workbench_store::{RemoteHostArch, RemoteHostOsKind, RemoteHostRoute, SettingsStore};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::TcpStream;
 use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
@@ -53,7 +49,6 @@ pub struct HostTestOutcome {
 pub(crate) struct ActiveRemoteSession {
     pub(crate) instance_id: HostInstanceId,
     pub(crate) session: Arc<RemoteHostSession>,
-    pub(crate) ssh_master: Arc<Mutex<Option<Arc<SshControlMaster>>>>,
     pub(crate) socks_proxy: tokio::sync::Mutex<Option<Arc<LocalSocks5Proxy>>>,
     pub(crate) event_bridge: Mutex<Option<AbortHandle>>,
 }
@@ -66,11 +61,14 @@ impl Drop for ActiveRemoteSession {
     }
 }
 
+pub(crate) type RemoteRootPathsCache = HashMap<(HostInstanceId, String), Vec<(String, RemotePath)>>;
+
 pub(crate) struct RemoteHostClientState {
     pub(crate) client_id: String,
     pub(crate) sessions: Mutex<HashMap<String, Arc<ActiveRemoteSession>>>,
     pub(crate) by_instance: Mutex<HashMap<HostInstanceId, Arc<ActiveRemoteSession>>>,
     pub(crate) transient: Mutex<HashMap<String, HostConnectionState>>,
+    pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
 }
 
 impl RemoteHostClientState {
@@ -80,12 +78,14 @@ impl RemoteHostClientState {
             sessions: Mutex::new(HashMap::new()),
             by_instance: Mutex::new(HashMap::new()),
             transient: Mutex::new(HashMap::new()),
+            root_paths_cache: Mutex::new(HashMap::new()),
         }
     }
 
     pub(crate) fn shutdown_all(&self) {
         let entries: Vec<_> = lock(&self.sessions).drain().map(|(_, e)| e).collect();
         lock(&self.by_instance).clear();
+        lock(&self.root_paths_cache).clear();
         for entry in entries {
             entry.session.shutdown();
         }
@@ -96,61 +96,8 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-struct ForwardedTcpStream {
-    stream: TcpStream,
-    _lease: PortForwardLease,
-}
-
-impl AsyncRead for ForwardedTcpStream {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.stream).poll_read(cx, buf)
-    }
-}
-
-impl AsyncWrite for ForwardedTcpStream {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(cx, buf)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.stream).poll_flush(cx)
-    }
-
-    fn poll_shutdown(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.stream).poll_shutdown(cx)
-    }
-}
-
-type TunnelSessionMap = HashMap<usize, (String, Weak<RemoteHostSession>)>;
-
-static TUNNEL_SESSIONS: Mutex<Option<TunnelSessionMap>> = Mutex::new(None);
 static TRANSPORT_NOTICES: Mutex<Option<broadcast::Sender<RuntimeEvent>>> = Mutex::new(None);
 static ASKPASS_HANDLER: Mutex<Option<AskpassPromptHandler>> = Mutex::new(None);
-
-pub(crate) fn register_tunnel_session(
-    ssh_master: &Arc<Mutex<Option<Arc<SshControlMaster>>>>,
-    client_id: String,
-    session: &Arc<RemoteHostSession>,
-) {
-    let mut guard = lock(&TUNNEL_SESSIONS);
-    let map = guard.get_or_insert_with(HashMap::new);
-    map.retain(|_, (_, s)| s.strong_count() > 0);
-    map.insert(
-        Arc::as_ptr(ssh_master) as usize,
-        (client_id, Arc::downgrade(session)),
-    );
-}
 
 pub(crate) fn register_transport_notice_sink(tx: broadcast::Sender<RuntimeEvent>) {
     *lock(&TRANSPORT_NOTICES) = Some(tx);
@@ -175,7 +122,8 @@ fn emit_transport_notice(host_id: HostId, notice: String) {
 }
 
 pub(crate) struct SshTunnelDialer {
-    pub(crate) ssh_master: Arc<Mutex<Option<Arc<SshControlMaster>>>>,
+    pub(crate) client_id: String,
+    pub(crate) session: Arc<RemoteHostSession>,
 }
 
 impl LoopbackTunnelDialer for SshTunnelDialer {
@@ -184,49 +132,9 @@ impl LoopbackTunnelDialer for SshTunnelDialer {
         port: u16,
     ) -> Pin<Box<dyn Future<Output = Result<BoxedTunnelStream, TransportError>> + Send + '_>> {
         Box::pin(async move {
-            let master = lock(&self.ssh_master).clone();
-            if let Some(master) = master {
-                let lease = master.open_port_forward(port).await?;
-                let stream = TcpStream::connect(lease.local_addr()).await?;
-                return Ok(Box::new(ForwardedTcpStream {
-                    stream,
-                    _lease: lease,
-                }) as BoxedTunnelStream);
-            }
-            let key = Arc::as_ptr(&self.ssh_master) as usize;
-            let found = lock(&TUNNEL_SESSIONS)
-                .as_ref()
-                .and_then(|map| map.get(&key))
-                .and_then(|(cid, weak)| weak.upgrade().map(|s| (cid.clone(), s)));
-            let Some((client_id, session)) = found else {
-                return Err(TransportError::Connect(HostConnectError::Transport(
-                    "SSH or active remote session required for loopback tunnel".into(),
-                )));
-            };
-            match session
-                .call(
-                    &client_id,
-                    HostRequest::OpenTunnel {
-                        target_host: "127.0.0.1".to_owned(),
-                        target_port: port,
-                    },
-                )
+            self.session
+                .open_loopback_tunnel(&self.client_id, port)
                 .await
-                .map_err(TransportError::Rpc)?
-            {
-                HostResponse::TunnelOpened { tunnel_id } => {
-                    let _ = session
-                        .call(&client_id, HostRequest::CloseTunnel { tunnel_id })
-                        .await;
-                    Err(TransportError::Connect(HostConnectError::Transport(
-                        "Tailscale Serve WSS tunnel streaming requires RemoteHostSession tunnel frames"
-                            .into(),
-                    )))
-                }
-                _ => Err(TransportError::Connect(HostConnectError::Transport(
-                    "unexpected OpenTunnel response".into(),
-                ))),
-            }
         })
     }
 }
@@ -236,7 +144,8 @@ pub(crate) struct RemoteConnector {
     pub(crate) expected: Option<HostInstanceId>,
     pub(crate) timeout: u16,
     pub(crate) profile: PathBuf,
-    pub(crate) ssh_master: Arc<Mutex<Option<Arc<SshControlMaster>>>>,
+    pub(crate) idle_exit_secs: Option<u64>,
+    pub(crate) pinned_tailnet: Option<String>,
 }
 
 async fn dial_route(
@@ -251,12 +160,17 @@ async fn dial_route(
             let cred = CredentialStore::in_dir(cred_store_dir(&c.profile))
                 .load(id)?
                 .ok_or(TransportError::Connect(HostConnectError::AuthExpired))?;
-            let (r, w) =
-                TailscaleWssTransport::connect(url, &cred.token, &TlsClientOptions::default())
-                    .await?;
+            let pinned = c.pinned_tailnet.as_deref().or(cred.tailnet_name.as_deref());
+            let (reader, writer) = TailscaleWssTransport::connect_pinned(
+                url,
+                &cred.token,
+                pinned,
+                &TlsClientOptions::default(),
+            )
+            .await?;
             Ok(WireTransportStream {
-                reader: Box::new(r),
-                writer: Box::new(w),
+                reader,
+                writer,
                 route,
                 guard: None,
             })
@@ -299,10 +213,9 @@ async fn dial_route(
             )
             .await?;
             let (stdout, stdin, guard) = master
-                .spawn_stdio_proxy(&bin.remote_path, None)
+                .spawn_stdio_proxy(&bin.remote_path, None, c.idle_exit_secs)
                 .await?
                 .split();
-            *lock(&c.ssh_master) = Some(Arc::clone(&master));
             Ok(WireTransportStream {
                 reader: Box::new(LengthPrefixedReader(stdout)),
                 writer: Box::new(LengthPrefixedWriter(stdin)),

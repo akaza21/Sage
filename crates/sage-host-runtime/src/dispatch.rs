@@ -3,8 +3,10 @@
 use std::path::Path;
 use std::sync::{Arc, PoisonError};
 
+use sage_acp_protocol::contract::SageProjectId;
 use sage_host_protocol::rpc::{
-    HostRequest, HostResponse, HostRpcError, HostStatusResponse, RemoteChatPage,
+    HostRequest, HostResponse, HostRpcError, HostStatusResponse, RemoteChatPage, WireThreadMember,
+    WireTurnStatus,
 };
 
 use crate::git_wire::handle_git_op;
@@ -47,6 +49,52 @@ impl LocalHostEngine {
                     chat_id,
                     page_json,
                 }))
+            }
+            HostRequest::LoadThreadMembers {
+                project_id,
+                thread_ids,
+            } => {
+                let pid =
+                    SageProjectId::parse(project_id).map_err(|e| HostRpcError::InvalidRequest {
+                        message: e.to_string(),
+                    })?;
+                let ids: Vec<&str> = thread_ids.iter().take(128).map(String::as_str).collect();
+                if ids.is_empty() {
+                    return Ok(HostResponse::ThreadMembers(Vec::new()));
+                }
+                let members = sage_acp_store::load_thread_members(self.database(), &pid, &ids)
+                    .map_err(|e| HostRpcError::InvalidRequest {
+                        message: e.to_string(),
+                    })?;
+                let wire = members
+                    .into_iter()
+                    .map(|m| WireThreadMember {
+                        project_id: m.status.project_id,
+                        chat_id: m.status.chat_id,
+                        title: m.status.title.as_str().to_owned(),
+                        thread_id: m.thread_id,
+                        parent_chat_id: m.parent_chat_id,
+                        subagent: m.subagent,
+                        created_at: m.created_at,
+                        lifecycle: m.lifecycle,
+                        wait_reason: m.wait_reason,
+                        latest_turn: m.status.latest_turn.map(|t| WireTurnStatus {
+                            state: t.state,
+                            updated_at: t.updated_at,
+                            created_at: t.created_at,
+                            terminal_at: t.terminal_at,
+                            sign_in: t.sign_in,
+                            background: t.background,
+                            interrupted_on_close: t.interrupted_on_close,
+                            terminal_reason: t.terminal_reason,
+                        }),
+                    })
+                    .collect();
+                Ok(HostResponse::ThreadMembers(wire))
+            }
+            HostRequest::SetMaxAccessMode { max_access_mode } => {
+                self.set_max_access_mode(max_access_mode);
+                Ok(HostResponse::Ack)
             }
             HostRequest::CreateProject { folder } => {
                 let snap = self

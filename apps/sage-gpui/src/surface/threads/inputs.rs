@@ -16,7 +16,8 @@ pub(in crate::surface) struct Inputs {
     starting: Vec<String>,
     requests: Arc<[OpenRequest]>,
     active_host_id: HostId,
-    host_records_len: usize,
+    hosts_revision: u64,
+    open_requests_revision: u64,
     connected_hosts: Vec<(HostId, bool)>,
 }
 
@@ -38,7 +39,8 @@ impl Inputs {
             starting: starting_chats(state).cloned().collect(),
             requests: state.open_requests.list().clone(),
             active_host_id: state.active_host_id(),
-            host_records_len: state.hosts.records.len(),
+            hosts_revision: state.hosts.hosts_revision,
+            open_requests_revision: state.hosts.open_requests_revision,
             connected_hosts,
         }
     }
@@ -46,7 +48,8 @@ impl Inputs {
     pub(in crate::surface) fn still_match(&self, state: &WorkbenchState) -> bool {
         let list = state.thread_list();
         let host_match = self.active_host_id == state.active_host_id()
-            && self.host_records_len == state.hosts.records.len()
+            && self.hosts_revision == state.hosts.hosts_revision
+            && self.open_requests_revision == state.hosts.open_requests_revision
             && self
                 .connected_hosts
                 .iter()

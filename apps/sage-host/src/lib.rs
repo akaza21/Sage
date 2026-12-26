@@ -4,6 +4,7 @@ pub mod daemon;
 mod daemon_client;
 pub mod daemon_queue;
 mod daemon_rpc;
+mod daemon_tunnels;
 pub mod ipc;
 pub mod lock;
 pub mod pair;

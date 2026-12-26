@@ -22,7 +22,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::daemon_client::handle_ws_client;
-use crate::daemon_queue::DaemonState;
+use crate::daemon_queue::{DaemonState, HandshakeGuard};
 use crate::pair::{approve_pairing_code, verify_paired_token};
 
 const MAX_HTTP_HEAD_BYTES: usize = 16_384;
@@ -130,9 +130,14 @@ impl TailscaleLoopbackListener {
         Ok(self.listener.accept().await?.0)
     }
 
-    pub(crate) fn spawn_connection(&self, stream: TcpStream, state: Arc<DaemonState>) {
+    pub(crate) fn spawn_connection(
+        &self,
+        stream: TcpStream,
+        state: Arc<DaemonState>,
+        guard: HandshakeGuard,
+    ) {
         let tickets = Arc::clone(&self.tickets);
-        tokio::spawn(async move { handle_http_or_ws(stream, state, tickets).await });
+        tokio::spawn(async move { handle_http_or_ws(stream, state, tickets, guard).await });
     }
 }
 
@@ -160,6 +165,7 @@ async fn handle_http_or_ws(
     mut stream: TcpStream,
     state: Arc<DaemonState>,
     tickets: Arc<Mutex<TicketStore>>,
+    guard: HandshakeGuard,
 ) {
     let Ok(Ok(head)) = tokio::time::timeout(HTTP_READ_TIMEOUT, read_http_head(&mut stream)).await
     else {
@@ -173,10 +179,8 @@ async fn handle_http_or_ws(
         ("POST", "/sage/v1/attachments") => {
             handle_attachment(&mut stream, &state, &tickets, &head).await
         }
-        ("GET", "/sage/v1/ws") => handle_ws_upgrade(stream, state, tickets, head).await,
-        _ => {
-            let _ = write_err(&mut stream, 404, "not found").await;
-        }
+        ("GET", "/sage/v1/ws") => handle_ws_upgrade(stream, state, tickets, head, guard).await,
+        _ => drop(write_err(&mut stream, 404, "not found").await),
     }
 }
 
@@ -351,12 +355,8 @@ async fn handle_attachment(
             upload_id,
             complete,
         }) => {
-            let _ = write_json(
-                stream,
-                200,
-                &serde_json::json!({ "uploadId": upload_id, "complete": complete }),
-            )
-            .await;
+            let body = serde_json::json!({ "uploadId": upload_id, "complete": complete });
+            let _ = write_json(stream, 200, &body).await;
         }
         Ok(_) => drop(write_err(stream, 500, "unexpected staging response").await),
         Err(err) => drop(write_err(stream, 400, &err.to_string()).await),
@@ -368,6 +368,7 @@ async fn handle_ws_upgrade(
     state: Arc<DaemonState>,
     tickets: Arc<Mutex<TicketStore>>,
     head: ParsedRequestHead,
+    guard: HandshakeGuard,
 ) {
     if !head
         .headers
@@ -396,7 +397,7 @@ async fn handle_ws_upgrade(
     ws_config.max_message_size = Some(MAX_UPLOAD_FRAME_BYTES + 64 * 1024);
     ws_config.max_frame_size = Some(MAX_UPLOAD_FRAME_BYTES + 64 * 1024);
     if let Ok(ws) = tokio_tungstenite::accept_async_with_config(prefixed, Some(ws_config)).await {
-        handle_ws_client(state, ws, true).await;
+        handle_ws_client(state, ws, true, guard).await;
     }
 }
 

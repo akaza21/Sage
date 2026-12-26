@@ -1,32 +1,28 @@
-//! Remote host management, discovery, connection lifecycle, and daemon control on `BackendRuntime`.
+//! Remote host management, discovery, and connection lifecycle on `BackendRuntime`.
 
+mod daemon;
 mod ops;
 pub(super) mod transport;
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::error::AppResult;
 use sage_core::time::now_millis;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
-use sage_host_protocol::rpc::{HostRequest, HostResponse, HostStatusResponse};
+use sage_host_protocol::rpc::{HostRequest, HostResponse};
 use sage_host_runtime::HostBackend as _;
 use sage_remote_transport::host_manager::{HandshakeHostInfo, HostManager};
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
 use sage_remote_transport::ssh_config::{DiscoveredSshHost, parse_default_ssh_config};
-use sage_remote_transport::ssh_transport::SshControlMaster;
 use sage_remote_transport::tailscale_discovery::{TailscaleStatus, probe_tailscale_peers};
-use sage_remote_transport::tailscale_transport::{
-    CredentialStore, TlsClientOptions, cred_store_dir, pair_with_host,
-};
+use sage_remote_transport::tailscale_transport::{CredentialStore, cred_store_dir};
 use sage_workbench_store::{
-    IdleShutdownPolicy, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
-    RemoteHostsPreferences,
+    IdleShutdownPolicy, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord, RemoteHostsPreferences,
 };
 use uuid::Uuid;
 
@@ -64,7 +60,7 @@ impl BackendRuntime {
         self.run_tokio(probe_tailscale_peers()).await
     }
 
-    async fn run_tokio<F, T, E>(&self, fut: F) -> Result<T, String>
+    pub(super) async fn run_tokio<F, T, E>(&self, fut: F) -> Result<T, String>
     where
         F: Future<Output = Result<T, E>> + Send + 'static,
         T: Send + 'static,
@@ -81,7 +77,6 @@ impl BackendRuntime {
         &self,
         rec: &RemoteHostRecord,
         client_id: String,
-        ssh_master: Arc<Mutex<Option<Arc<SshControlMaster>>>>,
     ) -> Result<(Arc<RemoteHostSession>, RouteKind), HostConnectError> {
         let routes = rec
             .routes
@@ -94,12 +89,15 @@ impl BackendRuntime {
             .cloned()
             .ok_or_else(|| HostConnectError::Transport("remote host has no routes".into()))?;
         let expected_host_id = HostInstanceId::parse(&rec.host_id).ok();
+        let idle_exit_secs =
+            (rec.idle_shutdown_policy == IdleShutdownPolicy::KeepAlive).then_some(0);
         let conn = Arc::new(RemoteConnector {
             routes,
             expected: expected_host_id,
             timeout: rec.connect_timeout_secs,
             profile: self.profile_dir().to_path_buf(),
-            ssh_master,
+            idle_exit_secs,
+            pinned_tailnet: rec.tailnet_name.clone(),
         });
         let cfg = SessionConfig {
             client_id,
@@ -179,13 +177,8 @@ impl BackendRuntime {
                 attempt: 1,
             },
         );
-        let ssh_master = Arc::new(Mutex::new(None));
         let session = match self
-            .open_session(
-                &rec,
-                self.inner.remote_hosts.client_id.clone(),
-                Arc::clone(&ssh_master),
-            )
+            .open_session(&rec, self.inner.remote_hosts.client_id.clone())
             .await
         {
             Ok((s, _)) => s,
@@ -204,6 +197,14 @@ impl BackendRuntime {
             .settings()
             .promote_host_instance_id(&rec.host_id, &iid.to_string(), Vec::new())
             .unwrap_or_else(|_| rec.clone());
+        let _ = session
+            .call(
+                &self.inner.remote_hosts.client_id,
+                HostRequest::SetMaxAccessMode {
+                    max_access_mode: Some(promoted.max_access_mode),
+                },
+            )
+            .await;
         if let Ok(HostResponse::HostStatus(st)) = session
             .call(&self.inner.remote_hosts.client_id, HostRequest::HostStatus)
             .await
@@ -259,7 +260,6 @@ impl BackendRuntime {
         let entry = Arc::new(ActiveRemoteSession {
             instance_id: iid,
             session,
-            ssh_master,
             socks_proxy: tokio::sync::Mutex::new(None),
             event_bridge: Mutex::new(Some(event_bridge)),
         });
@@ -282,6 +282,8 @@ impl BackendRuntime {
     pub fn disconnect_remote_host(&self, host_id: &str) -> Result<(), String> {
         if let Some(entry) = lock(&self.inner.remote_hosts.sessions).remove(host_id) {
             lock(&self.inner.remote_hosts.by_instance).remove(&entry.instance_id);
+            lock(&self.inner.remote_hosts.root_paths_cache)
+                .retain(|(iid, _), _| *iid != entry.instance_id);
             if let Some(abort) = lock(&entry.event_bridge).take() {
                 abort.abort();
             }
@@ -292,7 +294,27 @@ impl BackendRuntime {
     }
 
     pub fn is_remote_host_connected(&self, host_id: HostInstanceId) -> bool {
-        lock(&self.inner.remote_hosts.by_instance).contains_key(&host_id)
+        lock(&self.inner.remote_hosts.by_instance)
+            .get(&host_id)
+            .is_some_and(|e| {
+                matches!(
+                    e.session.connection_state(),
+                    HostConnectionState::Connected { .. }
+                )
+            })
+    }
+
+    pub fn connected_remote_host_ids(&self) -> Vec<HostInstanceId> {
+        lock(&self.inner.remote_hosts.by_instance)
+            .iter()
+            .filter(|(_, e)| {
+                matches!(
+                    e.session.connection_state(),
+                    HostConnectionState::Connected { .. }
+                )
+            })
+            .map(|(iid, _)| *iid)
+            .collect()
     }
 
     pub async fn test_remote_host(
@@ -301,11 +323,7 @@ impl BackendRuntime {
     ) -> Result<HostTestOutcome, String> {
         let start = Instant::now();
         let (session, _) = self
-            .open_session(
-                &record,
-                format!("test-{}", Uuid::new_v4()),
-                Arc::new(Mutex::new(None)),
-            )
+            .open_session(&record, format!("test-{}", Uuid::new_v4()))
             .await
             .map_err(|e| e.to_string())?;
         let resp = session
@@ -329,88 +347,5 @@ impl BackendRuntime {
             rtt_ms: start.elapsed().as_millis().min(u128::from(u32::MAX)) as u32,
             status,
         })
-    }
-
-    pub async fn pair_tailscale_host(
-        &self,
-        wss_url: String,
-        code: String,
-        label: String,
-    ) -> Result<RemoteHostRecord, String> {
-        let store = CredentialStore::in_dir(cred_store_dir(self.profile_dir()));
-        let cred = self
-            .run_tokio(async move {
-                pair_with_host(
-                    &wss_url,
-                    &code,
-                    &label,
-                    &store,
-                    &TlsClientOptions::default(),
-                )
-                .await
-            })
-            .await?;
-        let prefs = self.remote_hosts_preferences().unwrap_or_default();
-        self.upsert_remote_host(RemoteHostRecord {
-            host_id: cred.host_id.to_string(),
-            display_name: cred.host_name,
-            routes: vec![RemoteHostRoute::TailscaleServeWss { url: cred.wss_url }],
-            preferred_route_kind: Some("tailscaleServeWss".into()),
-            os_kind: RemoteHostOsKind::parse(cred.os.as_str()),
-            arch: RemoteHostArch::parse(cred.arch.as_str()),
-            tailnet_name: None,
-            always_on: true,
-            auto_connect: true,
-            idle_shutdown_policy: IdleShutdownPolicy::KeepAlive,
-            max_access_mode: SessionAccessMode::Auto,
-            connect_timeout_secs: prefs.default_connect_timeout_secs,
-            last_seen_ms: Some(now_millis()),
-            cached_summary: None,
-        })
-        .map_err(|e| e.to_string())
-    }
-
-    async fn call_session_by_id(
-        &self,
-        host_id: &str,
-        req: HostRequest,
-    ) -> Result<HostResponse, String> {
-        let entry = lock(&self.inner.remote_hosts.sessions)
-            .get(host_id)
-            .cloned()
-            .ok_or_else(|| "remote host is not connected".to_owned())?;
-        entry
-            .session
-            .call(&self.inner.remote_hosts.client_id, req)
-            .await
-            .map_err(|e| e.to_string())
-    }
-
-    pub async fn remote_host_status(&self, host_id: &str) -> Result<HostStatusResponse, String> {
-        match self
-            .call_session_by_id(host_id, HostRequest::HostStatus)
-            .await?
-        {
-            HostResponse::HostStatus(st) => Ok(st),
-            _ => Err("unexpected HostStatus response".into()),
-        }
-    }
-
-    pub async fn stop_remote_host_daemon(&self, host_id: &str, force: bool) -> Result<(), String> {
-        self.call_session_by_id(host_id, HostRequest::GracefulStop { force })
-            .await?;
-        self.disconnect_remote_host(host_id)
-    }
-
-    pub async fn restart_remote_host_daemon(
-        &self,
-        host_id: &str,
-    ) -> Result<HostStatusResponse, String> {
-        if lock(&self.inner.remote_hosts.sessions).contains_key(host_id) {
-            let _ = self.stop_remote_host_daemon(host_id, true).await;
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        let rec = self.connect_remote_host(host_id).await?;
-        self.remote_host_status(&rec.host_id).await
     }
 }

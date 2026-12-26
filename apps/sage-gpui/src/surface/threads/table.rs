@@ -60,7 +60,7 @@ impl TableThread {
             status_after_move: state.status_after_done_toggle(row),
             done: state.done_chat_ids.contains(&thread.thread_id),
             question: (status == Some(Status::NeedsInput))
-                .then(|| state.open_requests.question_in(&row.chat_ids))
+                .then(|| state.open_requests_question_in(row.host_id, &row.chat_ids))
                 .flatten()
                 .map(one_line),
             row: row.clone(),

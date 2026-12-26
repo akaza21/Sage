@@ -42,6 +42,7 @@ pub use self::host_router_threads::{
     CarriedSummaryInputs, ChatSelectionMeta, ThreadSummaryInputs, ThreadSummarySource,
     listed_threads_from_bootstrap,
 };
+pub use self::host_router_turns::clamp_access_mode_to_host_max;
 pub use self::passwords::{
     CredentialSource, ExternalCliStatus, ExternalVaultProvider, OriginCredential,
     exact_autofill_origin, probe_external_vault_clis,

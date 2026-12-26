@@ -1,12 +1,14 @@
 //! Bounded staging registry for prompt image uploads.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_host_protocol::rpc::HostRpcError;
 
-const MAX_IN_FLIGHT_UPLOADS: usize = 16;
+const MAX_PENDING_UPLOADS: usize = 16;
+const PENDING_UPLOAD_TTL: Duration = Duration::from_secs(5 * 60);
 const MAX_UPLOAD_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_UPLOAD_CHUNKS: u32 = 128;
 const MAX_STAGED_READY: usize = 32;
@@ -16,6 +18,7 @@ struct PendingUpload {
     total_chunks: u32,
     chunks: Vec<Option<Vec<u8>>>,
     total_bytes: usize,
+    updated_at: Instant,
 }
 
 struct StagedEntry {
@@ -24,14 +27,35 @@ struct StagedEntry {
     path: PathBuf,
 }
 
-#[derive(Default)]
 pub(crate) struct StagedUploadRegistry {
     pending: HashMap<String, PendingUpload>,
+    pending_ttl: Duration,
     ready_order: VecDeque<String>,
     ready: HashMap<String, StagedEntry>,
 }
 
+impl Default for StagedUploadRegistry {
+    fn default() -> Self {
+        Self {
+            pending: HashMap::new(),
+            pending_ttl: PENDING_UPLOAD_TTL,
+            ready_order: VecDeque::new(),
+            ready: HashMap::new(),
+        }
+    }
+}
+
 impl StagedUploadRegistry {
+    pub(crate) fn set_pending_ttl(&mut self, ttl: Duration) {
+        self.pending_ttl = ttl;
+    }
+
+    fn expire_stale_pending(&mut self, now: Instant) {
+        let ttl = self.pending_ttl;
+        self.pending
+            .retain(|_, upload| now.saturating_duration_since(upload.updated_at) < ttl);
+    }
+
     pub(crate) fn stage_chunk(
         &mut self,
         root: &Path,
@@ -41,6 +65,8 @@ impl StagedUploadRegistry {
         media_type_str: &str,
         data: Vec<u8>,
     ) -> Result<bool, HostRpcError> {
+        let now = Instant::now();
+        self.expire_stale_pending(now);
         if !valid_upload_id(&upload_id) {
             return Err(HostRpcError::InvalidRequest {
                 message: "invalid upload_id".into(),
@@ -52,10 +78,15 @@ impl StagedUploadRegistry {
             });
         }
         let media_type = parse_image_media_type(media_type_str)?;
-        if !self.pending.contains_key(&upload_id) && self.pending.len() >= MAX_IN_FLIGHT_UPLOADS {
-            return Err(HostRpcError::CapacityExceeded {
-                message: "too many concurrent attachment uploads".into(),
-            });
+        if !self.pending.contains_key(&upload_id)
+            && self.pending.len() >= MAX_PENDING_UPLOADS
+            && let Some(oldest_id) = self
+                .pending
+                .iter()
+                .min_by_key(|(_, p)| p.updated_at)
+                .map(|(k, _)| k.clone())
+        {
+            self.pending.remove(&oldest_id);
         }
         let entry = self
             .pending
@@ -65,7 +96,9 @@ impl StagedUploadRegistry {
                 total_chunks,
                 chunks: vec![None; total_chunks as usize],
                 total_bytes: 0,
+                updated_at: now,
             });
+        entry.updated_at = now;
         if entry.total_chunks != total_chunks || entry.media_type != media_type {
             self.pending.remove(&upload_id);
             return Err(HostRpcError::InvalidRequest {
@@ -130,7 +163,26 @@ impl StagedUploadRegistry {
         Ok(true)
     }
 
-    pub(crate) fn take_staged(&mut self, ids: &[String]) -> Vec<(ImageMediaType, Vec<u8>)> {
+    pub(crate) fn take_staged(
+        &mut self,
+        ids: &[String],
+    ) -> Result<Vec<(ImageMediaType, Vec<u8>)>, HostRpcError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut seen = HashSet::with_capacity(ids.len());
+        for id in ids {
+            if !seen.insert(id.as_str()) {
+                return Err(HostRpcError::InvalidRequest {
+                    message: format!("duplicate staged attachment id '{id}'"),
+                });
+            }
+            if !self.ready.contains_key(id) {
+                return Err(HostRpcError::NotFound {
+                    message: format!("staged attachment '{id}' not found"),
+                });
+            }
+        }
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(entry) = self.ready.remove(id) {
@@ -139,7 +191,7 @@ impl StagedUploadRegistry {
                 out.push((entry.media_type, entry.bytes));
             }
         }
-        out
+        Ok(out)
     }
 }
 

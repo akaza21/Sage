@@ -375,19 +375,7 @@ impl WorkbenchState {
                 self.record_failed_send_draft(chat_id, prompt, error);
             }
             BackendEvent::Toast { message, is_error } => self.push_toast(message, is_error),
-            BackendEvent::Resync => {
-                let host_id = self.active_host_id();
-                self.runtime.acknowledge_projection_bootstrap(host_id);
-                if let HostId::Remote(iid) = host_id {
-                    self.spawn_remote_resync(iid, cx);
-                } else {
-                    self.reload_bootstrap();
-                }
-                self.refresh_open_requests(cx);
-                for cid in self.visible_chat_ids() {
-                    self.drain_queued_prompt_if_idle(&cid, cx);
-                }
-            }
+            BackendEvent::Resync => self.resync_all_connected_hosts(cx),
         }
     }
 }

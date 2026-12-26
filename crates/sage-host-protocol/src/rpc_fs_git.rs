@@ -12,6 +12,13 @@ use serde::{Deserialize, Serialize};
 use crate::id::RemotePath;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireProjectRootPath {
+    pub root_id: String,
+    pub path: RemotePath,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum ArtifactOpRequest {
     List {
@@ -93,6 +100,15 @@ pub enum WorkspacePathClass {
     Missing,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClassifiedWorkspacePath {
+    pub raw: String,
+    pub class: WorkspacePathClass,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<ResourceRef>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum WorkspaceOpRequest {
@@ -155,6 +171,9 @@ pub enum WorkspaceOpRequest {
         project_id: String,
         paths: Vec<String>,
     },
+    ProjectRootPaths {
+        project_id: String,
+    },
 }
 
 impl PartialEq for WorkspaceOpRequest {
@@ -195,7 +214,10 @@ pub enum WorkspaceOpResponse {
         truncated: bool,
     },
     ClassifiedPaths {
-        results: Vec<(String, WorkspacePathClass)>,
+        results: Vec<ClassifiedWorkspacePath>,
+    },
+    RootPaths {
+        roots: Vec<WireProjectRootPath>,
     },
 }
 

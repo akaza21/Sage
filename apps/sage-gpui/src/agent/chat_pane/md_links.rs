@@ -1,19 +1,19 @@
 //! Safe Markdown link classification and async host-scoped click routing (`S-117`, `M2b`).
 
+#[path = "md_links_table.rs"]
+mod table;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use gpui::{
-    AnyElement, App, ClipboardItem, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
-};
-use gpui_component::text::TableData;
-use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex};
+use gpui::{App, Entity};
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::WorkspacePathClass;
 
+pub(super) use self::table::render_table_scroll_footer;
+pub use self::table::table_needs_horizontal_scroll;
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
@@ -214,14 +214,13 @@ fn match_against_root(
     (meta.is_file() || meta.is_dir()).then(|| target_for(meta.is_file(), root_id.into(), rel, line))
 }
 
-struct Cand(
-    BackendRuntime,
-    (HostId, String),
-    String,
-    String,
-    String,
-    Option<usize>,
-);
+struct Cand {
+    runtime: BackendRuntime,
+    scope: (HostId, String),
+    raw_url: String,
+    path: String,
+    line: Option<usize>,
+}
 
 fn lookup_link(
     raw_url: &str,
@@ -235,11 +234,7 @@ fn lookup_link(
         PureLinkClassification::WebUrl(u) => Ok(MarkdownLinkTarget::WebUrl(u)),
         PureLinkClassification::Dead => Ok(MarkdownLinkTarget::Dead),
         PureLinkClassification::CandidatePath { path, line } => {
-            let Some((proj_id, root_id)) = s
-                .active_project
-                .as_ref()
-                .and_then(|p| p.roots.first().map(|r| (p.id.clone(), r.id.clone())))
-            else {
+            let Some(proj_id) = s.active_project.as_ref().map(|p| p.id.clone()) else {
                 return Ok(MarkdownLinkTarget::Dead);
             };
             let scope = (s.active_host_id(), proj_id);
@@ -250,36 +245,42 @@ fn lookup_link(
             if mark_pending && !cache.pending.insert(raw_url.to_owned()) {
                 return Err(None);
             }
-            Err(Some(Box::new(Cand(
-                s.runtime.clone(),
+            Err(Some(Box::new(Cand {
+                runtime: s.runtime.clone(),
                 scope,
-                root_id,
-                raw_url.to_owned(),
+                raw_url: raw_url.to_owned(),
                 path,
                 line,
-            ))))
+            })))
         }
     }
 }
 
 async fn classify_and_cache(c: Box<Cand>) -> MarkdownLinkTarget {
-    let cls =
-        c.0.classify_workspace_paths_for_host(c.1.0, &c.1.1, vec![c.4.clone()])
-            .await
-            .ok()
-            .and_then(|mut v| v.pop())
-            .map(|(_, k)| k);
-    let target = match cls {
-        Some(WorkspacePathClass::File) => target_for(true, c.2, c.4, c.5),
-        Some(WorkspacePathClass::Directory) => target_for(false, c.2, c.4, None),
-        _ => MarkdownLinkTarget::Dead,
+    let entry = c
+        .runtime
+        .classify_workspace_paths_for_host(c.scope.0, &c.scope.1, vec![c.path])
+        .await
+        .ok()
+        .and_then(|mut v| v.pop());
+    let target = match entry {
+        Some(item) => match (item.class, item.resource) {
+            (WorkspacePathClass::File, Some(res)) => {
+                target_for(true, res.root_id, res.relative_path, c.line)
+            }
+            (WorkspacePathClass::Directory, Some(res)) => {
+                target_for(false, res.root_id, res.relative_path, None)
+            }
+            _ => MarkdownLinkTarget::Dead,
+        },
+        None => MarkdownLinkTarget::Dead,
     };
-    let mut cache = cache_for(&c.1);
+    let mut cache = cache_for(&c.scope);
     if cache.entries.len() >= MAX_LINK_CACHE_ENTRIES {
         cache.entries.clear();
     }
-    cache.pending.remove(&c.3);
-    cache.entries.insert(c.3, target.clone());
+    cache.pending.remove(&c.raw_url);
+    cache.entries.insert(c.raw_url, target.clone());
     target
 }
 
@@ -295,9 +296,10 @@ pub(super) fn resolve_cached_link(
         Err(None) => return MarkdownLinkTarget::Dead,
     };
     let (async_cx, weak) = (cx.to_async(), state.downgrade());
+    let bg = cx.background_executor().spawn(classify_and_cache(args));
     cx.foreground_executor()
         .spawn(async move {
-            let _ = classify_and_cache(args).await;
+            let _ = bg.await;
             async_cx.update(|cx| {
                 if let Some(ent) = weak.upgrade() {
                     ent.update(cx, |_, cx| cx.notify());
@@ -343,77 +345,13 @@ pub fn handle_markdown_link_click(raw_url: &str, state: &Entity<WorkbenchState>,
         Ok(target) => dispatch_link_target(target, state, cx),
         Err(Some(args)) => {
             let st = state.clone();
+            let bg = cx.background_executor().spawn(classify_and_cache(args));
             cx.spawn(async move |cx| {
-                let target = classify_and_cache(args).await;
+                let target = bg.await;
                 cx.update(|cx| dispatch_link_target(target, &st, cx));
             })
             .detach();
         }
         Err(None) => {}
     }
-}
-
-pub fn table_needs_horizontal_scroll(table: &TableData) -> bool {
-    let cols = table
-        .headers
-        .len()
-        .max(table.rows.iter().map(Vec::len).max().unwrap_or(0));
-    if cols == 0 || cols >= 4 {
-        return cols >= 4;
-    }
-    let mut col_max: Vec<usize> = (0..cols)
-        .map(|i| table.headers.get(i).map_or(0, |h| h.chars().count()))
-        .collect();
-    for row in &table.rows {
-        for (i, cell) in row.iter().enumerate().take(cols) {
-            col_max[i] = col_max[i].max(cell.chars().count());
-        }
-    }
-    col_max
-        .into_iter()
-        .map(|c| {
-            ((c as f32 * 7.6 + 24.0).max(80.0) / 2.0)
-                .clamp(160.0, 420.0)
-                .min((c as f32 * 7.6 + 24.0).max(80.0))
-        })
-        .sum::<f32>()
-        > 480.0
-}
-
-pub(super) fn render_table_scroll_footer(table: &TableData, cx: &App) -> AnyElement {
-    if !table_needs_horizontal_scroll(table) {
-        return div().into_any_element();
-    }
-    let (t, md) = (cx.theme(), table.markdown.clone());
-    let (hover_bg, fg, fg_hover) = (t.secondary_hover, t.muted_foreground, t.foreground);
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .px(px(6.0))
-        .py(px(2.0))
-        .text_color(fg)
-        .child(
-            div()
-                .text_size(px(10.5))
-                .child("Scroll sideways for more columns →"),
-        )
-        .child(
-            h_flex()
-                .id("copy-md-table")
-                .h(px(20.0))
-                .px(px(5.0))
-                .gap(px(3.0))
-                .rounded(px(4.0))
-                .items_center()
-                .cursor_pointer()
-                .text_size(px(10.0))
-                .hover(move |s| s.bg(hover_bg).text_color(fg_hover))
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(md.clone()))
-                })
-                .child(Icon::new(IconName::Copy).size(px(10.5)))
-                .child("Copy"),
-        )
-        .into_any_element()
 }

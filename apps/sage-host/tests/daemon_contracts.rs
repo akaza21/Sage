@@ -5,13 +5,16 @@ use std::time::{Duration, Instant};
 use sage_host::daemon_queue::{ClientEventQueue, EventRingBuffer};
 use sage_host::ipc::{connect_local, read_wire_frame, write_wire_frame};
 use sage_host::lock::DaemonLock;
+use sage_host::pair::{PairError, approve_pairing_code, create_pairing_code, verify_paired_token};
 use sage_host_protocol::codec::{FramePartAssembler, encode_length_prefixed};
 use sage_host_protocol::event::{HostEvent, SequencedHostEvent};
 use sage_host_protocol::frame::{
     ClientCapabilities, MAX_IN_FLIGHT_RPCS, PROTOCOL_VERSION, RpcLane, WireFrame,
 };
-use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
-use tokio::io::AsyncWriteExt;
+use sage_host_protocol::id::RemotePath;
+use sage_host_protocol::rpc::{ArtifactOpRequest, HostRequest, HostResponse, HostRpcError};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::runtime::Builder;
 use uuid::Uuid;
 
@@ -447,4 +450,359 @@ fn cli_version_and_help_exit_zero_with_expected_output() {
             "{flag} stdout missing usage: {stdout:?}"
         );
     }
+}
+
+/// Contracts locked in:
+/// 1. Corrupt `paired-clients.json` fails closed without wiping the file.
+/// 2. Five failed guesses invalidate a pending pairing code.
+#[test]
+fn pair_storage_refuses_corrupt_json_and_invalidates_after_five_guesses() {
+    let dir = TempDir::new("pair-sec");
+    let corrupt_profile = dir.0.join("corrupt");
+    std::fs::create_dir_all(&corrupt_profile).unwrap();
+    let corrupt_file = corrupt_profile.join("paired-clients.json");
+    std::fs::write(&corrupt_file, "{not-valid-json").unwrap();
+    assert!(matches!(
+        create_pairing_code(&corrupt_profile),
+        Err(PairError::Json(_))
+    ));
+    assert!(matches!(
+        approve_pairing_code(&corrupt_profile, "ABCDEF12", "x", "tok"),
+        Err(PairError::Json(_))
+    ));
+    assert!(!verify_paired_token(&corrupt_profile, "tok"));
+    assert_eq!(
+        std::fs::read_to_string(&corrupt_file).unwrap(),
+        "{not-valid-json"
+    );
+
+    let clean_profile = dir.0.join("clean");
+    let entry = create_pairing_code(&clean_profile).expect("create code");
+    for _ in 0..5 {
+        assert!(!approve_pairing_code(&clean_profile, "WRONG000", "x", "t").unwrap());
+    }
+    assert!(!approve_pairing_code(&clean_profile, &entry.code, "x", "t").unwrap());
+}
+
+async fn rpc_call(
+    stream: &mut sage_host::ipc::LocalStream,
+    asm: &mut FramePartAssembler,
+    req_id: u64,
+    payload: HostRequest,
+) -> Result<HostResponse, HostRpcError> {
+    write_wire_frame(
+        stream,
+        &WireFrame::RpcRequest {
+            req_id,
+            lane: RpcLane::Control,
+            payload,
+        },
+        true,
+    )
+    .await
+    .unwrap();
+    loop {
+        if let WireFrame::RpcResponse { req_id: id, result } =
+            read_wire_frame(stream, asm).await.unwrap().unwrap()
+            && id == req_id
+        {
+            return result;
+        }
+    }
+}
+
+/// Contracts locked in:
+/// 1. `OpenTunnel` enforces loopback-only targets and bridges bidirectional TCP + EOF.
+/// 2. Reconnecting during event broadcasts replays missed sequences contiguously without gaps.
+#[test]
+fn reconnect_replay_and_loopback_tunnel_contract() {
+    let dir = TempDir::new("tunnel-reconn");
+    let (profile, repo) = (dir.0.join("profile"), dir.0.join("repo"));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let mut daemon = Command::new(host_bin())
+        .args(["--daemon", "--profile-dir"])
+        .arg(&profile)
+        .args(["--idle-exit-secs", "0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut s1 = connect_ready(&profile, "t1").await;
+            let mut asm1 = FramePartAssembler::default();
+            assert!(matches!(
+                rpc_call(
+                    &mut s1,
+                    &mut asm1,
+                    10,
+                    HostRequest::OpenTunnel {
+                        target_host: "example.com".into(),
+                        target_port: 80
+                    }
+                )
+                .await,
+                Err(HostRpcError::PermissionDenied { .. })
+            ));
+            assert!(matches!(
+                rpc_call(
+                    &mut s1,
+                    &mut asm1,
+                    11,
+                    HostRequest::OpenTunnel {
+                        target_host: "127.0.0.1".into(),
+                        target_port: 0
+                    }
+                )
+                .await,
+                Err(HostRpcError::InvalidRequest { .. })
+            ));
+
+            let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = echo.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                if let Ok((mut sock, _)) = echo.accept().await {
+                    let mut data = Vec::new();
+                    let _ = sock.read_to_end(&mut data).await;
+                    let mut reply = b"echo:".to_vec();
+                    reply.extend_from_slice(&data);
+                    let _ = sock.write_all(&reply).await;
+                    let _ = sock.shutdown().await;
+                }
+            });
+            let Ok(HostResponse::TunnelOpened { tunnel_id }) = rpc_call(
+                &mut s1,
+                &mut asm1,
+                12,
+                HostRequest::OpenTunnel {
+                    target_host: "127.0.0.1".into(),
+                    target_port: port,
+                },
+            )
+            .await
+            else {
+                panic!("expected TunnelOpened")
+            };
+            write_wire_frame(
+                &mut s1,
+                &WireFrame::TunnelData {
+                    tunnel_id,
+                    stream_seq: 1,
+                    chunk: b"ping".to_vec(),
+                },
+                true,
+            )
+            .await
+            .unwrap();
+            write_wire_frame(
+                &mut s1,
+                &WireFrame::TunnelData {
+                    tunnel_id,
+                    stream_seq: 2,
+                    chunk: Vec::new(),
+                },
+                true,
+            )
+            .await
+            .unwrap();
+            let mut received = Vec::new();
+            loop {
+                if let WireFrame::TunnelData {
+                    tunnel_id: tid,
+                    chunk,
+                    ..
+                } = read_wire_frame(&mut s1, &mut asm1).await.unwrap().unwrap()
+                    && tid == tunnel_id
+                {
+                    if chunk.is_empty() {
+                        break;
+                    }
+                    received.extend_from_slice(&chunk);
+                }
+            }
+            assert_eq!(received, b"echo:ping");
+            assert!(matches!(
+                rpc_call(
+                    &mut s1,
+                    &mut asm1,
+                    13,
+                    HostRequest::CloseTunnel { tunnel_id }
+                )
+                .await,
+                Ok(HostResponse::Ack)
+            ));
+
+            let Ok(HostResponse::Bootstrap(snap)) = rpc_call(
+                &mut s1,
+                &mut asm1,
+                20,
+                HostRequest::CreateProject {
+                    folder: RemotePath::new(repo.to_string_lossy().into_owned()).unwrap(),
+                },
+            )
+            .await
+            else {
+                panic!("expected Bootstrap")
+            };
+            let pid = snap.project.unwrap().id;
+            let cid = match snap.active_tab_id {
+                Some(id) => id,
+                None => match rpc_call(
+                    &mut s1,
+                    &mut asm1,
+                    21,
+                    HostRequest::CreateChat {
+                        project_id: Some(pid.clone()),
+                        main_chat_id: None,
+                    },
+                )
+                .await
+                {
+                    Ok(HostResponse::ChatId { chat_id }) => chat_id,
+                    other => panic!("expected ChatId, got {other:?}"),
+                },
+            };
+
+            let mut obs = connect_local(&profile).await.unwrap();
+            let mut obs_asm = FramePartAssembler::default();
+            write_wire_frame(
+                &mut obs,
+                &WireFrame::Hello {
+                    protocol_version: PROTOCOL_VERSION,
+                    client_id: "reconn-obs".into(),
+                    client_version: "0.1.0".into(),
+                    client_capabilities: ClientCapabilities {
+                        frame_parts_48k: true,
+                        browser_mcp: false,
+                    },
+                    last_event_log_id: None,
+                    last_event_seq: 0,
+                    auth_proof: None,
+                },
+                true,
+            )
+            .await
+            .unwrap();
+            let Some(WireFrame::HelloAck {
+                event_log_id,
+                resume_event_seq: base_seq,
+                capabilities,
+                ..
+            }) = read_wire_frame(&mut obs, &mut obs_asm).await.unwrap()
+            else {
+                panic!("expected HelloAck")
+            };
+            assert!(capabilities.port_forward_tunnel);
+            drop(obs);
+
+            // Emit two synchronous ArtifactsChanged events while obs is offline, and a third concurrently with reconnect.
+            for i in 1..=2_u64 {
+                assert!(
+                    rpc_call(
+                        &mut s1,
+                        &mut asm1,
+                        20 + i,
+                        HostRequest::ArtifactOp(ArtifactOpRequest::Upsert {
+                            project_id: pid.clone(),
+                            chat_id: cid.clone(),
+                            turn_id: None,
+                            id: format!("a{i}"),
+                            title: "T".into(),
+                            kind: "markdown".into(),
+                            language: None,
+                            content: "c".into(),
+                            summary: "s".into(),
+                            actionable: false,
+                        })
+                    )
+                    .await
+                    .is_ok()
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let mut obs2 = connect_local(&profile).await.unwrap();
+            write_wire_frame(
+                &mut s1,
+                &WireFrame::RpcRequest {
+                    req_id: 23,
+                    lane: RpcLane::Control,
+                    payload: HostRequest::ArtifactOp(ArtifactOpRequest::Upsert {
+                        project_id: pid,
+                        chat_id: cid,
+                        turn_id: None,
+                        id: "a3".into(),
+                        title: "T".into(),
+                        kind: "markdown".into(),
+                        language: None,
+                        content: "c".into(),
+                        summary: "s".into(),
+                        actionable: false,
+                    }),
+                },
+                true,
+            )
+            .await
+            .unwrap();
+            write_wire_frame(
+                &mut obs2,
+                &WireFrame::Hello {
+                    protocol_version: PROTOCOL_VERSION,
+                    client_id: "reconn-obs".into(),
+                    client_version: "0.1.0".into(),
+                    client_capabilities: ClientCapabilities {
+                        frame_parts_48k: true,
+                        browser_mcp: false,
+                    },
+                    last_event_log_id: Some(event_log_id),
+                    last_event_seq: base_seq,
+                    auth_proof: None,
+                },
+                true,
+            )
+            .await
+            .unwrap();
+            let mut obs2_asm = FramePartAssembler::default();
+            let Some(WireFrame::HelloAck {
+                replay_available,
+                resume_event_seq,
+                ..
+            }) = read_wire_frame(&mut obs2, &mut obs2_asm).await.unwrap()
+            else {
+                panic!("expected HelloAck")
+            };
+            assert!(replay_available && resume_event_seq >= base_seq + 2);
+            let mut seqs = Vec::new();
+            while seqs.last().copied().unwrap_or(0) < base_seq + 3 {
+                match tokio::time::timeout(
+                    Duration::from_secs(2),
+                    read_wire_frame(&mut obs2, &mut obs2_asm),
+                )
+                .await
+                {
+                    Ok(Ok(Some(WireFrame::Event { seq, .. }))) => seqs.push(seq),
+                    _ => break,
+                }
+            }
+            assert!(
+                seqs.len() >= 3 && seqs[0] == base_seq + 1,
+                "bad seqs: {seqs:?}"
+            );
+            for w in seqs.windows(2) {
+                assert_eq!(w[1], w[0] + 1, "event seq gap in {seqs:?}");
+            }
+            drop(obs2);
+            let _ = rpc_call(
+                &mut s1,
+                &mut asm1,
+                99,
+                HostRequest::GracefulStop { force: true },
+            )
+            .await;
+        });
+    assert!(daemon.wait().unwrap().success());
 }

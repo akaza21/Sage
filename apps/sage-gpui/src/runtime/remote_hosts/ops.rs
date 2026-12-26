@@ -7,8 +7,8 @@ use sage_domain::resource::ResourceRef;
 use sage_host_protocol::event::ListeningPort;
 use sage_host_protocol::id::{HostId, HostInstanceId, RemotePath};
 use sage_host_protocol::rpc::{
-    HostRequest, HostResponse, TerminalOpRequest, TerminalOpResponse, WorkspaceOpRequest,
-    WorkspaceOpResponse, WorkspacePathClass,
+    ClassifiedWorkspacePath, HostRequest, HostResponse, TerminalOpRequest, TerminalOpResponse,
+    WorkspaceOpRequest, WorkspaceOpResponse,
 };
 use sage_host_runtime::backend::{HostBackend, TerminalStreamEvent};
 use sage_remote_transport::socks_proxy::LocalSocks5Proxy;
@@ -59,7 +59,7 @@ impl BackendRuntime {
         host_id: HostId,
         project_id: &str,
         paths: Vec<String>,
-    ) -> AppResult<Vec<(String, WorkspacePathClass)>> {
+    ) -> AppResult<Vec<ClassifiedWorkspacePath>> {
         let req = HostRequest::WorkspaceOp(WorkspaceOpRequest::ClassifyWorkspacePaths {
             project_id: project_id.to_owned(),
             paths,
@@ -72,6 +72,66 @@ impl BackendRuntime {
                 "unexpected classify response".into(),
             )),
         }
+    }
+
+    pub fn cached_remote_root_path(
+        &self,
+        host_id: HostInstanceId,
+        project_id: &str,
+        root_id: &str,
+    ) -> Option<RemotePath> {
+        lock(&self.inner.remote_hosts.root_paths_cache)
+            .get(&(host_id, project_id.to_owned()))
+            .and_then(|roots| {
+                roots
+                    .iter()
+                    .find(|(id, _)| id == root_id)
+                    .map(|(_, path)| path.clone())
+            })
+    }
+
+    pub fn cached_remote_project_roots(
+        &self,
+        host_id: HostInstanceId,
+        project_id: &str,
+    ) -> Option<Vec<(String, RemotePath)>> {
+        lock(&self.inner.remote_hosts.root_paths_cache)
+            .get(&(host_id, project_id.to_owned()))
+            .cloned()
+    }
+
+    pub async fn fetch_project_root_paths_for_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+    ) -> AppResult<Vec<(String, RemotePath)>> {
+        if let HostId::Remote(iid) = host_id
+            && let Some(cached) = self.cached_remote_project_roots(iid, project_id)
+        {
+            return Ok(cached);
+        }
+        let req = HostRequest::WorkspaceOp(WorkspaceOpRequest::ProjectRootPaths {
+            project_id: project_id.to_owned(),
+        });
+        let roots = match self.call_host(host_id, req).await? {
+            HostResponse::WorkspaceOp(WorkspaceOpResponse::RootPaths { roots }) => roots
+                .into_iter()
+                .map(|r| (r.root_id, r.path))
+                .collect::<Vec<_>>(),
+            _ => {
+                return Err(AppError::InvalidRequest(
+                    "unexpected ProjectRootPaths response".into(),
+                ));
+            }
+        };
+        if let HostId::Remote(iid) = host_id {
+            let mut cache = lock(&self.inner.remote_hosts.root_paths_cache);
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+            cache.insert((iid, project_id.to_owned()), roots.clone());
+        }
+        Ok(roots)
     }
 
     pub async fn read_workspace_file_for_download(
@@ -117,7 +177,8 @@ impl BackendRuntime {
             return Ok(proxy.addr().port());
         }
         let dialer = Arc::new(SshTunnelDialer {
-            ssh_master: Arc::clone(&entry.ssh_master),
+            client_id: self.inner.remote_hosts.client_id.clone(),
+            session: Arc::clone(&entry.session),
         });
         let proxy = self
             .tokio_handle()

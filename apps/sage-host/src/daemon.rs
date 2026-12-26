@@ -14,7 +14,7 @@ use sage_host_runtime::local_engine::LocalHostEngine;
 use tokio::sync::{broadcast, watch};
 
 use crate::daemon_client::handle_client;
-use crate::daemon_queue::{DaemonState, EventRingBuffer};
+use crate::daemon_queue::{AcceptGate, DaemonState, EventRingBuffer};
 use crate::ipc::{LocalListener, cleanup_listener_endpoint};
 use crate::lock::{DaemonLock, LockError};
 
@@ -71,6 +71,7 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
         clients: Mutex::new(HashMap::new()),
         ring: Mutex::new(EventRingBuffer::default()),
         active_remote_children: AtomicU32::new(0),
+        accept_gate: Mutex::new(AcceptGate::default()),
         shutdown_tx,
     });
 
@@ -99,7 +100,10 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
         let state = Arc::clone(&state);
         let idle_exit_secs = config.idle_exit_secs;
         async move {
-            let tick_dur = if idle_exit_secs > 0 && idle_exit_secs < 5 {
+            if idle_exit_secs == 0 {
+                return;
+            }
+            let tick_dur = if idle_exit_secs < 5 {
                 Duration::from_millis(200)
             } else {
                 Duration::from_secs(5)
@@ -109,32 +113,16 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
             let mut idle_since: Option<Instant> = None;
             loop {
                 tick.tick().await;
-                let clients = state.connected_client_count();
-                let turns = state.engine.active_turn_count();
-                let ptys = state.engine.active_pty_count();
-                let children = state
-                    .active_remote_children
-                    .load(std::sync::atomic::Ordering::Acquire);
-                let active = clients > 0 || turns > 0 || ptys > 0 || children > 0;
-                tracing::debug!(
-                    clients,
-                    turns,
-                    ptys,
-                    children,
-                    active,
-                    idle_exit_secs,
-                    "idle supervisor tick"
-                );
-                if active {
+                if state.has_activity() {
                     idle_since = None;
                     continue;
                 }
-                if idle_exit_secs == 0 {
-                    continue;
-                }
                 let start = *idle_since.get_or_insert_with(Instant::now);
-                let elapsed = start.elapsed();
-                if elapsed >= Duration::from_secs(idle_exit_secs) {
+                if start.elapsed() >= Duration::from_secs(idle_exit_secs) {
+                    if !state.try_begin_shutdown(false, 0) {
+                        idle_since = None;
+                        continue;
+                    }
                     tracing::info!(idle_exit_secs, "idle supervisor triggering shutdown");
                     state.engine.emit(HostEvent::HostShuttingDown {
                         reason: "idleTimeout".into(),
@@ -160,10 +148,12 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
             accepted = listener.accept() => {
                 match accepted {
                     Ok(stream) => {
-                        let state = Arc::clone(&state);
-                        tokio::spawn(async move {
-                            handle_client(state, stream, tailscale_serve).await;
-                        });
+                        if let Some(guard) = state.try_begin_handshake() {
+                            let state = Arc::clone(&state);
+                            tokio::spawn(async move {
+                                handle_client(state, stream, tailscale_serve, guard).await;
+                            });
+                        }
                     }
                     Err(err) => {
                         tracing::warn!(%err, "daemon accept failed");
@@ -174,8 +164,10 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
             ts_accepted = accept_optional_ts(ts_listener.as_ref()) => {
                 match ts_accepted {
                     Ok(stream) => {
-                        if let Some(ts) = ts_listener.as_ref() {
-                            ts.spawn_connection(stream, Arc::clone(&state));
+                        if let Some(ts) = ts_listener.as_ref()
+                            && let Some(guard) = state.try_begin_handshake()
+                        {
+                            ts.spawn_connection(stream, Arc::clone(&state), guard);
                         }
                     }
                     Err(err) => {
@@ -218,11 +210,8 @@ fn cleanup_tailscale_addr_file(profile_dir: &std::path::Path) {
 }
 
 fn dispatch_sequenced_event(state: &DaemonState, seq_ev: SequencedHostEvent) {
-    state
-        .ring
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(seq_ev.clone());
+    let mut ring = state.ring.lock().unwrap_or_else(PoisonError::into_inner);
+    ring.push(seq_ev.clone());
     let clients = state.clients.lock().unwrap_or_else(PoisonError::into_inner);
     for client in clients.values() {
         client
@@ -232,4 +221,6 @@ fn dispatch_sequenced_event(state: &DaemonState, seq_ev: SequencedHostEvent) {
             .push(seq_ev.clone());
         client.event_notify.notify_one();
     }
+    drop(clients);
+    drop(ring);
 }

@@ -3,6 +3,7 @@ use std::time::Duration;
 use gpui::{Context, Task};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::OpenRequest;
+use sage_host_protocol::id::HostId;
 
 use super::PermissionTarget;
 use crate::state::WorkbenchState;
@@ -10,6 +11,7 @@ use crate::state::WorkbenchState;
 pub const ANSWER_HOLD: Duration = Duration::from_secs(4);
 
 pub struct HeldAnswer {
+    pub host_id: HostId,
     pub request: OpenRequest,
     pub decision: PermissionDecision,
     pub follow_up: Option<String>,
@@ -40,13 +42,23 @@ impl WorkbenchState {
         follow_up: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let host_id = self
+            .open_request_host(request.request_id.as_str())
+            .unwrap_or_else(|| self.active_host_id());
+        self.hold_answer_on_host(host_id, request, decision, follow_up, cx)
+    }
+
+    pub fn hold_answer_on_host(
+        &mut self,
+        host_id: HostId,
+        request: &OpenRequest,
+        decision: PermissionDecision,
+        follow_up: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let id = request.request_id.as_str();
         if self.open_requests.is_answering(id)
-            || !self
-                .open_requests
-                .list()
-                .iter()
-                .any(|open| open.request_id == request.request_id)
+            || !self.has_open_request(host_id, &request.request_id)
         {
             return false;
         }
@@ -56,6 +68,7 @@ impl WorkbenchState {
             let _ = this.update(cx, |state, cx| state.send_held_answer(&held_id, cx));
         });
         self.open_requests.held.push(HeldAnswer {
+            host_id,
             request: request.clone(),
             decision,
             follow_up,
@@ -97,7 +110,9 @@ impl WorkbenchState {
         };
         let text = held.typed_text().map(str::to_owned);
         let chat_id = target.chat_id.as_str().to_owned();
-        let Some(answer) = self.answer_request(&target, held.decision, held.follow_up, cx) else {
+        let Some(answer) =
+            self.answer_request_on_host(held.host_id, &target, held.decision, held.follow_up, cx)
+        else {
             return;
         };
         let Some(text) = text else {
@@ -112,11 +127,9 @@ impl WorkbenchState {
     }
 
     pub(super) fn drop_withdrawn_answers(&mut self, cx: &mut Context<Self>) {
-        let list = self.open_requests.list.clone();
+        let live = self.live_open_request_keys();
         let is_gone = |held: &mut HeldAnswer| {
-            !list
-                .iter()
-                .any(|open| open.request_id == held.request.request_id)
+            !live.contains(&(held.host_id, held.request.request_id.as_str().to_owned()))
         };
         let withdrawn: Vec<_> = self.open_requests.held.extract_if(.., is_gone).collect();
         for held in withdrawn {
@@ -138,7 +151,7 @@ impl WorkbenchState {
             };
             let typed = held.typed_text().map(str::to_owned);
             let answer = target.intent(held.decision);
-            let host_id = self.host_id_for_chat(target.chat_id.as_str());
+            let host_id = held.host_id;
             let unsent = if host_id.is_local() {
                 match self.runtime.resolve_permission_for_host(host_id, answer) {
                     Ok(_) => held.follow_up,

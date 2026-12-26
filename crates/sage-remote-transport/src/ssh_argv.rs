@@ -91,7 +91,7 @@ pub fn build_control_master_args(
     options: ControlMasterOptions,
 ) -> Result<Vec<OsString>, TransportError> {
     let dest = format_destination(target)?;
-    let mut args = base_ssh_options(options, true, true);
+    let mut args = base_ssh_options(options, true);
     args.push("-o".into());
     args.push("ControlMaster=auto".into());
     args.push("-o".into());
@@ -113,7 +113,7 @@ pub fn build_direct_ssh_args(
     remote_args: &[&str],
 ) -> Result<Vec<OsString>, TransportError> {
     let dest = format_destination(target)?;
-    let mut args = base_ssh_options(options, false, true);
+    let mut args = base_ssh_options(options, false);
     push_target_flags(&mut args, target);
     args.push("--".into());
     args.push(dest.into());
@@ -139,51 +139,7 @@ pub fn build_direct_child_ssh_args(
     build_direct_ssh_args(target, effective, remote_args)
 }
 
-/// Builds direct `ssh -N -L` arguments for platforms without `ControlMaster` (Windows).
-pub fn build_direct_port_forward_args(
-    target: &SshTarget,
-    options: ControlMasterOptions,
-    local_port: u16,
-    remote_port: u16,
-) -> Result<Vec<OsString>, TransportError> {
-    if local_port == 0 || remote_port == 0 {
-        return Err(RouteError::InvalidPort.into());
-    }
-    let dest = format_destination(target)?;
-    let mut args = base_ssh_options(options, true, false);
-    args.push("-o".into());
-    args.push("ExitOnForwardFailure=yes".into());
-    push_target_flags(&mut args, target);
-    args.push("-N".into());
-    args.push("-L".into());
-    args.push(format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}").into());
-    args.push("--".into());
-    args.push(dest.into());
-    Ok(args)
-}
-
-/// Builds direct `ssh -N -L` arguments, forcing `BatchMode=yes` unless an active
-/// askpass environment is attached to that child `Command`.
-pub fn build_direct_port_forward_args_checked(
-    target: &SshTarget,
-    options: ControlMasterOptions,
-    has_askpass_env: bool,
-    local_port: u16,
-    remote_port: u16,
-) -> Result<Vec<OsString>, TransportError> {
-    let effective = if has_askpass_env {
-        options
-    } else {
-        options.batch_only()
-    };
-    build_direct_port_forward_args(target, effective, local_port, remote_port)
-}
-
-fn base_ssh_options(
-    options: ControlMasterOptions,
-    no_remote_command: bool,
-    clear_forwardings: bool,
-) -> Vec<OsString> {
+fn base_ssh_options(options: ControlMasterOptions, no_remote_command: bool) -> Vec<OsString> {
     let timeout = options.connect_timeout_secs.clamp(5, 300);
     let batch_mode = if options.use_askpass { "no" } else { "yes" };
     let mut args: Vec<OsString> = vec![
@@ -201,12 +157,8 @@ fn base_ssh_options(
         "RequestTTY=no".into(),
         "-o".into(),
         format!("ConnectTimeout={timeout}").into(),
-    ]);
-    if clear_forwardings {
-        args.push("-o".into());
-        args.push("ClearAllForwardings=yes".into());
-    }
-    args.extend([
+        "-o".into(),
+        "ClearAllForwardings=yes".into(),
         "-o".into(),
         "PermitLocalCommand=no".into(),
         "-o".into(),
@@ -262,16 +214,10 @@ pub fn build_control_child_args(
     Ok(args)
 }
 
-pub fn build_port_forward_args(
+pub fn build_control_exit_args(
     target: &SshTarget,
     control_path: &Path,
-    cancel: bool,
-    local_port: u16,
-    remote_port: u16,
 ) -> Result<Vec<OsString>, TransportError> {
-    if local_port == 0 || remote_port == 0 {
-        return Err(RouteError::InvalidPort.into());
-    }
     let dest = format_destination(target)?;
     Ok(vec![
         "-F".into(),
@@ -280,10 +226,14 @@ pub fn build_port_forward_args(
         opt_kv("ControlPath", &control_path.to_string_lossy()),
         "-o".into(),
         "ProxyCommand=false".into(),
+        "-o".into(),
+        "ClearAllForwardings=yes".into(),
+        "-o".into(),
+        "PermitLocalCommand=no".into(),
+        "-o".into(),
+        "BatchMode=yes".into(),
         "-O".into(),
-        if cancel { "cancel" } else { "forward" }.into(),
-        "-L".into(),
-        format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}").into(),
+        "exit".into(),
         "--".into(),
         dest.into(),
     ])

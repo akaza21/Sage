@@ -1,9 +1,16 @@
 //! Per-host registry state and isolated `HostWorkspaceMap` scoping `WorkbenchState` by `HostId`.
 
-use std::collections::HashMap;
+#[path = "initial_prefs.rs"]
+mod initial_prefs;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub(super) use self::initial_prefs::InitialPrefs;
+
+use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_store::ThreadMember;
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::{BootstrapSnapshot, ProjectListItem, ProjectSummary};
@@ -101,69 +108,12 @@ impl HostWorkspaceMap {
     }
 }
 
-pub(super) struct InitialPrefs {
-    pub dark_preset: crate::theme::DarkThemePreset,
-    pub appearance: sage_workbench_store::UiAppearance,
-    pub provider_usage: Option<sage_acp_service::ProviderUsageSummaryDto>,
-    pub device_prefs: sage_workbench_store::DevicePreferences,
-    pub sidebar_enrichment: sage_workbench_store::SidebarEnrichment,
-    pub done_chat_ids: std::collections::HashSet<String>,
-    pub composer_plan_modes: HashMap<String, bool>,
-    pub layout: super::layout::InitialLayout,
-    pub sidebar_show_branches: bool,
-    pub rail_view: sage_workbench_store::AgentRailView,
-    pub keep_in_tray: bool,
-    pub starred_models: std::collections::HashSet<String>,
-    pub harness_models_cache: Vec<(String, Vec<sage_domain::harness::ModelOption>)>,
-    pub browser_prefs: sage_workbench_store::BrowserPreferences,
-    pub agent_panel_prefs: sage_workbench_store::AgentPanelPreferences,
-    pub surface_prefs: sage_workbench_store::SurfacePreferences,
-    pub transcript_display: sage_workbench_store::TranscriptDisplayPrefs,
-    pub editor_settings: sage_workbench_store::EditorSettings,
-    pub onboarding_completed: bool,
-}
-
-impl InitialPrefs {
-    pub(super) fn load(runtime: &BackendRuntime) -> Self {
-        let settings = runtime.settings();
-        let appearance = settings.ui_appearance().unwrap_or_default();
-        let dark_preset =
-            crate::theme::DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
-        let planning = settings.planning_chat_ids().unwrap_or_default();
-        let (.., sidebar_show_branches) = settings
-            .sidebar_inbox_prefs()
-            .unwrap_or(sage_workbench_store::SidebarEnrichment::DEFAULT_INBOX_PREFS);
-        let (starred_models, harness_models_cache) = WorkbenchState::load_persisted_models(runtime);
-        let browser_prefs = settings.browser_preferences().unwrap_or_default();
-        crate::browser::sync_download_preferences(&browser_prefs);
-        Self {
-            dark_preset,
-            provider_usage: runtime.provider_usage(),
-            device_prefs: runtime.device_preferences(),
-            sidebar_enrichment: runtime.sidebar_enrichment(),
-            done_chat_ids: runtime.done_chat_ids(),
-            composer_plan_modes: planning.into_iter().map(|c| (c, true)).collect(),
-            layout: WorkbenchState::load_initial_layout(runtime),
-            sidebar_show_branches,
-            rail_view: settings.agent_rail_view().unwrap_or_default(),
-            keep_in_tray: runtime.keep_in_tray(),
-            starred_models,
-            harness_models_cache,
-            browser_prefs,
-            agent_panel_prefs: settings.agent_panel_preferences().unwrap_or_default(),
-            surface_prefs: settings.surface_preferences().unwrap_or_default(),
-            transcript_display: settings.transcript_display_prefs().unwrap_or_default(),
-            editor_settings: settings.editor_settings().unwrap_or_default(),
-            onboarding_completed: settings.onboarding_completed().unwrap_or(false),
-            appearance,
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct HostRegistryState {
     pub active_host_id: HostId,
     pub records: Vec<RemoteHostRecord>,
+    pub hosts_revision: u64,
+    pub open_requests_revision: u64,
     pub statuses: HashMap<HostInstanceId, HostConnectionState>,
     pub cached_summaries: HashMap<HostInstanceId, RemoteHostSummaryCache>,
     pub dev_ports: HashMap<HostInstanceId, Vec<ListeningPort>>,
@@ -192,6 +142,8 @@ impl HostRegistryState {
         Self {
             active_host_id: HostId::Local,
             records,
+            hosts_revision: 0,
+            open_requests_revision: 0,
             statuses,
             cached_summaries,
             dev_ports: HashMap::new(),
@@ -234,30 +186,113 @@ impl HostRegistryState {
 
 impl WorkbenchState {
     pub fn refresh_host_registry(&mut self) {
-        let prev_len = self.hosts.records.len();
-        self.hosts.records = self.runtime.list_remote_hosts().unwrap_or_default();
-        if self.hosts.records.len() != prev_len {
-            self.async_refresh.threads.all_changed();
+        let next_records = self.runtime.list_remote_hosts().unwrap_or_default();
+        let records_changed = self.hosts.records != next_records;
+        self.hosts.records = next_records;
+        let known_ids: HashSet<HostInstanceId> = self
+            .hosts
+            .records
+            .iter()
+            .filter_map(|r| HostInstanceId::parse(&r.host_id).ok())
+            .collect();
+        self.hosts.statuses.retain(|iid, _| known_ids.contains(iid));
+        self.hosts
+            .cached_summaries
+            .retain(|iid, _| known_ids.contains(iid));
+        self.hosts
+            .cached_threads
+            .retain(|iid, _| known_ids.contains(iid));
+        self.hosts
+            .dev_ports
+            .retain(|iid, _| known_ids.contains(iid));
+        let stale_ws: Vec<HostId> = self
+            .hosts
+            .workspaces
+            .iter()
+            .filter_map(|(hid, _)| match hid {
+                HostId::Remote(iid) if !known_ids.contains(iid) => Some(*hid),
+                _ => None,
+            })
+            .collect();
+        for hid in stale_ws {
+            self.hosts.workspaces.take(&hid);
         }
         let raw_states = self.runtime.host_connection_states();
+        let mut status_changed = false;
         for rec in &self.hosts.records {
             if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
-                if let Some(st) = raw_states.get(&rec.host_id) {
-                    self.hosts.statuses.insert(iid, st.clone());
-                } else {
-                    self.hosts
-                        .statuses
-                        .entry(iid)
-                        .or_insert(HostConnectionState::Disconnected);
+                let next_status = raw_states
+                    .get(&rec.host_id)
+                    .cloned()
+                    .unwrap_or(HostConnectionState::Disconnected);
+                if self.hosts.statuses.get(&iid) != Some(&next_status) {
+                    self.hosts.statuses.insert(iid, next_status);
+                    status_changed = true;
                 }
-                if let Some(summary) = &rec.cached_summary {
-                    self.hosts
-                        .cached_summaries
-                        .entry(iid)
-                        .or_insert_with(|| summary.clone());
+                if let Some(summary) = self.hosts.cached_summaries.get_mut(&iid) {
+                    summary.host_name = Some(rec.display_name.clone());
+                } else if let Some(summary) = &rec.cached_summary {
+                    let mut s = summary.clone();
+                    s.host_name = Some(rec.display_name.clone());
+                    self.hosts.cached_summaries.insert(iid, s);
                 }
             }
         }
+        if records_changed || status_changed {
+            self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
+            self.async_refresh.threads.all_changed();
+        }
+    }
+
+    pub fn remove_deleted_host_state(&mut self, host_id: &str, cx: &mut Context<Self>) {
+        if let Ok(iid) = HostInstanceId::parse(host_id) {
+            let target = HostId::Remote(iid);
+            if self.hosts.active_host_id == target {
+                self.switch_host(HostId::Local, cx);
+            }
+            self.hosts.statuses.remove(&iid);
+            self.hosts.cached_summaries.remove(&iid);
+            self.hosts.cached_threads.remove(&iid);
+            self.hosts.dev_ports.remove(&iid);
+            self.hosts.workspaces.take(&target);
+            self.remote_browser_leases
+                .retain(|_, lease| lease.host_id != target);
+        }
+        self.refresh_host_registry();
+        self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
+        self.hosts.open_requests_revision = self.hosts.open_requests_revision.wrapping_add(1);
+        self.async_refresh.threads.all_changed();
+    }
+
+    pub(crate) fn update_cached_remote_thread_members(
+        &mut self,
+        iid: HostInstanceId,
+        members: &[ThreadMember],
+    ) -> bool {
+        let Some(rows) = self.hosts.cached_threads.get_mut(&iid) else {
+            return false;
+        };
+        let thread_ids: HashSet<&str> = members.iter().map(|m| m.thread_id.as_str()).collect();
+        let unread = HashSet::new();
+        let mut changed = false;
+        for row in rows.iter_mut() {
+            if !thread_ids.contains(row.thread.thread_id.as_str()) {
+                continue;
+            }
+            let matching: Vec<&ThreadMember> = members
+                .iter()
+                .filter(|m| m.thread_id == row.thread.thread_id)
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            let updated = row.with_member_refs(&matching, &unread);
+            if updated != **row {
+                *row = Arc::new(updated);
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
@@ -316,13 +351,7 @@ impl WorkbenchState {
     pub fn is_host_connected(&self, host_id: &HostId) -> bool {
         match host_id {
             HostId::Local => true,
-            HostId::Remote(iid) => {
-                self.runtime.is_remote_host_connected(*iid)
-                    || matches!(
-                        self.hosts.statuses.get(iid),
-                        Some(HostConnectionState::Connected { .. })
-                    )
-            }
+            HostId::Remote(iid) => self.runtime.is_remote_host_connected(*iid),
         }
     }
 

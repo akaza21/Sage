@@ -36,15 +36,15 @@ pub struct ChatWork {
 }
 
 impl ChatWork {
-    fn of(chat_id: &str, members: &[ThreadMember], unread: &HashSet<String>) -> Self {
-        let works_for_chat = |member: &&ThreadMember| {
-            let mut worker = *member;
+    fn of_refs(chat_id: &str, members: &[&ThreadMember], unread: &HashSet<String>) -> Self {
+        let works_for_chat = |member: &&&ThreadMember| {
+            let mut worker: &ThreadMember = member;
             for _ in 0..members.len() {
                 if !worker.subagent {
                     break;
                 }
                 let parent = worker.parent_chat_id.as_deref();
-                let mut parents = members.iter();
+                let mut parents = members.iter().copied();
                 match parents.find(|other| Some(other.status.chat_id.as_str()) == parent) {
                     Some(parent) => worker = parent,
                     None => return worker.thread_id == chat_id,
@@ -52,7 +52,7 @@ impl ChatWork {
             }
             worker.status.chat_id.as_str() == chat_id
         };
-        let working: Vec<_> = members.iter().filter(works_for_chat).collect();
+        let working: Vec<&ThreadMember> = members.iter().filter(works_for_chat).copied().collect();
         Self {
             chat_ids: working.iter().copied().map(member_chat_id).collect(),
             rail: thread_rail(working.iter().copied()),
@@ -102,6 +102,15 @@ impl ThreadRow {
     }
 
     pub(super) fn with_members(&self, members: &[ThreadMember], unread: &HashSet<String>) -> Self {
+        let refs: Vec<&ThreadMember> = members.iter().collect();
+        self.with_member_refs(&refs, unread)
+    }
+
+    pub(in crate::state) fn with_member_refs(
+        &self,
+        members: &[&ThreadMember],
+        unread: &HashSet<String>,
+    ) -> Self {
         let turns = || {
             members
                 .iter()
@@ -111,8 +120,9 @@ impl ThreadRow {
         let settled_at = turns()
             .map(|turn| turn.terminal_at.unwrap_or(turn.created_at))
             .max();
-        let mut side_chats: Vec<_> = members
+        let mut side_chats: Vec<&ThreadMember> = members
             .iter()
+            .copied()
             .filter(|member| !member.subagent && member.parent_chat_id.is_some())
             .collect();
         side_chats.sort_by_key(|member| (member.created_at, member.status.chat_id.as_str()));
@@ -123,19 +133,21 @@ impl ThreadRow {
                 updated_at: updated_at.max(Some(self.thread.updated_at)).unwrap_or(0),
                 ..self.thread.clone()
             },
-            chat_ids: members.iter().map(member_chat_id).collect(),
+            chat_ids: members.iter().copied().map(member_chat_id).collect(),
             side_chats: side_chats
                 .into_iter()
                 .map(|member| SideChat {
                     chat_id: member_chat_id(member),
                     title: member.status.title.as_str().to_owned(),
-                    work: ChatWork::of(member.status.chat_id.as_str(), members, unread),
+                    work: ChatWork::of_refs(member.status.chat_id.as_str(), members, unread),
                 })
                 .collect(),
-            rail: thread_rail(members.iter()),
-            main_chat: ChatWork::of(&self.thread.thread_id, members, unread),
+            rail: thread_rail(members.iter().copied()),
+            main_chat: ChatWork::of_refs(&self.thread.thread_id, members, unread),
             loaded: true,
-            unread: (members.iter()).any(|member| unread.contains(member.status.chat_id.as_str())),
+            unread: members
+                .iter()
+                .any(|member| unread.contains(member.status.chat_id.as_str())),
             settled_at: settled_at.unwrap_or(self.settled_at),
         }
     }

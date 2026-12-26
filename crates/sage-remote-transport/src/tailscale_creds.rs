@@ -32,6 +32,8 @@ pub struct PairedHostCredential {
     pub os: RemoteOsKind,
     pub arch: RemoteArch,
     pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailnet_name: Option<String>,
 }
 
 #[derive(Clone)]

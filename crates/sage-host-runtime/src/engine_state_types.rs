@@ -1,6 +1,6 @@
 //! Leaf state containers and protocol/mode enums shared across `sage-host-runtime`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -70,20 +70,30 @@ impl ActiveSends {
     }
 }
 
+pub(crate) enum IntentReserveOutcome {
+    Reserved(tokio::sync::watch::Sender<Option<Result<(), HostRpcError>>>),
+    InFlight(tokio::sync::watch::Receiver<Option<Result<(), HostRpcError>>>),
+    AlreadyCommitted,
+}
+
 #[derive(Default)]
 pub(crate) struct BoundedIntentLedger {
-    in_flight: HashSet<String>,
+    in_flight: HashMap<String, tokio::sync::watch::Receiver<Option<Result<(), HostRpcError>>>>,
     order: VecDeque<String>,
     entries: HashMap<String, (String, String)>,
 }
 
 impl BoundedIntentLedger {
-    pub(crate) fn try_reserve(&mut self, intent_id: &str) -> bool {
-        if self.in_flight.contains(intent_id) || self.entries.contains_key(intent_id) {
-            return false;
+    pub(crate) fn try_reserve(&mut self, intent_id: &str) -> IntentReserveOutcome {
+        if self.entries.contains_key(intent_id) {
+            return IntentReserveOutcome::AlreadyCommitted;
         }
-        self.in_flight.insert(intent_id.to_owned());
-        true
+        if let Some(rx) = self.in_flight.get(intent_id) {
+            return IntentReserveOutcome::InFlight(rx.clone());
+        }
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        self.in_flight.insert(intent_id.to_owned(), rx);
+        IntentReserveOutcome::Reserved(tx)
     }
 
     pub(crate) fn release_in_flight(&mut self, intent_id: &str) {
