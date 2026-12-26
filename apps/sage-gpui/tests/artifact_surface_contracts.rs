@@ -533,9 +533,9 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
 
     let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
     open_artifact(vcx, &state, "plan");
-    assert!(click_line(vcx, 25.));
+    assert!(click_line(vcx, 64.));
     assert!(shown(vcx, "ann-focused-card-note-1"));
-    assert!(click_line(vcx, 56.));
+    assert!(click_line(vcx, 95.));
     assert!(shown(vcx, "ann-focused-card-note-2"));
     assert!(!shown(vcx, "ann-focused-card-note-1"));
     click(vcx, "rp-art-ann-edit-note-2");
@@ -578,7 +578,7 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
     assert_eq!(read(&restarted).unresolved_annotations.len(), 2);
     let (state, vcx) = open_artifacts_pane(cx, restarted, &saved);
     open_artifact(vcx, &state, "plan");
-    click_line(vcx, 56.);
+    click_line(vcx, 95.);
     assert!(shown(vcx, "ann-focused-card-note-2"));
 }
 
@@ -738,7 +738,7 @@ fn the_reader_keeps_the_place_when_the_artifact_is_saved(cx: &mut TestAppContext
     }
     save(vcx, 1, &guide);
     let at_end = below_end(vcx);
-    assert!(at_end < px(80.), "still at the end, {at_end:?} above it");
+    assert!(at_end < px(40.), "still at the end, {at_end:?} above it");
 
     let view = vcx.debug_bounds("rp-artifact-preview").unwrap();
     vcx.simulate_event(gpui::ScrollEvent {

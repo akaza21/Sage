@@ -105,7 +105,7 @@ pub(super) fn show_unsaved(
             markdown: artifact.content.clone(),
             version: 1,
             version_count: 1,
-            summary: None,
+            summary: artifact.title.clone(),
             from_db: false,
             origin,
             origin_turn: None,
