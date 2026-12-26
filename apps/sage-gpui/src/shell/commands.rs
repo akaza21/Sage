@@ -132,10 +132,6 @@ pub(super) const STATE_COMMANDS: [(&dyn Action, StateChange); 29] = [
     (&SwitchBranch, WorkbenchState::pick_branch_in_front),
 ];
 
-#[expect(
-    dead_code,
-    reason = "hooked into WorkbenchView root .on_any_mouse_down in shell/mod.rs at Wave 2 merge"
-)]
 pub(crate) fn handle_navigate_mouse_button(
     state: &Entity<WorkbenchState>,
     button: MouseButton,

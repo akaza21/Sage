@@ -324,6 +324,11 @@ impl Render for WorkbenchView {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.keep_keyboard(window, cx)),
             )
+            .on_any_mouse_down(cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                if commands::handle_navigate_mouse_button(&this.state, ev.button, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .capture_any_mouse_up(|_, _, cx| {
                 cx.defer(crate::popover::PopoverDismissRegistry::clear_outside_dismiss);
             })

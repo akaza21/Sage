@@ -358,7 +358,7 @@ pub(crate) fn sync_editor_lsp_and_diagnostics(
             .diagnostics()
             .file_diagnostics(&t.workspace_root, &t.uri)
     });
-    editor.update(cx, |ed, cx| {
+    let marks = editor.update(cx, |ed, _| {
         if changed {
             if let (false, Some(target)) = (plain, target) {
                 attach_lsp_providers(ed.lsp_mut(), rt, target, Arc::clone(doc_gen), gen_val, weak);
@@ -372,26 +372,28 @@ pub(crate) fn sync_editor_lsp_and_diagnostics(
             set.reset(&text);
             set.extend(slice.iter().map(|i| i.diagnostic.clone()));
         }
-        if slice.is_empty() {
-            return lsp_state.ruler.clear(cx);
-        }
-        let marks: Vec<_> = slice
-            .iter()
-            .map(|i| {
-                let s = text.position_to_offset(&i.diagnostic.range.start);
-                let e = text.position_to_offset(&i.diagnostic.range.end).max(s);
-                let c = match i.diagnostic.severity {
-                    Some(DiagnosticSeverity::ERROR) | None => pal.danger,
-                    Some(DiagnosticSeverity::WARNING) => pal.warning,
-                    _ => pal.accent,
-                };
-                OverviewRulerDecoration::new(s..e)
-                    .with_lane(OverviewRulerLane::Right)
-                    .with_color(c)
-            })
-            .collect();
-        lsp_state.ruler.set(marks, cx);
+        (!slice.is_empty()).then(|| {
+            slice
+                .iter()
+                .map(|i| {
+                    let s = text.position_to_offset(&i.diagnostic.range.start);
+                    let e = text.position_to_offset(&i.diagnostic.range.end).max(s);
+                    let c = match i.diagnostic.severity {
+                        Some(DiagnosticSeverity::ERROR) | None => pal.danger,
+                        Some(DiagnosticSeverity::WARNING) => pal.warning,
+                        _ => pal.accent,
+                    };
+                    OverviewRulerDecoration::new(s..e)
+                        .with_lane(OverviewRulerLane::Right)
+                        .with_color(c)
+                })
+                .collect()
+        })
     });
+    match marks {
+        Some(marks) => lsp_state.ruler.set(marks, cx),
+        None => lsp_state.ruler.clear(cx),
+    }
 }
 
 fn diff_rope_byte_ranges(
