@@ -152,6 +152,7 @@ pub struct ServerSpec {
 
 pub const ALLOWED_DOWNLOAD_HOSTS: &[&str] = &[
     "github.com",
+    "api.github.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
     "releases.astral.sh",

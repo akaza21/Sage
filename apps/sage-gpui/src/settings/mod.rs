@@ -61,8 +61,8 @@ pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement, Render,
-    Styled, Subscription, Task, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
+    IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div, px,
 };
 use gpui_component::{
     h_flex,
@@ -340,6 +340,7 @@ fn render_editor_section(
             "Native LSP servers, on-save linters, verified downloads, and path overrides.",
             pal,
         )
+        .debug_selector(|| "settings-editor-languages-page".to_owned())
         .child(card)
         .child(lang_view)
         .into_any_element()

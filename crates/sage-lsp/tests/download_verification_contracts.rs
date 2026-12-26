@@ -6,9 +6,10 @@ use std::sync::atomic::AtomicBool;
 
 use flate2::Compression;
 use flate2::write::{DeflateEncoder, GzEncoder};
+use sage_lsp::download::parse_github_release_api_json;
 use sage_lsp::{
-    ArchiveFormat, LspDownloadSpec, LspError, LspPaths, ServerId, validate_download_url,
-    verify_and_install_archive, verify_sha256,
+    ArchiveFormat, LspDownloadSpec, LspError, LspPaths, ServerId, is_allowed_download_host,
+    validate_download_url, verify_and_install_archive, verify_sha256,
 };
 use sha2::{Digest, Sha256};
 
@@ -115,7 +116,9 @@ fn build_zip(entry_name: &str, payload: &[u8]) -> Vec<u8> {
 
 #[test]
 fn download_url_allowlist_and_https_enforced() {
+    assert!(is_allowed_download_host("api.github.com"));
     for allowed in [
+        "https://api.github.com/repos/astral-sh/ruff/releases/latest",
         "https://github.com/rust-lang/rust-analyzer/releases/download/2025-01-01/ra.gz",
         "https://objects.githubusercontent.com/github-production-release-asset/123",
         "https://releases.astral.sh/ruff/0.9.0/ruff.tar.gz",
@@ -228,4 +231,59 @@ fn verified_archive_extraction_and_atomic_placement_contracts() {
     }
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn github_release_api_json_extracts_digest_and_checksum_asset_urls() {
+    let sha = "a".repeat(64);
+    let with_digest = format!(
+        r#"{{
+            "tag_name": "0.11.0",
+            "assets": [
+                {{
+                    "name": "ruff-x86_64-pc-windows-msvc.zip",
+                    "browser_download_url": "https://github.com/astral-sh/ruff/releases/download/0.11.0/ruff-x86_64-pc-windows-msvc.zip",
+                    "size": 1024,
+                    "digest": "sha256:{sha}"
+                }}
+            ]
+        }}"#
+    );
+    let parsed = parse_github_release_api_json(&with_digest, "ruff-x86_64-pc-windows-msvc.zip")
+        .expect("api match with digest");
+    assert_eq!(parsed.tag_name.as_deref(), Some("0.11.0"));
+    assert_eq!(parsed.digest_sha256.as_deref(), Some(sha.as_str()));
+    assert_eq!(parsed.expected_bytes, Some(1024));
+    assert_eq!(
+        parsed.asset_url,
+        "https://github.com/astral-sh/ruff/releases/download/0.11.0/ruff-x86_64-pc-windows-msvc.zip"
+    );
+
+    let without_digest = r#"{
+        "tag_name": "v1.9.4",
+        "assets": [
+            {
+                "name": "SHA256SUMS",
+                "browser_download_url": "https://github.com/biomejs/biome/releases/download/v1.9.4/SHA256SUMS"
+            },
+            {
+                "name": "biome-win32-x64.exe",
+                "browser_download_url": "https://github.com/biomejs/biome/releases/download/v1.9.4/biome-win32-x64.exe"
+            },
+            {
+                "name": "biome-win32-x64.exe.sha256",
+                "browser_download_url": "https://github.com/biomejs/biome/releases/download/v1.9.4/biome-win32-x64.exe.sha256"
+            }
+        ]
+    }"#;
+    let fallback =
+        parse_github_release_api_json(without_digest, "biome-win32-x64.exe").expect("api match");
+    assert_eq!(fallback.digest_sha256, None);
+    assert_eq!(
+        fallback.checksum_urls,
+        vec![
+            "https://github.com/biomejs/biome/releases/download/v1.9.4/biome-win32-x64.exe.sha256",
+            "https://github.com/biomejs/biome/releases/download/v1.9.4/SHA256SUMS",
+        ]
+    );
 }

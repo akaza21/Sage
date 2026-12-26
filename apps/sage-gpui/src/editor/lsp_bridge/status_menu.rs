@@ -5,7 +5,7 @@ use sage_lsp::{InstallMethod, LspActivationMode, ServerId, spec_for};
 
 use crate::popover::PopoverAnchor;
 use crate::runtime::{BackendRuntime, LspCatalogEntry};
-use crate::state::{SettingsSection, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{ContextMenu, ContextMenuItem};
 
@@ -103,9 +103,7 @@ impl RenderOnce for LspStatusMenuOverlay {
             cfg_label,
             move |_, cx| {
                 crate::settings::request_editor_languages_tab(cx);
-                cfg_state.update(cx, |s, cx| {
-                    s.open_settings_section(SettingsSection::Editor, cx)
-                });
+                cfg_state.update(cx, |s, cx| s.open_editor_languages_settings(cx));
             },
         )];
         let groups = if primary.is_empty() {

@@ -9,6 +9,8 @@ mod client_protocol;
 pub mod diagnostics;
 pub mod download;
 mod download_archive;
+mod download_github;
+mod download_http;
 pub mod error;
 pub mod lint;
 pub mod manager;

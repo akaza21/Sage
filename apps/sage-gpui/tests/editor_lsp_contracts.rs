@@ -586,6 +586,24 @@ fn contract_gpui_server_stopped_auto_mode_and_external_definitions() {
         })
     });
 
+    // Clicking status bar LSP pill -> "Language Settings…" opens Surface Settings -> Editor -> Languages.
+    let pill = vcx
+        .debug_bounds("editor-status-lsp")
+        .expect("editor-status-lsp pill");
+    vcx.simulate_mouse_down(pill.center(), MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_up(pill.center(), MouseButton::Left, Modifiers::default());
+    wait_ui(&mut vcx, "lsp-settings menu item", |v| {
+        v.debug_bounds("lsp-settings").is_some()
+    });
+    let item = vcx.debug_bounds("lsp-settings").expect("lsp-settings item");
+    vcx.simulate_mouse_down(item.center(), MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_up(item.center(), MouseButton::Left, Modifiers::default());
+    wait_ui(&mut vcx, "Surface Settings -> Editor -> Languages", |v| {
+        state.read_with(v, |s, _| {
+            s.window_mode == WorkbenchWindowMode::Surface && s.settings_page_open()
+        }) && v.debug_bounds("settings-editor-languages-page").is_some()
+    });
+
     rt.lsp().shutdown_all_blocking();
 }
 

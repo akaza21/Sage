@@ -97,7 +97,13 @@ impl NoticeBatch {
         } else {
             let key = path_key(&notice);
             if let Some(&slot) = self.index.get(&key) {
-                self.notices[slot].kind = notice.kind;
+                let existing = self.notices[slot].kind.as_str();
+                if !matches!(
+                    (existing, notice.kind.as_str()),
+                    ("created", "changed") | ("deleted", "changed")
+                ) {
+                    self.notices[slot].kind = notice.kind;
+                }
                 return;
             }
             self.index.insert(key, self.notices.len());
@@ -279,6 +285,11 @@ mod tests {
             notice("root-a", "src/lib.rs", "changed"),
             notice("root-a", "src/main.rs", "changed"),
             notice("root-b", "src/main.rs", "deleted"),
+            notice("root-b", "src/main.rs", "changed"),
+            notice("root-b", "src/recreated.rs", "deleted"),
+            notice("root-b", "src/recreated.rs", "created"),
+            notice("root-b", "src/removed.rs", "changed"),
+            notice("root-b", "src/removed.rs", "deleted"),
             notice("root-a", "target", "created"),
             notice("root-a", "target", IGNORED_KIND),
             notice("root-a", "target", IGNORED_KIND),
@@ -286,9 +297,11 @@ mod tests {
         assert_eq!(
             batch.take().notices,
             [
-                notice("root-a", "src/main.rs", "changed"),
+                notice("root-a", "src/main.rs", "created"),
                 notice("root-a", "src/lib.rs", "changed"),
                 notice("root-b", "src/main.rs", "deleted"),
+                notice("root-b", "src/recreated.rs", "created"),
+                notice("root-b", "src/removed.rs", "deleted"),
                 notice("root-a", "target", "created"),
                 notice("root-a", "target", IGNORED_KIND),
             ]
