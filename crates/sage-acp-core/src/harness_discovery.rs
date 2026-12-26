@@ -23,8 +23,12 @@ pub use binary_cache::{
     BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, now_epoch_ms, read_binary_identity,
     write_json_atomic,
 };
-pub use candidates::{find_local_executable_in_path, look_for_installed_harnesses};
+pub use candidates::{
+    find_local_executable_in_path, look_for_installed_harnesses, path_candidates_for_basename,
+};
 pub use claude::cached_sha256_file;
+#[cfg(any(test, feature = "test-support"))]
+pub use claude::sha256_file;
 pub use display_versions::{
     DisplayVersionCache, discover_installed_harness_presence_with_overrides,
     enrich_installed_harness_versions_each_with_sources, installed_programs,
@@ -38,8 +42,10 @@ pub use unix_roots::{
     discover_nvm_node_bins, unix_known_install_roots, unix_node_candidate_roots,
     unix_npm_global_roots,
 };
-use validation::authentic_harness_file as validate_harness_file;
-pub use validation::{clean_display_path, is_local_probe_root, validate_override_file};
+pub use validation::{
+    authentic_harness_file, authentic_regular_file, clean_display_path, is_local_probe_root,
+    validate_override_file,
+};
 use version_probe::run_version_command;
 pub use windows_claude::discover_windows_claude_desktop_bundle;
 
@@ -47,10 +53,6 @@ pub const PATH_BYTES_MAX: usize = 32 * 1024;
 pub const PI_PACKAGE: &str = "@earendil-works/pi-coding-agent";
 pub(crate) const PI_LEGACY_PACKAGE: &str = "@mariozechner/pi-coding-agent";
 pub(crate) const KNOWN_INSTALL_ROOT_CAP: usize = 24;
-pub(crate) const VERSION_OUTPUT_BYTES_MAX: usize = 16 * 1024;
-pub(crate) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const VERSION_REAP_TIMEOUT: Duration = Duration::from_millis(250);
-pub(crate) const VERSION_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessExecutable {
@@ -227,19 +229,6 @@ pub fn known_harness_id_for_binding(binding_id: &str) -> Option<&'static str> {
         .map(|spec| spec.id)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HarnessVersion {
-    major: u32,
-    minor: u32,
-    patch: u32,
-}
-
-impl std::fmt::Display for HarnessVersion {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiscoverySource {
     Override,
@@ -266,14 +255,10 @@ pub struct ProbeLimits {
 
 impl ProbeLimits {
     pub const PRODUCTION: Self = Self {
-        command_deadline: VERSION_TIMEOUT,
-        reap_deadline: VERSION_REAP_TIMEOUT,
-        output_bytes_max: VERSION_OUTPUT_BYTES_MAX,
+        command_deadline: Duration::from_secs(10),
+        reap_deadline: Duration::from_millis(250),
+        output_bytes_max: 16 * 1024,
     };
-}
-
-pub fn authentic_harness_file(path: &Path, expected_basename: &str) -> bool {
-    validate_harness_file(path, expected_basename)
 }
 
 pub fn claude_sdk_executable(launcher: &Path) -> Option<PathBuf> {
@@ -285,22 +270,9 @@ pub fn claude_sdk_executable(launcher: &Path) -> Option<PathBuf> {
         || launcher
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
-    (native && validation::authentic_regular_file(launcher))
+    (native && authentic_regular_file(launcher))
         .then(|| launcher.canonicalize().ok())
         .flatten()
-}
-
-pub fn authentic_regular_file(path: &Path) -> bool {
-    validation::authentic_regular_file(path)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn sha256_file(path: &Path) -> Option<String> {
-    claude::sha256_file(path)
-}
-
-pub fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
-    candidates::path_candidates_for_basename(expected_basename)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,14 +297,17 @@ pub(crate) fn probe_target_for_source(
         || validation::expected_basenames(harness)
             .iter()
             .any(|basename| executable.file_name() == Some(std::ffi::OsStr::new(basename)));
-    (expected && validation::authentic_regular_file(executable))
-        .then_some(Cow::Borrowed(executable))
+    (expected && authentic_regular_file(executable)).then_some(Cow::Borrowed(executable))
 }
 
 pub fn revalidate_harness_version(id: &str, executable: &Path) -> Option<String> {
     let spec = known_harness_spec(id)?;
     let target = probe_target_for_source(spec.executable, executable, true)?;
-    let output = run_version_command(&target, spec.launch_env, ProbeLimits::PRODUCTION)?;
+    probe_version(spec, &target)
+}
+
+pub(crate) fn probe_version(spec: &KnownHarnessSpec, target: &Path) -> Option<String> {
+    let output = run_version_command(target, spec.launch_env, ProbeLimits::PRODUCTION)?;
     parse_harness_display_version(spec.executable, &output.stdout)
         .or_else(|| parse_harness_display_version(spec.executable, &output.stderr))
 }
