@@ -26,7 +26,7 @@ use super::subagent_project::{
 };
 use super::subagent_row::open_as_chat_button;
 use super::turn::render_turn;
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use crate::state::{SAGERUN_PAGE_TURNS, SubagentTranscriptView};
 use crate::theme::SagePalette;
 
@@ -378,7 +378,8 @@ impl SubagentTurns<'_> {
                 resolved_attachments: &[],
                 resolved_attachment_names: &[],
                 turn_items: proj.items.as_slice(),
-                artifact_ctx: Default::default(),
+                html_thumbs: None,
+                narrow_pane: false,
                 annotation_marks: None,
             };
             turn_rows.insert(proj.id.as_str().to_owned(), rows.len());

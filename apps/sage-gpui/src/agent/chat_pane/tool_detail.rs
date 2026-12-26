@@ -8,7 +8,7 @@ use sage_acp_store::{ItemProjection, ToolPresentation};
 
 use super::display_prefs::{default_tool_expanded, is_tool_live};
 use super::folds::{flip_from_default, folds, is_open};
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::fold_icon;
 

@@ -11,7 +11,7 @@ use sage_acp_store::ItemProjection;
 use super::folds::{flip_from_default, fold_body, fold_header, folds, is_open};
 use super::format::work_time;
 use super::text_drawing::CardMarkdown;
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use crate::ui::fold_icon;
 
 pub(super) fn render_thought(

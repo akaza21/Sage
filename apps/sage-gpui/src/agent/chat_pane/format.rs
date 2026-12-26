@@ -1,6 +1,7 @@
 //! Pure transcript formatting & grouping helpers: work durations, 6-line prompt clamping,
 //! relative timestamps, and adjacent tool-call family grouping.
 
+use sage_acp_protocol::contract::SafeText;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{
@@ -15,6 +16,10 @@ const MAX_TURN_FILE_CHANGES: usize = 32;
 const MAX_PROCEED_STEPS: usize = 16;
 const MAX_PROCEED_STEP_CHARS: usize = 180;
 const MAX_PROCEED_PROMPT_BYTES: usize = 2048;
+
+pub(super) fn opt_str<const N: usize>(value: &Option<SafeText<N>>) -> Option<&str> {
+    value.as_ref().map(SafeText::as_str)
+}
 
 /// How long something took. One that never ended counts up to `last_change`.
 pub fn work_time(created_at: i64, terminal_at: Option<i64>, last_change: i64) -> Option<String> {

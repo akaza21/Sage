@@ -19,7 +19,7 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 use sage_ui_model::{SubagentIdentity, SubagentOrigin, SubagentUiState};
 
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use crate::state::SubagentTranscriptRequest;
 use crate::theme::harness_mark;
 use crate::ui::{KeyboardStop as _, Status, status_mark, subagent_status_text};

@@ -14,7 +14,7 @@ use super::display_prefs::default_tool_group_expanded;
 use super::folds::{flip_from_default, folds, is_open};
 use super::format::work_time;
 use super::subagent_row::{SubagentRowProps, is_follow_up, render_subagent_row};
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use crate::ui::{KeyboardStop as _, fold_icon};
 
 pub(super) fn is_grouped_subagent_item(item: &ItemProjection) -> bool {

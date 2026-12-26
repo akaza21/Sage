@@ -7,7 +7,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 
 use super::plan_card::{SwitchModeRowProps, proposed_plan, render_switch_mode_row};
 use super::request_frame::answer_button;
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 
 pub(super) fn render_proposed_plan(
     turn: &sage_acp_store::TurnProjection,

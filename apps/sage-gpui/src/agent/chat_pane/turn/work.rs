@@ -25,7 +25,8 @@ use super::super::plan_card::{
 use super::super::proposed_plan::render_proposed_plan;
 use super::super::subagent_group::is_grouped_subagent_item;
 use super::super::tool_groups::render_tool_group;
-use super::super::turn_items::{TurnRenderCtx, render_working_item};
+use super::super::turn_ctx::TurnRenderCtx;
+use super::super::turn_items::render_working_item;
 use crate::ui::fold_icon;
 
 pub(super) struct TurnWork<'a> {

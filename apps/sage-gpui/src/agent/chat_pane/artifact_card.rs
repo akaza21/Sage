@@ -4,6 +4,7 @@
 mod model;
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use gpui::{
     AnyElement, Context, FontWeight, ImageSource, InteractiveElement as _, IntoElement, ObjectFit,
@@ -22,9 +23,9 @@ pub use self::model::{
     is_hoisted_artifact_card_item, normalize_artifact_kind,
 };
 use super::ChatPane;
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use crate::agent::artifact_surface::{artifact_kind_icon, hash_artifact_text};
-use crate::mermaid::viewers::html_thumb_cache::{HtmlThumbCache, HtmlThumbKey};
+use crate::mermaid::viewers::html_thumb_cache::HtmlThumbKey;
 use crate::runtime::BackendRuntime;
 use crate::state::PendingArtifactFocus;
 
@@ -169,26 +170,23 @@ impl ChatPane {
     }
 }
 
-#[derive(Default)]
-pub(super) struct ArtifactCardRenderCtx<'a> {
-    pub catalog: Option<&'a HashMap<String, ArtifactCardMeta>>,
-    pub thumb_cache: Option<&'a HtmlThumbCache>,
-    pub narrow_pane: bool,
-}
+type SavedArtifacts = HashMap<String, ArtifactCardMeta>;
 
-static EMPTY_META: std::sync::OnceLock<HashMap<String, ArtifactCardMeta>> =
-    std::sync::OnceLock::new();
+static NOTHING_SAVED: LazyLock<SavedArtifacts> = LazyLock::new(HashMap::new);
 
-fn meta_map<'a>(ctx: &'a ArtifactCardRenderCtx<'a>) -> &'a HashMap<String, ArtifactCardMeta> {
-    ctx.catalog
-        .unwrap_or_else(|| EMPTY_META.get_or_init(HashMap::new))
+fn saved_artifacts<'a>(ctx: &TurnRenderCtx<'a>) -> &'a SavedArtifacts {
+    if ctx.read_only {
+        &NOTHING_SAVED
+    } else {
+        ctx.pane_ref.artifact_card_cache.entries()
+    }
 }
 
 pub(super) fn render_inline_artifact_card(
     item: &ItemProjection,
     ctx: &TurnRenderCtx<'_>,
 ) -> Option<AnyElement> {
-    let model = extract_artifact_card_model(item, meta_map(&ctx.artifact_ctx))?;
+    let model = extract_artifact_card_model(item, saved_artifacts(ctx))?;
     Some(render_card(item.id.as_str(), &model, ctx))
 }
 
@@ -201,7 +199,7 @@ pub(super) fn render_turn_artifact_cards(
     let ids = ids.filter(|id| vm.final_answer_id.as_ref() != Some(*id));
     let items = ids.filter_map(|id| by_id.get(id.as_str()).map(|&(_, item)| item));
     let items: Vec<&ItemProjection> = items.collect();
-    collect_turn_artifact_cards(&items, meta_map(&ctx.artifact_ctx))
+    collect_turn_artifact_cards(&items, saved_artifacts(ctx))
         .into_iter()
         .map(|(item, model)| render_card(item.id.as_str(), &model, ctx))
         .collect()
@@ -225,9 +223,7 @@ fn render_card_lead(
                         content_hash: hash,
                         is_dark: p.is_dark,
                     };
-                    ctx.artifact_ctx
-                        .thumb_cache
-                        .and_then(|c| c.card_thumb(&key))
+                    ctx.html_thumbs.and_then(|c| c.card_thumb(&key))
                 })
         })
         .flatten();
@@ -349,7 +345,7 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(3.0))
-                    .when(!ctx.artifact_ctx.narrow_pane, |r| {
+                    .when(!ctx.narrow_pane, |r| {
                         r.child(
                             div()
                                 .text_size(px(11.5))

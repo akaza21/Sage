@@ -1,80 +1,27 @@
 //! One item of a turn, and the text of an answer.
 
-use std::sync::Arc;
-
-use gpui::{
-    AnyElement, Div, Entity, Hsla, Image, IntoElement, ParentElement as _, Styled as _, div,
-};
+use gpui::{AnyElement, Hsla, IntoElement, div};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
-use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_ui_model::SubagentUiState;
-use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::annotations::ScopedAnnotationMarks;
 use super::approval_ui::render_resolved_permission_pill;
-use super::artifact_card::ArtifactCardRenderCtx;
-use super::cards::{opt_str, render_tool_item};
+use super::cards::render_tool_item;
 use super::error_format::format_turn_error_for_harness;
-use super::find_cache::FindMatch;
-use super::format::work_time;
-use super::image_cache::CollectedImage;
+use super::format::{opt_str, work_time};
 use super::images_strip::images_sent_with;
 use super::items::render_info_pill;
 use super::md_view::FindHighlight;
-use super::shimmer::render_shimmer_text;
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::thought::render_thought;
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
+use super::turn_ctx::TurnRenderCtx;
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::ChatMarkdown;
 use crate::theme::SagePalette;
-
-/// What every part of a turn needs to draw itself.
-pub(super) struct TurnRenderCtx<'a> {
-    pub pane_ref: &'a ChatPane,
-    pub pane: &'a Entity<ChatPane>,
-    pub palette: &'a SagePalette,
-    pub chat_id: Option<&'a str>,
-    pub harness_id: Option<&'a str>,
-    pub harness_brand: Option<HarnessBrand>,
-    pub harness_display_name: Option<&'a str>,
-    pub author: Option<&'a HarnessDefinition>,
-    pub chat_running: bool,
-    pub is_latest_turn: bool,
-    pub read_only: bool,
-    pub access_is_read_only: bool,
-    pub auth_recovered: bool,
-    pub hide_user_bubble: bool,
-    pub base_item_idx: usize,
-    pub active_find: Option<FindMatch>,
-    pub find_query: Option<&'a str>,
-    pub shimmer_phase: f32,
-    pub transcript_display: TranscriptDisplayPrefs,
-    pub turn_actions: super::turn_actions::TurnMessageActions,
-    pub viewed_images: &'a [CollectedImage],
-    pub resolved_images: &'a [Option<Arc<Image>>],
-    pub resolved_attachments: &'a [Option<Arc<Image>>],
-    pub resolved_attachment_names: &'a [Option<String>],
-    pub turn_items: &'a [ItemProjection],
-    pub artifact_ctx: ArtifactCardRenderCtx<'a>,
-    pub annotation_marks: Option<&'a ScopedAnnotationMarks>,
-}
-
-impl TurnRenderCtx<'_> {
-    /// `text` in `color`, with light moving over it while `live`.
-    pub(super) fn moving_text(&self, text: &str, live: bool, color: Hsla) -> Div {
-        div().text_color(color).child(render_shimmer_text(
-            text,
-            live,
-            self.shimmer_phase,
-            color,
-            self.palette,
-        ))
-    }
-}
 
 pub(super) fn render_working_item(
     item: &ItemProjection,

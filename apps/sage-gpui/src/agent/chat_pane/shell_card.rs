@@ -10,8 +10,8 @@ use sage_acp_core::collapse_windows_path_backslashes;
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::ToolPresentation;
 
-use super::cards::opt_str;
 use super::display_prefs::shell_error_line;
+use super::format::opt_str;
 use super::format::{is_mcp_tool_label, strip_leading_shell_prompt, strip_mcp_prefix};
 use super::tool_detail::{ToolRow, filled, render_tool_io_drawer};
 use super::tool_wording::tool_state_word;

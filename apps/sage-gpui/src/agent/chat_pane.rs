@@ -69,6 +69,7 @@ mod tool_wording;
 mod transcript;
 mod turn;
 pub(super) mod turn_actions;
+mod turn_ctx;
 mod turn_items;
 mod turn_window;
 mod user_bubble;

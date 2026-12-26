@@ -10,13 +10,12 @@ use sage_acp_store::ItemContent;
 use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
-use super::artifact_card::ArtifactCardRenderCtx;
 use super::find_cache::FindMatch;
 use super::folded_attempts::compute_retry_folding;
 use super::folds::{flip, fold_header, folds};
 use super::image_cache::ResolvedTurnMedia;
 use super::turn::render_turn;
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use super::turn_window::{TurnFrame, render_resting_turn};
 use crate::state::{LoadedChat, WorkbenchState, is_edit_made, resolve_harness_id_for_binding};
 use crate::theme::SagePalette;
@@ -301,11 +300,8 @@ pub(super) fn render_chronological_turn_rows(
             resolved_attachments: &args.media.attachments[idx],
             resolved_attachment_names: &args.media.attachment_names[idx],
             turn_items: proj.items.as_slice(),
-            artifact_ctx: ArtifactCardRenderCtx {
-                catalog: Some(pane_ref.artifact_card_cache.entries()),
-                thumb_cache: Some(&args.state_snap.html_thumb_cache),
-                narrow_pane,
-            },
+            html_thumbs: Some(&args.state_snap.html_thumb_cache),
+            narrow_pane,
             annotation_marks: citation_marks.as_ref(),
         }
     };

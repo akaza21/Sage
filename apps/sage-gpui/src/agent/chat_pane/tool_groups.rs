@@ -12,7 +12,7 @@ use super::display_prefs::{
 use super::folds::{flip_from_default, fold_body, fold_header, folds, is_open};
 use super::format::{ToolFamily, ToolRunGroup};
 use super::subagent_row::render_mark_stack;
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use crate::ui::fold_icon;
 
 pub(super) fn render_tool_group(

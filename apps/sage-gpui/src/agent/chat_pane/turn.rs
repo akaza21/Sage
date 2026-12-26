@@ -27,7 +27,7 @@ use super::images_strip::{ViewedImagesProps, images_sent_with, render_viewed_ima
 use super::items::{AnswerFooter, render_answer_footer};
 use super::shimmer::render_working_turn_indicator;
 use super::subagent_group::render_turn_subagents;
-use super::turn_items::TurnRenderCtx;
+use super::turn_ctx::TurnRenderCtx;
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::theme::{SagePalette, harness_mark};
 

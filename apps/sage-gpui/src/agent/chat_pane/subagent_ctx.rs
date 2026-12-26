@@ -13,7 +13,7 @@ use sage_ui_model::{
     resolve_subagent_child_binding,
 };
 
-use super::super::cards::opt_str;
+use super::super::format::opt_str;
 use super::super::format::work_time;
 use super::super::tool_detail::ToolRow;
 use super::{SubagentRowProps, is_follow_up, render_subagent_row};

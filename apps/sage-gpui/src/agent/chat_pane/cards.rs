@@ -1,10 +1,10 @@
 //! Picks the row or card of one tool call.
 
 use gpui::{AnyElement, IntoElement as _, div};
-use sage_acp_protocol::contract::SafeText;
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 
 use super::artifact_card::render_inline_artifact_card;
+use super::format::opt_str;
 use super::plan_card::{SwitchModeRowProps, plan_request, render_switch_mode_row};
 use super::shell_card::render_shell_row;
 use super::subagent_row::render_subagent_tool_item;
@@ -12,11 +12,7 @@ use super::tool_detail::{ToolRow, filled};
 use super::tool_extra::render_think_row;
 use super::tool_net_rows::{render_mcp_row, render_other_row, render_web_row};
 use super::tool_rows::{render_file_tool_row, render_search_row};
-use super::turn_items::TurnRenderCtx;
-
-pub(super) fn opt_str<const N: usize>(value: &Option<SafeText<N>>) -> Option<&str> {
-    value.as_ref().map(SafeText::as_str)
-}
+use super::turn_ctx::TurnRenderCtx;
 
 pub(super) fn render_tool_item(item: &ItemProjection, ctx: &TurnRenderCtx<'_>) -> AnyElement {
     let ItemContent::ToolCall {
