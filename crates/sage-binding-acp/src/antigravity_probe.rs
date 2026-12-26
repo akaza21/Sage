@@ -2,9 +2,9 @@ use std::{
     ffi::OsString,
     fs,
     io::Read,
-    path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::{Mutex, mpsc},
+    path::PathBuf,
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{Mutex, MutexGuard, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -18,9 +18,9 @@ use sage_acp_core::{
 };
 use sage_core::sync::lock;
 #[cfg(unix)]
-use sage_process::process_group::ProcessGroup;
+use sage_process::process_group::ProcessGroup as ContainedTree;
 #[cfg(windows)]
-use sage_process::process_tree::ProcessTree;
+use sage_process::process_tree::ProcessTree as ContainedTree;
 
 use super::{
     AdmittedStandardAcpBinding, antigravity_models::parse_models_output,
@@ -59,68 +59,58 @@ static PROBED: Mutex<ModelsCacheState> = Mutex::new(ModelsCacheState {
 });
 static PROBING: Mutex<()> = Mutex::new(());
 
-fn ensure_loaded(state: &mut ModelsCacheState) {
-    if state.loaded {
-        return;
-    }
-    state.loaded = true;
-    let Some(path) = state.persist_path.as_ref() else {
-        return;
-    };
-    if let Ok(raw) = fs::read_to_string(path)
-        && let Ok(list) = serde_json::from_str::<Vec<PersistedModelsEntry>>(&raw)
-    {
-        state.entries = list.into_iter().take(MAX_CACHED_BINDINGS).collect();
+impl ModelsCacheState {
+    fn persist(&self) {
+        if let Some(path) = &self.persist_path
+            && let Ok(json) = serde_json::to_string(&self.entries)
+        {
+            write_json_atomic(path, &json);
+        }
     }
 }
 
-fn persist_cache(state: &ModelsCacheState) {
-    let Some(path) = state.persist_path.as_ref() else {
-        return;
-    };
-    if let Ok(json) = serde_json::to_string(
-        &state
-            .entries
-            .iter()
-            .take(MAX_CACHED_BINDINGS)
-            .collect::<Vec<_>>(),
-    ) {
-        write_json_atomic(path, &json);
+fn loaded_cache() -> MutexGuard<'static, ModelsCacheState> {
+    let mut state = lock(&PROBED);
+    if !std::mem::replace(&mut state.loaded, true)
+        && let Some(path) = &state.persist_path
+        && let Ok(raw) = fs::read_to_string(path)
+        && let Ok(mut list) = serde_json::from_str::<Vec<PersistedModelsEntry>>(&raw)
+    {
+        list.truncate(MAX_CACHED_BINDINGS);
+        state.entries = list;
     }
+    state
 }
 
 /// Configures the persisted binary-identity cache path for `agy models` (`T5`).
 pub fn configure_antigravity_models_cache_path(path: PathBuf) {
     let mut state = lock(&PROBED);
     if state.persist_path.as_ref() != Some(&path) {
-        state.persist_path = Some(path);
-        state.loaded = false;
-        state.entries.clear();
+        *state = ModelsCacheState {
+            persist_path: Some(path),
+            ..ModelsCacheState::default()
+        };
     }
 }
 
-pub(crate) fn invalidate_models_cache(_digest: [u8; 32]) {
+pub(crate) fn invalidate_models_cache() {
     let mut state = lock(&PROBED);
     state.loaded = true;
     if !state.entries.is_empty() {
         state.entries.clear();
-        persist_cache(&state);
+        state.persist();
     }
 }
 
 fn lookup_cached(id: &BinaryFileIdentity) -> Option<Option<Vec<ModelOption>>> {
-    let mut state = lock(&PROBED);
-    ensure_loaded(&mut state);
-    let entry = state.entries.iter().find(|e| &e.id == id)?;
-    if let Some(models) = entry.models.as_ref() {
-        return Some(Some(models.clone()));
-    }
-    if let Some(at) = entry.failed_at_ms
-        && now_epoch_ms().saturating_sub(at) < BINARY_PROBE_FAILURE_BACKOFF_MS
-    {
-        return Some(None);
-    }
-    None
+    let state = loaded_cache();
+    let entry = state.entries.iter().find(|entry| entry.id == *id)?;
+    let failed_recently = || {
+        entry
+            .failed_at_ms
+            .is_some_and(|at| now_epoch_ms().saturating_sub(at) < BINARY_PROBE_FAILURE_BACKOFF_MS)
+    };
+    (entry.models.is_some() || failed_recently()).then(|| entry.models.clone())
 }
 
 pub(crate) fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
@@ -136,35 +126,25 @@ fn probe_models(
     binding: &AdmittedStandardAcpBinding,
     id: &BinaryFileIdentity,
 ) -> Option<Vec<ModelOption>> {
-    if binding.revalidate().is_err() {
-        return None;
-    }
-    let environment = binding_environment(binding);
-    let started = run_probe_command(
-        &binding.candidate().runtime.path,
-        &[OsString::from("models")],
-        &environment,
-        PROBE_TIMEOUT,
-    );
-    let was_started = started.is_some();
-    let probed = started
-        .flatten()
+    binding.revalidate().ok()?;
+    let output = run_probe(binding, &["models"], PROBE_TIMEOUT);
+    let was_started = !matches!(output, ProbeOutput::Failed);
+    let probed = output
+        .success()
         .map(|bytes| parse_models_output(&bytes))
         .filter(|list| !list.is_empty());
-    let entry = PersistedModelsEntry {
+    let mut state = loaded_cache();
+    state.entries.retain(|entry| entry.id != *id);
+    if state.entries.len() >= MAX_CACHED_BINDINGS {
+        state.entries.remove(0);
+    }
+    state.entries.push(PersistedModelsEntry {
         id: id.clone(),
         models: probed.clone(),
         failed_at_ms: probed.is_none().then(now_epoch_ms),
         was_started,
-    };
-    let mut state = lock(&PROBED);
-    ensure_loaded(&mut state);
-    state.entries.retain(|e| &e.id != id);
-    if state.entries.len() >= MAX_CACHED_BINDINGS {
-        state.entries.remove(0);
-    }
-    state.entries.push(entry);
-    persist_cache(&state);
+    });
+    state.persist();
     probed
 }
 
@@ -178,12 +158,7 @@ pub fn binding_environment(binding: &AdmittedStandardAcpBinding) -> Vec<(OsStrin
 }
 
 pub fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf> {
-    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    let path = environment
-        .iter()
-        .find(|(name, _)| name == key)
-        .map(|(_, value)| PathBuf::from(value))
-        .filter(|path| path.is_absolute() && path.is_dir())?;
+    let path = sage_acp_core::profile_directory(environment)?;
     #[cfg(windows)]
     if !matches!(
         path.components().next(),
@@ -200,179 +175,127 @@ pub fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf
 
 pub(super) enum ProbeOutput {
     Success(Vec<u8>),
-    NonZero { stdout: Vec<u8>, stderr: Vec<u8> },
-    TimedOut { stdout: Vec<u8>, stderr: Vec<u8> },
+    Unsuccessful { stdout: Vec<u8>, stderr: Vec<u8> },
     Failed,
 }
 
-pub(super) fn run_probe_with_stderr(
-    executable: &Path,
-    args: &[OsString],
-    environment: &[(OsString, OsString)],
+impl ProbeOutput {
+    pub(super) fn success(self) -> Option<Vec<u8>> {
+        match self {
+            Self::Success(bytes) => Some(bytes),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn run_probe(
+    binding: &AdmittedStandardAcpBinding,
+    args: &[&str],
     timeout: Duration,
 ) -> ProbeOutput {
-    let Some(cwd) = profile_directory(environment) else {
-        return ProbeOutput::Failed;
-    };
-    let Some(mut spawned) = spawn_contained(executable, args, environment, &cwd, false, true)
+    let args = args.iter().map(OsString::from).collect::<Vec<_>>();
+    let Some(mut spawned) = ContainedChild::spawn(binding, &args, Stdio::null(), Stdio::piped())
     else {
         return ProbeOutput::Failed;
     };
-    let (Some(stdout), Some(stderr)) = (spawned.child.stdout.take(), spawned.child.stderr.take())
-    else {
+    let child = &mut spawned.child;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return ProbeOutput::Failed;
     };
-    let (stdout_tx, stdout_rx) = mpsc::sync_channel(1);
-    let (stderr_tx, stderr_rx) = mpsc::sync_channel(1);
-    thread::spawn(move || {
-        let _ = stdout_tx.send(read_bounded(stdout, PROBE_OUTPUT_BYTES_MAX));
-    });
-    thread::spawn(move || {
-        let _ = stderr_tx.send(read_bounded(stderr, PROBE_OUTPUT_BYTES_MAX));
-    });
+    let (stdout, stderr) = (read_aside(stdout), read_aside(stderr));
     let deadline = Instant::now() + timeout;
-    let Some(status) = wait_before(&mut spawned.child, deadline) else {
-        // Drop `spawned` directly without pre-killing the child so `reap_contained`
-        // terminates the entire Unix process group / Windows Job Object cleanly.
+    let Some(status) = wait_before(child, deadline) else {
+        // Drop `spawned` without killing the child first, so that its drop ends
+        // the entire Unix process group / Windows Job Object cleanly.
         drop(spawned);
-        let drain = Duration::from_millis(250);
-        let stdout = stdout_rx
-            .recv_timeout(drain)
-            .ok()
-            .map(|(b, _)| b)
-            .unwrap_or_default();
-        let stderr = stderr_rx
-            .recv_timeout(drain)
-            .ok()
-            .map(|(b, _)| b)
-            .unwrap_or_default();
-        return ProbeOutput::TimedOut { stdout, stderr };
+        let read = |stream: mpsc::Receiver<(Vec<u8>, bool)>| {
+            let received = stream.recv_timeout(PROBE_REAP_TIMEOUT);
+            received.map(|(bytes, _)| bytes).unwrap_or_default()
+        };
+        return ProbeOutput::Unsuccessful {
+            stdout: read(stdout),
+            stderr: read(stderr),
+        };
     };
-    let out = stdout_rx
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .ok();
-    let err = stderr_rx
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .ok();
-    match (status.success(), out, err) {
-        (true, Some((bytes, false)), _) => ProbeOutput::Success(bytes),
-        (false, Some((stdout, _)), Some((stderr, _))) => ProbeOutput::NonZero { stdout, stderr },
+    let read = |stream: mpsc::Receiver<(Vec<u8>, bool)>| {
+        stream.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    };
+    match (status.success(), read(stdout), read(stderr)) {
+        (true, Ok((bytes, false)), _) => ProbeOutput::Success(bytes),
+        (false, Ok((stdout, _)), Ok((stderr, _))) => ProbeOutput::Unsuccessful { stdout, stderr },
         _ => ProbeOutput::Failed,
     }
 }
-
-pub(super) fn run_probe_command(
-    executable: &Path,
-    args: &[OsString],
-    environment: &[(OsString, OsString)],
-    timeout: Duration,
-) -> Option<Option<Vec<u8>>> {
-    match run_probe_with_stderr(executable, args, environment, timeout) {
-        ProbeOutput::Success(bytes) => Some(Some(bytes)),
-        ProbeOutput::NonZero { .. } | ProbeOutput::TimedOut { .. } => Some(None),
-        ProbeOutput::Failed => None,
-    }
-}
-
-#[cfg(windows)]
-type ContainedTree = ProcessTree;
-#[cfg(unix)]
-type ContainedTree = Option<ProcessGroup>;
 
 pub(super) struct ContainedChild {
     pub(super) child: Child,
     tree: Option<ContainedTree>,
 }
 
-impl Drop for ContainedChild {
-    fn drop(&mut self) {
-        if let Some(tree) = self.tree.take() {
-            reap_contained(&mut self.child, tree, PROBE_REAP_TIMEOUT);
-        }
-    }
-}
-
-pub(super) fn spawn_contained(
-    executable: &Path,
-    args: &[OsString],
-    environment: &[(OsString, OsString)],
-    cwd: &Path,
-    pipe_stdin: bool,
-    pipe_stderr: bool,
-) -> Option<ContainedChild> {
-    let mut command = Command::new(executable);
-    command
-        .args(args)
-        .env_clear()
-        .envs(environment.iter().cloned())
-        .current_dir(cwd)
-        .stdin(if pipe_stdin {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(if pipe_stderr {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-    let mut child = sage_process::spawn::spawn_suspended_std(&mut command).ok()?;
-    #[cfg(windows)]
-    let tree = match ProcessTree::contain_blocking(&child) {
-        Ok(tree) => tree,
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
+impl ContainedChild {
+    pub(super) fn spawn(
+        binding: &AdmittedStandardAcpBinding,
+        args: &[OsString],
+        stdin: Stdio,
+        stderr: Stdio,
+    ) -> Option<Self> {
+        let environment = binding_environment(binding);
+        let mut command = Command::new(&binding.candidate().runtime.path);
+        command
+            .args(args)
+            .current_dir(profile_directory(&environment)?)
+            .env_clear()
+            .envs(environment)
+            .stdin(stdin)
+            .stdout(Stdio::piped())
+            .stderr(stderr);
+        let child = sage_process::spawn::spawn_suspended_std(&mut command).ok()?;
+        #[cfg(windows)]
+        let tree = ContainedTree::contain_blocking(&child);
+        #[cfg(unix)]
+        let tree = ContainedTree::led_by(child.id());
+        let mut contained = Self {
+            child,
+            tree: tree.ok(),
+        };
+        if cfg!(windows) && contained.tree.is_none() {
+            let _ = contained.child.kill();
             return None;
         }
-    };
-    #[cfg(unix)]
-    let tree = ProcessGroup::led_by(child.id()).ok();
-    Some(ContainedChild {
-        child,
-        tree: Some(tree),
-    })
-}
-
-fn reap_contained(child: &mut Child, tree: ContainedTree, grace: Duration) {
-    if wait_before(child, Instant::now() + grace).is_none() {
-        #[cfg(windows)]
-        {
-            let _ = tree.terminate();
-        }
-        #[cfg(unix)]
-        if let Some(group) = tree {
-            group.terminate();
-        }
-        let _ = child.kill();
-        let _ = wait_before(child, Instant::now() + grace);
+        Some(contained)
     }
-    #[cfg(windows)]
-    tree.close();
 }
 
-fn wait_before(child: &mut Child, deadline: Instant) -> Option<std::process::ExitStatus> {
+impl Drop for ContainedChild {
+    fn drop(&mut self) {
+        if wait_before(&mut self.child, Instant::now() + PROBE_REAP_TIMEOUT).is_none() {
+            if let Some(tree) = &self.tree {
+                tree.terminate();
+            }
+            let _ = self.child.kill();
+            wait_before(&mut self.child, Instant::now() + PROBE_REAP_TIMEOUT);
+        }
+    }
+}
+
+fn wait_before(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
             Ok(None) if Instant::now() < deadline => thread::sleep(PROBE_POLL_INTERVAL),
-            Ok(None) | Err(_) => return None,
+            waited => return waited.ok().flatten(),
         }
     }
 }
 
-fn read_bounded(mut stream: impl Read, limit: usize) -> (Vec<u8>, bool) {
-    let mut bytes = Vec::with_capacity(limit.min(8 * 1024));
-    let mut truncated = false;
-    let mut buf = [0_u8; 8 * 1024];
-    while let Ok(read) = stream.read(&mut buf) {
-        if read == 0 {
-            break;
-        }
-        let keep = limit.saturating_sub(bytes.len()).min(read);
-        bytes.extend_from_slice(&buf[..keep]);
-        truncated |= keep < read;
-    }
-    (bytes, truncated)
+fn read_aside(mut stream: impl Read + Send + 'static) -> mpsc::Receiver<(Vec<u8>, bool)> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = (&mut stream)
+            .take(PROBE_OUTPUT_BYTES_MAX as u64)
+            .read_to_end(&mut bytes);
+        let beyond = std::io::copy(&mut stream, &mut std::io::sink());
+        let _ = sender.send((bytes, !matches!(beyond, Ok(0))));
+    });
+    receiver
 }

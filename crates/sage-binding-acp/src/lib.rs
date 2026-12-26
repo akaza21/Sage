@@ -6,6 +6,7 @@ mod antigravity_usage;
 mod auth_probe;
 mod custom;
 mod custom_executable;
+mod discovered;
 mod environment;
 mod handshake;
 mod launch;
@@ -37,7 +38,7 @@ pub use antigravity_usage::{
 };
 
 pub fn invalidate_models_cache(digest: [u8; 32]) {
-    antigravity_probe::invalidate_models_cache(digest);
+    antigravity_probe::invalidate_models_cache();
     antigravity_usage::invalidate_usage_cache(digest);
 }
 pub use auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate};
@@ -45,8 +46,8 @@ pub use custom::{CUSTOM_ACP_POLICY_ID, CustomAcpRegistration, CustomAcpUnavailab
 #[cfg(any(test, feature = "test-support"))]
 pub use custom_executable::write_test_executable;
 pub use custom_executable::{ExecutableRefusal, check_custom_executable};
+pub use discovered::{DiscoveredAgent, DiscoveredRegistration, SignIn};
 pub use handshake::{StandardAcpHandshake, StandardAcpHandshakeError};
-pub(crate) use launch::AcpLaunchAuthority;
 pub use opencode::{
     OPENCODE_BINDING_ID, OpenCodeAdmissionUnavailable, OpenCodeBindingRegistration,
 };

@@ -1,23 +1,16 @@
-use sage_core::sync::lock;
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::{path::Path, sync::Arc};
 
-use sage_acp_protocol::usage::{UsageCell, UsageSnapshot};
-use sage_domain::harness::{ModelOption, OfferedAuthMethod};
-
-use sage_acp_core::ReleaseVersion;
-use sage_acp_core::{Admission, InstalledHarness, authentic_regular_file, cached_sha256_file};
+use sage_acp_core::{ANTIGRAVITY_MIN_VERSION, ReleaseVersion};
+use sage_acp_protocol::usage::{UsageCell, UsageProbeOutcome, UsageSnapshot};
+use sage_domain::harness::ModelOption;
 
 use super::{
-    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpCandidate, admit,
-    antigravity_probe, profile_for,
+    AdmittedStandardAcpBinding, StandardAcpCandidate, admit, antigravity_probe, antigravity_usage,
+    discovered::{DiscoveredAgent, DiscoveredRegistration},
+    profile_for,
 };
 
 pub const ANTIGRAVITY_BINDING_ID: &str = "antigravity-acp";
-
-const NOTICE_CHARS: usize = 480;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AntigravityAdmissionUnavailable {
@@ -35,75 +28,12 @@ pub enum AntigravityAdmissionUnavailable {
     Drift,
 }
 
-#[derive(Debug, Default)]
-struct SignInState {
-    notice: Option<String>,
-    offered_methods: Vec<OfferedAuthMethod>,
-}
-
-pub struct AntigravityBindingRegistration {
-    core: Admission<AdmittedStandardAcpBinding, AntigravityAdmissionUnavailable>,
-    sign_in: Mutex<SignInState>,
-}
-
-impl std::fmt::Debug for AntigravityBindingRegistration {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AntigravityBindingRegistration")
-            .field("core", &self.core)
-            .field("sign_in", &self.sign_in)
-            .finish()
-    }
-}
+pub type AntigravityBindingRegistration = DiscoveredRegistration<AntigravityAdmissionUnavailable>;
 
 impl AntigravityBindingRegistration {
-    pub fn startup() -> Self {
-        Self {
-            core: Admission::new(
-                Err(AntigravityAdmissionUnavailable::DiscoveryPending),
-                AntigravityAdmissionUnavailable::Drift,
-            ),
-            sign_in: Mutex::new(SignInState::default()),
-        }
-    }
-
-    pub fn apply_discovery(&self, discovered: Option<&InstalledHarness>) {
-        self.core.set(
-            discovered
-                .ok_or(AntigravityAdmissionUnavailable::Absent)
-                .and_then(|discovered| {
-                    let version = discovered
-                        .version
-                        .as_deref()
-                        .ok_or(AntigravityAdmissionUnavailable::VersionUnreadable)?;
-                    Self::admit_binary(&discovered.executable, version)
-                }),
-        );
-    }
-
-    pub fn refresh(
-        &self,
-    ) -> Result<Arc<AdmittedStandardAcpBinding>, AntigravityAdmissionUnavailable> {
-        self.core.recheck(|binding| binding.revalidate().is_ok())
-    }
-
-    pub fn is_available(&self) -> bool {
-        self.core.is_available()
-    }
-
-    pub fn admitted(&self) -> Option<Arc<AdmittedStandardAcpBinding>> {
-        self.core.current().ok()
-    }
-
-    pub fn unavailable(&self) -> Option<AntigravityAdmissionUnavailable> {
-        self.core.unavailable()
-    }
-
     pub fn refused_below(&self) -> Option<&'static str> {
-        matches!(
-            self.unavailable(),
-            Some(AntigravityAdmissionUnavailable::VersionUnsupported)
-        )
-        .then_some(sage_acp_core::ANTIGRAVITY_MIN_VERSION)
+        (self.unavailable() == Some(AntigravityAdmissionUnavailable::VersionUnsupported))
+            .then_some(ANTIGRAVITY_MIN_VERSION)
     }
 
     pub fn launch_models(&self, probe: bool) -> Option<Vec<ModelOption>> {
@@ -116,125 +46,67 @@ impl AntigravityBindingRegistration {
     }
 
     pub fn known_probed_usage(&self) -> Option<UsageSnapshot> {
-        let binding = self.admitted()?;
-        super::antigravity_usage::known_usage(&binding)
+        antigravity_usage::known_usage(&*self.admitted()?)
     }
 
-    pub fn probe_usage_outcome(&self) -> sage_acp_protocol::usage::UsageProbeOutcome {
-        let Some(binding) = self.admitted() else {
-            return sage_acp_protocol::usage::UsageProbeOutcome::TransientFailure;
-        };
-        super::antigravity_usage::usage_outcome(&binding)
+    pub fn probe_usage_outcome(&self) -> UsageProbeOutcome {
+        self.admitted()
+            .map_or(UsageProbeOutcome::TransientFailure, |binding| {
+                antigravity_usage::usage_outcome(&binding)
+            })
     }
+}
 
-    pub fn sign_in_notice(&self) -> Option<String> {
-        self.lock_sign_in().notice.clone()
-    }
+impl DiscoveredAgent for AntigravityAdmissionUnavailable {
+    const PENDING: Self = Self::DiscoveryPending;
+    const ABSENT: Self = Self::Absent;
+    const DRIFT: Self = Self::Drift;
 
-    pub fn offered_auth_methods(&self) -> Vec<OfferedAuthMethod> {
-        self.lock_sign_in().offered_methods.clone()
-    }
-
-    pub fn clear_sign_in(&self) {
-        let mut sign_in = self.lock_sign_in();
-        sign_in.notice = None;
-        sign_in.offered_methods.clear();
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn admitted_for_test(executable: &Path, version: &str) -> Self {
-        let binding =
-            Self::admit_binary(executable, version).expect("test Antigravity binary must admit");
-        Self {
-            core: Admission::new(Ok(binding), AntigravityAdmissionUnavailable::Drift),
-            sign_in: Mutex::new(SignInState::default()),
-        }
-    }
-
-    fn admit_binary(
+    fn admit(
         executable: &Path,
-        version: &str,
-    ) -> Result<Arc<AdmittedStandardAcpBinding>, AntigravityAdmissionUnavailable> {
-        let profile =
-            profile_for("antigravity").ok_or(AntigravityAdmissionUnavailable::CandidateInvalid)?;
-        let normalized_version =
-            normalize_version(version).ok_or(AntigravityAdmissionUnavailable::VersionUnreadable)?;
-        let parsed = ReleaseVersion::parse(&normalized_version)
-            .ok_or(AntigravityAdmissionUnavailable::VersionUnreadable)?;
-        let minimum = ReleaseVersion::parse(sage_acp_core::ANTIGRAVITY_MIN_VERSION)
-            .ok_or(AntigravityAdmissionUnavailable::CandidateInvalid)?;
+        version: Option<&str>,
+    ) -> Result<Arc<AdmittedStandardAcpBinding>, Self> {
+        let profile = profile_for("antigravity").ok_or(Self::CandidateInvalid)?;
+        let version = version.map(bare_version).ok_or(Self::VersionUnreadable)?;
+        let parsed = ReleaseVersion::parse(version).ok_or(Self::VersionUnreadable)?;
+        let minimum =
+            ReleaseVersion::parse(ANTIGRAVITY_MIN_VERSION).ok_or(Self::CandidateInvalid)?;
         if parsed < minimum {
-            return Err(AntigravityAdmissionUnavailable::VersionUnsupported);
+            return Err(Self::VersionUnsupported);
         }
-        if !profile.version_shape.accepts(&normalized_version) {
-            return Err(AntigravityAdmissionUnavailable::VersionUnreadable);
+        if !profile.version_shape.accepts(version) {
+            return Err(Self::VersionUnreadable);
         }
-        let canonical = executable
+        executable
             .canonicalize()
-            .map_err(|_| AntigravityAdmissionUnavailable::CandidateInvalid)?;
-        if !authentic_regular_file(&canonical) {
-            return Err(AntigravityAdmissionUnavailable::CandidateInvalid);
-        }
-        let metadata = std::fs::metadata(&canonical)
-            .map_err(|_| AntigravityAdmissionUnavailable::CandidateInvalid)?;
-        let sha256 = cached_sha256_file(&canonical)
-            .ok_or(AntigravityAdmissionUnavailable::CandidateInvalid)?;
-        let candidate = StandardAcpCandidate {
-            runtime: StandardAcpArtifact {
-                path: canonical,
-                sha256,
-                byte_len: metadata.len(),
-            },
-            reported_version: normalized_version,
-        };
-        admit(profile, candidate).map_err(|_| AntigravityAdmissionUnavailable::CandidateInvalid)
+            .ok()
+            .and_then(|path| StandardAcpCandidate::measure(path, version))
+            .and_then(|candidate| admit(profile, candidate).ok())
+            .ok_or(Self::CandidateInvalid)
     }
 
-    fn lock_sign_in(&self) -> std::sync::MutexGuard<'_, SignInState> {
-        lock(&self.sign_in)
-    }
-}
-
-fn normalize_version(version: &str) -> Option<String> {
-    let trimmed = version.trim();
-    let stripped = trimmed
-        .strip_prefix("agy ")
-        .or_else(|| trimmed.strip_prefix("antigravity "))
-        .unwrap_or(trimmed);
-    (!stripped.is_empty()).then(|| stripped.to_owned())
-}
-
-impl super::StandardAcpBindingSource for AntigravityBindingRegistration {
-    fn refresh_binding(&self) -> Option<Arc<AdmittedStandardAcpBinding>> {
-        self.refresh().ok()
-    }
-
-    fn record_sign_in(&self, notice: &str) {
-        let notice: String = notice.chars().take(NOTICE_CHARS).collect();
-        self.lock_sign_in().notice = Some(notice);
-    }
-
-    fn record_sign_in_methods(&self, methods: Vec<OfferedAuthMethod>) {
-        self.lock_sign_in().offered_methods = methods;
-    }
-
-    fn session_ready(&self) {
-        self.clear_sign_in();
-    }
-
-    fn usage_cell(&self) -> Option<Arc<UsageCell>> {
+    fn usage_cell(registration: &AntigravityBindingRegistration) -> Option<Arc<UsageCell>> {
         let cell = Arc::new(UsageCell::default());
-        if let Some(snapshot) = self.known_probed_usage() {
+        if let Some(snapshot) = registration.known_probed_usage() {
             cell.replace(snapshot);
         }
         Some(cell)
     }
 }
 
+fn bare_version(version: &str) -> &str {
+    let version = version.trim();
+    ["agy ", "antigravity "]
+        .iter()
+        .find_map(|name| version.strip_prefix(name))
+        .unwrap_or(version)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::custom_executable::write_test_executable;
+    use sage_acp_core::InstalledHarness;
 
     fn temp_dir(label: &str) -> std::path::PathBuf {
         let dir = sage_test_support::test_paths::temp_dir()

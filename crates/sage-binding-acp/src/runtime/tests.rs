@@ -298,11 +298,9 @@ fn multiple_agent_auth_methods_refuse_without_guessing_and_record_offered_method
         detail.offered_auth_methods()[0].description.as_deref(),
         Some("Personal account")
     );
-    assert_eq!(fixture.registration.offered_auth_methods().len(), 3);
-    assert_eq!(
-        fixture.registration.offered_auth_methods()[2].terminal_args,
-        ["--login"]
-    );
+    let (_, recorded) = fixture.registration.sign_in.recorded();
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[2].terminal_args, ["--login"]);
 }
 
 #[test]

@@ -163,7 +163,8 @@ fn custom_acp_lifecycle_and_persisted_binding_restoration() {
     reg.apply_custom_acp_agents(&[make("custom-acp-12", &absent), make("custom-acp-1", &exe)]);
     reg.custom_acp("custom-acp-1")
         .unwrap()
-        .record_sign_in("Team sign-in.");
+        .sign_in
+        .record("Team sign-in.", Vec::new());
     let defs = cat.definitions();
     let custom: Vec<_> = defs.iter().filter(|d| d.source == "custom").collect();
     assert_eq!(custom.len(), 2);

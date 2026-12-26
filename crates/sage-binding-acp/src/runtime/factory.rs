@@ -2,21 +2,32 @@ use std::{path::PathBuf, sync::Arc};
 
 use sage_acp_core::{AdapterRuntimeError, McpAdmission, NativeRuntime, RuntimeFactory};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+use sage_domain::harness::OfferedAuthMethod;
 use sage_project::ProjectRootAuthority;
 
 use super::{
-    super::{AdmittedStandardAcpBinding, binding_environment, profile_directory},
+    super::{AdmittedStandardAcpBinding, SignIn, binding_environment, profile_directory},
     StandardAcpRuntime,
 };
 
 pub trait StandardAcpBindingSource: Send + Sync {
     fn refresh_binding(&self) -> Option<Arc<AdmittedStandardAcpBinding>>;
 
-    fn record_sign_in(&self, _notice: &str) {}
+    fn sign_in(&self) -> Option<&SignIn> {
+        None
+    }
 
-    fn record_sign_in_methods(&self, _methods: Vec<sage_domain::harness::OfferedAuthMethod>) {}
+    fn record_sign_in(&self, notice: &str, methods: Vec<OfferedAuthMethod>) {
+        if let Some(sign_in) = self.sign_in() {
+            sign_in.record(notice, methods);
+        }
+    }
 
-    fn session_ready(&self) {}
+    fn session_ready(&self) {
+        if let Some(sign_in) = self.sign_in() {
+            sign_in.clear();
+        }
+    }
 
     fn usage_cell(&self) -> Option<Arc<sage_acp_protocol::usage::UsageCell>> {
         None

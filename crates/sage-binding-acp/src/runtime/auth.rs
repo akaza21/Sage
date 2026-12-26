@@ -158,8 +158,7 @@ impl StandardAcpRuntime {
     fn refuse_sign_in(&mut self) -> Result<AdapterBatch, AdapterRuntimeError> {
         let notice = self.sign_in.notice(self.profile.agent_label);
         let offered = self.sign_in.methods.clone();
-        self.source.record_sign_in(&notice);
-        self.source.record_sign_in_methods(offered.clone());
+        self.source.record_sign_in(&notice, offered.clone());
         self.refusal_detail = RefusalDetail::with_auth_methods(
             Some(&notice),
             Some(self.profile.remediation),
