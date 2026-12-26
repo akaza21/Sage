@@ -1,7 +1,6 @@
 pub mod artifacts_mcp;
 mod attached_context;
 mod attached_context_artifact;
-mod bindings;
 mod chat_queue;
 mod delegation;
 mod error;

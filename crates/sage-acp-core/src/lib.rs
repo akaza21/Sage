@@ -30,6 +30,7 @@ mod native_probe;
 mod node_engine;
 mod open_replies;
 mod or_adapter_error;
+mod owner_channel;
 mod package_manifest;
 mod payload;
 mod pending_change;
@@ -68,8 +69,7 @@ pub use access_policy::{
     CODEX_REFUSES_EDITS, CODEX_REFUSES_EDITS_START, CODEX_REVIEWS_EDITS, HarnessTurnAccessRegistry,
     NativeAccessMode, ResolvedTurnAccess, Unavailable, admitted_modes, asks_for_workspace_edits,
     child_can_use, codex_offers_asking, effective_among, hold_back_codex_asking,
-    native_access_modes, plans_in_read_only, resolve_turn_among, session_mode, turn_among,
-    usable_saved_mode,
+    native_access_modes, plans_in_read_only, resolve_turn_among, session_mode, usable_saved_mode,
 };
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
@@ -113,9 +113,9 @@ pub use command_list::placement::{
 };
 pub use command_list::surface::{panel, update_commands};
 pub use command_list::{
-    AvailableCommand, CommandChannel, CommandDispatch, CommandList, CommandMark, CommandNoticeSink,
-    CommandPanel, CommandSource, CommandSourceInfo, CommandState, CommandsChangedV1,
-    MAX_COMMAND_BYTES, MAX_COMMANDS, wire_text,
+    AvailableCommand, CommandChannel, CommandDispatch, CommandList, CommandMark, CommandPanel,
+    CommandSource, CommandSourceInfo, CommandState, ListedCommands, MAX_COMMAND_BYTES,
+    MAX_COMMANDS, wire_text,
 };
 pub use command_summary::{
     CommandSummaryError, collapse_windows_path_backslashes, command_with_note,
@@ -124,9 +124,7 @@ pub use command_summary::{
     sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
     sanitize_permission_cwd,
 };
-pub use config_channel::{
-    ChoiceRecorder, ConfigChannel, ConfigChannelError, NoticeSink, SnapshotRecorder,
-};
+pub use config_channel::{ChoiceRecorder, ConfigChannel, ConfigChannelError, SnapshotRecorder};
 pub use custom_agent::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_id, custom_acp_number};
 pub use device_name::{FALLBACK_DEVICE_NAME, detect_local_device_name, sanitize_device_name};
 pub use elicitation::{
@@ -136,9 +134,9 @@ pub use elicitation_form::{display, form_request, plain_options, question_payloa
 pub use error_format::{ErrorCategory, FormattedError, format_provider_error};
 pub use errors::SessionControlError;
 pub use goal::{
-    GoalAction, GoalChangedV1, GoalChannel, GoalCommand, GoalNoticeSink, GoalProgress,
-    GoalSnapshot, GoalState, GoalStatus, NativeRead, NativeRpcIntent, NativeRpcReply,
-    NativeRpcRequest, NativeSessionSummary, NativeSessionsPage, NativeTurnsPage, valid_objective,
+    GoalAction, GoalChannel, GoalCommand, GoalProgress, GoalSnapshot, GoalState, GoalStatus,
+    NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, NativeSessionSummary,
+    NativeSessionsPage, NativeTurnsPage, ReportedGoal, valid_objective,
 };
 pub use harness_discovery::claude::node_candidates;
 #[cfg(unix)]
@@ -183,8 +181,8 @@ pub use mcp::inventory::{
     McpServer,
 };
 pub use mcp::{
-    JsonRpcEnvelope, McpAdmission, McpChangedV1, McpChannel, McpDescriptorError, McpEnv, McpHeader,
-    McpNoticeSink, McpServerDescriptor,
+    JsonRpcEnvelope, McpAdmission, McpChannel, McpDescriptorError, McpEnv, McpHeader,
+    McpServerDescriptor,
 };
 pub use message_fields::MessageFields;
 pub use native_launch::{
@@ -195,6 +193,7 @@ pub use native_probe::{LineProbe, exchange_lines, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};
 pub use open_replies::{OpenReplies, ShownReply};
 pub use or_adapter_error::OrAdapterError;
+pub use owner_channel::{OwnerChannel, OwnerNoticeSink};
 pub use package_manifest::{
     PackageManifestError, declared_test_commands_for_project, read_bounded_package_manifest,
 };
@@ -253,7 +252,7 @@ pub use resource_mapper::{
 };
 pub use rewind::OLDER_MESSAGES;
 pub use runtime::{
-    CatalogLane, ChatRuntimeRelease, LaunchableRuntime, NativeRuntime, NoCatalogLane, NoTitleLane,
+    CatalogLane, ChatRuntimeRelease, LaunchableRuntime, NativeRuntime, RuntimeChannels,
     RuntimeFactory, TitleLane,
 };
 pub use sanitize::{

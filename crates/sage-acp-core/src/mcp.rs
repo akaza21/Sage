@@ -11,7 +11,7 @@ pub(crate) mod envelope;
 pub(crate) mod http;
 pub(crate) mod inventory;
 
-pub use channel::{McpChangedV1, McpChannel, McpNoticeSink};
+pub use channel::McpChannel;
 pub use envelope::JsonRpcEnvelope;
 pub use http::McpHeader;
 

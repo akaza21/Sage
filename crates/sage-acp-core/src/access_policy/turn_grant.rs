@@ -33,28 +33,23 @@ impl HarnessTurnAccessRegistry {
         Self::default()
     }
 
-    pub fn record(
+    fn read<R>(
         &self,
-        runtime_key: usize,
-        project_id: &str,
-        chat_id: &str,
-        binding_id: &str,
-        mode: SessionAccessMode,
+        (runtime_key, project_id, chat_id): (usize, &str, &str),
+        read: impl FnOnce(&mut TurnAccessEntry) -> R,
+    ) -> Option<R> {
+        let key = (runtime_key, project_id.to_owned(), chat_id.to_owned());
+        lock(&self.grants).get_mut(&key).map(read)
+    }
+
+    fn store(
+        &self,
+        (runtime_key, project_id, chat_id): (usize, &str, &str),
+        entry: impl FnOnce(Option<&TurnAccessEntry>) -> TurnAccessEntry,
     ) {
         let key = (runtime_key, project_id.to_owned(), chat_id.to_owned());
         let mut map = lock(&self.grants);
-        let undelivered = map
-            .get(&key)
-            .is_some_and(|entry| entry.choice != ModeChoice::Delivered);
-        let entry = TurnAccessEntry {
-            mode,
-            binding_id: binding_id.to_owned(),
-            choice: if undelivered {
-                ModeChoice::BeingSent
-            } else {
-                ModeChoice::Delivered
-            },
-        };
+        let entry = entry(map.get(&key));
         if !map.contains_key(&key)
             && map.len() >= Self::CAP
             && let Some(evict) = map.keys().next().cloned()
@@ -64,13 +59,34 @@ impl HarnessTurnAccessRegistry {
         map.insert(key, entry);
     }
 
+    pub fn record(
+        &self,
+        runtime_key: usize,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: &str,
+        mode: SessionAccessMode,
+    ) {
+        self.store((runtime_key, project_id, chat_id), |previous| {
+            let undelivered = previous.is_some_and(|entry| entry.choice != ModeChoice::Delivered);
+            TurnAccessEntry {
+                mode,
+                binding_id: binding_id.to_owned(),
+                choice: if undelivered {
+                    ModeChoice::BeingSent
+                } else {
+                    ModeChoice::Delivered
+                },
+            }
+        });
+    }
+
     pub fn message_delivered(&self, runtime_key: usize, project_id: &str, chat_id: &str) {
-        let mut map = lock(&self.grants);
-        if let Some(entry) = map.get_mut(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
-            && entry.choice == ModeChoice::BeingSent
-        {
-            entry.choice = ModeChoice::Delivered;
-        }
+        self.read((runtime_key, project_id, chat_id), |entry| {
+            if entry.choice == ModeChoice::BeingSent {
+                entry.choice = ModeChoice::Delivered;
+            }
+        });
     }
 
     /// Updates a chat's active access mode immediately (e.g. when the user lowers
@@ -84,26 +100,14 @@ impl HarnessTurnAccessRegistry {
         binding_id: Option<&str>,
         mode: SessionAccessMode,
     ) {
-        let key = (runtime_key, project_id.to_owned(), chat_id.to_owned());
-        let mut map = lock(&self.grants);
-        let preserved = binding_id
-            .map(str::to_owned)
-            .or_else(|| map.get(&key).map(|entry| entry.binding_id.clone()))
-            .unwrap_or_default();
-        if !map.contains_key(&key)
-            && map.len() >= Self::CAP
-            && let Some(evict) = map.keys().next().cloned()
-        {
-            map.remove(&evict);
-        }
-        map.insert(
-            key,
+        self.store((runtime_key, project_id, chat_id), |previous| {
+            let recorded = previous.map(|entry| entry.binding_id.as_str());
             TurnAccessEntry {
                 mode,
-                binding_id: preserved,
+                binding_id: binding_id.or(recorded).unwrap_or_default().to_owned(),
                 choice: ModeChoice::SinceMessage,
-            },
-        );
+            }
+        });
     }
 
     pub fn lookup(
@@ -112,9 +116,9 @@ impl HarnessTurnAccessRegistry {
         project_id: &str,
         chat_id: &str,
     ) -> Option<(SessionAccessMode, Option<&'static str>)> {
-        let map = lock(&self.grants);
-        map.get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
-            .map(|entry| (entry.mode, session_mode(&entry.binding_id, entry.mode)))
+        self.read((runtime_key, project_id, chat_id), |entry| {
+            (entry.mode, session_mode(&entry.binding_id, entry.mode))
+        })
     }
 
     pub fn chosen_since_message(
@@ -123,9 +127,10 @@ impl HarnessTurnAccessRegistry {
         project_id: &str,
         chat_id: &str,
     ) -> bool {
-        lock(&self.grants)
-            .get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
-            .is_none_or(|entry| entry.choice != ModeChoice::Delivered)
+        self.read((runtime_key, project_id, chat_id), |entry| {
+            entry.choice != ModeChoice::Delivered
+        })
+        .unwrap_or(true)
     }
 
     pub fn lookup_binding(
@@ -134,9 +139,9 @@ impl HarnessTurnAccessRegistry {
         project_id: &str,
         chat_id: &str,
     ) -> Option<String> {
-        let map = lock(&self.grants);
-        map.get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
-            .map(|entry| entry.binding_id.clone())
-            .filter(|id| !id.is_empty())
+        self.read((runtime_key, project_id, chat_id), |entry| {
+            entry.binding_id.clone()
+        })
+        .filter(|id| !id.is_empty())
     }
 }

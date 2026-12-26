@@ -1,11 +1,8 @@
 use super::*;
 use crate::{adapter::AdapterEvent, command_list::placement::NativeControl};
 
-impl<T, C> NativeRuntime<T, C> {
-    pub(super) fn follow_catalog_capabilities(&mut self, batch: Option<&AdapterBatch>)
-    where
-        C: CatalogLane,
-    {
+impl NativeRuntime {
+    pub(super) fn follow_catalog_capabilities(&mut self, batch: Option<&AdapterBatch>) {
         let Some(capabilities) = self.catalog.as_mut() else {
             return;
         };
@@ -17,18 +14,6 @@ impl<T, C> NativeRuntime<T, C> {
             (batch.events().iter()).any(|event| matches!(event, AdapterEvent::SessionReady { .. }))
         }) {
             capabilities.session_ready();
-        }
-    }
-
-    pub(super) fn publish_commands(&self) {
-        if let Some((owner, channel)) = &self.channels.commands {
-            channel.update(owner, self.inner.available_commands());
-        }
-    }
-
-    pub(super) fn publish_mcp(&self) {
-        if let Some((owner, channel)) = &self.mcp {
-            channel.update(owner, self.inner.mcp_revision());
         }
     }
 
@@ -48,46 +33,33 @@ impl<T, C> NativeRuntime<T, C> {
         } else {
             self.inner.discover_commands()
         };
-        if let Some((owner, channel)) = &self.channels.commands {
-            channel.update(owner, commands);
-        }
+        self.publish_commands();
         result
     }
 
     pub(super) fn command_with_refresh(
         &mut self,
         command: AdapterCommand,
-    ) -> Result<AdapterEgress, AdapterRuntimeError>
-    where
-        T: TitleLane,
-        C: CatalogLane,
-    {
-        if let AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } =
-            &command
-            && ((!prompt.resources.0.is_empty()
-                && !self.capabilities().is_some_and(|c| c.prompt_resources))
-                || (!prompt.images.is_empty()
-                    && !self.capabilities().is_some_and(|c| c.prompt_images))
-                || !prompt.action_admitted(self.capabilities().as_ref()))
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let commands = self.inner.available_commands();
+        let mut reload = false;
         if let AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } =
             &command
-            && let Some(revision) = prompt.command_revision
         {
-            commands.validate(revision, prompt.as_str())?;
+            let capabilities = self.inner.capabilities();
+            let offers =
+                |has: fn(&CapabilitySnapshotV1) -> bool| capabilities.as_ref().is_some_and(has);
+            if (!prompt.resources.0.is_empty() && !offers(|c| c.prompt_resources))
+                || (!prompt.images.is_empty() && !offers(|c| c.prompt_images))
+                || !prompt.action_admitted(capabilities.as_ref())
+            {
+                return Err(AdapterRuntimeError::UnsupportedCommand);
+            }
+            if let Some(revision) = prompt.command_revision {
+                let listed = commands.command(revision, prompt.as_str())?;
+                reload = listed.placement.control == Some(NativeControl::ReloadAddOns);
+            }
         }
-        let reload = match &command {
-            AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } => prompt
-                .command_revision
-                .and_then(|revision| commands.command(revision, prompt.as_str()).ok())
-                .is_some_and(|command| {
-                    command.placement.control == Some(NativeControl::ReloadAddOns)
-                }),
-            _ => false,
-        };
         let egress = self.inner.command(command)?;
         if reload {
             commands.refresh_after_turn();
@@ -104,9 +76,7 @@ impl<T, C> NativeRuntime<T, C> {
     pub(super) fn follow_catalog_triggers(&self, batch: &AdapterBatch) {
         let commands = self.inner.available_commands();
         for event in batch.events() {
-            if let AdapterEvent::Turn { state, .. } = event
-                && state.is_terminal()
-            {
+            if matches!(event, AdapterEvent::Turn { state, .. } if state.is_terminal()) {
                 commands.turn_completed();
             }
         }

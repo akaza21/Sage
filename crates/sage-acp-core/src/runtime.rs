@@ -2,7 +2,6 @@ use crate::{process::LaunchSpec, transport::Frame};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
     intent::CapabilitySnapshotV1,
-    scheduler::RuntimeOwner,
     session_config::ConfigMutation,
 };
 use std::sync::Arc;
@@ -10,7 +9,7 @@ use std::sync::Arc;
 mod commands;
 mod state;
 use state::OwnedChannels;
-pub use state::{CatalogLane, ChatRuntimeRelease, NoCatalogLane, NoTitleLane, TitleLane};
+pub use state::{CatalogLane, ChatRuntimeRelease, RuntimeChannels, TitleLane};
 
 use super::adapter::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution,
@@ -32,14 +31,11 @@ pub trait LaunchableRuntime: HarnessAdapter + Send {
     fn launch_spec(&mut self) -> Result<LaunchSpec, AdapterRuntimeError>;
 }
 
-pub struct NativeRuntime<T = NoTitleLane, C = NoCatalogLane> {
-    channels: OwnedChannels,
+pub struct NativeRuntime {
+    channels: Option<OwnedChannels>,
     inner: Box<dyn LaunchableRuntime>,
-    config: Option<(RuntimeOwner, Arc<crate::config_channel::ConfigChannel>)>,
-    goal: Option<(RuntimeOwner, Arc<crate::goal::GoalChannel>)>,
-    titles: Option<T>,
-    catalog: Option<C>,
-    mcp: Option<(RuntimeOwner, Arc<crate::mcp::McpChannel>)>,
+    titles: Option<Box<dyn TitleLane>>,
+    catalog: Option<Box<dyn CatalogLane>>,
 }
 
 macro_rules! delegate {
@@ -58,7 +54,7 @@ macro_rules! delegate {
     };
 }
 
-impl<T: TitleLane, C: CatalogLane> NativeRuntime<T, C> {
+impl NativeRuntime {
     fn finish_ingest(
         &mut self,
         result: Result<AdapterBatch, AdapterRuntimeError>,
@@ -67,20 +63,15 @@ impl<T: TitleLane, C: CatalogLane> NativeRuntime<T, C> {
             self.publish_commands();
         }
         let batch = result?;
-        self.publish_mcp();
         self.follow_catalog_triggers(&batch);
         self.follow_catalog_capabilities(Some(&batch));
         self.publish_config()?;
-        if let Some((owner, channel)) = &self.goal
-            && let Some(goal) = self.inner.goal_state()
-        {
-            channel.update_observed(owner, goal);
-        }
+        self.publish_goal();
         Ok(batch)
     }
 }
 
-impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
+impl HarnessAdapter for NativeRuntime {
     delegate! {
         fn command_catalog_path(&self, frame: &Frame) -> crate::transport::CommandWirePath;
         fn set_title_model_override(&mut self, model_id: Option<String>);
@@ -306,13 +297,11 @@ impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
         &mut self,
         intent: &sage_acp_protocol::session_config::ConfigIntent,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        let (owner, channel) = self.config.as_ref().ok_or(AdapterRuntimeError::Operation)?;
-        if owner != &intent.owner {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        channel
-            .validate(intent)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let channels = self.channels.as_ref();
+        channels
+            .filter(|channels| channels.owner == intent.owner)
+            .and_then(|channels| channels.to.config.validate(intent).ok())
+            .ok_or(AdapterRuntimeError::Operation)?;
         let egress = self.inner.configure(intent)?;
         if egress.is_none() {
             self.publish_config()?;

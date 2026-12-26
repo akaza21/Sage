@@ -1,11 +1,8 @@
-use sage_core::sync::lock;
 use serde::Serialize;
-use std::sync::{Arc, Mutex};
 
-use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
-    scheduler::RuntimeOwner,
-};
+use sage_acp_protocol::{contract::RuntimeEpoch, scheduler::RuntimeOwner};
+
+use crate::owner_channel::OwnerChannel;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GoalAction {
@@ -186,37 +183,18 @@ impl NativeRpcIntent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GoalState {
     Unsupported,
     Offline,
+    #[default]
     Loading,
     Unavailable,
     NoGoal,
-    Goal { snapshot: GoalSnapshot },
-}
-
-impl GoalState {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn availability(&self) -> &'static str {
-        match self {
-            Self::Unsupported => "unsupported",
-            Self::Offline => "offline",
-            Self::Loading => "loading",
-            Self::Unavailable => "unavailable",
-            Self::NoGoal => "noGoal",
-            Self::Goal { .. } => "goal",
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn objective(&self) -> Option<&str> {
-        match self {
-            Self::Goal { snapshot } => Some(&snapshot.objective),
-            _ => None,
-        }
-    }
+    Goal {
+        snapshot: GoalSnapshot,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -244,108 +222,46 @@ pub enum GoalStatus {
     Complete,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GoalChangedV1 {
-    pub schema_version: u8,
-    pub sage_project_id: SageProjectId,
-    pub sage_chat_id: SageChatId,
-    pub sage_agent_session_id: SageAgentSessionId,
-    pub runtime_epoch: RuntimeEpoch,
-}
-
-pub type GoalNoticeSink = Arc<dyn Fn(GoalChangedV1) + Send + Sync>;
-
-struct Entry {
-    owner: RuntimeOwner,
+#[derive(Default)]
+pub struct ReportedGoal {
     live: bool,
     state: GoalState,
 }
 
 #[derive(Default)]
-pub struct GoalChannel {
-    entry: Mutex<Option<Entry>>,
-    sink: Mutex<Option<GoalNoticeSink>>,
+pub struct GoalChannel(OwnerChannel<ReportedGoal>);
+
+impl std::ops::Deref for GoalChannel {
+    type Target = OwnerChannel<ReportedGoal>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl GoalChannel {
-    pub fn set_sink(&self, sink: GoalNoticeSink) {
-        *lock(&self.sink) = Some(sink);
-    }
-
-    pub fn reserve(&self, owner: RuntimeOwner) {
-        *lock(&self.entry) = Some(Entry {
-            owner,
-            live: false,
-            state: GoalState::Loading,
-        });
-    }
-
     pub fn publish(&self, owner: &RuntimeOwner) {
-        let mut entry = lock(&self.entry);
-        let matched = if let Some(current) = entry.as_mut().filter(|e| &e.owner == owner) {
-            current.live = true;
+        self.change(owner, |goal| {
+            goal.live = true;
             true
-        } else {
-            false
-        };
-        drop(entry);
-        if matched {
-            self.notify(owner);
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn update(&self, owner: &RuntimeOwner, state: GoalState) {
-        self.update_observed(owner, &state);
+        });
     }
 
     /// A stream frame usually leaves its goal unchanged. Clone its bounded
     /// strings only when the observation changes, never for every token delta.
-    pub(crate) fn update_observed(&self, owner: &RuntimeOwner, state: &GoalState) {
-        let mut entry = lock(&self.entry);
-        let changed = match entry.as_mut().filter(|e| &e.owner == owner) {
-            Some(current) if &current.state != state => {
-                current.state = state.clone();
-                current.live
+    pub fn update(&self, owner: &RuntimeOwner, state: &GoalState) {
+        self.change(owner, |goal| {
+            let changed = &goal.state != state;
+            if changed {
+                goal.state = state.clone();
             }
-            _ => false,
-        };
-        drop(entry);
-        if changed {
-            self.notify(owner);
-        }
+            changed && goal.live
+        });
     }
 
     pub fn snapshot(&self, owner: &RuntimeOwner) -> Option<GoalState> {
-        lock(&self.entry)
-            .as_ref()
-            .filter(|e| e.live && &e.owner == owner)
-            .map(|e| e.state.clone())
-    }
-
-    pub fn clear(&self, owner: &RuntimeOwner) {
-        let mut entry = lock(&self.entry);
-        if entry.as_ref().is_some_and(|e| &e.owner == owner) {
-            *entry = None;
-        }
-    }
-
-    pub fn clear_all(&self) {
-        *lock(&self.entry) = None;
-    }
-
-    fn notify(&self, owner: &RuntimeOwner) {
-        let sink = lock(&self.sink).clone();
-        if let Some(sink) = sink {
-            sink(GoalChangedV1 {
-                schema_version: 1,
-                sage_project_id: owner.project_id.clone(),
-                sage_chat_id: owner.chat_id.clone(),
-                sage_agent_session_id: owner.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
-            });
-        }
+        self.read(owner, |goal| goal.live.then(|| goal.state.clone()))
+            .flatten()
     }
 }
 
