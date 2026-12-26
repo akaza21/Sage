@@ -305,7 +305,7 @@ fn a_note_on_lines_of_a_pull_request_goes_to_the_thread_that_wrote_it(cx: &mut T
     vcx.simulate_click(last, Modifiers::shift());
     draw_settle(vcx);
     click(vcx, "diff-comment-submit");
-    let sent = "Add a test\n(Comment on `src/lib.rs (compared with main):2-4`)";
+    let sent = "Add a test\n(Comment on `src/lib.rs (pull request #348, compared with main):2-4`)";
     fx.state.read_with(vcx, |s, _| {
         assert_eq!(
             s.restored_drafts.get(&writer).map(String::as_str),
@@ -504,6 +504,42 @@ fn a_line_comment_follows_its_code_when_the_file_changes(cx: &mut TestAppContext
             click(vcx, "rp-next-file");
             assert_eq!(send(vcx), format!("src/lib.rs:{}\nno", first + 3));
         }
+    }
+}
+
+#[gpui::test]
+fn a_comment_over_folded_lines_changes_only_with_them(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Editor);
+    let path = fx.repo_a.join("src/lib.rs");
+    let write = |changed: &[usize]| {
+        let line = |n| match changed.contains(&n) {
+            true => format!("new {n}\n"),
+            false => format!("line {n}\n"),
+        };
+        fs::write(&path, (1..=40).map(line).collect::<String>()).unwrap();
+    };
+    write(&[]);
+    git(&fx.repo_a, &["commit", "-qam", "Forty lines"]);
+    write(&[2, 39]);
+    let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
+    refresh_repo(&fx, vcx);
+    let resource = fx.file("src/lib.rs");
+    fx.state.update(vcx, |s, cx| s.open_diff_tab(resource, cx));
+    draw_settle(vcx);
+    click(vcx, "diff-cmt-2");
+    let last = vcx.debug_bounds("diff-cmt-40").unwrap().center();
+    vcx.simulate_click(last, Modifiers::shift());
+    for (changed, is_marked) in [
+        (&[2, 39][..], false),
+        (&[2, 20, 39], true),
+        (&[2, 39], false),
+    ] {
+        write(changed);
+        fs::write(fx.repo_a.join("other.rs"), format!("{is_marked}")).unwrap();
+        refresh_repo(&fx, vcx);
+        draw_settle(vcx);
+        let mark = vcx.debug_bounds("diff-comment-lines-changed");
+        assert_eq!(mark.is_some(), is_marked, "{changed:?}");
     }
 }
 

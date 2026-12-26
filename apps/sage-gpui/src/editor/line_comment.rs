@@ -33,7 +33,7 @@ pub(crate) struct LineComment {
     pub(crate) row: usize,
     pub(crate) line: u32,
     lines_before: u32,
-    code_before: Vec<String>,
+    code_before: Option<Vec<String>>,
     lines_before_changed: bool,
     lines_changed: bool,
     side: DiffSide,
@@ -57,13 +57,9 @@ impl LineComment {
 
     fn at_rows(prepared: &PreparedDiff, top: usize, row: usize) -> Option<Self> {
         let (side, line) = prepared.rows.get(row)?.comment_target()?;
-        let before = prepared.rows.get(top..row)?.iter();
-        let before = before.filter_map(|shown| shown.code_on(side));
-        let (numbers, code_before): (Vec<_>, Vec<_>) =
-            before.map(|(line, code)| (line, code.to_string())).unzip();
-        let lines_before = numbers
-            .first()
-            .map_or(0, |first| line.saturating_sub(*first));
+        let mut before = prepared.rows.get(top..row)?.iter();
+        let first_line = before.find_map(|shown| shown.line_on(side));
+        let lines_before = first_line.map_or(0, |first| line.saturating_sub(first));
         let first = top.saturating_sub(LINES_AROUND);
         let mut seen = String::new();
         for (ix, shown) in prepared.rows.iter().enumerate().skip(first) {
@@ -79,7 +75,7 @@ impl LineComment {
             row,
             line,
             lines_before,
-            code_before,
+            code_before: None,
             lines_before_changed: false,
             lines_changed: false,
             side,
@@ -107,6 +103,15 @@ impl LineComment {
         }
     }
 
+    fn code_before_in(&self, lines: &[&DiffLine]) -> Vec<String> {
+        let before = self.first_line()..self.line;
+        let is_before = |line: &&&DiffLine| {
+            number_on(self.side, line).is_some_and(|line| before.contains(&line))
+        };
+        let lines = lines.iter().filter(is_before);
+        lines.map(|line| line.text.clone()).collect()
+    }
+
     /// Finds the commented line of `old` in `new`. A line that is gone leaves the comment where
     /// it stood.
     pub(crate) fn follow(&mut self, old: Option<FileDiff>, new: Option<&FileDiff>) {
@@ -125,6 +130,8 @@ impl LineComment {
         let Some(index) = before.iter().position(at) else {
             return;
         };
+        let code_before = self.code_before.take();
+        let code_before = code_before.unwrap_or_else(|| self.code_before_in(&before));
         let texts_before: Vec<_> = before.iter().map(|line| line.text.as_str()).collect();
         let texts_after: Vec<_> = after.iter().map(|line| line.text.as_str()).collect();
         let steps = capture_diff_slices_deadline(
@@ -145,12 +152,8 @@ impl LineComment {
         } else {
             self.line = line.old_line.unwrap_or(self.line);
         }
-        let commented = self.first_line()..self.line;
-        let before = after.iter().filter(|line| {
-            number_on(self.side, line).is_some_and(|line| commented.contains(&line))
-        });
-        let before = before.map(|line| &line.text);
-        self.lines_before_changed = !before.eq(&self.code_before);
+        self.lines_before_changed = self.code_before_in(&after) != code_before;
+        self.code_before = Some(code_before);
         self.lines_changed = line.text != self.code || is_kept == self.lines_changed;
         self.followed = true;
     }

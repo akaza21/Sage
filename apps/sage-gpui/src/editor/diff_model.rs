@@ -337,31 +337,13 @@ impl PreparedDiffRow {
     }
 
     pub(super) fn line_on(&self, side: DiffSide) -> Option<u32> {
-        self.code_on(side).map(|(line, _)| line)
-    }
-
-    pub(super) fn code_on(&self, side: DiffSide) -> Option<(u32, &SharedString)> {
-        let (line, code) = match (self, side) {
-            (
-                Self::Unified {
-                    old_line, raw_text, ..
-                },
-                DiffSide::Old,
-            ) => (old_line, raw_text),
-            (
-                Self::Unified {
-                    new_line, raw_text, ..
-                },
-                DiffSide::New,
-            ) => (new_line, raw_text),
+        match (self, side) {
+            (Self::Unified { old_line, .. }, DiffSide::Old) => *old_line,
+            (Self::Unified { new_line, .. }, DiffSide::New) => *new_line,
             (Self::Split { left: cell, .. }, DiffSide::Old)
-            | (Self::Split { right: cell, .. }, DiffSide::New) => {
-                let cell = cell.as_ref()?;
-                (&cell.line_no, &cell.raw_text)
-            }
-            _ => return None,
-        };
-        Some(((*line)?, code))
+            | (Self::Split { right: cell, .. }, DiffSide::New) => cell.as_ref()?.line_no,
+            _ => None,
+        }
     }
 
     /// The code of this row as a diff shows it, the old side first.

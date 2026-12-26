@@ -15,9 +15,10 @@ use sage_core::error::AppResult;
 use sage_domain::editor::FileDiff;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
+use sage_workbench_store::CommittedChange;
 
 use crate::runtime::BackendRuntime;
-use crate::state::{EditorTab, WorkbenchState, short_oid};
+use crate::state::{Comparison, EditorTab, EditorTabKind, WorkbenchState, short_oid};
 
 use super::code_options::{CodeOptions, shows_side_by_side};
 use super::comment_box::{CommentDestination, NoteReader, comment_enter_subscription};
@@ -27,9 +28,10 @@ use super::diff_render::{DiffListChrome, render_diff_body};
 use super::diff_surface::{DiffHost, DiffSurface};
 use super::diff_syntax::{LoadedDiff, load_diff};
 use super::git_rules::is_safe_discard;
+use super::line_comment::LineComment;
 use super::path_bar::PathBar;
 use super::rail_git_graph_rows::ref_name;
-use super::rail_pull_request::thread_of_branch;
+use super::rail_pull_request::thread_of_pull_request;
 use super::review_bar::{ReviewedChat, reviewed_chat};
 use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
@@ -269,7 +271,7 @@ impl DiffTabView {
     ) {
         let other = &other.read(cx).surface;
         let text = other.comment_input.read(cx).value();
-        let line = other.comment.as_ref().map(|comment| comment.line);
+        let line = other.comment.as_ref().map(LineComment::lines);
         self.surface.comment_input.update(cx, |input, cx| {
             let text = match line {
                 Some(line) => format!("{} Line {line}: {text}", input.value()),
@@ -277,6 +279,18 @@ impl DiffTabView {
             };
             input.set_value(text, window, cx);
         });
+    }
+
+    fn pull_request<'a>(&self, state: &'a WorkbenchState) -> Option<(u64, &'a str)> {
+        let tab = state.editor_tabs.iter().find(|tab| tab.id == self.tab_id)?;
+        match &tab.kind {
+            EditorTabKind::Diff {
+                compared:
+                    Some(Comparison::Committed(CommittedChange::PullRequest { number, head, .. })),
+                ..
+            } => Some((*number, ref_name(head))),
+            _ => None,
+        }
     }
 
     pub(super) fn is_review(&self) -> bool {
@@ -330,14 +344,14 @@ impl DiffHost for DiffTabView {
     }
 
     fn comment_path(&self, cx: &App) -> String {
-        let path = self
-            .state
-            .read(cx)
-            .agent_comment_path(&self.project_id, &self.resource);
+        let state = self.state.read(cx);
+        let path = state.agent_comment_path(&self.project_id, &self.resource);
         match &self.scope {
             Some(GitDiffScope::Commit(oid)) => format!("{path} (commit {})", short_oid(oid)),
             Some(GitDiffScope::SinceBase { base, .. }) => {
-                format!("{path} (compared with {})", ref_name(base))
+                let number = self.pull_request(state).map(|(number, _)| number);
+                let of = number.map_or_else(String::new, |it| format!("pull request #{it}, "));
+                format!("{path} ({of}compared with {})", ref_name(base))
             }
             _ => path,
         }
@@ -353,16 +367,11 @@ impl DiffHost for DiffTabView {
 impl Render for DiffTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.surface.focus_pending_comment(window, cx);
-        self.note_reader = self
-            .surface
-            .comment
-            .as_ref()
-            .and_then(|_| match &self.scope {
-                Some(GitDiffScope::SinceBase { head, .. }) => {
-                    thread_of_branch(self.state.read(cx), &self.project_id, ref_name(head))
-                }
-                _ => None,
-            });
+        self.note_reader = self.surface.comment.as_ref().and_then(|_| {
+            let state = self.state.read(cx);
+            let (number, branch) = self.pull_request(state)?;
+            thread_of_pull_request(state, &self.project_id, number, branch)
+        });
         let state = self.state.read(cx);
         let palette = state.palette();
         let options = CodeOptions::read(&state.editor_settings, cx);

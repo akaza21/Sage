@@ -214,9 +214,10 @@ fn thread_that_wrote(record: &PullRequestRecord, state: &WorkbenchState) -> Opti
     })
 }
 
-pub(super) fn thread_of_branch(
+pub(super) fn thread_of_pull_request(
     state: &WorkbenchState,
     project_id: &str,
+    number: u64,
     branch: &str,
 ) -> Option<NoteReader> {
     let of_open_branch = state.runtime.repo_state().branch_pull_requests(project_id);
@@ -226,6 +227,7 @@ pub(super) fn thread_of_branch(
     let mut records = pull_request_of_branch(&of_open_branch)
         .into_iter()
         .chain(known);
-    let record = records.find(|record| record.head_ref.as_deref() == Some(branch))?;
+    let record = records
+        .find(|record| record.number == number && record.head_ref.as_deref() == Some(branch))?;
     thread_that_wrote(record, state)
 }
