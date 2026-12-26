@@ -31,7 +31,6 @@ mod nav_history;
 mod navigation;
 mod new_chat_defaults;
 mod new_thread;
-mod older_artifacts;
 mod open_requests;
 mod overview_ops;
 mod pending_send;

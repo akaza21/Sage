@@ -8,7 +8,10 @@ use sage_domain::repository::FileChange;
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
-use super::older_artifacts::MAX_OLDER_ARTIFACTS;
+
+mod older_artifacts;
+
+use older_artifacts::MAX_OLDER_ARTIFACTS;
 
 const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 

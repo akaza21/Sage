@@ -2,9 +2,8 @@ use std::collections::HashSet;
 
 use sage_acp_store::AcpChatPage;
 
-use super::WorkbenchState;
-use super::types::OverviewArtifactsState;
 use crate::agent::artifact_surface::{ChatArtifact, extract_older_turn_artifacts};
+use crate::state::{OverviewArtifactsState, WorkbenchState};
 
 pub(super) const MAX_OLDER_ARTIFACTS: usize = 256;
 
@@ -30,7 +29,11 @@ impl OverviewArtifactsState {
 }
 
 impl WorkbenchState {
-    pub(super) fn keep_artifacts_leaving_the_page(&mut self, chat_id: &str, next: &AcpChatPage) {
+    pub(in crate::state) fn keep_artifacts_leaving_the_page(
+        &mut self,
+        chat_id: &str,
+        next: &AcpChatPage,
+    ) {
         let older = &self.overview_artifacts;
         let Some(chat) = (older.older_loaded_chat.clone()).filter(|(_, id)| id == chat_id) else {
             return;
