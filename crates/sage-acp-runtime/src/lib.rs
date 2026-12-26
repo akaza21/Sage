@@ -4,9 +4,9 @@ mod adapter_store_journal;
 mod bounded_thread;
 pub mod chat_title;
 mod coordinator;
+mod deadline;
 mod journal;
 mod journal_support;
-mod live_engine;
 #[cfg(any(test, feature = "test-support"))]
 mod mailbox;
 mod notifier;
@@ -43,7 +43,6 @@ pub use coordinator::{
 pub use journal::{
     JournalBatchBuilder, JournalError, JournalHandle, JournalLane, JournalRunner, JournalTicket,
 };
-pub use live_engine::{LiveRuntimeEngine, LiveRuntimePort, LiveWrite};
 #[cfg(any(test, feature = "test-support"))]
 pub use mailbox::{MailboxError, ProjectionMailbox, PublishDisposition};
 pub use notifier::{

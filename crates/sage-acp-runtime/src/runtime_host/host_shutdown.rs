@@ -14,55 +14,38 @@ impl RuntimeHost {
         if self.lifecycle.load(Ordering::Acquire) != HOST_RUNNING {
             return self.shutdown_before(deadline);
         }
-        match self.submit_with_timeout(
+        for command in [
             HostCommand::State,
-            deadline.saturating_duration_since(Instant::now()),
-        ) {
-            Ok(_) | Err(HostError::Closed | HostError::State | HostError::Intent) => {}
-            Err(error) => return Err(error),
-        }
-        match self.outcome_with_timeout(
             HostCommand::AcceptDurableCompleted,
-            deadline.saturating_duration_since(Instant::now()),
-        ) {
-            Ok(_) | Err(HostError::Closed | HostError::State | HostError::Intent) => {}
-            Err(error) => return Err(error),
-        }
-        match self.outcome_with_timeout(
             HostCommand::BeginPark,
-            deadline.saturating_duration_since(Instant::now()),
-        ) {
-            Ok(_) | Err(HostError::Closed | HostError::State) => {}
-            Err(HostError::Intent) => {
-                return self.shutdown_before(deadline);
-            }
-            Err(error) => return Err(error),
-        }
-        match self.outcome_with_timeout(
             HostCommand::FinishPark,
-            deadline.saturating_duration_since(Instant::now()),
-        ) {
-            Ok(_) | Err(HostError::Closed | HostError::State) => {}
-            Err(error) => return Err(error),
+        ] {
+            let begins_park = matches!(command, HostCommand::BeginPark);
+            let finishes_park = matches!(command, HostCommand::FinishPark);
+            match self.submit_until(command, deadline) {
+                Err(HostError::Intent) if begins_park => break,
+                Err(HostError::Intent) if !finishes_park => {}
+                Ok(_) | Err(HostError::Closed | HostError::State) => {}
+                Err(error) => return Err(error),
+            }
         }
         self.shutdown_before(deadline)
     }
 
     pub(crate) fn shutdown_before(&self, deadline: Instant) -> Result<(), HostError> {
-        let remaining = deadline.saturating_duration_since(Instant::now());
         match self.lifecycle.load(Ordering::Acquire) {
             HOST_JOINED => return Ok(()),
             HOST_AWAITING_EXIT | HOST_SHUTDOWN_ACKNOWLEDGED => {
-                return self.join_with_timeout(remaining);
+                return self.join_before(deadline);
             }
             HOST_RUNNING => {}
             _ => return Err(HostError::RecoveryRequired),
         }
-        match self.outcome_with_timeout(HostCommand::Shutdown, remaining)? {
+        match self.outcome_until(HostCommand::Shutdown, deadline)? {
             HostOutcome::Shutdown => {
                 self.lifecycle
                     .store(HOST_SHUTDOWN_ACKNOWLEDGED, Ordering::Release);
-                self.join_with_timeout(deadline.saturating_duration_since(Instant::now()))
+                self.join_before(deadline)
             }
             _ => Err(HostError::State),
         }

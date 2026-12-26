@@ -5,7 +5,9 @@ use std::{
 
 use crate::{
     ConfigCompletionSink, HostCancelIntent, HostError, HostPromptIntent, HostSteerIntent,
-    LiveWrite, NativeRpcCompletionSink, SteerCompletionSink,
+    NativeRpcCompletionSink, PromptWrite, SteerCompletionSink,
+    deadline::monotonic_deadline_millis,
+    runtime_host::{close_bytes, owner_bytes},
 };
 use sage_acp_core::TreeExit;
 use sage_acp_protocol::{
@@ -18,8 +20,6 @@ use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
 use super::{ControlMessage, DriverMailbox, MailboxError, WorkerZeroProof};
 
 mod port;
-mod support;
-use support::{close_bytes, map_mailbox, owner_bytes};
 
 pub(crate) enum WorkerCommand {
     ConfigureSession {
@@ -76,7 +76,7 @@ pub(crate) enum WorkerCommand {
 
 pub(crate) enum WorkerReply {
     Prepared(SageTurnId),
-    Write(LiveWrite),
+    Write(PromptWrite),
     Unit,
     Zero(WorkerZeroProof),
 }
@@ -102,10 +102,6 @@ impl WorkerCommand {
     fn deadline_millis(&self) -> u64 {
         use sage_core::limits::LIMITS;
         match self {
-            Self::ConfigureSession { .. }
-            | Self::NativeRpc { .. }
-            | Self::AbandonConfiguration { .. }
-            | Self::ResolvePermission { .. } => LIMITS.deadlines_ms.ordinary_rpc,
             Self::DispatchCancel(_) => LIMITS.deadlines_ms.cancel_dispatch,
             Self::BeginCancel(_)
             | Self::AcceptTerminal { .. }
@@ -116,7 +112,11 @@ impl WorkerCommand {
             | Self::BeginPark
             | Self::ParkAfterZero { .. }
             | Self::Shutdown => sage_acp_core::close_budget_ms(),
-            Self::PreparePrompt(_)
+            Self::ConfigureSession { .. }
+            | Self::NativeRpc { .. }
+            | Self::AbandonConfiguration { .. }
+            | Self::ResolvePermission { .. }
+            | Self::PreparePrompt(_)
             | Self::DispatchPrompt { .. }
             | Self::Steer { .. }
             | Self::ObserveSend { .. } => LIMITS.deadlines_ms.ordinary_rpc,
@@ -128,68 +128,46 @@ impl WorkerCommand {
     }
 
     fn is_control(&self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Self::AbandonConfiguration { .. }
-                | Self::ResolvePermission { .. }
-                | Self::ObserveSend { .. }
-                | Self::BeginCancel(_)
-                | Self::DispatchCancel(_)
-                | Self::AcceptTerminal { .. }
-                | Self::AcceptLatestCompleted
-                | Self::BeginClose(_)
-                | Self::WaitZero { .. }
-                | Self::FinalizeClose { .. }
-                | Self::BeginPark
-                | Self::ParkAfterZero { .. }
-                | Self::Shutdown
+            Self::ConfigureSession { .. }
+                | Self::NativeRpc { .. }
+                | Self::PreparePrompt(_)
+                | Self::DispatchPrompt { .. }
+                | Self::Steer { .. }
         )
     }
 
-    fn actual_bytes(&self) -> Option<usize> {
+    fn actual_bytes(&self) -> usize {
         match self {
-            Self::ConfigureSession { intent, .. } => Some(intent.actual_bytes()),
-            Self::NativeRpc { intent, .. } => Some(intent.actual_bytes()),
-            Self::AbandonConfiguration { owner } => owner_bytes(owner).checked_add(1),
+            Self::ConfigureSession { intent, .. } => intent.actual_bytes(),
+            Self::NativeRpc { intent, .. } => intent.actual_bytes(),
+            Self::AbandonConfiguration { owner }
+            | Self::WaitZero { owner }
+            | Self::ParkAfterZero { owner } => owner_bytes(owner) + 1,
             Self::ResolvePermission {
                 owner,
                 request_id,
                 decision,
-            } => owner_bytes(owner)
-                .checked_add(request_id.as_str().len())?
-                .checked_add(match decision {
+            } => {
+                let answers = match decision {
                     PermissionDecision::Answer(answers) => answers.retained_bytes(),
                     _ => 0,
-                })?
-                .checked_add(1),
-            Self::PreparePrompt(intent) => owner_bytes(&intent.owner())
-                .checked_add(intent.command.client_intent_id.as_str().len())?
-                .checked_add(intent.command.prompt.retained_bytes())?
-                .checked_add(std::mem::size_of::<u64>() * 2),
+                };
+                owner_bytes(owner) + request_id.as_str().len() + answers + 1
+            }
+            Self::PreparePrompt(intent) => intent.actual_bytes(),
             Self::DispatchPrompt { owner, turn_id } | Self::ObserveSend { owner, turn_id, .. } => {
-                owner_bytes(owner)
-                    .checked_add(turn_id.as_str().len())?
-                    .checked_add(std::mem::size_of::<SendObservation>())
+                owner_bytes(owner) + turn_id.as_str().len() + size_of::<SendObservation>()
             }
-            Self::Steer { intent, .. } => owner_bytes(&intent.owner)
-                .checked_add(intent.turn_id.as_str().len())?
-                .checked_add(intent.prompt.retained_bytes())?
-                .checked_add(intent.client_message_id.as_str().len()),
-            Self::BeginCancel(intent) | Self::DispatchCancel(intent) => owner_bytes(&intent.owner)
-                .checked_add(intent.turn_id.as_str().len())?
-                .checked_add(intent.client_intent_id.as_str().len())?
-                .checked_add(std::mem::size_of::<i64>()),
-            Self::AcceptTerminal { owner, cursor } => owner_bytes(owner)
-                .checked_add(cursor.turn_id().as_str().len())?
-                .checked_add(32),
+            Self::Steer { intent, .. } => intent.actual_bytes(),
+            Self::BeginCancel(intent) | Self::DispatchCancel(intent) => intent.actual_bytes(),
+            Self::AcceptTerminal { owner, cursor } => {
+                owner_bytes(owner) + cursor.turn_id().as_str().len() + 32
+            }
             Self::BeginClose(command) => close_bytes(command),
-            Self::WaitZero { owner } | Self::ParkAfterZero { owner } => {
-                owner_bytes(owner).checked_add(1)
-            }
-            Self::FinalizeClose { command, proof } => {
-                close_bytes(command)?.checked_add(proof.actual_bytes()?)
-            }
-            Self::AcceptLatestCompleted | Self::BeginPark | Self::Shutdown => Some(1),
+            Self::FinalizeClose { command, proof } => close_bytes(command) + proof.actual_bytes(),
+            Self::AcceptLatestCompleted | Self::BeginPark | Self::Shutdown => 1,
         }
     }
 }
@@ -208,12 +186,11 @@ impl DriverMailbox {
         command: WorkerCommand,
         deadline: Instant,
     ) -> Result<mpsc::Receiver<Result<WorkerReply, HostError>>, MailboxError> {
-        let bytes = command.actual_bytes().ok_or(MailboxError::Full)?;
+        let bytes = command.actual_bytes();
         let control = command.is_control();
         let prompt = command.carries_prompt();
-        let deadline_millis = super::driver::monotonic_deadline_millis(
-            deadline.saturating_duration_since(Instant::now()),
-        );
+        let deadline_millis =
+            monotonic_deadline_millis(deadline.saturating_duration_since(Instant::now()));
         let mut retained = Some(command);
         let mut response = None;
         let build = || {
@@ -234,11 +211,19 @@ impl DriverMailbox {
     }
 }
 
+fn map_mailbox(error: MailboxError) -> HostError {
+    match error {
+        MailboxError::Full | MailboxError::InvalidChunk => HostError::Capacity,
+        MailboxError::Closed => HostError::Closed,
+    }
+}
+
 pub struct ProcessLivePort {
     pub(super) owner: RuntimeOwner,
     mailbox: Arc<DriverMailbox>,
     deadline_abort: Arc<dyn WorkerDeadlineAbort>,
     pub(super) managed_runner: Option<Arc<super::LiveRunnerHandle>>,
+    zero_proof: Option<WorkerZeroProof>,
     #[cfg(any(test, feature = "test-support"))]
     finish_park_failure: bool,
 }
@@ -265,6 +250,7 @@ impl ProcessLivePort {
             mailbox,
             deadline_abort,
             managed_runner: None,
+            zero_proof: None,
             #[cfg(any(test, feature = "test-support"))]
             finish_park_failure: false,
         }
@@ -278,6 +264,7 @@ impl ProcessLivePort {
             mailbox,
             deadline_abort,
             managed_runner: Some(runner),
+            zero_proof: None,
             #[cfg(any(test, feature = "test-support"))]
             finish_park_failure: false,
         }
@@ -289,8 +276,7 @@ impl ProcessLivePort {
     }
 
     pub(super) fn call(&self, command: WorkerCommand) -> Result<WorkerReply, HostError> {
-        let deadline_millis = command.deadline_millis();
-        let deadline = Instant::now() + Duration::from_millis(deadline_millis);
+        let deadline = Instant::now() + Duration::from_millis(command.deadline_millis());
         self.call_until(command, deadline)
     }
 

@@ -8,8 +8,8 @@ use crate::service::{CodexLaunchSetupError, CodexSessionError, live_lanes::Lane}
 use sage_acp_core::NativeResourceMapper;
 use sage_acp_runtime::{
     ActivationPump, CoordinatorActivationJournal, DriverClock, DriverMailbox,
-    FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort, RuntimeHost,
-    SendCoordinator, SystemDriverClock,
+    FirstTurnWorkerContext, LiveRunnerHandle, ProcessLivePort, RuntimeHost, SendCoordinator,
+    SystemDriverClock,
 };
 use sage_acp_store::ActivateSessionCommand;
 
@@ -201,10 +201,7 @@ impl Lane<'_> {
             }
             port
         };
-        let host = match RuntimeHost::start_with_shutdown_recovery(
-            LiveRuntimeEngine::new(port),
-            Arc::clone(&runner),
-        ) {
+        let host = match RuntimeHost::start_with_shutdown_recovery(port, Arc::clone(&runner)) {
             Ok(host) => Arc::new(host),
             Err(_) => {
                 return Err(self

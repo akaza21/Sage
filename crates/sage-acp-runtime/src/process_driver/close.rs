@@ -26,10 +26,8 @@ impl WorkerZeroProof {
         Ok(Self { owner, token })
     }
 
-    pub(super) fn actual_bytes(&self) -> Option<usize> {
-        self.owner
-            .id_bytes()
-            .checked_add(std::mem::size_of::<u64>() * 2)
+    pub(super) fn actual_bytes(&self) -> usize {
+        self.owner.id_bytes() + size_of::<u64>() * 2
     }
 }
 

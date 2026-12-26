@@ -50,16 +50,6 @@ pub struct ProcessAdapterDriver<
 
 pub(crate) struct DriverAdmission;
 
-pub(super) fn monotonic_deadline_millis(after: std::time::Duration) -> u64 {
-    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    ORIGIN
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_millis()
-        .saturating_add(after.as_millis())
-        .min(u128::from(u64::MAX)) as u64
-}
-
 impl WorkerEnvelope {
     pub(crate) fn respond(self, reply: Result<WorkerReply, HostError>) {
         let _ = self.reply.send(reply);
