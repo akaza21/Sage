@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Mutex};
+use std::{collections::HashMap, path::Path, sync::Mutex};
 
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
@@ -27,9 +27,18 @@ pub struct ChatSearchHit {
     pub content: String,
 }
 
+const MAX_KEPT_ROWS: usize = 512;
+
+#[derive(Debug, Default)]
+struct LastPhrase {
+    phrase: String,
+    newest_rows: HashMap<String, Vec<i64>>,
+}
+
 #[derive(Debug)]
 pub struct ChatSearchIndex {
     connection: Mutex<Connection>,
+    last_phrase: Mutex<LastPhrase>,
     is_disk: bool,
 }
 
@@ -56,6 +65,7 @@ impl ChatSearchIndex {
         init_schema(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
+            last_phrase: Mutex::default(),
             is_disk,
         })
     }
@@ -116,7 +126,11 @@ impl ChatSearchIndex {
                max_updated_at=MAX(chat_search_watermarks.max_updated_at, excluded.max_updated_at)",
             params![project_id, max_rowid, max_updated_at],
         )?;
-        tx.commit().db()
+        tx.commit().db()?;
+        if !entries.is_empty() {
+            self.forget_last_phrase();
+        }
+        Ok(())
     }
 
     pub fn upsert_item(&self, entry: &IndexedChatItem) -> AppResult<()> {
@@ -142,6 +156,7 @@ impl ChatSearchIndex {
                 entry.content,
             ],
         )?;
+        self.forget_last_phrase();
         Ok(())
     }
 
@@ -154,24 +169,18 @@ impl ChatSearchIndex {
         let conn = self.lock();
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
         if query.chars().count() >= 3 {
-            let phrase = fts5_literal_phrase(query);
+            let rows = self.newest_rows(&conn, project_id, fts5_literal_phrase(query))?;
             let mut stmt = conn
                 .prepare_cached(
                     "SELECT chat_id, session_id, turn_id, content
                      FROM chat_search_items
-                     WHERE rowid IN (
-                       SELECT f.rowid
-                       FROM chat_search_fts f
-                       JOIN chat_search_items i ON i.rowid = f.rowid
-                       WHERE chat_search_fts MATCH ?1 AND i.project_id = ?2
-                       ORDER BY f.rowid DESC
-                       LIMIT ?3
-                     )
-                     ORDER BY created_at DESC, ordinal DESC, item_id ASC",
+                     WHERE rowid IN (SELECT value FROM json_each(?1))
+                     ORDER BY created_at DESC, ordinal DESC, item_id ASC
+                     LIMIT ?2",
                 )
                 .db()?;
             let rows = stmt
-                .query_map(params![phrase, project_id, limit_i64], |row| {
+                .query_map(params![format!("{rows:?}"), limit_i64], |row| {
                     Ok(ChatSearchHit {
                         chat_id: row.get(0)?,
                         session_id: row.get(1)?,
@@ -204,12 +213,64 @@ impl ChatSearchIndex {
         rows.collect::<Result<Vec<_>, _>>().db()
     }
 
+    fn newest_rows(
+        &self,
+        conn: &Connection,
+        project_id: &str,
+        phrase: String,
+    ) -> AppResult<Vec<i64>> {
+        let mut last = lock(&self.last_phrase);
+        if last.phrase != phrase {
+            let mut newest_rows: HashMap<String, Vec<i64>> = HashMap::new();
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT f.rowid, i.project_id
+                     FROM chat_search_fts f
+                     JOIN chat_search_items i ON i.rowid = f.rowid
+                     WHERE chat_search_fts MATCH ?1
+                     ORDER BY f.rowid DESC",
+                )
+                .db()?;
+            let mut found = stmt.query([&phrase]).db()?;
+            while let Some(row) = found.next().db()? {
+                let project = row
+                    .get_ref(1)
+                    .db()?
+                    .as_str()
+                    .map_err(rusqlite::Error::from)
+                    .db()?;
+                if !newest_rows.contains_key(project) {
+                    newest_rows.insert(project.to_owned(), Vec::new());
+                }
+                if let Some(rows) = newest_rows.get_mut(project)
+                    && rows.len() < MAX_KEPT_ROWS
+                {
+                    rows.push(row.get(0).db()?);
+                }
+            }
+            *last = LastPhrase {
+                phrase,
+                newest_rows,
+            };
+        }
+        Ok(last
+            .newest_rows
+            .get(project_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn forget_last_phrase(&self) {
+        *lock(&self.last_phrase) = LastPhrase::default();
+    }
+
     pub fn delete_chat(&self, project_id: &str, chat_id: &str) -> AppResult<usize> {
         let conn = self.lock();
         let removed = conn.run(
             "DELETE FROM chat_search_items WHERE project_id = ?1 AND chat_id = ?2",
             params![project_id, chat_id],
         )?;
+        self.forget_last_phrase();
         Ok(removed)
     }
 

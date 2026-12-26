@@ -1,6 +1,6 @@
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::TestStore;
 use rusqlite::params;
@@ -81,6 +81,45 @@ fn a_chat_search_waits_for_the_one_before_it() {
     });
     assert!(response.results.iter().any(|hit| hit.chat_id == chat));
     assert_eq!(response.searched, SearchedTexts::All);
+}
+
+#[test]
+fn many_projects_do_not_multiply_the_time_of_a_common_phrase() {
+    let store = TestStore::new();
+    let index = store.db.chat_search_index();
+    let add = |project: &str, count: i64| {
+        let message = |n| IndexedChatItem {
+            item_id: format!("{project}-{n}"),
+            project_id: project.into(),
+            chat_id: "chat".into(),
+            session_id: "session".into(),
+            turn_id: format!("turn-{n}"),
+            created_at: n,
+            ordinal: n,
+            content: "please check the common phrase here".into(),
+        };
+        let messages: Vec<_> = (0..count).map(message).collect();
+        index
+            .upsert_batch(project, count, count, &messages)
+            .unwrap();
+    };
+    let look = |project: &str| index.query(project, "the common phrase", 64).unwrap().len();
+    let small: Vec<_> = (0..40).map(|n| format!("small-{n}")).collect();
+    add("large", 20_000);
+    small.iter().for_each(|project| add(project, 2));
+
+    let started = Instant::now();
+    assert_eq!(look("large"), 64);
+    let large = started.elapsed();
+    assert!(small.iter().all(|project| look(project) == 2));
+    let all = started.elapsed();
+    assert!(
+        all < large * 8,
+        "{large:?} for one project, {all:?} for all"
+    );
+
+    add("small-0", 3);
+    assert_eq!(look("small-0"), 3);
 }
 
 #[test]
