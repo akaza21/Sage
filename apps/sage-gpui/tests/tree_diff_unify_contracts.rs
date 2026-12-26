@@ -268,7 +268,7 @@ fn a_note_on_lines_of_a_pull_request_goes_to_the_thread_that_wrote_it(cx: &mut T
         binding_digest,capabilities_json,state,residency,legacy,revision,projection_revision,
         created_at,updated_at,terminal_at)
         VALUES('s',?1,?2,1,'claude-acp',?3,'{}','failed','cold',0,1,1,1000,2000,2000)";
-    let connection = runtime.database().write_connection().unwrap();
+    let connection = runtime.engine().database().write_connection().unwrap();
     connection
         .execute(session, [&project_id, &writer, &"0".repeat(64)])
         .unwrap();

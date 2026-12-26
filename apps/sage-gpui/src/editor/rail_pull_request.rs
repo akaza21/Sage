@@ -222,7 +222,9 @@ pub(super) fn thread_of_pull_request(
     number: u64,
     branch: &str,
 ) -> Option<NoteReader> {
-    let of_open_branch = state.runtime.repo_state().branch_pull_requests(project_id);
+    let of_open_branch = state
+        .runtime
+        .branch_pull_requests(state.active_host_id(), project_id);
     let rows = state.thread_list().rows().iter();
     let here = rows.filter(|row| row.thread.project_id == project_id);
     let known = here.flat_map(|row| state.thread_pull_requests(&row.chat_ids));
