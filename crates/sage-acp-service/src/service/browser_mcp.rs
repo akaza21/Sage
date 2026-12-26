@@ -38,9 +38,8 @@ impl super::AcpService {
     ) {
         self.browser_host()
             .and_then(|host| host.prepare_browser_mcp(&self.database, owner))
-            .map_or_else(
-                || Default::default(),
-                |(admission, guard)| (admission, Some(guard)),
-            )
+            .map_or_else(Default::default, |(admission, guard)| {
+                (admission, Some(guard))
+            })
     }
 }

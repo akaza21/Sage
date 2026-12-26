@@ -70,7 +70,7 @@ payload }` (`src-tauri/src/acp/bindings/adapter.rs:102`), plus
 `Cancelled` and `Interrupted` differ only in what the chat view shows. The
 store treats both as the end of a user stop when a durable cancel intent
 exists (`store/adapter_batch.rs:386`), and live cancel accepts either as the
-stopped Turn (`service/codex_live/live_cancel.rs:210`); the terminal sweep
+stopped Turn (`service/codex_live/live_park.rs:98`); the terminal sweep
 closes open items the same way for both. The distinction is display-only.
 
 Forbidden in any payload: raw absolute native paths (map workspace paths

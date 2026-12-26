@@ -1035,6 +1035,18 @@ fn a_waiting_connection_keeps_answering_until_its_wait_is_cancelled_or_dropped()
     );
     delegation.waits_for_waiters(0);
     assert!(cancelled_at.elapsed() < Duration::from_secs(8));
+    drop(replies);
+
+    client.send(&wait(400, 30));
+    delegation.waits_for_waiters(1);
+    for id in 401..=410 {
+        client.send(&wait(id, 30));
+        client.send(&cancel(id));
+    }
+    client.send(&wait(411, 1));
+    client.send(&cancel(400));
+    let replies = by_id(&mut client, 2);
+    assert!(timed_out(&replies[&400]) && timed_out(&replies[&411]));
     drop(client);
     stop();
     delegation.stop();

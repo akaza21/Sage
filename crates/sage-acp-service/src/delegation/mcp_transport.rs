@@ -70,19 +70,19 @@ impl Connection<'_> {
 
     fn run(&self, reader: BufReader<TcpStream>, stop: &AtomicBool) -> std::io::Result<()> {
         let (frames, received) = mpsc::sync_channel(MAX_QUEUED_FRAMES);
-        let (waits, waiting) = mpsc::channel();
+        let (wake, woken) = mpsc::sync_channel(1);
         scope(|scope| {
             let waiter: ScopedJoinHandle<()> =
                 Builder::new()
                     .name("sage-agents-mcp-wait".into())
-                    .spawn_scoped(scope, move || self.answer_waits(&waiting))?;
+                    .spawn_scoped(scope, move || self.answer_waits(&woken))?;
             let reading = Builder::new()
                 .name("sage-agents-mcp-read".into())
                 .spawn_scoped(scope, move || self.read_frames(reader, &frames));
             while reading.is_ok() && !stop.load(Ordering::Acquire) {
                 match received.recv_timeout(Duration::from_millis(200)) {
                     Ok(frame) => {
-                        if stop.load(Ordering::Acquire) || !self.answer(frame, &waits) {
+                        if stop.load(Ordering::Acquire) || !self.answer(frame, &wake) {
                             break;
                         }
                     }
@@ -91,7 +91,7 @@ impl Connection<'_> {
                 }
             }
             self.cancel_waits(&Value::Null);
-            drop(waits);
+            drop(wake);
             let _ = waiter.join();
             lock(&self.writer).shutdown(Shutdown::Both)
         })
@@ -129,7 +129,7 @@ impl Connection<'_> {
     }
 
     /// Answers every other frame at once while a wait is open (S2).
-    fn answer(&self, frame: String, waits: &mpsc::Sender<Arc<Wait>>) -> bool {
+    fn answer(&self, frame: String, wake: &SyncSender<()>) -> bool {
         let mut request = serde_json::from_str::<Value>(&frame).unwrap_or_default();
         let method = request["method"].as_str();
         if method == Some("notifications/cancelled") {
@@ -147,25 +147,26 @@ impl Connection<'_> {
             let message = "Too many concurrent sage_wait_subthread calls queued on this connection";
             return self.refuse(&request["id"], message);
         }
-        let wait = Arc::new(Wait {
+        open.push(Arc::new(Wait {
             request_id: request["id"].take(),
             frame,
             cancel: WaitCancelToken::default(),
-        });
-        open.push(Arc::clone(&wait));
-        waits.send(wait).is_ok()
+        }));
+        !matches!(wake.try_send(()), Err(TrySendError::Disconnected(())))
     }
 
-    fn answer_waits(&self, waiting: &mpsc::Receiver<Arc<Wait>>) {
-        for wait in waiting {
-            if !wait.cancel.is_cancelled()
-                && let Some(reply) = self
+    fn answer_waits(&self, woken: &mpsc::Receiver<()>) {
+        let next = || lock(&self.waits).first().cloned();
+        for () in woken {
+            while let Some(wait) = next() {
+                if let Some(reply) = self
                     .server
                     .handle_with_disconnect(wait.frame.as_bytes(), &wait.cancel)
-            {
-                self.reply(&reply);
+                {
+                    self.reply(&reply);
+                }
+                lock(&self.waits).retain(|open| !Arc::ptr_eq(open, &wait));
             }
-            lock(&self.waits).retain(|open| !Arc::ptr_eq(open, &wait));
         }
     }
 
