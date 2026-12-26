@@ -834,6 +834,8 @@ fn the_address_follows_the_page_and_a_download_keeps_the_page(cx: &mut TestAppCo
     wait_for(vcx, "the chosen file", |_| {
         std::fs::read_to_string(&chosen).is_ok_and(|text| text == "hello")
     });
+    wait_for_download(vcx, "chosen.txt", DownloadRowState::Completed);
+    clear_finished_downloads();
 }
 
 fn show_and_wake(vcx: &mut VisualTestContext, pane: &Entity<BrowserPane>, visible: bool) {
