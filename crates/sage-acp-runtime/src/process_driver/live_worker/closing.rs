@@ -33,7 +33,7 @@ enum CloseError {
 pub(super) enum EndingSession<H: HarnessProcess> {
     Idle(
         Box<CompletedActivationDriverParts<H>>,
-        Option<ActiveDispatch>,
+        Option<Box<ActiveDispatch>>,
     ),
     Active(Box<PreparedProcessWrite<H>>),
     Reusable(Box<CompletedDriverParts<H>>),

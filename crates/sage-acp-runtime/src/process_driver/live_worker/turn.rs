@@ -151,7 +151,7 @@ pub(super) async fn handle_prepared<H: HarnessProcess, Auth>(
         WorkerCommand::BeginClose(command) if command.owner == context.owner => {
             drop(prompt);
             let command = command.clone();
-            let session = EndingSession::Idle(Box::new(turn.parts), Some(turn.dispatch));
+            let session = EndingSession::Idle(Box::new(turn.parts), Some(Box::new(turn.dispatch)));
             return closing::begin(session, Some(command), envelope.into_parts().1).await;
         }
         _ => {
