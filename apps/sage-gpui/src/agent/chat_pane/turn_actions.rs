@@ -15,7 +15,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use super::ChatPane;
 use crate::state::{SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
+use crate::ui::{ghost_icon_button, words};
 
 /// Inputs used to derive valid per-turn message actions strictly from declared capability.
 #[derive(Debug, Clone, Copy)]
@@ -410,13 +410,7 @@ pub(super) fn rewind_turn_control(
             crate::popover::PopoverDismissRegistry::dismiss_outside("rewind-menu", ev.position, cx);
         })
         .when_some(warn_label, |row, txt| {
-            row.child(
-                div()
-                    .min_w_0()
-                    .text_size(px(11.0))
-                    .text_color(palette.text_muted)
-                    .child(txt),
-            )
+            row.child(words(11.0, palette.text_muted, txt).min_w_0())
         })
         .child(choice_pill("conv", conv_label, false))
         .when(can_rewind_files, |row| {
