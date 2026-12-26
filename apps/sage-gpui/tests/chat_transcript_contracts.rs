@@ -953,6 +953,8 @@ fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut T
     page.current_session_id = Some(answered.session_id.clone());
     page.sessions = session(REWINDS_EVERYTHING);
     page.turns = BoundedVec::new("turns", vec![answered.clone()]).unwrap();
+    let later = (2..=20).map(|at| turn(&page, at, TurnState::Completed, Vec::new()));
+    let turns = later.rev().chain([answered.clone()]).collect();
     let chat = page.chat_id.as_str().to_owned();
     let (state, vcx) = show_chat(cx, rt, page);
     vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
@@ -971,6 +973,19 @@ fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut T
             .iter()
             .all(|choice| vcx.debug_bounds(choice).is_some())
     );
+    update_turns(&state, vcx, turns);
+    for width in [360.0, 720.0] {
+        vcx.simulate_resize(gpui::size(px(width), px(760.0)));
+        settle(vcx);
+        let shown = vcx.debug_bounds("chat-pane-primary").unwrap();
+        for part in ["rewind-menu-primary-turn-1", choices[0], choices[1]] {
+            let part = vcx.debug_bounds(part).unwrap();
+            assert!(
+                shown.contains(&part.origin) && shown.contains(&part.bottom_right()),
+                "{width}: {part:?} in {shown:?}"
+            );
+        }
+    }
     vcx.simulate_keystrokes("escape");
     settle(vcx);
     assert!(
