@@ -1,108 +1,48 @@
-//! Collapsible grouped tool-run disclosure rows extracted from `cards.rs` (`T5`).
+//! The foldable line of several tool calls of one kind, such as `Read 4 files`.
 
-use gpui::{
-    AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
-};
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui::{AnyElement, IntoElement as _, ParentElement as _, Styled as _, div, px};
+use gpui_component::{Icon, v_flex};
 use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
-use sage_domain::harness::HarnessBrand;
-use sage_ui_model::{HarnessMark, SubagentIdentity};
-use sage_workbench_store::TranscriptDisplayPrefs;
+use sage_ui_model::HarnessMark;
 
-use super::ChatPane;
-use super::artifact_card::ArtifactCardRenderCtx;
-use super::cards::{ToolItemProps, render_tool_item};
+use super::cards::render_tool_item;
 use super::display_prefs::{
-    default_tool_expanded, default_tool_group_expanded, family_icon, group_summary_label,
-    is_tool_live, resolve_disclosure, toggle_disclosure,
+    default_tool_group_expanded, family_icon, group_summary_label, is_tool_live,
 };
+use super::folds::{flip_from_default, fold_body, fold_header, folds, is_open};
 use super::format::{ToolFamily, ToolRunGroup};
-use super::shimmer::render_shimmer_text;
 use super::subagent_row::render_mark_stack;
-use crate::theme::SagePalette;
+use super::turn_items::TurnRenderCtx;
 use crate::ui::fold_icon;
 
-pub(super) struct ToolGroupRenderCtx<'a> {
-    pub chat_id: Option<&'a str>,
-    pub harness_brand: Option<HarnessBrand>,
-    pub live: bool,
-    pub shimmer_phase: f32,
-    pub transcript_display: TranscriptDisplayPrefs,
-    pub turn_items: &'a [ItemProjection],
-    pub artifact_ctx: &'a ArtifactCardRenderCtx<'a>,
-}
-
 pub(super) fn render_tool_group(
-    pane_ref: &ChatPane,
-    group_key: String,
+    key: String,
     group: &ToolRunGroup<'_>,
-    ctx: &ToolGroupRenderCtx<'_>,
-    pane: &Entity<ChatPane>,
-    palette: &SagePalette,
+    live: bool,
+    ctx: &TurnRenderCtx<'_>,
 ) -> AnyElement {
-    let slot_tag = pane_ref.slot.tag();
-    let render_one = |item: &ItemProjection| {
-        if let ItemContent::ToolCall {
-            presentation,
-            input_summary,
-            output_summary,
-        } = &item.content
-        {
-            let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
-            let sh_default =
-                default_tool_expanded(presentation, item.tool_state, ctx.transcript_display);
-            let sh_open = resolve_disclosure(&pane_ref.shell_overrides, &sh_key, sh_default);
-            render_tool_item(
-                &ToolItemProps {
-                    slot_tag,
-                    item,
-                    chat_id: ctx.chat_id,
-                    harness_id: None,
-                    presentation,
-                    input_summary: input_summary.as_ref().map(|s| s.as_str()),
-                    output_summary: output_summary.as_ref().map(|s| s.as_str()),
-                    turn_items: ctx.turn_items,
-                    subagent_ctx: &pane_ref.subagent_ctx,
-                    artifact_ctx: ctx.artifact_ctx,
-                    shell_expanded: sh_open,
-                    shell_default_expanded: sh_default,
-                    shimmer_phase: ctx.shimmer_phase,
-                },
-                pane,
-                &pane_ref.state,
-                palette,
-            )
-        } else {
-            div().into_any_element()
-        }
-    };
-    if group.items.len() == 1 {
-        return render_one(group.items[0]);
+    if let [item] = group.items[..] {
+        return render_tool_item(item, ctx);
     }
-    let group_live = ctx.live
-        || group.items.iter().any(|it| {
-            is_tool_live(it.tool_state) || pane_ref.subagent_ctx.is_pending_spawn_approval_item(it)
+    let (pane_ref, palette) = (ctx.pane_ref, ctx.palette);
+    let live = live
+        || group.items.iter().any(|item| {
+            is_tool_live(item.tool_state)
+                || pane_ref.subagent_ctx.is_pending_spawn_approval_item(item)
         });
-    let default_open = default_tool_group_expanded(ctx.transcript_display, group_live);
-    let open = resolve_disclosure(&pane_ref.tool_group_overrides, &group_key, default_open);
-    let header_live = group_live && !open;
-    let label = group_summary_label(group, group_live);
-    let hover = palette.row_hover;
-    let (toggle_pane, toggle_key) = (pane.clone(), group_key.clone());
-    let label_base = if header_live {
-        palette.text_muted
+    let opens = default_tool_group_expanded(ctx.transcript_display, live);
+    let open = is_open(&pane_ref.tool_group_overrides, &key, opens);
+    let label = group_summary_label(group, live);
+    let moves = live && !open;
+    let (icon_color, label_color) = if moves {
+        (palette.accent, palette.text_muted)
     } else {
-        palette.text_secondary
+        (palette.text_muted, palette.text_secondary)
     };
-    let icon_color = if header_live {
-        palette.accent
-    } else {
-        palette.text_muted
-    };
-
-    let leading_mark: AnyElement = if group.family == ToolFamily::Subagents {
-        let marks = collect_group_subagent_marks(pane_ref, ctx.harness_brand, &group.items);
+    let mark = if group.family == ToolFamily::Subagents {
+        let marks: Vec<_> = (group.items.iter())
+            .map(|item| subagent_mark(item, ctx))
+            .collect();
         render_mark_stack(&marks, 14.0, palette)
     } else if let Some(icon) = family_icon(group.family) {
         Icon::new(icon)
@@ -112,93 +52,51 @@ pub(super) fn render_tool_group(
     } else {
         div().into_any_element()
     };
-
-    let mut box_el = v_flex().w_full().min_w_0().gap(px(2.0)).child(
-        h_flex()
-            .id(SharedString::from(group_key))
-            .h(px(26.0))
-            .px(px(4.0))
-            .gap(px(7.0))
-            .items_center()
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, cx| {
-                toggle_pane.update(cx, |this, cx| {
-                    toggle_disclosure(&mut this.tool_group_overrides, &toggle_key, default_open);
-                    cx.notify();
-                });
-            })
-            .child(leading_mark)
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(label_base)
-                    .child(render_shimmer_text(
-                        &label,
-                        header_live,
-                        ctx.shimmer_phase,
-                        label_base,
-                        palette,
-                    )),
-            )
-            .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim)),
-    );
-    if open {
-        let mut inner = v_flex()
-            .flex_1()
-            .min_w_0()
-            .pl(px(13.5))
-            .border_l_1()
-            .border_color(palette.hairline)
-            .gap(px(3.0));
-        for item in &group.items {
-            inner = inner.child(render_one(item));
-        }
-        box_el = box_el.child(h_flex().w_full().min_w_0().pl(px(10.5)).child(inner));
-    }
-    box_el.into_any_element()
+    let header = fold_header(&key)
+        .child(mark)
+        .child(
+            ctx.moving_text(&label, moves, label_color)
+                .text_size(px(12.5)),
+        )
+        .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim));
+    let header = folds(header, key, ctx.pane, palette, move |pane, key| {
+        flip_from_default(&mut pane.tool_group_overrides, key, opens);
+    });
+    let body = open.then(|| {
+        let rows = group.items.iter().map(|item| render_tool_item(item, ctx));
+        fold_body(v_flex().gap(px(3.0)).children(rows), palette.hairline)
+    });
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(2.0))
+        .child(header)
+        .children(body)
+        .into_any_element()
 }
 
-fn collect_group_subagent_marks(
-    pane_ref: &ChatPane,
-    fallback_brand: Option<HarnessBrand>,
-    items: &[&ItemProjection],
-) -> Vec<HarnessMark> {
-    let mut marks = Vec::new();
-    for item in items {
-        let identity: SubagentIdentity = match &item.content {
-            ItemContent::ToolCall {
-                presentation:
-                    ToolPresentation::Subagent {
-                        label,
-                        activity_id,
-                        origin: SubagentPresentationOrigin::SageRun,
-                        ..
-                    },
-                input_summary,
+fn subagent_mark(item: &ItemProjection, ctx: &TurnRenderCtx<'_>) -> HarnessMark {
+    let known = &ctx.pane_ref.subagent_ctx;
+    if let ItemContent::ToolCall {
+        presentation:
+            ToolPresentation::Subagent {
+                label,
+                activity_id,
+                origin: SubagentPresentationOrigin::SageRun,
                 ..
-            } => pane_ref.subagent_ctx.resolve_sagerun_item_identity(
-                activity_id.as_ref().map(|a| a.as_str()),
-                input_summary.as_ref().map(|s| s.as_str()),
-                label.as_str(),
-            ),
-            _ => {
-                let mut resolved = pane_ref.subagent_ctx.resolve_native(
-                    item.session_id.as_str(),
-                    None,
-                    None,
-                    None,
-                );
-                if matches!(resolved.mark, HarnessMark::Monogram { .. })
-                    && let Some(brand) = fallback_brand
-                {
-                    resolved.mark = HarnessMark::Brand(brand);
-                }
-                resolved
-            }
-        };
-        marks.push(identity.mark);
+            },
+        input_summary,
+        ..
+    } = &item.content
+    {
+        let child_id = activity_id.as_ref().map(|id| id.as_str());
+        let input = input_summary.as_ref().map(|text| text.as_str());
+        let identity = known.resolve_sagerun_item_identity(child_id, input, label.as_str());
+        return identity.mark;
     }
-    marks
+    let identity = known.resolve_native(item.session_id.as_str(), ctx.harness_id, None, None);
+    match (identity.mark, ctx.harness_brand) {
+        (HarnessMark::Monogram { .. }, Some(brand)) => HarnessMark::Brand(brand),
+        (mark, _) => mark,
+    }
 }

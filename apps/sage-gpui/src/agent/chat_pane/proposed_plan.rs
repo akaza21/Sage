@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::h_flex;
@@ -8,25 +8,21 @@ use sage_acp_protocol::lifecycle::TurnState;
 use super::plan_card::{SwitchModeRowProps, proposed_plan, render_switch_mode_row};
 use super::request_frame::answer_button;
 use super::turn_items::TurnRenderCtx;
-use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
 
 pub(super) fn render_proposed_plan(
-    slot_tag: &str,
     turn: &sage_acp_store::TurnProjection,
     item: &sage_acp_store::ItemProjection,
     ctx: &TurnRenderCtx<'_>,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
 ) -> Option<AnyElement> {
     let plan = proposed_plan(item)?;
+    let (slot_tag, palette) = (ctx.pane_ref.slot.tag(), ctx.palette);
     let can_start = turn.state == TurnState::Completed
         && ctx.is_latest_turn
         && !ctx.chat_running
         && !ctx.read_only;
     let action = ctx.chat_id.filter(|_| can_start).map(|chat_id| {
         let id = format!("implement-plan-{slot_tag}-{}", item.id.as_str());
-        let (state, chat_id) = (state.clone(), chat_id.to_owned());
+        let (state, chat_id) = (ctx.pane_ref.state.clone(), chat_id.to_owned());
         let (turn_id, plan) = (turn.id.as_str().to_owned(), plan.to_owned());
         let start =
             answer_button(id, "Implement plan", "", true, palette).on_click(move |_, _, cx| {

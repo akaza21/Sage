@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use gpui::{AnyElement, Entity};
-use sage_acp_protocol::contract::SafeText;
+use gpui::AnyElement;
+use sage_acp_protocol::contract::SageActivityId;
 use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
 use sage_domain::harness::{HarnessBrand, ModelOption};
 use sage_ui_model::{
@@ -13,10 +13,11 @@ use sage_ui_model::{
     resolve_subagent_child_binding,
 };
 
-use super::super::format::{format_work_duration, turn_work_bounds};
+use super::super::cards::opt_str;
+use super::super::format::work_time;
+use super::super::tool_detail::ToolRow;
 use super::{SubagentRowProps, is_follow_up, render_subagent_row};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
 
 #[derive(Clone)]
 struct CachedHarnessEntry {
@@ -232,138 +233,60 @@ fn refusal_reason(output: &str) -> Option<Cow<'_, str>> {
     Some(message.to_owned().into())
 }
 
-pub(in super::super) struct SubagentToolRowInput<'a> {
-    pub slot_tag: &'a str,
-    pub item: &'a ItemProjection,
-    pub chat_id: Option<&'a str>,
-    pub harness_id: Option<&'a str>,
-    pub label: &'a str,
-    pub activity_id: Option<&'a sage_acp_protocol::contract::SageActivityId>,
-    pub origin: SubagentPresentationOrigin,
-    pub summary: &'a str,
-    pub turn_items: &'a [ItemProjection],
-    pub subagent_ctx: &'a SubagentRenderCtx,
-}
-
 pub(in super::super) fn render_subagent_tool_item(
-    input: &SubagentToolRowInput<'_>,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
+    row: &ToolRow<'_>,
+    label: &str,
+    activity_id: Option<&SageActivityId>,
+    origin: SubagentPresentationOrigin,
 ) -> AnyElement {
-    let item = input.item;
+    let (ctx, item, known) = (row.ctx, row.item, &row.ctx.pane_ref.subagent_ctx);
     let item_id = item.id.as_str();
-    let (created_at, ended_at) =
-        turn_work_bounds(item.created_at, item.terminal_at, item.updated_at);
-    let dur = format_work_duration(created_at, ended_at);
+    let duration_tag = work_time(item.created_at, item.terminal_at, item.updated_at);
 
-    if input.origin == SubagentPresentationOrigin::SageRun {
-        let child_id = input.activity_id.map(|a| a.as_str());
-        let (input_summary, output_summary) = match &item.content {
-            ItemContent::ToolCall {
-                input_summary,
-                output_summary,
-                ..
-            } => (
-                input_summary.as_ref().map(SafeText::as_str),
-                output_summary.as_ref().map(SafeText::as_str),
-            ),
-            _ => (None, None),
-        };
+    if origin == SubagentPresentationOrigin::SageRun {
+        let child_id = activity_id.map(|id| id.as_str());
         let ui_state = SubagentUiState::of_sage_run_call(child_id, item);
-        let reason = output_summary.and_then(refusal_reason);
-        let refusal = reason.as_deref();
-        let refusal = refusal.filter(|_| ui_state == SubagentUiState::NotStarted);
-        let delegated = child_id.and_then(|cid| input.subagent_ctx.find_delegated(cid));
+        let reason = row.output.and_then(refusal_reason);
+        let refusal = (reason.as_deref()).filter(|_| ui_state == SubagentUiState::NotStarted);
+        let identity = known.resolve_sagerun_item_identity(child_id, row.input, label);
         let props = SubagentRowProps {
-            id: format!("sub-tool-{}-{item_id}", input.slot_tag),
-            parent_chat_id: input.chat_id,
-            item_id,
-            child_thread_id: child_id,
-            role_label: input.label.into(),
             summary: refusal.unwrap_or_default(),
-            identity: input.subagent_ctx.resolve_sagerun_item_identity(
-                child_id,
-                input_summary,
-                input.label,
-            ),
-            ui_state,
             state_reason: reason.as_deref(),
-            stalled: false,
-            duration_tag: dur,
-            is_followup: is_follow_up(input.label),
-            workspace_mode: None,
-            access_mode: None,
-            has_stop_column: false,
+            duration_tag,
+            is_followup: is_follow_up(label),
+            ..SubagentRowProps::new(ctx, item_id, child_id, label, identity, ui_state)
         };
-        let props = match delegated {
-            Some(view) => props.with_delegated(view),
-            None => props,
-        };
-        return render_subagent_row(&props, input.subagent_ctx, state, palette);
+        return render_subagent_row(&props.with_delegated(known), ctx);
     }
 
-    let bound =
-        resolve_subagent_child_binding(input.turn_items, item, input.activity_id, input.label);
-    let (target_item_id, child_thread_id) = bound.map_or((item_id, None), |(col_id, child_id)| {
-        (col_id, Some(child_id))
+    let bound = resolve_subagent_child_binding(ctx.turn_items, item, activity_id, label);
+    let started_by = bound.and_then(|(started_by, child_id)| {
+        let item = (ctx.turn_items.iter()).find(|item| item.id.as_str() == started_by)?;
+        match &item.content {
+            ItemContent::Collaboration {
+                model,
+                reasoning_effort,
+                agent_states,
+                ..
+            } => {
+                let agents = agent_states.as_slice();
+                let own = agents.iter().find(|(key, _)| key.as_str() == child_id);
+                let state = own.or(agents.first()).map(|(_, state)| state.as_str());
+                Some((opt_str(model), opt_str(reasoning_effort), state))
+            }
+            _ => None,
+        }
     });
-    let (rep_model, rep_effort, raw_state) = bound
-        .and_then(|(col_id, child_id)| {
-            input.turn_items.iter().find_map(|it| {
-                if it.id.as_str() != col_id {
-                    return None;
-                }
-                if let ItemContent::Collaboration {
-                    model,
-                    reasoning_effort,
-                    agent_states,
-                    ..
-                } = &it.content
-                {
-                    let raw = agent_states
-                        .as_slice()
-                        .iter()
-                        .find(|(k, _)| k.as_str() == child_id)
-                        .or_else(|| agent_states.as_slice().first())
-                        .map(|(_, st)| st.as_str());
-                    Some((
-                        model.as_ref().map(SafeText::as_str),
-                        reasoning_effort.as_ref().map(SafeText::as_str),
-                        raw,
-                    ))
-                } else {
-                    None
-                }
-            })
-        })
-        .unwrap_or((None, None, None));
-    let identity = input.subagent_ctx.resolve_native(
-        item.session_id.as_str(),
-        input.harness_id,
-        rep_model,
-        rep_effort,
-    );
-    let ui_state = SubagentUiState::from_native(raw_state, item.tool_state, Some(item.lifecycle));
-    render_subagent_row(
-        &SubagentRowProps {
-            id: format!("sub-tool-{}-{item_id}", input.slot_tag),
-            parent_chat_id: input.chat_id,
-            item_id: target_item_id,
-            child_thread_id,
-            role_label: input.label.into(),
-            summary: input.summary,
-            identity,
-            ui_state,
-            state_reason: None,
-            stalled: false,
-            duration_tag: dur,
-            is_followup: false,
-            workspace_mode: None,
-            access_mode: None,
-            has_stop_column: false,
-        },
-        input.subagent_ctx,
-        state,
-        palette,
-    )
+    let (model, effort, state) = started_by.unwrap_or_default();
+    let session_id = item.session_id.as_str();
+    let identity = known.resolve_native(session_id, ctx.harness_id, model, effort);
+    let ui_state = SubagentUiState::from_native(state, item.tool_state, Some(item.lifecycle));
+    let child_id = bound.map(|(_, child_id)| child_id);
+    let props = SubagentRowProps {
+        item_id: bound.map_or(item_id, |(started_by, _)| started_by),
+        summary: row.output.or(row.input).unwrap_or_default(),
+        duration_tag,
+        ..SubagentRowProps::new(ctx, item_id, child_id, label, identity, ui_state)
+    };
+    render_subagent_row(&props, ctx)
 }

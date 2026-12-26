@@ -1,9 +1,10 @@
-//! Individual working item renderer, compact Plan-in-Overview bar, and Mermaid-aware Markdown
-//! dispatch extracted from `turn.rs`.
+//! One item of a turn, and the text of an answer.
 
 use std::sync::Arc;
 
-use gpui::{AnyElement, Entity, Hsla, Image, IntoElement, div};
+use gpui::{
+    AnyElement, Div, Entity, Hsla, Image, IntoElement, ParentElement as _, Styled as _, div,
+};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
@@ -15,23 +16,27 @@ use super::ChatPane;
 use super::annotations::ScopedAnnotationMarks;
 use super::approval_ui::render_resolved_permission_pill;
 use super::artifact_card::ArtifactCardRenderCtx;
-use super::cards::{ToolItemProps, render_tool_item};
-use super::display_prefs::{default_tool_expanded, resolve_disclosure};
+use super::cards::{opt_str, render_tool_item};
 use super::error_format::format_turn_error_for_harness;
 use super::find_cache::FindMatch;
-use super::format::{format_work_duration, turn_work_bounds};
+use super::format::work_time;
 use super::image_cache::CollectedImage;
 use super::images_strip::images_sent_with;
 use super::items::render_info_pill;
 use super::md_view::FindHighlight;
-use super::rollup::{ThoughtRenderProps, render_thought};
+use super::shimmer::render_shimmer_text;
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
+use super::thought::render_thought;
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::ChatMarkdown;
 use crate::theme::SagePalette;
 
+/// What every part of a turn needs to draw itself.
 pub(super) struct TurnRenderCtx<'a> {
+    pub pane_ref: &'a ChatPane,
+    pub pane: &'a Entity<ChatPane>,
+    pub palette: &'a SagePalette,
     pub chat_id: Option<&'a str>,
     pub harness_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
@@ -58,64 +63,35 @@ pub(super) struct TurnRenderCtx<'a> {
     pub annotation_marks: Option<&'a ScopedAnnotationMarks>,
 }
 
+impl TurnRenderCtx<'_> {
+    /// `text` in `color`, with light moving over it while `live`.
+    pub(super) fn moving_text(&self, text: &str, live: bool, color: Hsla) -> Div {
+        div().text_color(color).child(render_shimmer_text(
+            text,
+            live,
+            self.shimmer_phase,
+            color,
+            self.palette,
+        ))
+    }
+}
+
 pub(super) fn render_working_item(
-    pane_ref: &ChatPane,
     item: &ItemProjection,
     live: bool,
     ctx: &TurnRenderCtx<'_>,
     hl: FindHighlight<'_>,
-    palette: &SagePalette,
-    pane: &Entity<ChatPane>,
 ) -> AnyElement {
+    let (pane_ref, pane, palette) = (ctx.pane_ref, ctx.pane, ctx.palette);
     let slot_tag = pane_ref.slot.tag();
     match &item.content {
+        ItemContent::ThoughtSummary { .. } if ctx.transcript_display.hide_thinking_blocks => {
+            div().into_any_element()
+        }
         ItemContent::ThoughtSummary { summary, .. } => {
-            if ctx.transcript_display.hide_thinking_blocks {
-                return div().into_any_element();
-            }
-            render_thought(
-                pane_ref,
-                &ThoughtRenderProps {
-                    item,
-                    summary: summary.as_str(),
-                    live,
-                    shimmer_phase: ctx.shimmer_phase,
-                    prefs: ctx.transcript_display,
-                },
-                palette,
-                pane,
-            )
+            render_thought(item, summary.as_str(), live, ctx)
         }
-        ItemContent::ToolCall {
-            presentation,
-            input_summary,
-            output_summary,
-        } => {
-            let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
-            let sh_default =
-                default_tool_expanded(presentation, item.tool_state, ctx.transcript_display);
-            let sh_open = resolve_disclosure(&pane_ref.shell_overrides, &sh_key, sh_default);
-            render_tool_item(
-                &ToolItemProps {
-                    slot_tag,
-                    item,
-                    chat_id: ctx.chat_id,
-                    harness_id: ctx.harness_id,
-                    presentation,
-                    input_summary: input_summary.as_ref().map(|s| s.as_str()),
-                    output_summary: output_summary.as_ref().map(|s| s.as_str()),
-                    turn_items: ctx.turn_items,
-                    subagent_ctx: &pane_ref.subagent_ctx,
-                    artifact_ctx: &ctx.artifact_ctx,
-                    shell_expanded: sh_open,
-                    shell_default_expanded: sh_default,
-                    shimmer_phase: ctx.shimmer_phase,
-                },
-                pane,
-                &pane_ref.state,
-                palette,
-            )
-        }
+        ItemContent::ToolCall { .. } => render_tool_item(item, ctx),
         ItemContent::UserPrompt { text } => {
             if text.as_str().trim().is_empty() {
                 return div().into_any_element();
@@ -213,59 +189,37 @@ pub(super) fn render_working_item(
             reasoning_effort,
             ..
         } => {
-            let role = receiver_labels
-                .as_slice()
-                .first()
-                .map(|r| r.as_str())
-                .unwrap_or_else(|| label.as_str());
-            let child_id = agent_key
-                .as_ref()
-                .map(|k| k.as_str())
-                .or_else(|| agent_keys.as_slice().first().map(|k| k.as_str()));
-            let (start, end) = turn_work_bounds(item.created_at, item.terminal_at, item.updated_at);
-            let dur = format_work_duration(start, end);
-            let raw_state = child_id
-                .and_then(|cid| {
-                    agent_states
-                        .as_slice()
-                        .iter()
-                        .find(|(k, _)| k.as_str() == cid)
-                        .map(|(_, st)| st.as_str())
-                })
-                .or_else(|| agent_states.as_slice().first().map(|(_, st)| st.as_str()));
+            let role = receiver_labels.as_slice().first().unwrap_or(label);
+            let agents = agent_states.as_slice();
+            let child_id = agent_key.as_ref().or(agent_keys.as_slice().first());
+            let child_id = child_id.map(|key| key.as_str());
+            let own = agents
+                .iter()
+                .find(|(key, _)| Some(key.as_str()) == child_id);
+            let state = own.or(agents.first()).map(|(_, state)| state.as_str());
             let ui_state =
-                SubagentUiState::from_native(raw_state, item.tool_state, Some(item.lifecycle));
+                SubagentUiState::from_native(state, item.tool_state, Some(item.lifecycle));
             let identity = pane_ref.subagent_ctx.resolve_native(
                 item.session_id.as_str(),
                 ctx.harness_id,
-                model.as_ref().map(|m| m.as_str()),
-                reasoning_effort.as_ref().map(|e| e.as_str()),
+                opt_str(model),
+                opt_str(reasoning_effort),
             );
-            render_subagent_row(
-                &SubagentRowProps {
-                    id: format!("sub-col-{slot_tag}-{}", item.id.as_str()),
-                    // U2: nested Collaboration rows inside read-only subagent transcripts carry
-                    // synthetic child IDs not indexed in parent session storage, so keep them
-                    // non-clickable instead of opening a broken "unavailable" crumb.
-                    parent_chat_id: (!ctx.read_only).then_some(ctx.chat_id).flatten(),
-                    item_id: item.id.as_str(),
-                    child_thread_id: child_id,
-                    role_label: role.into(),
-                    summary: summary.as_str(),
+            let row = SubagentRowProps {
+                id: format!("sub-col-{slot_tag}-{}", item.id.as_str()),
+                parent_chat_id: ctx.chat_id.filter(|_| !ctx.read_only),
+                summary: summary.as_str(),
+                duration_tag: work_time(item.created_at, item.terminal_at, item.updated_at),
+                ..SubagentRowProps::new(
+                    ctx,
+                    item.id.as_str(),
+                    child_id,
+                    role.as_str(),
                     identity,
                     ui_state,
-                    state_reason: None,
-                    stalled: false,
-                    duration_tag: dur,
-                    is_followup: false,
-                    workspace_mode: None,
-                    access_mode: None,
-                    has_stop_column: false,
-                },
-                &pane_ref.subagent_ctx,
-                &pane_ref.state,
-                palette,
-            )
+                )
+            };
+            render_subagent_row(&row, ctx)
         }
         _ => div().into_any_element(),
     }

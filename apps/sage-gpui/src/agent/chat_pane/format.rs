@@ -16,18 +16,10 @@ const MAX_PROCEED_STEPS: usize = 16;
 const MAX_PROCEED_STEP_CHARS: usize = 180;
 const MAX_PROCEED_PROMPT_BYTES: usize = 2048;
 
-/// Canonical `(started_ms, ended_ms)` bounds for a completed or active turn's work duration.
-pub const fn turn_work_bounds(
-    created_at: i64,
-    terminal_at: Option<i64>,
-    fallback_end_ms: i64,
-) -> (i64, i64) {
-    let ended_at = match terminal_at {
-        Some(t) => t,
-        None if created_at == 0 => 0,
-        None => fallback_end_ms,
-    };
-    (created_at, ended_at)
+/// How long something took. One that never ended counts up to `last_change`.
+pub fn work_time(created_at: i64, terminal_at: Option<i64>, last_change: i64) -> Option<String> {
+    let last_change = if created_at == 0 { 0 } else { last_change };
+    format_work_duration(created_at, terminal_at.unwrap_or(last_change))
 }
 
 /// Resolves `(started_ms, ended_ms)` for a turn using `terminal_at`, falling back for legacy

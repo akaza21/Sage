@@ -7,8 +7,7 @@ mod work;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Styled,
-    div, px,
+    AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Styled, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::lifecycle::TurnState;
@@ -18,11 +17,11 @@ use sage_ui_model::{HarnessMark, TurnViewModel};
 
 use self::work::TurnWork;
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
-use super::ChatPane;
 use super::artifact_card::render_turn_artifact_cards;
-use super::display_prefs::{resolve_disclosure, should_collapse_turn_work};
+use super::display_prefs::should_collapse_turn_work;
 use super::error_format::{format_turn_error_for_turn_state, shows_terminal_banner};
 use super::file_edits::{FILES_SHOWN_AT_FIRST, FileEditsProps, render_file_edits_card};
+use super::folds::is_open;
 use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
 use super::images_strip::{ViewedImagesProps, images_sent_with, render_viewed_images_section};
 use super::items::{AnswerFooter, render_answer_footer};
@@ -55,14 +54,12 @@ pub(super) fn render_reply_author(
 }
 
 pub(super) fn render_turn(
-    pane_ref: &ChatPane,
     vm: &TurnViewModel,
     turn: &TurnProjection,
     ctx: &TurnRenderCtx<'_>,
     failed_attempts: Option<AnyElement>,
-    palette: &SagePalette,
-    pane: &Entity<ChatPane>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
+    let (pane_ref, pane, palette) = (ctx.pane_ref, ctx.pane, ctx.palette);
     let slot_tag = pane_ref.slot.tag();
     let by_id: HashMap<&str, (usize, &ItemProjection)> = turn
         .items
@@ -134,13 +131,10 @@ pub(super) fn render_turn(
 
     let hoist_artifacts = !ctx.read_only && should_collapse_turn_work(ctx.transcript_display);
     let work = TurnWork {
-        pane_ref,
         vm,
         turn,
         ctx,
         by_id: &by_id,
-        palette,
-        pane,
     }
     .render();
     col = col.children(work.before_answer);
@@ -163,17 +157,7 @@ pub(super) fn render_turn(
     }
 
     if hoist_artifacts {
-        for card in render_turn_artifact_cards(
-            slot_tag,
-            vm,
-            &by_id,
-            ctx.shimmer_phase,
-            &ctx.artifact_ctx,
-            &pane_ref.state,
-            palette,
-        ) {
-            col = col.child(card);
-        }
+        col = col.children(render_turn_artifact_cards(vm, &by_id, ctx));
     }
 
     if let Some(aid) = &vm.final_answer_id
@@ -211,20 +195,14 @@ pub(super) fn render_turn(
     col = col.children(work.after_answer);
 
     if !ctx.read_only {
-        col = col.children(render_turn_subagents(
-            pane_ref,
-            turn.id.as_str(),
-            ctx,
-            pane,
-            palette,
-        ));
+        col = col.children(render_turn_subagents(turn.id.as_str(), ctx));
     }
 
     let (file_changes, changes_truncated) = collect_turn_file_changes(turn.items.as_slice());
     if !file_changes.is_empty() {
         let diff_key = format!("{slot_tag}-diff-{}", turn.id.as_str());
         let few = file_changes.len() <= FILES_SHOWN_AT_FIRST;
-        let expanded = resolve_disclosure(&pane_ref.diff_overrides, &diff_key, few);
+        let expanded = is_open(&pane_ref.diff_overrides, &diff_key, few);
         col = col.child(render_file_edits_card(
             &FileEditsProps {
                 changes: &file_changes,

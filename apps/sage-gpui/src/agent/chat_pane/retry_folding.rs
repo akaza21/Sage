@@ -1,8 +1,7 @@
 //! Retry-attempt folding (`O4`) and auth-recovery derivation (`O3`) for chronological chat turns.
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -14,6 +13,7 @@ use super::ChatPane;
 use super::artifact_card::ArtifactCardRenderCtx;
 use super::find_cache::FindMatch;
 use super::folded_attempts::compute_retry_folding;
+use super::folds::{flip, fold_header, folds};
 use super::image_cache::ResolvedTurnMedia;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
@@ -47,36 +47,22 @@ fn render_failed_attempts_disclosure(
     } else {
         format!("{count} failed attempts")
     };
-    let hover = palette.row_hover;
-    let (toggle_pane, toggle_key) = (pane.clone(), key.clone());
-    let dbg = format!("retry-attempts-{turn_id}");
-    let mut col = v_flex().w_full().min_w_0().gap(px(4.0)).child(
-        h_flex()
-            .id(SharedString::from(key))
-            .debug_selector(move || dbg.clone())
-            .h(px(24.0))
-            .px(px(4.0))
-            .gap(px(6.0))
-            .items_center()
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, cx| {
-                toggle_pane.update(cx, |this, cx| {
-                    if !this.expanded_turns.remove(&toggle_key) {
-                        this.expanded_turns.insert(toggle_key.clone());
-                    }
-                    cx.notify();
-                });
-            })
-            .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(label),
-            ),
-    );
+    let selector = format!("retry-attempts-{turn_id}");
+    let header = fold_header(&key)
+        .debug_selector(|| selector)
+        .h(px(24.0))
+        .gap(px(6.0))
+        .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(palette.text_muted)
+                .child(label),
+        );
+    let header = folds(header, key, pane, palette, |pane, key| {
+        flip(&mut pane.expanded_turns, key);
+    });
+    let mut col = v_flex().w_full().min_w_0().gap(px(4.0)).child(header);
     if open && !attempts.is_empty() {
         let inner = v_flex()
             .flex_1()
@@ -290,6 +276,9 @@ pub(super) fn render_chronological_turn_rows(
             .unwrap_or_default()
         };
         TurnRenderCtx {
+            pane_ref,
+            pane,
+            palette,
             chat_id: args.props.chat_id.as_deref(),
             harness_id: h.map(|x| x.id.as_str()),
             harness_brand: h.and_then(|x| x.brand).or(args.props.harness_brand),
@@ -313,7 +302,6 @@ pub(super) fn render_chronological_turn_rows(
             resolved_attachment_names: &args.media.attachment_names[idx],
             turn_items: proj.items.as_slice(),
             artifact_ctx: ArtifactCardRenderCtx {
-                chat_id: args.props.chat_id.as_deref(),
                 catalog: Some(pane_ref.artifact_card_cache.entries()),
                 thumb_cache: Some(&args.state_snap.html_thumb_cache),
                 narrow_pane,
@@ -346,16 +334,8 @@ pub(super) fn render_chronological_turn_rows(
                     .iter()
                     .map(|&pidx| {
                         let (pvm, pproj, _) = &chrono_turns[pidx];
-                        render_turn(
-                            pane_ref,
-                            pvm,
-                            pproj,
-                            &make_ctx(pidx, false, true),
-                            None,
-                            palette,
-                            pane,
-                        )
-                        .into_any_element()
+                        let ctx = make_ctx(pidx, false, true);
+                        render_turn(pvm, pproj, &ctx, None).into_any_element()
                     })
                     .collect()
             } else {
@@ -373,17 +353,9 @@ pub(super) fn render_chronological_turn_rows(
         });
         let is_latest =
             *from_newest_page && display_idx + 1 == total_turns && !args.has_pending_send;
-        let el = render_turn(
-            pane_ref,
-            vm,
-            proj,
-            &make_ctx(display_idx, is_latest, false),
-            failed_attempts_el,
-            palette,
-            pane,
-        )
-        .into_any_element();
-        rows.push((turn_id, el));
+        let ctx = make_ctx(display_idx, is_latest, false);
+        let shown = render_turn(vm, proj, &ctx, failed_attempts_el);
+        rows.push((turn_id, shown.into_any_element()));
     }
     rows
 }

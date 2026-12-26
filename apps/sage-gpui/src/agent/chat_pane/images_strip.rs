@@ -7,16 +7,18 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, div, img, linear_color_stop, linear_gradient, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::ImageSource as SentImage;
 use sage_acp_store::{ItemContent, ItemProjection, TextRole};
 
 use super::ChatPane;
+use super::folds::{flip, fold_header, folds};
 use super::image_cache::CollectedImage;
 use super::user_bubble::UserImageChip;
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
+use crate::ui::fold_icon;
 
 fn is_user_message(item: &ItemProjection) -> bool {
     matches!(
@@ -108,10 +110,6 @@ pub(super) fn render_viewed_images_section(
         format!("Viewed {count} images")
     };
     let toggle_key = format!("{slot_tag}-imgs-{turn_id}");
-    let toggle_pane = pane.clone();
-    let toggle_k = toggle_key.clone();
-    let hover = palette.row_hover;
-
     let lb_items: Vec<LightboxImageItem> = images
         .iter()
         .enumerate()
@@ -128,23 +126,7 @@ pub(super) fn render_viewed_images_section(
         })
         .collect();
 
-    let header = h_flex()
-        .id(SharedString::from(toggle_key))
-        .h(px(26.0))
-        .px(px(4.0))
-        .gap(px(7.0))
-        .items_center()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_click(move |_, _, cx| {
-            toggle_pane.update(cx, |this, cx| {
-                if !this.collapsed_image_strips.remove(&toggle_k) {
-                    this.collapsed_image_strips.insert(toggle_k.clone());
-                }
-                cx.notify();
-            });
-        })
+    let header = fold_header(&toggle_key)
         .child(
             Icon::new(AssetIcon::Images)
                 .size(px(14.0))
@@ -157,14 +139,13 @@ pub(super) fn render_viewed_images_section(
                 .child(label),
         )
         .child(
-            Icon::new(if collapsed {
-                IconName::ChevronRight
-            } else {
-                IconName::ChevronDown
-            })
-            .size(px(11.0))
-            .text_color(palette.text_dim),
+            fold_icon(!collapsed)
+                .size(px(11.0))
+                .text_color(palette.text_dim),
         );
+    let header = folds(header, toggle_key, pane, palette, |pane, key| {
+        flip(&mut pane.collapsed_image_strips, key);
+    });
 
     let mut out = v_flex().gap(px(4.0)).child(header);
     if !collapsed {

@@ -1,37 +1,38 @@
 use std::collections::{HashMap, HashSet};
 
-use gpui::{AnyElement, Entity, IntoElement, ParentElement, Styled, px};
-use gpui_component::{h_flex, v_flex};
+use gpui::{
+    AnyElement, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Stateful,
+    Styled as _, div, px,
+};
+use gpui_component::{Icon, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::contract::SageItemId;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
 use sage_ui_model::TurnViewModel;
 
-use super::super::ChatPane;
 use super::super::approval::is_plan_approval_card;
 use super::super::artifact_card::is_hoisted_artifact_card_item;
 use super::super::display_prefs::{
-    is_working_item_visible, latest_working_item_preview, render_collapsed_turn_header,
-    render_live_work_preview, should_collapse_turn_work, turn_work_summary_label,
+    is_working_item_visible, latest_working_item_preview, should_collapse_turn_work,
+    turn_work_summary_label,
 };
-use super::super::format::resolved_turn_work_bounds;
+use super::super::folds::{flip, fold_body, fold_header, folds};
+use super::super::format::{group_tool_runs, resolved_turn_work_bounds};
 use super::super::plan_card::{
     is_persistent_plan_card_item, is_redundant_plan_draft_item, render_plan_user_feedback_note,
 };
 use super::super::proposed_plan::render_proposed_plan;
-use super::super::rollup::{RollupRenderCtx, render_rollup};
 use super::super::subagent_group::is_grouped_subagent_item;
+use super::super::tool_groups::render_tool_group;
 use super::super::turn_items::{TurnRenderCtx, render_working_item};
-use crate::theme::SagePalette;
+use crate::ui::fold_icon;
 
 pub(super) struct TurnWork<'a> {
-    pub pane_ref: &'a ChatPane,
     pub vm: &'a TurnViewModel,
     pub turn: &'a TurnProjection,
     pub ctx: &'a TurnRenderCtx<'a>,
     pub by_id: &'a HashMap<&'a str, (usize, &'a ItemProjection)>,
-    pub palette: &'a SagePalette,
-    pub pane: &'a Entity<ChatPane>,
 }
 
 #[derive(Default)]
@@ -65,10 +66,11 @@ impl<'a> TurnWork<'a> {
         let always_visible: HashSet<&SageItemId> = vm.always_visible_item_ids.iter().collect();
         let turn_key = format!(
             "{}-turn-{}",
-            self.pane_ref.slot.tag(),
+            self.ctx.pane_ref.slot.tag(),
             self.turn.id.as_str()
         );
-        let find_expanded = self.pane_ref.find.opened_turn.as_deref() == Some(turn_key.as_str());
+        let find_expanded =
+            self.ctx.pane_ref.find.opened_turn.as_deref() == Some(turn_key.as_str());
         let (turn_start, turn_end) =
             resolved_turn_work_bounds(self.turn, sage_core::time::now_millis());
         let mut fold = WorkFold {
@@ -138,13 +140,10 @@ impl<'a> TurnWork<'a> {
     }
 
     fn render_plan(&self, idx: usize, item: &ItemProjection) -> Vec<AnyElement> {
-        let (slot_tag, state) = (self.pane_ref.slot.tag(), &self.pane_ref.state);
-        if let Some(plan) =
-            render_proposed_plan(slot_tag, self.turn, item, self.ctx, state, self.palette)
-        {
+        if let Some(plan) = render_proposed_plan(self.turn, item, self.ctx) {
             return vec![plan];
         }
-        let note = render_plan_user_feedback_note(self.turn, item, self.palette);
+        let note = render_plan_user_feedback_note(self.turn, item, self.ctx.palette);
         [self.render_item(idx, item)]
             .into_iter()
             .chain(note)
@@ -166,7 +165,6 @@ impl<'a> TurnWork<'a> {
         if fold.items.is_empty() {
             return;
         }
-        let ctx = self.ctx;
         let folds = self.folds_work();
         out.shows_progress = folds && running;
         let nodes = if out.after_answer.is_empty() {
@@ -178,101 +176,114 @@ impl<'a> TurnWork<'a> {
             nodes.extend(self.render_fold_items(&fold.items));
             return;
         }
-        let expanded = find_expanded || self.pane_ref.expanded_turns.contains(&fold.key);
+        let expanded = find_expanded || self.ctx.pane_ref.expanded_turns.contains(&fold.key);
         let label = turn_work_summary_label(running, fold.started_at, ended_at, fold.items.len());
-        let mut group =
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap(px(4.0))
-                .child(render_collapsed_turn_header(
-                    fold.key,
-                    label,
-                    expanded,
-                    running,
-                    ctx.shimmer_phase,
-                    self.pane,
-                    self.palette,
-                ));
-        if expanded {
-            let inner = v_flex()
-                .flex_1()
-                .min_w_0()
-                .pl(px(13.5))
-                .border_l_1()
-                .border_color(self.palette.hairline)
-                .gap(px(8.0))
-                .children(self.render_fold_items(&fold.items));
-            group = group.child(h_flex().w_full().min_w_0().pl(px(10.5)).child(inner));
-        } else if running {
-            let items: Vec<&ItemProjection> = fold.items.iter().map(|&(_, item)| item).collect();
-            if let Some(preview) = latest_working_item_preview(&items, ctx.transcript_display) {
-                group = group.child(render_live_work_preview(
-                    self.turn.id.as_str(),
-                    preview,
-                    self.palette,
-                ));
-            }
-        }
+        let body = if expanded {
+            let items = self.render_fold_items(&fold.items);
+            Some(v_flex().gap(px(8.0)).children(items))
+        } else {
+            let items: Vec<_> = fold.items.iter().map(|&(_, item)| item).collect();
+            let latest = latest_working_item_preview(&items, self.ctx.transcript_display);
+            latest.filter(|_| running).map(|latest| {
+                let selector = format!("turn-work-preview-{}", self.turn.id.as_str());
+                div()
+                    .debug_selector(|| selector)
+                    .truncate()
+                    .text_size(px(12.0))
+                    .text_color(self.ctx.palette.text_muted)
+                    .child(latest)
+            })
+        };
+        let group = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(4.0))
+            .child(self.render_fold_header(fold.key, label, expanded, running))
+            .children(body.map(|body| fold_body(body, self.ctx.palette.hairline)));
         nodes.push(group.into_any_element());
     }
 
+    fn render_fold_header(
+        &self,
+        key: String,
+        label: String,
+        open: bool,
+        running: bool,
+    ) -> Stateful<Div> {
+        let palette = self.ctx.palette;
+        let (icon_color, text_color) = if running {
+            let wave = 0.5 + 0.5 * (self.ctx.shimmer_phase * std::f32::consts::TAU).sin();
+            let text_color = palette.text_secondary.opacity(0.7 + 0.3 * wave);
+            (palette.accent, text_color)
+        } else {
+            (palette.text_muted, palette.text_muted)
+        };
+        let state = if open { "open" } else { "closed" };
+        let selector = format!("turn-work-hdr:{state}:{label}");
+        let header = fold_header(&key)
+            .debug_selector(|| selector)
+            .child(
+                Icon::new(AssetIcon::Wrench)
+                    .size(px(13.5))
+                    .text_color(icon_color),
+            )
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(text_color)
+                    .child(label),
+            )
+            .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim));
+        folds(header, key, self.ctx.pane, palette, |pane, key| {
+            flip(&mut pane.expanded_turns, key);
+        })
+    }
+
     fn render_fold_items(&self, items: &[(usize, &ItemProjection)]) -> Vec<AnyElement> {
-        let ctx = self.ctx;
-        let rollup_by_item: HashMap<&SageItemId, usize> = self
-            .vm
-            .tool_rollups
-            .iter()
-            .enumerate()
+        let rollups = self.vm.tool_rollups.iter().enumerate();
+        let rollup_by_item: HashMap<&SageItemId, usize> = rollups
             .flat_map(|(idx, rollup)| rollup.item_ids.iter().map(move |id| (id, idx)))
             .collect();
-        let rollup_ctx = RollupRenderCtx {
-            chat_id: ctx.chat_id,
-            harness_brand: ctx.harness_brand,
-            shimmer_phase: ctx.shimmer_phase,
-            transcript_display: ctx.transcript_display,
-            turn_items: self.turn.items.as_slice(),
-            artifact_ctx: &ctx.artifact_ctx,
-            exclude_hoisted_artifacts: self.folds_work(),
-            exclude_subagents: !ctx.read_only,
-        };
         let mut last_rollup = None;
         let mut nodes = Vec::new();
         for &(idx, item) in items {
-            let rollup_idx = rollup_by_item.get(&item.id).copied();
-            let Some(rollup_idx) = rollup_idx else {
-                nodes.push(self.render_item(idx, item));
-                continue;
-            };
-            if last_rollup.replace(rollup_idx) == Some(rollup_idx) {
-                continue;
+            match rollup_by_item.get(&item.id) {
+                None => nodes.push(self.render_item(idx, item)),
+                Some(&rollup) if last_rollup.replace(rollup) != Some(rollup) => {
+                    nodes.extend(
+                        self.render_rollup(rollup)
+                            .map(|rows| rows.into_any_element()),
+                    );
+                }
+                Some(_) => {}
             }
-            let (slot_tag, turn_id) = (self.pane_ref.slot.tag(), self.turn.id.as_str());
-            nodes.extend(render_rollup(
-                self.pane_ref,
-                &format!("{slot_tag}-{turn_id}-r{rollup_idx}"),
-                &self.vm.tool_rollups[rollup_idx],
-                self.by_id,
-                &rollup_ctx,
-                self.palette,
-                self.pane,
-            ));
         }
         nodes
     }
 
+    fn render_rollup(&self, idx: usize) -> Option<Div> {
+        let (ctx, rollup) = (self.ctx, &self.vm.tool_rollups[idx]);
+        let (folds, turn_id) = (self.folds_work(), self.turn.id.as_str());
+        let items = rollup.item_ids.iter();
+        let items = items.filter_map(|id| self.by_id.get(id.as_str()).map(|&(_, item)| item));
+        let items = items
+            .filter(|item| !(folds && is_hoisted_artifact_card_item(item)))
+            .filter(|item| ctx.read_only || !is_grouped_subagent_item(item));
+        let items: Vec<_> = items.collect();
+        let key = format!("{}-{turn_id}-r{idx}", ctx.pane_ref.slot.tag());
+        let groups = group_tool_runs(&items).into_iter().enumerate();
+        let groups = groups.map(|(nth, group)| {
+            render_tool_group(format!("{key}-g{nth}"), &group, rollup.live, ctx)
+        });
+        (!items.is_empty()).then(|| v_flex().gap(px(3.0)).children(groups))
+    }
+
     fn render_item(&self, idx: usize, item: &ItemProjection) -> AnyElement {
         let hl = self
+            .ctx
             .pane_ref
             .highlight_for(idx, self.ctx.active_find, self.ctx.find_query);
-        render_working_item(
-            self.pane_ref,
-            item,
-            self.vm.running && !item.lifecycle.is_terminal(),
-            self.ctx,
-            hl,
-            self.palette,
-            self.pane,
-        )
+        let live = self.vm.running && !item.lifecycle.is_terminal();
+        render_working_item(item, live, self.ctx, hl)
     }
 }

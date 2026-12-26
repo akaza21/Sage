@@ -1,56 +1,17 @@
-//! Paseo-inspired `TranscriptDisplayPrefs` resolution helpers and collapsed completed-turn
-//! summary row (`Worked for Xs · N actions >`) for `ChatPane`.
+//! How much of a turn's work is open, and the words of its folded lines.
 
-use std::collections::HashMap;
-
-use gpui::{
-    AnyElement, Div, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
-};
-use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs};
 
-use super::ChatPane;
 use super::format::{ToolFamily, ToolRunGroup, format_work_duration, is_mcp_tool_label};
-use super::shimmer::render_shimmer_text;
 use super::tool_wording::tool_preview_line;
-use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
-use crate::ui::fold_icon;
-
-/// Resolves whether a collapsible transcript element is currently open given optional
-/// per-element user click overrides and the preference-derived default.
-pub fn resolve_disclosure(
-    overrides: &HashMap<String, bool>,
-    key: &str,
-    default_open: bool,
-) -> bool {
-    overrides.get(key).copied().unwrap_or(default_open)
-}
-
-/// Flips a collapsible element's open state; removes the override once it returns to `default_open`
-/// so future changes in `Settings -> Chats` take effect cleanly.
-pub fn toggle_disclosure(overrides: &mut HashMap<String, bool>, key: &str, default_open: bool) {
-    let next = !resolve_disclosure(overrides, key, default_open);
-    if next == default_open {
-        overrides.remove(key);
-    } else {
-        overrides.insert(key.to_owned(), next);
-    }
-}
 
 /// Returns true when a turn's working items (running or completed) should fold into a single
 /// expandable work group (`Working for Xs · N actions` / `Worked for Xs · N actions`).
 pub fn should_collapse_turn_work(prefs: TranscriptDisplayPrefs) -> bool {
     prefs.tool_turn_display == ToolTurnDisplay::Collapsed || prefs.collapse_completed_tool_turns
-}
-
-/// Default open state for `ItemContent::ThoughtSummary` blocks.
-pub const fn default_thought_expanded(prefs: TranscriptDisplayPrefs) -> bool {
-    prefs.auto_expand_reasoning
 }
 
 /// Default open state for multi-item tool groups (`live` groups open while streaming;
@@ -59,94 +20,17 @@ pub fn default_tool_group_expanded(prefs: TranscriptDisplayPrefs, group_live: bo
     group_live || prefs.tool_turn_display == ToolTurnDisplay::Expanded
 }
 
-/// Default open state for collapsible shell command cards.
-pub fn default_shell_expanded(prefs: TranscriptDisplayPrefs) -> bool {
-    prefs.tool_turn_display == ToolTurnDisplay::Expanded
-}
-
-/// Default disclosure state for a tool item: shell commands obey `TranscriptDisplayPrefs`,
-/// while all other tools stay collapsed by default.
 pub(super) fn default_tool_expanded(
     presentation: &ToolPresentation,
-    _tool_state: Option<ToolState>,
     prefs: TranscriptDisplayPrefs,
 ) -> bool {
-    match presentation {
-        ToolPresentation::Execute { label, .. } if !is_mcp_tool_label(label.as_str()) => {
-            default_shell_expanded(prefs)
-        }
-        _ => false,
-    }
+    matches!(presentation, ToolPresentation::Execute { label, .. }
+        if !is_mcp_tool_label(label.as_str()))
+        && prefs.tool_turn_display == ToolTurnDisplay::Expanded
 }
 
 pub(super) fn is_tool_live(state: Option<ToolState>) -> bool {
     matches!(state, Some(ToolState::InProgress | ToolState::Pending))
-}
-
-pub(super) struct ToolRowEnv<'a> {
-    pub slot_tag: &'a str,
-    pub item_id: &'a str,
-    pub tool_state: Option<ToolState>,
-    pub input_summary: Option<&'a str>,
-    pub output_summary: Option<&'a str>,
-    pub detail_expanded: bool,
-    pub detail_default_expanded: bool,
-    pub shimmer_phase: f32,
-    pub pane: &'a Entity<ChatPane>,
-    pub state: &'a Entity<WorkbenchState>,
-    pub palette: &'a SagePalette,
-}
-
-impl ToolRowEnv<'_> {
-    pub(super) fn toggle_key(&self) -> String {
-        format!("{}-sh-{}", self.slot_tag, self.item_id)
-    }
-
-    pub(super) fn is_live(&self) -> bool {
-        is_tool_live(self.tool_state)
-    }
-
-    pub(super) fn has_failed(&self) -> bool {
-        self.tool_state == Some(ToolState::Failed)
-    }
-
-    pub(super) fn state_color(&self, done: Hsla, otherwise: Hsla) -> Hsla {
-        match self.tool_state {
-            Some(ToolState::Failed) => self.palette.danger.opacity(0.75),
-            Some(ToolState::InProgress | ToolState::Pending) => self.palette.accent,
-            Some(ToolState::WaitingForApproval) => self.palette.warning,
-            Some(ToolState::Completed) => done,
-            _ => otherwise,
-        }
-    }
-
-    /// The color of an icon that does not stand out while the tool waits for approval.
-    pub(super) fn quiet_color(&self, done: Hsla) -> Hsla {
-        let muted = self.palette.text_muted;
-        match self.tool_state {
-            Some(ToolState::WaitingForApproval) => muted,
-            _ => self.state_color(done, muted),
-        }
-    }
-
-    pub(super) fn text_color(&self) -> Hsla {
-        if self.is_live() {
-            self.palette.text_muted
-        } else {
-            self.palette.text_secondary
-        }
-    }
-
-    /// `text` in `color`, with light moving over it while the tool runs.
-    pub(super) fn moving_text(&self, text: &str, color: Hsla) -> Div {
-        div().text_color(color).child(render_shimmer_text(
-            text,
-            self.is_live(),
-            self.shimmer_phase,
-            color,
-            self.palette,
-        ))
-    }
 }
 
 pub(super) fn family_icon(family: ToolFamily) -> Option<AssetIcon> {
@@ -367,87 +251,4 @@ pub fn latest_working_item_preview(
                 out
             })
         })
-}
-
-pub(super) fn render_collapsed_turn_header(
-    turn_key: String,
-    label: String,
-    open: bool,
-    running: bool,
-    shimmer_phase: f32,
-    pane: &Entity<ChatPane>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let hover = palette.row_hover;
-    let (toggle_pane, toggle_key) = (pane.clone(), turn_key.clone());
-    let dbg_label = label.clone();
-    let state_tag = if open { "open" } else { "closed" };
-    let text_color = if running {
-        let wave = 0.5 + 0.5 * (shimmer_phase * std::f32::consts::TAU).sin();
-        palette.text_secondary.opacity(0.7 + 0.3 * wave)
-    } else {
-        palette.text_muted
-    };
-    let icon_color = if running {
-        palette.accent
-    } else {
-        palette.text_muted
-    };
-    h_flex()
-        .id(SharedString::from(turn_key))
-        .debug_selector(move || format!("turn-work-hdr:{state_tag}:{dbg_label}"))
-        .h(px(26.0))
-        .px(px(4.0))
-        .gap(px(7.0))
-        .items_center()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_click(move |_, _, cx| {
-            toggle_pane.update(cx, |this, cx| {
-                if !this.expanded_turns.remove(&toggle_key) {
-                    this.expanded_turns.insert(toggle_key.clone());
-                }
-                cx.notify();
-            });
-        })
-        .child(
-            Icon::new(AssetIcon::Wrench)
-                .size(px(13.5))
-                .text_color(icon_color),
-        )
-        .child(
-            div()
-                .text_size(px(12.5))
-                .text_color(text_color)
-                .child(label),
-        )
-        .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim))
-        .into_any_element()
-}
-
-pub(super) fn render_live_work_preview(
-    turn_id: &str,
-    preview: String,
-    palette: &SagePalette,
-) -> AnyElement {
-    let tid_dbg = turn_id.to_owned();
-    h_flex()
-        .w_full()
-        .min_w_0()
-        .pl(px(10.5))
-        .child(
-            div()
-                .debug_selector(move || format!("turn-work-preview-{tid_dbg}"))
-                .flex_1()
-                .min_w_0()
-                .pl(px(13.5))
-                .border_l_1()
-                .border_color(palette.hairline)
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(preview),
-        )
-        .into_any_element()
 }

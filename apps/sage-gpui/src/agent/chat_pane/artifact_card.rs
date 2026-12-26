@@ -6,8 +6,8 @@ mod model;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, ImageSource, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, Context, FontWeight, ImageSource, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, Task, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
@@ -22,12 +22,11 @@ pub use self::model::{
     is_hoisted_artifact_card_item, normalize_artifact_kind,
 };
 use super::ChatPane;
-use super::shimmer::render_shimmer_text;
+use super::turn_items::TurnRenderCtx;
 use crate::agent::artifact_surface::{artifact_kind_icon, hash_artifact_text};
 use crate::mermaid::viewers::html_thumb_cache::{HtmlThumbCache, HtmlThumbKey};
 use crate::runtime::BackendRuntime;
-use crate::state::{PendingArtifactFocus, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::state::PendingArtifactFocus;
 
 /// Per-pane memoized DB artifact metadata cache keyed by `(project_id, chat_id, artifacts_rev)`.
 /// Avoids rebuilding/cloning/hashing catalogs on streaming deltas or shimmer ticks (`A2`) and
@@ -172,7 +171,6 @@ impl ChatPane {
 
 #[derive(Default)]
 pub(super) struct ArtifactCardRenderCtx<'a> {
-    pub chat_id: Option<&'a str>,
     pub catalog: Option<&'a HashMap<String, ArtifactCardMeta>>,
     pub thumb_cache: Option<&'a HtmlThumbCache>,
     pub narrow_pane: bool,
@@ -187,62 +185,34 @@ fn meta_map<'a>(ctx: &'a ArtifactCardRenderCtx<'a>) -> &'a HashMap<String, Artif
 }
 
 pub(super) fn render_inline_artifact_card(
-    slot_tag: &str,
     item: &ItemProjection,
-    shimmer_phase: f32,
-    ctx: &ArtifactCardRenderCtx<'_>,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
+    ctx: &TurnRenderCtx<'_>,
 ) -> Option<AnyElement> {
-    let model = extract_artifact_card_model(item, meta_map(ctx))?;
-    Some(render_card(
-        slot_tag,
-        item.id.as_str(),
-        &model,
-        shimmer_phase,
-        ctx,
-        state,
-        palette,
-    ))
+    let model = extract_artifact_card_model(item, meta_map(&ctx.artifact_ctx))?;
+    Some(render_card(item.id.as_str(), &model, ctx))
 }
 
 pub(super) fn render_turn_artifact_cards(
-    slot_tag: &str,
     vm: &TurnViewModel,
     by_id: &HashMap<&str, (usize, &ItemProjection)>,
-    shimmer_phase: f32,
-    ctx: &ArtifactCardRenderCtx<'_>,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
+    ctx: &TurnRenderCtx<'_>,
 ) -> Vec<AnyElement> {
-    let items: Vec<&ItemProjection> = vm
-        .working_item_ids
-        .iter()
-        .filter(|wid| vm.final_answer_id.as_ref() != Some(*wid))
-        .filter_map(|wid| by_id.get(wid.as_str()).map(|&(_, item)| item))
-        .collect();
-    collect_turn_artifact_cards(&items, meta_map(ctx))
+    let ids = vm.working_item_ids.iter();
+    let ids = ids.filter(|id| vm.final_answer_id.as_ref() != Some(*id));
+    let items = ids.filter_map(|id| by_id.get(id.as_str()).map(|&(_, item)| item));
+    let items: Vec<&ItemProjection> = items.collect();
+    collect_turn_artifact_cards(&items, meta_map(&ctx.artifact_ctx))
         .into_iter()
-        .map(|(item, model)| {
-            render_card(
-                slot_tag,
-                item.id.as_str(),
-                &model,
-                shimmer_phase,
-                ctx,
-                state,
-                palette,
-            )
-        })
+        .map(|(item, model)| render_card(item.id.as_str(), &model, ctx))
         .collect()
 }
 
 fn render_card_lead(
     item_id: &str,
     model: &ArtifactCardModel,
-    ctx: &ArtifactCardRenderCtx<'_>,
-    p: &SagePalette,
+    ctx: &TurnRenderCtx<'_>,
 ) -> AnyElement {
+    let p = ctx.palette;
     let html_thumb = (model.kind == "HTML")
         .then(|| {
             ctx.chat_id
@@ -255,7 +225,9 @@ fn render_card_lead(
                         content_hash: hash,
                         is_dark: p.is_dark,
                     };
-                    ctx.thumb_cache.and_then(|c| c.card_thumb(&key))
+                    ctx.artifact_ctx
+                        .thumb_cache
+                        .and_then(|c| c.card_thumb(&key))
                 })
         })
         .flatten();
@@ -296,15 +268,8 @@ fn render_card_lead(
         .into_any_element()
 }
 
-fn render_card(
-    slot_tag: &str,
-    item_id: &str,
-    model: &ArtifactCardModel,
-    shimmer_phase: f32,
-    ctx: &ArtifactCardRenderCtx<'_>,
-    state: &Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
+fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>) -> AnyElement {
+    let (slot_tag, p) = (ctx.pane_ref.slot.tag(), ctx.palette);
     let live = matches!(
         model.status,
         ArtifactCardStatus::Creating | ArtifactCardStatus::Updating
@@ -322,8 +287,12 @@ fn render_card(
     let item_sel = format!("artifact-card-item-{slot_tag}-{item_id}");
     let aria = format!("Open artifact {}", model.title);
     let click_target = model.clickable.then(|| model.artifact_id.clone()).flatten();
-    let click_chat = ctx.chat_id.map(str::to_owned);
-    let (row_hover, border_hover, st_click) = (p.row_hover, p.accent.opacity(0.6), state.clone());
+    let click_chat = ctx.chat_id.filter(|_| !ctx.read_only).map(str::to_owned);
+    let (row_hover, border_hover, st_click) = (
+        p.row_hover,
+        p.accent.opacity(0.6),
+        ctx.pane_ref.state.clone(),
+    );
     h_flex()
         .id(SharedString::from(format!("art-card-{slot_tag}-{item_id}")))
         .debug_selector(move || selector)
@@ -353,7 +322,7 @@ fn render_card(
                     });
                 })
         })
-        .child(render_card_lead(item_id, model, ctx, p))
+        .child(render_card_lead(item_id, model, ctx))
         .child(
             v_flex()
                 .flex_1()
@@ -369,17 +338,9 @@ fn render_card(
                         .child(model.title.clone()),
                 )
                 .child(
-                    div()
+                    ctx.moving_text(&subtitle, live, sub_color)
                         .text_size(px(11.5))
-                        .text_color(sub_color)
-                        .truncate()
-                        .child(render_shimmer_text(
-                            &subtitle,
-                            live,
-                            shimmer_phase,
-                            sub_color,
-                            p,
-                        )),
+                        .truncate(),
                 ),
         )
         .when(model.clickable, |card| {
@@ -388,7 +349,7 @@ fn render_card(
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(3.0))
-                    .when(!ctx.narrow_pane, |r| {
+                    .when(!ctx.artifact_ctx.narrow_pane, |r| {
                         r.child(
                             div()
                                 .text_size(px(11.5))

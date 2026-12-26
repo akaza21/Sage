@@ -353,6 +353,9 @@ impl SubagentTurns<'_> {
         for (idx, (vm, proj)) in self.turns.into_iter().enumerate().skip(start) {
             let turn_sel = format!("sub-turn-row-{}", proj.id.as_str());
             let ctx = TurnRenderCtx {
+                pane_ref,
+                pane,
+                palette,
                 chat_id: Some(self.chat_id),
                 harness_id: view.identity.harness_id.as_deref(),
                 harness_brand,
@@ -383,7 +386,7 @@ impl SubagentTurns<'_> {
                 div()
                     .id(SharedString::from(turn_sel.clone()))
                     .debug_selector(move || turn_sel)
-                    .child(render_turn(pane_ref, vm, proj, &ctx, None, palette, pane))
+                    .child(render_turn(vm, proj, &ctx, None))
                     .into_any_element(),
             );
             base_item_idx += proj.items.as_slice().len();

@@ -20,8 +20,7 @@ use super::overview_git_model::{OverviewGitModel, overview_git_model_for};
 use super::overview_goal::{OverviewGoalView, extract_overview_goal};
 use super::overview_sections::{OverviewBgTask, OverviewSubagent, collect_bg_tasks};
 use crate::agent::transcript_format::{
-    PlanProceedGate, build_plan_proceed_prompt, format_work_duration, should_show_plan_proceed,
-    turn_work_bounds,
+    PlanProceedGate, build_plan_proceed_prompt, should_show_plan_proceed, work_time,
 };
 use crate::agent::{binding_brand, chat_brands, chat_context_usage, resolve_chat_brand};
 use crate::state::{LoadedChat, WorkbenchState};
@@ -255,8 +254,6 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
 
     let turns = chat.page.turns.as_slice().iter();
     for native in transcript_subagents(turns.map(|turn| turn.items.as_slice()), seen) {
-        let (start, end) =
-            turn_work_bounds(native.created_at, native.terminal_at, native.updated_at);
         let identity = match native.origin {
             SubagentOrigin::SageRun => SubagentIdentity {
                 harness_id: None,
@@ -284,7 +281,7 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
             ui_state: native.state,
             state_reason: None,
             stalled: false,
-            duration_tag: format_work_duration(start, end),
+            duration_tag: work_time(native.created_at, native.terminal_at, native.updated_at),
             is_shared_write: false,
         });
     }
