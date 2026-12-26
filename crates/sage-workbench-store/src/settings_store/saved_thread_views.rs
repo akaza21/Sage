@@ -1,5 +1,5 @@
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_db::columns::add_column;
 use sage_db::query::Query;
 
@@ -42,9 +42,9 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 fn valid_name(name: &str) -> AppResult<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
-        return Err(AppError::InvalidRequest(format!(
+        return refuse(format!(
             "A view needs a name of at most {MAX_NAME_CHARS} characters."
-        )));
+        ));
     }
     Ok(name)
 }
@@ -72,9 +72,7 @@ impl SettingsStore {
     pub fn save_thread_view(&self, view: &SavedThreadView) -> AppResult<()> {
         let name = valid_name(&view.name)?;
         if view.query.chars().count() > MAX_QUERY_CHARS {
-            return Err(AppError::InvalidRequest(
-                "The search text is too long to save.".into(),
-            ));
+            return refuse("The search text is too long to save.");
         }
         let connection = self.lock();
         let saved = connection.run(
@@ -95,9 +93,9 @@ impl SettingsStore {
             ],
         )?;
         if saved == 0 {
-            return Err(AppError::InvalidRequest(format!(
+            return refuse(format!(
                 "There are already {MAX_SAVED_VIEWS} saved views. Delete one first."
-            )));
+            ));
         }
         Ok(())
     }
@@ -109,9 +107,7 @@ impl SettingsStore {
             [name, to],
         )?;
         if renamed == 0 {
-            return Err(AppError::InvalidRequest(format!(
-                "There is already a view named “{to}”."
-            )));
+            return refuse(format!("There is already a view named “{to}”."));
         }
         Ok(())
     }

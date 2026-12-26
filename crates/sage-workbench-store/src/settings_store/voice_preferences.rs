@@ -1,5 +1,5 @@
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_db::query::Query;
 use sage_voice::PARAKEET_TDT_V3_MODEL_ID;
 use serde::{Deserialize, Serialize};
@@ -39,14 +39,10 @@ impl Default for VoicePreferences {
 
 fn validate_preferences(mut value: VoicePreferences) -> AppResult<VoicePreferences> {
     if value.selected_model != PARAKEET_TDT_V3_MODEL_ID {
-        return Err(AppError::InvalidRequest(
-            "selected voice model is not supported".into(),
-        ));
+        return refuse("selected voice model is not supported");
     }
     if !is_allowed_idle_unload(value.idle_unload_secs) {
-        return Err(AppError::InvalidRequest(
-            "idle unload timeout must be 0, 60, 300, 900 seconds, or null (never)".into(),
-        ));
+        return refuse("idle unload timeout must be 0, 60, 300, 900 seconds, or null (never)");
     }
     value.input_device_id = value
         .input_device_id
@@ -55,9 +51,7 @@ fn validate_preferences(mut value: VoicePreferences) -> AppResult<VoicePreferenc
     if value.input_device_id.as_ref().is_some_and(|id| {
         id.chars().count() > MAX_DEVICE_ID_CHARS || id.chars().any(char::is_control)
     }) {
-        return Err(AppError::InvalidRequest(
-            "input device id is outside allowed bounds".into(),
-        ));
+        return refuse("input device id is outside allowed bounds");
     }
     Ok(value)
 }

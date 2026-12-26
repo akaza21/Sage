@@ -5,7 +5,7 @@ use crate::{
 use rusqlite::params;
 use sage_acp_store::{insert_root, seed_empty_project};
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     limits::LIMITS,
     time::now_millis,
 };
@@ -44,11 +44,13 @@ pub(crate) fn require_user_root(database: &Database, root: &std::path::Path) -> 
     if std::path::Path::new(&conservative_overlap_key(root))
         .starts_with(conservative_overlap_key(&base))
     {
-        return Err(AppError::InvalidRequest(
-            "Sage's managed private Chat folders cannot be registered as project roots".into(),
-        ));
+        return refuse("Sage's managed private Chat folders cannot be registered as project roots");
     }
     Ok(())
+}
+
+fn private_projects(connection: &rusqlite::Connection) -> AppResult<i64> {
+    connection.value("SELECT COUNT(*) FROM projects WHERE kind='privateChat'", [])
 }
 
 fn allocate_folder(
@@ -60,23 +62,11 @@ fn allocate_folder(
     fs::create_dir_all(&base)?;
     cleanup::admit_base(&base)?;
     let folder = sage_core::win32_path::simplified(&base.canonicalize()?.join(&project));
-    let count: i64 = database.connection().one(
-        "SELECT COUNT(*) FROM projects WHERE kind='privateChat'",
-        [],
-        |row| row.get(0),
-    )?;
-    if count >= MAX_PRIVATE_PROJECTS {
-        let _ = cleanup::empty_projects_with_storage(database, storage, |_| {});
+    if private_projects(&database.connection())? >= MAX_PRIVATE_PROJECTS {
+        let _ = cleanup::empty_projects_with_storage(database, storage);
     }
-    {
-        let mut connection = database.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        let count: i64 = transaction.one(
-            "SELECT COUNT(*) FROM projects WHERE kind='privateChat'",
-            [],
-            |row| row.get(0),
-        )?;
-        if count >= MAX_PRIVATE_PROJECTS {
+    database.change(|transaction| {
+        if private_projects(transaction)? >= MAX_PRIVATE_PROJECTS {
             return Err(AppError::ResourceLimit(
                 "Private Chat storage is waiting for folder cleanup. Resolve pending folder cleanup and try again.".into(),
             ));
@@ -86,8 +76,8 @@ fn allocate_folder(
                 VALUES (?1,'Choose project','privateChat',?2,?2,?2)",
             params![project, now_millis()],
         )?;
-        transaction.commit().db()?;
-    }
+        Ok(())
+    })?;
     fs::create_dir(&folder)?;
     Ok((project, folder))
 }
@@ -130,25 +120,21 @@ pub fn create_in_background(database: &Database, chat: &str) -> AppResult<()> {
 
 fn create_chat(database: &Database, chat: &str, activate: bool) -> AppResult<()> {
     if !Uuid::parse_str(chat).is_ok_and(|uuid| uuid.to_string() == chat) {
-        return Err(AppError::InvalidRequest(
-            "Chat identity must be a canonical UUID".into(),
-        ));
+        return refuse("Chat identity must be a canonical UUID");
     }
     let storage = lock_storage();
     let (project, folder) = allocate_folder(database, &storage)?;
-    let result = (|| {
-        let mut connection = database.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        let previous = crate::project_registry::active_project_id(&transaction)?;
-        insert_in(&transaction, &project, &folder, Some(chat))?;
+    let result = database.change(|transaction| {
+        let previous = crate::project_registry::active_project_id(transaction)?;
+        insert_in(transaction, &project, &folder, Some(chat))?;
         if !activate {
             transaction.run(
                 "UPDATE app_state SET active_project_id=?1 WHERE singleton=1",
                 [previous],
             )?;
         }
-        transaction.commit().db()
-    })();
+        Ok(())
+    });
     drop(storage);
     if result.is_err() {
         let _ = fs::remove_dir(&folder);
@@ -169,45 +155,39 @@ pub fn set_project(
         .is_none()
         .then(|| allocate_folder(database, &storage))
         .transpose()?;
-    let result = (|| {
-        let mut connection = database.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        let source_is_private = is_internal(&transaction, &current.project_id)?;
-        let sessions: bool = transaction.one(
+    let result = database.change(|transaction| {
+        let source_is_private = is_internal(transaction, &current.project_id)?;
+        let sessions: bool = transaction.value(
             "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE chat_id=?1)",
             [chat],
-            |row| row.get(0),
         )?;
         if sessions && (!source_is_private || target.is_none()) {
-            return Err(AppError::InvalidRequest(
-                "A Chat with a session cannot change project".into(),
-            ));
+            return refuse("A Chat with a session cannot change project");
         }
         if let Some(target) = target {
-            require_user_target_in(&transaction, target)?;
+            require_user_target_in(transaction, target)?;
         }
-        crate::side_chat_storage::refuse_persistence(&transaction, chat)?;
-        persist_layout_in(&transaction, current)?;
+        crate::side_chat_storage::refuse_persistence(transaction, chat)?;
+        persist_layout_in(transaction, current)?;
         let target = if let Some((project, folder)) = &allocation {
-            insert_in(&transaction, project, folder, None)?;
-            if !is_internal(&transaction, &current.project_id)? {
-                admit_chat(&transaction, project, None)?;
+            insert_in(transaction, project, folder, None)?;
+            if !is_internal(transaction, &current.project_id)? {
+                admit_chat(transaction, project, None)?;
             }
             project.as_str()
         } else {
             target.expect("target or allocation")
         };
         move_chat_in(
-            &transaction,
+            transaction,
             &MoveChatRequest {
                 project_id: current.project_id.clone(),
                 chat_id: chat.into(),
                 target_project_id: target.into(),
                 current_layout: current.clone(),
             },
-        )?;
-        transaction.commit().db()
-    })();
+        )
+    });
     drop(storage);
     if result.is_err()
         && let Some((_, folder)) = allocation
@@ -229,10 +209,9 @@ pub(crate) fn require_empty_source(database: &Database, project: &str) -> AppRes
 }
 
 pub(crate) fn is_internal(connection: &rusqlite::Connection, project: &str) -> AppResult<bool> {
-    connection.one(
+    connection.value(
         "SELECT kind='privateChat' FROM projects WHERE id=?1",
         [project],
-        |row| row.get(0),
     )
 }
 
@@ -241,15 +220,12 @@ pub fn require_user_target(database: &Database, target: &str) -> AppResult<()> {
 }
 
 fn require_user_target_in(connection: &rusqlite::Connection, target: &str) -> AppResult<()> {
-    let user: bool = connection.one(
+    let user: bool = connection.value(
         "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND kind='user')",
         [target],
-        |row| row.get(0),
     )?;
     if !user {
-        return Err(AppError::InvalidRequest(
-            "Choose a registered user project".into(),
-        ));
+        return refuse("Choose a registered user project");
     }
     Ok(())
 }
@@ -262,12 +238,11 @@ pub(crate) fn admit_chat(
     if !is_internal(transaction, project)? || parent.is_some() {
         return Ok(());
     }
-    let count: i64 = transaction.one(
+    let count: i64 = transaction.value(
         "SELECT COUNT(*) FROM projects p
             JOIN chats c ON c.project_id=p.id WHERE p.kind='privateChat'
             AND c.id NOT LIKE 'side-%'",
         [],
-        |row| row.get(0),
     )?;
     if count >= MAX_UNSCOPED_CHATS {
         return Err(AppError::ResourceLimit(format!(

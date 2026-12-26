@@ -12,8 +12,8 @@ use sage_acp_protocol::{
 use sage_acp_store::{StartSessionCommand, hex_digest, load_chat_page, start_session};
 use sage_db::chat_search_index::IndexedChatItem;
 use sage_workbench_store::{
-    CleanupScope, DataCleanupStore, ProjectChatSearchRequest, ProjectChatSearchResponse,
-    SearchedTexts, create_private_chat, search_project_chats, set_private_chat_project,
+    CleanupScope, ProjectChatSearchRequest, ProjectChatSearchResponse, SearchedTexts, clean_up,
+    create_private_chat, search_project_chats, set_private_chat_project,
 };
 
 #[test]
@@ -45,10 +45,7 @@ fn cleaning_up_archived_chats_also_removes_their_text_from_search() {
     };
     assert_eq!(found().len(), 2);
 
-    let outcome = store
-        .db
-        .clean_up(&store.project, CleanupScope::Archived)
-        .unwrap();
+    let outcome = clean_up(&store.db, &store.project, CleanupScope::Archived).unwrap();
     assert_eq!(outcome.deleted, [archived]);
     assert!(outcome.refusal.is_none());
     assert_eq!(found(), [live.as_str()]);

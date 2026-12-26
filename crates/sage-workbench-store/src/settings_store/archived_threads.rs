@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
 use super::SettingsStore;
@@ -27,21 +26,21 @@ impl SettingsStore {
         thread_id: &str,
         chats: &[ArchivedThreadChat],
     ) -> AppResult<()> {
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        for chat in chats {
-            transaction.run(
-                "INSERT OR REPLACE INTO archived_thread_chats(chat_id,thread_id,main_chat_id)
+        self.change(|transaction| {
+            for chat in chats {
+                transaction.run(
+                    "INSERT OR REPLACE INTO archived_thread_chats(chat_id,thread_id,main_chat_id)
                      VALUES (?1,?2,?3)",
-                params![chat.chat_id, thread_id, chat.main_chat_id],
-            )?;
-        }
-        transaction.run(
-            "DELETE FROM archived_thread_chats WHERE sequence <= (
+                    params![chat.chat_id, thread_id, chat.main_chat_id],
+                )?;
+            }
+            transaction.run(
+                "DELETE FROM archived_thread_chats WHERE sequence <= (
                    SELECT MAX(sequence) FROM archived_thread_chats) - ?1",
-            [MAX_REMEMBERED_CHATS],
-        )?;
-        transaction.commit().db()
+                [MAX_REMEMBERED_CHATS],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn archived_thread(&self, thread_id: &str) -> AppResult<Vec<ArchivedThreadChat>> {

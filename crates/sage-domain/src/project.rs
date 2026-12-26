@@ -93,7 +93,7 @@ pub struct ProjectSwitchRequest {
     pub current_layout: Option<ProjectLayoutRequest>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapSnapshot {
     pub projects: Vec<ProjectListItem>,

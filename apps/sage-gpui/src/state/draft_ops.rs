@@ -5,7 +5,7 @@ use gpui::Context;
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason, ModelOption};
 use sage_domain::project::AgentRailChat;
 use sage_repo_state::RefreshReason;
-use sage_workbench_store::{NewChatDefaults, SideChatStore as _};
+use sage_workbench_store::{NewChatDefaults, main_chat_of};
 
 use super::{DRAFT_CHAT_KEY, WorkbenchState};
 
@@ -157,7 +157,7 @@ impl WorkbenchState {
     }
 
     pub(super) fn belongs_to_a_thread(&self, project_id: &str, chat_id: &str) -> bool {
-        let main_chat = self.runtime.database().main_chat_of(project_id, chat_id);
+        let main_chat = main_chat_of(self.runtime.database(), project_id, chat_id);
         !matches!(main_chat, Ok(None))
     }
 

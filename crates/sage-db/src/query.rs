@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Params, Result, Row};
+use rusqlite::{Connection, OptionalExtension, Params, Result, Row, types::FromSql};
 use sage_core::error::AppResult;
 
 use crate::error::SqliteResultExt;
@@ -28,6 +28,14 @@ pub trait Query {
         params: impl Params,
         read: impl FnMut(&Row<'_>) -> Result<T>,
     ) -> AppResult<Vec<T>>;
+
+    fn value<T: FromSql>(&self, sql: &str, params: impl Params) -> AppResult<T> {
+        self.one(sql, params, |row| row.get(0))
+    }
+
+    fn values<T: FromSql>(&self, sql: &str, params: impl Params) -> AppResult<Vec<T>> {
+        self.rows(sql, params, |row| row.get(0))
+    }
 }
 
 impl Query for Connection {

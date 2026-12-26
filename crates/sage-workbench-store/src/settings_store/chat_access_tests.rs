@@ -89,7 +89,7 @@ fn choices_and_confirmations_of_deleted_sessions_are_forgotten() {
     let token = store
         .prepare_chat_access("pending-gone", FullAccess, 4)
         .unwrap();
-    let failed = store.retain_chat_access(|_| Err(AppError::InvalidRequest("busy".into())));
+    let failed = store.retain_chat_access(|_| refuse("busy"));
     assert!(failed.is_err());
     assert_eq!(store.chat_access("gone").unwrap(), Some(FullAccess));
 

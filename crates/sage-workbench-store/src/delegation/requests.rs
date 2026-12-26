@@ -1,6 +1,6 @@
 use rusqlite::{Connection, params};
 use sage_core::time::now_millis;
-use sage_db::{database::Database, error::SqliteResultExt, query::Query};
+use sage_db::{database::Database, query::Query};
 
 use super::{
     DelegationStoreError, DelegationToolKind, MAX_REQUESTS_PER_PARENT, REQUEST_RETENTION_MS,
@@ -51,11 +51,7 @@ impl DelegationRequest<'_> {
         database: &Database,
         result_json: &str,
     ) -> Result<(), DelegationStoreError> {
-        let mut connection = database.write_connection()?;
-        let tx = connection.transaction().db()?;
-        self.record_in(&tx, result_json)?;
-        tx.commit().db()?;
-        Ok(())
+        database.change(|tx| self.record_in(tx, result_json))
     }
 
     pub(super) fn record_in(
