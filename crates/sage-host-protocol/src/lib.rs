@@ -2,6 +2,7 @@
 //!
 //! Invariant: zero I/O, zero SQLite, zero Tokio, and zero GPUI dependencies.
 
+pub(crate) mod b64_bytes;
 pub mod codec;
 mod codec_json;
 pub mod event;

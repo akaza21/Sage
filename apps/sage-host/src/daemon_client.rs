@@ -322,7 +322,7 @@ async fn serve_client<S>(
             }
             WireFrame::TunnelData {
                 tunnel_id, chunk, ..
-            } => tunnels.send_data(tunnel_id, chunk).await,
+            } => tunnels.send_data(tunnel_id, chunk),
             WireFrame::TunnelCredit {
                 tunnel_id,
                 add_bytes,

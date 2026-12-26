@@ -30,7 +30,6 @@ impl MuxInner {
     }
 
     pub(crate) fn route_tunnel_data(&self, tunnel_id: u64, chunk: Vec<u8>) {
-        let is_eof = chunk.is_empty();
         let entry = self
             .tunnels
             .lock()
@@ -38,14 +37,11 @@ impl MuxInner {
             .get(&tunnel_id)
             .cloned();
         let Some(entry) = entry else { return };
-        if (entry.inbound_tx.try_send(chunk).is_err() || is_eof)
-            && let Some(removed) = self
-                .tunnels
+        if entry.push_inbound(chunk) {
+            self.tunnels
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .remove(&tunnel_id)
-        {
-            removed.close_signal();
+                .remove(&tunnel_id);
         }
     }
 
@@ -142,21 +138,17 @@ pub(crate) fn attach_loopback_tunnel(
             .entry(tunnel_id)
             .or_insert_with(TunnelEntry::new),
     );
-    let Some(mut inbound_rx) = entry
-        .pending_rx
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-    else {
+    if !entry.claim_inbound() {
         inner.send_close_tunnel_best_effort(tunnel_id);
         return Err(TransportError::Closed);
-    };
+    }
 
     let (client_io, bridge_io) = tokio::io::duplex(TUNNEL_CREDIT_WINDOW as usize);
     let (mut bridge_read, mut bridge_write) = tokio::io::split(bridge_io);
+    let inbound_entry = Arc::clone(&entry);
     let inbound_task = tokio::spawn(async move {
         let mut unacked = 0_u32;
-        while let Some(chunk) = inbound_rx.recv().await {
+        while let Some(chunk) = inbound_entry.pop_inbound().await {
             if chunk.is_empty() || bridge_write.write_all(&chunk).await.is_err() {
                 break;
             }

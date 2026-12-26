@@ -588,22 +588,29 @@ fn reconnect_replay_and_loopback_tunnel_contract() {
             else {
                 panic!("expected TunnelOpened")
             };
+            let payload = vec![b'x'; 320 * 1024];
+            let mut stream_seq = 0_u64;
+            let mut total_credit_received = 0_u64;
+            for chunk in payload.chunks(32 * 1024) {
+                stream_seq += 1;
+                write_wire_frame(
+                    &mut s1,
+                    &WireFrame::TunnelData {
+                        tunnel_id,
+                        stream_seq,
+                        chunk: chunk.to_vec(),
+                    },
+                    true,
+                )
+                .await
+                .unwrap();
+            }
+            stream_seq += 1;
             write_wire_frame(
                 &mut s1,
                 &WireFrame::TunnelData {
                     tunnel_id,
-                    stream_seq: 1,
-                    chunk: b"ping".to_vec(),
-                },
-                true,
-            )
-            .await
-            .unwrap();
-            write_wire_frame(
-                &mut s1,
-                &WireFrame::TunnelData {
-                    tunnel_id,
-                    stream_seq: 2,
+                    stream_seq,
                     chunk: Vec::new(),
                 },
                 true,
@@ -611,21 +618,50 @@ fn reconnect_replay_and_loopback_tunnel_contract() {
             .await
             .unwrap();
             let mut received = Vec::new();
+            let mut unacked_read = 0_u32;
             loop {
-                if let WireFrame::TunnelData {
-                    tunnel_id: tid,
-                    chunk,
-                    ..
-                } = read_wire_frame(&mut s1, &mut asm1).await.unwrap().unwrap()
-                    && tid == tunnel_id
-                {
-                    if chunk.is_empty() {
-                        break;
+                match read_wire_frame(&mut s1, &mut asm1).await.unwrap().unwrap() {
+                    WireFrame::TunnelCredit {
+                        tunnel_id: tid,
+                        add_bytes,
+                    } if tid == tunnel_id => {
+                        total_credit_received += u64::from(add_bytes);
                     }
-                    received.extend_from_slice(&chunk);
+                    WireFrame::TunnelData {
+                        tunnel_id: tid,
+                        chunk,
+                        ..
+                    } if tid == tunnel_id => {
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        unacked_read = unacked_read
+                            .saturating_add(u32::try_from(chunk.len()).unwrap_or(u32::MAX));
+                        received.extend_from_slice(&chunk);
+                        if unacked_read >= 32 * 1024 {
+                            write_wire_frame(
+                                &mut s1,
+                                &WireFrame::TunnelCredit {
+                                    tunnel_id,
+                                    add_bytes: unacked_read,
+                                },
+                                true,
+                            )
+                            .await
+                            .unwrap();
+                            unacked_read = 0;
+                        }
+                    }
+                    _ => {}
                 }
             }
-            assert_eq!(received, b"echo:ping");
+            assert!(
+                total_credit_received >= 256 * 1024,
+                "daemon must replenish TunnelCredit past 256 KiB; got {total_credit_received}"
+            );
+            assert_eq!(received.len(), 5 + payload.len());
+            assert_eq!(&received[..5], b"echo:");
+            assert!(received[5..].iter().all(|&b| b == b'x'));
             assert!(matches!(
                 rpc_call(
                     &mut s1,

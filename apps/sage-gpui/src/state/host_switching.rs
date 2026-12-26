@@ -337,6 +337,17 @@ impl WorkbenchState {
                 existing.url = remote.url.clone();
                 continue;
             }
+            let target_has_tab = if self.active_host_id() == target {
+                self.browser_tabs.iter().any(|t| t.id == remote.tab_id)
+            } else {
+                self.hosts
+                    .workspaces
+                    .get(&target)
+                    .is_some_and(|ws| ws.browser_tabs.iter().any(|t| t.id == remote.tab_id))
+            };
+            if !target_has_tab {
+                continue;
+            }
             let collides_other_host = (self.active_host_id() != target
                 && self.browser_tabs.iter().any(|t| t.id == remote.tab_id))
                 || self.hosts.workspaces.iter().any(|(hid, ws)| {

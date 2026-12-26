@@ -6691,6 +6691,7 @@ dependencies = [
 name = "sage-host-protocol"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "sage-acp-protocol",
  "sage-core",
  "sage-domain",

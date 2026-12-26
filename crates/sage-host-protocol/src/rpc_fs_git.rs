@@ -200,6 +200,7 @@ pub enum WorkspaceOpResponse {
     Ack,
     ReadText(TextFile),
     ReadImage {
+        #[serde(with = "crate::b64_bytes")]
         bytes: Vec<u8>,
     },
     EditorDocument(EditorDocument),

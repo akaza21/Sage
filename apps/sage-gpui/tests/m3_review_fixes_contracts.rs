@@ -342,6 +342,16 @@ fn remote_browser_tab_id_collision_is_rejected_contract(cx: &mut TestAppContext)
             user_control: false,
             owner_client_id: None,
         },
+        RemoteBrowserTabState {
+            project_id: SageProjectId::parse("rem-p1").unwrap(),
+            chat_id: SageChatId::parse("rc-1").unwrap(),
+            tab_id: local_tab_id + 99,
+            tab_label: format!("browser-{}", local_tab_id + 99),
+            url: "https://remote.example/phantom".into(),
+            tab_revision: 1,
+            user_control: false,
+            owner_client_id: None,
+        },
     ]));
     let conn = Arc::new(TabCollisionConnector { host_id: iid, tabs });
     rt.tokio_handle()
@@ -349,6 +359,16 @@ fn remote_browser_tab_id_collision_is_rejected_contract(cx: &mut TestAppContext)
         .expect("connect");
 
     state.update(cx, |s, cx| {
+        let mut remote_tab = s.browser_tabs[0].clone();
+        remote_tab.id = local_tab_id + 50;
+        remote_tab.project_id = Some("rem-p1".into());
+        remote_tab.url = Some("https://remote.example/ok".into());
+        remote_tab.title = Some("Remote Tab".into());
+        s.hosts
+            .workspaces
+            .entry_mut(remote)
+            .browser_tabs
+            .push(remote_tab);
         s.refresh_host_registry();
         s.handle_host_event_envelope(
             HostEventEnvelope {
@@ -370,5 +390,6 @@ fn remote_browser_tab_id_collision_is_rejected_contract(cx: &mut TestAppContext)
     state.read_with(cx, |s, _| {
         assert_eq!(s.remote_browser_lease_host(local_tab_id), None);
         assert_eq!(s.remote_browser_lease_host(local_tab_id + 50), Some(remote));
+        assert_eq!(s.remote_browser_lease_host(local_tab_id + 99), None);
     });
 }

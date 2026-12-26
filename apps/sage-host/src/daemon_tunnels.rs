@@ -18,9 +18,9 @@ const MAX_CLIENT_TUNNELS: usize = 32;
 const INITIAL_TUNNEL_CREDIT: u64 = 262_144;
 const MAX_TUNNEL_CREDIT: u64 = 4 * 1024 * 1024;
 const TUNNEL_READ_CHUNK_BYTES: usize = 16_384;
+const TUNNEL_CREDIT_REPLENISH_THRESHOLD: u32 = 32_768;
 const TUNNEL_WRITE_QUEUE_CAP: usize = 64;
 const TUNNEL_DIAL_TIMEOUT: Duration = Duration::from_secs(5);
-const TUNNEL_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct TunnelEntry {
     write_tx: mpsc::Sender<Vec<u8>>,
@@ -115,6 +115,7 @@ impl ClientTunnels {
             tcp_write,
             write_rx,
             Arc::clone(&open_halves),
+            data_tx.clone(),
         ));
         entries.insert(
             tunnel_id,
@@ -146,7 +147,7 @@ impl ClientTunnels {
         }
     }
 
-    pub(crate) async fn send_data(&self, tunnel_id: u64, chunk: Vec<u8>) {
+    pub(crate) fn send_data(&self, tunnel_id: u64, chunk: Vec<u8>) {
         let Some(tx) = self
             .lock_entries()
             .get(&tunnel_id)
@@ -154,10 +155,7 @@ impl ClientTunnels {
         else {
             return;
         };
-        if tokio::time::timeout(TUNNEL_WRITE_TIMEOUT, tx.send(chunk))
-            .await
-            .is_err()
-        {
+        if tx.try_send(chunk).is_err() {
             self.close_tunnel(tunnel_id);
         }
     }
@@ -269,7 +267,9 @@ async fn pump_wire_to_tcp(
     mut tcp_write: OwnedWriteHalf,
     mut write_rx: mpsc::Receiver<Vec<u8>>,
     open_halves: Arc<AtomicU8>,
+    credit_tx: mpsc::Sender<WireFrame>,
 ) {
+    let mut unacked = 0_u32;
     while let Some(chunk) = write_rx.recv().await {
         if chunk.is_empty() {
             let _ = tcp_write.shutdown().await;
@@ -277,6 +277,17 @@ async fn pump_wire_to_tcp(
         }
         if tcp_write.write_all(&chunk).await.is_err() {
             break;
+        }
+        unacked = unacked.saturating_add(u32::try_from(chunk.len()).unwrap_or(u32::MAX));
+        if unacked >= TUNNEL_CREDIT_REPLENISH_THRESHOLD {
+            let frame = WireFrame::TunnelCredit {
+                tunnel_id,
+                add_bytes: unacked,
+            };
+            if credit_tx.send(frame).await.is_err() {
+                break;
+            }
+            unacked = 0;
         }
     }
     tunnels.finish_half(tunnel_id, &open_halves);

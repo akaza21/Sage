@@ -112,6 +112,7 @@ pub enum WireFrame {
     TerminalData {
         handle: u64,
         stream_seq: u64,
+        #[serde(with = "crate::b64_bytes")]
         chunk: Vec<u8>,
     },
     TerminalCredit {
@@ -121,6 +122,7 @@ pub enum WireFrame {
     TunnelData {
         tunnel_id: u64,
         stream_seq: u64,
+        #[serde(with = "crate::b64_bytes")]
         chunk: Vec<u8>,
     },
     TunnelCredit {

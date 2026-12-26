@@ -219,6 +219,7 @@ pub enum HostRequest {
         chunk_index: u32,
         total_chunks: u32,
         media_type: String,
+        #[serde(with = "crate::b64_bytes")]
         data: Vec<u8>,
     },
     HostStatus,
