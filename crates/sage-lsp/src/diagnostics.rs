@@ -218,19 +218,21 @@ impl DiagnosticsStore {
         let mut inner = sage_core::sync::lock(&self.inner);
         inner.revision = inner.revision.saturating_add(1);
         let rev = inner.revision;
-        if let Some(bucket) = inner.workspaces.get_mut(&ws_key) {
-            let mut removed = 0usize;
-            bucket.files.retain(|_, sources| {
-                if let Some((_, old, _)) = sources.remove(&source) {
-                    removed += old.len();
-                }
-                !sources.is_empty()
-            });
-            bucket.total = bucket.total.saturating_sub(removed);
-            if bucket.files.is_empty() {
-                inner.workspaces.remove(&ws_key);
-            }
+        if let Some(bucket) = inner.workspaces.get_mut(&ws_key)
+            && clear_bucket_source(bucket, source)
+        {
+            inner.workspaces.remove(&ws_key);
         }
+        rev
+    }
+
+    pub fn clear_source_everywhere(&self, source: DiagnosticSource) -> u64 {
+        let mut inner = sage_core::sync::lock(&self.inner);
+        inner.revision = inner.revision.saturating_add(1);
+        let rev = inner.revision;
+        inner
+            .workspaces
+            .retain(|_, bucket| !clear_bucket_source(bucket, source));
         rev
     }
 
@@ -296,30 +298,13 @@ impl DiagnosticsStore {
     }
 }
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 struct EvictCand {
     non_open: bool,
     tail_severity: u8,
     oldest_seq: Reverse<u64>,
     uri_key: String,
     source: DiagnosticSource,
-}
-
-impl Ord for EvictCand {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.non_open
-            .cmp(&other.non_open)
-            .then_with(|| self.tail_severity.cmp(&other.tail_severity))
-            .then_with(|| self.oldest_seq.cmp(&other.oldest_seq))
-            .then_with(|| self.uri_key.cmp(&other.uri_key))
-            .then_with(|| self.source.cmp(&other.source))
-    }
-}
-
-impl PartialOrd for EvictCand {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
 }
 
 fn evict_workspace_overflow(bucket: &mut WorkspaceBucket, open_files: Option<&HashSet<String>>) {
@@ -369,6 +354,18 @@ fn evict_workspace_overflow(bucket: &mut WorkspaceBucket, open_files: Option<&Ha
     }
 }
 
+fn clear_bucket_source(bucket: &mut WorkspaceBucket, source: DiagnosticSource) -> bool {
+    let mut removed = 0usize;
+    bucket.files.retain(|_, sources| {
+        if let Some((_, old, _)) = sources.remove(&source) {
+            removed += old.len();
+        }
+        !sources.is_empty()
+    });
+    bucket.total = bucket.total.saturating_sub(removed);
+    bucket.files.is_empty()
+}
+
 fn collect_file_diagnostics(uri_key: &str, sources: &FileSources) -> Vec<StoredDiagnostic> {
     let mut out = Vec::new();
     for (&source, (uri, diags, _)) in sources {
@@ -396,32 +393,36 @@ fn severity_rank(sev: Option<DiagnosticSeverity>) -> u8 {
 
 fn sort_diagnostics(diags: &mut [Diagnostic]) {
     diags.sort_by(|a, b| {
-        severity_rank(a.severity)
-            .cmp(&severity_rank(b.severity))
-            .then_with(|| a.range.start.line.cmp(&b.range.start.line))
-            .then_with(|| a.range.start.character.cmp(&b.range.start.character))
-            .then_with(|| a.message.cmp(&b.message))
+        (
+            severity_rank(a.severity),
+            a.range.start.line,
+            a.range.start.character,
+            &a.message,
+        )
+            .cmp(&(
+                severity_rank(b.severity),
+                b.range.start.line,
+                b.range.start.character,
+                &b.message,
+            ))
     });
 }
 
 fn compare_stored(a: &StoredDiagnostic, b: &StoredDiagnostic) -> Ordering {
-    severity_rank(a.diagnostic.severity)
-        .cmp(&severity_rank(b.diagnostic.severity))
-        .then_with(|| a.uri_key.cmp(&b.uri_key))
-        .then_with(|| {
-            a.diagnostic
-                .range
-                .start
-                .line
-                .cmp(&b.diagnostic.range.start.line)
-        })
-        .then_with(|| {
-            a.diagnostic
-                .range
-                .start
-                .character
-                .cmp(&b.diagnostic.range.start.character)
-        })
-        .then_with(|| a.source.cmp(&b.source))
-        .then_with(|| a.diagnostic.message.cmp(&b.diagnostic.message))
+    (
+        severity_rank(a.diagnostic.severity),
+        &a.uri_key,
+        a.diagnostic.range.start.line,
+        a.diagnostic.range.start.character,
+        a.source,
+        &a.diagnostic.message,
+    )
+        .cmp(&(
+            severity_rank(b.diagnostic.severity),
+            &b.uri_key,
+            b.diagnostic.range.start.line,
+            b.diagnostic.range.start.character,
+            b.source,
+            &b.diagnostic.message,
+        ))
 }

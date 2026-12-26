@@ -13,13 +13,13 @@ use gpui_kit_assets::IconName as AssetIcon;
 use lsp_types::DiagnosticSeverity;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
-use sage_lsp::{DiagnosticCounts, canonical_uri_key, path_to_uri};
+use sage_lsp::{DiagnosticCounts, canonical_uri_key, path_to_uri_in_roots};
 
 use crate::editor::active_code::{workspace_root_for_resource, workspace_roots_for_state};
 use crate::editor::rail_rows::{notice_text, pane_header};
 use crate::editor::rail_search_model::SearchJumpTarget;
 use crate::editor::symbols::lsp_bridge::{ProblemRow, build_problem_rows, spawn_lsp_watcher};
-use crate::runtime::{MAX_GIT_CHANGES, ProblemScopeFilter, ProblemSeverityFilter};
+use crate::runtime::{LspRuntime, MAX_GIT_CHANGES, ProblemScopeFilter, ProblemSeverityFilter};
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{panel_icon_button, words};
@@ -44,6 +44,10 @@ pub(in crate::editor) fn workspace_diagnostic_counts(state: &WorkbenchState) -> 
         .into_iter()
         .map(|(_, path)| path)
         .collect();
+    let mode = LspRuntime::mode_from_editor_settings(&state.editor_settings);
+    for root in &roots {
+        state.runtime.lsp().sync_workspace_mode(root, mode);
+    }
     state.runtime.lsp().cached_workspace_counts(&roots)
 }
 
@@ -108,7 +112,7 @@ impl ProblemsPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let rt = state.read(cx).runtime.clone();
-        let lsp_watcher = spawn_lsp_watcher(rt, cx, |p, _, _, cx| {
+        let lsp_watcher = spawn_lsp_watcher(rt, cx, |p, _, _, _, cx| {
             if !p.is_visible(p.state.read(cx)) {
                 p.dirty = true;
                 return;
@@ -383,6 +387,8 @@ impl Render for ProblemsPanel {
 
 fn active_file_uri_key(st: &WorkbenchState) -> Option<String> {
     let (pid, resource) = st.active_editor_file()?;
-    let (_, path) = workspace_root_for_resource(st, pid, resource)?;
-    Some(canonical_uri_key(&path_to_uri(&path).ok()?))
+    let (root, path) = workspace_root_for_resource(st, pid, resource)?;
+    Some(canonical_uri_key(
+        &path_to_uri_in_roots(&path, &[&root]).ok()?,
+    ))
 }

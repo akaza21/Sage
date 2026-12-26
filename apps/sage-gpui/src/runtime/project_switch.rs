@@ -1,10 +1,11 @@
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use sage_core::error::AppResult;
 use sage_core::sync::lock;
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
-use sage_workbench_store::WorkbenchStore as _;
+use sage_workbench_store::{ProjectCreateStore as _, WorkbenchStore as _};
 
 use super::{BackendRuntime, RuntimeInner};
 
@@ -56,12 +57,11 @@ impl BackendRuntime {
         self.switch_coordinator().in_flight.load(Ordering::Acquire) > 0
     }
 
-    pub(crate) fn switch_project_if_current(
+    fn switch_project_under_lock(
         &self,
         target_project_id: &str,
         ticket: &ProjectSwitchTicket,
     ) -> AppResult<Option<BootstrapSnapshot>> {
-        let _switch = lock(&ticket.coord.mutex);
         if ticket.coord.latest_gen.load(Ordering::Acquire) != ticket.generation {
             return Ok(None);
         }
@@ -78,10 +78,71 @@ impl BackendRuntime {
         self.bootstrap().map(Some)
     }
 
+    pub(crate) fn switch_project_if_current(
+        &self,
+        target_project_id: &str,
+        ticket: &ProjectSwitchTicket,
+    ) -> AppResult<Option<BootstrapSnapshot>> {
+        let _switch = lock(&ticket.coord.mutex);
+        self.switch_project_under_lock(target_project_id, ticket)
+    }
+
+    pub(crate) fn switch_project_if_not_superseded(
+        &self,
+        target_project_id: &str,
+    ) -> AppResult<Option<BootstrapSnapshot>> {
+        let ticket = self.begin_project_switch();
+        self.switch_project_if_current(target_project_id, &ticket)
+    }
+
+    pub(crate) fn open_folder_if_current(
+        &self,
+        folder: &Path,
+        attach_chat_id: Option<&str>,
+        ticket: &ProjectSwitchTicket,
+    ) -> AppResult<Option<(BootstrapSnapshot, Option<String>)>> {
+        let _switch = lock(&ticket.coord.mutex);
+        if ticket.coord.latest_gen.load(Ordering::Acquire) != ticket.generation {
+            return Ok(None);
+        }
+        let existing_pid = {
+            let folder_key = super::worktrees::folder_key(folder);
+            let key = folder_key.to_string_lossy();
+            self.inner
+                .settings
+                .project_of_folder_key(&self.inner.database, &key)?
+        };
+        let snap = if let Some(pid) = existing_pid {
+            let Some(snap) = self.switch_project_under_lock(&pid, ticket)? else {
+                return Ok(None);
+            };
+            snap
+        } else {
+            let saving = self.lock_layout();
+            let _summary = self.inner.database.create_project_from_root(folder)?;
+            self.sync_active_project_to_acp();
+            drop(saving);
+            if ticket.coord.latest_gen.load(Ordering::Acquire) != ticket.generation {
+                return Ok(None);
+            }
+            self.bootstrap()?
+        };
+        let new_pid = snap.project.as_ref().map(|p| p.id.clone());
+        if let (Some(cid), Some(pid)) = (attach_chat_id, new_pid.as_deref()) {
+            let _ = self.set_private_chat_project(cid, Some(pid));
+            if ticket.coord.latest_gen.load(Ordering::Acquire) != ticket.generation {
+                return Ok(None);
+            }
+            return Ok(Some((self.bootstrap()?, new_pid)));
+        }
+        Ok(Some((snap, new_pid)))
+    }
+
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
         let ticket = self.begin_project_switch();
-        Ok(self
-            .switch_project_if_current(target_project_id, &ticket)?
-            .expect("fresh switch ticket cannot be superseded under switch lock"))
+        match self.switch_project_if_current(target_project_id, &ticket)? {
+            Some(snap) => Ok(snap),
+            None => self.bootstrap(),
+        }
     }
 }

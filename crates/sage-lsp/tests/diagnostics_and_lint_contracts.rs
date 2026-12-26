@@ -156,6 +156,28 @@ fn cli_linter_json_parsers_decode_diagnostics_table() {
     assert_eq!(biome[0].1.range.start, Position::new(1, 0));
     assert_eq!(biome[0].1.range.end, Position::new(1, 8));
 
+    let biome26_json = br#"{"diagnostics":[{"category":"lint/suspicious/noDebugger","severity":"error","description":"Unexpected debugger statement.","location":{"path":"src/a.ts","start":{"line":1,"column":18},"end":{"line":1,"column":26}}}]}"#;
+    let biome26 = parse_biome_json(biome26_json, &ws).expect("biome 2.6");
+    assert_eq!(biome26.len(), 1);
+    assert_eq!(biome26[0].1.severity, Some(DiagnosticSeverity::ERROR));
+    assert_eq!(biome26[0].1.range.start, Position::new(0, 17));
+    assert_eq!(biome26[0].1.range.end, Position::new(0, 25));
+
+    // Astral emoji line: 1-based Unicode char columns in Ruff/Clippy must convert to UTF-16.
+    let tmp = std::env::temp_dir().join(format!("sage_lint_utf16_{}", std::process::id()));
+    std::fs::create_dir_all(tmp.join("src")).unwrap();
+    std::fs::write(tmp.join("src/emoji.py"), "x = \"🦀\"; unused_val\n").unwrap();
+    std::fs::write(tmp.join("src/emoji.rs"), "let s = \"🦀\"; bad();\n").unwrap();
+    let ruff_emoji = br#"[{"code":"F841","message":"unused","filename":"src/emoji.py","location":{"row":1,"column":10},"end_location":{"row":1,"column":20}}]"#;
+    let ruff_u16 = parse_ruff_json(ruff_emoji, &tmp).expect("ruff emoji");
+    assert_eq!(ruff_u16[0].1.range.start, Position::new(0, 10));
+    assert_eq!(ruff_u16[0].1.range.end, Position::new(0, 20));
+    let clippy_emoji = br#"{"reason":"compiler-message","message":{"code":{"code":"E"},"level":"warning","message":"bad","spans":[{"file_name":"src/emoji.rs","is_primary":true,"line_start":1,"line_end":1,"column_start":14,"column_end":19}]}}"#;
+    let clippy_u16 = parse_clippy_json(clippy_emoji, &tmp).expect("clippy emoji");
+    assert_eq!(clippy_u16[0].1.range.start, Position::new(0, 14));
+    assert_eq!(clippy_u16[0].1.range.end, Position::new(0, 19));
+    let _ = std::fs::remove_dir_all(&tmp);
+
     let clippy_ndjson = concat!(
         r#"{"reason":"compiler-artifact","target":{"name":"app"}}"#,
         "\n",
@@ -200,13 +222,20 @@ fn linter_mode_and_project_opt_in_gate() {
         assert!(!mgr.can_run_linter(&ws_a, ServerId::CargoClippy, mode));
     }
 
-    // Opting in for proj_a enables cargo clippy only for proj_a, not proj_b, and respects Off.
+    // Opting in for proj_a enables cargo clippy in OnDemand, LintOnly, and Auto for proj_a only.
     mgr.set_project_tool_enabled(&ws_a, ServerId::CargoClippy, true);
+    assert!(mgr.can_run_linter(&ws_a, ServerId::CargoClippy, LspActivationMode::OnDemand));
     assert!(mgr.can_run_linter(&ws_a, ServerId::CargoClippy, LspActivationMode::Auto));
     assert!(mgr.can_run_linter(&ws_a, ServerId::CargoClippy, LspActivationMode::LintOnly));
     assert!(!mgr.can_run_linter(&ws_b, ServerId::CargoClippy, LspActivationMode::Auto));
     assert!(!mgr.can_run_linter(&ws_a, ServerId::CargoClippy, LspActivationMode::Off));
     assert!(!mgr.can_run_linter(&ws_a, ServerId::Ruff, LspActivationMode::Off));
+
+    // Disabling cargo clippy clears its project opt-in so re-enabling does not resume running.
+    mgr.set_server_override(ServerId::CargoClippy, None, false);
+    mgr.set_server_override(ServerId::CargoClippy, None, true);
+    assert!(!mgr.can_run_linter(&ws_a, ServerId::CargoClippy, LspActivationMode::OnDemand));
+    assert!(!mgr.can_run_linter(&ws_a, ServerId::CargoClippy, LspActivationMode::Auto));
 
     // In OnDemand, enabling oxlint for proj_a permits only proj_a's oxlint.
     mgr.set_project_tool_enabled(&ws_a, ServerId::Oxlint, true);

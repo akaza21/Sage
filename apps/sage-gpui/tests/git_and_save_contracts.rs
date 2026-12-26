@@ -3,7 +3,8 @@ use std::fs::{create_dir, read_to_string, write};
 use std::path::Path;
 use std::process::Command;
 
-use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
+use gpui::{AppContext as _, ClipboardItem, Modifiers, TestAppContext, px, size};
+use gpui_component::input::{Paste, Redo, Undo};
 use sage_domain::chat::WorkbenchWindowMode::Editor;
 use sage_domain::editor::{BufferRebaseRequest, BufferSnapshotRequest, EditorDocument};
 use sage_domain::resource::ResourceRef;
@@ -11,8 +12,9 @@ use sage_git::diff::GitDiffScope;
 use sage_gpui::editor::{FindInFile, ReplaceAllInFile, ReplaceInFile, SaveFile};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
+use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, SideCommand, WorkbenchState};
 use sage_test_support::TestTempDir;
+use sage_workbench_store::EditorBufferStore as _;
 
 mod editor_steps;
 use editor_steps::{settle, wait_until};
@@ -104,7 +106,8 @@ fn a_file_that_changed_on_disk_is_overwritten_only_when_you_say_so() {
     };
     let saving = at
         .runtime
-        .save_editor_document_direct(id, snapshot(&opened, "mine\n"));
+        .save_editor_document_direct_with_stat(id, snapshot(&opened, "mine\n"))
+        .map(|(saved, _)| saved);
     let conflict = saving.unwrap();
     assert_eq!(conflict.outcome, "conflict");
     assert_eq!(read_to_string(&path).unwrap(), "disk\n");
@@ -162,7 +165,7 @@ fn a_file_that_changed_on_disk_is_overwritten_only_when_you_say_so() {
     let blocked = snapshot(&reloaded, "blocked");
     assert!(
         at.runtime
-            .save_editor_document_direct(&other, blocked)
+            .save_editor_document_direct_with_stat(&other, blocked)
             .is_err()
     );
     assert_eq!(read_to_string(&path).unwrap(), "disk again\n");
@@ -234,9 +237,12 @@ fn chunked_single_line_file_blocks_replace_and_never_corrupts_disk(cx: &mut Test
     vcx.simulate_input("tok");
     settle(vcx);
     vcx.dispatch_action(ReplaceAllInFile);
+    editor_view.update(vcx, |e, cx| e.attempt_active_code_replace("corrupted", cx));
     vcx.dispatch_action(SaveFile);
     settle(vcx);
 
+    let after_attempt = editor_view.read_with(vcx, |e, cx| e.active_code_text(cx).unwrap());
+    assert_eq!(after_attempt, displayed);
     let is_dirty = state.read_with(vcx, |s, _| {
         s.editor_tabs
             .iter()
@@ -244,6 +250,191 @@ fn chunked_single_line_file_blocks_replace_and_never_corrupts_disk(cx: &mut Test
     });
     assert!(!is_dirty, "chunked read-only file must never become dirty");
     assert_eq!(read_to_string(&min_path).unwrap(), original);
+}
+
+#[gpui::test]
+fn long_line_paste_keeps_save_recovery_and_undo_working(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let base = TestTempDir::new("sage-long-paste-save-undo");
+    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
+    let cfg = BTreeMap::from([("workbench.startupEditor".to_owned(), "none".into())]);
+    rt.settings().set_editor_settings(&cfg).unwrap();
+
+    let repo = base.join("repo");
+    create_dir(&repo).unwrap();
+    let one_path = repo.join("one.txt");
+    write(&one_path, "").unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let res = file(&proj.roots[0].id, "one.txt");
+
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = Editor;
+        s.overlay = None;
+        s.show_startup_editor();
+        s
+    });
+    let shown = state.clone();
+    let (shell, vcx) = cx.add_window_view(move |window, cx| WorkbenchView::new(shown, window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    settle(vcx);
+
+    state.update(vcx, |s, cx| {
+        s.create_chat_in_project(&proj.id, cx);
+        s.open_file_tab(res, cx);
+    });
+    wait_until(vcx, "one.txt loaded", |vcx| {
+        vcx.debug_bounds("code-tab-editor-body").is_some()
+    });
+    let body = vcx.debug_bounds("code-tab-editor-body").unwrap();
+    vcx.simulate_click(body.center(), Modifiers::default());
+    settle(vcx);
+
+    vcx.simulate_input("abc");
+    let pasted = "x".repeat(70_000);
+    vcx.write_to_clipboard(ClipboardItem::new_string(pasted.clone()));
+    vcx.dispatch_action(Paste);
+    settle(vcx);
+
+    // Recovery copy must be persisted even though display is chunked.
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    settle(vcx);
+    assert_eq!(
+        rt.database().unsaved_editor_files(&proj.id).unwrap().len(),
+        1
+    );
+
+    vcx.dispatch_action(SaveFile);
+    let expected = format!("abc{pasted}");
+    wait_until(vcx, "one.txt saved with pasted long line", |vcx| {
+        read_to_string(&one_path).ok().as_deref() == Some(expected.as_str())
+            && state.read_with(vcx, |s, _| {
+                !s.editor_tabs
+                    .iter()
+                    .any(|t| matches!(t.kind, EditorTabKind::File { dirty: true, .. }))
+            })
+    });
+
+    vcx.dispatch_action(Undo);
+    settle(vcx);
+    let editor_view = shell.read_with(vcx, |s, _| s.editor_view().clone());
+    assert_eq!(
+        editor_view.read_with(vcx, |e, cx| e.active_code_text(cx).unwrap()),
+        "abc"
+    );
+}
+
+#[gpui::test]
+fn undo_and_redo_avoid_phantom_text_and_respect_split_owner(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let base = TestTempDir::new("sage-undo-phantom-split");
+    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
+    let cfg = BTreeMap::from([("workbench.startupEditor".to_owned(), "none".into())]);
+    rt.settings().set_editor_settings(&cfg).unwrap();
+
+    let repo = base.join("repo");
+    create_dir(&repo).unwrap();
+    write(repo.join("edit.txt"), "abc xyz").unwrap();
+    write(repo.join("split.txt"), "").unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = Editor;
+        s.overlay = None;
+        s.show_startup_editor();
+        s
+    });
+    let shown = state.clone();
+    let (shell, vcx) = cx.add_window_view(move |window, cx| WorkbenchView::new(shown, window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    settle(vcx);
+
+    state.update(vcx, |s, cx| {
+        s.create_chat_in_project(&proj.id, cx);
+        s.open_file_tab(file(&proj.roots[0].id, "edit.txt"), cx);
+    });
+    wait_until(vcx, "edit.txt loaded", |vcx| {
+        vcx.debug_bounds("code-tab-editor-body").is_some()
+    });
+    let body = vcx.debug_bounds("code-tab-editor-body").unwrap();
+    vcx.simulate_click(body.center(), Modifiers::default());
+    settle(vcx);
+    let editor_view = shell.read_with(vcx, |s, _| s.editor_view().clone());
+    let text = |vcx: &gpui::VisualTestContext| {
+        editor_view.read_with(vcx, |e, cx| e.active_code_text(cx).unwrap())
+    };
+
+    // 1. 3x Backspace -> repeated Undo must return to "abc xyz" with zero phantom text.
+    vcx.simulate_keystrokes("end backspace backspace backspace");
+    settle(vcx);
+    assert_eq!(text(vcx), "abc ");
+    for _ in 0..4 {
+        vcx.dispatch_action(Undo);
+        settle(vcx);
+    }
+    assert_eq!(text(vcx), "abc xyz");
+
+    // 2. 3x Delete -> Undo -> Redo.
+    vcx.simulate_keystrokes("home delete delete delete");
+    settle(vcx);
+    assert_eq!(text(vcx), " xyz");
+    for _ in 0..3 {
+        vcx.dispatch_action(Undo);
+        settle(vcx);
+    }
+    assert_eq!(text(vcx), "abc xyz");
+    vcx.dispatch_action(Redo);
+    settle(vcx);
+    assert_eq!(text(vcx), " xyz");
+    vcx.dispatch_action(Undo);
+    settle(vcx);
+    assert_eq!(text(vcx), "abc xyz");
+
+    // 3. Mixed typing + deletions -> Undo -> Redo.
+    vcx.simulate_keystrokes("end");
+    vcx.simulate_input("12");
+    vcx.simulate_keystrokes("backspace backspace backspace");
+    settle(vcx);
+    assert_eq!(text(vcx), "abc xy");
+    for _ in 0..4 {
+        vcx.dispatch_action(Undo);
+        settle(vcx);
+    }
+    assert_eq!(text(vcx), "abc xyz");
+    vcx.dispatch_action(Redo);
+    settle(vcx);
+    assert_eq!(text(vcx), "abc xyz12");
+    vcx.dispatch_action(Redo);
+    settle(vcx);
+    assert_eq!(text(vcx), "abc xy");
+
+    // 4. Split editor same file: x\ny\nz\n -> 6x Ctrl+Z must undo monotonically.
+    state.update(vcx, |s, cx| {
+        s.open_file_tab(file(&proj.roots[0].id, "split.txt"), cx);
+        s.run_side_command(SideCommand::SplitRight, cx);
+    });
+    wait_until(vcx, "split.txt loaded", |vcx| text(vcx).is_empty());
+    let body = vcx.debug_bounds("code-tab-editor-body").unwrap();
+    vcx.simulate_click(body.center(), Modifiers::default());
+    settle(vcx);
+    vcx.simulate_keystrokes("x enter y enter z enter");
+    settle(vcx);
+    assert_eq!(text(vcx), "x\ny\nz\n");
+    for expected in ["x\ny\nz", "x\ny\n", "x\ny", "x\n", "x", ""] {
+        vcx.dispatch_action(Undo);
+        settle(vcx);
+        assert_eq!(text(vcx), expected);
+    }
 }
 
 #[gpui::test]

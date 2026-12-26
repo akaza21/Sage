@@ -1,6 +1,6 @@
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
 };
 
 use super::{
@@ -23,6 +23,7 @@ pub(super) fn spawn_folder_watch(
     path: PathBuf,
     cancel: Arc<WatchCancel>,
     threads: Arc<ThreadCounter>,
+    incomplete: Option<Arc<AtomicBool>>,
     mut deliver: impl FnMut(String, u32) + Send + 'static,
     failed: impl FnOnce() + Send + 'static,
 ) -> Result<(), WorkspaceNotifyError> {
@@ -31,6 +32,15 @@ pub(super) fn spawn_folder_watch(
         WatchedFolder::Git => unix_events::skip_git_folder,
     };
     let prepared = prepare_root(&path, skip).map_err(|_| reject("notify-substituted"))?;
+    #[cfg(target_os = "linux")]
+    if let Some(flag) = &incomplete {
+        flag.store(
+            prepared.is_incomplete(),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+    #[cfg(target_os = "macos")]
+    let _ = incomplete;
     #[cfg(target_os = "macos")]
     let (armed_tx, armed_rx) = std::sync::mpsc::sync_channel::<()>(1);
     let guard = threads.enter();
@@ -49,7 +59,7 @@ pub(super) fn spawn_folder_watch(
                 &mut deliver,
             );
             #[cfg(target_os = "linux")]
-            let result = run_prepared(prepared, &thread_cancel, &mut deliver);
+            let result = linux::run_with_status(prepared, &thread_cancel, incomplete, &mut deliver);
             if result.is_err() && !thread_cancel.is_cancelled() {
                 failed();
             }

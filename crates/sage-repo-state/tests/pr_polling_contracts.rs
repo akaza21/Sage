@@ -195,6 +195,7 @@ fn focus_refresh_caps_batches_at_four_and_prioritizes_active_branch_pr() {
                 >= 3
             && calls(&cfg).iter().filter(|l| l.starts_with("api ")).count() >= 4
     });
+    std::thread::sleep(Duration::from_millis(150));
     let api_calls: Vec<_> = calls(&cfg)
         .into_iter()
         .filter(|l| l.starts_with("api "))
@@ -220,13 +221,21 @@ fn focus_refresh_caps_batches_at_four_and_prioritizes_active_branch_pr() {
             .iter()
             .filter(|l| l.starts_with("api "))
             .count()
-            == 3
+            >= 3
             && svc
                 .linked_pull_requests()
                 .values()
                 .flatten()
                 .all(|r| r.fetched_at_ms.is_some())
     });
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        calls(&cfg)[before..]
+            .iter()
+            .filter(|l| l.starts_with("api "))
+            .count(),
+        3
+    );
 }
 
 #[test]

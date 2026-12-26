@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
@@ -18,10 +19,13 @@ use super::rail_git_repositories::RepositoryPart;
 
 type Listed = Result<Vec<ProjectWorktree>, String>;
 
+const FAILED_RETRY_BACKOFF: Duration = Duration::from_secs(10);
+
 pub(super) struct WorktreesState {
     lists: HashMap<String, Listed>,
     read: Option<Task<()>>,
     loading_key: Option<(String, u64)>,
+    failed_key: Option<((String, u64), Instant)>,
     pub(super) branch: Entity<InputState>,
     pub(super) folder: Entity<InputState>,
     suggested_folder: String,
@@ -57,6 +61,7 @@ impl WorktreesState {
             lists: HashMap::new(),
             read: None,
             loading_key: None,
+            failed_key: None,
             _events: [
                 cx.subscribe_in(&branch, window, on_event),
                 cx.subscribe_in(&folder, window, on_event),
@@ -153,11 +158,23 @@ impl EditorRail {
         key: Option<(String, u64)>,
         cx: &mut Context<Self>,
     ) {
-        if key.is_some()
-            && self.git.worktrees.read.is_some()
-            && self.git.worktrees.loading_key == key
-        {
-            return;
+        if let Some(ref k) = key {
+            if self.git.worktrees.read.is_some()
+                && self.git.worktrees.loading_key.as_ref() == Some(k)
+            {
+                return;
+            }
+            if self
+                .git
+                .worktrees
+                .failed_key
+                .as_ref()
+                .is_some_and(|(failed, at)| failed == k && at.elapsed() < FAILED_RETRY_BACKOFF)
+            {
+                return;
+            }
+        } else {
+            self.git.worktrees.failed_key = None;
         }
         self.git.worktrees.loading_key = key.clone();
         let state = self.state.read(cx);
@@ -179,7 +196,13 @@ impl EditorRail {
                 git.worktrees.loading_key = None;
                 let all_ok = lists.len() == expected_roots && lists.values().all(Result::is_ok);
                 git.worktrees.lists = lists;
-                git.last_worktrees_key = if all_ok { key } else { None };
+                if all_ok {
+                    git.worktrees.failed_key = None;
+                    git.last_worktrees_key = key;
+                } else {
+                    git.worktrees.failed_key = key.map(|k| (k, Instant::now()));
+                    git.last_worktrees_key = None;
+                }
             },
             cx,
         );

@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Context, Div, EntityId, FontWeight, SharedString, Task, Window, div, prelude::*, px,
@@ -37,6 +37,7 @@ use super::rail_git_tree::{
 use super::rail_rows::{pane_header, side_bar_title};
 
 const LONG_WORK: Duration = Duration::from_secs(5);
+const FAILED_RETRY_BACKOFF: Duration = Duration::from_secs(10);
 
 struct RootLook<'a> {
     name: Option<&'a str>,
@@ -316,12 +317,18 @@ impl EditorRail {
                 .open_parts
                 .iter()
                 .any(|(_, p)| *p == RepositoryPart::Worktrees);
+        let rail_id = cx.entity_id();
         let stashes_key = (pid.to_owned(), stash_stamp);
+        let stash_in_backoff = FAILED_STASHES.with(|m| {
+            m.borrow()
+                .get(&rail_id)
+                .is_some_and(|(k, at)| *k == stashes_key && at.elapsed() < FAILED_RETRY_BACKOFF)
+        });
         if stashes_needed
             && self.git.last_stashes_key.as_ref() != Some(&stashes_key)
+            && !stash_in_backoff
             && !LOADING_STASHES.with(|m| {
-                self.git.stash_read.is_some()
-                    && m.borrow().get(&cx.entity_id()) == Some(&stashes_key)
+                self.git.stash_read.is_some() && m.borrow().get(&rail_id) == Some(&stashes_key)
             })
         {
             self.load_stashes_for_key(stashes_key, cx);
@@ -357,6 +364,16 @@ impl EditorRail {
                     .into_iter()
                     .filter_map(|(id, res)| Some((id, res.ok()?)))
                     .collect();
+                FAILED_STASHES.with(|m| {
+                    let mut m = m.borrow_mut();
+                    if all_ok {
+                        if m.get(&rail_id).is_some_and(|(k, _)| *k == key) {
+                            m.remove(&rail_id);
+                        }
+                    } else {
+                        m.insert(rail_id, (key.clone(), Instant::now()));
+                    }
+                });
                 git.last_stashes_key = all_ok.then_some(key);
             },
             cx,
@@ -367,8 +384,11 @@ impl EditorRail {
     }
 }
 
+type StashKey = (String, u64);
+
 thread_local! {
-    static LOADING_STASHES: RefCell<HashMap<EntityId, (String, u64)>> = RefCell::default();
+    static LOADING_STASHES: RefCell<HashMap<EntityId, StashKey>> = RefCell::default();
+    static FAILED_STASHES: RefCell<HashMap<EntityId, (StashKey, Instant)>> = RefCell::default();
 }
 
 pub(super) fn say_when_work_takes_long(cx: &mut Context<EditorRail>) -> Task<()> {

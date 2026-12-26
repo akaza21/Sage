@@ -1,7 +1,10 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use super::{
@@ -157,6 +160,21 @@ fn git_folders(root: &Path) -> BTreeSet<PathBuf> {
         .collect()
 }
 
+pub fn is_watch_active(project_id: &str, generation: u32) -> bool {
+    registry()
+        .watches
+        .get(project_id)
+        .is_some_and(|watch| watch.generation == generation && !watch.cancel.is_cancelled())
+}
+
+pub fn is_watch_complete(project_id: &str, generation: u32) -> bool {
+    registry().watches.get(project_id).is_some_and(|watch| {
+        watch.generation == generation
+            && !watch.cancel.is_cancelled()
+            && !watch.incomplete.load(Ordering::Acquire)
+    })
+}
+
 pub(super) fn workspace_notify_bound_roots(project_id: &str) -> Option<BTreeSet<String>> {
     registry()
         .watches
@@ -175,10 +193,15 @@ pub(super) fn record_watch_roots(project_id: &str, generation: u32, paths: &[(St
 fn watch_control(
     project_id: &str,
     generation: u32,
-) -> Option<(Arc<WatchCancel>, Arc<ThreadCounter>)> {
+) -> Option<(Arc<WatchCancel>, Arc<ThreadCounter>, Arc<AtomicBool>)> {
     registry().watches.get(project_id).and_then(|watch| {
-        (watch.generation == generation)
-            .then(|| (Arc::clone(&watch.cancel), Arc::clone(&watch.threads)))
+        (watch.generation == generation).then(|| {
+            (
+                Arc::clone(&watch.cancel),
+                Arc::clone(&watch.threads),
+                Arc::clone(&watch.incomplete),
+            )
+        })
     })
 }
 
@@ -188,7 +211,7 @@ pub(super) fn start_workspace_notify_watchers(
     paths: Vec<(String, PathBuf)>,
     emit: impl Fn(WorkspaceNotifyBatch) + Send + Sync + 'static,
 ) -> Result<(), WorkspaceNotifyError> {
-    let Some((cancel, threads)) = watch_control(project_id, generation) else {
+    let Some((cancel, threads, incomplete)) = watch_control(project_id, generation) else {
         return Err(reject("notify-substituted"));
     };
     let sink = Arc::new(NoticeSink::default());
@@ -207,6 +230,7 @@ pub(super) fn start_workspace_notify_watchers(
                 folder,
                 Arc::clone(&cancel),
                 Arc::clone(&threads),
+                None,
                 git_delivery(
                     project_id.to_string(),
                     generation,
@@ -230,6 +254,7 @@ pub(super) fn start_workspace_notify_watchers(
             path,
             Arc::clone(&cancel),
             Arc::clone(&threads),
+            Some(Arc::clone(&incomplete)),
             deliver,
             move || {
                 let _ = apply_unwatch_if_generation(&project_id, generation);
@@ -245,6 +270,7 @@ fn spawn_folder_watch(
     _path: PathBuf,
     _cancel: Arc<WatchCancel>,
     _threads: Arc<ThreadCounter>,
+    _incomplete: Option<Arc<AtomicBool>>,
     _deliver: impl FnMut(String, u32) + Send + 'static,
     _failed: impl FnOnce() + Send + 'static,
 ) -> Result<(), WorkspaceNotifyError> {

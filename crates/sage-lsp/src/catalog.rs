@@ -95,7 +95,7 @@ pub fn linter_allowed(
         }
         LspActivationMode::OnDemand => {
             if spec.requires_project_opt_in {
-                project_opted_in && explicitly_started
+                project_opted_in
             } else {
                 explicitly_started || project_opted_in
             }

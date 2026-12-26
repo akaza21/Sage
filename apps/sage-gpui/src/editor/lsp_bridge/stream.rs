@@ -6,7 +6,7 @@ use gpui_component::Rope;
 use lsp_types::{Range, TextDocumentSyncKind};
 use sage_core::sync::lock;
 use sage_domain::resource::ResourceRef;
-use sage_lsp::{DocumentChange, LSP_MAX_FILE_BYTES, LspActivationMode, ServerKey};
+use sage_lsp::{DocumentChange, LSP_MAX_FILE_BYTES, LspActivationMode, LspManager, ServerKey};
 
 use super::definitions::offset_to_utf16_position;
 
@@ -30,6 +30,7 @@ pub(crate) struct LspDocStream {
     rt: BackendRuntime,
     pid: String,
     inner: Arc<Mutex<StreamInner>>,
+    send_gate: Arc<tokio::sync::Mutex<()>>,
     pending_task: Option<tokio::task::JoinHandle<()>>,
     seen_save_rev: u64,
     awaiting_save: bool,
@@ -47,6 +48,7 @@ impl LspDocStream {
             rt,
             pid,
             inner: Arc::default(),
+            send_gate: Arc::default(),
             pending_task: None,
             seen_save_rev,
             awaiting_save: false,
@@ -101,33 +103,65 @@ impl LspDocStream {
             lock(&self.inner).target = None;
             return;
         };
+        self.rt.lsp().sync_workspace_mode(&t.workspace_root, mode);
         if !mode.allows_on_demand() {
             self.close();
             lock(&self.inner).target = Some(t);
             return;
         }
-        let open = {
+        let (open, reload_sync) = {
             let mut st = lock(&self.inner);
             st.target = Some(t.clone());
-            (user || mode.allows_auto_start())
-                && !(st.opened && prev.as_ref() == Some(&t))
-                && !st.opening
+            let same = prev.as_ref() == Some(&t);
+            let open = (user || mode.allows_auto_start()) && !(st.opened && same) && !st.opening;
+            let reload_sync = same
+                && ((st.opened && (st.pending.is_some() || st.synced.as_ref() != Some(rope)))
+                    || st.opening);
+            if reload_sync {
+                st.pending = Some(rope.clone());
+            }
+            (open, reload_sync)
         };
         if open {
             self.open_target(t, mode, user, rope.clone());
+        } else if reload_sync {
+            if let Some(p) = self.pending_task.take() {
+                p.abort();
+            }
+            let (mgr, inner, gate) = (
+                Arc::clone(self.rt.lsp().manager()),
+                Arc::clone(&self.inner),
+                Arc::clone(&self.send_gate),
+            );
+            self.rt.tokio_handle().spawn(async move {
+                send_change_if_needed(&mgr, &inner, &gate).await;
+            });
         }
     }
 
-    pub(crate) fn activate_if_needed(&mut self, rope: &Rope, large: bool, mode: LspActivationMode) {
-        if large || rope.len() > LSP_MAX_FILE_BYTES || !mode.allows_on_demand() {
+    pub(crate) fn on_server_started(
+        &mut self,
+        started: &[ServerKey],
+        text: &Rope,
+        plain: bool,
+        mode: LspActivationMode,
+    ) {
+        if plain || text.len() > LSP_MAX_FILE_BYTES || !mode.allows_on_demand() {
             return;
         }
         let (target, opened, opening) = {
             let st = lock(&self.inner);
+            let matches = st
+                .target
+                .as_ref()
+                .is_some_and(|t| started.contains(&ServerKey::new(&t.workspace_root, t.server_id)));
+            if !matches {
+                return;
+            }
             (st.target.clone(), st.opened, st.opening)
         };
         if let (Some(t), false, false) = (target, opened, opening) {
-            self.open_target(t, mode, true, rope.clone());
+            self.open_target(t, mode, false, text.clone());
         }
     }
 
@@ -159,7 +193,11 @@ impl LspDocStream {
             st.opening = true;
             st.generation
         };
-        let (mgr, inner) = (Arc::clone(self.rt.lsp().manager()), Arc::clone(&self.inner));
+        let (mgr, inner, gate) = (
+            Arc::clone(self.rt.lsp().manager()),
+            Arc::clone(&self.inner),
+            Arc::clone(&self.send_gate),
+        );
         self.rt.tokio_handle().spawn(async move {
             let ok = mgr
                 .open_document(
@@ -173,22 +211,30 @@ impl LspDocStream {
                 )
                 .await
                 .is_ok();
-            let stale = {
+            let (stale, flush_pending) = {
                 let mut st = lock(&inner);
                 if st.generation == open_gen && st.target.as_ref() == Some(&t) {
                     st.opening = false;
                     if ok {
+                        let newer = st.pending.as_ref().is_some_and(|p| *p != rope);
+                        if !newer {
+                            st.pending = None;
+                        }
                         (st.opened, st.synced) = (true, Some(rope));
+                        (false, newer)
+                    } else {
+                        (false, false)
                     }
-                    false
                 } else {
-                    ok
+                    (ok, false)
                 }
             };
             if stale {
                 let _ = mgr
                     .close_document(&t.workspace_root, t.server_id, &t.file_path)
                     .await;
+            } else if flush_pending {
+                send_change_if_needed(&mgr, &inner, &gate).await;
             }
         });
     }
@@ -208,44 +254,14 @@ impl LspDocStream {
         if !ok {
             return;
         }
-        let (mgr, inner) = (Arc::clone(self.rt.lsp().manager()), Arc::clone(&self.inner));
+        let (mgr, inner, gate) = (
+            Arc::clone(self.rt.lsp().manager()),
+            Arc::clone(&self.inner),
+            Arc::clone(&self.send_gate),
+        );
         self.pending_task = Some(self.rt.tokio_handle().spawn(async move {
             tokio::time::sleep(CHANGE_DEBOUNCE).await;
-            let (t, old_r, new_r) = {
-                let mut st = lock(&inner);
-                let (Some(n), Some(t), Some(o)) =
-                    (st.pending.take(), st.target.clone(), st.synced.clone())
-                else {
-                    return;
-                };
-                if !st.opened || o == n {
-                    return;
-                }
-                st.synced = Some(n.clone());
-                (t, o, n)
-            };
-            let (or, nr) = diff_rope_byte_ranges(&old_r, &new_r);
-            let range = Range::new(
-                offset_to_utf16_position(&old_r, or.start),
-                offset_to_utf16_position(&old_r, or.end),
-            );
-            let sync = mgr
-                .live_servers()
-                .await
-                .into_iter()
-                .find(|s| {
-                    s.key.server_id == t.server_id && s.key.workspace_root == t.workspace_root
-                })
-                .map(|s| s.sync_kind);
-            let ch = DocumentChange {
-                range: Some(range),
-                text: new_r.slice(nr).to_string(),
-                full_text: (sync != Some(TextDocumentSyncKind::INCREMENTAL))
-                    .then(|| new_r.to_string()),
-            };
-            let _ = mgr
-                .change_document(&t.workspace_root, t.server_id, &t.file_path, ch)
-                .await;
+            send_change_if_needed(&mgr, &inner, &gate).await;
         }));
     }
 
@@ -254,13 +270,26 @@ impl LspDocStream {
             p.abort();
         }
         let (opened, target) = {
-            let st = lock(&self.inner);
+            let mut st = lock(&self.inner);
+            if rope.len() <= LSP_MAX_FILE_BYTES
+                && ((st.opened && (st.pending.is_some() || st.synced.as_ref() != Some(rope)))
+                    || st.opening)
+            {
+                st.pending = Some(rope.clone());
+            }
             (st.opened, st.target.clone())
         };
-        let (rt, pid) = (self.rt.clone(), self.pid.clone());
+        let (rt, pid, inner, gate) = (
+            self.rt.clone(),
+            self.pid.clone(),
+            Arc::clone(&self.inner),
+            Arc::clone(&self.send_gate),
+        );
         let text = (rope.len() <= LSP_MAX_FILE_BYTES).then(|| rope.to_string());
         self.rt.tokio_handle().spawn(async move {
             if opened && let Some(t) = target {
+                send_change_if_needed(rt.lsp().manager(), &inner, &gate).await;
+                let _guard = gate.lock().await;
                 let _ = rt
                     .lsp()
                     .manager()
@@ -322,4 +351,43 @@ fn diff_rope_byte_ranges(
         same_end += len;
     }
     (start..old.len() - same_end, start..new.len() - same_end)
+}
+
+async fn send_change_if_needed(
+    mgr: &LspManager,
+    inner: &Mutex<StreamInner>,
+    gate: &tokio::sync::Mutex<()>,
+) {
+    let _guard = gate.lock().await;
+    let (t, old_r, new_r) = {
+        let mut st = lock(inner);
+        let (Some(n), Some(t), Some(o)) = (st.pending.take(), st.target.clone(), st.synced.clone())
+        else {
+            return;
+        };
+        if !st.opened || o == n {
+            return;
+        }
+        st.synced = Some(n.clone());
+        (t, o, n)
+    };
+    let (or, nr) = diff_rope_byte_ranges(&old_r, &new_r);
+    let range = Range::new(
+        offset_to_utf16_position(&old_r, or.start),
+        offset_to_utf16_position(&old_r, or.end),
+    );
+    let sync = mgr
+        .live_servers()
+        .await
+        .into_iter()
+        .find(|s| s.key.server_id == t.server_id && s.key.workspace_root == t.workspace_root)
+        .map(|s| s.sync_kind);
+    let ch = DocumentChange {
+        range: Some(range),
+        text: new_r.slice(nr).to_string(),
+        full_text: (sync != Some(TextDocumentSyncKind::INCREMENTAL)).then(|| new_r.to_string()),
+    };
+    let _ = mgr
+        .change_document(&t.workspace_root, t.server_id, &t.file_path, ch)
+        .await;
 }

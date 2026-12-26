@@ -36,21 +36,25 @@ fn long_paths_past_16kib_keep_numstat_filter() {
     repo.commit("seed");
 
     let log_rx = command_log::subscribe();
+    let repo_tag = format!(
+        "{}> git diff --numstat",
+        repo.root().file_name().unwrap().to_string_lossy()
+    );
     let diff_lines = || {
         log_rx
             .borrow()
             .iter()
             .map(ToString::to_string)
-            .filter(|line| line.contains("git diff --numstat"))
+            .filter(|line| line.starts_with(&repo_tag))
             .collect::<Vec<_>>()
     };
 
     // Scoped path (<= 16 KiB): passes `-- <path>` in one `git diff`.
     repo.write(&paths[0], "one\ntwo\n");
-    command_log::clear();
+    let before_scoped = diff_lines().len();
     let scoped = repo.run(status(&repo.workspace)).unwrap();
     assert_eq!(scoped.changes.len(), 1);
-    let scoped_diffs = diff_lines();
+    let scoped_diffs = diff_lines()[before_scoped..].to_vec();
     assert_eq!(scoped_diffs.len(), 1, "{scoped_diffs:?}");
     assert!(scoped_diffs[0].contains(" -- "), "{scoped_diffs:?}");
 
@@ -63,9 +67,9 @@ fn long_paths_past_16kib_keep_numstat_filter() {
     repo.git(&["mv", &old_path, &new_path]);
     repo.write(&new_path, "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
 
-    command_log::clear();
+    let before_over_cap = diff_lines().len();
     let result = repo.run(status(&repo.workspace)).unwrap();
-    let over_cap_diffs = diff_lines();
+    let over_cap_diffs = diff_lines()[before_over_cap..].to_vec();
     assert_eq!(over_cap_diffs.len(), 1, "{over_cap_diffs:?}");
     assert!(
         !over_cap_diffs[0].contains("--pathspec-from-file") && !over_cap_diffs[0].contains(" -- "),
@@ -134,6 +138,34 @@ fn boolean_fsmonitor_true_is_admitted_while_command_strings_are_forced_false() {
             .status()
             .unwrap();
         assert!(daemon_status.success());
+
+        // GIT-2: stopping the daemon drops fsmonitor adoption immediately on failure/TTL,
+        // and starting it again re-admits after TTL without any config change.
+        running.git(&["fsmonitor--daemon", "stop"]);
+        std::thread::sleep(Duration::from_millis(550));
+        assert!(running.run(status(&running.workspace)).is_ok());
+        let after_stop = running
+            .run(run_git(
+                running.root(),
+                &["config", "--get", "core.fsmonitor"],
+                256,
+            ))
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&after_stop.stdout).trim(), "false");
+
+        running.git(&["fsmonitor--daemon", "start"]);
+        std::thread::sleep(Duration::from_millis(550));
+        let after_restart = running
+            .run(run_git(
+                running.root(),
+                &["config", "--get", "core.fsmonitor"],
+                256,
+            ))
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&after_restart.stdout).trim(),
+            "true"
+        );
     }
 
     let hooked = Repository::with(&[("a.txt", b"one\n")]);
@@ -224,9 +256,31 @@ fn project_status_handles_twelve_roots_under_concurrency_cap() {
         .enable_all()
         .build()
         .unwrap();
+    let log_rx = command_log::subscribe();
+    let status_tags: Vec<String> = repos
+        .iter()
+        .map(|repo| {
+            format!(
+                "{}> git status",
+                repo.root().file_name().unwrap().to_string_lossy()
+            )
+        })
+        .collect();
+    let mut lock_waiters = sage_git::process::subscribe_lock_waiters();
     let result = rt.block_on(async {
         let task = tokio::spawn(project_status(inputs));
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        tokio::time::timeout(Duration::from_secs(5), lock_waiters.wait_for(|&n| n == 4))
+            .await
+            .expect("first 4 roots reached index.lock wait")
+            .unwrap();
+        tokio::task::yield_now().await;
+        assert!(
+            !log_rx.borrow().iter().any(|line| {
+                let text = line.to_string();
+                status_tags.iter().any(|tag| text.starts_with(tag))
+            }),
+            "roots 4..11 must block on MAX_CONCURRENT_ROOTS = 4 while 0..4 hold index.lock"
+        );
         for (i, repo) in repos.iter().enumerate() {
             repo.write("f.txt", format!("changed-{i}\n"));
         }

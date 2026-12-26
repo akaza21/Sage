@@ -1,6 +1,7 @@
-//! Binds `sage-workspace-notify` to the one project a surface shows, so
-//! commits, checkouts and edits made outside Sage invalidate its snapshot.
-//! At most one project is watched; switching projects stops the old watch.
+//! Binds `sage-workspace-notify` to the projects a surface shows, so
+//! commits, checkouts and edits made outside Sage invalidate snapshots.
+//! Up to `MAX_KEPT_WATCHES` healthy watches stay warm across A->B->A switches
+//! so `PathIndex` keeps LRU hits while background watches keep it invalidated.
 
 use sage_core::sync::lock;
 use std::{
@@ -13,7 +14,8 @@ use std::{
 };
 
 use sage_workspace_notify::{
-    WorkspaceNotifyBatch, apply_unwatch_if_generation, reject, watch_workspace_notify,
+    WorkspaceNotifyBatch, apply_unwatch_if_generation, is_watch_active, is_watch_complete, reject,
+    watch_workspace_notify,
 };
 use serde_json::json;
 
@@ -23,6 +25,7 @@ use crate::{Inner, RefreshReason, RepoStateEvent, RepoStateService};
 const MAX_WATCHED_ROOTS: usize = 8;
 const MAX_DIRTY_EXPLORER_DIRS: usize = 64;
 const MAX_DIRTY_PROJECTS: usize = 8;
+const MAX_KEPT_WATCHES: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchDirtyDirs {
@@ -35,8 +38,8 @@ pub enum WatchDirtyDirs {
 struct Slot {
     /// The project the UI asked to watch.
     desired: Option<String>,
-    /// The bound watch and its generation.
-    active: Option<(String, u32)>,
+    /// Active watches in LRU order (most recently focused at the back).
+    active: Vec<(String, u32)>,
 }
 
 #[derive(Default)]
@@ -52,9 +55,12 @@ impl WatchState {
     }
 
     pub(crate) fn stop(&self) {
-        let mut slot = self.lock();
-        slot.desired = None;
-        if let Some((project_id, generation)) = slot.active.take() {
+        let watches = {
+            let mut slot = self.lock();
+            slot.desired = None;
+            std::mem::take(&mut slot.active)
+        };
+        for (project_id, generation) in watches {
             let _ = apply_unwatch_if_generation(&project_id, generation);
         }
         lock(&self.dirty_explorer).clear();
@@ -72,6 +78,10 @@ impl WatchState {
             if matches!(entry, WatchDirtyDirs::FullResync) {
                 break;
             }
+            if is_gitignore(&notice.relative_path) {
+                *entry = WatchDirtyDirs::FullResync;
+                break;
+            }
             match notice.kind.as_str() {
                 "resync" => *entry = WatchDirtyDirs::FullResync,
                 "created" | "deleted" => {
@@ -80,6 +90,7 @@ impl WatchState {
                         notice.root_id.clone(),
                         parent_dir(&notice.relative_path),
                     );
+                    push_dirty_dir(entry, notice.root_id.clone(), notice.relative_path.clone());
                 }
                 "ignored" => {
                     push_dirty_dir(entry, notice.root_id.clone(), notice.relative_path.clone());
@@ -134,35 +145,84 @@ fn parent_dir(relative_path: &str) -> String {
         .map_or_else(String::new, |(parent, _)| parent.to_owned())
 }
 
+fn is_gitignore(relative_path: &str) -> bool {
+    relative_path.rsplit('/').next().is_some_and(|name| {
+        if cfg!(windows) {
+            name.eq_ignore_ascii_case(".gitignore")
+        } else {
+            name == ".gitignore"
+        }
+    })
+}
+
 impl RepoStateService {
     /// Watches `project_id` (or nothing) for outside changes. Idempotent.
     pub fn watch_project(&self, project_id: Option<&str>) {
         let inner = self.inner();
-        let previous_desired = {
+        let mut unwatch_list = Vec::new();
+        let mut invalidate_list = Vec::new();
+        let spawn_target = {
             let mut slot = inner.watch.lock();
             if slot.desired.as_deref() == project_id {
                 return;
             }
             let prev_desired = slot.desired.take();
             slot.desired = project_id.map(str::to_owned);
-            if let Some((stale, generation)) = slot.active.take() {
-                let _ = apply_unwatch_if_generation(&stale, generation);
-                lock(&inner.watch.dirty_explorer).remove(&stale);
-                None
-            } else {
-                prev_desired
+            if let Some(prev) = prev_desired
+                && !slot.active.iter().any(|(id, _)| id == &prev)
+            {
+                invalidate_list.push(prev);
+            }
+            match project_id {
+                None => {
+                    unwatch_list = std::mem::take(&mut slot.active);
+                    None
+                }
+                Some(pid) => {
+                    if let Some(pos) = slot.active.iter().position(|(id, _)| id == pid) {
+                        let (id, generation) = slot.active.remove(pos);
+                        if is_watch_active(&id, generation) {
+                            slot.active.push((id, generation));
+                            drop(slot);
+                            sage_workspace::path_index::focus_project(pid);
+                            return;
+                        }
+                        invalidate_list.push(id);
+                    }
+                    while slot.active.len() >= MAX_KEPT_WATCHES {
+                        unwatch_list.push(slot.active.remove(0));
+                    }
+                    Some(pid.to_owned())
+                }
             }
         };
-        if let Some(stale) = previous_desired {
+        for stale in invalidate_list {
+            sage_workspace::path_index::set_watched(&stale, false);
             sage_workspace::path_index::invalidate_project(&stale);
             lock(&inner.watch.dirty_explorer).remove(&stale);
         }
-        if let Some(project_id) = project_id.map(str::to_owned) {
+        for (stale, generation) in unwatch_list {
+            let _ = apply_unwatch_if_generation(&stale, generation);
+            lock(&inner.watch.dirty_explorer).remove(&stale);
+        }
+        if let Some(project_id) = spawn_target {
             let weak = Arc::downgrade(inner);
             inner
                 .runtime
                 .spawn_blocking(move || start(weak, project_id));
         }
+    }
+
+    /// True when `project_id` has an active, complete (non-truncated) workspace watcher.
+    pub fn is_watching_complete(&self, project_id: &str) -> bool {
+        let generation = {
+            let slot = self.inner().watch.lock();
+            slot.active
+                .iter()
+                .find(|(id, _)| id == project_id)
+                .map(|(_, generation)| *generation)
+        };
+        generation.is_some_and(|generation| is_watch_complete(project_id, generation))
     }
 
     /// With `refreshes` off, outside changes are only reported and Git is not read.
@@ -201,6 +261,8 @@ fn start(weak: Weak<Inner>, project_id: String) {
         return;
     };
     let Ok(roots) = (inner.roots)(&project_id) else {
+        sage_workspace::path_index::set_watched(&project_id, false);
+        sage_workspace::path_index::invalidate_project(&project_id);
         return;
     };
     let roots: Vec<(String, PathBuf)> = roots
@@ -210,6 +272,8 @@ fn start(weak: Weak<Inner>, project_id: String) {
         .map(|root| (root.root_id, root.path))
         .collect();
     if roots.is_empty() {
+        sage_workspace::path_index::set_watched(&project_id, false);
+        sage_workspace::path_index::invalidate_project(&project_id);
         return;
     }
     let bind = json!({
@@ -241,6 +305,9 @@ fn start(weak: Weak<Inner>, project_id: String) {
         {
             sage_workspace::path_index::invalidate_project(&target);
         }
+        if inner.watch.lock().desired.as_deref() != Some(target.as_str()) {
+            return;
+        }
         inner.watch.record_batch(&target, &batch);
         let relevant = batch.notices.iter().any(|n| n.git_relevant != Some(false));
         let listing_batch = !batch.notices.is_empty()
@@ -261,13 +328,32 @@ fn start(weak: Weak<Inner>, project_id: String) {
     });
     match watch_workspace_notify(&bind, resolve, emit) {
         Ok(generation) => {
-            let mut slot = inner.watch.lock();
-            if slot.desired.as_deref() == Some(project_id.as_str()) {
-                slot.active = Some((project_id, generation));
-            } else {
+            let mut evict = Vec::new();
+            let keep = {
+                let mut slot = inner.watch.lock();
+                if slot.desired.as_deref() == Some(project_id.as_str()) {
+                    slot.active.retain(|(id, _)| id != &project_id);
+                    while slot.active.len() >= MAX_KEPT_WATCHES {
+                        evict.push(slot.active.remove(0));
+                    }
+                    slot.active.push((project_id.clone(), generation));
+                    true
+                } else {
+                    false
+                }
+            };
+            for (stale, generation) in evict {
+                let _ = apply_unwatch_if_generation(&stale, generation);
+                lock(&inner.watch.dirty_explorer).remove(&stale);
+            }
+            if !keep {
                 let _ = apply_unwatch_if_generation(&project_id, generation);
             }
         }
-        Err(error) => tracing::debug!(code = error.code(), "repository watch unavailable"),
+        Err(error) => {
+            tracing::debug!(code = error.code(), "repository watch unavailable");
+            sage_workspace::path_index::set_watched(&project_id, false);
+            sage_workspace::path_index::invalidate_project(&project_id);
+        }
     }
 }

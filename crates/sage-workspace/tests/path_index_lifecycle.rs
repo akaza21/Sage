@@ -105,3 +105,89 @@ fn large_flat_directory_query_stays_bounded() {
     assert_eq!(count, 50);
     path_index::forget_project(&inputs.project_id);
 }
+
+#[test]
+fn cancelled_walk_never_caches_partial_index_and_unwatched_cache_expires() {
+    let dir = TestTempDir::new("sage-path-index-cancel");
+    let total = 1_500_usize;
+    for folder in 0..30 {
+        let sub = dir.join(format!("dir_{folder:02}"));
+        fs::create_dir_all(&sub).unwrap();
+        for file in 0..50 {
+            fs::write(sub.join(format!("f_{file:02}.rs")), "").unwrap();
+        }
+    }
+    let inputs = inputs_for("cancel-proj", &dir);
+    path_index::focus_project(&inputs.project_id);
+
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let invalidator = std::thread::spawn({
+        let pid = inputs.project_id.clone();
+        let stop = std::sync::Arc::clone(&stop);
+        move || {
+            for _ in 0..20 {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                path_index::invalidate_project(&pid);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    });
+    let ticket = path_index::ticket();
+    let q = QuickOpenQuery {
+        text: "",
+        limit: 50,
+        generation: None,
+        session: 1,
+        recent: &[],
+        browse: true,
+    };
+    if let Outcome::Ready {
+        files, truncated, ..
+    } = path_index::query::run(&inputs, &q, ticket)
+    {
+        assert!(!truncated);
+        assert_eq!(
+            files, total,
+            "cancelled walk must never return partial list"
+        );
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    invalidator.join().unwrap();
+
+    // Subsequent query must never observe a cached partial entry.
+    let Outcome::Ready {
+        files, truncated, ..
+    } = path_index::query::run(&inputs, &q, path_index::ticket())
+    else {
+        panic!("subsequent query unexpectedly superseded");
+    };
+    assert!(!truncated);
+    assert_eq!(files, total);
+
+    // Without a running watcher, repeated queries resetting last_used do not keep stale entries.
+    path_index::set_watched(&inputs.project_id, false);
+    fs::write(dir.join("added_unwatched.rs"), "").unwrap();
+    for _ in 0..5 {
+        let _ = query_once(&inputs, "f_00", 2);
+        std::thread::sleep(Duration::from_millis(450));
+    }
+    let (hits, rebuilt, _) = query_once(&inputs, "added_unwatched", 3);
+    assert!(
+        rebuilt,
+        "unwatched cache must expire despite recent queries"
+    );
+    assert_eq!(hits, 1);
+
+    // Watched project stays cached across idle intervals < 180s.
+    path_index::set_watched(&inputs.project_id, true);
+    let _ = query_once(&inputs, "added_unwatched", 4);
+    std::thread::sleep(Duration::from_millis(2_100));
+    let (hits, rebuilt_watched, _) = query_once(&inputs, "added_unwatched", 5);
+    assert!(!rebuilt_watched, "watched index must remain cached");
+    assert_eq!(hits, 1);
+
+    path_index::set_watched(&inputs.project_id, false);
+    path_index::forget_project(&inputs.project_id);
+}

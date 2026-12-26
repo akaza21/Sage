@@ -1,10 +1,11 @@
 use std::ops::Range;
 
-use gpui::{Action, Context, Focusable as _, SharedString, Window};
+use gpui::{Action, App, Context, Focusable as _, SharedString, Window};
 use gpui_component::Rope;
 use gpui_component::input::{EditorState, RopeExt as _};
 
 use super::code_tab::CodeTabView;
+use super::file_options::format_line_ending_label;
 
 impl CodeTabView {
     pub(super) fn has_old_text(&self, cx: &Context<Self>) -> bool {
@@ -57,6 +58,7 @@ impl CodeTabView {
                 editor.set_value(display_text, window, cx);
             }
         });
+        self.changes_revision = self.changes_revision.wrapping_add(1);
         self.apply_gutter_decorations(cx);
         self.restore_place(cx);
         self.sync_cursor_position(self.editor.clone(), cx);
@@ -117,6 +119,13 @@ impl CodeTabView {
     }
 
     pub(super) fn enforce_large_file_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let doc_lf = self.document.read(cx).large_file;
+        let left_plain = self.large_file.plain_text && !doc_lf.plain_text;
+        self.large_file = doc_lf;
+        if left_plain {
+            self.applied_revisions.0 = u64::MAX;
+            return;
+        }
         if self.large_file.plain_text && (self.language != "text" || self.options.folding) {
             self.language = "text";
             self.options.folding = false;
@@ -124,9 +133,31 @@ impl CodeTabView {
                 editor.set_folding(false, window, cx);
                 editor.set_highlighter("text", cx);
             });
+            self.changes_revision = self.changes_revision.wrapping_add(1);
             self.apply_gutter_decorations(cx);
             self.mark_around_cursor_soon(cx);
         }
+    }
+
+    pub(super) const fn language(&self) -> &'static str {
+        self.language
+    }
+
+    pub(super) fn line_ending_label(&self, cx: &App) -> &'static str {
+        format_line_ending_label(&self.document.read(cx).doc_line_ending)
+    }
+
+    pub(super) fn cursor_line_col(&self) -> (usize, usize) {
+        self.last_cursor
+    }
+
+    pub(super) fn focus_editor(&mut self, cx: &mut Context<Self>) {
+        self.focus_editor_pending = true;
+        cx.notify();
+    }
+
+    pub(super) fn is_read_only(&self, cx: &App) -> bool {
+        self.document.read(cx).is_edit_locked() || self.large_file.chunked_single_line
     }
 
     pub(super) fn run_in_last_edited_view<A: Action>(

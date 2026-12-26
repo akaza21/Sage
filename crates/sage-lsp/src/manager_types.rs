@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use lsp_types::{Range, TextDocumentSyncKind, Uri};
 use serde_json::Value;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-use tokio::sync::broadcast;
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use crate::catalog::{LspPaths, ServerId};
 use crate::client::LspClient;
@@ -52,6 +52,7 @@ pub(crate) struct ManagerState {
 pub(crate) async fn finish_stopped_entry(
     key: ServerKey,
     mut entry: ServerEntry,
+    state: &AsyncMutex<ManagerState>,
     diagnostics: &DiagnosticsStore,
     explicitly_started: &RwLock<HashSet<ServerKey>>,
     events_tx: &broadcast::Sender<LspEvent>,
@@ -60,6 +61,15 @@ pub(crate) async fn finish_stopped_entry(
     entry.client.shutdown().await;
     entry.diag_forwarder.abort();
     let _ = (&mut entry.diag_forwarder).await;
+    let superseded = {
+        let st = state.lock().await;
+        st.servers
+            .get(&key)
+            .is_some_and(|cur| !std::sync::Arc::ptr_eq(&cur.client, &entry.client))
+    };
+    if superseded {
+        return;
+    }
     cleanup_entry_state(&key, &entry, diagnostics, explicitly_started);
     let _ = events_tx.send(LspEvent::ServerStopped { key });
 }
@@ -67,6 +77,7 @@ pub(crate) async fn finish_stopped_entry(
 pub(crate) async fn finish_crashed_entry(
     key: ServerKey,
     mut entry: ServerEntry,
+    state: &AsyncMutex<ManagerState>,
     diagnostics: &DiagnosticsStore,
     explicitly_started: &RwLock<HashSet<ServerKey>>,
     events_tx: &broadcast::Sender<LspEvent>,
@@ -78,13 +89,23 @@ pub(crate) async fn finish_crashed_entry(
     entry.diag_forwarder.abort();
     let _ = (&mut entry.diag_forwarder).await;
     entry.client.reap_after_crash().await;
-    cleanup_entry_state(&key, &entry, diagnostics, explicitly_started);
+    let superseded = {
+        let st = state.lock().await;
+        st.servers
+            .get(&key)
+            .is_some_and(|cur| !std::sync::Arc::ptr_eq(&cur.client, &entry.client))
+    };
+    if !superseded {
+        cleanup_entry_state(&key, &entry, diagnostics, explicitly_started);
+    }
     let message = format!("{} exited unexpectedly", key.server_id.display_name());
     let _ = events_tx.send(LspEvent::ServerError {
         key: key.clone(),
         message,
     });
-    let _ = events_tx.send(LspEvent::ServerStopped { key });
+    if !superseded {
+        let _ = events_tx.send(LspEvent::ServerStopped { key });
+    }
 }
 
 fn cleanup_entry_state(
@@ -102,6 +123,8 @@ fn cleanup_entry_state(
     }
     diagnostics
         .clear_source_for_workspace(&key.workspace_root, DiagnosticSource::Lsp(key.server_id));
+    diagnostics
+        .clear_source_for_workspace(&key.workspace_root, DiagnosticSource::Lint(key.server_id));
 }
 
 #[derive(Debug, Clone)]

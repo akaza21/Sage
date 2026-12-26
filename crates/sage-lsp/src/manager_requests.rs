@@ -14,7 +14,7 @@ use crate::diagnostics::DiagnosticSource;
 use crate::error::{LspError, Result};
 use crate::manager::LspManager;
 use crate::manager_types::{DocumentChange, OpenDoc, ServerKey};
-use crate::uri::{canonical_uri_key, path_to_uri};
+use crate::uri::{canonical_uri_key, path_to_uri_in_roots};
 
 impl LspManager {
     pub fn set_project_tool_enabled(
@@ -85,7 +85,7 @@ impl LspManager {
     ) -> Result<()> {
         Self::admit_document(&text)?;
         let key = ServerKey::new(workspace_root, server_id);
-        let uri = path_to_uri(file_path)?;
+        let uri = path_to_uri_in_roots(file_path, &[workspace_root])?;
         let uri_key = canonical_uri_key(&uri);
         let client = self.get_or_spawn_client(&key, mode, user_initiated).await?;
 
@@ -145,7 +145,7 @@ impl LspManager {
             Self::admit_document(full)?;
         }
         let key = ServerKey::new(workspace_root, server_id);
-        let uri = path_to_uri(file_path)?;
+        let uri = path_to_uri_in_roots(file_path, &[workspace_root])?;
         let uri_key = canonical_uri_key(&uri);
 
         let (client, version, norm_uri) = {
@@ -194,7 +194,7 @@ impl LspManager {
         text: Option<String>,
     ) -> Result<()> {
         let key = ServerKey::new(workspace_root, server_id);
-        let uri = path_to_uri(file_path)?;
+        let uri = path_to_uri_in_roots(file_path, &[workspace_root])?;
         let client = self.running_client(&key).await?;
         client.did_save(uri, text).await
     }
@@ -206,7 +206,7 @@ impl LspManager {
         file_path: &Path,
     ) -> Result<()> {
         let key = ServerKey::new(workspace_root, server_id);
-        let uri = path_to_uri(file_path)?;
+        let uri = path_to_uri_in_roots(file_path, &[workspace_root])?;
         let uri_key = canonical_uri_key(&uri);
 
         let close_target = {
@@ -248,7 +248,11 @@ impl LspManager {
         let key = ServerKey::new(workspace_root, server_id);
         let client = self.running_client(&key).await?;
         client
-            .hover(path_to_uri(file_path)?, position, cancel)
+            .hover(
+                path_to_uri_in_roots(file_path, &[workspace_root])?,
+                position,
+                cancel,
+            )
             .await
     }
 
@@ -263,7 +267,11 @@ impl LspManager {
         let key = ServerKey::new(workspace_root, server_id);
         let client = self.running_client(&key).await?;
         client
-            .definition(path_to_uri(file_path)?, position, cancel)
+            .definition(
+                path_to_uri_in_roots(file_path, &[workspace_root])?,
+                position,
+                cancel,
+            )
             .await
     }
 
@@ -279,7 +287,12 @@ impl LspManager {
         let key = ServerKey::new(workspace_root, server_id);
         let client = self.running_client(&key).await?;
         client
-            .completion(path_to_uri(file_path)?, position, context, cancel)
+            .completion(
+                path_to_uri_in_roots(file_path, &[workspace_root])?,
+                position,
+                context,
+                cancel,
+            )
             .await
     }
 
@@ -295,7 +308,12 @@ impl LspManager {
         let key = ServerKey::new(workspace_root, server_id);
         let client = self.running_client(&key).await?;
         client
-            .code_action(path_to_uri(file_path)?, range, diagnostics, cancel)
+            .code_action(
+                path_to_uri_in_roots(file_path, &[workspace_root])?,
+                range,
+                diagnostics,
+                cancel,
+            )
             .await
     }
 
@@ -309,7 +327,7 @@ impl LspManager {
         let key = ServerKey::new(workspace_root, server_id);
         let client = self.running_client(&key).await?;
         client
-            .document_symbol(path_to_uri(file_path)?, cancel)
+            .document_symbol(path_to_uri_in_roots(file_path, &[workspace_root])?, cancel)
             .await
     }
 

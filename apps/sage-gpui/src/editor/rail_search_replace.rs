@@ -48,7 +48,7 @@ pub(super) struct LastReplace {
 }
 
 impl ReplaceState {
-    pub(super) fn new(window: &mut Window, cx: &mut Cx) -> Self {
+    pub(super) fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
             open: false,
             input: cx.new(|cx| InputState::new(window, cx).placeholder("Replace")),
@@ -378,5 +378,101 @@ impl EditorRail {
             });
         }));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{IntoElement, Render, TestAppContext, div};
+
+    struct Host(ReplaceState);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn finished_replace_undo_survives_a_b_a_switch_with_lru_capacity_4(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let base = sage_test_support::TestTempDir::new("sage-replace-undo-aba");
+        let rt = crate::runtime::BackendRuntime::open_in(base.join("profile")).unwrap();
+        let dir_a = base.join("a");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::write(dir_a.join("a.rs"), "let old = 1;\n").unwrap();
+        let proj_a = rt.create_project(&dir_a).unwrap().project.unwrap();
+        let res = ResourceRef {
+            root_id: proj_a.roots[0].id.clone(),
+            relative_path: "a.rs".into(),
+        };
+        let hit = rt
+            .search_workspace_detailed(&proj_a.id, "old", &Default::default(), &Default::default())
+            .unwrap()
+            .matches
+            .remove(0);
+        let spec = ReplaceSpec {
+            query: "old".into(),
+            replacement: "new".into(),
+            case_sensitive: false,
+            whole_word: false,
+            use_regex: false,
+            preserve_case: false,
+        };
+        let shown = sage_workspace::search::replace::ShownMatches {
+            resource: res,
+            replaced: [((hit.line_number, hit.column_number), true)].into(),
+        };
+        let rep = rt
+            .replace_in_files(
+                &proj_a.id,
+                &spec,
+                vec![(shown, hit.fingerprint)],
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir_a.join("a.rs")).unwrap(),
+            "let new = 1;\n"
+        );
+        let (view, vcx) = cx.add_window_view(|w, cx| Host(ReplaceState::new(w, cx)));
+        let empty = |pid: &str| LastReplace {
+            project_id: pid.into(),
+            message: pid.into(),
+            skipped: Vec::new(),
+            undo: Vec::new(),
+        };
+        view.update(vcx, |host, _| {
+            host.0.record_last(LastReplace {
+                project_id: proj_a.id.clone(),
+                message: "Replaced 1 result in 1 file.".into(),
+                skipped: Vec::new(),
+                undo: rep.replaced,
+            });
+            host.0.clear_for_project_switch();
+            assert!(host.0.last_for(Some("proj-b")).is_none());
+            host.0.clear_for_project_switch();
+            let kept = host.0.last_for(Some(&proj_a.id)).expect("A undo preserved");
+            assert_eq!(
+                (kept.message.as_str(), kept.undo.len()),
+                ("Replaced 1 result in 1 file.", 1)
+            );
+            for pid in ["proj-b", "proj-c", "proj-d"] {
+                host.0.record_last(empty(pid));
+            }
+            assert!(host.0.last_for(Some(&proj_a.id)).is_some());
+            let taken = host.0.take_last_for(&proj_a.id).unwrap();
+            assert!(rt.undo_replace(&proj_a.id, taken.undo).is_empty());
+            assert_eq!(
+                std::fs::read_to_string(dir_a.join("a.rs")).unwrap(),
+                "let old = 1;\n"
+            );
+            for pid in ["p1", "p2", "p3", "p4"] {
+                host.0.record_last(empty(pid));
+            }
+            assert!(
+                host.0.last_for(Some("proj-b")).is_none() && host.0.last_for(Some("p4")).is_some()
+            );
+        });
     }
 }

@@ -130,6 +130,13 @@ pub fn repo_stamps(root: &Path) -> RepoStamps {
             &mut ref_dir_budget,
         );
     }
+    let mut tag_dir_budget = MAX_REF_DIRS;
+    hash_ref_dirs(
+        &mut change_hasher,
+        &mut ref_hasher,
+        &common.join("refs/tags"),
+        &mut tag_dir_budget,
+    );
     let head = read_pointer(&git_dir.join("HEAD"));
     head.hash(&mut ref_hasher);
     // Hash small config content so same-tick `git remote add` / upstream
@@ -150,7 +157,11 @@ pub fn repo_stamps(root: &Path) -> RepoStamps {
             read_pointer(&remote_ref).hash(&mut ref_hasher);
         }
     }
-    hash_worktrees_dir(&mut ref_hasher, &common.join("worktrees"));
+    hash_worktrees_dir(
+        &mut change_hasher,
+        &mut ref_hasher,
+        &common.join("worktrees"),
+    );
     RepoStamps {
         change: change_hasher.finish(),
         refs: ref_hasher.finish(),
@@ -158,8 +169,12 @@ pub fn repo_stamps(root: &Path) -> RepoStamps {
     }
 }
 
-fn hash_worktrees_dir(ref_hasher: &mut DefaultHasher, worktrees_dir: &Path) {
-    hash_metadata(ref_hasher, worktrees_dir);
+fn hash_worktrees_dir(
+    change_hasher: &mut DefaultHasher,
+    ref_hasher: &mut DefaultHasher,
+    worktrees_dir: &Path,
+) {
+    hash_metadata_pair(change_hasher, ref_hasher, worktrees_dir);
     let Ok(entries) = fs::read_dir(worktrees_dir) else {
         return;
     };
@@ -167,10 +182,15 @@ fn hash_worktrees_dir(ref_hasher: &mut DefaultHasher, worktrees_dir: &Path) {
     children.sort();
     children.truncate(256);
     for child in children {
+        child.file_name().hash(change_hasher);
         child.file_name().hash(ref_hasher);
-        hash_metadata(ref_hasher, &child);
-        hash_metadata(ref_hasher, &child.join("gitdir"));
-        hash_metadata(ref_hasher, &child.join("locked"));
+        hash_metadata_pair(change_hasher, ref_hasher, &child.join("gitdir"));
+        let head_path = child.join("HEAD");
+        hash_metadata_pair(change_hasher, ref_hasher, &head_path);
+        let head = read_pointer(&head_path);
+        head.hash(change_hasher);
+        head.hash(ref_hasher);
+        hash_metadata_pair(change_hasher, ref_hasher, &child.join("locked"));
     }
 }
 

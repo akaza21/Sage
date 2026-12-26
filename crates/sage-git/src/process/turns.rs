@@ -16,7 +16,7 @@ use std::{
 };
 
 use tokio::{
-    sync::{RwLock, oneshot},
+    sync::{RwLock, oneshot, watch},
     time::{sleep, timeout},
 };
 
@@ -27,6 +27,11 @@ const LONGEST_WAIT: Duration = Duration::from_secs(2);
 const BETWEEN_LOCKS: Duration = Duration::from_millis(50);
 
 static FOLDERS: LazyLock<Mutex<HashMap<PathBuf, Arc<RwLock<()>>>>> = LazyLock::new(Mutex::default);
+static LOCK_WAITERS: LazyLock<watch::Sender<usize>> = LazyLock::new(watch::Sender::default);
+
+pub fn subscribe_lock_waiters() -> watch::Receiver<usize> {
+    LOCK_WAITERS.subscribe()
+}
 
 /// Dropped when Git ends.
 pub(super) struct Turn {
@@ -65,6 +70,17 @@ async fn other_git_ended(root: &Path) {
         })
     };
     let mut was_locked = is_locked();
+    if !was_locked {
+        return;
+    }
+    struct WaitGuard;
+    impl Drop for WaitGuard {
+        fn drop(&mut self) {
+            LOCK_WAITERS.send_modify(|count| *count = count.saturating_sub(1));
+        }
+    }
+    LOCK_WAITERS.send_modify(|count| *count += 1);
+    let _guard = WaitGuard;
     while was_locked {
         sleep(BETWEEN_LOCKS).await;
         was_locked = is_locked() || {

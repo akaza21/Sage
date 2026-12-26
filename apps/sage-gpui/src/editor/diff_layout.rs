@@ -7,7 +7,7 @@ use sage_domain::editor::FileDiff;
 use sage_git::diff::GitDiffScope;
 
 use crate::runtime::BackendRuntime;
-use crate::state::WorkbenchState;
+use crate::state::{EditorTab, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::code_options::{CodeOptions, shows_side_by_side};
@@ -400,21 +400,15 @@ impl DiffTabView {
                     .into_any_element()
             })
     }
-}
 
-impl super::EditorView {
-    pub fn active_code_text(&self, cx: &gpui::App) -> Option<String> {
-        self.active_code_view(cx)
-            .map(|v| v.read(cx).editor.read(cx).text().to_string())
+    pub(super) fn is_review(&self) -> bool {
+        self.tab_id == EditorTab::REVIEW_ID
     }
 
-    pub fn active_diff_rows(&self, cx: &gpui::App) -> Option<Vec<String>> {
-        let view = self.active_diff_view(cx)?;
-        let prepared = view.read(cx).surface.prepared.as_ref()?;
-        Some(
-            (0..prepared.rows.len())
-                .filter_map(|i| prepared.row_raw_text(i))
-                .collect(),
-        )
+    pub(super) fn open_file(&mut self, cx: &mut Context<Self>) {
+        let (project_id, resource) = (self.project_id.clone(), self.resource.clone());
+        self.state.update(cx, |state, cx| {
+            state.open_file_tab_for_project(project_id, resource, cx);
+        });
     }
 }

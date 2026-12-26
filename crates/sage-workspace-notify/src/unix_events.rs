@@ -316,13 +316,12 @@ pub(super) type SkipFolder = fn(top_level: bool, name: &std::ffi::OsStr) -> bool
 
 #[cfg(not(windows))]
 pub(super) fn skip_git_folder(top_level: bool, name: &std::ffi::OsStr) -> bool {
-    top_level && name != "refs"
+    top_level && name != "refs" && name != "worktrees"
 }
 
 #[cfg(any(not(windows), test))]
 pub(super) fn skip_checkout_folder(_top_level: bool, name: &std::ffi::OsStr) -> bool {
     sage_workspace::directory_skip::skip_workspace_directory_name(name)
-        || sage_workspace::directory_skip::is_fast_collapse_watch_dir(name)
 }
 
 #[cfg(any(target_os = "linux", test))]

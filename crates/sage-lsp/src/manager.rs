@@ -8,13 +8,14 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use crate::catalog::{LspActivationMode, ServerId};
 use crate::client::LspClient;
-use crate::diagnostics::DiagnosticsStore;
+use crate::diagnostics::{DiagnosticSource, DiagnosticsStore};
 use crate::error::{LspError, Result};
 use crate::lint::LintRunner;
 use crate::manager_types::{
     LSP_MAX_FILE_BYTES, LSP_MAX_LINE_BYTES, LspEvent, LspManagerConfig, ManagerState, ServerKey,
     ServerOverride, finish_crashed_entry,
 };
+use crate::uri::workspace_root_key;
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 
@@ -75,6 +76,29 @@ impl LspManager {
             disabled.remove(&server_id);
         } else {
             disabled.insert(server_id);
+            drop(disabled);
+            self.project_opt_ins
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|k| k.server_id != server_id);
+            self.diagnostics
+                .clear_source_everywhere(DiagnosticSource::Lint(server_id));
+            self.diagnostics
+                .clear_source_everywhere(DiagnosticSource::Lsp(server_id));
+        }
+    }
+
+    pub fn clear_workspace_opt_ins_and_diagnostics(&self, workspace_root: &Path) {
+        let ws_key = workspace_root_key(workspace_root);
+        self.project_opt_ins
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|k| k.workspace_key != ws_key);
+        for &id in ServerId::ALL {
+            self.diagnostics
+                .clear_source_for_workspace(workspace_root, DiagnosticSource::Lsp(id));
+            self.diagnostics
+                .clear_source_for_workspace(workspace_root, DiagnosticSource::Lint(id));
         }
     }
 
@@ -181,6 +205,7 @@ impl LspManager {
             finish_crashed_entry(
                 key.clone(),
                 entry,
+                &self.state,
                 &self.diagnostics,
                 &self.explicitly_started,
                 &self.events_tx,
@@ -247,6 +272,7 @@ impl LspManager {
             finish_crashed_entry(
                 key.clone(),
                 entry,
+                &self.state,
                 &self.diagnostics,
                 &self.explicitly_started,
                 &self.events_tx,

@@ -99,6 +99,13 @@ impl EditorView {
             .is_active
             .then(|| self.render_side_actions(side, place.hides_other_side, palette, cx));
 
+        let hairline = div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .h(px(1.0))
+            .bg(palette.hairline);
         h_flex()
             .relative()
             .h(px(STRIP_HEIGHT))
@@ -106,15 +113,7 @@ impl EditorView {
             .pt(px(STRIP_HEIGHT - TAB_HEIGHT))
             .flex_shrink_0()
             .bg(palette.window)
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(1.0))
-                    .bg(palette.hairline),
-            )
+            .child(hairline)
             .children(back)
             .child(
                 div()
@@ -220,8 +219,28 @@ impl EditorView {
             _ => tab.title.clone(),
         };
         let after_inactive = index > 0 && !is_active && active_index != Some(index - 1);
-        let [hovered, selected, closed, for_menu] = [(); 4].map(|()| tab.id.clone());
+        let [hovered, selected, clicked, closed, for_menu] = [(); 5].map(|()| tab.id.clone());
         let element_id = |part: &str| format!("editor-{part}-{}-{}", side_name(at), tab.id);
+
+        let border = if is_active {
+            palette.hairline_strong
+        } else {
+            gpui::transparent_black()
+        };
+        let sep = div()
+            .absolute()
+            .left(px(-1.0))
+            .top(px((TAB_HEIGHT - 16.0) / 2.0))
+            .w(px(1.0))
+            .h(px(16.0))
+            .bg(palette.hairline);
+        let close_btn = ghost_icon_button(element_id("close"), IconName::Close, "Close tab")
+            .with_size(px(20.0))
+            .rounded(px(4.0))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.request_close_tabs(at, vec![closed.clone()], cx);
+            }));
 
         h_flex()
             .id(element_id("tab"))
@@ -240,18 +259,11 @@ impl EditorView {
             .border_t_1()
             .border_l_1()
             .border_r_1()
-            .border_color(if is_active {
-                palette.hairline_strong
-            } else {
-                gpui::transparent_black()
-            })
+            .border_color(border)
             .cursor_pointer()
-            .map(|this| {
-                if is_active {
-                    this.bg(palette.card)
-                } else {
-                    this.hover(move |style| style.bg(palette.row_hover))
-                }
+            .when(is_active, |this| this.bg(palette.card))
+            .when(!is_active, |this| {
+                this.hover(move |s| s.bg(palette.row_hover))
             })
             .when(is_active && !side.is_active, |this| {
                 this.opacity(IDLE_SIDE_OPACITY)
@@ -279,24 +291,18 @@ impl EditorView {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.select_tab(at, selected.clone(), cx);
-                    this.state
-                        .update(cx, |s, cx| s.sync_mru_for(cx.entity_id(), true, cx));
-                }),
+                cx.listener(move |this, _, _, cx| this.activate_tab(at, selected.clone(), cx)),
             )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let st = this.state.read(cx);
+                if st.active_editor_side() != at
+                    || st.active_editor_tab_id.as_deref() != Some(clicked.as_str())
+                {
+                    this.activate_tab(at, clicked.clone(), cx);
+                }
+            }))
             .map(|element| self.draggable_tab(element, at, index, tab, palette, cx))
-            .when(after_inactive, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left(px(-1.0))
-                        .top(px((TAB_HEIGHT - 16.0) / 2.0))
-                        .w(px(1.0))
-                        .h(px(16.0))
-                        .bg(palette.hairline),
-                )
-            })
+            .when(after_inactive, |this| this.child(sep))
             .child(icon)
             .child(
                 words(13.0, title_color.unwrap_or(color), title)
@@ -313,24 +319,16 @@ impl EditorView {
                     })
                     .when(is_hovered || is_active && !is_unsaved, |slot| {
                         slot.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(
-                                ghost_icon_button(
-                                    element_id("close"),
-                                    IconName::Close,
-                                    "Close tab",
-                                )
-                                .with_size(px(20.0))
-                                .rounded(px(4.0))
-                                .on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        this.request_close_tabs(at, vec![closed.clone()], cx);
-                                    },
-                                )),
-                            )
+                            .child(close_btn)
                     }),
             )
             .into_any_element()
+    }
+
+    fn activate_tab(&self, at: EditorSideAt, tab_id: String, cx: &mut Context<Self>) {
+        self.select_tab(at, tab_id, cx);
+        self.state
+            .update(cx, |s, cx| s.sync_mru_for(cx.entity_id(), true, cx));
     }
 
     fn render_back_to_chat(
@@ -353,6 +351,13 @@ impl EditorView {
             width if width < 1240.0 => 120.0,
             _ => 180.0,
         };
+        let back = BackButton::new("editor-back-to-chat", title, palette)
+            .arrow()
+            .max_w_px(max_width)
+            .tooltip(tip)
+            .on_click(move |_, _, cx| {
+                state.update(cx, |s, cx| s.return_to_origin_chat_from_editor(cx));
+            });
         Some(
             h_flex()
                 .flex_shrink_0()
@@ -360,15 +365,7 @@ impl EditorView {
                 .px(px(6.0))
                 .border_r_1()
                 .border_color(palette.hairline)
-                .child(
-                    BackButton::new("editor-back-to-chat", title, palette)
-                        .arrow()
-                        .max_w_px(max_width)
-                        .tooltip(tip)
-                        .on_click(move |_, _, cx| {
-                            state.update(cx, |s, cx| s.return_to_origin_chat_from_editor(cx));
-                        }),
-                )
+                .child(back)
                 .into_any_element(),
         )
     }
@@ -382,26 +379,25 @@ impl EditorView {
         let unsaved = self.state.read(cx).unsaved_files_in_other_folders();
         let text = unsaved.text(window.viewport_size().width < px(860.0))?;
         let state = self.state.clone();
+        let btn = Button::new("editor-unsaved-elsewhere")
+            .debug_selector(|| "editor-unsaved-elsewhere".into())
+            .ghost()
+            .xsmall()
+            .max_w(px(220.0))
+            .text_color(palette.warning)
+            .label(text)
+            .tooltip(format!(
+                "Go to the unsaved files in {}",
+                unsaved.folders.join(", ")
+            ))
+            .on_click(move |_, _, cx| {
+                state.update(cx, |s, cx| s.show_unsaved_file_in_other_folder(cx));
+            });
         Some(
             h_flex()
                 .flex_shrink_0()
                 .px(px(8.0))
-                .child(
-                    Button::new("editor-unsaved-elsewhere")
-                        .debug_selector(|| "editor-unsaved-elsewhere".into())
-                        .ghost()
-                        .xsmall()
-                        .max_w(px(220.0))
-                        .text_color(palette.warning)
-                        .label(text)
-                        .tooltip(format!(
-                            "Go to the unsaved files in {}",
-                            unsaved.folders.join(", ")
-                        ))
-                        .on_click(move |_, _, cx| {
-                            state.update(cx, |s, cx| s.show_unsaved_file_in_other_folder(cx));
-                        }),
-                )
+                .child(btn)
                 .into_any_element(),
         )
     }

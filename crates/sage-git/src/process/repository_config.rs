@@ -123,8 +123,34 @@ async fn admit_inner(
                 .unwrap_or(false)
         };
         if current {
-            if full && let Some(admission) = cached.as_mut() {
-                admission.verified_at = Some(Instant::now());
+            if full {
+                let reprobe_repo = cached
+                    .as_ref()
+                    .filter(|admission| !admission.trusted && admission.refusal.is_none())
+                    .and_then(|admission| admission.repository.as_ref())
+                    .filter(|repo| cfg!(windows) && repo.wants_fsmonitor)
+                    .map(|repo| {
+                        let mut probe_repo = repo.clone();
+                        probe_repo.allow_fsmonitor = false;
+                        probe_repo
+                    });
+                let listening = if let Some(probe_repo) = reprobe_repo {
+                    Some(
+                        probe::fsmonitor_daemon_listening(root, authority, &probe_repo)
+                            .await
+                            .unwrap_or(false),
+                    )
+                } else {
+                    None
+                };
+                if let Some(admission) = cached.as_mut() {
+                    admission.verified_at = Some(Instant::now());
+                    if let (Some(listening), Some(repo)) =
+                        (listening, admission.repository.as_mut())
+                    {
+                        repo.allow_fsmonitor = listening;
+                    }
+                }
             }
             if let Some(admission) = cached.as_ref() {
                 return Ok((admission.verdict()?, admission.trusted));
@@ -138,6 +164,41 @@ async fn admit_inner(
     let verdict = admission.verdict()?;
     cache::store(&mut cached, cacheable.then_some(admission));
     Ok((verdict, false))
+}
+
+pub(super) async fn reprobe_fsmonitor(
+    root: &Path,
+    authority: Option<&GitRootAuthority>,
+) -> Option<AdmittedRepository> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let slot = cache::admission_slot(root);
+    let mut cached = tokio::select! {
+        cached = slot.lock() => cached,
+        () = super::cancellation::cancelled() => return None,
+    };
+    let probe_repo = cached
+        .as_ref()
+        .filter(|admission| !admission.trusted && admission.refusal.is_none())
+        .and_then(|admission| admission.repository.as_ref())
+        .filter(|repo| repo.wants_fsmonitor)
+        .map(|repo| {
+            let mut probe_repo = repo.clone();
+            probe_repo.allow_fsmonitor = false;
+            probe_repo
+        })?;
+    let listening = probe::fsmonitor_daemon_listening(root, authority, &probe_repo)
+        .await
+        .unwrap_or(false);
+    if let Some(admission) = cached.as_mut() {
+        admission.verified_at = Some(Instant::now());
+        if let Some(repo) = admission.repository.as_mut() {
+            repo.allow_fsmonitor = listening;
+            return Some(repo.clone());
+        }
+    }
+    None
 }
 
 /// Admits `root` without checking its config, for tests that use a repository

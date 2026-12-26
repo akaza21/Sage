@@ -84,8 +84,12 @@ fn bounded_watch_directories_enforce_caps_and_skip_ignored_dirs() {
     }
     let (dirs, truncated) = bounded_watch_directories(&root, skip_checkout_folder).unwrap();
     assert!(!truncated);
-    let below_root = dirs[1..].iter().filter_map(|path| path.file_name());
-    assert_eq!(below_root.collect::<Vec<_>>(), ["src"]);
+    let mut below_root: Vec<_> = dirs[1..]
+        .iter()
+        .filter_map(|path| path.file_name().and_then(|s| s.to_str()))
+        .collect();
+    below_root.sort();
+    assert_eq!(below_root, ["src", "target"]);
 
     let (capped, hit_cap) =
         bounded_watch_directories_within(&root, skip_checkout_folder, 2, 1).unwrap();

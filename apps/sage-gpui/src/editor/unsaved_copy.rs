@@ -1,10 +1,12 @@
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context};
 use sage_core::error::AppResult;
 use sage_domain::editor::BufferSnapshotRequest;
+use sage_domain::resource::ResourceRef;
 
-use super::code_document::CodeDocument;
+use super::code_document::{CodeDocument, SaveReason};
 use super::code_tab_bar::file_basename;
 
 const TYPING_PAUSE: Duration = Duration::from_secs(1);
@@ -108,5 +110,34 @@ impl CodeDocument {
                 }
             });
         }));
+    }
+
+    pub(super) fn follow_moved_file(
+        &mut self,
+        tab_id: String,
+        resource: ResourceRef,
+        cx: &mut Context<Self>,
+    ) {
+        if self.resource == resource {
+            return;
+        }
+        self.tab_id = tab_id;
+        let old = std::mem::replace(&mut self.resource, resource);
+        self.lsp.close();
+        self.lsp_gen.fetch_add(1, Ordering::AcqRel);
+        self.disk_sync_task = None;
+        self.sync_lsp_loaded(false, cx);
+        self.read_symbols(cx);
+        self.refresh_git_gutter(cx);
+        if self.loading || self.load_error.is_some() {
+            return self.spawn_load_document(cx);
+        }
+        if !self.saving {
+            self.forget_stored_text(old, cx);
+            self.keep_copy_soon(cx);
+            if self.conflict.take().is_some() && !std::mem::take(&mut self.is_deleted) {
+                self.save(SaveReason::Asked, cx);
+            }
+        }
     }
 }

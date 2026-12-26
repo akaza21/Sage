@@ -3,6 +3,8 @@
 
 #[path = "lsp/helpers.rs"]
 mod helpers;
+#[path = "lsp/install.rs"]
+mod install;
 #[path = "lsp/snapshot.rs"]
 mod snapshot;
 
@@ -14,11 +16,9 @@ use std::time::Duration;
 
 use sage_core::sync::lock;
 use sage_domain::resource::ResourceRef;
-use sage_lsp::download::resolve_latest_github_release;
 use sage_lsp::{
-    DiagnosticCounts, DiagnosticsStore, LiveServerInfo, LspActivationMode, LspDownloadProgress,
-    LspDownloadSpec, LspManager, LspManagerConfig, LspPaths, ServerId, ServerKey, ServerSpec,
-    ToolKind, download_and_install, spec_for,
+    DiagnosticCounts, DiagnosticsStore, LiveServerInfo, LspActivationMode, LspManager,
+    LspManagerConfig, LspPaths, ServerId, ServerKey, ServerSpec, ToolKind, spec_for,
 };
 use sage_workbench_store::{EditorSettings, SettingsStore};
 use tokio::sync::broadcast;
@@ -28,11 +28,10 @@ pub use self::helpers::{
     filter_diagnostics, resolve_problem_resource,
 };
 use self::helpers::{
-    detect_archive_format, run_install_blocking, run_linters_for_file, spawn_manager_event_loop,
-    stop_all_for_server, stop_server_id_blocking,
+    run_linters_for_file, spawn_manager_event_loop, spawn_refresh_installed, sync_mode_impl,
 };
 use self::snapshot::{
-    DiagCountsCache, ReadOnlyDefRegistry, build_catalog_entry, build_server_override,
+    DiagCountsCache, ProbeGate, ReadOnlyDefRegistry, build_catalog_entry, build_server_override,
     load_manager_overrides, parse_mode_from_editor_settings, pick_preferred_lsp,
     resolve_installed_pair, update_snapshot,
 };
@@ -44,16 +43,18 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 pub const MAX_PROBLEMS_ROWS: usize = 500;
 
 pub struct LspRuntime {
-    manager: Arc<LspManager>,
-    paths: LspPaths,
+    pub(super) manager: Arc<LspManager>,
+    pub(super) paths: LspPaths,
     settings: SettingsStore,
-    tokio: tokio::runtime::Handle,
-    events_tx: broadcast::Sender<LspRuntimeEvent>,
+    pub(super) tokio: tokio::runtime::Handle,
+    pub(super) events_tx: broadcast::Sender<LspRuntimeEvent>,
     backend_events: broadcast::Sender<BackendEvent>,
-    snapshot: Arc<Mutex<Arc<LspUiSnapshot>>>,
-    downloads: Mutex<HashMap<ServerId, Arc<AtomicBool>>>,
+    pub(super) snapshot: Arc<Mutex<Arc<LspUiSnapshot>>>,
+    pub(super) downloads: Mutex<HashMap<ServerId, Arc<AtomicBool>>>,
     diag_counts_cache: Mutex<DiagCountsCache>,
     read_only_defs: Mutex<ReadOnlyDefRegistry>,
+    workspace_modes: Mutex<HashMap<String, LspActivationMode>>,
+    probe_gate: Arc<ProbeGate>,
     shutting_down: Arc<AtomicBool>,
 }
 
@@ -96,6 +97,8 @@ impl LspRuntime {
             downloads: Mutex::default(),
             diag_counts_cache: Mutex::default(),
             read_only_defs: Mutex::default(),
+            workspace_modes: Mutex::default(),
+            probe_gate: Arc::default(),
             shutting_down,
         })
     }
@@ -186,6 +189,29 @@ impl LspRuntime {
         self.manager.is_project_tool_enabled(ws, id)
     }
 
+    pub fn sync_workspace_mode(&self, ws: &Path, mode: LspActivationMode) {
+        sync_mode_impl(
+            &self.manager,
+            &self.snapshot,
+            &self.workspace_modes,
+            &self.events_tx,
+            &self.tokio,
+            ws,
+            mode,
+        );
+    }
+
+    pub fn refresh_installed_async(&self, force: bool) {
+        spawn_refresh_installed(
+            &self.paths,
+            &self.snapshot,
+            &self.probe_gate,
+            &self.events_tx,
+            &self.tokio,
+            force,
+        );
+    }
+
     pub fn clear_server_override(&self, id: ServerId) -> Result<(), String> {
         self.settings
             .clear_lsp_server_override(id.id())
@@ -194,21 +220,6 @@ impl LspRuntime {
         let installed = resolve_installed_pair(id, &self.paths, None);
         update_snapshot(&self.snapshot, |snap| {
             snap.overrides.remove(&id);
-            snap.installed.insert(id, installed);
-        });
-        let _ = self.events_tx.send(LspRuntimeEvent::OverridesChanged);
-        Ok(())
-    }
-
-    pub fn remove_managed_install(&self, id: ServerId) -> Result<(), String> {
-        stop_server_id_blocking(&self.tokio, &self.manager, id, SHUTDOWN_TIMEOUT);
-        let dir = self.paths.server_dir(id);
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-        }
-        let custom = self.server_override(id).0;
-        let installed = resolve_installed_pair(id, &self.paths, custom.as_deref());
-        update_snapshot(&self.snapshot, |snap| {
             snap.installed.insert(id, installed);
         });
         let _ = self.events_tx.send(LspRuntimeEvent::OverridesChanged);
@@ -321,6 +332,7 @@ impl LspRuntime {
 
     pub async fn run_linters_on_save(&self, pid: Option<&str>, ws: &Path, file: &Path) {
         let mode = self.mode_for_project(pid);
+        self.sync_workspace_mode(ws, mode);
         let overrides = self.snapshot().overrides.clone();
         run_linters_for_file(
             &self.manager,
@@ -332,89 +344,6 @@ impl LspRuntime {
             &self.events_tx,
         )
         .await;
-    }
-
-    pub fn start_download(self: &Arc<Self>, mut spec: LspDownloadSpec) -> Result<(), String> {
-        spec.archive = detect_archive_format(&spec.url, spec.archive);
-        let id = spec.server_id;
-        let rt = Arc::clone(self);
-        self.spawn_install_task(id, move |paths, cancel, on_prog| {
-            rt.tokio.block_on(stop_all_for_server(&rt.manager, id));
-            download_and_install(&spec, paths, cancel, on_prog)
-        })
-    }
-
-    pub fn start_curated_install(self: &Arc<Self>, id: ServerId) -> Result<(), String> {
-        let name = spec_for(id).display_name;
-        let rt = Arc::clone(self);
-        self.spawn_install_task(id, move |paths, cancel, on_prog| {
-            on_prog(LspDownloadProgress {
-                stage: "resolving".to_owned(),
-                bytes_downloaded: 0,
-                total_bytes: None,
-                message: Some(format!("Resolving latest {name} release…")),
-            });
-            let spec = resolve_latest_github_release(id, cancel)?;
-            rt.tokio.block_on(stop_all_for_server(&rt.manager, id));
-            download_and_install(&spec, paths, cancel, on_prog)
-        })
-    }
-
-    fn spawn_install_task(
-        self: &Arc<Self>,
-        id: ServerId,
-        work: impl FnOnce(
-            &LspPaths,
-            &Arc<AtomicBool>,
-            &mut dyn FnMut(LspDownloadProgress),
-        ) -> sage_lsp::Result<PathBuf>
-        + Send
-        + 'static,
-    ) -> Result<(), String> {
-        let cancel = Arc::new(AtomicBool::new(false));
-        {
-            let mut map = lock(&self.downloads);
-            if self
-                .snapshot()
-                .downloads
-                .get(&id)
-                .is_some_and(|s| s.downloading)
-            {
-                return Err("Download already in progress.".into());
-            }
-            map.insert(id, Arc::clone(&cancel));
-        }
-        update_snapshot(&self.snapshot, |s| {
-            s.downloads.insert(
-                id,
-                LspDownloadState {
-                    downloading: true,
-                    progress: None,
-                    error: None,
-                },
-            );
-        });
-        let rt = Arc::clone(self);
-        self.tokio.spawn_blocking(move || {
-            let custom = rt.server_override(id).0;
-            run_install_blocking(
-                id,
-                &rt.paths,
-                &cancel,
-                &rt.snapshot,
-                &rt.downloads,
-                &rt.events_tx,
-                custom.as_deref(),
-                work,
-            );
-        });
-        Ok(())
-    }
-
-    pub fn cancel_download(&self, server_id: ServerId) {
-        if let Some(cancel) = lock(&self.downloads).get(&server_id) {
-            cancel.store(true, Ordering::Release);
-        }
     }
 }
 

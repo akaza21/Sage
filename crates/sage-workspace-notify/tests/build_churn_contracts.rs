@@ -1,5 +1,6 @@
 use std::{
     fs,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -20,82 +21,138 @@ use serde_json::json;
 
 static WATCH_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-#[test]
-fn build_churn_in_ignored_dirs_suppresses_repository_notices_while_tracked_edits_trigger_them() {
-    let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = TestTempDir::new("sage-notify-churn");
-    let canonical = dir.canonicalize().expect("canonical temp root");
-    init_fixture_git_repo(&canonical);
-    fs::create_dir_all(canonical.join("src")).unwrap();
-    fs::create_dir_all(canonical.join("target/debug")).unwrap();
-    fs::create_dir_all(canonical.join("dist")).unwrap();
-    fs::write(canonical.join(".gitignore"), "target/\ndist/\n").unwrap();
-    fs::write(canonical.join("src/main.rs"), "fn main() {}\n").unwrap();
-    run_fixture_git(&canonical, &["add", ".gitignore", "src/main.rs"]);
-    run_fixture_git(&canonical, &["commit", "-q", "-m", "init"]);
-
+fn start_watch(
+    pid: &str,
+    rid: &str,
+    path: PathBuf,
+) -> Result<(u32, mpsc::Receiver<WorkspaceNotifyBatch>), String> {
     let (tx, rx) = mpsc::sync_channel::<WorkspaceNotifyBatch>(64);
-    let bind = json!({
-        "stamp": { "projectId": "proj-churn", "projectGeneration": 1, "transitionEpoch": 1 },
-        "roots": [{ "rootId": "root-1" }]
-    });
-    watch_workspace_notify(
+    let bind = json!({ "stamp": { "projectId": pid, "projectGeneration": 1, "transitionEpoch": 1 }, "roots": [{ "rootId": rid }] });
+    let r = rid.to_owned();
+    let gen_id = watch_workspace_notify(
         &bind,
-        |_, _| Ok(vec![("root-1".into(), canonical.clone())]),
-        Arc::new(move |batch| {
-            let _ = tx.send(batch);
+        move |_, _| Ok(vec![(r.clone(), path.clone())]),
+        Arc::new(move |b| {
+            let _ = tx.send(b);
         }),
     )
-    .expect("start workspace notify");
+    .map_err(|e| format!("{e:?}"))?;
+    Ok((gen_id, rx))
+}
 
-    for idx in 0..16 {
-        fs::write(
-            canonical.join(format!("target/debug/out-{idx}.rlib")),
-            format!("bin-{idx}"),
-        )
-        .unwrap();
-        fs::write(canonical.join(format!("dist/chunk-{idx}.js")), "js").unwrap();
+fn init_git(
+    name: &str,
+    dirs: &[&str],
+    files: &[(&str, &str)],
+    add: &[&str],
+) -> (TestTempDir, PathBuf) {
+    let dir = TestTempDir::new(name);
+    let root = dir.canonicalize().expect("canonical temp root");
+    init_fixture_git_repo(&root);
+    for d in dirs {
+        fs::create_dir_all(root.join(d)).unwrap();
     }
-
-    let mut saw_listing = false;
-    let mut saw_repo = false;
-    let settle_until = Instant::now() + Duration::from_millis(800);
-    while Instant::now() < settle_until {
-        if let Ok(batch) = rx.recv_timeout(Duration::from_millis(100)) {
-            for notice in batch.notices {
-                if notice.kind == "repository" {
-                    saw_repo = true;
-                } else if notice.git_relevant == Some(false) {
-                    saw_listing = true;
-                }
-            }
-        }
+    for (p, body) in files {
+        fs::write(root.join(p), body).unwrap();
     }
-    assert!(saw_listing, "ignored build churn emits listing notice");
-    assert!(
-        !saw_repo,
-        "ignored build churn must not trigger git repository refresh"
-    );
+    run_fixture_git(&root, &[&["add"], add].concat());
+    run_fixture_git(&root, &["commit", "-q", "-m", "init"]);
+    (dir, root)
+}
 
-    fs::write(canonical.join("src/main.rs"), "fn main() { let _x = 1; }\n").unwrap();
-    let mut notices: Vec<WorkspaceNotifyNotice> = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(3);
+fn collect(
+    rx: &mpsc::Receiver<WorkspaceNotifyBatch>,
+    dur: Duration,
+    mut done: impl FnMut(&[WorkspaceNotifyNotice]) -> bool,
+) -> Vec<WorkspaceNotifyNotice> {
+    let (mut notices, deadline) = (Vec::new(), Instant::now() + dur);
     while Instant::now() < deadline {
-        if let Ok(batch) = rx.recv_timeout(Duration::from_millis(100)) {
-            notices.extend(batch.notices);
-            if notices
-                .iter()
-                .any(|n| n.kind == "repository" && n.relative_path == "src/main.rs")
-            {
+        if let Ok(b) = rx.recv_timeout(Duration::from_millis(100)) {
+            notices.extend(b.notices);
+            if done(&notices) {
                 break;
             }
         }
     }
+    notices
+}
+
+fn has_n(ns: &[WorkspaceNotifyNotice], rel: &str, kind: &str) -> bool {
+    ns.iter().any(|n| n.relative_path == rel && n.kind == kind)
+}
+
+fn query_idx(pid: &str, rid: &str, root: &Path, text: &str, focus: bool) -> (Vec<String>, bool) {
+    if focus {
+        path_index::focus_project(pid);
+    }
+    let inputs = IndexInputs {
+        project_id: pid.into(),
+        roots: vec![(rid.into(), root.to_path_buf())],
+        use_ignore_files: true,
+        files_exclude: Vec::new(),
+        global_excludes: None,
+    };
+    let q = QuickOpenQuery {
+        text,
+        limit: 20,
+        generation: None,
+        session: 1,
+        recent: &[],
+        browse: false,
+    };
+    match path_index::query::run(&inputs, &q, path_index::ticket()) {
+        Outcome::Ready {
+            results, readied, ..
+        } => (
+            results.into_iter().map(|r| r.relative_path).collect(),
+            readied.built,
+        ),
+        Outcome::Superseded => panic!("query unexpectedly superseded"),
+    }
+}
+
+#[test]
+fn build_churn_in_ignored_dirs_suppresses_repository_notices_while_tracked_edits_trigger_them() {
+    let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (_dir, root) = init_git(
+        "sage-notify-churn",
+        &["src", "target/debug", "dist"],
+        &[
+            (".gitignore", "target/\ndist/\n"),
+            ("src/main.rs", "fn main() {}\n"),
+        ],
+        &[".gitignore", "src/main.rs"],
+    );
+    let (_, rx) = start_watch("proj-churn", "root-1", root.clone()).expect("start watch");
+
+    for idx in 0..16 {
+        fs::write(
+            root.join(format!("target/debug/out-{idx}.rlib")),
+            format!("bin-{idx}"),
+        )
+        .unwrap();
+        fs::write(root.join(format!("dist/chunk-{idx}.js")), "js").unwrap();
+    }
+
+    let churn = collect(&rx, Duration::from_millis(800), |_| false);
     assert!(
-        notices
+        churn
             .iter()
-            .any(|n| n.kind == "repository" && n.relative_path == "src/main.rs"),
-        "tracked source edit must emit repository notice, got {notices:?}"
+            .any(|n| n.kind != "repository" && n.git_relevant == Some(false)),
+        "ignored build churn emits listing notice"
+    );
+    assert!(
+        !churn.iter().any(|n| n.kind == "repository"),
+        "ignored build churn must not trigger git repository refresh"
+    );
+
+    fs::write(root.join("src/main.rs"), "fn main() { let _x = 1; }\n").unwrap();
+    let notices = collect(&rx, Duration::from_secs(3), |ns| {
+        has_n(ns, "src/main.rs", "repository")
+    });
+    assert!(
+        has_n(&notices, "src/main.rs", "repository"),
+        "tracked edit missing repository notice: {notices:?}"
     );
     cancel_all_workspace_watches();
 }
@@ -103,50 +160,31 @@ fn build_churn_in_ignored_dirs_suppresses_repository_notices_while_tracked_edits
 #[test]
 fn creating_and_writing_new_tracked_file_in_one_batch_preserves_created_kind() {
     let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = TestTempDir::new("sage-notify-create-write");
-    let canonical = dir.canonicalize().expect("canonical temp root");
-    init_fixture_git_repo(&canonical);
-    fs::create_dir_all(canonical.join("src")).unwrap();
-    fs::write(canonical.join("src/main.rs"), "export const init = 0;\n").unwrap();
-    run_fixture_git(&canonical, &["add", "src/main.rs"]);
-    run_fixture_git(&canonical, &["commit", "-q", "-m", "init"]);
+    let (_dir, root) = init_git(
+        "sage-notify-create-write",
+        &["src"],
+        &[("src/main.rs", "export const init = 0;\n")],
+        &["src/main.rs"],
+    );
+    let (_, rx) = start_watch("proj-create", "root-1", root.clone()).expect("start watch");
 
-    let (tx, rx) = mpsc::sync_channel::<WorkspaceNotifyBatch>(64);
-    let bind = json!({
-        "stamp": { "projectId": "proj-create", "projectGeneration": 1, "transitionEpoch": 1 },
-        "roots": [{ "rootId": "root-1" }]
-    });
-    watch_workspace_notify(
-        &bind,
-        |_, _| Ok(vec![("root-1".into(), canonical.clone())]),
-        Arc::new(move |batch| {
-            let _ = tx.send(batch);
-        }),
-    )
-    .expect("start workspace notify");
-
-    let tracked = canonical.join("src/churn_tracked.ts");
+    let tracked = root.join("src/churn_tracked.ts");
     fs::write(&tracked, "export const a = 1;\n").unwrap();
     fs::write(&tracked, "export const a = 2;\n").unwrap();
 
-    let mut listing_kinds = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if let Ok(batch) = rx.recv_timeout(Duration::from_millis(100)) {
-            for notice in batch.notices {
-                if notice.relative_path == "src/churn_tracked.ts" && notice.kind != "repository" {
-                    listing_kinds.push(notice.kind);
-                }
-            }
-            if !listing_kinds.is_empty() {
-                break;
-            }
-        }
-    }
+    let notices = collect(&rx, Duration::from_secs(3), |ns| {
+        ns.iter()
+            .any(|n| n.relative_path == "src/churn_tracked.ts" && n.kind != "repository")
+    });
+    let kinds: Vec<_> = notices
+        .iter()
+        .filter(|n| n.relative_path == "src/churn_tracked.ts" && n.kind != "repository")
+        .map(|n| n.kind.as_str())
+        .collect();
     assert_eq!(
-        listing_kinds.first().map(String::as_str),
+        kinds.first().copied(),
         Some("created"),
-        "new tracked file written immediately must deliver 'created' (not 'changed'), got {listing_kinds:?}"
+        "expected 'created' not 'changed': {kinds:?}"
     );
     cancel_all_workspace_watches();
 }
@@ -154,66 +192,36 @@ fn creating_and_writing_new_tracked_file_in_one_batch_preserves_created_kind() {
 #[test]
 fn tracked_build_folder_emits_created_and_repository_notices_when_not_ignored() {
     let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = TestTempDir::new("sage-notify-tracked-build");
-    let canonical = dir.canonicalize().expect("canonical temp root");
-    init_fixture_git_repo(&canonical);
-    fs::create_dir_all(canonical.join("scripts/build")).unwrap();
-    fs::write(canonical.join(".gitignore"), "target/\n").unwrap();
-    fs::write(canonical.join("scripts/build/init.ts"), "export {};\n").unwrap();
-    run_fixture_git(&canonical, &["add", ".gitignore", "scripts/build/init.ts"]);
-    run_fixture_git(&canonical, &["commit", "-q", "-m", "init"]);
-
-    let (tx, rx) = mpsc::sync_channel::<WorkspaceNotifyBatch>(64);
-    let bind = json!({
-        "stamp": { "projectId": "proj-tracked-build", "projectGeneration": 1, "transitionEpoch": 1 },
-        "roots": [{ "rootId": "root-1" }]
-    });
-    watch_workspace_notify(
-        &bind,
-        |_, _| Ok(vec![("root-1".into(), canonical.clone())]),
-        Arc::new(move |batch| {
-            let _ = tx.send(batch);
-        }),
-    )
-    .expect("start workspace notify");
+    let (_dir, root) = init_git(
+        "sage-notify-tracked-build",
+        &["scripts/build"],
+        &[
+            (".gitignore", "target/\n"),
+            ("scripts/build/init.ts", "export {};\n"),
+        ],
+        &[".gitignore", "scripts/build/init.ts"],
+    );
+    let (_, rx) = start_watch("proj-tracked-build", "root-1", root.clone()).expect("start watch");
 
     fs::write(
-        canonical.join("scripts/build/new_tool.ts"),
+        root.join("scripts/build/new_tool.ts"),
         "export const x = 1;\n",
     )
     .unwrap();
 
-    let mut notices: Vec<WorkspaceNotifyNotice> = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if let Ok(batch) = rx.recv_timeout(Duration::from_millis(100)) {
-            notices.extend(batch.notices);
-            let saw_created = notices
-                .iter()
-                .any(|n| n.relative_path == "scripts/build/new_tool.ts" && n.kind == "created");
-            let saw_repo = notices
-                .iter()
-                .any(|n| n.relative_path == "scripts/build/new_tool.ts" && n.kind == "repository");
-            if saw_created && saw_repo {
-                break;
-            }
-        }
+    let notices = collect(&rx, Duration::from_secs(3), |ns| {
+        has_n(ns, "scripts/build/new_tool.ts", "created")
+            && has_n(ns, "scripts/build/new_tool.ts", "repository")
+    });
+    for kind in ["created", "repository"] {
+        assert!(
+            has_n(&notices, "scripts/build/new_tool.ts", kind),
+            "missing '{kind}' notice: {notices:?}"
+        );
     }
     assert!(
-        notices
-            .iter()
-            .any(|n| n.relative_path == "scripts/build/new_tool.ts" && n.kind == "created"),
-        "tracked build/ file creation must emit 'created' listing notice, got {notices:?}"
-    );
-    assert!(
-        notices
-            .iter()
-            .any(|n| n.relative_path == "scripts/build/new_tool.ts" && n.kind == "repository"),
-        "tracked build/ file creation must emit 'repository' notice, got {notices:?}"
-    );
-    assert!(
         !notices.iter().any(|n| n.kind == "ignored"),
-        "tracked build/ must not be collapsed into 'ignored', got {notices:?}"
+        "tracked build/ collapsed into ignored: {notices:?}"
     );
     cancel_all_workspace_watches();
 }
@@ -222,83 +230,67 @@ fn tracked_build_folder_emits_created_and_repository_notices_when_not_ignored() 
 fn unwatch_and_rewatch_invalidates_path_index_across_project_switches() {
     let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = TestTempDir::new("sage-notify-aba-index");
-    let canonical = dir.canonicalize().expect("canonical temp root");
-    fs::write(canonical.join("a_initial.rs"), "pub fn initial() {}\n").unwrap();
+    let root = dir.canonicalize().expect("canonical temp root");
+    fs::write(root.join("a_initial.rs"), "pub fn initial() {}\n").unwrap();
 
-    let inputs = IndexInputs {
-        project_id: "proj-aba".into(),
-        roots: vec![("root-a".into(), canonical.clone())],
-        use_ignore_files: true,
-        files_exclude: Vec::new(),
-        global_excludes: None,
-    };
-    let bind = json!({
-        "stamp": { "projectId": "proj-aba", "projectGeneration": 1, "transitionEpoch": 1 },
-        "roots": [{ "rootId": "root-a" }]
-    });
+    let (gen1, _) = start_watch("proj-aba", "root-a", root.clone()).expect("start watch 1");
+    let (hits, built) = query_idx("proj-aba", "root-a", &root, "a_initial", false);
+    assert!(built && hits == ["a_initial.rs"]);
 
-    let gen1 = watch_workspace_notify(
-        &bind,
-        |_, _| Ok(vec![("root-a".into(), canonical.clone())]),
-        Arc::new(|_| {}),
-    )
-    .expect("start watch 1");
-
-    let run_query = |text: &str| {
-        let q = QuickOpenQuery {
-            text,
-            limit: 20,
-            generation: None,
-            session: 1,
-            recent: &[],
-            browse: false,
-        };
-        match path_index::query::run(&inputs, &q, path_index::ticket()) {
-            Outcome::Ready {
-                results, readied, ..
-            } => (
-                results
-                    .into_iter()
-                    .map(|r| r.relative_path)
-                    .collect::<Vec<_>>(),
-                readied.built,
-            ),
-            Outcome::Superseded => panic!("query unexpectedly superseded"),
-        }
-    };
-
-    let (hits, built) = run_query("a_initial");
-    assert!(built);
-    assert_eq!(hits, ["a_initial.rs"]);
-
-    // Switch A -> B (unwatch A).
+    // Switch A -> B (unwatch A), mutate disk, then B -> A within 180s (rewatch A).
     apply_unwatch_if_generation("proj-aba", gen1).unwrap();
-    fs::remove_file(canonical.join("a_initial.rs")).unwrap();
-    fs::write(
-        canonical.join("a_added_while_away.rs"),
-        "pub fn added() {}\n",
-    )
-    .unwrap();
+    fs::remove_file(root.join("a_initial.rs")).unwrap();
+    fs::write(root.join("a_added_while_away.rs"), "pub fn added() {}\n").unwrap();
+    let _gen2 = start_watch("proj-aba", "root-a", root.clone()).expect("start watch 2");
 
-    // Switch B -> A within 180s (rewatch A).
-    let _gen2 = watch_workspace_notify(
-        &bind,
-        |_, _| Ok(vec![("root-a".into(), canonical.clone())]),
-        Arc::new(|_| {}),
-    )
-    .expect("start watch 2");
-
-    let (old_hits, rebuilt) = run_query("a_initial");
+    let (old_hits, rebuilt) = query_idx("proj-aba", "root-a", &root, "a_initial", false);
     assert!(rebuilt, "rewatch must invalidate stale cached index");
     assert!(
         old_hits.is_empty(),
         "deleted file must not remain in Quick Open"
     );
 
-    let (new_hits, built_again) = run_query("a_added_while_away");
-    assert!(!built_again);
-    assert_eq!(new_hits, ["a_added_while_away.rs"]);
+    let (new_hits, built_again) =
+        query_idx("proj-aba", "root-a", &root, "a_added_while_away", false);
+    assert!(!built_again && new_hits == ["a_added_while_away.rs"]);
 
     cancel_all_workspace_watches();
     path_index::forget_project("proj-aba");
+}
+
+#[test]
+fn healthy_watches_keep_multi_project_lru_hits_while_failed_watch_expires() {
+    let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (dir_a, dir_b) = (
+        TestTempDir::new("sage-notify-healthy-a"),
+        TestTempDir::new("sage-notify-healthy-b"),
+    );
+    let (root_a, root_b) = (dir_a.canonicalize().unwrap(), dir_b.canonicalize().unwrap());
+    fs::write(root_a.join("alpha.rs"), "pub fn a() {}\n").unwrap();
+    fs::write(root_b.join("beta.rs"), "pub fn b() {}\n").unwrap();
+
+    start_watch("proj-healthy-a", "ra", root_a.clone()).unwrap();
+    assert!(query_idx("proj-healthy-a", "ra", &root_a, "alpha", true).1);
+    start_watch("proj-healthy-b", "rb", root_b.clone()).unwrap();
+    assert!(query_idx("proj-healthy-b", "rb", &root_b, "beta", true).1);
+
+    // Returning to A while A's watch stayed healthy serves from LRU cache without re-walk.
+    let (hits, rebuilt_a) = query_idx("proj-healthy-a", "ra", &root_a, "alpha", true);
+    assert!(!rebuilt_a && hits == ["alpha.rs"]);
+
+    // If a watch fails to start, repeated queries do not keep a stale index alive indefinitely.
+    assert!(start_watch("proj-healthy-a", "ra", root_a.join("missing_dir")).is_err());
+    assert!(query_idx("proj-healthy-a", "ra", &root_a, "alpha", true).1);
+    fs::write(root_a.join("gamma_new.rs"), "pub fn g() {}\n").unwrap();
+    for _ in 0..5 {
+        let _ = query_idx("proj-healthy-a", "ra", &root_a, "alpha", true);
+        std::thread::sleep(Duration::from_millis(450));
+    }
+    let (gamma_hits, rebuilt_after_fail) =
+        query_idx("proj-healthy-a", "ra", &root_a, "gamma_new", true);
+    assert!(rebuilt_after_fail && gamma_hits == ["gamma_new.rs"]);
+
+    cancel_all_workspace_watches();
+    path_index::forget_project("proj-healthy-a");
+    path_index::forget_project("proj-healthy-b");
 }

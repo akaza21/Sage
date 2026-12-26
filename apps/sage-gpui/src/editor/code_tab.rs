@@ -13,8 +13,8 @@ use super::symbols::lsp_bridge::{
 use crate::popover::bounds_tracker;
 use crate::state::{EditorSideAt, WorkbenchState};
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Subscription,
-    Task, Window, div, prelude::*, px,
+    Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 use gpui_component::input::{
     EditorState, GutterDecorationCollection, InputEvent, RangeDecorationCollection, Redo, Undo,
@@ -35,7 +35,6 @@ use super::code_tab_state::{
     CodeTabActions, CodeTabCommand, HistoryUpdate, LiveHistoryOp, apply_parked_to_editor,
     bind_code_tab_actions, schedule_history_fallback,
 };
-use super::file_options::format_line_ending_label;
 use super::original_request::render_original_request;
 use super::path_bar::PathBar;
 use super::rail_search_model::SearchJumpTarget;
@@ -59,6 +58,7 @@ pub(super) struct CodeTabView {
     pub(super) language: &'static str,
     pub(super) last_cursor: (usize, usize),
     pub(super) changes: Vec<MarkedChange>,
+    pub(super) changes_revision: u64,
     pub(super) peek: Option<ChangePeek>,
     pub(super) peek_focus: FocusHandle,
     pub(super) peek_task: Option<Task<()>>,
@@ -155,11 +155,17 @@ impl CodeTabView {
                     DocumentEvent::Edited {
                         source_view,
                         revision,
-                    } if *source_view == cx.entity_id() => this.synced_doc_revision = *revision,
+                    } if *source_view == cx.entity_id() => {
+                        this.synced_doc_revision = *revision;
+                        this.large_file = this.document.read(cx).large_file;
+                    }
                     DocumentEvent::Edited { revision, .. } => {
                         this.follow_document(*revision, w, cx)
                     }
-                    DocumentEvent::GutterChanged => this.apply_gutter_decorations(cx),
+                    DocumentEvent::GutterChanged => {
+                        this.changes_revision = this.changes_revision.wrapping_add(1);
+                        this.apply_gutter_decorations(cx);
+                    }
                     DocumentEvent::SavedAs(_) => {}
                 },
             ),
@@ -192,6 +198,7 @@ impl CodeTabView {
             language,
             last_cursor: (1, 1),
             changes: Vec::new(),
+            changes_revision: 0,
             peek: None,
             peek_focus: cx.focus_handle(),
             peek_task: None,
@@ -222,6 +229,7 @@ impl CodeTabView {
     pub(super) fn on_lsp_watcher_event(
         &mut self,
         syms: bool,
+        started: &[sage_lsp::ServerKey],
         stopped: &[sage_lsp::ServerKey],
         cx: &mut Context<Self>,
     ) {
@@ -234,7 +242,7 @@ impl CodeTabView {
                     &d.state.read(cx).editor_settings,
                 );
                 d.lsp
-                    .activate_if_needed(&d.text.0, d.large_file.plain_text, mode);
+                    .on_server_started(started, &d.text.0, d.large_file.plain_text, mode);
                 d.read_symbols(cx);
             }
         });
@@ -250,28 +258,12 @@ impl CodeTabView {
         sync_editor_lsp_and_diagnostics(&self.editor, &mut self.lsp, t, &g, p, &self.state, cx);
     }
 
-    pub(super) const fn language(&self) -> &'static str {
-        self.language
-    }
-    pub(super) fn line_ending_label(&self, cx: &App) -> &'static str {
-        format_line_ending_label(&self.document.read(cx).doc_line_ending)
-    }
-    pub(super) fn cursor_line_col(&self) -> (usize, usize) {
-        self.last_cursor
-    }
-    pub(super) fn focus_editor(&mut self, cx: &mut Context<Self>) {
-        self.focus_editor_pending = true;
-        cx.notify();
-    }
     pub(super) fn in_document(
         &self,
         cx: &mut Context<Self>,
         run: impl FnOnce(&mut CodeDocument, &mut Context<CodeDocument>),
     ) {
         self.document.update(cx, run);
-    }
-    pub(super) fn is_read_only(&self, cx: &App) -> bool {
-        self.document.read(cx).is_edit_locked() || self.large_file.chunked_single_line
     }
 
     fn handle_history_action(
@@ -296,7 +288,7 @@ impl CodeTabView {
                 LiveHistoryOp::Redo => self.run_in_last_edited_view(&Redo, window, cx),
             };
         }
-        if self.has_old_text(cx) || self.is_read_only(cx) {
+        if self.has_old_text(cx) || self.document.read(cx).read_only {
             cx.stop_propagation();
             return;
         }
@@ -345,8 +337,8 @@ impl CodeTabActions for CodeTabView {
 
 impl Render for CodeTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        sync_editor_settings_and_line(self, window, cx);
         self.enforce_large_file_mode(window, cx);
+        sync_editor_settings_and_line(self, window, cx);
         self.sync_lsp_and_diagnostics(cx);
         self.document
             .update(cx, |d, cx| d.sync_from_disk_on_git_change(cx));

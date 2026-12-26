@@ -18,15 +18,15 @@ use lsp_types::{
 use sage_domain::resource::ResourceRef;
 use sage_lsp::{
     CancelHandle, LSP_MAX_FILE_BYTES, LspError, ServerId, canonical_uri_key, language_id_for_path,
-    path_to_uri, uri_to_path,
+    path_to_uri_in_roots, uri_to_path,
 };
 
 use super::EditorView;
 use super::symbols::DocumentSymbol;
 use super::symbols::lsp_bridge::definitions::{
-    edits_for_uri, format_hover_markdown, is_external_definition_resource,
-    normalize_definition_links, offset_to_utf16_position, open_definition_target,
-    utf16_range_to_char_range,
+    convert_completion_utf16, edits_for_uri, format_hover_markdown,
+    is_external_definition_resource, normalize_definition_links, offset_to_utf16_position,
+    open_definition_target, prepare_code_action_edits, utf16_range_to_char_range,
 };
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
@@ -51,6 +51,10 @@ impl EditorView {
             focus: code.editor.focus_handle(cx),
             symbols: doc.symbols_arc.clone(),
         })
+    }
+
+    pub fn active_editor_state(&self, cx: &App) -> Option<Entity<EditorState>> {
+        self.active_code_view(cx).map(|v| v.read(cx).editor.clone())
     }
 }
 
@@ -110,7 +114,7 @@ pub(crate) fn resolve_doc_target(
         .runtime
         .lsp()
         .preferred_lsp_for_path(&workspace_root, &file_path)?;
-    let uri = path_to_uri(&file_path).ok()?;
+    let uri = path_to_uri_in_roots(&file_path, &[&workspace_root]).ok()?;
     Some(LspDocTarget {
         workspace_root,
         file_path,
@@ -186,13 +190,20 @@ macro_rules! lsp_call {
             ctx.target.clone(),
             cancel.clone(),
         );
-        $cx.background_spawn(async move {
-            let _guard = CancelOnDrop(cancel);
+        let _guard = CancelOnDrop(cancel.clone());
+        let join = ctx.rt.tokio_handle().spawn(async move {
             let ($ws, $id, $fp) = LspTabContext::target_ref(&t);
-            match ctx.rt.tokio_handle().block_on($req) {
-                Ok(v) if ctx.ok() => Ok($map(v)),
-                Ok(_) | Err(LspError::ServerNotRunning { .. } | LspError::Cancelled) => Ok($empty),
-                Err(err) => Err(err)?,
+            $req.await
+        });
+        $cx.background_spawn(async move {
+            let _guard = _guard;
+            match join.await {
+                Ok(Ok(v)) if ctx.ok() => Ok($map(v)),
+                Ok(Ok(_)) | Ok(Err(LspError::ServerNotRunning { .. } | LspError::Cancelled)) => {
+                    Ok($empty)
+                }
+                Ok(Err(err)) => Err(err)?,
+                Err(join_err) => Err(std::io::Error::other(join_err))?,
             }
         })
     }};
@@ -208,13 +219,19 @@ impl HoverProvider for SageLspProvider {
         cx: &mut App,
     ) -> Task<Result<Option<Hover>>> {
         let p = offset_to_utf16_position(text, off);
+        let rope_copy = text.clone();
         lsp_call!(
             self,
             text.len(),
             None,
             cx,
             |m, ws, id, fp, c| m.hover(ws, id, fp, p, Some(&c)),
-            |h: Option<Hover>| h.map(format_hover_markdown)
+            |h: Option<Hover>| h.map(|mut hover| {
+                if let Some(range) = hover.range {
+                    hover.range = Some(utf16_range_to_char_range(&rope_copy, range));
+                }
+                format_hover_markdown(hover)
+            })
         )
     }
 }
@@ -266,6 +283,7 @@ impl CompletionProvider for SageLspProvider {
         cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
         let p = offset_to_utf16_position(text, off);
+        let rope_copy = text.clone();
         lsp_call!(
             self,
             text.len(),
@@ -273,6 +291,7 @@ impl CompletionProvider for SageLspProvider {
             cx,
             |m, ws, id, fp, c| m.completion(ws, id, fp, p, Some(trig), Some(&c)),
             |r: Option<CompletionResponse>| r
+                .map(|resp| convert_completion_utf16(&rope_copy, resp))
                 .unwrap_or_else(|| CompletionResponse::Array(Vec::new()))
         )
     }
@@ -335,14 +354,13 @@ impl CodeActionProvider for SageLspProvider {
         if self.0.ok()
             && let Some(edit) = action.edit
         {
-            let mut edits = edits_for_uri(&edit, &self.0.target.uri);
+            let edits = edits_for_uri(&edit, &self.0.target.uri);
             if !edits.is_empty() {
                 ed.update(cx, |ed, cx| {
                     let text = ed.text().clone();
-                    for item in &mut edits {
-                        item.range = utf16_range_to_char_range(&text, item.range);
+                    if let Some(ordered) = prepare_code_action_edits(&text, edits) {
+                        ed.apply_lsp_edits(&ordered, w, cx);
                     }
-                    ed.apply_lsp_edits(&edits, w, cx);
                 });
             }
         }

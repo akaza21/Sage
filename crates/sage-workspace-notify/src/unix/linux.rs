@@ -1,9 +1,12 @@
+#[path = "linux_poll.rs"]
+mod poll;
+
 use std::{
     collections::VecDeque,
-    ffi::{CStr, CString, OsStr},
+    ffi::{CString, OsStr},
     fs::{File, OpenOptions},
     os::{
-        fd::{AsRawFd, FromRawFd, IntoRawFd},
+        fd::{AsRawFd, FromRawFd},
         raw::c_int,
         unix::{
             ffi::OsStrExt,
@@ -11,9 +14,17 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
 };
 
+use poll::{
+    CAP_POLL_INTERVAL, ENOSPC_RESYNC_INTERVAL, FOLDER_FLAGS, Listing, Truncation, UnwatchedTracker,
+    drain_unwatched, poll_timeout_ms,
+};
 use sage_workspace::file_walk::walk_over_cap;
 
 use super::super::{
@@ -31,9 +42,7 @@ const IN_WATCH_MASK: u32 = unix_events::IN_MODIFY
     | unix_events::IN_DELETE
     | unix_events::IN_Q_OVERFLOW;
 const IN_TREE_MASK: u32 = IN_WATCH_MASK | unix_events::IN_DELETE_SELF | unix_events::IN_MOVE_SELF;
-const FOLDER_FLAGS: c_int = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
 const READ_BUFFER_BYTES: usize = 64 * 1024;
-const TRUNCATED_RESYNC_INTERVAL: Duration = Duration::from_secs(5);
 
 type FolderId = (u64, u64);
 
@@ -43,7 +52,14 @@ pub struct Prepared {
     root_id: Option<FolderId>,
     folders: unix_events::InotifyFolders,
     subfolders: Option<SkipFolder>,
-    truncated: bool,
+    truncation: Truncation,
+    unwatched: UnwatchedTracker,
+}
+
+impl Prepared {
+    pub(super) fn is_incomplete(&self) -> bool {
+        self.truncation != Truncation::None
+    }
 }
 
 impl Drop for Prepared {
@@ -65,13 +81,17 @@ pub(super) fn prepare(root: &Path, subfolders: Option<SkipFolder>) -> std::io::R
         root_id: None,
         folders: unix_events::InotifyFolders::new(subfolders.is_some()),
         subfolders,
-        truncated: false,
+        truncation: Truncation::None,
+        unwatched: UnwatchedTracker::default(),
     };
     if let Some(skip) = subfolders {
-        let (folders, root_id, truncated) = watch_tree(&prepared, skip)?;
+        let (folders, root_id, truncation, unwatched_roots) = watch_tree(&prepared, skip)?;
         prepared.folders = folders;
         prepared.root_id = Some(root_id);
-        prepared.truncated = truncated;
+        prepared.truncation = truncation;
+        if truncation == Truncation::Cap {
+            prepared.unwatched.reset(&prepared.root, unwatched_roots);
+        }
         return Ok(prepared);
     }
     let path = CString::new(prepared.root.as_os_str().as_bytes())
@@ -88,7 +108,12 @@ pub(super) fn prepare(root: &Path, subfolders: Option<SkipFolder>) -> std::io::R
 fn watch_tree(
     prepared: &Prepared,
     skip: SkipFolder,
-) -> std::io::Result<(unix_events::InotifyFolders, FolderId, bool)> {
+) -> std::io::Result<(
+    unix_events::InotifyFolders,
+    FolderId,
+    Truncation,
+    Vec<String>,
+)> {
     let root = OpenOptions::new()
         .read(true)
         .custom_flags(FOLDER_FLAGS)
@@ -102,8 +127,16 @@ fn watch_tree(
     folders.record(add_watch_on(prepared.fd, &root)?, Some(String::new()));
     let mut queue = VecDeque::from([(root, Some(String::new()))]);
     let mut examined = 0_u64;
-    let truncated = walk_children(prepared.fd, skip, &mut folders, &mut queue, &mut examined);
-    Ok((folders, root_id, truncated))
+    let mut unwatched = Vec::new();
+    let truncation = walk_children(
+        prepared.fd,
+        skip,
+        &mut folders,
+        &mut queue,
+        &mut examined,
+        &mut unwatched,
+    );
+    Ok((folders, root_id, truncation, unwatched))
 }
 
 fn walk_children(
@@ -112,8 +145,8 @@ fn walk_children(
     folders: &mut unix_events::InotifyFolders,
     queue: &mut VecDeque<(File, Option<String>)>,
     examined: &mut u64,
-) -> bool {
-    let mut truncated = false;
+    unwatched: &mut Vec<String>,
+) -> Truncation {
     while let Some((folder, relative)) = queue.pop_front() {
         let Some(mut listing) = Listing::open(folder) else {
             continue;
@@ -121,7 +154,8 @@ fn walk_children(
         while let Some((name, kind)) = listing.next_entry() {
             *examined += 1;
             if walk_over_cap(*examined, unix_events::MAX_UNIX_WATCH_ENTRIES) {
-                return true;
+                drain_unwatched(relative.as_deref(), queue, unwatched);
+                return Truncation::Cap;
             }
             if !matches!(kind, libc::DT_DIR | libc::DT_UNKNOWN)
                 || skip(
@@ -135,7 +169,14 @@ fn walk_children(
                 continue;
             };
             if folders.len() >= unix_events::MAX_UNIX_WATCH_DIRECTORIES {
-                return true;
+                let child_rel =
+                    unix_events::inotify_child_relative(relative.as_deref(), name.to_bytes());
+                drain_unwatched(
+                    child_rel.as_deref().or(relative.as_deref()),
+                    queue,
+                    unwatched,
+                );
+                return Truncation::Cap;
             }
             match add_watch_on(inotify_fd, &child) {
                 Ok(watch) => {
@@ -145,16 +186,20 @@ fn walk_children(
                     queue.push_back((child, child_relative));
                 }
                 Err(err) if err.raw_os_error() == Some(libc::ENOSPC) => {
-                    return true;
+                    return Truncation::Enospc;
                 }
                 Err(_) => continue,
             }
         }
     }
-    truncated
+    Truncation::None
 }
 
-fn add_subdir_tree(prepared: &mut Prepared, rel: &str, skip: SkipFolder) -> bool {
+fn add_subdir_tree(
+    prepared: &mut Prepared,
+    rel: &str,
+    skip: SkipFolder,
+) -> (Truncation, Vec<String>) {
     let mut segments = rel
         .split('/')
         .filter(|s| !s.is_empty())
@@ -165,14 +210,14 @@ fn add_subdir_tree(prepared: &mut Prepared, rel: &str, skip: SkipFolder) -> bool
         .custom_flags(FOLDER_FLAGS)
         .open(&prepared.root)
     else {
-        return false;
+        return (Truncation::None, Vec::new());
     };
     while let Some((index, seg)) = segments.next() {
         if skip(index == 0, OsStr::new(seg)) {
-            return false;
+            return (Truncation::None, Vec::new());
         }
         let Ok(name) = CString::new(seg.as_bytes()) else {
-            return false;
+            return (Truncation::None, Vec::new());
         };
         // SAFETY: `current` is an open directory descriptor and `name` is NUL-terminated.
         let fd = unsafe {
@@ -183,29 +228,34 @@ fn add_subdir_tree(prepared: &mut Prepared, rel: &str, skip: SkipFolder) -> bool
             )
         };
         if fd < 0 {
-            return false;
+            return (Truncation::None, Vec::new());
         }
         // SAFETY: `openat` returned a newly owned file descriptor.
         current = unsafe { File::from_raw_fd(fd) };
     }
     if prepared.folders.len() >= unix_events::MAX_UNIX_WATCH_DIRECTORIES {
-        return true;
+        return (Truncation::Cap, vec![rel.to_owned()]);
     }
     let watch = match add_watch_on(prepared.fd, &current) {
         Ok(watch) => watch,
-        Err(err) if err.raw_os_error() == Some(libc::ENOSPC) => return true,
-        Err(_) => return false,
+        Err(err) if err.raw_os_error() == Some(libc::ENOSPC) => {
+            return (Truncation::Enospc, Vec::new());
+        }
+        Err(_) => return (Truncation::None, Vec::new()),
     };
     prepared.folders.record(watch, Some(rel.to_owned()));
     let mut queue = VecDeque::from([(current, Some(rel.to_owned()))]);
     let mut examined = 0_u64;
-    walk_children(
+    let mut unwatched = Vec::new();
+    let truncation = walk_children(
         prepared.fd,
         skip,
         &mut prepared.folders,
         &mut queue,
         &mut examined,
-    )
+        &mut unwatched,
+    );
+    (truncation, unwatched)
 }
 
 fn add_watch_on(fd: c_int, folder: &File) -> std::io::Result<c_int> {
@@ -219,86 +269,54 @@ fn add_watch_on(fd: c_int, folder: &File) -> std::io::Result<c_int> {
     Ok(watch)
 }
 
-struct Listing(*mut libc::DIR);
-
-impl Listing {
-    fn open(folder: File) -> Option<Self> {
-        let fd = folder.into_raw_fd();
-        // SAFETY: `fd` was released from `folder`; `fdopendir` owns it on success.
-        let stream = unsafe { libc::fdopendir(fd) };
-        if stream.is_null() {
-            // SAFETY: `fdopendir` failed, so `fd` is still owned here and closed once.
-            unsafe { libc::close(fd) };
-            return None;
-        }
-        Some(Self(stream))
-    }
-
-    fn next_entry(&mut self) -> Option<(CString, u8)> {
-        loop {
-            // SAFETY: `self.0` is a live DIR stream owned by this `Listing`.
-            let entry = unsafe { libc::readdir(self.0) };
-            if entry.is_null() {
-                return None;
-            }
-            // SAFETY: `readdir` returned a non-null entry whose `d_name` is NUL-terminated.
-            let (name, kind) =
-                unsafe { (CStr::from_ptr((*entry).d_name.as_ptr()), (*entry).d_type) };
-            if name != c"." && name != c".." {
-                return Some((name.to_owned(), kind));
-            }
-        }
-    }
-
-    fn open_folder(&self, name: &CStr) -> Option<File> {
-        // SAFETY: `self.0` is a live DIR stream and `name` is NUL-terminated for the call.
-        let fd = unsafe {
-            libc::openat(
-                libc::dirfd(self.0),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_CLOEXEC | FOLDER_FLAGS,
-            )
-        };
-        // SAFETY: `openat` returned a new descriptor that nothing else owns.
-        (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) })
-    }
-}
-
-impl Drop for Listing {
-    fn drop(&mut self) {
-        // SAFETY: `Listing` exclusively owns the DIR stream and closes it exactly once.
-        unsafe { libc::closedir(self.0) };
-    }
-}
-
 fn rewatch(prepared: &mut Prepared, skip: SkipFolder) -> std::io::Result<()> {
-    let (next, _, truncated) = watch_tree(prepared, skip)?;
+    let (next, _, truncation, unwatched) = watch_tree(prepared, skip)?;
     for watch in prepared.folders.dropped_from(&next) {
         // SAFETY: `prepared.fd` is a live inotify descriptor and `watch` came from it.
         unsafe { libc::inotify_rm_watch(prepared.fd, watch) };
     }
     prepared.folders = next;
-    prepared.truncated = truncated;
+    prepared.truncation = truncation;
+    if truncation == Truncation::Cap {
+        prepared.unwatched.reset(&prepared.root, unwatched);
+    } else {
+        prepared.unwatched.clear();
+    }
     Ok(())
 }
 
-fn poll_timeout_ms(next_resync: Option<Instant>) -> c_int {
-    let Some(at) = next_resync else {
-        return -1;
-    };
-    let remaining = at.saturating_duration_since(Instant::now()).as_millis();
-    c_int::try_from(remaining.min(i32::MAX as u128)).unwrap_or(i32::MAX)
+fn schedule_timer(truncation: Truncation) -> Option<Instant> {
+    match truncation {
+        Truncation::None => None,
+        Truncation::Cap => Some(Instant::now() + CAP_POLL_INTERVAL),
+        Truncation::Enospc => Some(Instant::now() + ENOSPC_RESYNC_INTERVAL),
+    }
+}
+
+fn set_incomplete(flag: &Option<Arc<AtomicBool>>, prepared: &Prepared) {
+    if let Some(flag) = flag {
+        flag.store(prepared.is_incomplete(), Ordering::Release);
+    }
 }
 
 pub(super) fn run(
-    mut prepared: Prepared,
+    prepared: Prepared,
     cancel: &WatchCancel,
     deliver: &mut impl FnMut(String, u32),
 ) -> std::io::Result<()> {
-    let mut next_resync = None;
-    if prepared.truncated && !cancel.is_cancelled() {
+    run_with_status(prepared, cancel, None, deliver)
+}
+
+pub(super) fn run_with_status(
+    mut prepared: Prepared,
+    cancel: &WatchCancel,
+    incomplete: Option<Arc<AtomicBool>>,
+    deliver: &mut impl FnMut(String, u32),
+) -> std::io::Result<()> {
+    set_incomplete(&incomplete, &prepared);
+    let mut next_resync = schedule_timer(prepared.truncation);
+    if prepared.truncation == Truncation::Enospc && !cancel.is_cancelled() {
         deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
-        next_resync = Some(Instant::now() + TRUNCATED_RESYNC_INTERVAL);
     }
     let mut buffer = vec![0_u8; READ_BUFFER_BYTES];
     let mut pollfds = [
@@ -343,13 +361,12 @@ pub(super) fn run(
                     &buffer[..read_bytes as usize],
                     &prepared.folders,
                 );
-                let mut overflowed = false;
+                let mut enospc_hit = false;
                 if batch.rewatch {
                     if let Some(skip) = prepared.subfolders {
                         rewatch(&mut prepared, skip)?;
-                        next_resync = prepared
-                            .truncated
-                            .then(|| Instant::now() + TRUNCATED_RESYNC_INTERVAL);
+                        set_incomplete(&incomplete, &prepared);
+                        next_resync = schedule_timer(prepared.truncation);
                     }
                 } else if let Some(skip) = prepared.subfolders {
                     for rel in &batch.removed_dirs {
@@ -359,27 +376,51 @@ pub(super) fn run(
                         }
                     }
                     for rel in &batch.created_dirs {
-                        if add_subdir_tree(&mut prepared, rel, skip) {
-                            overflowed = true;
-                            prepared.truncated = true;
+                        let (truncation, unwatched) = add_subdir_tree(&mut prepared, rel, skip);
+                        match truncation {
+                            Truncation::Enospc => {
+                                enospc_hit = true;
+                                prepared.truncation = Truncation::Enospc;
+                            }
+                            Truncation::Cap if prepared.truncation != Truncation::Enospc => {
+                                prepared.truncation = Truncation::Cap;
+                                prepared.unwatched.reset(&prepared.root, unwatched);
+                            }
+                            _ => {}
                         }
+                    }
+                    set_incomplete(&incomplete, &prepared);
+                    if prepared.truncation != Truncation::None && next_resync.is_none() {
+                        next_resync = schedule_timer(prepared.truncation);
                     }
                 }
                 for (relative, action) in batch.deliveries {
                     deliver(relative, action);
                 }
-                if overflowed && !batch.rewatch {
+                if enospc_hit && !batch.rewatch {
                     deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
-                    next_resync = Some(Instant::now() + TRUNCATED_RESYNC_INTERVAL);
+                    next_resync = schedule_timer(Truncation::Enospc);
                 }
             }
         }
-        if prepared.truncated
-            && next_resync.is_some_and(|at| Instant::now() >= at)
-            && !cancel.is_cancelled()
-        {
-            deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
-            next_resync = Some(Instant::now() + TRUNCATED_RESYNC_INTERVAL);
+        if next_resync.is_some_and(|at| Instant::now() >= at) && !cancel.is_cancelled() {
+            match prepared.truncation {
+                Truncation::Enospc => {
+                    if let Some(skip) = prepared.subfolders {
+                        rewatch(&mut prepared, skip)?;
+                        set_incomplete(&incomplete, &prepared);
+                    }
+                    deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
+                    next_resync = schedule_timer(prepared.truncation);
+                }
+                Truncation::Cap => {
+                    if prepared.unwatched.poll_changed(&prepared.root) {
+                        deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
+                    }
+                    next_resync = schedule_timer(Truncation::Cap);
+                }
+                Truncation::None => next_resync = None,
+            }
         }
     }
     Ok(())

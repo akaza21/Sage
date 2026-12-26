@@ -110,7 +110,6 @@ use gpui::{
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_git::diff::GitDiffScope;
-use sage_workbench_store::EditorPlace;
 
 use crate::popover::BoundsCell;
 use crate::settings::EditorOptions;
@@ -149,6 +148,12 @@ use crate::file_actions::FileMenu;
 
 pub const MAX_LIVE_CLEAN_VIEWS: usize = 10;
 
+#[derive(Clone, Default)]
+pub(super) struct DiffPlace {
+    pub(super) scope: Option<GitDiffScope>,
+    pub(super) split_mode: Option<bool>,
+}
+
 type TabInViewSlot = Rc<RefCell<(Option<String>, Option<usize>, bool, Pixels)>>;
 
 pub struct EditorView {
@@ -164,6 +169,7 @@ pub struct EditorView {
     tab_lru_seq: u64,
     tab_last_used: HashMap<String, u64>,
     parked_undo_history: ParkedUndoMap,
+    parked_diff_places: HashMap<SideTab, DiffPlace>,
     editor_asleep: bool,
     review_chat: Option<String>,
     settings_tab: Option<Entity<EditorOptions>>,
@@ -249,6 +255,7 @@ impl EditorView {
             tab_lru_seq: 0,
             tab_last_used: HashMap::new(),
             parked_undo_history: ParkedUndoMap::default(),
+            parked_diff_places: HashMap::new(),
             editor_asleep: false,
             review_chat: None,
             settings_tab: None,
@@ -289,16 +296,6 @@ impl EditorView {
         if let Some(tab_id) = state.active_editor_tab_id.clone() {
             self.request_close_tabs(state.active_editor_side(), vec![tab_id], cx);
         }
-    }
-
-    pub fn sleep_clean_views(&mut self, cx: &mut Context<Self>) {
-        self.editor_asleep = true;
-        self.enforce_live_view_budget(cx);
-        if self.active_code_view(cx).is_none() {
-            self.rail
-                .update(cx, |rail, cx| rail.follow_file(None, None, cx));
-        }
-        cx.notify();
     }
 
     fn prune_closed_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -346,15 +343,17 @@ impl EditorView {
             !state.editor_tabs.is_empty() && state.active_editor_side() == self.keyboard_side;
         self.hovered_tab.take_if(|tab| !is_open(tab));
         keep_views_of_moved_tabs(&mut self.code_tabs, is_open, |(v, _), at| {
-            v.update(cx, |v, _| v.side = at)
+            v.update(cx, |v, _| v.side = at);
         });
         keep_views_of_moved_tabs(&mut self.image_tabs, is_open, |_, _| {});
         keep_comments_of_joined_tabs(&mut self.diff_tabs, is_open, window, cx);
         keep_views_of_moved_tabs(&mut self.diff_tabs, is_open, |v, at| {
-            v.update(cx, |v, _| v.side = at)
+            v.update(cx, |v, _| v.side = at);
         });
+        keep_views_of_moved_tabs(&mut self.parked_diff_places, is_open, |_, _| {});
         self.code_tabs.retain(|tab, _| is_open(tab));
         self.diff_tabs.retain(|tab, _| is_open(tab));
+        self.parked_diff_places.retain(|tab, _| is_open(tab));
         self.image_tabs.retain(|tab, view| {
             let keep = is_open(tab);
             if !keep {
@@ -380,37 +379,5 @@ impl EditorView {
             }
         }
         self.enforce_live_view_budget(cx);
-    }
-
-    pub(super) fn evict_live_view(&mut self, key: &SideTab, cx: &mut Context<Self>) {
-        if let Some((view, _)) = self.code_tabs.remove(key) {
-            let doc_ent = view.read(cx).document.clone();
-            let place = {
-                let (v, doc) = (view.read(cx), doc_ent.read(cx));
-                let ed = v.editor.read(cx);
-                let p = EditorPlace {
-                    cursor: ed.selected_range().end,
-                    scroll_top: ed.scroll_y_f64(),
-                };
-                (!doc.loading && doc.loads == v.shown_load).then(|| (v.side, doc.tab_id.clone(), p))
-            };
-            if let Some((side, id, p)) = place
-                && self.state.read(cx).editor_place(side, &id) != Some(p)
-            {
-                self.state
-                    .update(cx, |st, cx| st.record_editor_place(side, &id, p, cx));
-            }
-            if !self.code_tabs.keys().any(|(_, id)| id == &key.1) {
-                let history = doc_ent.update(cx, |doc, _| std::mem::take(&mut doc.undo_history));
-                self.parked_undo_history.park(key.1.clone(), history);
-            }
-            self.recent_code_tabs.retain(|tab| tab != key);
-        }
-        if let Some(view) = self.image_tabs.remove(key) {
-            view.update(cx, |image, cx| image.clear_image(cx));
-        }
-        self.diff_tabs
-            .remove(key)
-            .and_then(|_| self.focused_diff_tab.take_if(|tab| tab == key));
     }
 }

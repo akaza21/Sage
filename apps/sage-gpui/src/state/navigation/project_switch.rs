@@ -151,8 +151,8 @@ impl WorkbenchState {
             return true;
         }
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
-        match self.runtime.switch_project(project_id) {
-            Ok(snap) => {
+        match self.runtime.switch_project_if_not_superseded(project_id) {
+            Ok(Some(snap)) => {
                 self.apply_bootstrap_snapshot_with_cx(snap, preferred_chat_id, cx);
                 self.flush_pending_chat_loads(cx);
                 if !self.is_active_project_private() {
@@ -160,6 +160,7 @@ impl WorkbenchState {
                 }
                 true
             }
+            Ok(None) => false,
             Err(err) => {
                 self.push_toast(format!("Switch project failed: {err}"), true);
                 cx.notify();

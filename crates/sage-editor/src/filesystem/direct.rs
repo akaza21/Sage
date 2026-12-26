@@ -46,7 +46,9 @@ pub(crate) fn stat_disk_document(
     };
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return Err(AppError::InvalidRequest("resource is not a file".into()));
+        return Err(AppError::InvalidRequest(
+            "resource is not a regular file".into(),
+        ));
     }
     Ok(Some(stat_from_metadata(&file, &metadata)?))
 }
@@ -66,7 +68,9 @@ impl HeldParent {
             };
             let metadata = file.metadata()?;
             if !metadata.is_file() {
-                return Err(AppError::InvalidRequest("resource is not a file".into()));
+                return Err(AppError::InvalidRequest(
+                    "resource is not a regular file".into(),
+                ));
             }
             if metadata.len() > MAX_EDITABLE_BYTES {
                 return Err(oversize_error());

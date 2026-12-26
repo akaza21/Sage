@@ -20,6 +20,7 @@ use sage_workbench_store::{CommittedChange, UiTheme};
 use crate::runtime::BackendRuntime;
 use crate::state::{Comparison, EditorSideAt, EditorTab, EditorTabKind, WorkbenchState, short_oid};
 
+use super::DiffPlace;
 use super::code_options::{CodeOptions, shows_side_by_side};
 use super::comment_box::comment_enter_subscription;
 use super::diff_blocks::Undo;
@@ -96,7 +97,7 @@ impl DiffTabView {
         tab_id: String,
         project_id: String,
         resource: ResourceRef,
-        initial_scope: Option<GitDiffScope>,
+        initial: DiffPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -138,7 +139,7 @@ impl DiffTabView {
             project_id,
             resource,
             path_bar,
-            scope: initial_scope,
+            scope: initial.scope,
             diff: None,
             shared_diff: None,
             focus: cx.focus_handle(),
@@ -148,7 +149,7 @@ impl DiffTabView {
             confirm_undo: None,
             surface,
             busy: false,
-            split_mode: side_by_side_setting,
+            split_mode: initial.split_mode.unwrap_or(side_by_side_setting),
             shares_window,
             side_by_side_setting,
             in_unfinished_reviews: false,
@@ -219,6 +220,9 @@ impl DiffTabView {
         let split_mode = self.split_mode && !self.shares_window;
         let max_lines = self.max_lines;
         let open_folds = self.surface.open_folds.clone();
+        self.reload_count = self.reload_count.saturating_add(1);
+        let load_seq = self.reload_count;
+        self.prepare_task = None;
         let generation = self.next_prepare_gen();
         self.busy = true;
         self.git_task = Some(cx.spawn(async move |this, cx| {
@@ -237,8 +241,13 @@ impl DiffTabView {
                     Ok((loaded, shared, prepared)) => {
                         let words = format!("{done} {}", view.resource.relative_path);
                         toast(&view.state, words, false, cx);
-                        if view.prepare_gen == generation {
-                            view.show_diff_with_prepared(loaded, shared, prepared, cx);
+                        if view.reload_count == load_seq {
+                            if view.prepare_gen == generation {
+                                view.show_diff_with_prepared(loaded, shared, prepared, cx);
+                            } else {
+                                view.show_diff_with_prepared(loaded, shared, None, cx);
+                                view.rebuild_prepared(cx);
+                            }
                         }
                     }
                     Err(err) => {
@@ -288,17 +297,6 @@ impl DiffTabView {
             } => Some((*number, ref_name(head))),
             _ => None,
         }
-    }
-
-    pub(super) fn is_review(&self) -> bool {
-        self.tab_id == EditorTab::REVIEW_ID
-    }
-
-    pub(super) fn open_file(&mut self, cx: &mut Context<Self>) {
-        let (project_id, resource) = (self.project_id.clone(), self.resource.clone());
-        self.state.update(cx, |state, cx| {
-            state.open_file_tab_for_project(project_id, resource, cx);
-        });
     }
 }
 

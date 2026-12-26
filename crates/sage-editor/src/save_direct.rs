@@ -15,7 +15,6 @@ use crate::{
     filesystem::{
         DiskDocument, DiskFileStat, HeldParent, PreSwapCheck, cleanup_stale_file_temps,
         is_not_found, read_disk_document_if_present, split_contract_path, temporary_contract_path,
-        wait_while_in_use,
     },
     persistence::EditorPersistence,
     projection::{ABSENT_FINGERPRINT, direct_conflict},
@@ -190,26 +189,20 @@ fn replace_direct_inner(
 
     // Always re-fingerprint content before replacing so same-size, same-timestamp
     // external edits (e.g. FAT/exFAT 2s mtime or same-ms writes) are never overwritten.
-    let swap = wait_while_in_use(|| {
-        let (disk, identity, handle) = match parent.read_document_with_identity(file_name) {
-            Ok(found) => found,
-            Err(error) if is_not_found(&error) => return Ok(Some(None)),
-            Err(error) => return Err(error),
-        };
-        drop(handle);
-        if disk.version.fingerprint != request.base.fingerprint {
-            return Ok(Some(Some(disk)));
-        }
-        parent.ensure_entry_is(file_name, identity)?;
-        parent.ensure_named_by(workspace, parent_path)?;
-        parent.replace(temp_name, file_name)?;
-        Ok(None)
-    });
-    match swap {
+    match parent.replace_unless_changed(
+        workspace,
+        parent_path,
+        (temp_name, file_name),
+        &request.base.fingerprint,
+    ) {
         Ok(None) => {}
         Ok(Some(conflict)) => {
             let _ = parent.remove(temp_name);
-            return Ok(DirectWrite::Conflict(conflict));
+            return Ok(DirectWrite::Conflict(Some(conflict)));
+        }
+        Err(error) if is_not_found(&error) => {
+            let _ = parent.remove(temp_name);
+            return Ok(DirectWrite::Conflict(None));
         }
         Err(error) => {
             let _ = parent.remove(temp_name);

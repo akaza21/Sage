@@ -113,7 +113,7 @@ pub(super) fn render_lsp_mode_card(
         .child(divider(palette))
         .child(setting_row(
             "Activation Mode",
-            "On demand is 0 B idle until requested; Auto starts on open.",
+            "On demand stays at 0 B idle until you start a server or opt in a build-running linter; Auto starts on open.",
             palette,
             modes,
         ))

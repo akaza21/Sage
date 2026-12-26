@@ -284,7 +284,7 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
-        self.save_editor_document_direct(
+        self.save_editor_document_direct_with_stat(
             project_id,
             BufferSnapshotRequest {
                 resource: request.resource,
@@ -295,6 +295,7 @@ impl BackendRuntime {
                 revision: request.revision,
             },
         )
+        .map(|(saved, _)| saved)
     }
 }
 

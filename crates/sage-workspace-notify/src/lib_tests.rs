@@ -95,3 +95,20 @@ fn a_root_of_another_project_or_a_missing_root_is_refused() {
         assert_eq!(code(root), "notify-substituted", "{owner}");
     }
 }
+
+#[test]
+fn relevance_admits_worktree_metadata_and_tags_while_ignoring_worktree_index_and_folder() {
+    use crate::relevance::{NoticeRelevance, Relevance};
+    let dir = sage_test_support::temp_dir::TestTempDir::new("sage-relevance-wt");
+    let mut relevance = NoticeRelevance::new(&dir);
+    for (path, expected) in [
+        (".git/refs/tags/v1.0.0", Relevance::GitRefs),
+        (".git/worktrees/wt1/gitdir", Relevance::GitRefs),
+        (".git/worktrees/wt1/HEAD", Relevance::GitRefs),
+        (".git/worktrees/wt1/locked", Relevance::GitRefs),
+        (".git/worktrees/wt1/index", Relevance::Drop),
+        (".git/worktrees/wt1", Relevance::Drop),
+    ] {
+        assert_eq!(relevance.classify(path, 3), expected, "{path}");
+    }
+}

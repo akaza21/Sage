@@ -5,7 +5,7 @@ use std::{fs, process::Command};
 use sage_core::win32_path::simplified;
 use sage_git::{
     branch_diff::files_since_base,
-    change_stamp::ref_stamp,
+    change_stamp::{change_stamp, ref_stamp},
     commit_graph::{GraphCommit, commit_files, commit_graph},
     diff::{GitDiffScope, whole_file_diff},
     worktrees::{RemovedWorktree, add_worktree, list_worktrees, remove_worktree},
@@ -146,16 +146,59 @@ fn worktrees_name_their_branch_and_state() {
     let path = agent.to_str().unwrap();
     let gone = simplified(&base.path().join("gone"));
     let gone_path = gone.to_str().unwrap();
-    let stamp_before = ref_stamp(repository.root());
+    let stamp_before = (
+        change_stamp(repository.root()),
+        ref_stamp(repository.root()),
+    );
     repository.git(&["worktree", "add", "-q", "-b", "agent/work", path]);
-    let stamp_after_add = ref_stamp(repository.root());
-    assert_ne!(stamp_before, stamp_after_add);
+    let stamp_after_add = (
+        change_stamp(repository.root()),
+        ref_stamp(repository.root()),
+    );
+    assert_ne!(stamp_before.0, stamp_after_add.0);
+    assert_ne!(stamp_before.1, stamp_after_add.1);
     repository.git(&["worktree", "add", "-q", "--detach", gone_path]);
-    let stamp_after_detach = ref_stamp(repository.root());
-    assert_ne!(stamp_after_add, stamp_after_detach);
+    let stamp_after_detach = (
+        change_stamp(repository.root()),
+        ref_stamp(repository.root()),
+    );
+    assert_ne!(stamp_after_add.0, stamp_after_detach.0);
+    assert_ne!(stamp_after_add.1, stamp_after_detach.1);
     repository.git(&["worktree", "lock", "--reason", "busy\nhere", path]);
-    let stamp_after_lock = ref_stamp(repository.root());
-    assert_ne!(stamp_after_detach, stamp_after_lock);
+    let stamp_after_lock = (
+        change_stamp(repository.root()),
+        ref_stamp(repository.root()),
+    );
+    assert_ne!(stamp_after_detach.0, stamp_after_lock.0);
+    assert_ne!(stamp_after_detach.1, stamp_after_lock.1);
+
+    // Staging in another worktree must not invalidate this checkout's stamps.
+    fs::write(agent.join("readme.txt"), "staged in worktree\n").unwrap();
+    git(&agent, &["add", "readme.txt"]);
+    assert_eq!(
+        (
+            change_stamp(repository.root()),
+            ref_stamp(repository.root()),
+        ),
+        stamp_after_lock
+    );
+
+    // Tag add and delete must invalidate both change_stamp and ref_stamp.
+    repository.git(&["tag", "v2"]);
+    let stamp_after_tag = (
+        change_stamp(repository.root()),
+        ref_stamp(repository.root()),
+    );
+    assert_ne!(stamp_after_lock.0, stamp_after_tag.0);
+    assert_ne!(stamp_after_lock.1, stamp_after_tag.1);
+    repository.git(&["tag", "-d", "v2"]);
+    let stamp_after_tag_del = (
+        change_stamp(repository.root()),
+        ref_stamp(repository.root()),
+    );
+    assert_ne!(stamp_after_tag.0, stamp_after_tag_del.0);
+    assert_ne!(stamp_after_tag.1, stamp_after_tag_del.1);
+
     fs::remove_dir_all(&gone).unwrap();
 
     for (opened, open_index) in [(repository.root(), 0), (&agent, 1)] {

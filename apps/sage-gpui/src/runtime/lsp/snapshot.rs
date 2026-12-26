@@ -1,10 +1,13 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use sage_core::sync::lock;
 use sage_domain::resource::ResourceRef;
+use sage_lsp::uri::workspace_root_key;
 use sage_lsp::{
     DiagnosticCounts, DiagnosticsStore, LiveServerInfo, LspActivationMode, LspDownloadProgress,
     LspPaths, ServerId, ServerKey, ServerOverride, ServerSpec, ToolKind, catalog, resolve_binary,
@@ -79,6 +82,56 @@ pub(super) fn resolve_installed_pair(
         .iter()
         .any(|p| p.is_file());
     (installed_path, managed)
+}
+
+pub(super) fn collect_installed_map(
+    paths: &LspPaths,
+    overrides: &HashMap<ServerId, (Option<String>, bool)>,
+) -> HashMap<ServerId, (Option<PathBuf>, bool)> {
+    catalog()
+        .iter()
+        .map(|spec| {
+            let custom = overrides.get(&spec.id).and_then(|(p, _)| p.as_deref());
+            (spec.id, resolve_installed_pair(spec.id, paths, custom))
+        })
+        .collect()
+}
+
+#[derive(Default)]
+pub(super) struct ProbeGate {
+    in_flight: AtomicBool,
+    last_done: Mutex<Option<Instant>>,
+}
+
+impl ProbeGate {
+    pub(super) fn try_begin(&self, force: bool) -> bool {
+        if !force && lock(&self.last_done).is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+            return false;
+        }
+        self.in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    pub(super) fn finish(&self) {
+        *lock(&self.last_done) = Some(Instant::now());
+        self.in_flight.store(false, Ordering::Release);
+    }
+}
+
+pub(super) fn record_workspace_mode(
+    modes: &Mutex<HashMap<String, LspActivationMode>>,
+    ws: &Path,
+    mode: LspActivationMode,
+) -> Option<Option<LspActivationMode>> {
+    let key = workspace_root_key(ws);
+    let mut map = lock(modes);
+    let prev = map.get(&key).copied();
+    if prev == Some(mode) {
+        return None;
+    }
+    map.insert(key, mode);
+    Some(prev)
 }
 
 pub(super) fn load_manager_overrides(

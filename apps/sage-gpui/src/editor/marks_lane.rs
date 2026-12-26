@@ -54,7 +54,7 @@ fn draw_marks(
     let find_matches = &view.find.read(cx).matches;
     let key = MarksCacheKey {
         doc_revision: view.document.read(cx).content_revision,
-        changes_len: view.changes.len(),
+        changes_revision: view.changes_revision,
         find_ptr: find_matches.as_ptr() as usize,
         find_len: find_matches.len(),
         find_first: find_matches.first().map(|r| r.start),

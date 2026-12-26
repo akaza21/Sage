@@ -61,7 +61,7 @@ struct Progress {
 }
 
 impl Walk<'_> {
-    pub(super) fn run(&self, root: &Path) -> Walked {
+    pub(super) fn run(&self, root: &Path) -> Option<Walked> {
         let (paths, bytes) = self.expect;
         let mut arena = PathArena::with_capacity(paths + paths / 16, bytes + bytes / 16);
         let mut progress = Progress {
@@ -74,19 +74,22 @@ impl Walk<'_> {
             ..Progress::default()
         };
         while let Some(folder) = progress.queue.pop_front() {
-            if self.stop.load(Ordering::Relaxed) {
-                break;
+            if self.stop.load(Ordering::Acquire) {
+                return None;
             }
             self.visit(folder, &mut arena, &mut progress);
+            if self.stop.load(Ordering::Acquire) {
+                return None;
+            }
             if progress.full {
                 break;
             }
         }
         arena.trim_slack();
-        Walked {
+        Some(Walked {
             arena,
             truncated: progress.full,
-        }
+        })
     }
 
     fn visit(&self, folder: Folder, found: &mut PathArena, progress: &mut Progress) {
@@ -125,7 +128,9 @@ impl Walk<'_> {
             .rules
             .enter(&folder.chain, &folder.relative, rule_files);
         for (entry, name) in entries.drain(..) {
-            if !self.admit(&folder, &chain, &entry, &name, found, progress) {
+            if self.stop.load(Ordering::Relaxed)
+                || !self.admit(&folder, &chain, &entry, &name, found, progress)
+            {
                 break;
             }
         }

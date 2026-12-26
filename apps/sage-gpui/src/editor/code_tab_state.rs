@@ -1,15 +1,16 @@
-use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
-use std::rc::Rc;
 
-use gpui::{App, Context, Div, Entity, Window, prelude::*};
+use gpui::{Context, Div, Window, prelude::*};
 use gpui_component::Rope;
-use gpui_component::input::{EditorState, MoveDown, MovePageDown, MovePageUp, MoveUp, Redo, Undo};
+use gpui_component::input::{MoveDown, MovePageDown, MovePageUp, MoveUp, Redo, RopeExt as _, Undo};
 
 use crate::state::ActiveOverlay;
 
-use super::code_options::hash_rope;
+use super::code_options::{LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, hash_rope, rope_eq};
+pub(super) use super::code_options::{
+    LiveHistoryOp, apply_parked_to_editor, schedule_history_fallback,
+};
 use super::code_tab_keys::{
     CloseFindBar, FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile,
     ReplaceInFile, SaveFile,
@@ -21,12 +22,6 @@ const MAX_UNDO_STEPS: usize = 100;
 const MAX_UNDO_BYTES: usize = 512 * 1024;
 const MAX_PARKED_TABS: usize = 64;
 const MAX_COALESCE_TEXT_BYTES: usize = 256;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum LiveHistoryOp {
-    Undo,
-    Redo,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HistoryUpdate {
@@ -88,6 +83,20 @@ impl TabUndoHistory {
         }
     }
 
+    pub(super) fn stamp_tip(&mut self, rope: &Rope) {
+        if !self.is_empty() && self.tip_hash.is_none() {
+            self.tip_hash = Some(hash_rope(rope));
+        }
+    }
+
+    pub(super) fn break_coalescing(&mut self) {
+        self.coalesce_open = false;
+    }
+
+    fn set_tip_hash(&mut self, rope: &Rope) {
+        self.tip_hash = (rope.len() <= LARGE_FILE_DISABLE_HIGHLIGHT_BYTES).then(|| hash_rope(rope));
+    }
+
     pub(super) fn clear(&mut self) {
         self.undos.clear();
         self.redos.clear();
@@ -124,7 +133,7 @@ impl TabUndoHistory {
         self.clear_redos();
         if step_bytes > MAX_UNDO_BYTES {
             self.clear();
-            self.tip_hash = Some(hash_rope(new_rope));
+            self.set_tip_hash(new_rope);
             return;
         }
         let can_coalesce = self.coalesce_open
@@ -152,7 +161,7 @@ impl TabUndoHistory {
         }
         self.coalesce_open = true;
         self.enforce_bounds();
-        self.tip_hash = Some(hash_rope(new_rope));
+        self.set_tip_hash(new_rope);
     }
 
     pub(super) fn on_live_replay(
@@ -168,54 +177,66 @@ impl TabUndoHistory {
         }
         let removed = old_rope.slice(old_range.clone()).to_string();
         let inserted = new_rope.slice(new_range.clone()).to_string();
-        if op == LiveHistoryOp::Undo {
-            if let Some(prev) = self.undos.back_mut()
-                && prev.old_range.is_empty()
-                && inserted.is_empty()
-                && prev.new_range.end == old_range.end
-                && prev.new_text.ends_with(&removed)
-                && removed.len() < prev.new_text.len()
-            {
-                prev.new_text.truncate(prev.new_text.len() - removed.len());
-                prev.new_range.end -= removed.len();
-                self.redos.push_back(UndoStep {
-                    old_range: new_range.start..new_range.start,
-                    old_text: String::new(),
-                    new_range: old_range,
-                    new_text: removed,
-                });
-            } else if self.undos.back().is_some_and(|s| {
-                s.new_range == old_range && s.new_text == removed && s.old_text == inserted
-            }) {
-                let popped = self.undos.pop_back().expect("checked");
-                self.redos.push_back(popped);
-            } else {
-                let step = UndoStep {
-                    old_range: new_range,
-                    old_text: inserted,
-                    new_range: old_range,
-                    new_text: removed,
-                };
-                self.total_bytes += step.byte_len();
-                self.redos.push_back(step);
-            }
-        } else if self.redos.back().is_some_and(|s| {
-            s.old_range == old_range && s.old_text == removed && s.new_text == inserted
-        }) {
-            let popped = self.redos.pop_back().expect("checked");
-            self.undos.push_back(popped);
-        } else {
-            let step = UndoStep {
-                old_range,
-                old_text: removed,
-                new_range,
-                new_text: inserted,
+        let is_undo = op == LiveHistoryOp::Undo;
+        if is_undo
+            && let Some(prev) = self.undos.back_mut()
+            && prev.old_range.is_empty()
+            && inserted.is_empty()
+            && prev.new_range.end == old_range.end
+            && prev.new_text.ends_with(&removed)
+            && removed.len() < prev.new_text.len()
+        {
+            prev.new_text.truncate(prev.new_text.len() - removed.len());
+            prev.new_range.end -= removed.len();
+            self.total_bytes = self.total_bytes.saturating_sub(removed.len());
+            let redo = UndoStep {
+                old_range: new_range.start..new_range.start,
+                old_text: String::new(),
+                new_range: old_range,
+                new_text: removed,
             };
-            self.total_bytes += step.byte_len();
-            self.undos.push_back(step);
+            self.total_bytes += redo.byte_len();
+            self.redos.push_back(redo);
+        } else {
+            let (src, dst) = if is_undo {
+                (&mut self.undos, &mut self.redos)
+            } else {
+                (&mut self.redos, &mut self.undos)
+            };
+            if src.back().is_some_and(|s| {
+                if is_undo {
+                    s.new_range == old_range && s.new_text == removed && s.old_text == inserted
+                } else {
+                    s.old_range == old_range && s.old_text == removed && s.new_text == inserted
+                }
+            }) {
+                dst.push_back(src.pop_back().expect("checked"));
+            } else if consume_matching_steps(
+                src,
+                is_undo,
+                old_rope,
+                new_rope,
+                &mut self.total_bytes,
+            ) {
+                let (old_range, old_text, new_range, new_text) = if is_undo {
+                    (new_range, inserted, old_range, removed)
+                } else {
+                    (old_range, removed, new_range, inserted)
+                };
+                let net = UndoStep {
+                    old_range,
+                    old_text,
+                    new_range,
+                    new_text,
+                };
+                self.total_bytes += net.byte_len();
+                dst.push_back(net);
+            } else {
+                self.clear();
+            }
         }
         self.enforce_bounds();
-        self.tip_hash = Some(hash_rope(new_rope));
+        self.set_tip_hash(new_rope);
     }
 
     pub(super) fn apply_step(
@@ -223,6 +244,11 @@ impl TabUndoHistory {
         op: LiveHistoryOp,
         current: &Rope,
     ) -> Option<(Rope, usize)> {
+        if self.tip_hash.is_some_and(|h| h != hash_rope(current)) {
+            self.clear();
+            self.set_tip_hash(current);
+            return None;
+        }
         let is_undo = op == LiveHistoryOp::Undo;
         let step = if is_undo {
             self.undos.pop_back()?
@@ -244,30 +270,20 @@ impl TabUndoHistory {
                 step.new_range.end,
             )
         };
-        if current.len() < match_range.end
-            || !current
-                .slice(match_range.clone())
-                .bytes()
-                .eq(match_text.bytes())
-        {
-            self.total_bytes = self.total_bytes.saturating_sub(step.byte_len());
+        if !rope_matches_slice(current, match_range, match_text) {
             self.clear();
-            self.tip_hash = Some(hash_rope(current));
+            self.set_tip_hash(current);
             return None;
         }
-        let next = Rope::from(format!(
-            "{}{}{}",
-            current.slice(0..match_range.start),
-            replacement,
-            current.slice(match_range.end..current.len())
-        ));
+        let mut next = current.clone();
+        next.replace(match_range.clone(), replacement);
         if is_undo {
             self.redos.push_back(step);
         } else {
             self.undos.push_back(step);
         }
         self.coalesce_open = false;
-        self.tip_hash = Some(hash_rope(&next));
+        self.set_tip_hash(&next);
         Some((next, cursor))
     }
 
@@ -296,6 +312,47 @@ impl TabUndoHistory {
             self.total_bytes = self.total_bytes.saturating_sub(evicted.byte_len());
         }
     }
+}
+
+fn rope_matches_slice(rope: &Rope, range: &Range<usize>, expected: &str) -> bool {
+    range.start <= range.end
+        && range.end <= rope.len()
+        && rope.floor_char_boundary(range.start) == range.start
+        && rope.floor_char_boundary(range.end) == range.end
+        && rope.slice(range.clone()).bytes().eq(expected.bytes())
+}
+
+fn consume_matching_steps(
+    src: &mut VecDeque<UndoStep>,
+    is_undo: bool,
+    old_rope: &Rope,
+    new_rope: &Rope,
+    total_bytes: &mut usize,
+) -> bool {
+    let mut sim = old_rope.clone();
+    let mut popped = Vec::new();
+    while let Some(step) = src.pop_back() {
+        let (range, expected, replacement) = if is_undo {
+            (&step.new_range, &step.new_text, &step.old_text)
+        } else {
+            (&step.old_range, &step.old_text, &step.new_text)
+        };
+        if !rope_matches_slice(&sim, range, expected) {
+            src.push_back(step);
+            break;
+        }
+        sim.replace(range.clone(), replacement);
+        *total_bytes = total_bytes.saturating_sub(step.byte_len());
+        popped.push(step);
+        if rope_eq(&sim, new_rope) {
+            return true;
+        }
+    }
+    while let Some(step) = popped.pop() {
+        *total_bytes += step.byte_len();
+        src.push_back(step);
+    }
+    false
 }
 
 #[derive(Default)]
@@ -365,53 +422,4 @@ pub(super) fn bind_code_tab_actions<V: CodeTabActions>(
     bind!(d, capture_action, MoveUp => C::MoveCursor, MoveDown => C::MoveCursor,
         MovePageUp => C::MoveCursor, MovePageDown => C::MoveCursor,
         Undo => C::History(LiveHistoryOp::Undo), Redo => C::History(LiveHistoryOp::Redo))
-}
-
-pub(super) fn drop_editor_syntax_tree(
-    editor: &Entity<EditorState>,
-    lang: &'static str,
-    cx: &mut App,
-) {
-    editor.update(cx, |ed, cx| {
-        if ed.display_map().folded_ranges().is_empty() {
-            ed.set_highlighter(lang, cx);
-        }
-    });
-}
-
-pub(super) fn schedule_history_fallback<V: 'static>(
-    editor: &Entity<EditorState>,
-    pending_op: Rc<Cell<Option<LiveHistoryOp>>>,
-    op: LiveHistoryOp,
-    window: &mut Window,
-    cx: &mut Context<V>,
-    apply: impl FnOnce(&mut V, LiveHistoryOp, &mut Window, &mut Context<V>) + 'static,
-) {
-    let before = editor.read(cx).text().clone();
-    pending_op.set(Some(op));
-    let editor = editor.clone();
-    cx.defer_in(window, move |this, window, cx| {
-        let cur = editor.read(cx).text();
-        if cur.len() != before.len() || *cur != before {
-            return;
-        }
-        pending_op.set(None);
-        apply(this, op, window, cx);
-    });
-}
-
-pub(super) fn apply_parked_to_editor(
-    editor: &Entity<EditorState>,
-    next_rope: &Rope,
-    cursor: usize,
-    scroll: f64,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    editor.update(cx, |ed, cx| {
-        ed.set_value(next_rope.to_string(), window, cx);
-        let pos = cursor.min(ed.text().len());
-        ed.set_selected_range(pos..pos, cx);
-        ed.set_scroll_y_f64(scroll, cx);
-    });
 }

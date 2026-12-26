@@ -7,7 +7,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -32,7 +32,7 @@ mod windows;
 pub use batch::WorkspaceNotifyBatch;
 use cancel::ThreadCounter;
 pub use cancel::WatchCancel;
-pub use watch::relative_from_notify_name;
+pub use watch::{is_watch_active, is_watch_complete, relative_from_notify_name};
 
 const MAX_IDENTIFIER_BYTES: usize = 512;
 const MAX_RESOURCE_PATH_BYTES: usize = 16 * 1024;
@@ -197,6 +197,7 @@ struct BoundWatch {
     root_paths: Vec<PathBuf>,
     cancel: Arc<WatchCancel>,
     threads: Arc<ThreadCounter>,
+    incomplete: Arc<AtomicBool>,
 }
 
 struct NotifyRegistry {
@@ -245,12 +246,14 @@ pub fn apply_watch_workspace_notify(value: &Value) -> Result<u32, WorkspaceNotif
             .unwrap_or(0)
             .saturating_add(1);
         registry.generations.insert(project_id.clone(), generation);
-        let stale_roots = if let Some(previous) = registry.watches.remove(&project_id) {
-            previous.cancel.cancel();
-            evict_unused_roots(&registry, previous.root_paths)
-        } else {
-            Vec::new()
-        };
+        let stale_roots = registry
+            .watches
+            .remove(&project_id)
+            .map(|prev| {
+                prev.cancel.cancel();
+                evict_unused_roots(&registry, prev.root_paths)
+            })
+            .unwrap_or_default();
         registry.watches.insert(
             project_id,
             BoundWatch {
@@ -259,6 +262,7 @@ pub fn apply_watch_workspace_notify(value: &Value) -> Result<u32, WorkspaceNotif
                 root_paths: Vec::new(),
                 cancel,
                 threads: Arc::new(ThreadCounter::default()),
+                incomplete: Arc::new(AtomicBool::new(false)),
             },
         );
         (generation, stale_roots)
@@ -276,6 +280,7 @@ pub fn apply_unwatch_workspace_notify(value: &Value) -> Result<(), WorkspaceNoti
         .filter(|item| bounded_identifier(item))
         .ok_or_else(|| reject("schema-invalid"))?;
     // Free Quick Open's index for the closing Project, even if it was never watched.
+    sage_workspace::path_index::set_watched(project_id, false);
     sage_workspace::path_index::forget_project(project_id);
     let stale_roots = {
         let mut registry = registry();
@@ -308,6 +313,7 @@ pub fn apply_unwatch_if_generation(
         watch.cancel.cancel();
         evict_unused_roots(&registry, watch.root_paths)
     };
+    sage_workspace::path_index::set_watched(project_id, false);
     sage_workspace::path_index::invalidate_project(project_id);
     tracked::evict_roots(&stale_roots);
     Ok(())
@@ -319,6 +325,7 @@ pub fn cancel_all_workspace_watches() {
         let mut reg = registry();
         std::mem::take(&mut reg.watches).into_values().collect()
     };
+    sage_workspace::path_index::clear_watched();
     for watch in &watches {
         watch.cancel.cancel();
     }
@@ -364,13 +371,17 @@ pub fn watch_workspace_notify(
     ) -> Result<Vec<(String, PathBuf)>, WorkspaceNotifyError>,
     emit: Arc<dyn Fn(batch::WorkspaceNotifyBatch) + Send + Sync>,
 ) -> Result<u32, WorkspaceNotifyError> {
-    let generation = apply_watch_workspace_notify(value)?;
     let project_id = value
-        .get("stamp")
-        .and_then(|stamp| stamp.get("projectId"))
+        .pointer("/stamp/projectId")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let generation = apply_watch_workspace_notify(value).inspect_err(|_| {
+        if !project_id.is_empty() {
+            sage_workspace::path_index::set_watched(&project_id, false);
+            sage_workspace::path_index::invalidate_project(&project_id);
+        }
+    })?;
     let roots = watch::workspace_notify_bound_roots(&project_id);
     // Drop any cached Quick Open index built before this watch started (or during an unwatched gap).
     sage_workspace::path_index::invalidate_project(&project_id);
@@ -388,7 +399,8 @@ pub fn watch_workspace_notify(
         let _ = apply_unwatch_if_generation(&project_id, generation);
         return Err(error);
     }
-    // Mark this newly watched Project as the active focus in Quick Open's LRU cache.
+    // Mark this newly watched Project as watched and focused in Quick Open's LRU cache.
+    sage_workspace::path_index::set_watched(&project_id, true);
     sage_workspace::path_index::focus_project(&project_id);
     emit_queued_workspace_notices(emit.as_ref(), value);
     Ok(generation)

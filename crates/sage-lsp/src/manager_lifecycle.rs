@@ -26,6 +26,7 @@ impl LspManager {
         finish_stopped_entry(
             key,
             entry,
+            &self.state,
             &self.diagnostics,
             &self.explicitly_started,
             &self.events_tx,
@@ -223,6 +224,7 @@ impl LspManager {
                 finish_crashed_entry(
                     watch_key,
                     entry,
+                    &state,
                     &watch_store,
                     &watch_started,
                     &watch_events,
@@ -232,9 +234,15 @@ impl LspManager {
             }
         });
 
-        self.note_user_started(key, user_initiated);
         let seq = self.next_seq();
         let mut st = self.state.lock().await;
+        if client.is_closed() {
+            drop(st);
+            diag_forwarder.abort();
+            crash_watcher.abort();
+            client.reap_after_crash().await;
+            return Err(LspError::TransportClosed);
+        }
         st.servers.insert(
             key.clone(),
             ServerEntry {
@@ -246,6 +254,7 @@ impl LspManager {
                 crash_watcher,
             },
         );
+        self.note_user_started(key, user_initiated);
         let _ = self
             .events_tx
             .send(LspEvent::ServerStarted { key: key.clone() });

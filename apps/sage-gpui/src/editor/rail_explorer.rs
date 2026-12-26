@@ -9,6 +9,7 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 use sage_domain::resource::ResourceRef;
+use sage_repo_state::WatchDirtyDirs;
 use sage_workbench_store::EditorValue;
 
 use crate::state::{GitStatusTone, WorkbenchState, git_status_badge};
@@ -100,6 +101,8 @@ pub(super) struct ExplorerState {
     pub(super) crud_busy: bool,
     pub(super) crud_task: Option<Task<()>>,
     last_settings_rev: u64,
+    last_git_rev: u64,
+    last_explorer_rev: u64,
     pub(super) cached_rows: RefCell<CachedExplorerRows>,
     changes: HashMap<ResourceRef, (&'static str, GitStatusTone)>,
 }
@@ -130,6 +133,8 @@ impl ExplorerState {
             crud_busy: false,
             crud_task: None,
             last_settings_rev: 0,
+            last_git_rev: 0,
+            last_explorer_rev: 0,
             cached_rows: RefCell::default(),
             changes: HashMap::new(),
         }
@@ -201,28 +206,58 @@ impl ExplorerState {
         self.file_to_compare = None;
         self.crud_mode = None;
         self.confirm_trash = None;
-        self.last_settings_rev = state.read(cx).editor_settings_revision;
+        let st = state.read(cx);
+        self.last_settings_rev = st.editor_settings_revision;
+        self.last_git_rev = st.git_revision;
+        self.last_explorer_rev = st.explorer_revision;
         self.tree.reset(pid);
         self.tree.load_roots(state, &[], explorer_tree, cx);
     }
 
     pub(super) fn refresh(&mut self, state: &Entity<WorkbenchState>, cx: &mut Context<EditorRail>) {
-        let (pid, runtime, settings_rev) = {
+        let (pid, runtime, settings_rev, git_rev, exp_rev) = {
             let st = state.read(cx);
             let pid = (!st.is_active_project_private())
                 .then(|| st.active_project.as_ref().map(|p| p.id.clone()))
                 .flatten();
-            (pid, st.runtime.clone(), st.editor_settings_revision)
+            (
+                pid,
+                st.runtime.clone(),
+                st.editor_settings_revision,
+                st.git_revision,
+                st.explorer_revision,
+            )
         };
         let settings_changed =
             std::mem::replace(&mut self.last_settings_rev, settings_rev) != settings_rev;
+        let git_rev_changed = std::mem::replace(&mut self.last_git_rev, git_rev) != git_rev;
+        let exp_rev_changed = std::mem::replace(&mut self.last_explorer_rev, exp_rev) != exp_rev;
         let Some(pid) = pid else {
             self.tree.load_roots(state, &[], explorer_tree, cx);
             cx.notify();
             return;
         };
-        let dirty = runtime.repo_state().take_dirty_explorer_dirs(&pid);
-        if (self.tree.is_empty() && !self.tree.is_loading()) || settings_changed {
+        let repo_state = runtime.repo_state();
+        let mut dirty = repo_state.take_dirty_explorer_dirs(&pid);
+        if let WatchDirtyDirs::Dirs(ref dirs) = dirty
+            && dirs.iter().any(|(root_id, rel)| {
+                !rel.is_empty()
+                    && self.tree.is_dir(&ResourceRef {
+                        root_id: root_id.clone(),
+                        relative_path: rel.clone(),
+                    })
+            })
+        {
+            dirty = WatchDirtyDirs::FullResync;
+        }
+        let complete_watch = repo_state.is_watching_complete(&pid);
+        let non_watcher_refresh =
+            git_rev_changed && !exp_rev_changed && matches!(dirty, WatchDirtyDirs::None);
+        if (self.tree.is_empty() && !self.tree.is_loading())
+            || settings_changed
+            || !complete_watch
+            || non_watcher_refresh
+        {
             self.tree.load_roots(state, &[], explorer_tree, cx);
         } else {
             self.tree.refresh_dirty(state, dirty, explorer_tree, cx);
@@ -238,7 +273,10 @@ impl ExplorerState {
         if let Some((pid, runtime)) = project_and_runtime(state, cx) {
             let _ = runtime.repo_state().take_dirty_explorer_dirs(&pid);
         }
-        self.last_settings_rev = state.read(cx).editor_settings_revision;
+        let st = state.read(cx);
+        self.last_settings_rev = st.editor_settings_revision;
+        self.last_git_rev = st.git_revision;
+        self.last_explorer_rev = st.explorer_revision;
         self.tree.load_roots(state, &[], explorer_tree, cx);
         cx.notify();
     }

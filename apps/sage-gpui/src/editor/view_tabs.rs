@@ -6,6 +6,7 @@ use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
 use crate::theme::SagePalette;
 
+use super::DiffPlace;
 use super::code_document::{CodeDocument, DocumentEvent, MovedFile};
 use super::code_options::shows_side_by_side;
 use super::code_tab::{CodeTabEvent, CodeTabView};
@@ -20,9 +21,9 @@ use super::welcome::render_welcome;
 use super::{EditorView, MAX_LIVE_CLEAN_VIEWS};
 use crate::ui::cached_unless_screen_reader;
 
-const MAX_UNFINISHED_REVIEWS: usize = 32;
-const MAX_TEXT_WITH_SYNTAX_TREES: usize = 256 * 1024;
-const MAX_SHOWN_SIDES: usize = 2;
+pub(super) const MAX_UNFINISHED_REVIEWS: usize = 32;
+pub(super) const MAX_TEXT_WITH_SYNTAX_TREES: usize = 256 * 1024;
+pub(super) const MAX_SHOWN_SIDES: usize = 2;
 
 const fn shows_changes(kind: &EditorTabKind) -> bool {
     matches!(
@@ -188,37 +189,6 @@ impl EditorView {
         Some(view)
     }
 
-    fn drop_syntax_trees_of_old_tabs(&mut self, shown: &SideTab, cx: &mut Context<Self>) {
-        let (mut text_len, recent) = (0usize, &mut self.recent_code_tabs);
-        if recent.last() == Some(shown) {
-            return;
-        }
-        recent.retain(|tab| tab != shown && self.code_tabs.contains_key(tab));
-        recent.push(shown.clone());
-        let old = recent
-            .iter()
-            .rposition(|tab| {
-                text_len += self
-                    .code_tabs
-                    .get(tab)
-                    .map_or(0, |(v, _)| v.read(cx).editor.read(cx).text().len());
-                text_len > MAX_TEXT_WITH_SYNTAX_TREES
-            })
-            .map_or(0, |last| last + 1);
-        for tab in recent.drain(..old.min(recent.len().saturating_sub(MAX_SHOWN_SIDES))) {
-            if let Some((view, _)) = self.code_tabs.get(&tab) {
-                view.update(cx, |v, cx| {
-                    let lang = if v.large_file.plain_text {
-                        "text"
-                    } else {
-                        v.language
-                    };
-                    super::code_tab_state::drop_editor_syntax_tree(&v.editor, lang, cx);
-                });
-            }
-        }
-    }
-
     pub(super) fn keep_view_of_moved_file(&mut self, moved: &MovedFile, cx: &mut Context<Self>) {
         let MovedFile {
             project_id,
@@ -370,28 +340,47 @@ impl EditorView {
                 project_id,
                 resource,
             } => {
-                let split_mode = self.show_reviewed_file(&key, resource, window, cx);
-                let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
+                let mut split_mode = self.show_reviewed_file(&key, resource, window, cx);
+                let parked = (!self.diff_tabs.contains_key(&key))
+                    .then(|| self.parked_diff_places.remove(&key))
+                    .flatten();
+                if key.1 != EditorTab::REVIEW_ID
+                    && let Some(saved_split) = parked.as_ref().and_then(|p| p.split_mode)
+                {
+                    split_mode = saved_split;
+                }
+                let pending = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
                 let scope = match &tab.kind {
                     EditorTabKind::Diff {
                         compared: Some(c), ..
                     } => Some(c.scope()),
-                    _ => scope.map(|(_, s)| s).unwrap_or_else(|| {
-                        let is_copy = state.read(cx).was_moved_or_split(&tab.id);
-                        self.diff_tabs
-                            .get(&(key.0.other(), key.1.clone()))
-                            .filter(|_| is_copy)
-                            .and_then(|v| v.read(cx).scope.clone())
-                    }),
+                    _ => match (pending, parked) {
+                        (Some((_, s)), _) => s,
+                        (None, Some(p)) => p.scope,
+                        (None, None) => {
+                            let is_copy = state.read(cx).was_moved_or_split(&tab.id);
+                            is_copy
+                                .then(|| {
+                                    self.diff_tabs
+                                        .get(&(key.0.other(), key.1.clone()))
+                                        .and_then(|v| v.read(cx).scope.clone())
+                                        .or_else(|| {
+                                            self.parked_diff_places
+                                                .get(&(key.0.other(), key.1.clone()))
+                                                .and_then(|p| p.scope.clone())
+                                        })
+                                })
+                                .flatten()
+                        }
+                    },
                 };
                 let (id, pid, res) = (tab.id.clone(), project_id.clone(), resource.clone());
+                let initial = DiffPlace {
+                    scope,
+                    split_mode: Some(split_mode),
+                };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
-                    cx.new(|cx| {
-                        let mut v =
-                            DiffTabView::new(state, side.at, id, pid, res, scope, window, cx);
-                        v.split_mode = split_mode;
-                        v
-                    })
+                    cx.new(|cx| DiffTabView::new(state, side.at, id, pid, res, initial, window, cx))
                 });
                 if side.is_active && self.focused_diff_tab.as_ref() != Some(&key) {
                     let focus = view.read(cx).focus.clone();

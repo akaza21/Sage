@@ -10,8 +10,8 @@ use sage_editor::{
     ABSENT_FINGERPRINT, CHUNKED_DISPLAY_LINE_BYTES, LARGE_FILE_DISABLE_HIGHLIGHT_BYTES,
     LARGE_FILE_MAX_LINE_BYTES, LargeFileProfile, MAX_SAFE_SINGLE_LINE_BYTES,
     chunk_long_lines_for_display, open_document_with_stat, read_disk_baseline, recovered_buffers,
-    save_direct, save_direct_with_before_swap_hook, snapshot_buffer, stat_disk_file,
-    version_to_replace,
+    save_direct, save_direct_with_before_swap_hook, save_direct_with_stat, snapshot_buffer,
+    stat_disk_file, version_to_replace,
 };
 use support::Fixture;
 
@@ -210,7 +210,13 @@ fn dirty_four_mib_reload_preserves_disk_baseline_and_stat_fast_path() {
         Some(stat_before)
     );
 
-    // Same-length overwrite with bumped mtime: stat fast-path must detect change without size growth.
+    // Identical stat skips full read on check; atomic same-length replace changes stat without
+    // relying on a 2s mtime bump and forces re-read.
+    let stat_same = stat_disk_file(&fixture.workspace, &resource)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stat_same, stat_before);
+
     let updated_text = format!(
         "fedcba9876543210\n{}",
         &baseline_text[baseline_line.len()..]
@@ -220,21 +226,51 @@ fn dirty_four_mib_reload_preserves_disk_baseline_and_stat_fast_path() {
         updated_bytes.len(),
         fs::metadata(&path).unwrap().len() as usize
     );
-    {
-        let mut f = OpenOptions::new().write(true).open(&path).unwrap();
-        f.write_all(updated_bytes.as_bytes()).unwrap();
-        let next_mtime = SystemTime::now() + Duration::from_secs(2);
-        f.set_modified(next_mtime).unwrap();
-    }
+    let staged = fixture.root.join("four_mib.next.tmp");
+    fs::write(&staged, updated_bytes.as_bytes()).unwrap();
+    fs::rename(&staged, &path).unwrap();
+
     let stat_after = stat_disk_file(&fixture.workspace, &resource)
         .unwrap()
         .unwrap();
     assert_eq!(stat_after.byte_len, stat_before.byte_len);
     assert_ne!(stat_before, stat_after);
+    let (reopened_after, reopened_stat) =
+        open_document_with_stat(&fixture.store, &fixture.workspace, &resource).unwrap();
+    assert_eq!(reopened_stat, Some(stat_after));
+    assert_eq!(reopened_after.disk.byte_len, stat_after.byte_len);
     let updated_baseline = read_disk_baseline(&fixture.workspace, &resource)
         .unwrap()
         .unwrap();
     assert_eq!(updated_baseline.content, updated_text);
+
+    // Clean unchanged save returns identical stat, then changed stat after save_direct_with_stat.
+    let clean_path = fixture.root.join("clean_stat.txt");
+    fs::write(&clean_path, "clean\n").unwrap();
+    let clean_res = fixture.resource("clean_stat.txt");
+    let clean_stat = stat_disk_file(&fixture.workspace, &clean_res)
+        .unwrap()
+        .unwrap();
+    let (unchanged, unchanged_stat) = save_direct_with_stat(
+        &fixture.store,
+        &fixture.workspace,
+        fixture.snapshot_request("clean_stat.txt", "clean\n"),
+    )
+    .unwrap();
+    assert_eq!(unchanged.outcome, "unchanged");
+    assert_eq!(unchanged_stat, Some(clean_stat));
+    let (saved, saved_stat) = save_direct_with_stat(
+        &fixture.store,
+        &fixture.workspace,
+        fixture.snapshot_request("clean_stat.txt", "dirty!\n"),
+    )
+    .unwrap();
+    assert_eq!(saved.outcome, "saved");
+    assert_ne!(saved_stat, Some(clean_stat));
+    assert_eq!(
+        stat_disk_file(&fixture.workspace, &clean_res).unwrap(),
+        saved_stat
+    );
 }
 
 #[test]

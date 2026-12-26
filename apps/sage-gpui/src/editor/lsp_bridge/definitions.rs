@@ -10,13 +10,14 @@ use gpui::{App, Entity, EntityId, Task};
 use gpui_base::input::RopeExt as _;
 use gpui_component::Rope;
 use lsp_types::{
-    DocumentChangeOperation, DocumentChanges, GotoDefinitionResponse, Hover, HoverContents,
-    Location, LocationLink, MarkedString, MarkupContent, MarkupKind, OneOf, Position, Range,
-    ShowDocumentParams, TextEdit, WorkspaceEdit,
+    CompletionItem, CompletionResponse, CompletionTextEdit, DocumentChangeOperation,
+    DocumentChanges, GotoDefinitionResponse, Hover, HoverContents, Location, LocationLink,
+    MarkedString, MarkupContent, MarkupKind, OneOf, Position, Range, ShowDocumentParams, TextEdit,
+    WorkspaceEdit,
 };
 use sage_domain::editor::TextEncoding;
 use sage_domain::resource::ResourceRef;
-use sage_lsp::{LSP_MAX_FILE_BYTES, canonical_uri_key, is_unc_or_device_path, uri_to_path};
+use sage_lsp::{LSP_MAX_FILE_BYTES, canonical_uri_key, uri_to_path_in_roots};
 
 pub(in crate::editor) struct MovedFile {
     pub(in crate::editor) project_id: String,
@@ -140,15 +141,7 @@ pub(crate) fn open_definition_target(
     {
         return false;
     }
-    let Ok(path) = uri_to_path(&p.uri) else {
-        return true;
-    };
-    if is_unc_or_device_path(&path) {
-        return true;
-    }
-    let line = p.selection.map(|r| r.start.line as usize + 1);
-    let uri = p.uri.clone();
-    let (pid, in_ws_res, is_lib) = {
+    let (pid, roots) = {
         let st = state.read(cx);
         let Some(pid) = st.active_project.as_ref().map(|pr| pr.id.clone()) else {
             return true;
@@ -163,12 +156,18 @@ pub(crate) fn open_definition_target(
                     .map(|path| (r.root_id.clone(), path))
             })
             .collect();
-        (
-            pid,
-            resolve_problem_resource(&roots, &uri),
-            is_library_definition_path(&path),
-        )
+        (pid, roots)
     };
+    let root_refs: Vec<&Path> = roots.iter().map(|(_, p)| p.as_path()).collect();
+    let Ok(path) = uri_to_path_in_roots(&p.uri, &root_refs) else {
+        return true;
+    };
+    let line = p.selection.map(|r| r.start.line as usize + 1);
+    let uri = p.uri.clone();
+    let (in_ws_res, is_lib) = (
+        resolve_problem_resource(&roots, &uri),
+        is_library_definition_path(&path),
+    );
     if let Some(res) = in_ws_res.as_ref().filter(|_| !is_lib) {
         let res = res.clone();
         state.update(cx, |st, cx| {
@@ -281,6 +280,74 @@ pub(crate) fn utf16_range_to_char_range(rope: &Rope, range: Range) -> Range {
         utf16_position_to_char_position(rope, &range.start),
         utf16_position_to_char_position(rope, &range.end),
     )
+}
+
+fn convert_completion_item_utf16(rope: &Rope, item: &mut CompletionItem) {
+    if let Some(edit) = &mut item.text_edit {
+        match edit {
+            CompletionTextEdit::Edit(te) => {
+                te.range = utf16_range_to_char_range(rope, te.range);
+            }
+            CompletionTextEdit::InsertAndReplace(ire) => {
+                ire.insert = utf16_range_to_char_range(rope, ire.insert);
+                ire.replace = utf16_range_to_char_range(rope, ire.replace);
+            }
+        }
+    }
+    if let Some(extra) = &mut item.additional_text_edits {
+        for te in extra {
+            te.range = utf16_range_to_char_range(rope, te.range);
+        }
+    }
+}
+
+pub(crate) fn convert_completion_utf16(
+    rope: &Rope,
+    mut resp: CompletionResponse,
+) -> CompletionResponse {
+    match &mut resp {
+        CompletionResponse::Array(items) => {
+            for item in items {
+                convert_completion_item_utf16(rope, item);
+            }
+        }
+        CompletionResponse::List(list) => {
+            for item in &mut list.items {
+                convert_completion_item_utf16(rope, item);
+            }
+        }
+    }
+    resp
+}
+
+pub(crate) fn prepare_code_action_edits(
+    rope: &Rope,
+    edits: Vec<TextEdit>,
+) -> Option<Vec<TextEdit>> {
+    let pos_key = |p: Position| (p.line, p.character);
+    let mut converted: Vec<(usize, TextEdit)> = edits
+        .into_iter()
+        .enumerate()
+        .map(|(idx, mut te)| {
+            te.range = utf16_range_to_char_range(rope, te.range);
+            (idx, te)
+        })
+        .collect();
+    if converted
+        .iter()
+        .any(|(_, te)| pos_key(te.range.start) > pos_key(te.range.end))
+    {
+        return None;
+    }
+    converted.sort_by_key(|(idx, te)| (pos_key(te.range.start), pos_key(te.range.end), *idx));
+    if converted
+        .windows(2)
+        .any(|pair| pos_key(pair[0].1.range.end) > pos_key(pair[1].1.range.start))
+    {
+        return None;
+    }
+    converted.reverse();
+    Some(converted.into_iter().map(|(_, te)| te).collect())
 }
 
 pub(crate) fn format_hover_markdown(mut hover: Hover) -> Hover {

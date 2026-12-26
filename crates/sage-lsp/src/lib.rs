@@ -13,6 +13,7 @@ mod download_github;
 mod download_http;
 pub mod error;
 pub mod lint;
+mod lint_parsers;
 pub mod manager;
 mod manager_lifecycle;
 mod manager_requests;
@@ -47,5 +48,5 @@ pub use manager_types::{
 };
 pub use uri::{
     canonical_uri_key, canonical_uri_str_key, is_unc_or_device_path, normalize_uri, path_to_uri,
-    uri_to_path,
+    path_to_uri_in_roots, uri_to_path, uri_to_path_in_roots,
 };

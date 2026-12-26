@@ -23,7 +23,7 @@ use super::ui::{
     card_row, card_section, chevron_button, divider, linear_card, muted_text, row_title,
     status_badge, subtle_action_button, switch_control,
 };
-use crate::runtime::{LspCatalogEntry, LspRuntime, LspRuntimeEvent, classify_lsp_event};
+use crate::runtime::{LspCatalogEntry, LspRuntime, LspRuntimeEvent};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -44,18 +44,25 @@ impl EditorLanguagesView {
         cx: &mut Context<Self>,
     ) -> Self {
         let rt = state.read(cx).runtime.clone();
+        rt.lsp().refresh_installed_async(true);
+        let mut rx = rt.lsp().subscribe();
         let watcher = cx.spawn(async move |this, cx| {
-            let mut rx = rt.lsp().subscribe();
-            while let Ok(ev) = rx.recv().await {
-                let hit = classify_lsp_event(&ev).0
-                    || matches!(
+            loop {
+                let hit = match rx.recv().await {
+                    Ok(ev) => matches!(
                         ev,
-                        LspRuntimeEvent::ServerStarting { .. }
+                        LspRuntimeEvent::Lsp(_)
+                            | LspRuntimeEvent::LintUpdated(..)
+                            | LspRuntimeEvent::ServerError(..)
+                            | LspRuntimeEvent::ServerStarting { .. }
                             | LspRuntimeEvent::DownloadProgress { .. }
                             | LspRuntimeEvent::DownloadFinished { .. }
                             | LspRuntimeEvent::OverridesChanged
                             | LspRuntimeEvent::StatsUpdated
-                    );
+                    ),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => true,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
                 if hit && this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
@@ -356,6 +363,9 @@ impl Render for EditorLanguagesView {
                 LspRuntime::mode_from_editor_settings(&st.editor_settings),
             )
         };
+        if let Some(root) = ws.as_deref() {
+            rt.lsp().sync_workspace_mode(root, mode);
+        }
         let mut card = linear_card(pal);
         for (idx, spec) in catalog().iter().enumerate() {
             if idx > 0 {
@@ -373,7 +383,7 @@ impl Render for EditorLanguagesView {
         card_section(
             "Language Tools",
             Some(
-                "Language servers stay at 0 B until started. Build-running linters require per-project opt-in.",
+                "Language servers stay at 0 B until started. Build-running linters require per-project opt-in for the current session.",
             ),
             card,
             pal,

@@ -35,6 +35,7 @@ pub(super) fn spawn_folder_watch(
     path: PathBuf,
     cancel: Arc<WatchCancel>,
     threads: Arc<ThreadCounter>,
+    _incomplete: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     deliver: impl FnMut(String, u32) + Send + 'static,
     failed: impl FnOnce() + Send + 'static,
 ) -> Result<(), WorkspaceNotifyError> {

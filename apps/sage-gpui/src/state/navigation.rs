@@ -1,9 +1,12 @@
 //! Chat navigation, Back/Forward history, cross-project selection, 2-chat split reducer,
 //! and Done/Undo archive transitions.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use gpui::{App, Context, Entity};
+use gpui::{App, Context, Entity, EntityId};
+use sage_core::sync::lock;
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
@@ -163,27 +166,34 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    pub(crate) fn open_new_folder_async(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+    pub fn open_new_folder_async(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         let (from_surface, attach_private, shown) = self.open_folder_context();
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
         let generation = self.project_switch_gen;
         let rt = self.runtime.clone();
+        let ticket = Arc::new(rt.begin_project_switch());
+        let ticket_bg = Arc::clone(&ticket);
         let attach = attach_private.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let _keep_in_flight = ticket;
             let folder_bg = folder.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { create_project_and_attach(&rt, &folder_bg, attach.as_deref()) })
+                .spawn(async move {
+                    rt.open_folder_if_current(&folder_bg, attach.as_deref(), &ticket_bg)
+                })
                 .await;
             let _ = this.update(cx, |state, cx| {
-                if state.project_switch_gen == generation {
+                if state.project_switch_gen == generation
+                    && let Some(res) = result.transpose()
+                {
                     state.finish_open_new_folder(
                         &folder,
                         from_surface,
                         attach_private,
                         shown.as_deref(),
-                        result,
+                        res,
                         cx,
                     );
                     cx.notify();
@@ -201,7 +211,11 @@ impl WorkbenchState {
         let (from_surface, attach_private, shown) = self.open_folder_context();
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
         cx.notify();
-        let result = create_project_and_attach(&self.runtime, folder, attach_private.as_deref());
+        let ticket = self.runtime.begin_project_switch();
+        let result = self
+            .runtime
+            .open_folder_if_current(folder, attach_private.as_deref(), &ticket)
+            .transpose()?;
         self.finish_open_new_folder(
             folder,
             from_surface,
@@ -276,8 +290,10 @@ impl WorkbenchState {
         let Some(undo) = self.undo_archive.take() else {
             return;
         };
-        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
-        let generation = self.project_switch_gen;
+        let entity_id = cx.entity_id();
+        let restore_gen = next_archive_restore_gen(entity_id);
+        let switch_gen = self.project_switch_gen;
+        let started_during_switch = self.runtime.has_project_switch_in_flight();
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -288,12 +304,19 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
-                if state.project_switch_gen != generation {
+                if current_archive_restore_gen(entity_id) != restore_gen {
                     return;
                 }
                 match res {
                     Ok((snap, title)) => {
-                        state.apply_bootstrap_snapshot_with_cx(snap, None, cx);
+                        let switch_in_flight = state.runtime.has_project_switch_in_flight();
+                        if !switch_in_flight {
+                            if started_during_switch || state.project_switch_gen != switch_gen {
+                                state.reload_bootstrap_async(None, cx);
+                            } else {
+                                state.apply_bootstrap_snapshot_with_cx(snap, None, cx);
+                            }
+                        }
                         state.push_toast(format!("Restored {title}"), false);
                     }
                     Err(err) => {
@@ -346,16 +369,22 @@ impl WorkbenchState {
     }
 }
 
-fn create_project_and_attach(
-    runtime: &crate::runtime::BackendRuntime,
-    folder: &Path,
-    attach_chat_id: Option<&str>,
-) -> sage_core::error::AppResult<(sage_domain::project::BootstrapSnapshot, Option<String>)> {
-    let snap = runtime.create_project(folder)?;
-    let new_pid = snap.project.as_ref().map(|p| p.id.clone());
-    if let (Some(cid), Some(pid)) = (attach_chat_id, new_pid.as_deref()) {
-        let _ = runtime.set_private_chat_project(cid, Some(pid));
-        return Ok((runtime.bootstrap()?, new_pid));
+static ARCHIVE_RESTORE_GENS: std::sync::LazyLock<Mutex<HashMap<EntityId, u64>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn next_archive_restore_gen(entity_id: EntityId) -> u64 {
+    let mut gens = lock(&ARCHIVE_RESTORE_GENS);
+    if gens.len() >= 64 && !gens.contains_key(&entity_id) {
+        gens.clear();
     }
-    Ok((snap, new_pid))
+    let next = gens.get(&entity_id).copied().unwrap_or(0).wrapping_add(1);
+    gens.insert(entity_id, next);
+    next
+}
+
+fn current_archive_restore_gen(entity_id: EntityId) -> u64 {
+    lock(&ARCHIVE_RESTORE_GENS)
+        .get(&entity_id)
+        .copied()
+        .unwrap_or(0)
 }

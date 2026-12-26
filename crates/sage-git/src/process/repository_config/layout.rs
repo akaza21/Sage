@@ -41,6 +41,8 @@ pub(in crate::process) struct AdmittedRepository {
     pub(in crate::process) transport_refusal: Option<String>,
     /// Line ending settings of the person that this repository leaves open.
     pub(super) line_endings: Vec<String>,
+    /// Whether repository/user config wants boolean `core.fsmonitor=true`.
+    pub(in crate::process) wants_fsmonitor: bool,
     /// Whether boolean `core.fsmonitor=true` is admitted for this repository.
     pub(in crate::process) allow_fsmonitor: bool,
 }
@@ -104,6 +106,7 @@ pub(super) fn resolve(
                 parallel: None,
                 transport_refusal: None,
                 line_endings: Vec::new(),
+                wants_fsmonitor: false,
                 allow_fsmonitor: false,
             },
             watched,

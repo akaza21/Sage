@@ -9,14 +9,8 @@ use std::{
 use sage_core::error::{AppError, AppResult};
 use uuid::Uuid;
 
-use crate::{
-    content::{canonicalize_editor_content, fingerprint},
-    persistence::EditorPersistence,
-};
-use sage_domain::{
-    editor::{DocumentVersion, PersistedEditorBuffer, TextEncoding},
-    resource::ResourceRef,
-};
+use crate::content::{canonicalize_editor_content, fingerprint};
+use sage_domain::editor::{DocumentVersion, PersistedEditorBuffer, TextEncoding};
 use sage_workspace::{
     MAX_EDITABLE_BYTES, RootIdentity, Workspace, decode_text, detect_line_ending, leaf_identity,
     open_workspace_text_file,
@@ -83,7 +77,9 @@ pub(super) fn read_disk_document_with_stat(
     let file = open_when_free(workspace.root(), workspace.root_identity(), path, None)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return Err(AppError::InvalidRequest("resource is not a file".into()));
+        return Err(AppError::InvalidRequest(
+            "resource is not a regular file".into(),
+        ));
     }
     if metadata.len() > MAX_EDITABLE_BYTES {
         return Err(oversize_error());
@@ -115,7 +111,9 @@ pub(super) fn is_not_found(error: &AppError) -> bool {
 fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return Err(AppError::InvalidRequest("resource is not a file".into()));
+        return Err(AppError::InvalidRequest(
+            "resource is not a regular file".into(),
+        ));
     }
     if metadata.len() > MAX_EDITABLE_BYTES {
         return Err(oversize_error());
@@ -332,19 +330,6 @@ pub(super) fn ensure_path_names(
         Some(expected),
     )?;
     Ok(())
-}
-
-pub(super) fn cleanup_failed_save(
-    store: &dyn EditorPersistence,
-    project_id: &str,
-    resource: &ResourceRef,
-    parent: &HeldParent,
-    temp_name: &str,
-) {
-    let removed = parent.remove(temp_name);
-    if removed.is_ok() || removed.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
-        let _ = store.clear_editor_pending_temp(project_id, resource);
-    }
 }
 
 pub(super) fn modified_at_millis(metadata: &fs::Metadata) -> Option<u64> {

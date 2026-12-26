@@ -1,12 +1,14 @@
 //! What the saved editor options mean for the code on screen.
 
-use std::cell::RefCell;
-use std::hash::{Hash as _, Hasher};
+use std::cell::{Cell, RefCell};
+use std::hash::Hasher;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use gpui::{
-    AnyElement, App, Context, Empty, Hsla, IntoElement as _, Pixels, SharedString, Window, px,
+    AnyElement, App, Context, Empty, Entity, Hsla, IntoElement as _, Pixels, SharedString, Window,
+    px,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::Rope;
@@ -113,6 +115,10 @@ fn installed_font(choice: &str, cx: &App) -> Option<&'static str> {
         .then_some(family)
 }
 
+pub(super) fn rope_eq(a: &Rope, b: &Rope) -> bool {
+    a.len() == b.len() && *a == *b
+}
+
 pub(super) fn rope_eq_str(rope: &Rope, other: &str) -> bool {
     if rope.len() != other.len() {
         return false;
@@ -148,49 +154,11 @@ pub(super) fn inspect_rope_after_edit(
     inspect_rope_large_file(new_rope, max_line)
 }
 
-const LARGE_ROPE_HASH_WINDOW_BYTES: usize = 16 * 1024;
-
-fn hash_rope_window(rope: &Rope, start: usize, hasher: &mut impl Hasher) {
-    let end = start
-        .saturating_add(LARGE_ROPE_HASH_WINDOW_BYTES)
-        .min(rope.len());
-    if start >= end {
-        return;
-    }
-    let (chunks, chunk_start) = rope.chunks_at(start);
-    let (mut skip, mut left) = (start - chunk_start, end - start);
-    for chunk in chunks {
-        let bytes = &chunk.as_bytes()[std::mem::take(&mut skip)..];
-        let take = bytes.len().min(left);
-        bytes[..take].hash(hasher);
-        left -= take;
-        if left == 0 {
-            break;
-        }
-    }
-}
-
 pub(super) fn hash_rope(rope: &Rope) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let len = rope.len();
-    len.hash(&mut hasher);
-    if len <= LARGE_FILE_DISABLE_HIGHLIGHT_BYTES {
-        for chunk in rope.chunks() {
-            chunk.as_bytes().hash(&mut hasher);
-        }
-    } else {
-        rope.lines_len().hash(&mut hasher);
-        hash_rope_window(rope, 0, &mut hasher);
-        hash_rope_window(
-            rope,
-            (len / 2).saturating_sub(LARGE_ROPE_HASH_WINDOW_BYTES / 2),
-            &mut hasher,
-        );
-        hash_rope_window(
-            rope,
-            len.saturating_sub(LARGE_ROPE_HASH_WINDOW_BYTES),
-            &mut hasher,
-        );
+    hasher.write_usize(rope.len());
+    for chunk in rope.chunks() {
+        hasher.write(chunk.as_bytes());
     }
     hasher.finish()
 }
@@ -257,7 +225,7 @@ pub(super) struct MarksLaneCache {
 #[derive(PartialEq)]
 pub(super) struct MarksCacheKey {
     pub(super) doc_revision: u64,
-    pub(super) changes_len: usize,
+    pub(super) changes_revision: u64,
     pub(super) find_ptr: usize,
     pub(super) find_len: usize,
     pub(super) find_first: Option<usize>,
@@ -274,6 +242,61 @@ pub(super) struct BinnedMark {
     pub(super) top_offset_px: f32,
     pub(super) height_px: f32,
     pub(super) color: Hsla,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LiveHistoryOp {
+    Undo,
+    Redo,
+}
+
+pub(super) fn drop_editor_syntax_tree(
+    editor: &Entity<EditorState>,
+    lang: &'static str,
+    cx: &mut App,
+) {
+    editor.update(cx, |ed, cx| {
+        if ed.display_map().folded_ranges().is_empty() {
+            ed.set_highlighter(lang, cx);
+        }
+    });
+}
+
+pub(super) fn schedule_history_fallback<V: 'static>(
+    editor: &Entity<EditorState>,
+    pending_op: Rc<Cell<Option<LiveHistoryOp>>>,
+    op: LiveHistoryOp,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    apply: impl FnOnce(&mut V, LiveHistoryOp, &mut Window, &mut Context<V>) + 'static,
+) {
+    let before = editor.read(cx).text().clone();
+    pending_op.set(Some(op));
+    let editor = editor.clone();
+    cx.defer_in(window, move |this, window, cx| {
+        let cur = editor.read(cx).text();
+        if cur.len() != before.len() || *cur != before {
+            return;
+        }
+        pending_op.set(None);
+        apply(this, op, window, cx);
+    });
+}
+
+pub(super) fn apply_parked_to_editor(
+    editor: &Entity<EditorState>,
+    next_rope: &Rope,
+    cursor: usize,
+    scroll: f64,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    editor.update(cx, |ed, cx| {
+        ed.set_value(next_rope.to_string(), window, cx);
+        let pos = cursor.min(ed.text().len());
+        ed.set_selected_range(pos..pos, cx);
+        ed.set_scroll_y_f64(scroll, cx);
+    });
 }
 
 pub(super) struct DiskSyncOutcome {

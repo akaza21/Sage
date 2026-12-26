@@ -12,7 +12,7 @@ const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const TEXT_OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
-pub(crate) const DOWNLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const DOWNLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(1800);
 pub(crate) const MAX_CHECKSUM_BYTES: usize = 512 * 1024;
 
 pub(crate) fn dl_err(detail: impl Into<String>) -> LspError {

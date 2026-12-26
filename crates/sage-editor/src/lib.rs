@@ -28,6 +28,6 @@ pub use rebase::rebase_buffer;
 pub use replace::{
     DiskReplace, ReplaceSource, read_for_replace, replace_on_disk, replaced_file_text,
 };
-pub use save::{recover_pending_saves, recovered_buffers, save_document};
+pub use save::{recover_pending_saves, recovered_buffers};
 pub use save_direct::{save_direct, save_direct_with_before_swap_hook, save_direct_with_stat};
 pub use untitled::{keep_untitled, open_untitled};

@@ -85,17 +85,6 @@ pub(super) fn external_change_conflict() -> EditorConflict {
     }
 }
 
-pub(super) fn conflict_result(
-    resource: ResourceRef,
-    disk: Option<DiskDocument>,
-    buffer: PersistedEditorBuffer,
-) -> EditorSaveResult {
-    EditorSaveResult {
-        outcome: "conflict".into(),
-        document: buffered_document(resource, disk, buffer),
-    }
-}
-
 pub(super) fn deleted_document(resource: ResourceRef) -> EditorDocument {
     EditorDocument {
         resource,

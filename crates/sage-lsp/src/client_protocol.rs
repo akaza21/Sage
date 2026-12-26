@@ -49,7 +49,7 @@ pub(crate) fn client_capabilities() -> ClientCapabilities {
             }),
             completion: Some(CompletionClientCapabilities {
                 completion_item: Some(CompletionItemCapability {
-                    snippet_support: Some(true),
+                    snippet_support: Some(false),
                     documentation_format: Some(vec![MarkupKind::Markdown, MarkupKind::PlainText]),
                     ..Default::default()
                 }),

@@ -167,6 +167,7 @@ impl Probe {
                     } else {
                         global_fsmonitor
                     };
+                    repository.wants_fsmonitor = wants_fsmonitor;
                     repository.allow_fsmonitor = if wants_fsmonitor && cfg!(windows) {
                         fsmonitor_daemon_listening(root, authority, &repository).await?
                     } else {
@@ -228,7 +229,7 @@ fn has_config_key(listing: &[u8], key: &[u8]) -> bool {
         .any(|listed| listed.eq_ignore_ascii_case(key))
 }
 
-async fn fsmonitor_daemon_listening(
+pub(super) async fn fsmonitor_daemon_listening(
     root: &Path,
     authority: Option<&GitRootAuthority>,
     repository: &AdmittedRepository,

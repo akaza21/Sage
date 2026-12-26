@@ -18,7 +18,7 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 use super::active_code::resolve_doc_target;
 use super::code_options::{
     LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_and_chunk_display, inspect_rope_after_edit,
-    rope_eq_str,
+    rope_eq, rope_eq_str,
 };
 use super::code_tab::CodeTabView;
 use super::code_tab_follow::changed_ranges_rope;
@@ -299,8 +299,12 @@ impl CodeDocument {
         }));
     }
 
+    pub(super) const fn is_display_locked(&self) -> bool {
+        self.large_file.chunked_single_line || self.display_override.is_some()
+    }
+
     pub(super) const fn is_edit_locked(&self) -> bool {
-        self.read_only || self.large_file.chunked_single_line || self.display_override.is_some()
+        self.read_only || self.is_display_locked()
     }
 
     pub(super) fn edit(
@@ -310,7 +314,11 @@ impl CodeDocument {
         history: HistoryUpdate,
         cx: &mut Context<Self>,
     ) {
-        if self.loading || self.is_edit_locked() {
+        if self.loading
+            || self.read_only
+            || (self.is_display_locked() && history != HistoryUpdate::None)
+            || rope_eq(&self.text.0, &text)
+        {
             return;
         }
         let ranges = (history != HistoryUpdate::None
@@ -364,37 +372,8 @@ impl CodeDocument {
         self.keep_copy_soon(cx);
     }
 
-    pub(super) fn follow_moved_file(
-        &mut self,
-        tab_id: String,
-        resource: ResourceRef,
-        cx: &mut Context<Self>,
-    ) {
-        if self.resource == resource {
-            return;
-        }
-        self.tab_id = tab_id;
-        let old = std::mem::replace(&mut self.resource, resource);
-        self.lsp.close();
-        self.lsp_gen.fetch_add(1, Ordering::AcqRel);
-        self.disk_sync_task = None;
-        self.sync_lsp_loaded(false, cx);
-        self.read_symbols(cx);
-        self.refresh_git_gutter(cx);
-        if self.loading || self.load_error.is_some() {
-            return self.spawn_load_document(cx);
-        }
-        if !self.saving {
-            self.forget_stored_text(old, cx);
-            self.keep_copy_soon(cx);
-            if self.conflict.take().is_some() && !std::mem::take(&mut self.is_deleted) {
-                self.save(SaveReason::Asked, cx);
-            }
-        }
-    }
-
     pub(super) const fn can_save(&self) -> bool {
-        !self.is_edit_locked() && self.dirty && !self.saving && self.load_error.is_none()
+        !self.read_only && self.dirty && !self.saving && self.load_error.is_none()
     }
 
     pub(super) fn save_now(&mut self, cx: &mut Context<Self>) {
@@ -406,7 +385,7 @@ impl CodeDocument {
     }
 
     fn save_user_initiated(&mut self, reason: SaveReason, cx: &mut Context<Self>) {
-        if !self.is_edit_locked() {
+        if !self.read_only {
             self.lsp.mark_awaiting_save();
             self.disk_sync_task = None;
             self.save(reason, cx);

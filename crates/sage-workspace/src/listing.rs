@@ -101,7 +101,7 @@ impl Workspace {
             .max_entries
             .unwrap_or(MAX_DIRECTORY_ENTRIES)
             .min(MAX_DIRECTORY_ENTRIES);
-        let mut heap: BinaryHeap<RankedEntry> = BinaryHeap::with_capacity(cap);
+        let mut heap: BinaryHeap<RankedEntry> = BinaryHeap::with_capacity(cap.min(256));
         let mut admitted = 0_usize;
         let mut truncated = false;
 

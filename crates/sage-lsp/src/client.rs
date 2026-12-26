@@ -21,10 +21,11 @@ use crate::spawn::{ContainedProcess, spawn_stdio_server};
 use crate::transport::{
     IncomingMessage, RpcId, StdioTransport, encode_notification, encode_request, encode_response,
 };
-use crate::uri::path_to_uri;
+use crate::uri::path_to_uri_in_roots;
 
 const DEFAULT_INIT_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_RPC_TIMEOUT: Duration = Duration::from_secs(2);
+const SEND_FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 const EXIT_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
@@ -101,7 +102,7 @@ impl LspClient {
         init_options: Option<Value>,
         diagnostics_tx: Option<mpsc::Sender<PublishedDiagnostics>>,
     ) -> Result<Self> {
-        let root_uri = path_to_uri(workspace_root)?;
+        let root_uri = path_to_uri_in_roots(workspace_root, &[workspace_root])?;
         let folder_name = workspace_root
             .file_name()
             .and_then(|s| s.to_str())
@@ -350,10 +351,16 @@ impl LspClient {
     pub async fn shutdown(&self) {
         self.closed.store(true, Ordering::Release);
         self.closed_notify.notify_waiters();
-        let _: Result<Value> = self
-            .request("shutdown", &Value::Null, SHUTDOWN_RPC_TIMEOUT, None)
-            .await;
-        let _ = self.notify::<Value>("exit", None).await;
+        let _ = tokio::time::timeout(SHUTDOWN_RPC_TIMEOUT, async {
+            if self
+                .request::<_, Value>("shutdown", &Value::Null, SHUTDOWN_RPC_TIMEOUT, None)
+                .await
+                .is_ok()
+            {
+                let _ = self.notify::<Value>("exit", None).await;
+            }
+        })
+        .await;
         self.reap_handles(EXIT_GRACE).await;
     }
 
@@ -385,12 +392,21 @@ impl LspClient {
         let Some(tx) = tx else {
             return Err(LspError::TransportClosed);
         };
-        if tx.send(frame).await.is_err() {
-            self.closed.store(true, Ordering::Release);
-            self.closed_notify.notify_waiters();
-            return Err(LspError::TransportClosed);
+        match tokio::time::timeout(SEND_FRAME_TIMEOUT, tx.send(frame)).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => {
+                self.closed.store(true, Ordering::Release);
+                self.closed_notify.notify_waiters();
+                Err(LspError::TransportClosed)
+            }
+            Err(_) => {
+                self.closed.store(true, Ordering::Release);
+                self.closed_notify.notify_waiters();
+                Err(LspError::Timeout {
+                    secs: SEND_FRAME_TIMEOUT.as_secs(),
+                })
+            }
         }
-        Ok(())
     }
 }
 

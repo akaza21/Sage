@@ -220,6 +220,24 @@ pub(super) fn repository_state(inside: &str) -> bool {
                     .get(..prefix.len())
                     .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
             })
+        || is_worktree_state(inside)
+}
+
+fn is_worktree_state(inside: &str) -> bool {
+    let Some(rest) = inside
+        .get(..10)
+        .filter(|head| head.eq_ignore_ascii_case("worktrees/"))
+        .map(|_| &inside[10..])
+    else {
+        return false;
+    };
+    let Some((worktree, leaf)) = rest.split_once('/') else {
+        return false;
+    };
+    !worktree.is_empty()
+        && ["gitdir", "HEAD", "locked"]
+            .iter()
+            .any(|name| leaf.eq_ignore_ascii_case(name))
 }
 
 fn is_named(relative: &str, name: &str) -> bool {

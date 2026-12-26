@@ -6,16 +6,19 @@ use std::time::Duration;
 
 use lsp_types::{DiagnosticSeverity, Uri};
 use sage_core::sync::lock;
-use sage_lsp::catalog::archive_format_for_url;
+use sage_lsp::uri::workspace_root_key;
 use sage_lsp::{
-    ArchiveFormat, LspActivationMode, LspDownloadProgress, LspEvent, LspManager, LspPaths,
-    ServerId, ServerKey, StoredDiagnostic, canonical_uri_key, path_to_uri, uri_to_path,
+    DiagnosticSource, LspActivationMode, LspDownloadProgress, LspEvent, LspManager, LspPaths,
+    ServerId, ServerKey, StoredDiagnostic, canonical_uri_key, path_to_uri_in_roots,
+    uri_to_path_in_roots,
 };
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use super::super::BackendEvent;
 use super::MAX_PROBLEMS_ROWS;
-use super::snapshot::{LspUiSnapshot, update_snapshot};
+use super::snapshot::{
+    LspUiSnapshot, ProbeGate, collect_installed_map, record_workspace_mode, update_snapshot,
+};
 
 const RSS_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -91,7 +94,11 @@ pub(super) fn spawn_manager_event_loop(
                         }
                         let _ = tx.send(LspRuntimeEvent::Lsp(ev));
                     }
-                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Lagged(_)) => {
+                        let live = mgr.live_servers().await;
+                        update_snapshot(&snap, |s| s.live_servers = live);
+                        let _ = tx.send(LspRuntimeEvent::StatsUpdated);
+                    }
                     Err(RecvError::Closed) => break,
                 },
                 _ = ticker.tick() => {
@@ -107,68 +114,6 @@ pub(super) fn spawn_manager_event_loop(
             }
         }
     });
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "install helper coordinates snapshot, cancellation, paths, and event channels"
-)]
-pub(super) fn run_install_blocking(
-    id: ServerId,
-    paths: &LspPaths,
-    cancel: &Arc<AtomicBool>,
-    snapshot: &Arc<Mutex<Arc<LspUiSnapshot>>>,
-    downloads: &Mutex<HashMap<ServerId, Arc<AtomicBool>>>,
-    events_tx: &broadcast::Sender<LspRuntimeEvent>,
-    custom_path: Option<&str>,
-    work: impl FnOnce(
-        &LspPaths,
-        &Arc<AtomicBool>,
-        &mut dyn FnMut(LspDownloadProgress),
-    ) -> sage_lsp::Result<PathBuf>,
-) {
-    let mut emit = |p: LspDownloadProgress| {
-        update_snapshot(snapshot, |s| {
-            if let Some(st) = s.downloads.get_mut(&id) {
-                st.progress = Some(p.clone());
-            }
-        });
-        let _ = events_tx.send(LspRuntimeEvent::DownloadProgress(id, p));
-    };
-    let res = work(paths, cancel, &mut emit).map_err(|err| err.to_string());
-    let installed = super::snapshot::resolve_installed_pair(id, paths, custom_path);
-    update_snapshot(snapshot, |s| {
-        s.installed.insert(id, installed);
-        if let Some(st) = s.downloads.get_mut(&id) {
-            (st.downloading, st.error) = (false, res.as_ref().err().cloned());
-        }
-    });
-    lock(downloads).remove(&id);
-    let _ = events_tx.send(LspRuntimeEvent::DownloadFinished(id, res));
-}
-
-pub(super) async fn stop_all_for_server(mgr: &LspManager, id: ServerId) {
-    let live = mgr.live_servers().await;
-    for info in live {
-        if info.key.server_id == id {
-            let _ = mgr.stop_server(&info.key.workspace_root, id).await;
-        }
-    }
-}
-
-pub(super) fn stop_server_id_blocking(
-    tokio: &tokio::runtime::Handle,
-    mgr: &Arc<LspManager>,
-    id: ServerId,
-    timeout: Duration,
-) {
-    let (h, m) = (tokio.clone(), Arc::clone(mgr));
-    let _ = std::thread::spawn(move || {
-        h.block_on(async {
-            let _ = tokio::time::timeout(timeout, stop_all_for_server(&m, id)).await;
-        })
-    })
-    .join();
 }
 
 pub(super) async fn run_linters_for_file(
@@ -207,24 +152,6 @@ pub(super) async fn run_linters_for_file(
     }
 }
 
-pub(super) fn detect_archive_format(url: &str, fallback: ArchiveFormat) -> ArchiveFormat {
-    let lower = url
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(url)
-        .to_ascii_lowercase();
-    if lower.ends_with(".zip")
-        || lower.ends_with(".tar.gz")
-        || lower.ends_with(".tgz")
-        || lower.ends_with(".gz")
-        || lower.ends_with(".exe")
-    {
-        archive_format_for_url(url)
-    } else {
-        fallback
-    }
-}
-
 pub fn filter_diagnostics(
     items: Vec<StoredDiagnostic>,
     sev: ProblemSeverityFilter,
@@ -250,9 +177,14 @@ pub fn resolve_problem_resource(
     roots: &[(String, PathBuf)],
     uri: &Uri,
 ) -> Option<sage_domain::resource::ResourceRef> {
-    let (target_key, target_path) = (canonical_uri_key(uri), uri_to_path(uri).ok());
+    let root_refs: Vec<&Path> = roots.iter().map(|(_, p)| p.as_path()).collect();
+    let (target_key, target_path) = (
+        canonical_uri_key(uri),
+        uri_to_path_in_roots(uri, &root_refs).ok(),
+    );
     roots.iter().find_map(|(root_id, root_path)| {
-        let prefix = canonical_uri_key(&path_to_uri(root_path).ok()?);
+        let prefix =
+            canonical_uri_key(&path_to_uri_in_roots(root_path, &[root_path.as_path()]).ok()?);
         let rest = target_key
             .strip_prefix(prefix.trim_end_matches('/'))?
             .strip_prefix('/')?;
@@ -268,14 +200,115 @@ pub fn resolve_problem_resource(
     })
 }
 
-pub fn classify_lsp_event(ev: &LspRuntimeEvent) -> (bool, bool) {
-    (
-        matches!(
-            ev,
-            LspRuntimeEvent::Lsp(_)
-                | LspRuntimeEvent::LintUpdated(..)
-                | LspRuntimeEvent::ServerError(..)
-        ),
-        matches!(ev, LspRuntimeEvent::Lsp(LspEvent::ServerStarted { .. })),
-    )
+pub fn classify_lsp_event(
+    ev: &LspRuntimeEvent,
+    started: &mut Vec<ServerKey>,
+    stopped: &mut Vec<ServerKey>,
+) -> (bool, bool) {
+    let sync = matches!(
+        ev,
+        LspRuntimeEvent::Lsp(_)
+            | LspRuntimeEvent::LintUpdated(..)
+            | LspRuntimeEvent::ServerError(..)
+            | LspRuntimeEvent::OverridesChanged
+    );
+    let mut syms = false;
+    match ev {
+        LspRuntimeEvent::Lsp(LspEvent::ServerStarted { key }) => {
+            syms = true;
+            started.push(key.clone());
+        }
+        LspRuntimeEvent::Lsp(
+            LspEvent::ServerStopped { key } | LspEvent::ServerError { key, .. },
+        )
+        | LspRuntimeEvent::ServerError(key, _) => stopped.push(key.clone()),
+        _ => {}
+    }
+    (sync, syms)
+}
+
+pub(super) fn sync_mode_impl(
+    mgr: &Arc<LspManager>,
+    snap: &Arc<Mutex<Arc<LspUiSnapshot>>>,
+    modes: &Mutex<HashMap<String, LspActivationMode>>,
+    tx: &broadcast::Sender<LspRuntimeEvent>,
+    tokio: &tokio::runtime::Handle,
+    ws: &Path,
+    mode: LspActivationMode,
+) {
+    let Some(prev) = record_workspace_mode(modes, ws, mode) else {
+        return;
+    };
+    let ws_key = workspace_root_key(ws);
+    if mode == LspActivationMode::Off {
+        mgr.clear_workspace_opt_ins_and_diagnostics(ws);
+        update_snapshot(snap, |s| {
+            s.project_opt_ins.retain(|k| k.workspace_key != ws_key)
+        });
+        let live: Vec<_> = lock(snap)
+            .live_servers
+            .iter()
+            .filter(|i| i.key.workspace_key == ws_key)
+            .map(|i| i.key.clone())
+            .collect();
+        for key in live {
+            update_snapshot(snap, |s| {
+                s.starting.remove(&key);
+            });
+            let mgr = Arc::clone(mgr);
+            let k = key.clone();
+            tokio.spawn(async move {
+                drop(mgr.stop_server(&k.workspace_root, k.server_id).await);
+            });
+        }
+        let _ = tx.send(LspRuntimeEvent::OverridesChanged);
+    } else if mode == LspActivationMode::OnDemand && prev.is_some() {
+        let live = lock(snap).live_servers.clone();
+        for &id in ServerId::ALL {
+            if !mgr.can_run_linter(ws, id, mode) {
+                mgr.diagnostics()
+                    .clear_source_for_workspace(ws, DiagnosticSource::Lint(id));
+            }
+            let k = ServerKey::new(ws, id);
+            if !live.iter().any(|s| s.key == k) {
+                mgr.diagnostics()
+                    .clear_source_for_workspace(ws, DiagnosticSource::Lsp(id));
+            }
+        }
+        let _ = tx.send(LspRuntimeEvent::OverridesChanged);
+    }
+}
+
+pub(super) fn spawn_refresh_installed(
+    paths: &LspPaths,
+    snap: &Arc<Mutex<Arc<LspUiSnapshot>>>,
+    gate: &Arc<ProbeGate>,
+    tx: &broadcast::Sender<LspRuntimeEvent>,
+    tokio: &tokio::runtime::Handle,
+    force: bool,
+) {
+    if !gate.try_begin(force) {
+        return;
+    }
+    let (paths, snap, gate, tx) = (
+        paths.clone(),
+        Arc::clone(snap),
+        Arc::clone(gate),
+        tx.clone(),
+    );
+    tokio.spawn_blocking(move || {
+        let overrides = lock(&snap).overrides.clone();
+        let next = collect_installed_map(&paths, &overrides);
+        let mut changed = false;
+        update_snapshot(&snap, |s| {
+            if s.installed != next {
+                s.installed = next;
+                changed = true;
+            }
+        });
+        gate.finish();
+        if changed {
+            let _ = tx.send(LspRuntimeEvent::OverridesChanged);
+        }
+    });
 }

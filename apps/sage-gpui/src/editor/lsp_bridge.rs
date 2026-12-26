@@ -18,13 +18,13 @@ use gpui_base::input::{
 use gpui_component::Rope;
 use lsp_types::DiagnosticSeverity;
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_lsp::{CancelHandle, LspEvent, ServerKey};
+use sage_lsp::{CancelHandle, ServerKey};
 
 use self::definitions::{utf16_position_to_offset, utf16_range_to_char_range};
 pub(crate) use self::stream::LspDocStream;
 use super::{DocumentSymbol, document_symbols, symbols_from_lsp};
 use crate::editor::active_code::{LspDocTarget, attach_lsp_providers, clear_lsp_providers};
-use crate::runtime::{BackendRuntime, LspRuntimeEvent, classify_lsp_event};
+use crate::runtime::{BackendRuntime, classify_lsp_event};
 use crate::state::WorkbenchState;
 
 pub(crate) type CodeTabStateSig = (u64, u64, u64, u8, u8, bool, bool, bool);
@@ -138,30 +138,39 @@ impl LspTabState {
 pub(crate) fn spawn_lsp_watcher<T: 'static>(
     rt: BackendRuntime,
     cx: &mut Context<T>,
-    on_sync: impl Fn(&mut T, bool, &[ServerKey], &mut Context<T>) + 'static,
+    on_event: impl Fn(&mut T, bool, &[ServerKey], &[ServerKey], &mut Context<T>) + 'static,
 ) -> Task<()> {
     cx.spawn(async move |this, cx| {
         let mut rx = rt.lsp().subscribe();
-        let collect_stopped = |ev: &LspRuntimeEvent, stopped: &mut Vec<ServerKey>| match ev {
-            LspRuntimeEvent::Lsp(
-                LspEvent::ServerStopped { key } | LspEvent::ServerError { key, .. },
-            )
-            | LspRuntimeEvent::ServerError(key, _) => stopped.push(key.clone()),
-            _ => {}
-        };
-        while let Ok(ev) = rx.recv().await {
+        loop {
+            let mut started = Vec::new();
             let mut stopped = Vec::new();
-            let (mut sync, mut syms) = classify_lsp_event(&ev);
-            collect_stopped(&ev, &mut stopped);
-            while let Ok(more) = rx.try_recv() {
-                let (s, y) = classify_lsp_event(&more);
-                sync |= s;
-                syms |= y;
-                collect_stopped(&more, &mut stopped);
+            let (mut sync, mut syms) = match rx.recv().await {
+                Ok(ev) => classify_lsp_event(&ev, &mut started, &mut stopped),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    started.extend(rt.lsp().live_servers_sync().into_iter().map(|i| i.key));
+                    (true, true)
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            };
+            loop {
+                match rx.try_recv() {
+                    Ok(more) => {
+                        let (s, y) = classify_lsp_event(&more, &mut started, &mut stopped);
+                        sync |= s;
+                        syms |= y;
+                    }
+                    Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
+                        sync = true;
+                        syms = true;
+                        started.extend(rt.lsp().live_servers_sync().into_iter().map(|i| i.key));
+                    }
+                    Err(_) => break,
+                }
             }
             if sync
                 && this
-                    .update(cx, |v, cx| on_sync(v, syms, &stopped, cx))
+                    .update(cx, |v, cx| on_event(v, syms, &started, &stopped, cx))
                     .is_err()
             {
                 break;

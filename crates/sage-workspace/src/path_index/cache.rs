@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -12,6 +13,7 @@ use super::arena::PathArena;
 pub const MAX_CACHED_INDEX_PROJECTS: usize = 6;
 pub const MAX_CACHED_INDEX_BYTES: usize = 64 * 1024 * 1024;
 pub(super) const DEFAULT_IDLE_EVICT_AFTER: Duration = Duration::from_secs(180);
+pub(super) const UNWATCHED_TTL: Duration = Duration::from_secs(2);
 const MAX_FORGOTTEN_PROJECTS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +52,7 @@ impl ProjectIndex {
 
 pub(super) struct CachedProject {
     pub(super) index: Arc<ProjectIndex>,
+    pub(super) built_at: Instant,
     pub(super) last_used: Instant,
 }
 
@@ -59,6 +62,7 @@ pub(super) struct Slot {
     pub(super) forgotten: Vec<(String, u64)>,
     pub(super) focus: Option<(String, u64)>,
     pub(super) walks: Vec<(String, Arc<AtomicBool>)>,
+    pub(super) watched: BTreeSet<String>,
 }
 
 impl Slot {
@@ -69,7 +73,25 @@ impl Slot {
             forgotten: Vec::new(),
             focus: None,
             walks: Vec::new(),
+            watched: BTreeSet::new(),
         }
+    }
+
+    pub(super) fn set_watched(&mut self, project_id: &str, watched: bool) {
+        if watched {
+            self.watched.insert(project_id.to_owned());
+        } else {
+            self.watched.remove(project_id);
+        }
+    }
+
+    pub(super) fn is_stale(&self, entry: &CachedProject, now: Instant) -> bool {
+        Self::is_stale_in(&self.watched, entry, now)
+    }
+
+    fn is_stale_in(watched: &BTreeSet<String>, entry: &CachedProject, now: Instant) -> bool {
+        !watched.contains(&entry.index.inputs.project_id)
+            && now.saturating_duration_since(entry.built_at) >= UNWATCHED_TTL
     }
 
     pub(super) fn forgotten_since(&self, project_id: &str, ticket_epoch: u64) -> bool {
@@ -134,6 +156,7 @@ impl Slot {
         }
         self.projects.push(CachedProject {
             index,
+            built_at: now,
             last_used: now,
         });
         evicted.extend(self.enforce_caps());
@@ -164,8 +187,10 @@ impl Slot {
     ) -> Vec<Arc<ProjectIndex>> {
         let mut evicted = Vec::new();
         let mut kept = Vec::with_capacity(self.projects.len());
+        let watched = &self.watched;
         for entry in self.projects.drain(..) {
-            if now.saturating_duration_since(entry.last_used) >= max_idle {
+            let idle = now.saturating_duration_since(entry.last_used) >= max_idle;
+            if idle || Self::is_stale_in(watched, &entry, now) {
                 evicted.push(entry.index);
             } else {
                 kept.push(entry);

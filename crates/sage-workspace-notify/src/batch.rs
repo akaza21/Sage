@@ -387,16 +387,25 @@ mod tests {
 
     #[test]
     fn cancelling_emitter_under_concurrent_startup_never_loses_wakeup() {
-        for _ in 0..200 {
+        for iter in 0..500 {
             let sink = Arc::new(NoticeSink::default());
             let cancel = Arc::new(WatchCancel::new());
+            let (done_tx, done_rx) = mpsc::sync_channel(1);
             let emitter = std::thread::spawn({
                 let sink = Arc::clone(&sink);
                 let cancel = Arc::clone(&cancel);
-                move || sink.run_emitter(&cancel, || {}, |_, _| {})
+                move || {
+                    sink.run_emitter(&cancel, || {}, |_, _| {});
+                    let _ = done_tx.send(());
+                }
             });
-            std::thread::yield_now();
+            if iter % 2 == 0 {
+                std::thread::yield_now();
+            }
             cancel.cancel();
+            done_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("emitter lost wakeup on cancel");
             emitter.join().expect("emitter stops cleanly on cancel");
         }
     }

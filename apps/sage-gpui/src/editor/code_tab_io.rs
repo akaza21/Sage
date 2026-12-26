@@ -273,14 +273,22 @@ impl CodeDocument {
                 self.last_disk_stat = None;
                 let saved_text = SharedString::from(saved.document.buffer.content);
                 if saved_edit_seq == self.edit_seq && !rope_eq_str(&self.text, &saved_text) {
-                    self.text = DocumentRope(Rope::from(saved_text.as_ref()));
-                    self.undo_history.validate_or_clear(&self.text.0);
+                    let new_rope = Rope::from(saved_text.as_ref());
+                    let ranges =
+                        super::code_tab_follow::changed_ranges_rope(&self.text.0, &new_rope);
+                    self.undo_history
+                        .record_edit(&self.text.0, &new_rope, ranges);
+                    self.undo_history.break_coalescing();
+                    self.text = DocumentRope(new_rope);
                     self.loaded_shared = Some(saved_text.clone());
                     self.content_revision = self.content_revision.wrapping_add(1);
                     cx.emit(DocumentEvent::Edited {
                         source_view: cx.entity_id(),
                         revision: self.content_revision,
                     });
+                }
+                if saved_edit_seq == self.edit_seq {
+                    self.undo_history.stamp_tip(&self.text.0);
                 }
                 let is_typed_since = !rope_eq_str(&self.text, &saved_text);
                 self.saved_content = saved_text;

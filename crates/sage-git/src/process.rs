@@ -44,6 +44,8 @@ pub(crate) use repository_config::{AdmittedBoundary, exact_boundary as exact_rep
 pub(crate) use root_authority::GitRootAuthority;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{GitContainmentTestObservation, GitProcessTestHarness, GitReaperTestHandle};
+#[doc(hidden)]
+pub use turns::subscribe_lock_waiters;
 
 const INHERITED_ENV: &[&str] = &[
     "SSH_AUTH_SOCK",
@@ -137,7 +139,18 @@ async fn run_inner(
             "workspace root changed before Git access".into(),
         ));
     }
-    run_admitted(
+    let fsmonitor_active = repository.as_ref().is_some_and(|r| r.allow_fsmonitor);
+    let authority_for_retry = if fsmonitor_active {
+        root_authority
+            .as_ref()
+            .map(GitRootAuthority::try_clone)
+            .transpose()?
+    } else {
+        None
+    };
+    let policy_for_retry =
+        (fsmonitor_active && !policy.mutation && !policy.remote_transport).then(|| policy.clone());
+    let result = run_admitted(
         root,
         args,
         stdout_limit,
@@ -145,7 +158,31 @@ async fn run_inner(
         root_authority,
         repository.as_ref(),
     )
-    .await
+    .await;
+    if fsmonitor_active {
+        let failed = match &result {
+            Ok(output) => !output.status.success(),
+            Err(_) => true,
+        };
+        if failed {
+            let updated =
+                repository_config::reprobe_fsmonitor(root, authority_for_retry.as_ref()).await;
+            if let (Some(updated_repo), Some(retry_policy)) = (updated, policy_for_retry)
+                && !updated_repo.allow_fsmonitor
+            {
+                return run_admitted(
+                    root,
+                    args,
+                    stdout_limit,
+                    retry_policy,
+                    authority_for_retry,
+                    Some(&updated_repo),
+                )
+                .await;
+            }
+        }
+    }
+    result
 }
 
 fn git_program() -> &'static OsStr {

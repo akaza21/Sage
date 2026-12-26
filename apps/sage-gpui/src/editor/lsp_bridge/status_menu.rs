@@ -32,6 +32,7 @@ impl RenderOnce for LspStatusMenuOverlay {
             self.entry.spec.id,
             self.entry.spec.display_name,
         );
+        rt.lsp().refresh_installed_async(false);
         let installed = self.entry.installed_path.is_some();
         let (ws, mode, st_ent) = (self.ws, self.mode, self.state);
         let item = |key: &'static str,
