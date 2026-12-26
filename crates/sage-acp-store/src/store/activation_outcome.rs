@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
@@ -12,6 +12,7 @@ use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
     facts::{commit, entity_revision_from_i64, owner_params},
+    rows::{Rows, row},
     session_head::PENDING_CAPABILITIES_JSON,
     sessions::valid_digest,
     state::StoredName,
@@ -41,17 +42,19 @@ pub struct FailActivationCommand {
     pub now_millis: i64,
 }
 
-struct ActivationRow {
-    session_state: String,
-    external_session_id: Option<String>,
-    capabilities_json: String,
-    session_revision: i64,
-    projection_revision: i64,
-    binding_digest: String,
-    epoch_state: String,
-    artifact_digest: Option<String>,
-    exit_kind: Option<String>,
-    latest_epoch: i64,
+row! {
+    struct ActivationRow {
+        session_state: String,
+        external_session_id: Option<String>,
+        capabilities_json: String,
+        session_revision: i64,
+        projection_revision: i64,
+        binding_digest: String,
+        epoch_state: String,
+        artifact_digest: Option<String>,
+        exit_kind: Option<String>,
+        latest_epoch: i64,
+    }
 }
 
 impl ActivationRow {
@@ -205,7 +208,7 @@ fn activation_row(
     owner: &RuntimeOwner,
 ) -> Result<ActivationRow, StoreError> {
     connection
-        .query_row(
+        .maybe(
             "SELECT s.state,s.external_session_id,s.capabilities_json,s.revision,
                     s.projection_revision,s.binding_digest,e.state,e.artifact_digest,e.exit_kind,
                     (SELECT MAX(latest.runtime_epoch) FROM session_runtime_epochs latest
@@ -213,22 +216,7 @@ fn activation_row(
              FROM agent_sessions s JOIN session_runtime_epochs e ON e.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
             owner_params![owner],
-            |row| {
-                Ok(ActivationRow {
-                    session_state: row.get(0)?,
-                    external_session_id: row.get(1)?,
-                    capabilities_json: row.get(2)?,
-                    session_revision: row.get(3)?,
-                    projection_revision: row.get(4)?,
-                    binding_digest: row.get(5)?,
-                    epoch_state: row.get(6)?,
-                    artifact_digest: row.get(7)?,
-                    exit_kind: row.get(8)?,
-                    latest_epoch: row.get(9)?,
-                })
-            },
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("activationOwner"))
 }
 fn verify_digests(row: &ActivationRow, binding: &str, artifact: &str) -> Result<(), StoreError> {

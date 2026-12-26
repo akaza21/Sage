@@ -7,8 +7,7 @@
 //! an ended turn's row must show moves the parent projection, so every view of
 //! the row is pushed it.
 
-use crate::store::rows::Rows;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
 use sage_acp_protocol::contract::{BoundedVec, ProjectionRevision, SafeText};
@@ -17,8 +16,11 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::ChildTranscriptScope;
 use crate::projection::{AcpChatPage, ItemContent, ItemProjection};
-use crate::store::StoreError;
-use crate::store::facts::{SessionWrite, owner_params};
+use crate::store::{
+    StoreError,
+    facts::{SessionWrite, owner_params},
+    rows::{Rows, row},
+};
 
 fn live(state: &str) -> bool {
     matches!(state, "running" | "pendingInit")
@@ -57,16 +59,19 @@ pub(super) struct Observed<'a> {
     pub(super) ended_at: Option<i64>,
 }
 
-/// A child's recorded state and its provenance: the turn it came from, that
-/// turn's place in the child's order, and whether the state is known to be
-/// newer than the spawn row (recorded after the spawn turn ended, or on
-/// upgrade, from a later turn than the one the child was spawned with).
-struct Recorded {
-    turn: String,
-    ordinal: i64,
-    state: String,
-    spawn_ended: bool,
-    ended_at: Option<i64>,
+row! {
+    /// A child's recorded state and its provenance: the turn it came from, that
+    /// turn's place in the child's order, and whether the state is known to be
+    /// newer than the spawn row (recorded after the spawn turn ended, or on
+    /// upgrade, from a later turn than the one the child was spawned with).
+    struct Recorded {
+        turn: String,
+        ordinal: i64,
+        state: String,
+        spawn_ended: bool,
+        ended_at: Option<i64>,
+        ended_turns: String,
+    }
 }
 
 /// What an ended turn's row shows for a child: the state recorded for it
@@ -130,33 +135,17 @@ pub(super) fn record_child_state(
     observed: Observed<'_>,
     now_millis: i64,
 ) -> Result<Option<ProjectionRevision>, StoreError> {
-    let previous: Option<(Recorded, String)> = transaction
-        .query_row(
-            "SELECT turn_id,turn_ordinal,state,spawn_ended,ended_at,ended_turns
-               FROM acp_child_thread_states WHERE native_child_thread_id=?1",
-            [&scope.child_thread_id],
-            |row| {
-                Ok((
-                    Recorded {
-                        turn: row.get(0)?,
-                        ordinal: row.get(1)?,
-                        state: row.get(2)?,
-                        spawn_ended: row.get(3)?,
-                        ended_at: row.get(4)?,
-                    },
-                    row.get(5)?,
-                ))
-            },
-        )
-        .optional()?;
-    let (previous, mut ended_turns) = match previous {
-        Some((recorded, ended)) => (
-            Some(recorded),
-            serde_json::from_str::<Vec<String>>(&ended)
-                .map_err(|_| StoreError::Corrupt("child thread state"))?,
-        ),
-        None => (None, Vec::new()),
-    };
+    let previous: Option<Recorded> = transaction.maybe(
+        "SELECT turn_id,turn_ordinal,state,spawn_ended,ended_at,ended_turns
+           FROM acp_child_thread_states WHERE native_child_thread_id=?1",
+        [&scope.child_thread_id],
+    )?;
+    let mut ended_turns: Vec<String> = previous
+        .as_ref()
+        .map(|recorded| serde_json::from_str(&recorded.ended_turns))
+        .transpose()
+        .map_err(|_| StoreError::Corrupt("child thread state"))?
+        .unwrap_or_default();
     let Some(ordinal) = ordinal(transcript, observed.turn, previous.as_ref(), &ended_turns) else {
         return Ok(None);
     };
@@ -196,6 +185,8 @@ pub(super) fn record_child_state(
         state: observed.state.to_owned(),
         spawn_ended: row.as_ref().is_some_and(|(_, ended)| *ended),
         ended_at: observed.ended_at.filter(|_| !live(observed.state)),
+        ended_turns: serde_json::to_string(&ended_turns)
+            .map_err(|_| StoreError::Corrupt("child thread state"))?,
     };
     transaction.execute(
         "INSERT INTO acp_child_thread_states
@@ -214,7 +205,7 @@ pub(super) fn record_child_state(
             after.state,
             after.spawn_ended,
             after.ended_at,
-            serde_json::to_string(&ended_turns).expect("turn ids serialize")
+            after.ended_turns
         ],
     )?;
     let Some((Some(row_state), true)) = row else {
@@ -236,27 +227,16 @@ fn recorded_state(
     item_id: &str,
     child: &str,
 ) -> Result<Option<Recorded>, rusqlite::Error> {
-    connection
-        .query_row(
-            "SELECT s.turn_id,s.turn_ordinal,s.state,s.spawn_ended,s.ended_at
-               FROM acp_child_thread_bindings b
-               JOIN acp_child_thread_states s
-                 ON s.native_child_thread_id=b.native_child_thread_id
-                AND s.project_id=b.project_id AND s.chat_id=b.chat_id
-                AND s.session_id=b.session_id AND s.runtime_epoch=b.runtime_epoch
-              WHERE b.item_id=?1 AND b.native_child_thread_id=?2",
-            params![item_id, child],
-            |row| {
-                Ok(Recorded {
-                    turn: row.get(0)?,
-                    ordinal: row.get(1)?,
-                    state: row.get(2)?,
-                    spawn_ended: row.get(3)?,
-                    ended_at: row.get(4)?,
-                })
-            },
-        )
-        .optional()
+    connection.maybe(
+        "SELECT s.turn_id,s.turn_ordinal,s.state,s.spawn_ended,s.ended_at,s.ended_turns
+           FROM acp_child_thread_bindings b
+           JOIN acp_child_thread_states s
+             ON s.native_child_thread_id=b.native_child_thread_id
+            AND s.project_id=b.project_id AND s.chat_id=b.chat_id
+            AND s.session_id=b.session_id AND s.runtime_epoch=b.runtime_epoch
+          WHERE b.item_id=?1 AND b.native_child_thread_id=?2",
+        params![item_id, child],
+    )
 }
 
 /// Projects each child of an ended turn's row with what that row shows for

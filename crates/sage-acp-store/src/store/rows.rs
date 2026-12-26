@@ -45,11 +45,29 @@ tuples!(A B C D E F G H);
 tuples!(A B C D E F G H I);
 tuples!(A B C D E F G H I J);
 
+/// A struct whose fields are the first columns of a row, in order.
+macro_rules! row {
+    ($(#[$meta:meta])* $vis:vis struct $name:ident { $($field_vis:vis $field:ident: $type:ty),+ $(,)? }) => {
+        $(#[$meta])*
+        $vis struct $name { $($field_vis $field: $type),+ }
+
+        impl $crate::store::rows::FromRow for $name {
+            fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+                let [$($field),+] = std::array::from_fn(|column| column);
+                Ok(Self { $($field: row.get($field)?),+ })
+            }
+        }
+    };
+}
+pub(crate) use row;
+
 /// Reads whole rows. `one` and `maybe` stop after the first row, so they must not run a write.
 pub(crate) trait Rows {
     fn one<T: FromRow>(&self, sql: &str, params: impl Params) -> Result<T>;
     fn maybe<T: FromRow>(&self, sql: &str, params: impl Params) -> Result<Option<T>>;
     fn rows<T: FromRow>(&self, sql: &str, params: impl Params) -> Result<Vec<T>>;
+    fn cached_maybe<T: FromRow>(&self, sql: &str, params: impl Params) -> Result<Option<T>>;
+    fn cached_rows<T: FromRow>(&self, sql: &str, params: impl Params) -> Result<Vec<T>>;
 }
 
 impl Rows for Connection {
@@ -63,5 +81,17 @@ impl Rows for Connection {
 
     fn rows<T: FromRow>(&self, sql: &str, params: impl Params) -> Result<Vec<T>> {
         self.prepare(sql)?.query_map(params, T::from_row)?.collect()
+    }
+
+    fn cached_maybe<T: FromRow>(&self, sql: &str, params: impl Params) -> Result<Option<T>> {
+        self.prepare_cached(sql)?
+            .query_row(params, T::from_row)
+            .optional()
+    }
+
+    fn cached_rows<T: FromRow>(&self, sql: &str, params: impl Params) -> Result<Vec<T>> {
+        self.prepare_cached(sql)?
+            .query_map(params, T::from_row)?
+            .collect()
     }
 }

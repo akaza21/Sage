@@ -193,13 +193,10 @@ fn folded(
     session: &str,
     turn: &str,
 ) -> Result<(Vec<ActivityFact>, usize), StoreError> {
-    let mut statement = connection.prepare_cached(TURN_FACTS_SQL)?;
-    let limit = FACTS_PER_TURN_MAX as i64;
-    let payloads = statement
-        .query_map(params![session, turn, KIND, limit], |row| {
-            row.get::<_, String>(0)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let payloads: Vec<String> = connection.cached_rows(
+        TURN_FACTS_SQL,
+        params![session, turn, KIND, FACTS_PER_TURN_MAX as i64],
+    )?;
     let count = payloads.len();
     let mut rows: Vec<ActivityFact> = Vec::new();
     for payload in payloads {

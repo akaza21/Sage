@@ -71,26 +71,16 @@ pub fn latest_active_turn_for_chat(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<(String, String, u64, String)>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT s.binding_id, t.session_id, t.runtime_epoch, t.id
-             FROM turns t
-             JOIN agent_sessions s ON s.id = t.session_id
-             WHERE t.project_id=?1 AND t.chat_id=?2
-               AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
-             ORDER BY t.created_at DESC LIMIT 1",
-            params![project_id, chat_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get::<_, i64>(2)?.max(0) as u64,
-                    row.get(3)?,
-                ))
-            },
-        )
-        .optional()?)
+    let turn: Option<(String, String, i64, String)> = database.connection().maybe(
+        "SELECT s.binding_id, t.session_id, t.runtime_epoch, t.id
+         FROM turns t
+         JOIN agent_sessions s ON s.id = t.session_id
+         WHERE t.project_id=?1 AND t.chat_id=?2
+           AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
+         ORDER BY t.created_at DESC LIMIT 1",
+        params![project_id, chat_id],
+    )?;
+    Ok(turn.map(|(binding, session, epoch, turn)| (binding, session, epoch.max(0) as u64, turn)))
 }
 
 pub fn session_capabilities_json(
@@ -99,7 +89,16 @@ pub fn session_capabilities_json(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(database.connection().maybe(
+    capabilities_in(&database.connection(), session_id, project_id, chat_id)
+}
+
+fn capabilities_in(
+    connection: &Connection,
+    session_id: &str,
+    project_id: &str,
+    chat_id: &str,
+) -> Result<Option<String>, StoreError> {
+    Ok(connection.maybe(
         "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
         [session_id, project_id, chat_id],
     )?)
@@ -117,10 +116,7 @@ pub fn undoable_turn_capabilities(
     if !crate::is_undoable_turn(&connection, project, chat, session, turn)? {
         return Ok(None);
     }
-    connection
-        .maybe(
-            "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            [session, project, chat])?
+    capabilities_in(&connection, session, project, chat)?
         .ok_or(StoreError::Conflict("session"))
         .map(Some)
 }

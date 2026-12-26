@@ -3,7 +3,7 @@
 //! thread in the transaction that creates its Chat, so the first send
 //! resumes it; the history read at import is kept beside that session.
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
@@ -15,7 +15,8 @@ use sage_acp_protocol::{
 use super::{
     StoreError,
     chat_change::ChatChange,
-    rows::Rows,
+    facts::{parse, positive},
+    rows::{Rows, row},
     session_head::{HeadSession, NativeThread, install_head},
 };
 
@@ -45,13 +46,9 @@ pub fn import_lister(
     row.map(|(chat, session, epoch)| {
         Ok(RuntimeOwner {
             project_id: project_id.clone(),
-            chat_id: SageChatId::parse(chat).map_err(|_| StoreError::Corrupt("lister chat id"))?,
-            session_id: SageAgentSessionId::parse(session)
-                .map_err(|_| StoreError::Corrupt("lister session id"))?,
-            runtime_epoch: u64::try_from(epoch)
-                .ok()
-                .and_then(|value| RuntimeEpoch::new(value).ok())
-                .ok_or(StoreError::Corrupt("lister runtime epoch"))?,
+            chat_id: parse(chat, SageChatId::parse, "lister chat id")?,
+            session_id: parse(session, SageAgentSessionId::parse, "lister session id")?,
+            runtime_epoch: positive(epoch, RuntimeEpoch::new, "lister runtime epoch")?,
         })
     })
     .transpose()
@@ -120,13 +117,15 @@ pub fn install_import(
     Ok(session_id)
 }
 
-/// A Chat's imported session: its id, the runtime epoch its history is
-/// shown under (its first runtime's, which is 1 until it runs) and, when
-/// asked for, the history kept at import.
-pub struct ImportedSession {
-    pub session_id: String,
-    pub runtime_epoch: i64,
-    pub history_json: Option<String>,
+row! {
+    /// A Chat's imported session: its id, the runtime epoch its history is
+    /// shown under (its first runtime's, which is 1 until it runs) and, when
+    /// asked for, the history kept at import.
+    pub struct ImportedSession {
+        pub session_id: String,
+        pub runtime_epoch: i64,
+        pub history_json: Option<String>,
+    }
 }
 
 pub fn imported_session(
@@ -144,22 +143,13 @@ pub(super) fn imported_session_in(
     chat_id: &SageChatId,
     with_history: bool,
 ) -> Result<Option<ImportedSession>, StoreError> {
-    Ok(connection
-        .query_row(
-            "SELECT s.id,COALESCE((SELECT MIN(runtime_epoch) FROM session_runtime_epochs
-               WHERE session_id=s.id),1),CASE WHEN ?3 THEN i.history_json END
-             FROM acp_imported_histories i JOIN agent_sessions s ON s.id=i.session_id
-             WHERE s.project_id=?1 AND s.chat_id=?2 ORDER BY s.ordinal LIMIT 1",
-            params![project_id.as_str(), chat_id.as_str(), with_history],
-            |row| {
-                Ok(ImportedSession {
-                    session_id: row.get(0)?,
-                    runtime_epoch: row.get(1)?,
-                    history_json: row.get(2)?,
-                })
-            },
-        )
-        .optional()?)
+    Ok(connection.maybe(
+        "SELECT s.id,COALESCE((SELECT MIN(runtime_epoch) FROM session_runtime_epochs
+           WHERE session_id=s.id),1),CASE WHEN ?3 THEN i.history_json END
+         FROM acp_imported_histories i JOIN agent_sessions s ON s.id=i.session_id
+         WHERE s.project_id=?1 AND s.chat_id=?2 ORDER BY s.ordinal LIMIT 1",
+        params![project_id.as_str(), chat_id.as_str(), with_history],
+    )?)
 }
 
 /// The native threads the Project has imported, newest first, at most the
@@ -188,10 +178,9 @@ pub fn held_threads(
 ) -> Result<std::collections::HashSet<String>, StoreError> {
     let threads =
         serde_json::to_string(threads).map_err(|_| StoreError::Corrupt("listed threads"))?;
-    let connection = database.connection();
-    let mut statement = connection.prepare_cached(HELD_THREADS)?;
-    let held = statement
-        .query_map(params![project_id.as_str(), threads], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    Ok(held)
+    Ok(database
+        .connection()
+        .cached_rows(HELD_THREADS, params![project_id.as_str(), threads])?
+        .into_iter()
+        .collect())
 }

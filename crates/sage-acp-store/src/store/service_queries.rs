@@ -1,11 +1,11 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     scheduler::RuntimeOwner,
 };
 use sage_db::database::Database;
 
-use super::{StoreError, facts::owner_params, rows::Rows};
+use super::{StoreError, facts::owner_params, rows::Rows, turn_admission::turn_is_live};
 use crate::{ChildTranscriptScope, ChildTranscriptStoreError};
 
 pub(crate) mod session;
@@ -14,17 +14,12 @@ pub fn browser_mcp_session_state_row(
     database: &Database,
     owner: &RuntimeOwner,
 ) -> Result<Option<(String, Option<String>)>, StoreError> {
-    let conn = database.read_connection();
-    let mut stmt = conn.prepare_cached(
+    Ok(database.read_connection().cached_maybe(
         "SELECT s.state,e.state FROM agent_sessions s
          LEFT JOIN session_runtime_epochs e ON e.session_id=s.id AND e.runtime_epoch=?4
          WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
-    )?;
-    Ok(stmt
-        .query_row(owner_params![owner], |row| {
-            <(String, Option<String>)>::try_from(row)
-        })
-        .optional()?)
+        owner_params![owner],
+    )?)
 }
 
 pub fn current_browser_owner_row(
@@ -68,13 +63,12 @@ pub fn browser_turn_is_live(
     turn_id: &str,
     binding_digest: &str,
 ) -> Result<bool, StoreError> {
-    Ok(database.connection().one(
-        "SELECT EXISTS(SELECT 1 FROM turns t JOIN agent_sessions s ON s.id=t.session_id
-         JOIN session_runtime_epochs e ON e.session_id=t.session_id AND e.runtime_epoch=t.runtime_epoch
-         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.runtime_epoch=?4 AND t.id=?5
-           AND s.binding_digest=?6 AND s.state IN ('ready','active') AND e.state='running'
-           AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown'))",
-        owner_params![owner, turn_id, binding_digest])?)
+    Ok(turn_is_live(
+        &database.connection(),
+        owner,
+        turn_id,
+        Some(binding_digest),
+    )?)
 }
 
 pub fn probe_child_transcript(
@@ -104,9 +98,9 @@ pub fn load_texts_missed_by_agent(
     database: &Database,
     session: &SageAgentSessionId,
 ) -> Result<Vec<String>, StoreError> {
-    let connection = database.connection();
-    let mut statement = connection.prepare_cached(concat!(
-        "SELECT i.payload_json FROM agent_sessions current
+    Ok(database.connection().cached_rows(
+        concat!(
+            "SELECT i.payload_json FROM agent_sessions current
          JOIN agent_sessions known ON known.id=current.resumes_session_id
          JOIN agent_sessions s ON s.project_id=current.project_id AND s.chat_id=current.chat_id
            AND s.ordinal>known.ordinal AND s.ordinal<current.ordinal
@@ -117,15 +111,13 @@ pub fn load_texts_missed_by_agent(
            AND NOT EXISTS(SELECT 1 FROM turns own
              WHERE own.session_id=current.id AND own.delivery_state='correlated'
                AND ",
-        crate::store::turn_undo::visible_turn!("own.session_id", "own.id"),
-        ") AND ",
-        crate::store::turn_undo::visible_turn!("t.session_id", "t.id"),
-        " ORDER BY s.ordinal DESC,t.ordinal DESC,i.ordinal DESC LIMIT 24"
-    ))?;
-    let rows = statement
-        .query_map([session.as_str()], |row| row.get(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+            crate::store::turn_undo::visible_turn!("own.session_id", "own.id"),
+            ") AND ",
+            crate::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+            " ORDER BY s.ordinal DESC,t.ordinal DESC,i.ordinal DESC LIMIT 24"
+        ),
+        [session.as_str()],
+    )?)
 }
 
 pub fn load_cut_off_turn_texts(
@@ -133,16 +125,16 @@ pub fn load_cut_off_turn_texts(
     session: &SageAgentSessionId,
     runtime_epoch: RuntimeEpoch,
 ) -> Result<Vec<(bool, String)>, StoreError> {
-    let connection = database.connection();
-    let mut statement = connection.prepare_cached(concat!(
-        "WITH latest AS (
+    Ok(database.connection().cached_rows(
+        concat!(
+            "WITH latest AS (
            SELECT t.id,t.state,t.session_id,t.runtime_epoch
            FROM agent_sessions current
            JOIN agent_sessions s ON s.id IN (current.id,current.resumes_session_id)
            JOIN turns t ON t.session_id=s.id AND t.delivery_state='correlated'
            WHERE current.id=?1 AND ",
-        crate::store::turn_undo::visible_turn!("t.session_id", "t.id"),
-        " ORDER BY s.ordinal DESC,t.ordinal DESC LIMIT 1)
+            crate::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+            " ORDER BY s.ordinal DESC,t.ordinal DESC LIMIT 1)
          SELECT latest.state='cancelled',i.payload_json FROM latest
          JOIN items i ON i.session_id=latest.session_id AND i.turn_id=latest.id
          WHERE (latest.state='cancelled' OR latest.state IN ('failed','deliveryUnknown')
@@ -152,12 +144,7 @@ pub fn load_cut_off_turn_texts(
            AND (i.lifecycle='cancelled' OR json_extract(i.payload_json,'$.kind')<>'userPrompt')
            AND json_extract(i.payload_json,'$.payload.role') IS NOT 'user'
          ORDER BY i.ordinal DESC LIMIT 24"
-    ))?;
-    let rows = statement
-        .query_map(
-            params![session.as_str(), runtime_epoch.get() as i64],
-            |row| row.try_into(),
-        )?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+        ),
+        params![session.as_str(), runtime_epoch.get() as i64],
+    )?)
 }

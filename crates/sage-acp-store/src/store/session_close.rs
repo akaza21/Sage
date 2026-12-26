@@ -4,11 +4,10 @@ use sage_acp_protocol::lifecycle::{Residency, SessionState, TurnState};
 
 use super::{
     StoreError,
-    chat_change::{ChatChange, SessionMutation},
+    chat_change::{ChatChange, SessionMutation, StoredSession, committed_epoch},
     facts::commit,
     rows::Rows,
     sessions::CloseSessionCommand,
-    state::StoredName,
     store_error::{ensure_one, require},
     terminalize::terminalize_epoch,
 };
@@ -18,56 +17,16 @@ pub struct FinalizeCloseCommand {
     pub request: CloseSessionCommand,
 }
 
-struct ClosingRow {
-    state: SessionState,
-    revision: i64,
-    projection_revision: i64,
-}
-
-impl ClosingRow {
-    fn load(
-        transaction: &Transaction<'_>,
-        command: &CloseSessionCommand,
-    ) -> Result<Self, StoreError> {
-        let (state, revision, projection_revision): (String, i64, i64) = transaction
-            .maybe(
-                "SELECT state,revision,projection_revision FROM agent_sessions
-                 WHERE project_id=?1 AND chat_id=?2 AND id=?3",
-                params![
-                    command.owner.project_id.as_str(),
-                    command.owner.chat_id.as_str(),
-                    command.owner.session_id.as_str()
-                ],
-            )?
-            .ok_or(StoreError::Conflict("session"))?;
-        Ok(Self {
-            state: SessionState::stored(&state)?,
-            revision,
-            projection_revision,
-        })
-    }
-
-    fn duplicate(self, command: CloseSessionCommand) -> Result<SessionMutation, StoreError> {
-        SessionMutation::duplicate(
-            command.owner.session_id,
-            Some(command.owner.runtime_epoch),
-            self.state,
-            self.revision,
-            self.projection_revision,
-        )
-    }
-}
-
 /// It deliberately does not claim that the process or session is closed.
 pub fn close_session(
     connection: &mut rusqlite::Connection,
     command: CloseSessionCommand,
 ) -> Result<SessionMutation, StoreError> {
     let transaction = connection.transaction()?;
-    let row = ClosingRow::load(&transaction, &command)?;
+    let row = StoredSession::load(&transaction, &command.owner)?;
     if matches!(row.state, SessionState::Closing | SessionState::Closed) {
         ensure_same_intent(&transaction, &command)?;
-        return row.duplicate(command);
+        return row.duplicate(&command.owner);
     }
     if matches!(row.state, SessionState::Failed | SessionState::Incompatible) {
         return Err(StoreError::TerminalConflict("session"));
@@ -118,11 +77,11 @@ pub fn finalize_close_after_zero_process(
 ) -> Result<SessionMutation, StoreError> {
     let command = command.request;
     let transaction = connection.transaction()?;
-    let row = ClosingRow::load(&transaction, &command)?;
+    let row = StoredSession::load(&transaction, &command.owner)?;
     ensure_same_intent(&transaction, &command)?;
     let epoch_state = epoch_state(&transaction, &command)?;
     if row.state == SessionState::Closed && epoch_state == "exited" {
-        return row.duplicate(command);
+        return row.duplicate(&command.owner);
     }
     if row.state != SessionState::Closing || epoch_state != "terminating" {
         return Err(StoreError::InvalidTransition("closeFinalize"));
@@ -165,20 +124,14 @@ fn ensure_same_intent(
     transaction: &Transaction<'_>,
     command: &CloseSessionCommand,
 ) -> Result<(), StoreError> {
-    let epoch: Option<i64> = transaction.maybe(
-        "SELECT json_extract(payload_json,'$.runtimeEpoch') FROM session_facts
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND kind='sessionCloseIntent'
-               AND json_extract(payload_json,'$.clientIntentId')=?4 LIMIT 1",
-        params![
-            command.owner.project_id.as_str(),
-            command.owner.chat_id.as_str(),
-            command.owner.session_id.as_str(),
-            command.client_intent_id.as_str()
-        ],
+    let epoch = committed_epoch(
+        transaction,
+        &command.owner,
+        "sessionCloseIntent",
+        &command.client_intent_id,
     )?;
     require(
         epoch == Some(command.owner.runtime_epoch.get() as i64),
         "clientIntent",
-    )?;
-    Ok(())
+    )
 }

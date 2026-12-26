@@ -1,19 +1,21 @@
-use crate::store::rows::Rows;
-use crate::store::store_error::require;
 use rusqlite::params;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
 use serde::{Deserialize, Serialize};
 
 use crate::projection::BrowserOperationProjection;
 use sage_acp_protocol::contract::RuntimeEpoch;
 
-use super::super::usage::{self, Growth};
-use super::super::{
+use super::validation::validate;
+use crate::store::{
     StoreError,
     facts::{SessionWrite, commit},
     owner::Owner,
+    rows::Rows,
+    store_error::require,
+    turn_admission::turn_is_live,
+    usage::{self, Growth},
 };
-use super::validation::validate;
 
 const PER_TURN: i64 = 32;
 const PER_CHAT: i64 = 128;
@@ -41,14 +43,13 @@ pub fn start(
         .write_connection()
         .map_err(|_| StoreError::Corrupt("browser operation storage"))?;
     let tx = connection.transaction()?;
-    let live: bool = tx.one(
-        "SELECT EXISTS(SELECT 1 FROM turns t JOIN agent_sessions s ON s.id=t.session_id
-         JOIN session_runtime_epochs e ON e.session_id=t.session_id AND e.runtime_epoch=t.runtime_epoch
-         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
-           AND t.runtime_epoch=?5 AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
-           AND s.state IN ('ready','active') AND e.state='running')",
-        params![record.project_id.as_str(), record.chat_id.as_str(), record.session_id.as_str(),
-            record.turn_id.as_str(), epoch.get() as i64])?;
+    let owner = RuntimeOwner {
+        project_id: record.project_id.clone(),
+        chat_id: record.chat_id.clone(),
+        session_id: record.session_id.clone(),
+        runtime_epoch: epoch,
+    };
+    let live = turn_is_live(&tx, &owner, record.turn_id.as_str(), None)?;
     require(live, "browserOperationOwner")?;
     let duplicate: bool = tx.one(
         "SELECT EXISTS(SELECT 1 FROM session_facts WHERE session_id=?1 AND kind='browserOperation'
@@ -167,12 +168,10 @@ pub fn recover_started(database: &Database, now: i64) -> Result<u64, StoreError>
     let mut recovered = 0_u64;
     loop {
         let rows = {
-            let mut statement = tx.prepare_cached(RECOVER_SQL)?;
-            statement
-                .query_map(params![cursor_session, cursor_sequence], |row| {
-                    <(String, i64, String)>::try_from(row)
-                })?
-                .collect::<Result<Vec<_>, _>>()?
+            tx.cached_rows::<(String, i64, String)>(
+                RECOVER_SQL,
+                params![cursor_session, cursor_sequence],
+            )?
         };
         if rows.is_empty() {
             break;

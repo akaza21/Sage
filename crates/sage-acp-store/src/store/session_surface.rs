@@ -18,7 +18,12 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 
-use super::{AdapterStoreOwner, StoreError, facts::SessionWrite, owner::Owner, rows::Rows};
+use super::{
+    AdapterStoreOwner, StoreError,
+    facts::{SessionWrite, positive},
+    owner::Owner,
+    rows::Rows,
+};
 
 /// Upper bound of one serialized surface; the schema enforces the same cap.
 pub(super) const SURFACE_BYTES_MAX: usize = 65_536;
@@ -346,10 +351,7 @@ pub(crate) fn read(
         .ok()
         .filter(SessionSurface::is_bounded)
         .ok_or(StoreError::Corrupt("session surface"))?;
-    let revision = u64::try_from(revision)
-        .ok()
-        .and_then(|revision| EntityRevision::new(revision).ok())
-        .ok_or(StoreError::Corrupt("session surface revision"))?;
+    let revision = positive(revision, EntityRevision::new, "session surface revision")?;
     // Historical records have no problem metadata. Give each its own stable
     // record identity; the next write persists these before the list can move.
     for (index, notice) in surface.notices.iter_mut().enumerate() {

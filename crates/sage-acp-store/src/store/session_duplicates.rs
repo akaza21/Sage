@@ -4,7 +4,7 @@ use sage_acp_protocol::{contract::SageAgentSessionId, lifecycle::SessionState};
 
 use super::{
     StoreError,
-    chat_change::SessionMutation,
+    chat_change::{SessionMutation, StoredSession, committed_epoch},
     rows::Rows,
     sessions::{ActivateSessionCommand, StartSessionCommand},
     state::StoredName,
@@ -45,17 +45,11 @@ pub(super) fn activation_duplicate(
     transaction: &Transaction<'_>,
     command: &ActivateSessionCommand,
 ) -> Result<Option<SessionMutation>, StoreError> {
-    let committed_epoch: Option<i64> = transaction.maybe(
-        "SELECT json_extract(payload_json,'$.runtimeEpoch') FROM session_facts
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
-               AND kind='sessionActivateIntent'
-               AND json_extract(payload_json,'$.clientIntentId')=?4 LIMIT 1",
-        params![
-            command.owner.project_id.as_str(),
-            command.owner.chat_id.as_str(),
-            command.owner.session_id.as_str(),
-            command.client_intent_id.as_str()
-        ],
+    let committed_epoch = committed_epoch(
+        transaction,
+        &command.owner,
+        "sessionActivateIntent",
+        &command.client_intent_id,
     )?;
     let Some(committed_epoch) = committed_epoch else {
         return Ok(None);
@@ -76,16 +70,7 @@ pub(super) fn activation_duplicate(
         artifact_digest == command.artifact_digest,
         "activationArtifact",
     )?;
-    let (state, revision, projection): (String, i64, i64) = transaction.one(
-        "SELECT state,revision,projection_revision FROM agent_sessions WHERE id=?1",
-        [command.owner.session_id.as_str()],
-    )?;
-    SessionMutation::duplicate(
-        command.owner.session_id.clone(),
-        Some(command.owner.runtime_epoch),
-        SessionState::stored(&state)?,
-        revision,
-        projection,
-    )
-    .map(Some)
+    StoredSession::load(transaction, &command.owner)?
+        .duplicate(&command.owner)
+        .map(Some)
 }

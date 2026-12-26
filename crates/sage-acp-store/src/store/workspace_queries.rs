@@ -2,15 +2,22 @@ use rusqlite::{Connection, params};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
 
-use super::{StoreError, facts::owner_params, owner::Owner, rows::Rows};
+use super::{
+    StoreError,
+    facts::owner_params,
+    owner::Owner,
+    rows::{Rows, row},
+};
 
 pub type ActiveWorkspaceCapture = (Vec<PendingWorkspaceCaptureRow>, Option<TurnEditScopeInputs>);
 
-pub struct PendingWorkspaceCaptureRow {
-    pub client_intent_id: String,
-    pub root_path: String,
-    pub baseline_json: Option<String>,
-    pub ambiguous: bool,
+row! {
+    pub struct PendingWorkspaceCaptureRow {
+        pub client_intent_id: String,
+        pub root_path: String,
+        pub baseline_json: Option<String>,
+        pub ambiguous: bool,
+    }
 }
 
 pub struct TurnEditScopeInputs {
@@ -116,19 +123,10 @@ pub fn pending_workspace_captures(
     connection: &Connection,
     session: &str,
 ) -> Result<Vec<PendingWorkspaceCaptureRow>, StoreError> {
-    let mut statement = connection.prepare(
+    let rows: Vec<PendingWorkspaceCaptureRow> = connection.rows(
         "SELECT w.client_intent_id,w.root_path,w.baseline_json,w.ambiguous FROM acp_turn_workspace_changes w JOIN turns t ON t.session_id=w.session_id AND t.client_intent_id=w.client_intent_id WHERE w.session_id=?1 AND w.result_json IS NULL AND t.terminal_at IS NULL LIMIT 2",
+        [session],
     )?;
-    let rows = statement
-        .query_map([session], |row| {
-            Ok(PendingWorkspaceCaptureRow {
-                client_intent_id: row.get(0)?,
-                root_path: row.get(1)?,
-                baseline_json: row.get(2)?,
-                ambiguous: row.get(3)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
     if rows.len() > 1 {
         return Err(StoreError::Corrupt("multiple active workspace captures"));
     }

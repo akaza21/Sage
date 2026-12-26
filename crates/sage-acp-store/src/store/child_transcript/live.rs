@@ -1,11 +1,13 @@
-use crate::store::facts::owner_params;
-use crate::store::rows::Rows;
-use crate::store::store_error::require;
 use std::collections::HashSet;
+
+use sage_core::encoded_len::encoded_len;
 
 use rusqlite::{Transaction, params};
 
-use crate::store::{AdapterStoreOwner, ChildLiveItemCommand, StoreError};
+use crate::store::{
+    AdapterStoreOwner, ChildLiveItemCommand, StoreError, facts::owner_params, rows::Rows,
+    store_error::require,
+};
 use sage_acp_protocol::{
     codex_protocol::{
         ChildItem, ChildTranscriptSnapshot, ChildTurn, MAX_ITEMS, MAX_SNAPSHOT_BYTES, MAX_TURNS,
@@ -15,9 +17,7 @@ use sage_acp_protocol::{
 };
 
 use super::settled::{Observed, record_child_state, turn_state};
-use super::{
-    ChildTranscriptScope, ChildTranscriptStoreError, verify_current_binding, write_snapshot_in,
-};
+use super::{ChildTranscriptScope, ChildTranscriptStoreError, write_snapshot_in};
 
 /// A changed child snapshot advances the chat's child projection epoch (its
 /// newest live `updated_at`, see `child_projection_epoch`). It moves the
@@ -29,61 +29,8 @@ pub fn persist_live_item_in(
     owner: &AdapterStoreOwner,
     command: &ChildLiveItemCommand,
 ) -> Result<bool, StoreError> {
-    store_live_item_in(transaction, owner, command)
-}
-
-pub fn persist_turn_status_in(
-    transaction: &Transaction<'_>,
-    owner: &AdapterStoreOwner,
-    child_thread_id: &ExternalId,
-    child_turn_id: &ExternalId,
-    status: TurnState,
-    now_millis: i64,
-) -> Result<bool, StoreError> {
-    store_turn_status_in(
-        transaction,
-        owner,
-        child_thread_id,
-        child_turn_id,
-        status,
-        now_millis,
-    )
-}
-
-fn store_live_item_in(
-    transaction: &Transaction<'_>,
-    owner: &AdapterStoreOwner,
-    command: &ChildLiveItemCommand,
-) -> Result<bool, StoreError> {
-    let bound: Option<(String, Option<String>)> = transaction
-        .maybe(
-            "SELECT b.item_id,s.turn_id FROM acp_child_thread_bindings b
-             JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
-             LEFT JOIN acp_child_thread_states s ON s.native_child_thread_id=b.native_child_thread_id
-             WHERE b.native_child_thread_id=?1 AND b.project_id=?2 AND b.chat_id=?3
-               AND b.session_id=?4 AND b.runtime_epoch=?5
-               AND o.project_id=b.project_id AND o.chat_id=b.chat_id
-               AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
-               AND o.parent_thread_id=?6 AND length(o.source) > 0",
-            owner_params![[command.child_thread_id.as_str()], owner.owner, owner.external_session_id.as_str()])?;
-    let Some((item_id, recorded_turn)) = bound else {
-        return Err(StoreError::Conflict("childTranscriptOwner"));
-    };
-    let scope = ChildTranscriptScope {
-        owner: owner.owner.clone(),
-        item_id,
-        child_thread_id: command.child_thread_id.as_str().to_owned(),
-        parent_thread_id: owner.external_session_id.as_str().to_owned(),
-    };
-    verify_current_binding(transaction, &scope).map_err(store_error)?;
-    let mut snapshot = super::load_snapshot_in(transaction, &scope)
-        .map_err(store_error)?
-        .unwrap_or_else(|| ChildTranscriptSnapshot {
-            child_thread_id: scope.child_thread_id.clone(),
-            parent_thread_id: scope.parent_thread_id.clone(),
-            turns: Vec::new(),
-            retention_limited: false,
-        });
+    let (scope, recorded_turn, mut snapshot) =
+        open_child(transaction, owner, &command.child_thread_id)?;
     // A turn that is the recorded one, or that the transcript holds, was
     // recorded when it first arrived, so its later deltas leave the record
     // alone. The recorded turn covers a transcript too full to hold it.
@@ -135,6 +82,50 @@ fn store_live_item_in(
     }
 }
 
+/// The child bound to `owner`, the turn its state was recorded from, and its
+/// stored transcript, empty when nothing arrived yet.
+fn open_child(
+    transaction: &Transaction<'_>,
+    owner: &AdapterStoreOwner,
+    child: &ExternalId,
+) -> Result<
+    (
+        ChildTranscriptScope,
+        Option<String>,
+        ChildTranscriptSnapshot,
+    ),
+    StoreError,
+> {
+    let (item_id, recorded_turn): (String, Option<String>) = transaction
+        .maybe(
+            "SELECT b.item_id,s.turn_id FROM acp_child_thread_bindings b
+             JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
+             LEFT JOIN acp_child_thread_states s ON s.native_child_thread_id=b.native_child_thread_id
+             WHERE b.native_child_thread_id=?1 AND b.project_id=?2 AND b.chat_id=?3
+               AND b.session_id=?4 AND b.runtime_epoch=?5
+               AND o.project_id=b.project_id AND o.chat_id=b.chat_id
+               AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
+               AND o.parent_thread_id=?6 AND length(o.source) > 0",
+            owner_params![[child.as_str()], owner.owner, owner.external_session_id.as_str()],
+        )?
+        .ok_or(StoreError::Conflict("childTranscriptOwner"))?;
+    let scope = ChildTranscriptScope {
+        owner: owner.owner.clone(),
+        item_id,
+        child_thread_id: child.as_str().to_owned(),
+        parent_thread_id: owner.external_session_id.as_str().to_owned(),
+    };
+    let snapshot = super::load_snapshot_in(transaction, &scope)
+        .map_err(store_error)?
+        .unwrap_or_else(|| ChildTranscriptSnapshot {
+            child_thread_id: scope.child_thread_id.clone(),
+            parent_thread_id: scope.parent_thread_id.clone(),
+            turns: Vec::new(),
+            retention_limited: false,
+        });
+    Ok((scope, recorded_turn, snapshot))
+}
+
 fn apply_live_item(
     snapshot: &mut ChildTranscriptSnapshot,
     command: &ChildLiveItemCommand,
@@ -153,55 +144,55 @@ fn apply_live_item(
         .max()
         .unwrap_or(0)
         .saturating_add(1);
-    let turn = if let Some(turn) = snapshot.turns.iter_mut().find(|turn| turn.id == turn_id) {
-        turn
-    } else {
-        if snapshot.turns.len() == MAX_TURNS {
-            return Err(capacity());
-        }
+    let position = snapshot.turns.iter().position(|turn| turn.id == turn_id);
+    let index = position.unwrap_or(snapshot.turns.len());
+    if index == MAX_TURNS {
+        return Err(capacity());
+    }
+    if position.is_none() {
         snapshot.turns.push(ChildTurn {
             id: turn_id.to_owned(),
             status: "inProgress".into(),
             items: Vec::new(),
         });
-        snapshot.turns.last_mut().expect("inserted child turn")
-    };
-    let next = ChildItem {
+    }
+    let turn = &mut snapshot.turns[index];
+    let held = turn
+        .items
+        .iter_mut()
+        .find(|item| item.id == command.item_id.as_str());
+    let mut next = ChildItem {
         id: command.item_id.as_str().to_owned(),
         role: command.role,
-        observed_sequence: turn
-            .items
-            .iter()
-            .find(|item| item.id == command.item_id.as_str())
+        observed_sequence: held
+            .as_ref()
             .and_then(|item| item.observed_sequence)
             .or(Some(next_sequence)),
         lifecycle: command.lifecycle,
         tool_state: command.tool_state,
         payload: command.payload.clone(),
     };
-    let changed = if let Some(item) = turn.items.iter_mut().find(|item| item.id == next.id) {
-        if (item.lifecycle.is_terminal() && !next.lifecycle.is_terminal()) || *item == next {
-            false
-        } else {
-            let mut next = next;
-            if next.role.is_none() {
-                next.role = item.role;
+    let changed = match held {
+        Some(item) => {
+            let settled = item.lifecycle.is_terminal() && !next.lifecycle.is_terminal();
+            let changed = !settled && *item != next;
+            if changed {
+                next.role = next.role.or(item.role);
+                *item = next;
             }
-            *item = next;
+            changed
+        }
+        None if total_items == MAX_ITEMS => return Err(capacity()),
+        None => {
+            turn.items.push(next);
             true
         }
-    } else {
-        if total_items == MAX_ITEMS {
-            return Err(capacity());
-        }
-        turn.items.push(next);
-        true
     };
     validate_bounds(snapshot).map_err(store_error)?;
     Ok(changed)
 }
 
-fn store_turn_status_in(
+pub fn persist_turn_status_in(
     transaction: &Transaction<'_>,
     owner: &AdapterStoreOwner,
     child_thread_id: &ExternalId,
@@ -218,37 +209,7 @@ fn store_turn_status_in(
             return Err(StoreError::Conflict("childTurnStatus"));
         }
     };
-    let item_id: String = transaction
-        .maybe(
-            "SELECT b.item_id FROM acp_child_thread_bindings b
-         JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
-         WHERE b.native_child_thread_id=?1 AND b.project_id=?2 AND b.chat_id=?3
-           AND b.session_id=?4 AND b.runtime_epoch=?5
-           AND o.project_id=b.project_id AND o.chat_id=b.chat_id
-           AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
-           AND o.parent_thread_id=?6 AND length(o.source) > 0",
-            owner_params![
-                [child_thread_id.as_str()],
-                owner.owner,
-                owner.external_session_id.as_str()
-            ],
-        )?
-        .ok_or(StoreError::Conflict("childTranscriptOwner"))?;
-    let scope = ChildTranscriptScope {
-        owner: owner.owner.clone(),
-        item_id,
-        child_thread_id: child_thread_id.as_str().to_owned(),
-        parent_thread_id: owner.external_session_id.as_str().to_owned(),
-    };
-    verify_current_binding(transaction, &scope).map_err(store_error)?;
-    let mut snapshot = super::load_snapshot_in(transaction, &scope)
-        .map_err(store_error)?
-        .unwrap_or_else(|| ChildTranscriptSnapshot {
-            child_thread_id: scope.child_thread_id.clone(),
-            parent_thread_id: scope.parent_thread_id.clone(),
-            turns: Vec::new(),
-            retention_limited: false,
-        });
+    let (scope, _, mut snapshot) = open_child(transaction, owner, child_thread_id)?;
     record_child_state(
         transaction,
         &scope,
@@ -315,18 +276,9 @@ pub(super) fn validate_bounds(
     {
         return Err(ChildTranscriptStoreError::Corrupt);
     }
-    if snapshot.turns.len() > MAX_TURNS
-        || snapshot
-            .turns
-            .iter()
-            .map(|turn| turn.items.len())
-            .sum::<usize>()
-            > MAX_ITEMS
-        || serde_json::to_vec(snapshot)
-            .map_err(|_| ChildTranscriptStoreError::Corrupt)?
-            .len()
-            > MAX_SNAPSHOT_BYTES - 64
-    {
+    let items: usize = snapshot.turns.iter().map(|turn| turn.items.len()).sum();
+    let bytes = encoded_len(snapshot).map_err(|_| ChildTranscriptStoreError::Corrupt)?;
+    if snapshot.turns.len() > MAX_TURNS || items > MAX_ITEMS || bytes > MAX_SNAPSHOT_BYTES - 64 {
         return Err(ChildTranscriptStoreError::Capacity);
     }
     Ok(())

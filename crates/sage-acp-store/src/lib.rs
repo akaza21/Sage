@@ -136,8 +136,8 @@ pub use store::sent_messages::{SentMessage, load_sent_messages};
 pub use store::service_queries::session::{
     ColdRewindPlan, DurableSessionRow, chat_intent_snapshot_row, chat_projection_revision,
     durable_session_row, external_session_capabilities_json, load_cold_rewind_plan,
-    pending_permission_payload_json, session_binding_and_external, session_capabilities_by_id,
-    session_max_runtime_epoch, session_runtime_has_completed_turn,
+    pending_permission_payload_json, session_binding_and_external, session_max_runtime_epoch,
+    session_runtime_has_completed_turn,
 };
 pub use store::service_queries::{
     browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,

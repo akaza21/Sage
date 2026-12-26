@@ -6,18 +6,15 @@
 use rusqlite::params;
 use sage_db::database::Database;
 
-use sage_acp_protocol::{
-    contract::{EntityRevision, SageAgentSessionId},
-    lifecycle::SessionState,
-};
+use sage_acp_protocol::contract::SageAgentSessionId;
 
 use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
-    facts::commit,
+    facts::{commit, parse},
     rows::Rows,
-    session_head::{HeadSession, install_head, resumable_conversation},
-    sessions::{StartSessionCommand, validate_start},
+    session_head::resumable_conversation,
+    sessions::{StartSessionCommand, finish_start, install_start, validate_start},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,8 +72,7 @@ pub fn replace_session_head(
         if active_epoch {
             return Err(StoreError::Conflict("runtimeEpoch"));
         }
-        let old_session_id = SageAgentSessionId::parse(old_id)
-            .map_err(|_| StoreError::Corrupt("head session id"))?;
+        let old_session_id = parse(old_id, SageAgentSessionId::parse, "head session id")?;
         if matches!(old_state.as_str(), "created" | "ready" | "closing") {
             change.close_idle(&old_session_id, old_revision)?;
         } else {
@@ -98,17 +94,7 @@ pub fn replace_session_head(
     } else {
         None
     };
-    let session_id = install_head(
-        &change,
-        HeadSession {
-            binding_id: start.binding_id.as_str(),
-            binding_digest: &start.binding_digest,
-            harness_version: start.harness_version.as_ref().map(|v| v.as_str()),
-            model_id: start.model_id.as_ref().map(|v| v.as_str()),
-            native: None,
-            resumes_session_id: resumed.as_deref(),
-        },
-    )?;
+    let session_id = install_start(&change, &start, resumed.as_deref())?;
 
     if let Some((prev_id, prev_binding, prev_model)) = &previous_harness {
         if prev_binding == start.binding_id.as_str()
@@ -125,19 +111,7 @@ pub fn replace_session_head(
         }
     }
 
-    change.record_intent(
-        &session_id,
-        None,
-        "sessionStartIntent",
-        &start.client_intent_id,
-    )?;
-    change.publish()?;
-    let started = change.applied(
-        &session_id,
-        None,
-        SessionState::Created,
-        EntityRevision::ZERO,
-    );
+    let started = finish_start(&change, &start, &session_id)?;
     commit(transaction)?;
     Ok(started)
 }

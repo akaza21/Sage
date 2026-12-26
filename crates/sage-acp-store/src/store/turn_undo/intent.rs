@@ -1,7 +1,10 @@
-use super::super::usage::{self, Growth};
 use super::*;
-use crate::store::rows::Rows;
-use crate::store::store_error::require;
+use crate::store::{
+    facts::parse,
+    rows::Rows,
+    store_error::require,
+    usage::{self, Growth},
+};
 use rusqlite::{Connection, Transaction, params};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
@@ -93,16 +96,16 @@ pub(crate) fn pending(
                 sequence,
                 command: TurnUndoneCommand {
                     owner: RuntimeOwner {
-                        project_id: SageProjectId::parse(project)
-                            .map_err(|_| StoreError::Corrupt("undo project"))?,
-                        chat_id: SageChatId::parse(chat)
-                            .map_err(|_| StoreError::Corrupt("undo chat"))?,
-                        session_id: SageAgentSessionId::parse(session)
-                            .map_err(|_| StoreError::Corrupt("undo session"))?,
+                        project_id: parse(
+                            project.to_owned(),
+                            SageProjectId::parse,
+                            "undo project",
+                        )?,
+                        chat_id: parse(chat.to_owned(), SageChatId::parse, "undo chat")?,
+                        session_id: parse(session, SageAgentSessionId::parse, "undo session")?,
                         runtime_epoch: epoch,
                     },
-                    turn_id: SageTurnId::parse(turn)
-                        .map_err(|_| StoreError::Corrupt("undo turn"))?,
+                    turn_id: parse(turn, SageTurnId::parse, "undo turn")?,
                     rewind_turns,
                     harness_reverted,
                     cut_at,

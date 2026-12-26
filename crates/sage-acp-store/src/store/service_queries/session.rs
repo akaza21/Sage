@@ -1,5 +1,5 @@
-use crate::store::rows::Rows;
-use rusqlite::{OptionalExtension, params};
+use crate::store::rows::{Rows, row};
+use rusqlite::params;
 use sage_acp_protocol::contract::SageTurnId;
 use sage_db::database::Database;
 
@@ -15,15 +15,17 @@ pub(crate) type ChatIntentSnapshotRow = (
     Option<i64>,
 );
 
-pub struct DurableSessionRow {
-    pub binding_id: String,
-    pub binding_digest: String,
-    pub harness_version: Option<String>,
-    pub model_id: Option<String>,
-    pub external_session_id: Option<String>,
-    pub state: String,
-    pub residency: String,
-    pub resumed_thread: Option<String>,
+row! {
+    pub struct DurableSessionRow {
+        pub binding_id: String,
+        pub binding_digest: String,
+        pub harness_version: Option<String>,
+        pub model_id: Option<String>,
+        pub external_session_id: Option<String>,
+        pub state: String,
+        pub residency: String,
+        pub resumed_thread: Option<String>,
+    }
 }
 
 pub fn chat_intent_snapshot_row(
@@ -102,38 +104,13 @@ pub fn durable_session_row(
     chat_id: &str,
     session_id: &str,
 ) -> Result<Option<DurableSessionRow>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,
-                    s.external_session_id,s.state,s.residency,earlier.external_session_id
-             FROM agent_sessions s
-             LEFT JOIN agent_sessions earlier ON earlier.id=s.resumes_session_id
-             WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
-            params![project_id, chat_id, session_id],
-            |row| {
-                Ok(DurableSessionRow {
-                    binding_id: row.get(0)?,
-                    binding_digest: row.get(1)?,
-                    harness_version: row.get(2)?,
-                    model_id: row.get(3)?,
-                    external_session_id: row.get(4)?,
-                    state: row.get(5)?,
-                    residency: row.get(6)?,
-                    resumed_thread: row.get(7)?,
-                })
-            },
-        )
-        .optional()?)
-}
-
-pub fn session_capabilities_by_id(
-    database: &Database,
-    session_id: &str,
-) -> Result<Option<String>, StoreError> {
     Ok(database.connection().maybe(
-        "SELECT capabilities_json FROM agent_sessions WHERE id=?1",
-        [session_id],
+        "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,
+                s.external_session_id,s.state,s.residency,earlier.external_session_id
+         FROM agent_sessions s
+         LEFT JOIN agent_sessions earlier ON earlier.id=s.resumes_session_id
+         WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
+        params![project_id, chat_id, session_id],
     )?)
 }
 
@@ -203,7 +180,8 @@ pub fn session_runtime_has_completed_turn(
     session_id: &str,
     runtime_epoch: i64,
 ) -> Result<bool, StoreError> {
-    Ok(database.connection().one::<i64>(
+    Ok(database.connection().one(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND state='completed')",
-        params![session_id, runtime_epoch])? != 0)
+        params![session_id, runtime_epoch],
+    )?)
 }

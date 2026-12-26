@@ -7,6 +7,7 @@ use sage_core::limits::LIMITS;
 use super::{
     StoreError,
     chat_change::ChatChange,
+    facts::parse,
     rows::Rows,
     store_error::{check_add, ensure_one},
 };
@@ -165,8 +166,7 @@ pub fn ended_head(
     )?;
     row.map(|(id, binding_id, model_id)| {
         Ok(EndedHead {
-            session_id: SageAgentSessionId::parse(id)
-                .map_err(|_| StoreError::Corrupt("ended session id"))?,
+            session_id: parse(id, SageAgentSessionId::parse, "ended session id")?,
             binding_id,
             model_id,
         })
@@ -289,10 +289,10 @@ pub fn current_or_last_session(
     else {
         return Ok(None);
     };
-    let chat_session_ids = connection
-        .prepare_cached("SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?2")?
-        .query_map(params![project_id, chat_id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
+    let chat_session_ids = connection.cached_rows(
+        "SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?2",
+        params![project_id, chat_id],
+    )?;
     Ok(Some(ChatSession {
         session_id,
         binding_id,

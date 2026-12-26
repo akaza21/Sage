@@ -15,6 +15,7 @@ use sage_acp_protocol::{
 use super::{
     StoreError,
     chat_change::ChatChange,
+    facts::{parse, positive},
     rows::Rows,
     session_head::{HeadSession, NativeThread, install_head},
     store_error::{ensure_one, require},
@@ -116,12 +117,8 @@ pub(super) fn fork_source_in(
         owner: RuntimeOwner {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
-            session_id: SageAgentSessionId::parse(session)
-                .map_err(|_| StoreError::Corrupt("fork session id"))?,
-            runtime_epoch: u64::try_from(epoch)
-                .ok()
-                .and_then(|value| RuntimeEpoch::new(value).ok())
-                .ok_or(StoreError::Corrupt("fork runtime epoch"))?,
+            session_id: parse(session, SageAgentSessionId::parse, "fork session id")?,
+            runtime_epoch: positive(epoch, RuntimeEpoch::new, "fork runtime epoch")?,
         },
         turn_id: turn_id.clone(),
         target,
@@ -255,8 +252,7 @@ pub(crate) fn forked_from(
         )?
         .map(|(parent, turn)| {
             Ok((
-                SageChatId::parse(parent)
-                    .map_err(|_| StoreError::Corrupt("fork parent chat id"))?,
+                parse(parent, SageChatId::parse, "fork parent chat id")?,
                 SageTurnId::parse(turn).map_err(|_| StoreError::Corrupt("fork source turn id"))?,
             ))
         })

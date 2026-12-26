@@ -62,19 +62,9 @@ pub(super) fn read_deny_note(
     session_id: &str,
     request_id: &SageServerRequestId,
 ) -> Result<Option<SafeText<2048>>, StoreError> {
-    let payload: Option<String> = connection.maybe(
-        "SELECT payload_json FROM session_facts
-             WHERE session_id=?1 AND kind=?2 AND json_extract(payload_json,'$.entityId')=?3
-             ORDER BY sequence DESC LIMIT 1",
-        params![session_id, DENY_NOTE_KIND, request_id.as_str()],
-    )?;
-    payload
-        .map(|payload| {
-            serde_json::from_str::<UserDenyNoteFact>(&payload)
-                .map(|fact| fact.note)
-                .map_err(|_| StoreError::Corrupt("user deny note fact"))
-        })
-        .transpose()
+    let fact: Option<UserDenyNoteFact> =
+        latest(connection, session_id, request_id, DENY_NOTE_KIND)?;
+    Ok(fact.map(|fact| fact.note))
 }
 
 /// The answers kept for one request, if any.
@@ -83,19 +73,26 @@ pub(super) fn read(
     session_id: &str,
     request_id: &SageServerRequestId,
 ) -> Result<Option<UserInputAnswers>, StoreError> {
+    let fact: Option<KeptAnswersFact> = latest(connection, session_id, request_id, KIND)?;
+    Ok(fact.map(|fact| fact.answers))
+}
+
+fn latest<T: serde::de::DeserializeOwned>(
+    connection: &rusqlite::Connection,
+    session_id: &str,
+    request_id: &SageServerRequestId,
+    kind: &'static str,
+) -> Result<Option<T>, StoreError> {
     let payload: Option<String> = connection.maybe(
         "SELECT payload_json FROM session_facts
-             WHERE session_id=?1 AND kind=?2 AND json_extract(payload_json,'$.entityId')=?3
-             ORDER BY sequence DESC LIMIT 1",
-        params![session_id, KIND, request_id.as_str()],
+         WHERE session_id=?1 AND kind=?2 AND json_extract(payload_json,'$.entityId')=?3
+         ORDER BY sequence DESC LIMIT 1",
+        params![session_id, kind, request_id.as_str()],
     )?;
     payload
-        .map(|payload| {
-            serde_json::from_str::<KeptAnswersFact>(&payload)
-                .map(|fact| fact.answers)
-                .map_err(|_| StoreError::Corrupt("kept answers fact"))
-        })
+        .map(|payload| serde_json::from_str(&payload))
         .transpose()
+        .map_err(|_| StoreError::Corrupt(kind))
 }
 
 /// The kept answers of one request, for tests outside the store.

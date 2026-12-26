@@ -2,7 +2,7 @@
 //! (`PrepareTurn`) or the harness itself (`OpenHarnessTurn`). Each check
 //! runs inside the opening transaction on the store writer.
 
-use rusqlite::Transaction;
+use rusqlite::{Connection, Transaction};
 
 use super::{StoreError, facts::owner_params, rows::Rows};
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -64,4 +64,25 @@ pub(super) fn next_turn_ordinal(
         return Err(StoreError::CounterExhausted);
     }
     Ok(ordinal)
+}
+
+/// An open Turn of a running epoch, on the binding when one is named.
+pub(super) fn turn_is_live(
+    connection: &Connection,
+    owner: &RuntimeOwner,
+    turn: &str,
+    binding_digest: Option<&str>,
+) -> rusqlite::Result<bool> {
+    connection.one(
+        "SELECT EXISTS(SELECT 1 FROM turns t
+         JOIN agent_sessions s ON s.id=t.session_id
+         JOIN session_runtime_epochs e ON e.session_id=t.session_id
+           AND e.runtime_epoch=t.runtime_epoch
+         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.runtime_epoch=?4
+           AND t.id=?5 AND (?6 IS NULL OR s.binding_digest=?6)
+           AND s.state IN ('ready','active') AND e.state='running' AND t.state NOT IN (
+             'completed','interrupted','cancelled','failed','deliveryUnknown'
+           ))",
+        owner_params![owner, turn, binding_digest],
+    )
 }

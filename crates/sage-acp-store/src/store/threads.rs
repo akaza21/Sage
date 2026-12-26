@@ -7,8 +7,13 @@ use sage_db::database::Database;
 use serde_json::json;
 
 use super::{
-    StoreError, child_transcript::settled::settle_ended_turn, history::load_project_roots,
-    item_rows, legacy_welcome, projection_decode::decode_item, queries, rows::Rows,
+    StoreError,
+    child_transcript::settled::settle_ended_turn,
+    history::load_project_roots,
+    item_rows, legacy_welcome,
+    projection_decode::{ItemRow, decode_item},
+    queries,
+    rows::{FromRow, Rows, row},
 };
 use crate::projection::{ItemContent, ItemProjection, TextRole};
 
@@ -93,16 +98,18 @@ pub(super) const WORK_ITEMS: &str =
          IN ('edit','diff','create','delete','move','subagent')))
      ORDER BY ordinal";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedThread {
-    pub project_id: String,
-    pub project_name: Option<String>,
-    pub thread_id: String,
-    pub title: String,
-    pub updated_at: i64,
-    pub pinned: bool,
-    pub binding_id: Option<String>,
-    pub created_at: i64,
+row! {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct ListedThread {
+        pub project_id: String,
+        pub project_name: Option<String>,
+        pub thread_id: String,
+        pub title: String,
+        pub updated_at: i64,
+        pub pinned: bool,
+        pub binding_id: Option<String>,
+        pub created_at: i64,
+    }
 }
 
 #[derive(Debug)]
@@ -127,23 +134,9 @@ pub fn list_threads(
     database: &Database,
     only: Option<&[String]>,
 ) -> Result<Vec<ListedThread>, StoreError> {
-    let threads = database
+    Ok(database
         .read_connection()
-        .prepare_cached(LISTED_THREADS)?
-        .query_map([only.map(|ids| json!(ids).to_string())], |row| {
-            Ok(ListedThread {
-                project_id: row.get(0)?,
-                project_name: row.get(1)?,
-                thread_id: row.get(2)?,
-                title: row.get(3)?,
-                updated_at: row.get(4)?,
-                pinned: row.get(5)?,
-                binding_id: row.get(6)?,
-                created_at: row.get(7)?,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
-    Ok(threads)
+        .cached_rows(LISTED_THREADS, [only.map(|ids| json!(ids).to_string())])?)
 }
 
 pub fn load_thread_members(
@@ -204,17 +197,14 @@ fn thread_members<'a>(
     project_id: &'a SageProjectId,
     thread_ids: &[&str],
 ) -> Result<impl Iterator<Item = Result<MemberAndWelcome, StoreError>> + 'a, StoreError> {
-    let members = connection
-        .prepare_cached(THREAD_CHATS)?
-        .query_map(
-            params![
-                project_id.as_str(),
-                json!(thread_ids).to_string(),
-                MAX_THREAD_CHATS
-            ],
-            |row| row.try_into(),
-        )?
-        .collect::<Result<Vec<MemberRow>, _>>()?;
+    let members: Vec<MemberRow> = connection.cached_rows(
+        THREAD_CHATS,
+        params![
+            project_id.as_str(),
+            json!(thread_ids).to_string(),
+            MAX_THREAD_CHATS
+        ],
+    )?;
     Ok(members.into_iter().map(
         move |(
             thread_id,
@@ -274,7 +264,7 @@ pub fn load_first_and_latest_prompts(
                AND (json_extract(i.payload_json,'$.kind')='userPrompt'
                  OR json_extract(i.payload_json,'$.payload.role')='user') AND {VISIBLE_ITEM}
              ORDER BY s.ordinal {direction},t.ordinal {direction},i.ordinal {direction}",
-            item_rows::item_columns_sql(Some("i"))
+            item_rows::item_columns_sql("i")
         );
         let mut items = connection.prepare_cached(&sql)?;
         let rows = items.query(params![project_id.as_str(), chat_id.as_str(), turn_id])?;
@@ -299,18 +289,15 @@ fn load_outcome(
     roots: &[SageRootId],
     runs: &impl Fn(&RuntimeOwner) -> bool,
 ) -> Result<Outcome, StoreError> {
-    let turns = connection
-        .prepare_cached(NEWEST_TURNS)?
-        .query_map(
-            params![
-                project_id.as_str(),
-                chat_id.as_str(),
-                welcome_turn,
-                MAX_CHAT_TURNS
-            ],
-            |row| row.try_into(),
-        )?
-        .collect::<Result<Vec<(String, String, bool)>, _>>()?;
+    let turns: Vec<(String, String, bool)> = connection.cached_rows(
+        NEWEST_TURNS,
+        params![
+            project_id.as_str(),
+            chat_id.as_str(),
+            welcome_turn,
+            MAX_CHAT_TURNS
+        ],
+    )?;
     let mut results = connection.prepare_cached(&turn_items_sql(RESULT_ITEMS))?;
     let mut work_items = connection.prepare_cached(&turn_items_sql(WORK_ITEMS))?;
     let (mut result, mut work, mut remaining) = (None, Vec::new(), MAX_CHAT_WORK_ITEMS);
@@ -338,7 +325,7 @@ pub(super) fn turn_items_sql(filter: &str) -> String {
     format!(
         "SELECT {} FROM items
          WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND {filter}",
-        item_rows::item_columns_sql(None)
+        item_rows::item_columns_sql("items")
     )
 }
 
@@ -352,7 +339,7 @@ pub(super) fn readable_items(
     while items.len() < limit
         && let Some(row) = rows.next()?
     {
-        match decode_item(item_rows::item_row_from_sql(row)?, None, roots) {
+        match decode_item(ItemRow::from_row(row)?, None, roots) {
             Ok(item) if wanted(&item) => items.push(item),
             Ok(_) => {}
             Err(error) => tracing::debug!(%error, "skipped an unreadable thread item"),

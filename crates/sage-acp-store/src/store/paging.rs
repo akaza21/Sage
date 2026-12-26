@@ -4,7 +4,11 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 
-use super::{StoreError, rows::Rows};
+use super::{
+    StoreError,
+    facts::{parse, positive},
+    rows::Rows,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecoveryCandidate {
@@ -30,24 +34,18 @@ pub(crate) fn load_recovery_candidates(
             "live runtime trees exceed the bounded limit",
         ));
     }
-    let mut candidates = Vec::with_capacity(rows.len());
-    for row in rows {
-        let runtime_epoch = u64::try_from(row.4)
-            .ok()
-            .and_then(|value| RuntimeEpoch::new(value).ok())
-            .ok_or(StoreError::Corrupt("runtime epoch"))?;
-        candidates.push(RecoveryCandidate {
-            owner: RuntimeOwner {
-                project_id: SageProjectId::parse(row.0)
-                    .map_err(|_| StoreError::Corrupt("project id"))?,
-                chat_id: SageChatId::parse(row.1).map_err(|_| StoreError::Corrupt("chat id"))?,
-                session_id: SageAgentSessionId::parse(row.2)
-                    .map_err(|_| StoreError::Corrupt("session id"))?,
-                runtime_epoch,
-            },
-            session_state: SessionState::parse(&row.3)
-                .ok_or(StoreError::Corrupt("session state"))?,
-        });
-    }
-    Ok(candidates)
+    rows.into_iter()
+        .map(|(project, chat, session, state, epoch)| {
+            Ok(RecoveryCandidate {
+                owner: RuntimeOwner {
+                    project_id: parse(project, SageProjectId::parse, "project id")?,
+                    chat_id: parse(chat, SageChatId::parse, "chat id")?,
+                    session_id: parse(session, SageAgentSessionId::parse, "session id")?,
+                    runtime_epoch: positive(epoch, RuntimeEpoch::new, "runtime epoch")?,
+                },
+                session_state: SessionState::parse(&state)
+                    .ok_or(StoreError::Corrupt("session state"))?,
+            })
+        })
+        .collect()
 }

@@ -4,7 +4,7 @@
 //! a claim and at most one preemption fact (at most six facts for the chat).
 //! Claims fail closed on errors or process exit; only foreground preemption
 //! explicitly returns a claim to pending.
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
 use sage_core::text::clip_utf8;
 use sage_db::database::Database;
@@ -13,7 +13,7 @@ use super::{
     StoreError,
     facts::{SessionWrite, owner_params, projection_from_i64},
     owner::Owner,
-    rows::Rows,
+    rows::{Rows, row},
 };
 
 const CLAIM: &str = "chatTitleAttempt";
@@ -21,7 +21,7 @@ const LIVE_TURN_STATES: &str = "'queued','sending','running','waitingModel','wai
 // Every title marker is anchored to the first exchange. This lookup seeks
 // idx_session_facts_turn rather than scanning the whole Chat fact history.
 pub(super) const LATEST_SQL: &str =
-    "SELECT session_id,json_extract(payload_json,'$.state'),json_extract(payload_json,'$.token'),
+    "SELECT session_id,json_extract(payload_json,'$.state')='pending',json_extract(payload_json,'$.token'),
          COALESCE(json_extract(payload_json,'$.tries'),3) FROM session_facts
          WHERE session_id=?1 AND turn_id=?2 AND kind=?3 ORDER BY sequence DESC LIMIT 1";
 
@@ -218,11 +218,13 @@ fn claim_with_timing(
     })
 }
 
-struct AttemptState {
-    session: String,
-    pending: bool,
-    token: String,
-    tries: u8,
+row! {
+    struct AttemptState {
+        session: String,
+        pending: bool,
+        token: String,
+        tries: u8,
+    }
 }
 
 fn latest(
@@ -230,20 +232,10 @@ fn latest(
     owner: &RuntimeOwner,
     anchor: &str,
 ) -> Result<Option<AttemptState>, StoreError> {
-    Ok(connection
-        .query_row(
-            LATEST_SQL,
-            params![owner.session_id.as_str(), anchor, CLAIM],
-            |row| {
-                Ok(AttemptState {
-                    session: row.get(0)?,
-                    pending: row.get::<_, String>(1)? == "pending",
-                    token: row.get(2)?,
-                    tries: row.get(3)?,
-                })
-            },
-        )
-        .optional()?)
+    Ok(connection.maybe(
+        LATEST_SQL,
+        params![owner.session_id.as_str(), anchor, CLAIM],
+    )?)
 }
 
 impl TitleAttempt {

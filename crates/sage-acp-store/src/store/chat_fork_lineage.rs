@@ -7,7 +7,9 @@ use sage_acp_protocol::{
 };
 use sage_db::database::Database;
 
-use super::{StoreError, chat_change::ChatChange, rows::Rows, store_error::ensure_one};
+use super::{
+    StoreError, chat_change::ChatChange, facts::parse, rows::Rows, store_error::ensure_one,
+};
 
 /// Durable parent lineage recorded when a Chat was forked (`P2-1`, `P2-3`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,12 +41,9 @@ pub fn fork_lineage_for_child(
     )?
     .map(|(parent, sess, turn)| {
         Ok(ForkLineage {
-            parent_chat_id: SageChatId::parse(parent)
-                .map_err(|_| StoreError::Corrupt("fork parent chat id"))?,
-            source_session_id: SageAgentSessionId::parse(sess)
-                .map_err(|_| StoreError::Corrupt("fork source session id"))?,
-            source_turn_id: SageTurnId::parse(turn)
-                .map_err(|_| StoreError::Corrupt("fork source turn id"))?,
+            parent_chat_id: parse(parent, SageChatId::parse, "fork parent chat id")?,
+            source_session_id: parse(sess, SageAgentSessionId::parse, "fork source session id")?,
+            source_turn_id: parse(turn, SageTurnId::parse, "fork source turn id")?,
         })
     })
     .transpose()
@@ -70,8 +69,7 @@ pub fn resolve_fork_lineage_chat(
         if let Some(sid) = owned {
             return Ok(Some((
                 SageChatId::parse(cur).map_err(|_| StoreError::Corrupt("fork chat id"))?,
-                SageAgentSessionId::parse(sid)
-                    .map_err(|_| StoreError::Corrupt("fork session id"))?,
+                parse(sid, SageAgentSessionId::parse, "fork session id")?,
             )));
         }
         let next_parent: Option<String> = conn.maybe(
