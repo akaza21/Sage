@@ -6,8 +6,6 @@ use sage_acp_protocol::intent::ExternalId;
 use super::super::PiRuntime;
 use crate::Request;
 
-type Reply = (Option<AdapterEvent>, Option<AdapterEgress>);
-
 pub(super) const SESSION_DIR_SCAN_LIMIT: usize = 20_000;
 
 impl PiRuntime {
@@ -33,7 +31,7 @@ impl PiRuntime {
         )
     }
 
-    pub(super) fn open_session(&mut self, id: String) -> Result<Reply, AdapterRuntimeError> {
+    pub(super) fn open_session(&mut self, id: String) -> Result<AdapterEvent, AdapterRuntimeError> {
         let external = ExternalId::new("piSessionId", id).or_frame()?;
         self.commands = std::sync::Arc::default();
         self.commands_pending = false;
@@ -44,13 +42,10 @@ impl PiRuntime {
         self.available_thinking.clear();
         self.refresh_thinking_after_model = true;
         self.thinking_hydration_failed = false;
-        Ok((
-            Some(AdapterEvent::SessionReady {
-                id: self.identity(external, None, None),
-                loaded: false,
-            }),
-            None,
-        ))
+        Ok(AdapterEvent::SessionReady {
+            id: self.identity(external, None, None),
+            loaded: false,
+        })
     }
 }
 

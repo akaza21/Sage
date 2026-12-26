@@ -4,14 +4,12 @@ use sage_acp_core::{
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload, ToolCategory, session_event::SessionScopedEvent},
-    lifecycle::{ItemLifecycle, ToolState},
+    lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
 use sage_core::limits::LIMITS;
 
 use super::super::PiRuntime;
-use super::stream::{append_snapshot, closed_snapshot};
 use crate::ModelSummary;
-use sage_acp_core::ReplyStream;
 
 impl PiRuntime {
     pub(super) fn identity(
@@ -93,11 +91,18 @@ impl PiRuntime {
         )
     }
 
-    pub(super) fn require_turn(&self, turn_key: &str) -> Result<(), AdapterRuntimeError> {
-        match self.active_turn.as_ref() {
-            Some(turn) if turn.external_id.as_str() == turn_key => Ok(()),
-            _ => Err(AdapterRuntimeError::Operation),
-        }
+    pub(super) fn turn_event(
+        &self,
+        turn_key: &str,
+        state: TurnState,
+    ) -> Result<AdapterEvent, AdapterRuntimeError> {
+        let turn = self.active_turn.as_ref();
+        turn.filter(|turn| turn.external_id.as_str() == turn_key)
+            .or_operation()?;
+        Ok(AdapterEvent::Turn {
+            id: self.turn_identity()?,
+            state,
+        })
     }
 
     pub(super) fn next_local_item(
@@ -114,78 +119,6 @@ impl PiRuntime {
             "piItemId",
             format!("pi-{kind}-{}-{}", self.runtime_epoch.get(), self.next_item),
         )
-    }
-
-    pub(super) fn start_text(
-        &mut self,
-        value: Option<String>,
-    ) -> Result<Option<(ExternalId, String)>, AdapterRuntimeError> {
-        let id = match value {
-            Some(value) => external("piItemId", value)?,
-            None => self.next_local_item("text")?,
-        };
-        let turn = self.active_turn.as_mut().or_operation()?;
-        let closed = if let Some(prev_id) = turn.text_id.take() {
-            let snapshot = closed_snapshot(&mut turn.text_snapshot)?;
-            Some((prev_id, snapshot))
-        } else {
-            None
-        };
-        turn.text_id = Some(id);
-        turn.text_snapshot = Some(ReplyStream::default());
-        Ok(closed)
-    }
-
-    pub(super) fn append_text(
-        &mut self,
-        delta: &str,
-    ) -> Result<(ExternalId, String), AdapterRuntimeError> {
-        let turn = self.active_turn.as_mut().or_operation()?;
-        let id = turn.text_id.clone().or_operation()?;
-        let snapshot = append_snapshot(&mut turn.text_snapshot, delta).inspect_err(|_| {
-            self.poisoned = true;
-        })?;
-        Ok((id, snapshot))
-    }
-
-    pub(super) fn complete_text(
-        &mut self,
-        value: Option<String>,
-    ) -> Result<(ExternalId, String), AdapterRuntimeError> {
-        let turn = self.active_turn.as_mut().or_operation()?;
-        let active = turn.text_id.clone().or_operation()?;
-        if let Some(value) = value
-            && external("piItemId", value)? != active
-        {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        let snapshot = closed_snapshot(&mut turn.text_snapshot)?;
-        turn.text_id = None;
-        Ok((active, snapshot))
-    }
-
-    pub(super) fn append_thought(
-        &mut self,
-        delta: &str,
-    ) -> Result<(ExternalId, String), AdapterRuntimeError> {
-        if self
-            .active_turn
-            .as_ref()
-            .or_operation()?
-            .thought_id
-            .is_none()
-        {
-            let id = self.next_local_item("thought")?;
-            let turn = self.active_turn.as_mut().or_operation()?;
-            turn.thought_id = Some(id);
-            turn.thought_snapshot = Some(ReplyStream::default());
-        }
-        let turn = self.active_turn.as_mut().or_operation()?;
-        let id = turn.thought_id.clone().or_operation()?;
-        let snapshot = append_snapshot(&mut turn.thought_snapshot, delta).inspect_err(|_| {
-            self.poisoned = true;
-        })?;
-        Ok((id, snapshot))
     }
 
     pub(super) fn is_edit_tool(&self, external_id: &str) -> bool {
@@ -284,13 +217,6 @@ pub(super) fn external(
     value: String,
 ) -> Result<ExternalId, AdapterRuntimeError> {
     ExternalId::new(field, value).or_frame()
-}
-
-pub(super) fn text_payload(value: impl Into<String>) -> NormalizedPayload {
-    NormalizedPayload::Text {
-        text: SafeText::new("text", value).expect("Pi translator enforces text bound"),
-        phase: None,
-    }
 }
 
 pub(in crate::runtime) fn unsupported(

@@ -21,7 +21,7 @@ impl PiRuntime {
         resources: &dyn ResourceMapper,
     ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
         let id = external("piItemId", external_id)?;
-        let mut payload = tool_start_payload(tool, None, None, None, resources)?;
+        let mut payload = tool_start_payload(tool, None, None, resources)?;
         if let NormalizedPayload::ToolCall { output_summary, .. } = &mut payload {
             *output_summary = Some(
                 SafeText::new(

@@ -13,11 +13,12 @@ impl PiRuntime {
         update: ChromeUpdate,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
         match self.chrome.apply(update) {
-            Some(note) => self.diagnostic_notice(
+            Some(note) => self.notice(
                 SessionNoticeLevel::Info,
                 "Pi extension",
                 note.text(),
                 Some(note.identity()),
+                true,
             ),
             None => Ok(AdapterEvent::Absorbed),
         }
@@ -65,48 +66,19 @@ impl PiRuntime {
         &self,
         level: SessionNoticeLevel,
         source: &str,
-        message: &str,
-        identity: Option<&str>,
-    ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        self.notice_with_diagnostic(level, source, message, identity, false)
-    }
-
-    pub(super) fn diagnostic_notice(
-        &self,
-        level: SessionNoticeLevel,
-        source: &str,
-        message: &str,
-        identity: Option<&str>,
-    ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        self.notice_with_diagnostic(level, source, message, identity, true)
-    }
-
-    fn notice_with_diagnostic(
-        &self,
-        level: SessionNoticeLevel,
-        source: &str,
-        message: &str,
+        text: &str,
         identity: Option<&str>,
         diagnostic: bool,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        Ok(
-            self.session_event(SessionScopedEvent::Notice(SessionNotice {
-                usage_limit: None,
-                identity: identity
-                    .map(|identity| text("noticeIdentity", identity))
-                    .transpose()?,
-                level,
-                diagnostic,
-                text: text("noticeText", message)?,
-                source: Some(text("noticeSource", source)?),
-            })),
-        )
+        let identity = identity.map(|identity| RequiredText::new("noticeIdentity", identity));
+        let notice = SessionNotice {
+            usage_limit: None,
+            identity: identity.transpose().or_frame()?,
+            level,
+            diagnostic,
+            text: RequiredText::new("noticeText", text).or_frame()?,
+            source: Some(RequiredText::new("noticeSource", source).or_frame()?),
+        };
+        Ok(self.session_event(SessionScopedEvent::Notice(notice)))
     }
-}
-
-fn text<const MAX: usize>(
-    field: &'static str,
-    value: &str,
-) -> Result<RequiredText<MAX>, AdapterRuntimeError> {
-    RequiredText::new(field, value).or_frame()
 }

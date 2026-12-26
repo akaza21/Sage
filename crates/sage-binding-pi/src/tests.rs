@@ -1,7 +1,8 @@
+use sage_acp_protocol::lifecycle::{ToolState, TurnState};
 use serde_json::{Value, json};
 
 use super::decode::FRAME_BYTES;
-use super::{AdapterError, AdapterOutput, PiTranslator, Request, TerminalOutcome, ToolOutcome};
+use super::{AdapterError, AdapterOutput, PiTranslator, Request};
 
 fn response(id: &str, command: &str, data: Value) -> Vec<u8> {
     serde_json::to_vec(&json!({
@@ -102,14 +103,14 @@ fn captured_pi_1_5_turn_projects_thinking_text_and_tool_without_unknown_events()
     assert!(outputs.iter().any(|output| matches!(
         output,
         AdapterOutput::ToolTerminal {
-            outcome: ToolOutcome::Completed,
+            outcome: ToolState::Completed,
             ..
         }
     )));
     assert!(matches!(
         outputs.last(),
         Some(AdapterOutput::TurnTerminal {
-            outcome: TerminalOutcome::Completed,
+            outcome: TurnState::Completed,
             ..
         })
     ));
@@ -173,7 +174,7 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
             .unwrap()
             .as_slice(),
         [AdapterOutput::TurnTerminal {
-            outcome: TerminalOutcome::Interrupted,
+            outcome: TurnState::Interrupted,
             ..
         }]
     ));
@@ -250,7 +251,7 @@ fn a_refused_prompt_keeps_pis_sign_in_command_and_hides_secrets_and_paths() {
             message: Some(detail),
         },
         AdapterOutput::TurnTerminal {
-            outcome: TerminalOutcome::Failed,
+            outcome: TurnState::Failed,
             ..
         },
     ] = output.as_slice()

@@ -9,6 +9,7 @@ mod responses;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use sage_acp_protocol::lifecycle::{ToolState, TurnState};
 use serde_json::Value;
 
 use self::lifecycle::{TurnLifecycle, TurnPhase};
@@ -16,7 +17,7 @@ use self::lifecycle::{TurnLifecycle, TurnPhase};
 use super::decode::decode_record;
 use super::{
     decode::{EXTERNAL_ID_BYTES, Record, Response, validate_opaque_text},
-    protocol::{AdapterError, AdapterOutput, Request, TerminalOutcome, ToolOutcome},
+    protocol::{AdapterError, AdapterOutput, Request},
 };
 
 const PENDING_COMMANDS: usize = 16;
@@ -27,7 +28,7 @@ const UNKNOWN_KINDS_PER_TURN: usize = 32;
 
 const SESSION_NAME_BYTES: usize = sage_acp_protocol::intent::session_event::SESSION_TITLE_BYTES;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ActiveTurn {
     extension_messages: u8,
 
@@ -36,23 +37,37 @@ struct ActiveTurn {
     prompt_command_id: String,
     lifecycle: TurnLifecycle,
     authority_denied: bool,
-    tools: sage_acp_core::ToolLedger<Option<ToolOutcome>>,
+    tools: Tools,
     compaction_active: bool,
     compaction_failure_shown: bool,
     thought_active: bool,
-    settlement_outcome: TerminalOutcome,
+    settlement_outcome: Option<TurnState>,
     settlement_message: Option<String>,
-    retry_attempt: Option<u64>,
-    retry_notices: u8,
-    retry_failed: bool,
-    retry_final_error: Option<String>,
-    retry_waiting: Option<u64>,
+    retry: Retry,
     unknown_kinds: BTreeSet<String>,
     unknown_suppression_emitted: bool,
 
     last_reply: Option<Box<Value>>,
     dropped_frame: bool,
     reply_open: bool,
+}
+
+#[derive(Debug)]
+struct Tools(sage_acp_core::ToolLedger<Option<ToolState>>);
+
+impl Default for Tools {
+    fn default() -> Self {
+        Self(sage_acp_core::ToolLedger::new(TOOLS_PER_TURN))
+    }
+}
+
+#[derive(Debug, Default)]
+struct Retry {
+    attempt: Option<u64>,
+    notices: u8,
+    failed: bool,
+    final_error: Option<String>,
+    waiting: Option<u64>,
 }
 
 impl ActiveTurn {
@@ -128,7 +143,7 @@ impl PiTranslator {
     pub(crate) fn waiting_to_retry(&self) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|turn| turn.retry_waiting.is_some())
+            .is_some_and(|turn| turn.retry.waiting.is_some())
     }
 
     pub(crate) fn permission_waiting_for(&self, id: &str) -> bool {

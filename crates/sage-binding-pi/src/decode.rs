@@ -105,6 +105,10 @@ pub(crate) fn decode_value_with_optional_request<'a>(
     Ok(Record::Event { kind, value })
 }
 
+pub(super) fn first_field<'a>(value: &'a Value, names: &[&str]) -> Option<&'a Value> {
+    names.iter().find_map(|name| value.get(*name))
+}
+
 pub(super) fn bounded_string(
     value: Option<&Value>,
     limit: usize,

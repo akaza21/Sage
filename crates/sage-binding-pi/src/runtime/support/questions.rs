@@ -3,7 +3,9 @@ use crate::{AdapterError, AdapterOutput, decode::Record, translator::PendingUiRe
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError,
 };
-use sage_acp_protocol::{contract::RequiredText, lifecycle::TurnState};
+use sage_acp_protocol::{
+    contract::RequiredText, intent::session_event::SessionNoticeLevel, lifecycle::TurnState,
+};
 
 mod state;
 pub(in crate::runtime) use state::Questions;
@@ -253,7 +255,7 @@ impl PiRuntime {
         let event = if self.questions.notices < 8 {
             self.questions.notices += 1;
             self.question_notice(
-                "Pi dialog cancelled: at most 50 options of 256 bytes and four waiting questions are supported.".to_owned(),
+                "Pi dialog cancelled: at most 50 options of 256 bytes and four waiting questions are supported.",
             )?
         } else {
             AdapterEvent::Absorbed
@@ -275,23 +277,11 @@ impl PiRuntime {
             1 => "Pi: 1 waiting question cancelled.".to_owned(),
             count => format!("Pi: {count} waiting questions cancelled."),
         };
-        self.question_notice(text).map(Some)
+        self.question_notice(&text).map(Some)
     }
 
-    fn question_notice(&self, text: String) -> Result<AdapterEvent, AdapterRuntimeError> {
-        use sage_acp_protocol::intent::session_event::{
-            SessionNotice, SessionNoticeLevel, SessionScopedEvent,
-        };
-        Ok(
-            self.session_event(SessionScopedEvent::Notice(SessionNotice {
-                usage_limit: None,
-                identity: None,
-                diagnostic: false,
-                level: SessionNoticeLevel::Warning,
-                text: RequiredText::new("noticeText", text).or_frame()?,
-                source: Some(RequiredText::new("noticeSource", "Pi").or_frame()?),
-            })),
-        )
+    fn question_notice(&self, text: &str) -> Result<AdapterEvent, AdapterRuntimeError> {
+        self.notice(SessionNoticeLevel::Warning, "Pi", text, None, false)
     }
 
     pub(in crate::runtime) fn decline_questions(

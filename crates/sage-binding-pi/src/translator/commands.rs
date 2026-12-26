@@ -127,28 +127,10 @@ impl PiTranslator {
         }
         let outbound = self.issue(request, fields)?;
         self.active = Some(ActiveTurn {
-            extension_messages: 0,
-            injected_user_messages: Default::default(),
             turn_key,
             prompt_command_id: outbound.command_id.clone(),
             lifecycle: TurnLifecycle::new(command),
-            authority_denied: false,
-            tools: sage_acp_core::ToolLedger::new(super::TOOLS_PER_TURN),
-            compaction_active: false,
-            compaction_failure_shown: false,
-            thought_active: false,
-            settlement_outcome: super::TerminalOutcome::Completed,
-            settlement_message: None,
-            retry_attempt: None,
-            retry_notices: 0,
-            retry_failed: false,
-            retry_final_error: None,
-            retry_waiting: None,
-            unknown_kinds: Default::default(),
-            unknown_suppression_emitted: false,
-            last_reply: None,
-            dropped_frame: false,
-            reply_open: false,
+            ..ActiveTurn::default()
         });
         Ok(outbound)
     }

@@ -1,7 +1,7 @@
-use super::{AdapterEgress, AdapterEvent, AdapterRuntimeError, PiRuntime, identity::model_key};
+use super::{
+    AdapterEgress, AdapterEvent, AdapterRuntimeError, PiRuntime, Step, identity::model_key,
+};
 use crate::{ModelSummary, Request, StateSnapshot};
-
-type ConfigReply = (Option<AdapterEvent>, Option<AdapterEgress>);
 
 impl PiRuntime {
     pub(in crate::runtime) fn hydrate_thinking_config(&mut self) -> Option<AdapterEgress> {
@@ -32,11 +32,10 @@ impl PiRuntime {
     pub(super) fn state_reply(
         &mut self,
         state: StateSnapshot,
-    ) -> Result<ConfigReply, AdapterRuntimeError> {
+    ) -> Result<Step, AdapterRuntimeError> {
         self.current_model = state.model.as_ref().map(model_key).transpose()?;
         self.current_thinking = state.thinking_level;
         self.auto_compaction = state.auto_compaction;
-        let _ = state.is_streaming;
 
         self.session_file = state.session_file.as_deref().and_then(|file| {
             sage_acp_protocol::contract::RequiredText::new("sessionFile", file).ok()
@@ -52,10 +51,7 @@ impl PiRuntime {
         ))
     }
 
-    pub(super) fn model_reply(
-        &mut self,
-        model: ModelSummary,
-    ) -> Result<ConfigReply, AdapterRuntimeError> {
+    pub(super) fn model_reply(&mut self, model: ModelSummary) -> Result<Step, AdapterRuntimeError> {
         self.model_request = None;
         if std::mem::take(&mut self.model_disagreed) {
             self.configuration_dirty = true;
@@ -70,7 +66,7 @@ impl PiRuntime {
     pub(super) fn model_selected(
         &mut self,
         model: ModelSummary,
-    ) -> Result<ConfigReply, AdapterRuntimeError> {
+    ) -> Result<Step, AdapterRuntimeError> {
         let selected = model_key(&model)?;
         if !self
             .available_models
@@ -96,20 +92,20 @@ impl PiRuntime {
             .is_some_and(|asked| asked.session == self.external_session)
     }
 
-    pub(super) fn thinking_levels(&mut self, levels: Vec<String>) -> ConfigReply {
+    pub(super) fn thinking_levels(&mut self, levels: Vec<String>) -> AdapterEvent {
         if !self.take_thinking_request() {
-            return (Some(AdapterEvent::IgnoredLate), None);
+            return AdapterEvent::IgnoredLate;
         }
         self.available_thinking = levels;
         self.refresh_thinking_after_model = false;
         self.thinking_hydration_failed = false;
-        (Some(AdapterEvent::IgnoredDuplicate), None)
+        AdapterEvent::IgnoredDuplicate
     }
 
     pub(super) fn thinking_selected(
         &mut self,
         level: String,
-    ) -> Result<ConfigReply, AdapterRuntimeError> {
+    ) -> Result<AdapterEvent, AdapterRuntimeError> {
         if !self
             .available_thinking
             .iter()
@@ -118,6 +114,6 @@ impl PiRuntime {
             return Err(AdapterRuntimeError::Frame);
         }
         self.current_thinking = Some(level);
-        Ok((Some(AdapterEvent::IgnoredDuplicate), None))
+        Ok(AdapterEvent::IgnoredDuplicate)
     }
 }

@@ -24,14 +24,27 @@ use request_types::{Reservation, ThinkingRequest};
 pub(super) struct TurnIntent {
     external_id: ExternalId,
     client_message_id: RequiredText<512>,
-    text_id: Option<ExternalId>,
-    text_snapshot: Option<sage_acp_core::ReplyStream>,
+    text: Option<support::OpenReply>,
+    thought: Option<support::OpenReply>,
     compaction_id: Option<ExternalId>,
     dialog_notices: u8,
-    thought_id: Option<ExternalId>,
-    thought_snapshot: Option<sage_acp_core::ReplyStream>,
     tools: BTreeMap<String, sage_acp_protocol::intent::NormalizedPayload>,
     tool_snapshot_bytes: usize,
+}
+
+impl TurnIntent {
+    fn new(external_id: ExternalId, client_message_id: RequiredText<512>) -> Self {
+        Self {
+            external_id,
+            client_message_id,
+            text: None,
+            thought: None,
+            compaction_id: None,
+            dialog_notices: 0,
+            tools: BTreeMap::new(),
+            tool_snapshot_bytes: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

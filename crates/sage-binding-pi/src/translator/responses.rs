@@ -99,7 +99,7 @@ impl PiTranslator {
                 let handled =
                     request == Request::Compact || data.text("disposition") == Some("handled");
                 if self.turn()?.lifecycle.acknowledged(true, handled)? {
-                    return self.finish_turn(TerminalOutcome::Completed);
+                    return self.finish_turn(TurnState::Completed);
                 }
                 AdapterOutput::CommandAccepted { command: "prompt" }
             }
@@ -133,13 +133,13 @@ impl PiTranslator {
         match request {
             Request::Prompt | Request::Compact => {
                 if self.turn()?.lifecycle.acknowledged(false, false)? {
-                    let mut settled = self.finish_turn(TerminalOutcome::Failed)?;
+                    let mut settled = self.finish_turn(TurnState::Failed)?;
                     if message.is_some()
                         && let Some(end) = settled.iter().position(|output| {
                             matches!(
                                 output,
                                 AdapterOutput::TurnTerminal {
-                                    outcome: TerminalOutcome::Failed,
+                                    outcome: TurnState::Failed,
                                     ..
                                 }
                             )

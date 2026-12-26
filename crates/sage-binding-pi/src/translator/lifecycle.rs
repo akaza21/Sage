@@ -1,4 +1,6 @@
-use super::{AdapterError, TerminalOutcome};
+use sage_acp_protocol::lifecycle::TurnState;
+
+use super::AdapterError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum TurnPhase {
@@ -8,7 +10,7 @@ pub(super) enum TurnPhase {
     AwaitingModel,
     ModelRunning,
     ModelEnded,
-    Settled(TerminalOutcome),
+    Settled(TurnState),
 }
 
 #[derive(Debug, Default)]
@@ -81,7 +83,7 @@ impl TurnLifecycle {
         }
     }
 
-    pub(super) fn terminal(&self) -> Option<TerminalOutcome> {
+    pub(super) fn terminal(&self) -> Option<TurnState> {
         match self.phase {
             TurnPhase::Settled(outcome) => Some(outcome),
             _ => None,
@@ -90,8 +92,8 @@ impl TurnLifecycle {
 
     pub(super) fn settle(
         &mut self,
-        incoming: TerminalOutcome,
-    ) -> Result<Option<TerminalOutcome>, AdapterError> {
+        incoming: TurnState,
+    ) -> Result<Option<TurnState>, AdapterError> {
         let outcome = self.outcome(incoming);
         match self.terminal() {
             Some(current) if current == outcome => Ok(None),
@@ -116,11 +118,11 @@ impl TurnLifecycle {
         self.abort_accepted || self.pending_aborts > 0
     }
 
-    fn outcome(&self, incoming: TerminalOutcome) -> TerminalOutcome {
+    fn outcome(&self, incoming: TurnState) -> TurnState {
         if self.stopping() {
-            TerminalOutcome::Cancelled
+            TurnState::Cancelled
         } else if self.prompt_failed {
-            TerminalOutcome::Failed
+            TurnState::Failed
         } else {
             incoming
         }

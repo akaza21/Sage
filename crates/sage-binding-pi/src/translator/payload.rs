@@ -2,7 +2,9 @@ use sage_acp_core::MessageFields;
 use serde_json::Value;
 
 use crate::{
-    decode::{MODEL_BYTES, MODEL_ENTRIES, MODEL_NAME_BYTES, bounded_string, opaque_id},
+    decode::{
+        MODEL_BYTES, MODEL_ENTRIES, MODEL_NAME_BYTES, bounded_string, first_field, opaque_id,
+    },
     protocol::{AdapterError, ModelSummary, StateSnapshot},
 };
 
@@ -29,8 +31,8 @@ pub(crate) fn parse_models(value: &Value) -> Result<Vec<ModelSummary>, AdapterEr
 
 pub(super) fn parse_model(model: &Value) -> Result<ModelSummary, AdapterError> {
     let provider = opaque_id(model.get("provider"), 512)?.unwrap_or_default();
-    let id = opaque_id(model.get("id").or_else(|| model.get("modelId")), 512)?
-        .ok_or(AdapterError::Malformed)?;
+    let id =
+        opaque_id(first_field(model, &["id", "modelId"]), 512)?.ok_or(AdapterError::Malformed)?;
     let name = bounded_string(model.get("name"), MODEL_NAME_BYTES)?.unwrap_or_else(|| id.clone());
     let context_window = model
         .number("contextWindow")
@@ -43,7 +45,6 @@ pub(super) fn parse_model(model: &Value) -> Result<ModelSummary, AdapterError> {
         id,
         name,
         context_window,
-        reasoning,
         effort_levels,
     })
 }
@@ -101,9 +102,7 @@ pub(crate) fn parse_state(value: &Value) -> Result<StateSnapshot, AdapterError> 
     Ok(StateSnapshot {
         model,
         thinking_level: bounded_string(
-            value
-                .get("thinkingLevel")
-                .or_else(|| value.get("thinking_level")),
+            first_field(value, &["thinkingLevel", "thinking_level"]),
             128,
         )?,
         session_id: opaque_id(value.get("sessionId"), 128)?,
@@ -118,11 +117,6 @@ pub(crate) fn parse_state(value: &Value) -> Result<StateSnapshot, AdapterError> 
                     && !file.contains('\0')
             })
             .map(str::to_owned),
-        is_streaming: value
-            .get("isStreaming")
-            .or_else(|| value.get("is_streaming"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
         auto_compaction: value.flag("autoCompactionEnabled"),
     })
 }

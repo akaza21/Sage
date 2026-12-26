@@ -1,3 +1,5 @@
+use sage_acp_protocol::lifecycle::{ToolState, TurnState};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Request {
     Configuration,
@@ -105,7 +107,6 @@ pub(crate) struct ModelSummary {
     pub id: String,
     pub name: String,
     pub context_window: Option<u32>,
-    pub reasoning: bool,
     pub effort_levels: Option<Vec<String>>,
 }
 
@@ -115,7 +116,6 @@ pub(crate) struct StateSnapshot {
     pub thinking_level: Option<String>,
     pub session_id: Option<String>,
     pub session_file: Option<String>,
-    pub is_streaming: bool,
     pub auto_compaction: Option<bool>,
 }
 
@@ -144,31 +144,6 @@ pub(crate) fn is_session_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerminalOutcome {
-    Completed,
-
-    Cancelled,
-
-    Interrupted,
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ToolOutcome {
-    Completed,
-    Failed,
-    Declined,
-    Cancelled,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct CompactionSummary {
-    pub reason: Option<String>,
-    pub tokens_before: Option<u64>,
-    pub estimated_tokens_after: Option<u64>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AdapterOutput {
     Message(sage_acp_protocol::intent::NormalizedPayload),
@@ -192,7 +167,7 @@ pub(crate) enum AdapterOutput {
     },
     TurnTerminal {
         turn_key: String,
-        outcome: TerminalOutcome,
+        outcome: TurnState,
     },
     FailureDetail {
         message: Option<String>,
@@ -220,22 +195,20 @@ pub(crate) enum AdapterOutput {
     },
     ThoughtStarted,
     ThoughtCompleted {
-        outcome: TerminalOutcome,
+        outcome: TurnState,
     },
     TextCompleted {
         external_id: Option<String>,
-        outcome: TerminalOutcome,
+        outcome: TurnState,
     },
     CompactionStarted,
-    CompactionCompleted(CompactionSummary),
-    CompactionInterrupted,
-    CompactionFailed,
+    CompactionEnded(TurnState),
+    Compacted(String),
     ToolStarted {
         external_id: String,
         name: String,
         path: Option<String>,
-        command: Option<String>,
-        detail: Option<String>,
+        input: Option<String>,
     },
     ToolUpdated {
         external_id: String,
@@ -243,7 +216,7 @@ pub(crate) enum AdapterOutput {
     },
     ToolTerminal {
         external_id: String,
-        outcome: ToolOutcome,
+        outcome: ToolState,
         output: Option<String>,
 
         exit_code: Option<i32>,
@@ -268,14 +241,8 @@ pub(crate) enum AdapterOutput {
         level: sage_acp_protocol::intent::session_event::SessionNoticeLevel,
         source: &'static str,
         text: String,
+        diagnostic: bool,
     },
-    DiagnosticNotice {
-        level: sage_acp_protocol::intent::session_event::SessionNoticeLevel,
-        source: &'static str,
-        text: String,
-    },
-    Title(String),
-
     Chrome(super::chrome::ChromeUpdate),
     DialogCancelled {
         external_id: String,
