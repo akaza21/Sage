@@ -8,19 +8,22 @@ use rusqlite::{Connection, Transaction};
 use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
 
-pub use crate::read_pool::PathAnchor;
+pub use crate::connections::PathAnchor;
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use crate::error::SqliteResultExt;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 pub use crate::read_pool::READ_POOL_ACQUIRE_TIMEOUT;
-#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 use crate::read_pool::READ_POOL_SIZE;
 use crate::read_pool::ReadPool;
 
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use crate::connections::{configure_writer, open_reader};
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 use crate::database_guards::ReadConnectionInner;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 pub use crate::database_guards::{ReadConnection, SearchReaderGuard, WriteConnection};
 use crate::{
-    error::SqliteResultExt,
+    connections::open_read_only,
     physical_storage::{PhysicalStorage, StorageLimits},
     query::Query,
 };
@@ -57,19 +60,7 @@ impl Database {
         live_path_anchor: impl PathAnchor + 'static,
         options: DatabaseOptions,
     ) -> AppResult<Self> {
-        connection.pragma_update(None, "journal_mode", "WAL").db()?;
-        connection
-            .pragma_update(None, "synchronous", "NORMAL")
-            .db()?;
-        connection.pragma_update(None, "foreign_keys", "ON").db()?;
-        connection.pragma_update(None, "busy_timeout", 5_000).db()?;
-        connection
-            .pragma_update(None, "wal_autocheckpoint", 256)
-            .db()?;
-        connection
-            .pragma_update(None, "journal_size_limit", 8 * 1024 * 1024)
-            .db()?;
-        connection.pragma_update(None, "cache_size", -1024).db()?;
+        configure_writer(&connection, 5_000, 1024)?;
         let physical_storage = Arc::new(PhysicalStorage::new(path, options.storage_limits));
         physical_storage.configure(&connection)?;
         let is_memory = path == Path::new(":memory:");
@@ -87,31 +78,20 @@ impl Database {
         )?);
         let chat_search_index =
             Arc::new(crate::chat_search_index::ChatSearchIndex::open_for_database_path(path)?);
-        let read_pool = if is_memory {
-            None
+        let (read_pool, search_reader) = if is_memory {
+            (None, None)
         } else {
-            Some(Arc::new(ReadPool::open(
+            let pool = ReadPool::open(
                 path,
                 &live_path_anchor,
                 Duration::from_millis(5_000),
                 READ_POOL_SIZE,
-            )?))
-        };
-        let search_reader = if is_memory {
-            None
-        } else {
-            live_path_anchor.verify_path(path)?;
-            let reader = Connection::open_with_flags(
-                path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            let reader = open_reader(path, &live_path_anchor, options.reader_busy_timeout)?;
+            (
+                Some(Arc::new(pool)),
+                Some(Arc::new(Mutex::new(Some(reader)))),
             )
-            .db()?;
-            reader.busy_timeout(options.reader_busy_timeout).db()?;
-            reader.pragma_update(None, "query_only", true).db()?;
-            reader.pragma_update(None, "cache_size", -1024).db()?;
-            live_path_anchor.verify_path(path)?;
-            Some(Arc::new(Mutex::new(Some(reader))))
         };
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
@@ -131,11 +111,7 @@ impl Database {
         self.physical_storage
             .path()
             .and_then(Path::parent)
-            .ok_or_else(|| {
-                sage_core::error::AppError::Unsupported(
-                    "private storage needs a disk database".into(),
-                )
-            })
+            .ok_or_else(|| AppError::Unsupported("private storage needs a disk database".into()))
     }
 
     pub fn provider_usage(&self) -> &crate::provider_usage::ProviderUsageStore {
@@ -153,12 +129,8 @@ impl Database {
     pub fn image_artifact_root(&self) -> AppResult<&Path> {
         self.image_artifact_root
             .as_deref()
-            .map(|path| path.as_path())
-            .ok_or_else(|| {
-                sage_core::error::AppError::Unsupported(
-                    "image artifacts need a disk database".into(),
-                )
-            })
+            .map(PathBuf::as_path)
+            .ok_or_else(|| AppError::Unsupported("image artifacts need a disk database".into()))
     }
 
     /// Closes all pooled read-only connections and checkpoints/truncates the WAL
@@ -168,8 +140,7 @@ impl Database {
             pool.close();
         }
         if let Some(reader) = &self.search_reader {
-            let mut guard = lock(reader);
-            guard.take();
+            lock(reader).take();
         }
         if self.physical_storage.path().is_some() {
             self.chat_search_index.checkpoint_and_close();
@@ -205,13 +176,7 @@ impl Database {
         let Some(path) = self.physical_storage.path() else {
             return Ok(None);
         };
-        self.live_path_anchor.verify_path(path)?;
-        let reader = Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .db()?;
-        self.live_path_anchor.verify_path(path)?;
+        let reader = open_read_only(path, &*self.live_path_anchor)?;
         reader.script("BEGIN; SELECT count(*) FROM sqlite_schema;")?;
         Ok(Some(reader))
     }
@@ -228,15 +193,8 @@ impl Database {
     }
 
     pub fn read_connection(&self) -> ReadConnection<'_> {
-        if let Some(pool) = self.read_pool.as_deref()
-            && let Ok(Some(connection)) = pool.acquire_within(READ_POOL_ACQUIRE_TIMEOUT)
-        {
-            return ReadConnection(ReadConnectionInner::Pooled {
-                pool,
-                connection: Some(connection),
-            });
-        }
-        ReadConnection(ReadConnectionInner::Fallback(self.lock_connection()))
+        self.read_connection_timeout(READ_POOL_ACQUIRE_TIMEOUT)
+            .unwrap_or_else(|_| self.writer_as_reader())
     }
 
     /// Acquires a pooled read-only connection within `timeout`, returning a clean
@@ -245,23 +203,18 @@ impl Database {
         if let Some(pool) = self.read_pool.as_deref()
             && let Some(connection) = pool.acquire_within(timeout)?
         {
-            return Ok(ReadConnection(ReadConnectionInner::Pooled {
-                pool,
-                connection: Some(connection),
-            }));
+            return Ok(ReadConnection::pooled(pool, connection));
         }
-        Ok(ReadConnection(ReadConnectionInner::Fallback(
-            self.lock_connection(),
-        )))
+        Ok(self.writer_as_reader())
+    }
+
+    fn writer_as_reader(&self) -> ReadConnection<'_> {
+        ReadConnection(ReadConnectionInner::Fallback(self.lock_connection()))
     }
 
     pub fn try_pooled_read_connection(&self) -> Option<ReadConnection<'_>> {
         let pool = self.read_pool.as_deref()?;
-        let connection = pool.try_acquire()?;
-        Some(ReadConnection(ReadConnectionInner::Pooled {
-            pool,
-            connection: Some(connection),
-        }))
+        Some(ReadConnection::pooled(pool, pool.try_acquire()?))
     }
 
     pub fn chat_search_reader(&self) -> Option<SearchReaderGuard<'_>> {

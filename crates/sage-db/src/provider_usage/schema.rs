@@ -1,12 +1,8 @@
-use crate::columns::has_column;
-use std::path::Path;
-
+use crate::columns::{add_column, has_column};
+use crate::connections::configure_writer;
+use crate::query::Query;
 use rusqlite::Connection;
 use sage_core::error::AppResult;
-
-use crate::error::SqliteResultExt;
-use crate::query::Query;
-use sage_core::files::reject_path_alias;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS harness_quota_snapshots (
@@ -55,34 +51,16 @@ CREATE TABLE IF NOT EXISTS provider_spend_budgets (
 ) STRICT;
 "#;
 
-pub(super) fn reject_sidecar_aliases(usage_path: &Path) -> AppResult<()> {
-    reject_path_alias(usage_path)?;
-    if let Some(name) = usage_path.file_name().and_then(|value| value.to_str()) {
-        for suffix in ["-wal", "-shm"] {
-            reject_path_alias(&usage_path.with_file_name(format!("{name}{suffix}")))?;
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
-    connection.pragma_update(None, "journal_mode", "WAL").db()?;
-    connection
-        .pragma_update(None, "synchronous", "NORMAL")
-        .db()?;
-    connection.pragma_update(None, "foreign_keys", "ON").db()?;
-    connection.pragma_update(None, "busy_timeout", 5_000).db()?;
-    connection.pragma_update(None, "cache_size", -512).db()?;
-    connection
-        .pragma_update(None, "wal_autocheckpoint", 256)
-        .db()?;
-    connection
-        .pragma_update(None, "journal_size_limit", 8 * 1024 * 1024)
-        .db()?;
+    configure_writer(connection, 5_000, 512)?;
     connection.script(SCHEMA_SQL)?;
     migrate_quota_window_labels(connection)?;
-    migrate_quota_credits(connection)?;
-    Ok(())
+    add_column(
+        connection,
+        "harness_quota_snapshots",
+        "remaining_credits",
+        "REAL",
+    )
 }
 
 fn migrate_quota_window_labels(connection: &Connection) -> AppResult<()> {
@@ -111,11 +89,4 @@ fn migrate_quota_window_labels(connection: &Connection) -> AppResult<()> {
              ALTER TABLE harness_quota_windows_v2 RENAME TO harness_quota_windows;
              COMMIT;",
         )
-}
-
-fn migrate_quota_credits(connection: &Connection) -> AppResult<()> {
-    if has_column(connection, "harness_quota_snapshots", "remaining_credits")? {
-        return Ok(());
-    }
-    connection.script("ALTER TABLE harness_quota_snapshots ADD COLUMN remaining_credits REAL;")
 }

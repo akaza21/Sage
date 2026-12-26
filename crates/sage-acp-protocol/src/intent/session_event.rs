@@ -234,9 +234,7 @@ impl SessionSurface {
             SessionScopedEvent::Notice(notice) => self.push_notice(notice),
             SessionScopedEvent::Activity(activity) => self.upsert_activity(activity),
             SessionScopedEvent::Chrome(chrome) => {
-                let changed = &self.chrome != chrome;
-                self.chrome = chrome.clone();
-                changed
+                std::mem::replace(&mut self.chrome, chrome.clone()) != *chrome
             }
         };
         if changed {
@@ -264,13 +262,14 @@ impl SessionSurface {
         if self.activities.is_empty() {
             return false;
         }
-        let evicted = self
-            .activities
-            .iter()
-            .position(|row| row.state.is_terminal())
-            .unwrap_or(0);
-        self.activities.remove(evicted);
+        self.evict_activity();
         true
+    }
+
+    fn evict_activity(&mut self) {
+        let mut rows = self.activities.iter();
+        let finished = rows.position(|row| row.state.is_terminal());
+        self.activities.remove(finished.unwrap_or(0));
     }
 
     fn push_notice(&mut self, notice: &SessionNotice) -> bool {
@@ -317,12 +316,7 @@ impl SessionSurface {
             return true;
         }
         if self.activities.len() == SESSION_ACTIVITIES_MAX {
-            let evicted = self
-                .activities
-                .iter()
-                .position(|row| row.state.is_terminal())
-                .unwrap_or(0);
-            self.activities.remove(evicted);
+            self.evict_activity();
         }
         self.activities.push(activity);
         true
@@ -372,6 +366,20 @@ pub struct SessionActivityView {
     pub stoppable: bool,
 }
 
+impl SessionActivity {
+    fn view(&self, state: SessionActivityState, stoppable: bool) -> SessionActivityView {
+        SessionActivityView {
+            key: activity_key(&self.id),
+            kind: self.kind.clone(),
+            label: self.label.clone(),
+            state,
+            progress: self.progress.clone(),
+            command_line: self.command_line.clone(),
+            stoppable: stoppable && !state.is_terminal(),
+        }
+    }
+}
+
 impl SessionSurface {
     pub fn view(&self, runtime_epoch: Option<u64>) -> SessionSurfaceView {
         let live = runtime_epoch == Some(self.live_epoch);
@@ -380,15 +388,7 @@ impl SessionSurface {
                 .activities
                 .iter()
                 .filter(|_| live)
-                .map(|activity| SessionActivityView {
-                    key: activity_key(&activity.id),
-                    kind: activity.kind.clone(),
-                    label: activity.label.clone(),
-                    state: activity.state,
-                    progress: activity.progress.clone(),
-                    command_line: activity.command_line.clone(),
-                    stoppable: activity.stoppable && !activity.state.is_terminal(),
-                })
+                .map(|activity| activity.view(activity.state, activity.stoppable))
                 .collect(),
             chrome: (live && !self.chrome.is_empty()).then(|| self.chrome.view(self.live_epoch)),
             undo_turn: None,
@@ -404,18 +404,14 @@ impl SessionSurface {
         self.activities
             .iter()
             .filter(|activity| activity.kind.as_str() == "backgroundTask")
-            .map(|activity| SessionActivityView {
-                key: activity_key(&activity.id),
-                kind: activity.kind.clone(),
-                label: activity.label.clone(),
-                state: if activity.state.is_terminal() {
+            .map(|activity| {
+                let ended = activity.state.is_terminal();
+                let state = if ended {
                     activity.state
                 } else {
                     SessionActivityState::Cancelled
-                },
-                progress: activity.progress.clone(),
-                command_line: activity.command_line.clone(),
-                stoppable: false,
+                };
+                activity.view(state, false)
             })
             .collect()
     }

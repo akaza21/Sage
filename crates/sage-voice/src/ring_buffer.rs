@@ -1,53 +1,38 @@
 //! Lock-free bounded SPSC ring buffer for real-time microphone audio capture.
 
-use std::cell::UnsafeCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 /// Hard capacity: 30 seconds at 16 kHz mono f32 (~1.92 MiB).
 pub(crate) const MAX_AUDIO_RING_SAMPLES: usize = 16_000 * 30;
 
 struct RingInner {
-    capacity: usize,
-    buffer: Box<[UnsafeCell<f32>]>,
-    write_pos: AtomicUsize,
-    read_pos: AtomicUsize,
-    dropped_samples: AtomicU64,
+    slots: Box<[AtomicU32]>,
+    written: AtomicUsize,
+    read: AtomicUsize,
 }
 
-// SAFETY: Access to `buffer` slots is strictly partitioned between the single
-// producer (`AudioRingProducer`) and single consumer (`AudioRingConsumer`) via
-// acquire/release atomic indices `write_pos` and `read_pos`.
-unsafe impl Sync for RingInner {}
-
-pub(crate) struct AudioRingProducer {
-    inner: Arc<RingInner>,
+impl RingInner {
+    fn slots_from(&self, position: usize) -> impl Iterator<Item = &AtomicU32> {
+        let (before, after) = self.slots.split_at(position % self.slots.len());
+        after.iter().chain(before)
+    }
 }
 
-pub(crate) struct AudioRingConsumer {
-    inner: Arc<RingInner>,
-}
+pub(crate) struct AudioRingProducer(Arc<RingInner>);
+
+pub(crate) struct AudioRingConsumer(Arc<RingInner>);
 
 pub(crate) fn audio_ring(capacity: usize) -> (AudioRingProducer, AudioRingConsumer) {
     let capacity = capacity.clamp(256, MAX_AUDIO_RING_SAMPLES);
-    // Allocate capacity + 1 slots so full vs empty is unambiguous without masking.
-    let slots = capacity + 1;
-    let mut vec = Vec::with_capacity(slots);
-    for _ in 0..slots {
-        vec.push(UnsafeCell::new(0.0f32));
-    }
     let inner = Arc::new(RingInner {
-        capacity: slots,
-        buffer: vec.into_boxed_slice(),
-        write_pos: AtomicUsize::new(0),
-        read_pos: AtomicUsize::new(0),
-        dropped_samples: AtomicU64::new(0),
+        slots: (0..capacity).map(|_| AtomicU32::new(0)).collect(),
+        written: AtomicUsize::new(0),
+        read: AtomicUsize::new(0),
     });
     (
-        AudioRingProducer {
-            inner: Arc::clone(&inner),
-        },
-        AudioRingConsumer { inner },
+        AudioRingProducer(Arc::clone(&inner)),
+        AudioRingConsumer(inner),
     )
 }
 
@@ -55,67 +40,30 @@ impl AudioRingProducer {
     /// Non-blocking, non-allocating push from the real-time audio callback.
     /// Drops tail samples rather than blocking if the consumer is stalled.
     pub(crate) fn push_slice(&self, samples: &[f32]) -> usize {
-        let cap = self.inner.capacity;
-        let mut write = self.inner.write_pos.load(Ordering::Relaxed);
-        let read = self.inner.read_pos.load(Ordering::Acquire);
-        let available = if read > write {
-            read - write - 1
-        } else {
-            cap - (write - read) - 1
-        };
-        let to_write = samples.len().min(available);
-        for &sample in &samples[..to_write] {
-            // SAFETY: Single producer exclusively owns slots between `write` and `read - 1`.
-            unsafe {
-                *self.inner.buffer[write].get() = sample;
-            }
-            write += 1;
-            if write == cap {
-                write = 0;
-            }
+        let ring = &self.0;
+        let written = ring.written.load(Ordering::Relaxed);
+        let queued = written - ring.read.load(Ordering::Acquire);
+        let count = samples.len().min(ring.slots.len() - queued);
+        for (slot, sample) in ring.slots_from(written).zip(&samples[..count]) {
+            slot.store(sample.to_bits(), Ordering::Relaxed);
         }
-        if to_write > 0 {
-            self.inner.write_pos.store(write, Ordering::Release);
-        }
-        let dropped = samples.len() - to_write;
-        if dropped > 0 {
-            self.inner
-                .dropped_samples
-                .fetch_add(dropped as u64, Ordering::Relaxed);
-        }
-        to_write
+        ring.written.store(written + count, Ordering::Release);
+        count
     }
 }
 
 impl AudioRingConsumer {
     /// Drains up to `out.len()` available samples into `out`.
     pub(crate) fn pop_slice(&self, out: &mut [f32]) -> usize {
-        let cap = self.inner.capacity;
-        let mut read = self.inner.read_pos.load(Ordering::Relaxed);
-        let write = self.inner.write_pos.load(Ordering::Acquire);
-        let available = if write >= read {
-            write - read
-        } else {
-            cap - (read - write)
-        };
-        let to_read = out.len().min(available);
-        for slot in &mut out[..to_read] {
-            // SAFETY: Single consumer exclusively reads slots published before `write`.
-            *slot = unsafe { *self.inner.buffer[read].get() };
-            read += 1;
-            if read == cap {
-                read = 0;
-            }
+        let ring = &self.0;
+        let read = ring.read.load(Ordering::Relaxed);
+        let queued = ring.written.load(Ordering::Acquire) - read;
+        let count = out.len().min(queued);
+        for (slot, sample) in ring.slots_from(read).zip(&mut out[..count]) {
+            *sample = f32::from_bits(slot.load(Ordering::Relaxed));
         }
-        if to_read > 0 {
-            self.inner.read_pos.store(read, Ordering::Release);
-        }
-        to_read
-    }
-
-    #[cfg(test)]
-    pub(crate) fn dropped_samples(&self) -> u64 {
-        self.inner.dropped_samples.load(Ordering::Relaxed)
+        ring.read.store(read + count, Ordering::Release);
+        count
     }
 }
 
@@ -129,7 +77,6 @@ mod tests {
         let input: Vec<f32> = (0..300).map(|i| i as f32).collect();
         let written = tx.push_slice(&input);
         assert_eq!(written, 256);
-        assert_eq!(rx.dropped_samples(), 44);
 
         let mut out = vec![0.0f32; 100];
         assert_eq!(rx.pop_slice(&mut out), 100);

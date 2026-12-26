@@ -113,7 +113,7 @@ impl HarnessCatalog {
     pub(crate) fn discovered_with_source(
         &self,
         harness_id: &str,
-    ) -> Option<(InstalledHarness, Option<DiscoverySource>)> {
+    ) -> Option<(InstalledHarness, DiscoverySource)> {
         self.discovered.find_with_source(harness_id)
     }
 }

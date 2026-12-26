@@ -13,11 +13,12 @@ use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
 
+use crate::connections::open_private;
 use crate::error::SqliteResultExt;
 use crate::query::Query;
 
-use queries::{prune_quota_harnesses, prune_spend_rows};
-use schema::{configure_connection, reject_sidecar_aliases};
+use queries::{QuotaSnapshot, prune_quota_harnesses, prune_spend_rows, write_quota_window};
+use schema::configure_connection;
 
 pub use types::{
     DAY_MS, HarnessQuotaRecord, HarnessQuotaSummary, MAX_BACKFILL_ROWS, MAX_PROVIDER_SUMMARIES,
@@ -27,7 +28,7 @@ pub use types::{
     provider_display_label,
 };
 
-use types::{clamp_percent, normalize_provider_alias, sanitize_cap, sanitize_usd, truncate_utf8};
+use types::{non_empty_utf8, normalize_provider_alias, sanitize_cap, sanitize_usd, truncate_utf8};
 
 #[derive(Debug, Clone)]
 pub struct ProviderUsageStore {
@@ -46,17 +47,14 @@ impl ProviderUsageStore {
     }
 
     pub fn open_in_directory(profile_dir: &Path) -> AppResult<Self> {
-        let usage_path = profile_dir.join("provider-usage.db");
-        reject_sidecar_aliases(&usage_path)?;
-        let connection = Connection::open(&usage_path).db()?;
-        configure_connection(&connection)?;
-        Ok(Self {
-            connection: Arc::new(Mutex::new(connection)),
-        })
+        Self::with_connection(open_private(profile_dir, "provider-usage.db")?)
     }
 
     pub fn open_in_memory() -> AppResult<Self> {
-        let connection = Connection::open_in_memory().db()?;
+        Self::with_connection(Connection::open_in_memory().db()?)
+    }
+
+    fn with_connection(connection: Connection) -> AppResult<Self> {
         configure_connection(&connection)?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
@@ -68,63 +66,26 @@ impl ProviderUsageStore {
         if harness_id.is_empty() {
             return Ok(());
         }
-        let plan = record
-            .plan
-            .as_deref()
-            .map(|value| truncate_utf8(value, 128))
-            .filter(|value| !value.is_empty());
-        let remaining_credits = record
-            .remaining_credits
-            .filter(|value| value.is_finite() && *value >= 0.0);
+        let updated_at_ms = record.updated_at_ms.max(0);
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
-        tx.run(
-            "INSERT INTO harness_quota_snapshots(harness_id, plan, limit_reached, remaining_credits, updated_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(harness_id) DO UPDATE SET
-               plan = COALESCE(excluded.plan, harness_quota_snapshots.plan),
-               limit_reached = excluded.limit_reached,
-               remaining_credits = COALESCE(excluded.remaining_credits, harness_quota_snapshots.remaining_credits),
-               updated_at_ms = excluded.updated_at_ms",
-            params![
-                harness_id,
-                plan,
-                i64::from(record.limit_reached),
-                remaining_credits,
-                record.updated_at_ms.max(0)
-            ],
-        )?;
+        QuotaSnapshot {
+            harness_id: &harness_id,
+            plan: record.plan.as_deref(),
+            limit_reached: record.limit_reached,
+            remaining_credits: record.remaining_credits,
+            updated_at_ms,
+        }
+        .write(&tx)?;
         if !record.windows.is_empty() {
             tx.run(
                 "DELETE FROM harness_quota_windows WHERE harness_id = ?1",
                 params![harness_id],
             )?;
             for window in record.windows.iter().take(MAX_QUOTA_WINDOWS_PER_HARNESS) {
-                if window.window_minutes <= 0 {
-                    continue;
+                if window.window_minutes > 0 {
+                    write_quota_window(&tx, &harness_id, window, updated_at_ms)?;
                 }
-                let label = window
-                    .label
-                    .as_deref()
-                    .map(|value| truncate_utf8(value, 64))
-                    .unwrap_or_default();
-                tx.run(
-                    "INSERT INTO harness_quota_windows(
-                       harness_id, window_minutes, label, used_percent, resets_at_ms, updated_at_ms
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                     ON CONFLICT(harness_id, window_minutes, label) DO UPDATE SET
-                       used_percent = excluded.used_percent,
-                       resets_at_ms = COALESCE(excluded.resets_at_ms, harness_quota_windows.resets_at_ms),
-                       updated_at_ms = excluded.updated_at_ms",
-                    params![
-                        harness_id,
-                        window.window_minutes,
-                        label,
-                        clamp_percent(window.used_percent),
-                        window.resets_at_ms.filter(|ts| *ts > 0),
-                        record.updated_at_ms.max(0)
-                    ],
-                )?;
             }
         }
         prune_quota_harnesses(&tx)?;
@@ -163,43 +124,18 @@ impl ProviderUsageStore {
         if harness_id.is_empty() || window.window_minutes <= 0 {
             return Ok(());
         }
-        let plan = plan
-            .map(|value| truncate_utf8(value, 128))
-            .filter(|value| !value.is_empty());
-        let ts = updated_at_ms.max(0);
+        let updated_at_ms = updated_at_ms.max(0);
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
-        tx.run(
-            "INSERT INTO harness_quota_snapshots(harness_id, plan, limit_reached, updated_at_ms)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(harness_id) DO UPDATE SET
-               plan = COALESCE(excluded.plan, harness_quota_snapshots.plan),
-               limit_reached = excluded.limit_reached,
-               updated_at_ms = excluded.updated_at_ms",
-            params![harness_id, plan, i64::from(limit_reached), ts],
-        )?;
-        let label = window
-            .label
-            .as_deref()
-            .map(|value| truncate_utf8(value, 64))
-            .unwrap_or_default();
-        tx.run(
-            "INSERT INTO harness_quota_windows(
-               harness_id, window_minutes, label, used_percent, resets_at_ms, updated_at_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(harness_id, window_minutes, label) DO UPDATE SET
-               used_percent = excluded.used_percent,
-               resets_at_ms = COALESCE(excluded.resets_at_ms, harness_quota_windows.resets_at_ms),
-               updated_at_ms = excluded.updated_at_ms",
-            params![
-                harness_id,
-                window.window_minutes,
-                label,
-                clamp_percent(window.used_percent),
-                window.resets_at_ms.filter(|value| *value > 0),
-                ts
-            ],
-        )?;
+        QuotaSnapshot {
+            harness_id: &harness_id,
+            plan,
+            limit_reached,
+            remaining_credits: None,
+            updated_at_ms,
+        }
+        .write(&tx)?;
+        write_quota_window(&tx, &harness_id, window, updated_at_ms)?;
         tx.run(
             "DELETE FROM harness_quota_windows
              WHERE harness_id = ?1 AND rowid NOT IN (
@@ -221,11 +157,7 @@ impl ProviderUsageStore {
         if session_id.is_empty() || turn_id.is_empty() || harness_id.is_empty() {
             return Ok(());
         }
-        let model_id = spend
-            .model_id
-            .as_deref()
-            .map(|value| truncate_utf8(value, 256))
-            .filter(|value| !value.is_empty());
+        let model_id = non_empty_utf8(spend.model_id.as_deref(), 256);
         let provider_id = derive_provider_from_model(
             model_id.as_deref(),
             spend.provider_hint.as_deref(),
@@ -234,7 +166,9 @@ impl ProviderUsageStore {
         let recorded_at_ms = spend.recorded_at_ms.max(0);
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
+        let [input_tokens, output_tokens] = ["input_tokens", "output_tokens"].map(merged_tokens);
         tx.run(
+            &format!(
             "INSERT INTO provider_turn_spend(
                session_id, runtime_epoch, turn_id, harness_id, provider_id, model_id,
                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
@@ -248,39 +182,15 @@ impl ProviderUsageStore {
                  ELSE provider_turn_spend.provider_id
                END,
                model_id = COALESCE(excluded.model_id, provider_turn_spend.model_id),
-               input_tokens = CASE
-                 WHEN (excluded.cache_read_tokens > 0 OR excluded.cache_write_tokens > 0 OR excluded.cost_usd > 0.0)
-                      AND provider_turn_spend.cache_read_tokens = 0
-                      AND provider_turn_spend.cache_write_tokens = 0
-                      AND provider_turn_spend.cost_usd <= 0.0
-                   THEN excluded.input_tokens
-                 WHEN (provider_turn_spend.cache_read_tokens > 0 OR provider_turn_spend.cache_write_tokens > 0 OR provider_turn_spend.cost_usd > 0.0)
-                      AND excluded.cache_read_tokens = 0
-                      AND excluded.cache_write_tokens = 0
-                      AND excluded.cost_usd <= 0.0
-                   THEN provider_turn_spend.input_tokens
-                 ELSE MAX(provider_turn_spend.input_tokens, excluded.input_tokens)
-               END,
-               output_tokens = CASE
-                 WHEN (excluded.cache_read_tokens > 0 OR excluded.cache_write_tokens > 0 OR excluded.cost_usd > 0.0)
-                      AND provider_turn_spend.cache_read_tokens = 0
-                      AND provider_turn_spend.cache_write_tokens = 0
-                      AND provider_turn_spend.cost_usd <= 0.0
-                   THEN excluded.output_tokens
-                 WHEN (provider_turn_spend.cache_read_tokens > 0 OR provider_turn_spend.cache_write_tokens > 0 OR provider_turn_spend.cost_usd > 0.0)
-                      AND excluded.cache_read_tokens = 0
-                      AND excluded.cache_write_tokens = 0
-                      AND excluded.cost_usd <= 0.0
-                   THEN provider_turn_spend.output_tokens
-                 ELSE MAX(provider_turn_spend.output_tokens, excluded.output_tokens)
-               END,
+               {input_tokens},
+               {output_tokens},
                cache_read_tokens = MAX(provider_turn_spend.cache_read_tokens, excluded.cache_read_tokens),
                cache_write_tokens = MAX(provider_turn_spend.cache_write_tokens, excluded.cache_write_tokens),
                cost_usd = CASE
                  WHEN excluded.cost_usd > 0.0 THEN excluded.cost_usd
                  ELSE provider_turn_spend.cost_usd
                END,
-               recorded_at_ms = MAX(provider_turn_spend.recorded_at_ms, excluded.recorded_at_ms)",
+               recorded_at_ms = MAX(provider_turn_spend.recorded_at_ms, excluded.recorded_at_ms)"),
             params![
                 session_id,
                 spend.runtime_epoch.max(0),
@@ -305,15 +215,13 @@ impl ProviderUsageStore {
         sage_conn: &Connection,
         now_ms: i64,
     ) -> AppResult<usize> {
-        {
-            let existing: i64 =
-                self.lock()
-                    .one("SELECT COUNT(*) FROM provider_turn_spend", [], |row| {
-                        row.get(0)
-                    })?;
-            if existing > 0 {
-                return Ok(0);
-            }
+        let recorded: bool = self.lock().one(
+            "SELECT EXISTS(SELECT 1 FROM provider_turn_spend)",
+            [],
+            |row| row.get(0),
+        )?;
+        if recorded {
+            return Ok(0);
         }
         let collected = queries::collect_backfill_inputs(sage_conn, now_ms)?;
         for spend in &collected {
@@ -368,11 +276,30 @@ impl ProviderUsageStore {
     }
 
     pub fn query_summary(&self, now_ms: i64) -> AppResult<ProviderUsageSummary> {
-        let conn = self.lock();
-        queries::query_summary_in(&conn, now_ms)
+        queries::query_summary_in(&self.lock(), now_ms)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
         lock(&self.connection)
     }
+}
+
+/// A report with cache or cost figures replaces one without them; two of a
+/// kind keep the larger count.
+fn merged_tokens(column: &str) -> String {
+    format!(
+        "{column} = CASE
+        WHEN (excluded.cache_read_tokens > 0 OR excluded.cache_write_tokens > 0 OR excluded.cost_usd > 0.0)
+             AND provider_turn_spend.cache_read_tokens = 0
+             AND provider_turn_spend.cache_write_tokens = 0
+             AND provider_turn_spend.cost_usd <= 0.0
+          THEN excluded.{column}
+        WHEN (provider_turn_spend.cache_read_tokens > 0 OR provider_turn_spend.cache_write_tokens > 0 OR provider_turn_spend.cost_usd > 0.0)
+             AND excluded.cache_read_tokens = 0
+             AND excluded.cache_write_tokens = 0
+             AND excluded.cost_usd <= 0.0
+          THEN provider_turn_spend.{column}
+        ELSE MAX(provider_turn_spend.{column}, excluded.{column})
+      END"
+    )
 }

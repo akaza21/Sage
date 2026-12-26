@@ -60,20 +60,7 @@ impl super::NormalizedPayload {
     /// over-cap admission; legacy rows decode with `truncated == false` and
     /// render as typed unavailable, never fabricated text.
     pub fn file_summary_only(facts: FileChangeFacts, truncated: bool) -> Self {
-        Self::FileChangeDiff {
-            resource: facts.resource,
-            summary: facts.summary,
-            additions: facts.additions,
-            deletions: facts.deletions,
-            truncated,
-            snapshot_revision: 0,
-            old_bytes: 0,
-            new_bytes: 0,
-            content_digest: String::new(),
-            pair_available: false,
-            operation: facts.operation,
-            by_command: false,
-        }
+        Self::file_change(facts, truncated, None)
     }
 
     /// Admitted pair metadata. The texts live as BLOBs in
@@ -84,17 +71,31 @@ impl super::NormalizedPayload {
         side_bytes: (u64, u64),
         content_digest: String,
     ) -> Self {
+        Self::file_change(
+            facts,
+            false,
+            Some((snapshot_revision, side_bytes, content_digest)),
+        )
+    }
+
+    fn file_change(
+        facts: FileChangeFacts,
+        truncated: bool,
+        pair: Option<(u64, (u64, u64), String)>,
+    ) -> Self {
+        let pair_available = pair.is_some();
+        let (snapshot_revision, (old_bytes, new_bytes), content_digest) = pair.unwrap_or_default();
         Self::FileChangeDiff {
             resource: facts.resource,
             summary: facts.summary,
             additions: facts.additions,
             deletions: facts.deletions,
-            truncated: false,
+            truncated,
             snapshot_revision,
-            old_bytes: side_bytes.0,
-            new_bytes: side_bytes.1,
+            old_bytes,
+            new_bytes,
             content_digest,
-            pair_available: true,
+            pair_available,
             operation: facts.operation,
             by_command: false,
         }

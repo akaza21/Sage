@@ -8,12 +8,13 @@ use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 
 use crate::columns::has_column;
+use crate::connections::configure_writer;
 use crate::error::SqliteResultExt;
 use crate::query::Query;
 use sage_core::files::reject_path_alias;
 
-use super::types::{validate_artifact_id, validate_path_segment};
-use sage_core::artifacts::{ArtifactKind, MAX_SEGMENT_BYTES};
+use super::types::{validate_artifact, validate_chat};
+use sage_core::artifacts::ArtifactKind;
 
 pub(super) const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS chat_artifacts (
@@ -73,18 +74,9 @@ CREATE INDEX IF NOT EXISTS idx_artifact_annotations_unresolved
 ";
 
 pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
-    connection.script(
-        "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA busy_timeout = 5000;
-             PRAGMA foreign_keys = ON;
-             PRAGMA cache_size = -512;
-             PRAGMA wal_autocheckpoint = 256;
-             PRAGMA journal_size_limit = 8388608;",
-    )?;
+    configure_writer(connection, 5_000, 512)?;
     connection.script(SCHEMA_SQL)?;
-    upgrade_schema_if_needed(connection)?;
-    Ok(())
+    upgrade_schema_if_needed(connection)
 }
 
 /// Upgrades legacy artifact databases whose `chat_artifacts` table has either
@@ -141,22 +133,11 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
     connection.script("PRAGMA foreign_keys = ON;")
 }
 
-pub(super) fn reject_sidecar_aliases(database_path: &Path) -> AppResult<()> {
-    reject_path_alias(database_path)?;
-    if let Some(base) = database_path.to_str() {
-        for suffix in ["-wal", "-shm", "-journal"] {
-            reject_path_alias(Path::new(&format!("{base}{suffix}")))?;
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn ensure_directory_no_alias(path: &Path) -> AppResult<()> {
     reject_path_alias(path)?;
     fs::create_dir_all(path)?;
     reject_path_alias(path)?;
-    let meta = fs::symlink_metadata(path)?;
-    if !meta.is_dir() {
+    if !fs::symlink_metadata(path)?.is_dir() {
         return Err(AppError::InvalidRequest(
             "artifact directory path is not a directory".into(),
         ));
@@ -171,9 +152,7 @@ pub(super) fn resolve_artifact_path(
     id: &str,
     kind: ArtifactKind,
 ) -> AppResult<PathBuf> {
-    validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
-    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
-    validate_artifact_id(id)?;
+    validate_artifact(project_id, chat_id, id)?;
     Ok(root
         .join(project_id)
         .join(chat_id)
@@ -216,8 +195,7 @@ pub(super) fn remove_chat_mirror_dir(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<()> {
-    validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
-    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
+    validate_chat(project_id, chat_id)?;
     reject_path_alias(root)?;
     let project_dir = root.join(project_id);
     reject_path_alias(&project_dir)?;

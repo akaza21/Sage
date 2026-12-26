@@ -173,26 +173,11 @@ text_enum! {
 
 impl ItemLifecycle {
     pub fn can_transition_to(self, next: Self) -> bool {
-        matches!(
-            (self, next),
-            (
-                Self::Started,
-                Self::Streaming
-                    | Self::Completed
-                    | Self::Failed
-                    | Self::Cancelled
-                    | Self::Unsupported
-            ) | (
-                Self::Streaming,
-                Self::Completed | Self::Failed | Self::Cancelled | Self::Unsupported
-            )
-        )
+        (self, next) == (Self::Started, Self::Streaming)
+            || (!self.is_terminal() && next.is_terminal())
     }
     pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Completed | Self::Failed | Self::Cancelled | Self::Unsupported
-        )
+        !matches!(self, Self::Started | Self::Streaming)
     }
 }
 
@@ -212,25 +197,12 @@ text_enum! {
 
 impl ToolState {
     pub fn can_transition_to(self, next: Self) -> bool {
-        use ToolState::*;
-        matches!(
-            (self, next),
-            (
-                Pending,
-                InProgress | WaitingForApproval | Completed | Failed | Declined | Cancelled
-            ) | (
-                InProgress,
-                WaitingForApproval | Completed | Failed | Declined | Cancelled
-            ) | (
-                WaitingForApproval,
-                InProgress | Completed | Failed | Declined | Cancelled
-            )
-        )
+        !self.is_terminal() && next != Self::Pending && next != self
     }
     pub fn is_terminal(self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Self::Completed | Self::Failed | Self::Declined | Self::Cancelled
+            Self::Pending | Self::InProgress | Self::WaitingForApproval
         )
     }
 }
@@ -314,22 +286,11 @@ text_enum! {
 
 impl ActivityLifecycle {
     pub fn can_transition_to(self, next: Self) -> bool {
-        matches!(
-            (self, next),
-            (
-                Self::Observed,
-                Self::Active | Self::Completed | Self::Failed | Self::Cancelled | Self::Unsupported
-            ) | (
-                Self::Active,
-                Self::Completed | Self::Failed | Self::Cancelled | Self::Unsupported
-            )
-        )
+        (self, next) == (Self::Observed, Self::Active)
+            || (!self.is_terminal() && next.is_terminal())
     }
     pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Completed | Self::Failed | Self::Cancelled | Self::Unsupported
-        )
+        !matches!(self, Self::Observed | Self::Active)
     }
 }
 

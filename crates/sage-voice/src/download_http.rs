@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::io::{Read, Write};
+use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::error::VoiceError;
 use crate::manifest::is_allowed_download_host;
 
 #[derive(Debug, Clone, Serialize)]
@@ -24,14 +25,6 @@ pub struct VoiceDownloadProgress {
 const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
-
-pub(crate) struct CopyProgress<'a> {
-    pub expected_remaining: u64,
-    pub cancel: &'a Arc<AtomicBool>,
-    pub progress_start: u64,
-    pub total_bytes: u64,
-    pub current_file: &'a str,
-}
 
 pub(crate) fn ensure_plain_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path)
@@ -118,59 +111,78 @@ fn validate_download_url(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn copy_with_progress(
-    reader: &mut impl Read,
-    writer: &mut impl Write,
-    ctx: &CopyProgress<'_>,
-    on_progress: &mut impl FnMut(VoiceDownloadProgress),
-) -> Result<(), String> {
-    let mut buf = [0u8; 64 * 1024];
-    let mut copied = 0u64;
-    let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
+/// One run of downloads: `finished` counts the files before the current one.
+pub(crate) struct Transfer<'a, F> {
+    pub cancel: &'a AtomicBool,
+    pub finished: u64,
+    pub total_bytes: u64,
+    pub on_progress: F,
+}
 
-    loop {
-        if ctx.cancel.load(Ordering::Relaxed) {
-            return Err("Download cancelled.".into());
+impl<F: FnMut(VoiceDownloadProgress)> Transfer<'_, F> {
+    pub(crate) fn check_cancelled(&self) -> Result<(), VoiceError> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(VoiceError::DownloadCancelled);
         }
-        let n = reader
-            .read(&mut buf)
-            .map_err(|err| format!("Network read error for {}: {err}", ctx.current_file))?;
-        if n == 0 {
-            break;
-        }
-        copied += n as u64;
-        if copied > ctx.expected_remaining {
-            return Err(format!(
-                "Download for {} exceeded expected size.",
-                ctx.current_file
-            ));
-        }
-        writer
-            .write_all(&buf[..n])
-            .map_err(|err| format!("Disk write error for {}: {err}", ctx.current_file))?;
-        if last_emit.elapsed() >= PROGRESS_INTERVAL {
-            last_emit = Instant::now();
-            on_progress(VoiceDownloadProgress {
-                stage: "downloading".into(),
-                bytes_downloaded: (ctx.progress_start + copied).min(ctx.total_bytes),
-                total_bytes: ctx.total_bytes,
-                current_file: Some(ctx.current_file.to_owned()),
-                message: None,
-            });
-        }
+        Ok(())
     }
-    if copied != ctx.expected_remaining {
-        return Err(format!(
-            "Download for {} ended early ({copied}/{} bytes).",
-            ctx.current_file, ctx.expected_remaining
-        ));
+
+    pub(crate) fn report(
+        &mut self,
+        stage: &str,
+        bytes: u64,
+        file: Option<&str>,
+        message: Option<String>,
+    ) {
+        (self.on_progress)(VoiceDownloadProgress {
+            stage: stage.to_owned(),
+            bytes_downloaded: self.finished + bytes,
+            total_bytes: self.total_bytes,
+            current_file: file.map(str::to_owned),
+            message,
+        });
     }
-    on_progress(VoiceDownloadProgress {
-        stage: "downloading".into(),
-        bytes_downloaded: (ctx.progress_start + copied).min(ctx.total_bytes),
-        total_bytes: ctx.total_bytes,
-        current_file: Some(ctx.current_file.to_owned()),
-        message: None,
-    });
-    Ok(())
+
+    pub(crate) fn copy(
+        &mut self,
+        reader: &mut impl Read,
+        writer: &mut impl Write,
+        range: Range<u64>,
+        file: &str,
+    ) -> Result<(), VoiceError> {
+        let mut buf = [0u8; 64 * 1024];
+        let expected = range.end - range.start;
+        let mut copied = 0u64;
+        let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
+
+        loop {
+            self.check_cancelled()?;
+            let n = reader
+                .read(&mut buf)
+                .map_err(|err| format!("Network read error for {file}: {err}"))?;
+            if n == 0 {
+                break;
+            }
+            copied += n as u64;
+            if copied > expected {
+                return Err(VoiceError::DownloadFailed(format!(
+                    "Download for {file} exceeded expected size."
+                )));
+            }
+            writer
+                .write_all(&buf[..n])
+                .map_err(|err| format!("Disk write error for {file}: {err}"))?;
+            if last_emit.elapsed() >= PROGRESS_INTERVAL {
+                last_emit = Instant::now();
+                self.report("downloading", range.start + copied, Some(file), None);
+            }
+        }
+        if copied != expected {
+            return Err(VoiceError::DownloadFailed(format!(
+                "Download for {file} ended early ({copied}/{expected} bytes)."
+            )));
+        }
+        self.report("downloading", range.end, Some(file), None);
+        Ok(())
+    }
 }

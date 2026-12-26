@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use sage_acp_protocol::contract::SageActivityId;
 use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
@@ -144,25 +144,21 @@ fn collaboration_subagents(
         let state = (state.is_some() || agent_key.is_some())
             .then(|| SubagentUiState::from_native(state, item.tool_state, Some(item.lifecycle)));
         let age = (current_agents.contains(key), item.updated_at, item.ordinal);
-        if !children.contains_key(key.as_str()) {
-            if !seen.insert(key.as_str().to_owned()) {
-                continue;
+        let child = match children.entry(key.as_str().to_owned()) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(_) if !seen.insert(key.as_str().to_owned()) => continue,
+            Entry::Vacant(new) => {
+                subagents.push(TranscriptSubagent {
+                    child_thread_id: Some(key.as_str().to_owned()),
+                    state: SubagentUiState::Unknown,
+                    ..TranscriptSubagent::from_item(item, UNNAMED)
+                });
+                new.insert(KnownChild {
+                    index: subagents.len() - 1,
+                    is_bound: false,
+                    reported: None,
+                })
             }
-            let index = subagents.len();
-            subagents.push(TranscriptSubagent {
-                child_thread_id: Some(key.as_str().to_owned()),
-                state: SubagentUiState::Unknown,
-                ..TranscriptSubagent::from_item(item, UNNAMED)
-            });
-            let child = KnownChild {
-                index,
-                is_bound: false,
-                reported: None,
-            };
-            children.insert(key.as_str().to_owned(), child);
-        }
-        let Some(child) = children.get_mut(key.as_str()) else {
-            continue;
         };
         let subagent = &mut subagents[child.index];
         if agent_key.is_some() && !child.is_bound {
@@ -230,52 +226,31 @@ pub fn resolve_subagent_child_binding<'a>(
     activity_id: Option<&SageActivityId>,
     label: &str,
 ) -> Option<(&'a str, &'a str)> {
-    let target_act = activity_id.or(sub_item.activity_id.as_ref());
-    if let Some(target) = target_act {
-        for item in turn_items {
-            if let ItemContent::Collaboration {
-                activity_id: col_act,
-                agent_key,
-                agent_keys,
-                ..
-            } = &item.content
-                && col_act.as_ref().or(item.activity_id.as_ref()) == Some(target)
-                && let Some(child) = agent_key
-                    .as_ref()
-                    .map(|k| k.as_str())
-                    .or_else(|| agent_keys.as_slice().first().map(|k| k.as_str()))
-            {
-                return Some((item.id.as_str(), child));
-            }
-        }
-    }
-    let needle = label.trim();
-    if !needle.is_empty() {
-        for item in turn_items {
-            if let ItemContent::Collaboration {
-                label: col_label,
+    let collaborations = || {
+        turn_items.iter().filter_map(|item| match &item.content {
+            ItemContent::Collaboration {
+                activity_id,
+                label,
                 receiver_labels,
                 agent_key,
                 agent_keys,
                 ..
-            } = &item.content
-            {
-                let role = receiver_labels
-                    .as_slice()
-                    .first()
-                    .map(|r| r.as_str())
-                    .unwrap_or_else(|| col_label.as_str())
-                    .trim();
-                if role.eq_ignore_ascii_case(needle)
-                    && let Some(child) = agent_key
-                        .as_ref()
-                        .map(|k| k.as_str())
-                        .or_else(|| agent_keys.as_slice().first().map(|k| k.as_str()))
-                {
-                    return Some((item.id.as_str(), child));
-                }
+            } => {
+                let child = agent_key.as_ref().or(agent_keys.as_slice().first())?;
+                let role = receiver_labels.as_slice().first().unwrap_or(label);
+                let activity = activity_id.as_ref().or(item.activity_id.as_ref());
+                Some((activity, role.as_str(), (item.id.as_str(), child.as_str())))
             }
-        }
-    }
-    None
+            _ => None,
+        })
+    };
+    let target = activity_id.or(sub_item.activity_id.as_ref());
+    let needle = label.trim();
+    collaborations()
+        .find(|(activity, ..)| target.is_some() && *activity == target)
+        .or_else(|| {
+            collaborations()
+                .find(|(_, role, _)| !needle.is_empty() && role.trim().eq_ignore_ascii_case(needle))
+        })
+        .map(|(.., binding)| binding)
 }

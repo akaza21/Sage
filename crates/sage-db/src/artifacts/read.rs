@@ -1,14 +1,13 @@
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Result, Row, params};
 use sage_core::error::{AppError, AppResult};
 
-use crate::error::SqliteResultExt;
 use crate::query::Query;
 
 use super::annotations::{annotation_counts_for_chat, list_annotations};
-use super::types::{validate_artifact_id, validate_path_segment};
+use super::types::{not_found, validate_artifact, validate_chat};
 use sage_core::artifacts::{
     ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary, MAX_ARTIFACTS_PER_CHAT,
-    MAX_SEGMENT_BYTES, MAX_VERSIONS_PER_ARTIFACT,
+    MAX_VERSIONS_PER_ARTIFACT,
 };
 
 pub(super) fn list_artifacts(
@@ -16,74 +15,58 @@ pub(super) fn list_artifacts(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<Vec<ArtifactSummary>> {
-    validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
-    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
+    validate_chat(project_id, chat_id)?;
 
-    let counts = annotation_counts_for_chat(connection, project_id, chat_id)?;
-    let mut statement = connection
-        .prepare(
-            "SELECT id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
-             FROM chat_artifacts
-             WHERE project_id = ?1 AND chat_id = ?2
+    let mut counts = annotation_counts_for_chat(connection, project_id, chat_id)?;
+    let summaries = connection.rows(
+        &format!(
+            "{SELECT_SUMMARY} WHERE project_id = ?1 AND chat_id = ?2
              ORDER BY updated_at DESC, rowid DESC
-             LIMIT ?3",
-        )
-        .db()?;
-    let rows = statement
-        .query_map(
-            params![project_id, chat_id, MAX_ARTIFACTS_PER_CHAT as i64],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, i64>(6)? != 0,
-                    row.get::<_, i64>(7)?,
-                    row.get::<_, i64>(8)?,
-                    row.get::<_, i64>(9)?,
-                ))
-            },
-        )
-        .db()?;
+             LIMIT ?3"
+        ),
+        params![project_id, chat_id, MAX_ARTIFACTS_PER_CHAT as i64],
+        summary,
+    )?;
+    summaries
+        .into_iter()
+        .map(|summary| {
+            let mut summary = summary?;
+            (
+                summary.unresolved_annotation_count,
+                summary.resolved_annotation_count,
+            ) = counts.remove(&summary.id).unwrap_or_default();
+            Ok(summary)
+        })
+        .collect()
+}
 
-    let mut items = Vec::new();
-    for row in rows {
-        let (
-            id,
-            turn_id,
-            title,
-            kind_str,
-            language,
-            summary,
-            actionable,
-            version,
-            created_at,
-            updated_at,
-        ) = row.db()?;
-        let kind = ArtifactKind::parse(&kind_str)?;
-        let (unresolved, resolved) = counts.get(&id).copied().unwrap_or((0, 0));
-        items.push(ArtifactSummary {
-            id,
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            turn_id,
-            title,
-            kind,
-            language,
-            summary,
-            actionable,
-            version,
-            unresolved_annotation_count: unresolved,
-            resolved_annotation_count: resolved,
-            created_at,
-            updated_at,
-            file_path: None,
-        });
-    }
-    Ok(items)
+const SELECT_SUMMARY: &str =
+    "SELECT id, project_id, chat_id, turn_id, title, kind, language, summary,
+       actionable, version, created_at, updated_at
+     FROM chat_artifacts";
+
+fn summary(row: &Row<'_>) -> Result<AppResult<ArtifactSummary>> {
+    let kind = match ArtifactKind::parse(&row.get::<_, String>(5)?) {
+        Ok(kind) => kind,
+        Err(unknown) => return Ok(Err(unknown)),
+    };
+    Ok(Ok(ArtifactSummary {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        chat_id: row.get(2)?,
+        turn_id: row.get(3)?,
+        title: row.get(4)?,
+        kind,
+        language: row.get(6)?,
+        summary: row.get(7)?,
+        actionable: row.get(8)?,
+        version: row.get(9)?,
+        unresolved_annotation_count: 0,
+        resolved_annotation_count: 0,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+        file_path: None,
+    }))
 }
 
 pub(super) fn read_artifact(
@@ -93,45 +76,16 @@ pub(super) fn read_artifact(
     artifact_id: &str,
     version: Option<i64>,
 ) -> AppResult<ArtifactRecord> {
-    validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
-    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
-    validate_artifact_id(artifact_id)?;
+    validate_artifact(project_id, chat_id, artifact_id)?;
 
-    let (
-        turn_id,
-        title,
-        kind_str,
-        language,
-        summary,
-        actionable,
-        latest_version,
-        created_at,
-        updated_at,
-    ) = connection
+    let mut summary = connection
         .maybe(
-            "SELECT turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
-             FROM chat_artifacts
-             WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
+            &format!("{SELECT_SUMMARY} WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3"),
             params![project_id, chat_id, artifact_id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, i64>(5)? != 0,
-                    row.get::<_, i64>(6)?,
-                    row.get::<_, i64>(7)?,
-                    row.get::<_, i64>(8)?,
-                ))
-            },
+            summary,
         )?
-        .ok_or_else(|| {
-            AppError::InvalidRequest(format!("artifact '{artifact_id}' was not found"))
-        })?;
-    let kind = ArtifactKind::parse(&kind_str)?;
-    let requested_version = version.unwrap_or(latest_version);
+        .ok_or_else(|| not_found(artifact_id))??;
+    let requested_version = version.unwrap_or(summary.version);
     if !(1..=MAX_VERSIONS_PER_ARTIFACT).contains(&requested_version) {
         return Err(AppError::InvalidRequest(format!(
             "artifact version {requested_version} is out of range"
@@ -157,27 +111,11 @@ pub(super) fn read_artifact(
         .filter(|item| !item.resolved)
         .cloned()
         .collect();
-    let unresolved_count = unresolved_annotations.len();
-    let resolved_count = annotations.len().saturating_sub(unresolved_count);
+    summary.unresolved_annotation_count = unresolved_annotations.len();
+    summary.resolved_annotation_count = annotations.len() - unresolved_annotations.len();
 
     Ok(ArtifactRecord {
-        summary: ArtifactSummary {
-            id: artifact_id.to_owned(),
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            turn_id,
-            title,
-            kind,
-            language,
-            summary,
-            actionable,
-            version: latest_version,
-            unresolved_annotation_count: unresolved_count,
-            resolved_annotation_count: resolved_count,
-            created_at,
-            updated_at,
-            file_path: None,
-        },
+        summary,
         content,
         requested_version,
         versions,

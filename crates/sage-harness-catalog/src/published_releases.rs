@@ -1,10 +1,11 @@
 use std::{
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use crate::updates::PublishedRelease;
 use sage_acp_core::ReleaseVersion;
+use sage_core::sync::lock;
 use sage_domain::harness::HarnessUpdate;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -18,22 +19,25 @@ struct Checked {
     releases: Vec<PublishedRelease>,
 }
 
+impl Checked {
+    fn release(&self, harness_id: &str) -> Option<&PublishedRelease> {
+        let mut releases = self.releases.iter();
+        releases.find(|release| release.harness_id == harness_id)
+    }
+}
+
 #[derive(Debug, Clone, Default)]
-pub(crate) struct PublishedReleases(Arc<RwLock<Checked>>);
+pub(crate) struct PublishedReleases(Arc<Mutex<Checked>>);
 
 impl PublishedReleases {
     pub(crate) fn check_current(&self, epoch: u64) -> bool {
-        self.0
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .epoch
-            == epoch
+        lock(&self.0).epoch == epoch
     }
 
     /// `None` while a check started within the interval already covers them;
     /// otherwise the epoch `finish_check` must present.
     pub(crate) fn begin_check(&self, harness_ids: &[&'static str]) -> Option<u64> {
-        let mut checked = self.0.write().unwrap_or_else(|error| error.into_inner());
+        let mut checked = lock(&self.0);
         let recent = checked
             .started
             .is_some_and(|started| started.elapsed() < CHECK_INTERVAL);
@@ -51,7 +55,7 @@ impl PublishedReleases {
     /// harness missing from `found` keeps its earlier result and is retried too.
     /// A check begun before the last `forget` is dropped.
     pub(crate) fn finish_check(&self, epoch: u64, found: Option<Vec<PublishedRelease>>) {
-        let mut checked = self.0.write().unwrap_or_else(|error| error.into_inner());
+        let mut checked = lock(&self.0);
         if checked.epoch != epoch {
             return;
         }
@@ -74,7 +78,7 @@ impl PublishedReleases {
     /// shows, and lets the next enabled refresh check at once. A check still
     /// running belongs to the old epoch and cannot write back.
     pub(crate) fn forget(&self) {
-        let mut checked = self.0.write().unwrap_or_else(|error| error.into_inner());
+        let mut checked = lock(&self.0);
         *checked = Checked {
             epoch: checked.epoch.wrapping_add(1),
             ..Checked::default()
@@ -82,11 +86,8 @@ impl PublishedReleases {
     }
 
     pub(crate) fn latest_for(&self, harness_id: &str) -> Option<String> {
-        let checked = self.0.read().unwrap_or_else(|error| error.into_inner());
-        checked
-            .releases
-            .iter()
-            .find(|release| release.harness_id == harness_id)
+        lock(&self.0)
+            .release(harness_id)
             .map(|release| release.version.clone())
     }
 
@@ -96,11 +97,8 @@ impl PublishedReleases {
         installed: Option<&str>,
     ) -> Option<HarnessUpdate> {
         let installed = ReleaseVersion::parse(installed?)?;
-        let checked = self.0.read().unwrap_or_else(|error| error.into_inner());
-        let release = checked
-            .releases
-            .iter()
-            .find(|release| release.harness_id == harness_id)?;
+        let checked = lock(&self.0);
+        let release = checked.release(harness_id)?;
         (ReleaseVersion::parse(&release.version)? > installed).then(|| HarnessUpdate {
             latest_version: release.version.clone(),
             command: release.command.clone(),

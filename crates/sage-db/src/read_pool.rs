@@ -1,25 +1,20 @@
+use std::sync::{
+    Condvar, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-use std::time::{Duration, Instant};
 use std::{
     path::Path,
-    sync::{
-        Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    time::{Duration, Instant},
 };
 
 use rusqlite::Connection;
-use sage_core::error::AppResult;
 use sage_core::sync::lock;
 
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-use crate::error::SqliteResultExt;
-
-/// Proves the database file at a path is still the one the migration opened
-/// and anchored. The migration lives in the app, so it hands its anchor in.
-pub trait PathAnchor: std::fmt::Debug + Send + Sync {
-    fn verify_path(&self, path: &Path) -> AppResult<()>;
-}
+use crate::connections::{PathAnchor, open_reader};
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use sage_core::error::AppResult;
 
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 pub(crate) const READ_POOL_SIZE: usize = 2;
@@ -41,21 +36,9 @@ impl ReadPool {
         busy_timeout: Duration,
         size: usize,
     ) -> AppResult<Self> {
-        let mut connections = Vec::with_capacity(size);
-        for _ in 0..size {
-            anchor.verify_path(path)?;
-            let reader = Connection::open_with_flags(
-                path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )
-            .db()?;
-            reader.busy_timeout(busy_timeout).db()?;
-            reader.pragma_update(None, "query_only", true).db()?;
-            reader.pragma_update(None, "cache_size", -1024).db()?;
-            anchor.verify_path(path)?;
-            connections.push(reader);
-        }
+        let connections = (0..size)
+            .map(|_| open_reader(path, anchor, busy_timeout))
+            .collect::<AppResult<Vec<_>>>()?;
         Ok(Self {
             idle: Mutex::new(connections),
             available: Condvar::new(),
@@ -100,25 +83,18 @@ impl ReadPool {
     }
 
     pub(crate) fn release(&self, connection: Connection) {
-        if self.closed.load(Ordering::Acquire) {
-            drop(connection);
-            return;
-        }
         let mut idle = lock(&self.idle);
-        if self.closed.load(Ordering::Acquire) {
-            drop(connection);
-            return;
+        if !self.closed.load(Ordering::Acquire) {
+            idle.push(connection);
+            self.available.notify_one();
         }
-        idle.push(connection);
-        self.available.notify_one();
     }
 }
 
 impl ReadPool {
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::Release);
-        let mut idle = lock(&self.idle);
-        idle.clear();
+        lock(&self.idle).clear();
         self.available.notify_all();
     }
 }

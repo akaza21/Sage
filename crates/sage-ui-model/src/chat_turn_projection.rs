@@ -1,7 +1,9 @@
-use std::collections::HashSet;
+use std::mem::discriminant;
 
 use sage_acp_protocol::{
-    contract::SageItemId, declared_test::CommandActivity, intent::ImageSource, lifecycle::TurnState,
+    contract::{SageItemId, SageTurnId},
+    intent::ImageSource,
+    lifecycle::TurnState,
 };
 use sage_acp_store::{
     AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TextRole, ToolPresentation,
@@ -27,38 +29,26 @@ fn is_live_turn_state(state: TurnState) -> bool {
     )
 }
 
-pub(crate) fn chat_action_flags(
-    page: &AcpChatPage,
-) -> (Option<sage_acp_protocol::contract::SageTurnId>, bool, bool) {
+pub(crate) fn chat_action_flags(page: &AcpChatPage) -> (Option<SageTurnId>, bool, bool) {
     let Some(session) = page.current_session() else {
         return (None, false, false);
     };
     let Some(epoch) = session.runtime_epoch else {
         return (None, false, false);
     };
-    let mut cancellable = None;
-    let mut active_live_count = 0usize;
-    let mut has_nonterminal = false;
-    for turn in page.turns.as_slice() {
-        if turn.session_id != session.id {
-            continue;
-        }
-        if !turn.state.is_terminal() {
-            has_nonterminal = true;
-        }
-        if turn.runtime_epoch == epoch && is_live_turn_state(turn.state) {
-            active_live_count += 1;
-            cancellable = Some(&turn.id);
-        }
-    }
-    let cancellable_turn_id = if session.capabilities.cancel && active_live_count == 1 {
-        cancellable.cloned()
-    } else {
-        None
+    let mut turns = page.turns.as_slice().iter().collect::<Vec<_>>();
+    turns.retain(|turn| turn.session_id == session.id);
+    let settled = turns.iter().all(|turn| turn.state.is_terminal());
+    turns.retain(|turn| turn.runtime_epoch == epoch && is_live_turn_state(turn.state));
+    let cancellable = match turns[..] {
+        [turn] if session.capabilities.cancel => Some(turn.id.clone()),
+        _ => None,
     };
-    let compact_available = !has_nonterminal && session.capabilities.native_session_compact;
-    let review_available = !has_nonterminal && session.capabilities.native_review;
-    (cancellable_turn_id, compact_available, review_available)
+    (
+        cancellable,
+        settled && session.capabilities.native_session_compact,
+        settled && session.capabilities.native_review,
+    )
 }
 
 fn item_ownership_matches(
@@ -116,6 +106,13 @@ fn is_user_image(item: &ItemProjection) -> bool {
     )
 }
 
+fn has_plan_text(item: &ItemProjection) -> bool {
+    matches!(
+        &item.content,
+        ItemContent::Plan { markdown: Some(plan), .. } if !plan.as_str().trim().is_empty()
+    )
+}
+
 pub(crate) fn project_turn(
     turn: &TurnProjection,
     editing_files: bool,
@@ -142,22 +139,17 @@ pub(crate) fn project_turn(
         .filter(|i| !is_user_prompt(i) && !is_user_image(i))
         .map(|i| i.ordinal)
         .min();
-    let prompt_item_ids: Vec<SageItemId> = primary
-        .iter()
-        .filter(|i| {
-            is_text_role(i, TextRole::User)
-                || (matches!(i.content, ItemContent::UserPrompt { .. })
-                    && first_agent_ord.is_none_or(|ord| i.ordinal < ord))
-        })
-        .map(|i| i.id.clone())
-        .collect();
-    let prompt_set: HashSet<&SageItemId> = prompt_item_ids.iter().collect();
-    let attachment_item_ids: Vec<SageItemId> = primary
-        .iter()
-        .filter(|i| is_user_image(i))
-        .map(|i| i.id.clone())
-        .collect();
-    let attachment_set: HashSet<&SageItemId> = attachment_item_ids.iter().collect();
+    let is_opening_prompt = |item: &ItemProjection| {
+        is_text_role(item, TextRole::User)
+            || (matches!(item.content, ItemContent::UserPrompt { .. })
+                && first_agent_ord.is_none_or(|ord| item.ordinal < ord))
+    };
+    let ids_where = |wanted: &dyn Fn(&ItemProjection) -> bool| -> Vec<SageItemId> {
+        let items = primary.iter().filter(|item| wanted(item));
+        items.map(|item| item.id.clone()).collect()
+    };
+    let prompt_item_ids = ids_where(&is_opening_prompt);
+    let attachment_item_ids = ids_where(&is_user_image);
 
     let hide_compaction = turn
         .session_activities
@@ -166,8 +158,8 @@ pub(crate) fn project_turn(
     let mut chrono: Vec<&ItemProjection> = primary
         .into_iter()
         .filter(|item| {
-            !attachment_set.contains(&item.id)
-                && !prompt_set.contains(&item.id)
+            !is_user_image(item)
+                && !is_opening_prompt(item)
                 && !(hide_compaction && matches!(item.content, ItemContent::CompactionNotice {}))
                 && !matches!(
                     &item.content,
@@ -187,40 +179,30 @@ pub(crate) fn project_turn(
         .collect();
     chrono.sort_by_key(|item| item.ordinal);
 
-    let (mut tail_item, mut plan_item, mut live_thought) = (None, None, None);
-    for &item in chrono.iter().rev() {
-        if terminal
-            && plan_item.is_none()
-            && matches!(
-                &item.content,
-                ItemContent::Plan { entries, markdown }
-                    if !entries.is_empty() || markdown.as_ref().is_some_and(|m| !m.as_str().trim().is_empty())
-            )
-        {
-            plan_item = Some(item);
-        }
-        if terminal
-            && tail_item.is_none()
-            && !matches!(
-                item.content,
-                ItemContent::Plan { .. }
-                    | ItemContent::ThoughtSummary { .. }
-                    | ItemContent::Error { .. }
-                    | ItemContent::UserPrompt { .. }
-            )
-        {
-            tail_item = Some(item);
-        }
-        if live_thought.is_none()
-            && matches!(item.content, ItemContent::ThoughtSummary { .. })
-            && !item.lifecycle.is_terminal()
-        {
-            live_thought = Some(item);
-        }
-        if (!terminal || (tail_item.is_some() && plan_item.is_some())) && live_thought.is_some() {
-            break;
-        }
-    }
+    let last = |wanted: &dyn Fn(&ItemProjection) -> bool| {
+        let mut newest_first = chrono.iter().rev().copied();
+        newest_first.find(|item| wanted(item))
+    };
+    let last_when_ended =
+        |wanted: &dyn Fn(&ItemProjection) -> bool| terminal.then(|| last(wanted)).flatten();
+    let plan_item = last_when_ended(&|item| {
+        matches!(
+            &item.content,
+            ItemContent::Plan { entries, .. } if !entries.is_empty()
+        ) || has_plan_text(item)
+    });
+    let tail_item = last_when_ended(&|item| {
+        !matches!(
+            item.content,
+            ItemContent::Plan { .. }
+                | ItemContent::ThoughtSummary { .. }
+                | ItemContent::Error { .. }
+                | ItemContent::UserPrompt { .. }
+        )
+    });
+    let live_thought = last(&|item| {
+        matches!(item.content, ItemContent::ThoughtSummary { .. }) && !item.lifecycle.is_terminal()
+    });
 
     let final_answer = tail_item.filter(|item| is_text_role(item, TextRole::Assistant));
     let failure_item = items
@@ -271,12 +253,11 @@ pub(crate) fn project_turn(
             .iter()
             .any(|i| i.origin == ItemOrigin::HarnessActivity && i.activity_id.is_none());
 
-    let shown_plan = plan_item.filter(|item| {
-        matches!(&item.content, ItemContent::Plan { markdown: Some(plan), .. } if !plan.as_str().trim().is_empty())
-    });
-    let plan_at = shown_plan.map_or(0, |plan| {
-        working_items.partition_point(|item| item.ordinal < plan.ordinal)
-    });
+    let plan_at = plan_item
+        .filter(|item| has_plan_text(item))
+        .map_or(0, |plan| {
+            working_items.partition_point(|item| item.ordinal < plan.ordinal)
+        });
     let (before_plan, after_plan) = working_items.split_at(plan_at);
     let mut tool_rollups = build_tool_rollups(before_plan, terminal);
     tool_rollups.extend(build_tool_rollups(after_plan, terminal));
@@ -304,20 +285,6 @@ pub(crate) fn project_turn(
         always_visible_item_ids,
         tool_rollups,
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RowGroupKey {
-    Edit,
-    Explore,
-    WebSearch,
-    Execute,
-    ImageView,
-    Think,
-    SwitchMode,
-    Mcp,
-    Subagent(Option<bool>),
-    Other,
 }
 
 fn tool_presentation(item: &ItemProjection) -> Option<&ToolPresentation> {
@@ -348,23 +315,35 @@ fn presentation_label(p: &ToolPresentation) -> &str {
     }
 }
 
-fn tool_family_and_key(p: &ToolPresentation) -> (ToolRollupFamily, RowGroupKey, CommandActivity) {
-    use {
-        CommandActivity::Ordinary, RowGroupKey as K, ToolPresentation as P, ToolRollupFamily as F,
-    };
+fn tool_family(p: &ToolPresentation) -> ToolRollupFamily {
+    use {ToolPresentation as P, ToolRollupFamily as F};
     match p {
-        P::Edit { .. } | P::Create { .. } | P::Delete { .. } | P::Move { .. } => {
-            (F::Edit, K::Edit, Ordinary)
-        }
-        P::Read { .. } | P::List { .. } | P::Search { .. } => (F::Explore, K::Explore, Ordinary),
-        P::Fetch { .. } | P::WebSearch { .. } => (F::WebSearch, K::WebSearch, Ordinary),
-        P::Execute { activity, .. } => (F::Execute, K::Execute, *activity),
-        P::Mcp { .. } => (F::Mcp, K::Mcp, Ordinary),
-        P::Subagent { task_lifecycle, .. } => (F::Subagent, K::Subagent(*task_lifecycle), Ordinary),
-        P::ImageView { .. } => (F::Other, K::ImageView, Ordinary),
-        P::Think { .. } => (F::Other, K::Think, Ordinary),
-        P::SwitchMode { .. } => (F::Other, K::SwitchMode, Ordinary),
-        P::Other { .. } => (F::Other, K::Other, Ordinary),
+        P::Edit { .. } | P::Create { .. } | P::Delete { .. } | P::Move { .. } => F::Edit,
+        P::Read { .. } | P::List { .. } | P::Search { .. } => F::Explore,
+        P::Fetch { .. } | P::WebSearch { .. } => F::WebSearch,
+        P::Execute { .. } => F::Execute,
+        P::Mcp { .. } => F::Mcp,
+        P::Subagent { .. } => F::Subagent,
+        P::ImageView { .. } | P::Think { .. } | P::SwitchMode { .. } | P::Other { .. } => F::Other,
+    }
+}
+
+fn same_group(first: &ToolPresentation, next: &ToolPresentation) -> bool {
+    use ToolPresentation::{Execute, Subagent};
+    match (first, next) {
+        (
+            Subagent { task_lifecycle, .. },
+            Subagent {
+                task_lifecycle: next,
+                ..
+            },
+        ) => task_lifecycle == next,
+        _ if !joinable(first) || !joinable(next) => false,
+        (Execute { activity, .. }, Execute { activity: next, .. }) => activity == next,
+        _ => match tool_family(first) {
+            ToolRollupFamily::Other => discriminant(first) == discriminant(next),
+            family => family == tool_family(next),
+        },
     }
 }
 
@@ -376,43 +355,28 @@ fn joinable(p: &ToolPresentation) -> bool {
 
 fn build_tool_rollups(working_items: &[&ItemProjection], turn_ended: bool) -> Vec<ToolRollupView> {
     let mut rollups = Vec::new();
-    let mut cursor = 0usize;
-    while cursor < working_items.len() {
-        let Some(first_pres) = tool_presentation(working_items[cursor]) else {
-            cursor += 1;
+    let mut rest = working_items;
+    while let Some((item, after)) = rest.split_first() {
+        let Some(first) = tool_presentation(item) else {
+            rest = after;
             continue;
         };
-        let (family, key, activity) = tool_family_and_key(first_pres);
-        let first_joinable = joinable(first_pres);
-        let start = cursor;
-        cursor += 1;
-        while cursor < working_items.len() && cursor - start < MAX_TOOL_ROLLUP_ITEMS {
-            let Some(next_pres) = tool_presentation(working_items[cursor]) else {
-                break;
-            };
-            let (_, next_key, next_activity) = tool_family_and_key(next_pres);
-            let same_group = next_activity == activity
-                && if first_joinable && joinable(next_pres) {
-                    next_key == key
-                } else {
-                    matches!(key, RowGroupKey::Subagent(_)) && next_key == key
-                };
-            if !same_group {
-                break;
-            }
-            cursor += 1;
-        }
-        let slice = &working_items[start..cursor];
+        let joined = after
+            .iter()
+            .take(MAX_TOOL_ROLLUP_ITEMS - 1)
+            .take_while(|item| tool_presentation(item).is_some_and(|next| same_group(first, next)));
+        let (group, after_group) = rest.split_at(1 + joined.count());
+        rest = after_group;
         let live = !turn_ended
-            && slice
+            && group
                 .iter()
-                .any(|item| item.tool_state.is_some_and(|s| !s.is_terminal()));
-        let label = family.rollup_label(live, slice.len(), presentation_label(first_pres));
+                .any(|item| item.tool_state.is_some_and(|state| !state.is_terminal()));
+        let family = tool_family(first);
         rollups.push(ToolRollupView {
             family,
-            label,
+            label: family.rollup_label(live, group.len(), presentation_label(first)),
             live,
-            item_ids: slice.iter().map(|i| i.id.clone()).collect(),
+            item_ids: group.iter().map(|item| item.id.clone()).collect(),
         });
     }
     rollups

@@ -1,6 +1,6 @@
 use sage_core::error::AppResult;
 
-use super::normalize::{Raster, downscale, png_bytes};
+use super::normalize::{Raster, downscale, encode_jpeg, png_bytes};
 
 pub fn encode_bgra_png(width: u32, height: u32, bgra: &[u8]) -> AppResult<Vec<u8>> {
     let rgba = bgra
@@ -30,43 +30,24 @@ pub fn encode_bgra_snapshot_jpeg(
     if src_w == 0 || src_h == 0 || bgra.len() < expected || max_bytes < 1024 {
         return None;
     }
-    let mut rgba = Vec::with_capacity(expected);
-    for px in bgra[..expected].chunks_exact(4) {
-        rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
-    }
+    let raster = Raster {
+        width: src_w,
+        height: src_h,
+        pixels: bgra[..expected]
+            .chunks_exact(4)
+            .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], 255])
+            .collect(),
+    };
     let base_edge = target_long_edge.clamp(480, 1440);
-    for (edge, quality) in [
-        (base_edge, 75u8),
-        (base_edge, 58u8),
-        ((base_edge * 3 / 4).max(480), 55u8),
-    ] {
-        let scaled = downscale(
-            Raster {
-                width: src_w,
-                height: src_h,
-                pixels: rgba.clone(),
-            },
-            edge,
-        );
-        let mut rgb = Vec::with_capacity((scaled.width * scaled.height * 3) as usize);
-        for px in scaled.pixels.chunks_exact(4) {
-            rgb.extend_from_slice(&px[..3]);
-        }
-        let mut out = Vec::new();
-        let enc = jpeg_encoder::Encoder::new(&mut out, quality);
-        if enc
-            .encode(
-                &rgb,
-                u16::try_from(scaled.width).ok()?,
-                u16::try_from(scaled.height).ok()?,
-                jpeg_encoder::ColorType::Rgb,
-            )
-            .is_ok()
-            && !out.is_empty()
-            && out.len() <= max_bytes
-        {
-            return Some(out);
-        }
-    }
-    None
+    [
+        (base_edge, 75),
+        (base_edge, 58),
+        ((base_edge * 3 / 4).max(480), 55),
+    ]
+    .into_iter()
+    .find_map(|(edge, quality)| {
+        encode_jpeg(&downscale(raster.clone(), edge), quality)
+            .ok()
+            .filter(|jpeg| jpeg.len() <= max_bytes)
+    })
 }

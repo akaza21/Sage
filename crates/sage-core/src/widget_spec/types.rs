@@ -4,7 +4,7 @@
 //! [`parse_and_validate_widget`] so untrusted JSON cannot exceed resource caps,
 //! smuggle `file://`/UNC paths, or execute scripts.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use thiserror::Error;
 
 pub const MAX_WIDGET_JSON_BYTES: usize = 128 * 1024;
@@ -52,17 +52,15 @@ pub enum WidgetSpecError {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WidgetSpec {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
     pub root: WidgetNode,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StackDirection {
     #[default]
@@ -70,7 +68,7 @@ pub enum StackDirection {
     Horizontal,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WidgetTone {
     #[default]
@@ -81,7 +79,7 @@ pub enum WidgetTone {
     Accent,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextStyle {
     Heading,
@@ -91,7 +89,7 @@ pub enum TextStyle {
     Mono,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChartKind {
     Bar,
@@ -100,7 +98,7 @@ pub enum ChartKind {
     Pie,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionVariant {
     Primary,
@@ -109,39 +107,36 @@ pub enum ActionVariant {
     Ghost,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WidgetTab {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     pub label: String,
     pub children: Vec<WidgetNode>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChartPoint {
     pub label: String,
     pub value: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChartSeries {
     pub name: String,
     pub data: Vec<ChartPoint>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<WidgetTone>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChecklistItem {
     pub id: String,
     pub label: String,
     #[serde(default)]
     pub checked: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
 
@@ -149,27 +144,23 @@ const fn default_grid_cols() -> u8 {
     2
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WidgetNode {
     Stack {
         #[serde(default)]
         direction: StackDirection,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         gap: Option<u8>,
         children: Vec<WidgetNode>,
     },
     Grid {
         #[serde(default = "default_grid_cols")]
         columns: u8,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         gap: Option<u8>,
         children: Vec<WidgetNode>,
     },
     Card {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         subtitle: Option<String>,
         children: Vec<WidgetNode>,
     },
@@ -182,7 +173,6 @@ pub enum WidgetNode {
     Kpi {
         label: String,
         value: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         delta: Option<String>,
         #[serde(default)]
         tone: WidgetTone,
@@ -192,7 +182,6 @@ pub enum WidgetNode {
         value: f32,
         #[serde(default)]
         tone: WidgetTone,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
     },
     Badge {
@@ -208,23 +197,17 @@ pub enum WidgetNode {
     Table {
         columns: Vec<String>,
         rows: Vec<Vec<String>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         sortable: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         caption: Option<String>,
     },
     Chart {
         chart_type: ChartKind,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         height: Option<u16>,
         series: Vec<ChartSeries>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         show_legend: Option<bool>,
     },
     Checklist {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         items: Vec<ChecklistItem>,
     },

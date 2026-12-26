@@ -50,6 +50,7 @@ pub struct Normalized {
 }
 
 /// Decoded RGBA8 pixels.
+#[derive(Clone)]
 pub(super) struct Raster {
     pub width: u32,
     pub height: u32,
@@ -63,8 +64,16 @@ pub(super) struct Header {
     pub orientation: u8,
 }
 
-fn invalid(message: impl Into<String>) -> AppError {
+pub(super) fn invalid(message: impl Into<String>) -> AppError {
     AppError::InvalidRequest(message.into())
+}
+
+fn unencodable<E>(_: E) -> AppError {
+    invalid("image could not be re-encoded")
+}
+
+fn no_webp() -> AppError {
+    invalid("WebP images are unsupported; attach PNG or JPEG")
 }
 
 fn malformed() -> AppError {
@@ -103,7 +112,7 @@ pub fn normalize(
             bytes: png,
         });
     }
-    let jpeg = encode_jpeg(&scaled)?;
+    let jpeg = encode_jpeg(&scaled, PROMPT_IMAGE_JPEG_QUALITY)?;
     let (media_type, bytes) = if jpeg.len() < png.len() {
         (ImageMediaType::Jpeg, jpeg)
     } else {
@@ -173,18 +182,14 @@ pub(super) fn header(media_type: ImageMediaType, bytes: &[u8]) -> AppResult<Head
             }
         }
         ImageMediaType::Jpeg => {
-            let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(bytes));
-            decoder.read_info().map_err(|_| malformed())?;
-            let info = decoder.info().ok_or_else(malformed)?;
+            let (decoder, info) = open_jpeg(bytes)?;
             Header {
                 width: u32::from(info.width),
                 height: u32::from(info.height),
                 orientation: decoder.exif_data().map_or(1, exif_orientation),
             }
         }
-        ImageMediaType::Webp => {
-            return Err(invalid("WebP images are unsupported; attach PNG or JPEG"));
-        }
+        ImageMediaType::Webp => return Err(no_webp()),
     };
     admit_dimensions(header.width, header.height)?;
     Ok(header)
@@ -220,7 +225,7 @@ pub(super) fn decode(media_type: ImageMediaType, bytes: &[u8]) -> AppResult<Rast
     match media_type {
         ImageMediaType::Png => decode_png(bytes),
         ImageMediaType::Jpeg => decode_jpeg(bytes),
-        ImageMediaType::Webp => Err(invalid("WebP images are unsupported; attach PNG or JPEG")),
+        ImageMediaType::Webp => Err(no_webp()),
     }
 }
 
@@ -259,10 +264,15 @@ fn decode_png(bytes: &[u8]) -> AppResult<Raster> {
     Ok(widen(width, height, pixels, channels))
 }
 
-fn decode_jpeg(bytes: &[u8]) -> AppResult<Raster> {
-    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(bytes));
+fn open_jpeg(bytes: &[u8]) -> AppResult<(jpeg_decoder::Decoder<&[u8]>, jpeg_decoder::ImageInfo)> {
+    let mut decoder = jpeg_decoder::Decoder::new(bytes);
     decoder.read_info().map_err(|_| malformed())?;
     let info = decoder.info().ok_or_else(malformed)?;
+    Ok((decoder, info))
+}
+
+fn decode_jpeg(bytes: &[u8]) -> AppResult<Raster> {
+    let (mut decoder, info) = open_jpeg(bytes)?;
     let (width, height) = (u32::from(info.width), u32::from(info.height));
     admit_dimensions(width, height)?;
     let channels = match info.pixel_format {
@@ -296,12 +306,9 @@ fn widen(width: u32, height: u32, mut pixels: Vec<u8>, channels: usize) -> Raste
         pixels.resize(count * 4, 0);
         for index in (0..count).rev() {
             let (source, target) = (index * channels, index * 4);
-            let pixel = match channels {
-                1 => [pixels[source], pixels[source], pixels[source], 255],
-                2 => {
-                    let grey = pixels[source];
-                    [grey, grey, grey, pixels[source + 1]]
-                }
+            let pixel = match pixels[source..source + channels] {
+                [grey] => [grey, grey, grey, 255],
+                [grey, alpha] => [grey, grey, grey, alpha],
                 _ => [pixels[source], pixels[source + 1], pixels[source + 2], 255],
             };
             pixels[target..target + 4].copy_from_slice(&pixel);
@@ -421,7 +428,7 @@ pub(super) fn png_bytes(
     encoder
         .write_header()
         .and_then(|mut writer| writer.write_image_data(pixels))
-        .map_err(|_| invalid("image could not be re-encoded"))?;
+        .map_err(unencodable)?;
     // The encoder grows its output by doubling, so a PNG can end with twice
     // its length allocated; a prompt is charged what it holds.
     output.shrink_to_fit();
@@ -429,7 +436,7 @@ pub(super) fn png_bytes(
 }
 
 /// JPEG has no alpha; transparent areas are composed onto white.
-fn encode_jpeg(raster: &Raster) -> AppResult<Vec<u8>> {
+pub(super) fn encode_jpeg(raster: &Raster, quality: u8) -> AppResult<Vec<u8>> {
     let rgb = raster
         .pixels
         .chunks_exact(4)
@@ -441,14 +448,12 @@ fn encode_jpeg(raster: &Raster) -> AppResult<Vec<u8>> {
             [blend(pixel[0]), blend(pixel[1]), blend(pixel[2])]
         })
         .collect::<Vec<_>>();
-    let (width, height) = (
-        u16::try_from(raster.width).map_err(|_| invalid("image could not be re-encoded"))?,
-        u16::try_from(raster.height).map_err(|_| invalid("image could not be re-encoded"))?,
-    );
+    let width = u16::try_from(raster.width).map_err(unencodable)?;
+    let height = u16::try_from(raster.height).map_err(unencodable)?;
     let mut output = Vec::new();
-    jpeg_encoder::Encoder::new(&mut output, PROMPT_IMAGE_JPEG_QUALITY)
+    jpeg_encoder::Encoder::new(&mut output, quality)
         .encode(&rgb, width, height, jpeg_encoder::ColorType::Rgb)
-        .map_err(|_| invalid("image could not be re-encoded"))?;
+        .map_err(unencodable)?;
     output.shrink_to_fit();
     Ok(output)
 }

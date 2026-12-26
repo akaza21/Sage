@@ -14,6 +14,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+base64.workspace = true
 jpeg-decoder.workspace = true
 jpeg-encoder.workspace = true
 png.workspace = true

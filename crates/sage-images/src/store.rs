@@ -1,17 +1,15 @@
 use std::{fs, path::Path};
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::files::read_image_file;
+use crate::normalize::invalid;
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::STORED_IMAGE_BYTES;
 /// A stored full image is read back within the store bound.
 const FULL_LIMIT: u64 = STORED_IMAGE_BYTES as u64;
-fn invalid(message: &str) -> AppError {
-    AppError::InvalidRequest(message.into())
-}
 
 pub fn validate_root(root: &Path) -> AppResult<()> {
     if !root.is_absolute()
@@ -36,14 +34,9 @@ pub fn validate_root(root: &Path) -> AppResult<()> {
     Ok(())
 }
 
-fn full_path(root: &Path, id: &str) -> std::path::PathBuf {
-    root.join(format!("{id}.full"))
-}
-
-pub fn canonical_artifact_id(artifact_id: &str, random: bool) -> AppResult<()> {
+pub fn canonical_artifact_id(artifact_id: &str) -> AppResult<()> {
     let id = Uuid::parse_str(artifact_id).map_err(|_| invalid("image artifact id is invalid"))?;
-    if id.to_string() != artifact_id || (random && id.get_version() != Some(uuid::Version::Random))
-    {
+    if id.to_string() != artifact_id {
         return Err(invalid("image artifact id is not canonical"));
     }
     Ok(())
@@ -55,7 +48,7 @@ pub fn read_full_file(
     length: i64,
     hash: &str,
 ) -> AppResult<Vec<u8>> {
-    let bytes = read_image_file(&full_path(root, artifact_id), FULL_LIMIT)?;
+    let bytes = read_image_file(&root.join(format!("{artifact_id}.full")), FULL_LIMIT)?;
     if bytes.len() != length as usize || format!("{:x}", Sha256::digest(&bytes)) != hash {
         return Err(invalid("image artifact is missing or corrupt"));
     }
@@ -64,8 +57,7 @@ pub fn read_full_file(
 
 pub fn expected_mime(media_type: ImageMediaType) -> AppResult<&'static str> {
     match media_type {
-        ImageMediaType::Png => Ok("image/png"),
-        ImageMediaType::Jpeg => Ok("image/jpeg"),
         ImageMediaType::Webp => Err(invalid("outgoing WebP is unsupported")),
+        _ => Ok(media_type.as_str()),
     }
 }

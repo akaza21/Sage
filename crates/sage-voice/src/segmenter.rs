@@ -100,9 +100,7 @@ impl SpeechSegmenter {
                 self.process_frame(&frame, &mut actions);
             }
             if self.total_session_samples >= MAX_SESSION_SAMPLES {
-                if let Some(final_action) = self.flush() {
-                    actions.push(final_action);
-                }
+                actions.extend(self.flush());
                 self.cap_emitted = true;
                 actions.push(SegmentAction::SessionCapReached);
                 break;
@@ -115,23 +113,16 @@ impl SpeechSegmenter {
         // Hysteresis (`0.50` onset / `0.35` sustain) avoids counting soft consonants or
         // unvoiced fricatives mid-word as silence while keeping onset rejection crisp.
         let prob = self.vad.predict(frame.as_slice()).as_f32();
-        let voiced = if self.speaking {
-            prob >= 0.35
-        } else {
-            prob >= 0.50
-        };
         if !self.speaking {
-            if voiced {
+            if prob >= 0.50 {
                 self.speaking = true;
-                self.silence_frames = 0;
-                self.settling_partial_emitted = false;
-                self.samples_since_partial = 0;
-                self.active_audio.clear();
                 self.active_audio.extend(self.pre_roll.drain(..));
                 self.active_audio.extend_from_slice(frame);
-                self.samples_since_partial += FRAME_SIZE;
+                self.samples_since_partial = FRAME_SIZE;
             } else {
-                self.push_pre_roll(frame);
+                self.pre_roll.extend(frame);
+                let overflow = self.pre_roll.len().saturating_sub(PRE_ROLL_SAMPLES);
+                self.pre_roll.drain(..overflow);
             }
             return;
         }
@@ -141,41 +132,25 @@ impl SpeechSegmenter {
         }
         self.samples_since_partial += FRAME_SIZE;
 
-        if voiced {
+        if prob >= 0.35 {
             self.silence_frames = 0;
             self.settling_partial_emitted = false;
         } else {
             self.silence_frames += 1;
         }
 
-        if self.active_audio.len() >= FORCED_SPLIT_SAMPLES
-            || (self.active_audio.len() >= SOFT_SPLIT_SAMPLES
-                && self.silence_frames >= SOFT_SPLIT_SILENCE_FRAMES)
+        let length = self.active_audio.len();
+        if length >= FORCED_SPLIT_SAMPLES
+            || (length >= SOFT_SPLIT_SAMPLES && self.silence_frames >= SOFT_SPLIT_SILENCE_FRAMES)
+            || self.silence_frames >= HANGOVER_FRAMES
         {
-            if let Some(action) = self.finalize_active() {
-                actions.push(action);
-            }
-            return;
-        }
-
-        if self.silence_frames >= HANGOVER_FRAMES {
-            if let Some(action) = self.finalize_active() {
-                actions.push(action);
-            }
-            return;
-        }
-
-        let should_emit_partial = if self.silence_frames == 0 {
-            self.samples_since_partial >= PARTIAL_CADENCE_SAMPLES
-        } else {
-            !self.settling_partial_emitted && self.samples_since_partial >= PARTIAL_CADENCE_SAMPLES
-        };
-
-        if should_emit_partial && self.active_audio.len() >= MIN_SPEECH_SAMPLES {
+            actions.extend(self.finalize_active());
+        } else if !self.settling_partial_emitted
+            && self.samples_since_partial >= PARTIAL_CADENCE_SAMPLES
+            && length >= MIN_SPEECH_SAMPLES
+        {
             self.samples_since_partial = 0;
-            if self.silence_frames > 0 {
-                self.settling_partial_emitted = true;
-            }
+            self.settling_partial_emitted = self.silence_frames > 0;
             actions.push(SegmentAction::Partial {
                 utterance_id: self.utterance_id,
                 audio: self.active_audio.clone(),
@@ -183,41 +158,27 @@ impl SpeechSegmenter {
         }
     }
 
-    fn push_pre_roll(&mut self, frame: &[f32]) {
-        for &s in frame {
-            if self.pre_roll.len() >= PRE_ROLL_SAMPLES {
-                self.pre_roll.pop_front();
-            }
-            self.pre_roll.push_back(s);
-        }
-    }
-
     fn finalize_active(&mut self) -> Option<SegmentAction> {
         self.speaking = false;
         self.silence_frames = 0;
         self.settling_partial_emitted = false;
-        self.samples_since_partial = 0;
-        if self.active_audio.len() < MIN_SPEECH_SAMPLES {
-            self.active_audio.clear();
+        let audio = std::mem::take(&mut self.active_audio);
+        if audio.len() < MIN_SPEECH_SAMPLES {
             return None;
         }
-        let id = self.utterance_id;
+        let utterance_id = self.utterance_id;
         self.utterance_id += 1;
-        let audio = std::mem::take(&mut self.active_audio);
         Some(SegmentAction::Final {
-            utterance_id: id,
+            utterance_id,
             audio,
         })
     }
 
     /// Flushes any buffered speech immediately (on Stop / Escape / focus change / cap).
     pub fn flush(&mut self) -> Option<SegmentAction> {
-        if !self.pending_frame.is_empty() && self.speaking {
-            let room = MAX_UTTERANCE_SAMPLES.saturating_sub(self.active_audio.len());
-            let take = room.min(self.pending_frame.len());
-            self.active_audio
-                .extend_from_slice(&self.pending_frame[..take]);
-            self.pending_frame.clear();
+        if self.speaking {
+            self.active_audio.append(&mut self.pending_frame);
+            self.active_audio.truncate(MAX_UTTERANCE_SAMPLES);
         }
         self.finalize_active()
     }

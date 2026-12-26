@@ -16,7 +16,7 @@ pub fn verify_image_reference(
     chat_id: &str,
     image: &ImageAttachedContext,
 ) -> AppResult<Vec<u8>> {
-    sage_images::canonical_artifact_id(&image.artifact_id, false)?;
+    sage_images::canonical_artifact_id(&image.artifact_id)?;
     sage_images::validate_root(root)?;
     let row: Option<(String, i64, i64, i64, String, String, String)> = connection.maybe(
         "SELECT mime_type,width,height,full_bytes,full_sha256,lifecycle,label

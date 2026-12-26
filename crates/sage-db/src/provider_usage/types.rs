@@ -119,29 +119,30 @@ pub fn derive_provider_from_model(
 }
 
 pub fn provider_display_label(provider_id: &str) -> String {
-    match provider_id {
-        "anthropic" => "Anthropic".to_string(),
-        "openai" => "OpenAI".to_string(),
-        "google" => "Google".to_string(),
-        "openrouter" => "OpenRouter".to_string(),
-        "xai" => "xAI".to_string(),
-        "deepseek" => "DeepSeek".to_string(),
-        "mistral" => "Mistral".to_string(),
-        "meta" => "Meta".to_string(),
-        "qwen" => "Qwen".to_string(),
-        "bedrock" => "Bedrock".to_string(),
-        "groq" => "Groq".to_string(),
-        "ollama" => "Ollama".to_string(),
-        "together" => "Together".to_string(),
-        "fireworks" => "Fireworks".to_string(),
-        "cohere" => "Cohere".to_string(),
-        "perplexity" => "Perplexity".to_string(),
-        "copilot" => "Copilot".to_string(),
-        "pi" => "Pi".to_string(),
-        "opencode" => "OpenCode".to_string(),
-        "unknown" => "Other".to_string(),
-        other => title_case_token(other),
-    }
+    let label = match provider_id {
+        "anthropic" => "Anthropic",
+        "openai" => "OpenAI",
+        "google" => "Google",
+        "openrouter" => "OpenRouter",
+        "xai" => "xAI",
+        "deepseek" => "DeepSeek",
+        "mistral" => "Mistral",
+        "meta" => "Meta",
+        "qwen" => "Qwen",
+        "bedrock" => "Bedrock",
+        "groq" => "Groq",
+        "ollama" => "Ollama",
+        "together" => "Together",
+        "fireworks" => "Fireworks",
+        "cohere" => "Cohere",
+        "perplexity" => "Perplexity",
+        "copilot" => "Copilot",
+        "pi" => "Pi",
+        "opencode" => "OpenCode",
+        "unknown" => "Other",
+        other => return title_case_token(other),
+    };
+    label.to_owned()
 }
 
 pub(crate) fn normalize_provider_alias(raw: &str) -> Option<&'static str> {
@@ -178,77 +179,59 @@ pub(crate) fn normalize_provider_alias(raw: &str) -> Option<&'static str> {
     }
 }
 
+/// A provider with the starts and the parts of its models' names, first match first.
+type ModelFamily = (
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+const MODEL_FAMILIES: &[ModelFamily] = &[
+    ("anthropic", &[], &["claude"]),
+    ("openai", &["gpt-", "gpt4", "gpt5"], &["chatgpt", "codex"]),
+    ("google", &[], &["gemini", "gemma"]),
+    ("xai", &[], &["grok"]),
+    ("deepseek", &[], &["deepseek"]),
+    (
+        "mistral",
+        &[],
+        &["mistral", "mixtral", "codestral", "devstral", "pixtral"],
+    ),
+    ("meta", &[], &["llama"]),
+    ("qwen", &[], &["qwen"]),
+    ("cohere", &["command-", "command_"], &[]),
+    ("perplexity", &["sonar"], &[]),
+];
+
 fn infer_provider_from_model_str(model: &str) -> Option<&'static str> {
     let lower = model.to_ascii_lowercase();
-    if let Some((prefix, _rest)) = lower.split_once('/')
-        && let Some(provider) = normalize_provider_alias(prefix)
-    {
-        return Some(provider);
-    }
-    if let Some((prefix, _rest)) = lower.split_once(':')
-        && let Some(provider) = normalize_provider_alias(prefix)
-    {
-        return Some(provider);
+    let named = ['/', ':'].into_iter().find_map(|separator| {
+        let (prefix, _) = lower.split_once(separator)?;
+        normalize_provider_alias(prefix)
+    });
+    if named.is_some() {
+        return named;
     }
     let tail = lower.rsplit('/').next().unwrap_or(&lower);
-    let stripped = tail
-        .strip_prefix("us.")
-        .or_else(|| tail.strip_prefix("eu."))
-        .or_else(|| tail.strip_prefix("global."))
+    let name = ["us.", "eu.", "global."]
+        .iter()
+        .find_map(|region| tail.strip_prefix(region))
         .unwrap_or(tail);
-    if stripped.contains("claude") {
-        return Some("anthropic");
-    }
-    if stripped.starts_with("gpt-")
-        || stripped.starts_with("gpt4")
-        || stripped.starts_with("gpt5")
-        || stripped.contains("chatgpt")
-        || stripped.contains("codex")
-        || matches_o_series(stripped)
-    {
-        return Some("openai");
-    }
-    if stripped.contains("gemini") || stripped.contains("gemma") {
-        return Some("google");
-    }
-    if stripped.contains("grok") {
-        return Some("xai");
-    }
-    if stripped.contains("deepseek") {
-        return Some("deepseek");
-    }
-    if stripped.contains("mistral")
-        || stripped.contains("mixtral")
-        || stripped.contains("codestral")
-        || stripped.contains("devstral")
-        || stripped.contains("pixtral")
-    {
-        return Some("mistral");
-    }
-    if stripped.contains("llama") {
-        return Some("meta");
-    }
-    if stripped.contains("qwen") {
-        return Some("qwen");
-    }
-    if stripped.starts_with("command-") || stripped.starts_with("command_") {
-        return Some("cohere");
-    }
-    if stripped.starts_with("sonar") {
-        return Some("perplexity");
-    }
-    None
+    MODEL_FAMILIES
+        .iter()
+        .find(|(provider, starts, parts)| {
+            starts.iter().any(|start| name.starts_with(start))
+                || parts.iter().any(|part| name.contains(part))
+                || (*provider == "openai" && is_o_series(name))
+        })
+        .map(|(provider, ..)| *provider)
 }
 
-fn matches_o_series(name: &str) -> bool {
-    for prefix in ["o1", "o3", "o4"] {
-        if let Some(rest) = name.strip_prefix(prefix)
-            && (rest.is_empty() || rest.starts_with('-') || rest.starts_with('.'))
-        {
-            return true;
-        }
-    }
-    false
+fn is_o_series(name: &str) -> bool {
+    ["o1", "o3", "o4"]
+        .iter()
+        .filter_map(|series| name.strip_prefix(series))
+        .any(|rest| rest.is_empty() || rest.starts_with(['-', '.']))
 }
 
 fn normalize_harness_fallback(harness: &str) -> String {
@@ -305,6 +288,11 @@ pub(crate) fn sanitize_cap(value: Option<f64>) -> Option<f64> {
 }
 
 pub(crate) fn truncate_utf8(input: &str, max_bytes: usize) -> String {
-    let trimmed = input.trim();
-    clip_utf8(trimmed, max_bytes).to_string()
+    clip_utf8(input.trim(), max_bytes).to_string()
+}
+
+pub(crate) fn non_empty_utf8(input: Option<&str>, max_bytes: usize) -> Option<String> {
+    input
+        .map(|value| truncate_utf8(value, max_bytes))
+        .filter(|value| !value.is_empty())
 }

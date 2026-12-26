@@ -77,3 +77,9 @@ pub enum VoiceError {
     #[error("{0}")]
     DownloadFailed(String),
 }
+
+impl From<String> for VoiceError {
+    fn from(reason: String) -> Self {
+        Self::DownloadFailed(reason)
+    }
+}

@@ -5,11 +5,12 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use crate::decoder::ParakeetEngine;
 use crate::error::VoiceError;
+use crate::manifest::PARAKEET_TDT_V3_MODEL_ID;
 use crate::protocol::{WorkerEvent, write_frame};
 
 pub(crate) enum LoaderState {
@@ -36,9 +37,7 @@ impl LoaderState {
         ort_lib_path: PathBuf,
     ) -> Result<(), VoiceError> {
         match self {
-            Self::Ready(loaded) => emit_event(&WorkerEvent::Loaded {
-                model_id: loaded.model_id().to_owned(),
-            }),
+            Self::Ready(_) => emit_event(&loaded()),
             Self::Loading(_) => Ok(()),
             Self::Idle => {
                 let (tx, rx) = mpsc::sync_channel(1);
@@ -54,59 +53,38 @@ impl LoaderState {
         }
     }
 
-    fn finish_load(
-        &mut self,
-        result: Result<ParakeetEngine, VoiceError>,
-    ) -> Result<bool, VoiceError> {
-        match result {
-            Ok(loaded) => {
-                let model_id = loaded.model_id().to_owned();
-                *self = Self::Ready(loaded);
-                emit_event(&WorkerEvent::Loaded { model_id })?;
-                Ok(true)
-            }
-            Err(err) => {
-                *self = Self::Idle;
-                emit_event(&WorkerEvent::Error {
-                    session_id: None,
-                    message: err.to_string(),
-                })?;
-                Ok(false)
-            }
-        }
-    }
-
-    pub(crate) fn poll_ready(&mut self) -> Result<bool, VoiceError> {
+    pub(crate) fn poll(&mut self, budget: Duration) -> Result<(), VoiceError> {
         let Self::Loading(rx) = self else {
-            return Ok(false);
+            return Ok(());
         };
-        match rx.try_recv() {
-            Ok(result) => self.finish_load(result),
-            Err(TryRecvError::Empty) => Ok(false),
-            Err(TryRecvError::Disconnected) => {
-                *self = Self::Idle;
-                emit_event(&WorkerEvent::Error {
-                    session_id: None,
-                    message: "Voice model loader terminated unexpectedly.".into(),
-                })?;
-                Ok(false)
+        let result = match rx.recv_timeout(budget) {
+            Ok(result) => result.map_err(|err| err.to_string()),
+            Err(RecvTimeoutError::Timeout) => return Ok(()),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err("Voice model loader terminated unexpectedly.".to_owned())
             }
-        }
-    }
-
-    pub(crate) fn wait_ready_bounded(&mut self, budget: Duration) -> Result<bool, VoiceError> {
-        let Self::Loading(rx) = self else {
-            return Ok(matches!(self, Self::Ready(_)));
         };
-        match rx.recv_timeout(budget) {
-            Ok(result) => self.finish_load(result),
-            Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => Ok(false),
-        }
+        let (state, event) = match result {
+            Ok(engine) => (Self::Ready(engine), loaded()),
+            Err(message) => (
+                Self::Idle,
+                WorkerEvent::Error {
+                    session_id: None,
+                    message,
+                },
+            ),
+        };
+        *self = state;
+        emit_event(&event)
+    }
+}
+
+fn loaded() -> WorkerEvent {
+    WorkerEvent::Loaded {
+        model_id: PARAKEET_TDT_V3_MODEL_ID.to_owned(),
     }
 }
 
 pub(crate) fn emit_event(event: &WorkerEvent) -> Result<(), VoiceError> {
-    let stdout = io::stdout();
-    let mut locked = stdout.lock();
-    write_frame(&mut locked, event).map_err(VoiceError::WriteStdoutFrame)
+    write_frame(&mut io::stdout().lock(), event).map_err(VoiceError::WriteStdoutFrame)
 }
