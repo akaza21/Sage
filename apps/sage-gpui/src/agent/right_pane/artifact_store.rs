@@ -5,6 +5,7 @@ use gpui::{AppContext as _, Context, Task};
 use crate::state::WorkbenchState;
 
 use super::AgentRightPane;
+use super::artifact_writing::{show_unsaved, unsaved_id};
 use super::artifacts::ChatArtifact;
 
 #[derive(Default)]
@@ -71,6 +72,13 @@ impl AgentRightPane {
             self.db_artifacts.known_ids = ids.into_iter().collect();
             self.db_artifacts.synced_revision = Some(revision);
         }
+        let newest = self.state.read(cx).unsaved_artifacts().last();
+        if let Some(id) = self.writing.follow(newest.map(unsaved_id))
+            && !self.db_artifacts.known_ids.contains(&id)
+        {
+            self.selected_artifact_id = Some(id);
+            self.artifact_editor.selected_version = None;
+        }
         let resolved = self.resolved_artifacts(self.state.read(cx));
         self.consume_pending_artifact_focus(&resolved, cx);
     }
@@ -131,6 +139,12 @@ impl AgentRightPane {
 
     pub(super) fn resolved_artifacts(&self, s: &WorkbenchState) -> Vec<ChatArtifact> {
         let mut catalog = s.active_chat_artifact_catalog();
+        show_unsaved(&mut catalog, s.unsaved_artifacts(), |id| {
+            let chat_id = s.active_chat_id.as_deref().unwrap_or_default();
+            let draft = self.artifact_editor.draft_for(chat_id, id);
+            draft.is_some_and(|draft| draft.has_feedback())
+                || self.artifact_editor.selected_version.is_some()
+        });
         let selected = match &self.selected_artifact_id {
             Some(id) => catalog.iter_mut().find(|art| art.id == *id),
             None => catalog.first_mut(),
