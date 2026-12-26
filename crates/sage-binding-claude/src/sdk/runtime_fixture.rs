@@ -32,39 +32,13 @@ pub(in crate::sdk) fn runtime() -> ClaudeSdkRuntime {
 }
 
 pub(in crate::sdk) fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
-    let mut runtime = ClaudeSdkRuntime {
-        bridge: None,
-        translator: SdkTranslator::default(),
-        capabilities: None,
-        active: None,
-        next_turn_seq: 0,
-        denials: BTreeMap::new(),
-        next_denial_sequence: 0,
-        next_egress_id: 0,
-        pending_session_open: None,
-        pending_config: false,
-        selected_mode: None,
-        sanctioned_mode: None,
-        refusal_detail: None,
-        deferred: Vec::new(),
-        delivery_unknown: None,
-        native: None,
-        usage: Arc::default(),
-        sent: Vec::new(),
-        steering: Default::default(),
-        started: None,
-        launch: None,
-        binding: Arc::new(AdmittedClaudeSdkBinding::for_test()),
-        root: None,
-        mcp: Default::default(),
-        logged_init_tools: false,
-        artifact_stream: Default::default(),
-        cwd: None,
-        titles: Default::default(),
-        epoch: RuntimeEpoch::new(1).unwrap(),
-        session_id: SageAgentSessionId::parse("session-claude-sdk").unwrap(),
-        held: Default::default(),
-    };
+    let mut runtime = ClaudeSdkRuntime::new(
+        Arc::new(AdmittedClaudeSdkBinding::for_test()),
+        None,
+        Default::default(),
+        RuntimeEpoch::new(1).unwrap(),
+        SageAgentSessionId::parse("session-claude-sdk").unwrap(),
+    );
     runtime.bind_activation(&ActivationMode::New {
         native_root: native_root.into(),
         model: None,

@@ -1,17 +1,16 @@
 use sage_acp_core::{MessageFields, NativeRpcReply};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{
-    AuthFailureKind, BridgeError, BridgeEvent, Inbound, Pending, RECENT_STREAMED_MESSAGES,
-    SdkBridge,
+    BridgeError, BridgeEvent, Inbound, Pending, RECENT_STREAMED_MESSAGES, SdkBridge, ToolStart,
+    auth_failure, refusal,
 };
+use super::{commands::available_commands, controls::file_plan};
 use crate::sdk::{
     config::{self, SessionSettings},
     tools::ToolSpec,
     tools_result::plan_entries,
 };
-
-const UNKNOWN_MODE: &str = "Claude Code started in a permission mode Sage does not offer.";
 
 impl SdkBridge {
     pub(in crate::sdk) fn inbound(&mut self, sdk: &Value) -> Result<Inbound, BridgeError> {
@@ -58,73 +57,54 @@ impl SdkBridge {
     ) -> Result<(), BridgeError> {
         let request_id = response.text("request_id").ok_or(BridgeError::Frame)?;
         let pending = self.answered_request(request_id)?;
-        if response.text("subtype") != Some("success") {
-            let message = response
+        let reply = if response.text("subtype") == Some("success") {
+            Ok(response.get("response").unwrap_or(&Value::Null))
+        } else {
+            Err(response
                 .text("error")
-                .unwrap_or("Claude Code refused the request");
-            if let Some(kind) = pending.failed_kind() {
-                inbound.events.push(BridgeEvent::PendingFailed {
-                    pending: kind,
-                    message: message.to_owned(),
-                });
-                return Ok(());
+                .unwrap_or("Claude Code refused the request"))
+        };
+        match (pending, reply) {
+            (Pending::Initialize | Pending::Session, Err(_)) => {
+                inbound.push(BridgeEvent::StartRefused);
             }
-            match &pending {
-                Pending::Commands => inbound
-                    .events
-                    .push(BridgeEvent::CommandsUpdated(Vec::new())),
-                Pending::Control | Pending::Barrier | Pending::Restore => {
-                    Self::controlled(Err(message), inbound);
-                }
-                Pending::Passive(request) => request.answered(Err(message), inbound),
-                Pending::Fork(_) => self.forked(None, inbound),
-                Pending::ForkAt(_, turn) => self.forked_at(None, turn.as_str(), inbound),
-                Pending::Withdraw(uuid) => self.withdrawn(uuid, None, inbound),
-                _ => {}
+            (Pending::Mode(_) | Pending::Option { .. }, Err(_)) => {
+                inbound.push(BridgeEvent::ConfigRefused);
             }
-            return Ok(());
-        }
-        let reply = response.get("response").unwrap_or(&Value::Null);
-        match pending {
-            Pending::Commands => {
-                let commands = super::commands::available_commands(reply).unwrap_or_default();
-                let event = self.catalog_update(commands);
-                inbound.events.push(event);
+            (Pending::Commands, Err(_)) => {
+                inbound.push(BridgeEvent::CommandsUpdated(Vec::new()));
             }
-            Pending::Initialize => {
+            (Pending::Commands, Ok(reply)) => {
+                self.catalog_changed(available_commands(reply).unwrap_or_default(), inbound);
+            }
+            (Pending::Initialize, Ok(reply)) => {
                 let Some(settings) =
                     SessionSettings::from_initialize(reply, self.launch_model.as_deref())
                 else {
-                    inbound.events.push(BridgeEvent::PendingFailed {
-                        pending: super::FailedPending::Initialize,
-                        message: UNKNOWN_MODE.to_owned(),
-                    });
+                    inbound.push(BridgeEvent::StartRefused);
                     return Ok(());
                 };
-                let commands = super::commands::available_commands(reply).unwrap_or_else(|_| {
+                self.commands = available_commands(reply).unwrap_or_else(|_| {
                     tracing::warn!("Claude SDK initialize returned unrecognized command catalog");
                     Vec::new()
                 });
-                self.goal_support(&commands);
-                self.commands = commands.clone();
-                self.settings = Some(settings.clone());
-                inbound
-                    .events
-                    .push(BridgeEvent::Initialized { settings, commands });
+                self.goal_support(&self.commands.clone());
+                self.settings = Some(settings);
+                inbound.push(BridgeEvent::Initialized);
             }
-            Pending::Session => {
+            (Pending::Session, Ok(_)) => {
                 if self.settings.is_none() {
                     return Err(BridgeError::Frame);
                 }
                 let commands = std::mem::take(&mut self.commands);
-                inbound.events.push(BridgeEvent::SessionReady { commands });
+                inbound.push(BridgeEvent::SessionReady(commands));
             }
-            Pending::Mode(mode) => {
+            (Pending::Mode(mode), Ok(_)) => {
                 let settings = self.settings.as_mut().ok_or(BridgeError::Frame)?;
                 settings.mode.clone_from(&mode);
-                inbound.events.push(BridgeEvent::ModeUpdated(mode));
+                inbound.push(BridgeEvent::ModeUpdated(mode));
             }
-            Pending::Option { config_id, value } => {
+            (Pending::Option { config_id, value }, Ok(_)) => {
                 let settings = self.settings.as_mut().ok_or(BridgeError::Frame)?;
                 match config_id.as_str() {
                     config::MODE_ID => settings.mode = value,
@@ -132,27 +112,25 @@ impl SdkBridge {
                     config::EFFORT_ID => settings.effort = value,
                     _ => return Err(BridgeError::Frame),
                 }
-                inbound
-                    .events
-                    .push(BridgeEvent::ConfigUpdated(settings.clone()));
+                inbound.push(BridgeEvent::ConfigUpdated(settings.clone()));
             }
-            Pending::Interrupt => self.interrupted_idle(inbound),
-            Pending::Withdraw(uuid) => self.withdrawn(&uuid, Some(reply), inbound),
-            Pending::Control => Self::controlled(Ok(reply), inbound),
-            Pending::Barrier => Self::controlled(Ok(&Value::Null), inbound),
-            Pending::Restore if reply.get("canRewind").is_none() => {
+            (Pending::Interrupt, Ok(_)) => self.interrupted_idle(inbound),
+            (Pending::Withdraw(uuid), reply) => self.withdrawn(&uuid, reply.ok(), inbound),
+            (Pending::Barrier, Ok(_)) => Self::controlled(Ok(&Value::Null), inbound),
+            (Pending::Restore, Ok(reply)) if reply.get("canRewind").is_none() => {
                 inbound.native = Some(NativeRpcReply::Rejected);
             }
-            Pending::Restore if reply.get("filesChanged").is_none() => {
-                Self::controlled(Ok(reply), inbound);
+            (Pending::Restore, Ok(reply)) if reply.get("filesChanged").is_some() => {
+                file_plan(reply, inbound);
             }
-            Pending::Restore => super::controls::file_plan(reply, inbound),
-            Pending::Passive(request) => request.answered(Ok(reply), inbound),
-            Pending::Abandoned => {}
-            Pending::Fork(config) => self.forked(config.as_deref(), inbound),
-            Pending::ForkAt(config, turn) => {
-                self.forked_at(config.as_deref(), turn.as_str(), inbound)
+            (Pending::Control | Pending::Barrier | Pending::Restore, reply) => {
+                Self::controlled(reply, inbound);
             }
+            (Pending::Passive(request), reply) => request.answered(reply, inbound),
+            (Pending::Fork { config, before }, reply) => {
+                self.forked(config.filter(|_| reply.is_ok()), before, inbound);
+            }
+            (Pending::Interrupt, Err(_)) | (Pending::Abandoned, _) => {}
         }
         Ok(())
     }
@@ -167,10 +145,8 @@ impl SdkBridge {
                 Ok(())
             }
             _ => {
-                inbound.replies.push(json!({
-                    "type": "control_response",
-                    "response": {"subtype": "error", "request_id": request_id, "error": "Sage does not serve this request"},
-                }));
+                let reply = refusal(request_id, "Sage does not serve this request");
+                inbound.replies.push(reply);
                 Ok(())
             }
         }
@@ -200,7 +176,7 @@ impl SdkBridge {
                             (Some(message), Some(block)) => Some(format!("{message}:{block}")),
                             _ => None,
                         };
-                        inbound.events.push(BridgeEvent::Text {
+                        inbound.push(BridgeEvent::Text {
                             item_id,
                             text: text.to_owned(),
                             complete: false,
@@ -215,7 +191,7 @@ impl SdkBridge {
                         if text.is_empty() && estimated_tokens.is_none() {
                             return;
                         }
-                        inbound.events.push(BridgeEvent::Thought {
+                        inbound.push(BridgeEvent::Thought {
                             text: text.to_owned(),
                             estimated_tokens,
                         });
@@ -228,20 +204,19 @@ impl SdkBridge {
     }
 
     fn assistant(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        if let Some(kind) = sdk.text("error").and_then(AuthFailureKind::parse) {
-            self.auth_error = Some(kind);
+        if let Some(failure) = sdk.text("error").and_then(auth_failure) {
+            self.auth_error = Some(failure.to_owned());
         }
         let message = &sdk["message"];
         self.track_context(&message["usage"], inbound);
-        let streamed = message
-            .text("id")
-            .is_some_and(|id| self.streamed.iter().any(|streamed| streamed == id));
         let message_id = message.text("id");
+        let streamed =
+            message_id.is_some_and(|id| self.streamed.iter().any(|streamed| streamed == id));
         for (index, block) in message.list("content").into_iter().flatten().enumerate() {
             match block.text("type") {
                 Some("text") if !streamed => {
                     if let Some(text) = block.text("text") {
-                        inbound.events.push(BridgeEvent::Text {
+                        inbound.push(BridgeEvent::Text {
                             item_id: message_id.map(|id| format!("{id}:{index}")),
                             text: text.to_owned(),
                             complete: true,
@@ -250,7 +225,7 @@ impl SdkBridge {
                 }
                 Some("thinking") if !streamed => {
                     if let Some(t) = block.text("thinking").filter(|s| !s.trim().is_empty()) {
-                        inbound.events.push(BridgeEvent::Thought {
+                        inbound.push(BridgeEvent::Thought {
                             text: t.to_owned(),
                             estimated_tokens: None,
                         });
@@ -273,51 +248,59 @@ impl SdkBridge {
     }
 
     fn tool_use(&mut self, block: &Value, tool_meta: Option<&Value>, inbound: &mut Inbound) {
-        let (Some(id), Some(raw_name)) = (block.text("id"), block.text("name")) else {
+        let Some((id, name)) = called_tool(block) else {
             return;
         };
-        let owned_name = match (block.text("type"), block.text("server_name")) {
-            (Some("mcp_tool_use"), Some(server))
-                if !server.is_empty() && !raw_name.starts_with("mcp__") =>
-            {
-                format!("mcp__{server}__{raw_name}")
-            }
-            _ => raw_name.to_owned(),
-        };
-        let name = owned_name.as_str();
         let input = block.get("input").unwrap_or(&Value::Null);
-        if self.tools.contains_key(id) || self.subagents.contains_key(id) {
+        if self.tools.contains_key(id)
+            || self.subagents.contains_key(id)
+            || self.spawn(id, &name, input, inbound)
+            || self.task_call(id, &name, input)
+        {
             return;
         }
-        if self.spawn(id, name, input, inbound) {
-            return;
-        }
-        if self.task_call(id, name, input) {
-            return;
-        }
-        if let Some(entries) = plan_entries(name, input) {
-            inbound.events.push(BridgeEvent::Plan(entries));
+        if let Some(entries) = plan_entries(&name, input) {
+            inbound.push(BridgeEvent::Plan(entries));
             return;
         }
         if self.tools.len() >= super::MAX_TRACKED_TOOLS {
             return;
         }
-        let category = ToolSpec::from_call(name, input).category;
         let display_title = tool_meta
             .and_then(Value::as_array)
-            .and_then(|arr| arr.iter().find(|m| m.text("id") == Some(id)))
-            .and_then(|m| m.text("display_name"))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+            .and_then(|all| all.iter().find(|meta| meta.text("id") == Some(id)))
+            .and_then(|meta| super::permission_suggestions::opt_text(meta, "display_name"));
+        self.open_tool(id, &name, input, display_title, inbound);
+    }
+
+    pub(super) fn open_tool(
+        &mut self,
+        id: &str,
+        name: &str,
+        input: &Value,
+        display_title: Option<String>,
+        inbound: &mut Inbound,
+    ) {
+        let category = ToolSpec::from_call(name, input).category;
         self.tools
             .insert(id.to_owned(), (name.to_owned(), category));
-        inbound.events.push(BridgeEvent::ToolStart {
+        inbound.push(BridgeEvent::ToolStart(ToolStart {
             id: id.to_owned(),
             name: name.to_owned(),
             input: input.clone(),
             display_title,
             asked_again: false,
-        });
+        }));
     }
+}
+
+pub(super) fn called_tool(block: &Value) -> Option<(&str, String)> {
+    let (id, name) = (block.text("id")?, block.text("name")?);
+    let server = block
+        .text("server_name")
+        .filter(|server| !server.is_empty() && block.text("type") == Some("mcp_tool_use"));
+    Some(match server {
+        Some(server) if !name.starts_with("mcp__") => (id, format!("mcp__{server}__{name}")),
+        _ => (id, name.to_owned()),
+    })
 }

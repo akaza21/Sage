@@ -1,30 +1,25 @@
-use std::collections::BTreeMap;
-
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{
-        ALWAYS_ALLOW_SCOPES_MAX, AlwaysAllowScopes, ExternalId, NormalizedPayload,
-        PermissionOptionKind, ToolCategory,
+        ALWAYS_ALLOW_SCOPES_MAX, ExternalId, NormalizedPayload, PermissionOptionKind, ToolCategory,
     },
     lifecycle::{ItemLifecycle, ServerRequestState, ToolState},
 };
 
-use super::super::{
-    bridge::{PermissionAsk, PermissionChoice, Withdrawal},
-    tools::ToolSpec,
-    tools_result::{spec_detail, spec_execution},
-};
+use super::super::{bridge::PermissionAsk, tools::ToolSpec, tools_result::spec_detail};
 pub(in crate::sdk) use super::permission_text::{DenialRecord, DenialState, PermissionReply};
 use super::permission_text::{
-    always_allow_scopes_of, build_reason, build_summary, displayable_command, reserve_denial,
+    always_allow_scopes_of, build_reason, build_summary, displayable_command,
 };
-use super::{SdkTranslator, TrackedTool, TurnIds, map_locations, turn_scoped_key};
+use super::{SdkTranslator, TrackedTool, Turn, turn_scoped_key};
 use crate::option_admitted;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError, ResourceMapper};
-use sage_acp_core::{collapse_windows_path_backslashes, normalized_label_text};
+use sage_acp_core::{
+    AdapterEvent, AdapterRuntimeError, OrAdapterError, ToolInsertOutcome,
+    collapse_windows_path_backslashes, normalized_label_text,
+};
 
 #[derive(Serialize)]
 struct DigestEnvelope<'a> {
@@ -37,14 +32,10 @@ struct DigestEnvelope<'a> {
 }
 
 impl SdkTranslator {
-    pub(in crate::sdk) fn translate_permission_ask(
+    pub(super) fn translate_permission_ask(
         &mut self,
         ask: PermissionAsk,
-        identity: &TurnIds<'_>,
-        denials: &mut BTreeMap<String, DenialRecord>,
-        next_denial_sequence: &mut u64,
-        resources: &dyn ResourceMapper,
-        out: &mut Vec<AdapterEvent>,
+        turn: &mut Turn<'_>,
     ) -> Result<(), AdapterRuntimeError> {
         let external_req_id = ExternalId::new("permissionRequest", &ask.wire_id).or_frame()?;
         let digest = Sha256::digest(
@@ -59,197 +50,141 @@ impl SdkTranslator {
             .or_frame()?,
         )
         .into();
-
-        if let Some(current) = self.tools.get(&ask.tool_call_id).map(|t| t.state)
-            && current.is_terminal()
-        {
-            out.push(AdapterEvent::IgnoredLate);
+        let known = self.tools.get(&ask.tool_call_id);
+        if known.is_some_and(|tool| tool.state.is_terminal()) {
+            turn.out.push(AdapterEvent::IgnoredLate);
             return Ok(());
         }
-
         let spec = ToolSpec::from_call(&ask.tool_name, &ask.input);
-        let command_cwd = ask
-            .input
-            .get("cwd")
-            .or_else(|| ask.input.get("Cwd"))
-            .or_else(|| ask.input.get("WorkingDirectory"))
-            .or_else(|| ask.input.get("workingDirectory"))
-            .or_else(|| ask.input.get("working_directory"))
-            .or_else(|| ask.input.get("workdir"))
-            .and_then(serde_json::Value::as_str)
-            .filter(|dir| !dir.trim().is_empty());
-        let command_input = spec
-            .command
-            .as_deref()
-            .filter(|cmd| !cmd.trim().is_empty())
-            .map(|cmd| displayable_command(cmd, command_cwd, resources));
-        let requested_label = |generic: bool| {
-            ask.elicitation_title
-                .as_deref()
-                .or(ask.title.as_deref())
-                .or_else(|| {
-                    ask.display_name
-                        .as_deref()
-                        .filter(|d| !d.eq_ignore_ascii_case("redacted") && generic)
-                })
-                .filter(|t| !t.trim().is_empty())
-                .and_then(|t| {
-                    let clean = collapse_windows_path_backslashes(t);
-                    normalized_label_text::<512>("toolLabel", clean.as_ref()).ok()
-                })
-        };
-
-        let (emit_row, category, current_label) = if let Some(tracked) =
-            self.tools.get_mut(&ask.tool_call_id)
-        {
-            let prev_state = tracked.state;
-            tracked.state = ToolState::WaitingForApproval;
-            let mut changed = prev_state != ToolState::WaitingForApproval;
-            if let Some(new_label) = requested_label(tracked.generic_label)
-                && (tracked.generic_label || ask.title.is_some() || ask.elicitation_title.is_some())
-                && new_label != tracked.label
-            {
-                tracked.label = new_label;
-                tracked.generic_label = false;
-                changed = true;
-            }
-            if let Some(cmd) = command_input
-                && tracked.input_summary.as_ref() != Some(&cmd)
-            {
-                tracked.input_summary = Some(cmd);
-                changed = true;
-            }
-            if spec.plan_text.is_some() {
-                let asked = spec_detail(&spec).map(Box::new);
-                changed |= tracked.execution.detail != asked;
-                tracked.execution.detail = asked;
-            }
-            (changed, tracked.category, tracked.label.clone())
-        } else {
-            let generic = spec.generic_label;
-            let label = requested_label(generic).unwrap_or_else(|| {
-                let clean = collapse_windows_path_backslashes(&spec.label);
-                normalized_label_text::<512>("toolLabel", clean.as_ref()).expect("spec label")
-            });
-            let locations = map_locations(&spec.paths, resources)?;
-            let tracked = TrackedTool {
-                row: turn_scoped_key(&ask.tool_call_id, None)?,
-                state: ToolState::WaitingForApproval,
-                category: spec.category,
-                label: label.clone(),
-                generic_label: generic && ask.title.is_none() && ask.elicitation_title.is_none(),
-                input_summary: command_input,
-                output_summary: None,
-                locations,
-                execution: spec_execution(&spec),
-            };
-            if matches!(
-                self.tools.insert(ask.tool_call_id.clone(), tracked),
-                sage_acp_core::ToolInsertOutcome::ActiveCapReached
-            ) {
-                return Ok(());
-            }
-            self.tools.set_pinned(&ask.tool_call_id, true);
-            (true, spec.category, label)
-        };
-
-        if emit_row {
-            self.push_tool_event(&ask.tool_call_id, ItemLifecycle::Streaming, identity, out)?;
+        if !self.show_asking_tool(&ask, &spec, turn)? {
+            return Ok(());
         }
+        let tool = self.tools.get(&ask.tool_call_id).or_frame()?;
+        let category = tool.category;
+        let input = tool.input_summary.as_ref();
+        let label = tool.label.as_str();
+        let summary = build_summary(label, category, &spec, input, turn.resources)?;
+        let reason = build_reason(&ask, &spec, label, summary.as_str(), turn.resources);
 
-        let summary = build_summary(
-            current_label.as_str(),
-            category,
-            &spec,
-            self.tools
-                .get(&ask.tool_call_id)
-                .and_then(|t| t.input_summary.as_ref()),
-            resources,
-        )?;
-        let reason = build_reason(
-            &ask,
-            &spec,
-            current_label.as_str(),
-            summary.as_str(),
-            resources,
-        );
-
-        let allow_once_option_id = ask
-            .options
-            .iter()
-            .find(|opt| opt.kind == PermissionOptionKind::AllowOnce)
-            .map(|opt| opt.id.clone());
-        let always: Vec<&PermissionChoice> = ask
-            .options
-            .iter()
-            .filter(|opt| {
-                opt.kind == PermissionOptionKind::AllowAlways
-                    && !opt.id.is_empty()
-                    && opt.id.len() <= 64
-                    && option_admitted(
-                        &opt.id,
-                        "allow_always",
-                        category == ToolCategory::SwitchMode,
-                    )
-            })
-            .take(ALWAYS_ALLOW_SCOPES_MAX)
-            .collect();
-        let always_ids: Vec<String> = always.iter().map(|opt| opt.id.clone()).collect();
-        let (offered_option_kinds, always_allow_scopes, accepts_deny_reason) =
-            if ask.user_input.is_some() {
-                (
-                    Some(
-                        BoundedVec::new(
-                            "permissionOptionKinds",
-                            vec![PermissionOptionKind::RejectOnce],
-                        )
-                        .or_frame()?,
-                    ),
-                    AlwaysAllowScopes::default(),
-                    true,
+        let mut always = ask.always;
+        always.retain(|choice| {
+            !choice.id.is_empty()
+                && choice.id.len() <= 64
+                && option_admitted(
+                    &choice.id,
+                    "allow_always",
+                    category == ToolCategory::SwitchMode,
                 )
-            } else {
-                let mut kinds = Vec::new();
-                if allow_once_option_id.is_some() {
-                    kinds.push(PermissionOptionKind::AllowOnce);
-                }
-                if !always.is_empty() {
-                    kinds.push(PermissionOptionKind::AllowAlways);
-                }
-                kinds.push(PermissionOptionKind::RejectOnce);
-                (
-                    Some(BoundedVec::new("permissionOptionKinds", kinds).or_frame()?),
-                    always_allow_scopes_of(&always),
-                    true,
-                )
-            };
-
-        out.push(AdapterEvent::PermissionRequest {
-            turn_id: identity.turn_id()?,
-            item_id: identity.item_id(&external_req_id)?,
+        });
+        always.truncate(ALWAYS_ALLOW_SCOPES_MAX);
+        let kinds = [
+            (ask.user_input.is_none(), PermissionOptionKind::AllowOnce),
+            (!always.is_empty(), PermissionOptionKind::AllowAlways),
+            (true, PermissionOptionKind::RejectOnce),
+        ];
+        let kinds = kinds.into_iter().filter(|(offered, _)| *offered);
+        let kinds = kinds.map(|(_, kind)| kind).collect();
+        turn.out.push(AdapterEvent::PermissionRequest {
+            turn_id: turn.turn_id()?,
+            item_id: turn.item_id(&external_req_id)?,
             external_request_id: external_req_id,
             payload: NormalizedPayload::PermissionRequest {
                 category,
                 summary,
-                offered_option_kinds,
-                always_allow_scopes,
-                accepts_deny_reason,
+                offered_option_kinds: Some(
+                    BoundedVec::new("permissionOptionKinds", kinds).or_frame()?,
+                ),
+                always_allow_scopes: always_allow_scopes_of(&always),
+                accepts_deny_reason: true,
                 reason,
                 user_input: ask.user_input.map(Box::new),
                 is_plan_approval: ask.tool_name.eq_ignore_ascii_case("ExitPlanMode"),
             },
             request_payload_digest: digest,
         });
-
-        reserve_denial(
-            denials,
-            next_denial_sequence,
-            &ask.wire_id,
-            ask.tool_call_id,
-            allow_once_option_id,
-            always_ids,
-        );
+        let always = always.into_iter().map(|choice| choice.id).collect();
+        self.reserve_denial(ask.wire_id, ask.tool_call_id, ask.once, always);
         Ok(())
+    }
+
+    fn show_asking_tool(
+        &mut self,
+        ask: &PermissionAsk,
+        spec: &ToolSpec,
+        turn: &mut Turn<'_>,
+    ) -> Result<bool, AdapterRuntimeError> {
+        let command_cwd = [
+            "cwd",
+            "Cwd",
+            "WorkingDirectory",
+            "workingDirectory",
+            "working_directory",
+            "workdir",
+        ]
+        .iter()
+        .find_map(|key| ask.input.get(*key))
+        .and_then(serde_json::Value::as_str)
+        .filter(|dir| !dir.trim().is_empty());
+        let command = spec
+            .command
+            .as_deref()
+            .filter(|command| !command.trim().is_empty())
+            .map(|command| displayable_command(command, command_cwd, turn.resources));
+        let requested_label = |generic: bool| {
+            let named = ask.display_name.as_deref();
+            let named = named.filter(|name| generic && !name.eq_ignore_ascii_case("redacted"));
+            let asked = ask.title.as_deref().or(named);
+            asked
+                .filter(|text| !text.trim().is_empty())
+                .and_then(|text| {
+                    let clean = collapse_windows_path_backslashes(text);
+                    normalized_label_text("toolLabel", clean.as_ref()).ok()
+                })
+        };
+        let id = &ask.tool_call_id;
+        let changed = if let Some(tool) = self.tools.get_mut(id) {
+            let mut changed = tool.state != ToolState::WaitingForApproval;
+            tool.state = ToolState::WaitingForApproval;
+            if let Some(label) = requested_label(tool.generic_label)
+                && (tool.generic_label || ask.title.is_some())
+                && label != tool.label
+            {
+                tool.label = label;
+                tool.generic_label = false;
+                changed = true;
+            }
+            if command.is_some() && command != tool.input_summary {
+                tool.input_summary = command;
+                changed = true;
+            }
+            if spec.plan_text.is_some() {
+                let asked = spec_detail(spec).map(Box::new);
+                changed |= tool.execution.detail != asked;
+                tool.execution.detail = asked;
+            }
+            changed
+        } else {
+            let row = turn_scoped_key(id, None)?;
+            let mut tool = TrackedTool::new(row, spec, turn.resources)?;
+            tool.state = ToolState::WaitingForApproval;
+            let label = requested_label(spec.generic_label).or_else(|| {
+                let clean = collapse_windows_path_backslashes(&spec.label);
+                normalized_label_text("toolLabel", clean.as_ref()).ok()
+            });
+            tool.label = label.unwrap_or(tool.label);
+            tool.generic_label = spec.generic_label && ask.title.is_none();
+            tool.input_summary = command;
+            let kept = self.tools.insert(id.clone(), tool);
+            if matches!(kept, ToolInsertOutcome::ActiveCapReached) {
+                return Ok(false);
+            }
+            self.tools.set_pinned(id, true);
+            true
+        };
+        if changed {
+            self.push_tool_event(id, ItemLifecycle::Streaming, turn)?;
+        }
+        Ok(true)
     }
 
     pub(in crate::sdk) fn settle_tool_permission(
@@ -257,84 +192,55 @@ impl SdkTranslator {
         tool_id: &str,
         state: ToolState,
         summary_msg: &str,
-        identity: &TurnIds<'_>,
-        resources: &dyn ResourceMapper,
-    ) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {
-        let Some(tool) = self.tools.get_mut(tool_id) else {
-            return Ok(Vec::new());
-        };
-        if tool.state.is_terminal() {
-            return Ok(vec![AdapterEvent::IgnoredDuplicate]);
-        }
-        tool.state = state;
-        tool.output_summary = Some(SafeText::new("toolOutput", summary_msg).or_frame()?);
-        let mut events = Vec::new();
-        self.push_tool_event(tool_id, ItemLifecycle::Completed, identity, &mut events)?;
-        self.diffs.settle_tool_diffs(
-            super::diffs::SettleDiffParams {
-                tool_id,
-                succeeded: false,
-                is_create: false,
-                original_file: None,
-            },
-            resources,
-            &|k| identity.item_id(k),
-            &mut events,
-        )?;
-        Ok(events)
-    }
-
-    pub(in crate::sdk) fn tool_running_update(
-        &mut self,
-        tool_id: &str,
-        identity: &TurnIds<'_>,
-        out: &mut Vec<AdapterEvent>,
+        turn: &mut Turn<'_>,
     ) -> Result<(), AdapterRuntimeError> {
         let Some(tool) = self.tools.get_mut(tool_id) else {
             return Ok(());
         };
-        if !tool.state.is_terminal() {
+        if tool.state.is_terminal() {
+            turn.out.push(AdapterEvent::IgnoredDuplicate);
+            return Ok(());
+        }
+        tool.state = state;
+        tool.output_summary = Some(SafeText::new("toolOutput", summary_msg).or_frame()?);
+        self.push_tool_event(tool_id, ItemLifecycle::Completed, turn)?;
+        self.diffs
+            .settle_tool_diffs(tool_id, false, false, None, turn)?;
+        Ok(())
+    }
+
+    pub(super) fn tool_running_update(
+        &mut self,
+        tool_id: &str,
+        turn: &mut Turn<'_>,
+    ) -> Result<(), AdapterRuntimeError> {
+        let tool = self.tools.get_mut(tool_id);
+        if let Some(tool) = tool.filter(|tool| !tool.state.is_terminal()) {
             tool.state = ToolState::InProgress;
-            self.push_tool_event(tool_id, ItemLifecycle::Streaming, identity, out)?;
+            self.push_tool_event(tool_id, ItemLifecycle::Streaming, turn)?;
         }
         Ok(())
     }
 
-    pub(in crate::sdk) fn push_tool_event(
+    pub(super) fn push_tool_event(
         &self,
         tool_id: &str,
         lifecycle: ItemLifecycle,
-        identity: &TurnIds<'_>,
-        out: &mut Vec<AdapterEvent>,
+        turn: &mut Turn<'_>,
     ) -> Result<(), AdapterRuntimeError> {
         let tool = self.tools.get(tool_id).or_frame()?;
-        out.push(AdapterEvent::Item {
-            id: identity.item_id(&tool.row)?,
-            lifecycle,
-            tool_state: Some(tool.state),
-            payload: NormalizedPayload::ToolCall {
-                category: tool.category,
-                label: tool.label.clone(),
-                input_summary: tool.input_summary.clone(),
-                output_summary: tool.output_summary.clone(),
-                locations: tool.locations.clone(),
-                command_activity: Default::default(),
-                execution: tool.execution.clone(),
-            },
-        });
-        Ok(())
+        turn.item(&tool.row, lifecycle, Some(tool.state), tool.payload())
     }
 
-    pub(in crate::sdk) fn resolve_withdrawn(
+    pub(super) fn resolve_withdrawn(
         &mut self,
-        withdrawal: &Withdrawal,
-        identity: &TurnIds<'_>,
-        denials: &mut BTreeMap<String, DenialRecord>,
-        resources: &dyn ResourceMapper,
-        out: &mut Vec<AdapterEvent>,
+        wire_id: &str,
+        tool_goes_on: bool,
+        turn: &mut Turn<'_>,
     ) -> Result<(), AdapterRuntimeError> {
-        let Some(record) = denials
-            .get_mut(&withdrawal.wire_id)
+        let Some(record) = self
+            .denials
+            .get_mut(wire_id)
             .filter(|record| record.state == DenialState::Pending)
         else {
             return Ok(());
@@ -342,21 +248,15 @@ impl SdkTranslator {
         record.reply = PermissionReply::Cancelled;
         record.state = DenialState::Written;
         let tool_id = record.tool_id.clone();
-        if withdrawal.tool_goes_on {
-            self.tool_running_update(&tool_id, identity, out)?;
+        if tool_goes_on {
+            self.tool_running_update(&tool_id, turn)?;
         } else {
-            out.extend(self.settle_tool_permission(
-                &tool_id,
-                ToolState::Cancelled,
-                "Permission cancelled",
-                identity,
-                resources,
-            )?);
+            let state = ToolState::Cancelled;
+            self.settle_tool_permission(&tool_id, state, "Permission cancelled", turn)?;
         }
-        let request_id = ExternalId::new("permissionRequest", &withdrawal.wire_id).or_frame()?;
-        out.push(AdapterEvent::PermissionResolved {
-            turn_id: identity.turn_id()?,
-            external_request_id: request_id,
+        turn.out.push(AdapterEvent::PermissionResolved {
+            turn_id: turn.turn_id()?,
+            external_request_id: ExternalId::new("permissionRequest", wire_id).or_frame()?,
             state: ServerRequestState::Cancelled,
         });
         Ok(())

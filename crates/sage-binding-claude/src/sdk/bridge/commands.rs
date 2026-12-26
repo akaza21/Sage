@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use sage_acp_core::{
     AdapterRuntimeError, AvailableCommand, CommandDispatch, CommandSource, MessageFields,
@@ -8,15 +8,10 @@ pub(in crate::sdk) fn available_commands(
     reply: &Value,
 ) -> Result<Vec<AvailableCommand>, AdapterRuntimeError> {
     let rows = reply.list("commands").map_or(&[][..], Vec::as_slice);
-    fn builtin(row: &Value) -> bool {
-        row.flag("builtin") == Some(true)
-    }
-    fn name(row: &Value) -> Option<&str> {
-        row.text("name")
-    }
+    let builtin = |row: &Value| row.flag("builtin") == Some(true);
     let mut running = std::collections::HashMap::<&str, &Value>::new();
     for row in rows {
-        if let Some(this) = name(row) {
+        if let Some(this) = row.text("name") {
             running
                 .entry(this)
                 .and_modify(|first| {
@@ -36,7 +31,7 @@ pub(in crate::sdk) fn available_commands(
 
     let mut commands = Vec::with_capacity(rows.len());
     for command in rows {
-        let Some(this) = name(command).filter(|this| !retired(this)) else {
+        let Some(this) = command.text("name").filter(|this| !retired(this)) else {
             continue;
         };
         let description = command.text("description").unwrap_or_default();
@@ -74,9 +69,13 @@ struct CatalogResponse {
 }
 
 impl super::SdkBridge {
-    pub(super) fn catalog_update(&mut self, commands: Vec<AvailableCommand>) -> super::BridgeEvent {
+    pub(super) fn catalog_changed(
+        &mut self,
+        commands: Vec<AvailableCommand>,
+        inbound: &mut super::Inbound,
+    ) {
         self.goal_support(&commands);
-        super::BridgeEvent::CommandsUpdated(commands)
+        inbound.push(super::BridgeEvent::CommandsUpdated(commands));
     }
 
     pub(in crate::sdk) fn refreshing_commands(&self) -> bool {
@@ -86,10 +85,7 @@ impl super::SdkBridge {
     }
 
     pub(in crate::sdk) fn refresh_commands(&mut self) -> Result<Value, super::BridgeError> {
-        self.control(
-            json!({"subtype":"initialize","perTaskStopAffordance":true,"forwardSubagentText":true}),
-            super::Pending::Commands,
-        )
+        self.initialize(super::Pending::Commands)
     }
 
     pub(in crate::sdk) fn command_catalog_path(

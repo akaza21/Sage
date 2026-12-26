@@ -1,12 +1,9 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 use super::{
-    super::{
-        admission::AdmittedClaudeSdkBinding, runtime_translate::SdkTranslator,
-        title_request::ClaudeTitleState,
-    },
+    super::{admission::AdmittedClaudeSdkBinding, runtime_translate::SdkTranslator},
     ClaudeSdkRuntime, Steering,
 };
 use sage_acp_core::{AdapterRuntimeError, NativeRuntime, OrAdapterError, RuntimeFactory};
@@ -24,17 +21,34 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
         session_id: SageAgentSessionId,
     ) -> Result<NativeRuntime, AdapterRuntimeError> {
         self.binding.revalidate().or_launch_unavailable()?;
-        let usage = Arc::new(sage_acp_protocol::usage::UsageCell::default());
-        if let Some(snapshot) = super::super::known_usage(&self.binding) {
-            usage.replace(snapshot);
+        let known = super::super::known_usage(&self.binding);
+        let runtime = ClaudeSdkRuntime::new(
+            self.binding,
+            Some(self.root),
+            self.mcp,
+            runtime_epoch,
+            session_id,
+        );
+        if let Some(snapshot) = known {
+            runtime.usage.replace(snapshot);
         }
-        Ok(NativeRuntime::new(ClaudeSdkRuntime {
+        Ok(NativeRuntime::new(runtime))
+    }
+}
+
+impl ClaudeSdkRuntime {
+    pub(super) fn new(
+        binding: Arc<AdmittedClaudeSdkBinding>,
+        root: Option<sage_project::ProjectRootAuthority>,
+        mcp: sage_acp_core::McpAdmission,
+        epoch: RuntimeEpoch,
+        session_id: SageAgentSessionId,
+    ) -> Self {
+        Self {
             bridge: None,
             translator: SdkTranslator::default(),
             capabilities: None,
             active: None,
-            denials: BTreeMap::new(),
-            next_denial_sequence: 0,
             next_egress_id: 0,
             next_turn_seq: 0,
             pending_session_open: None,
@@ -43,23 +57,23 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             sanctioned_mode: None,
             refusal_detail: None,
             deferred: Vec::new(),
-            delivery_unknown: None,
+            delivery_unknown: false,
             native: None,
-            usage,
+            usage: Arc::default(),
             sent: Vec::new(),
             steering: Steering::default(),
             started: None,
             launch: None,
-            binding: self.binding,
-            root: Some(self.root),
-            mcp: self.mcp,
-            artifact_stream: sage_acp_core::ArtifactStreamTracker::default(),
+            binding,
+            root,
+            mcp,
+            artifact_stream: Default::default(),
             cwd: None,
-            titles: ClaudeTitleState::default(),
-            epoch: runtime_epoch,
+            titles: Default::default(),
+            epoch,
             session_id,
-            held: sage_acp_core::HeldOutput::default(),
+            held: Default::default(),
             logged_init_tools: false,
-        }))
+        }
     }
 }

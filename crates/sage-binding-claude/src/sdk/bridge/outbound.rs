@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::{BridgeError, Pending, SdkBridge};
 use crate::sdk::config::{EFFORT_ID, MODE_ID, MODEL_ID, SessionSettings};
-use sage_acp_core::{MessageFields, Prompt, admit_sizes};
+use sage_acp_core::{MessageFields, Prompt, Resource, admit_sizes};
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, permissions::PermissionDecision};
 use sage_core::limits::PROMPT_IMAGE_TOTAL_BYTES;
 
@@ -40,14 +40,7 @@ impl SdkBridge {
         command: BridgeCommand<'_>,
     ) -> Result<Value, BridgeError> {
         match command {
-            BridgeCommand::Initialize => self.control(
-                json!({
-                    "subtype": "initialize",
-                    "perTaskStopAffordance": true,
-                    "forwardSubagentText": true,
-                }),
-                Pending::Initialize,
-            ),
+            BridgeCommand::Initialize => self.initialize(Pending::Initialize),
             BridgeCommand::StartSession => {
                 self.control(json!({"subtype": "get_settings"}), Pending::Session)
             }
@@ -98,6 +91,17 @@ impl SdkBridge {
         }
     }
 
+    pub(super) fn initialize(&mut self, pending: Pending) -> Result<Value, BridgeError> {
+        self.control(
+            json!({
+                "subtype": "initialize",
+                "perTaskStopAffordance": true,
+                "forwardSubagentText": true,
+            }),
+            pending,
+        )
+    }
+
     fn config_option(&mut self, config_id: &str, value: &str) -> Result<Value, BridgeError> {
         let request = match config_id {
             MODE_ID => {
@@ -135,12 +139,19 @@ impl SdkBridge {
 
 pub(super) fn image_blocks(prompt: &Prompt) -> impl Iterator<Item = Value> + '_ {
     prompt.images.0.iter().map(|image| {
-        let encoded = STANDARD.encode(&image.bytes);
-        let media_type = sniff(&encoded)
+        let media_type = sniff(&image.bytes)
             .filter(|mime| mime.starts_with("image/"))
             .unwrap_or_else(|| image.media_type.as_str());
-        base64_block("image", media_type, &encoded)
+        base64_block("image", media_type, &image.bytes)
     })
+}
+
+pub(super) fn text_block(text: &str) -> Value {
+    json!({"type": "text", "text": text})
+}
+
+fn context(uri: &str, body: &str) -> String {
+    format!("<context ref=\"{uri}\">\n{body}\n</context>")
 }
 
 pub(super) fn prompt_content(
@@ -163,79 +174,66 @@ pub(super) fn prompt_content(
     }
 
     let mut content = Vec::with_capacity(1 + prompt.images.0.len() + prompt.resources.0.len());
-    content.push(json!({"type": "text", "text": prompt.as_str()}));
-
+    content.push(text_block(prompt.as_str()));
     content.extend(image_blocks(prompt));
-
-    for resource in prompt.resources.0.iter() {
-        let mut uri = url::Url::parse("sage-attachment:///").expect("static URI");
-        uri.set_path(&format!("{}/{}", resource.id, resource.name));
-        let uri_str = uri.to_string();
-        match std::str::from_utf8(&resource.bytes) {
-            Ok(body)
-                if serde_json::to_string(body)
-                    .is_ok_and(|s| s.len() <= resource.bytes.len() * 4 / 3 + 4) =>
-            {
-                let context = format!("<context ref=\"{uri_str}\">\n{body}\n</context>");
-                content.push(json!({"type": "text", "text": context}));
-            }
-            _ => {
-                let encoded = STANDARD.encode(&resource.bytes);
-                let block = match sniff(&encoded) {
-                    Some("application/pdf") => {
-                        base64_block("document", "application/pdf", &encoded)
-                    }
-                    Some(media_type) => base64_block("image", media_type, &encoded),
-                    None => json!({"type": "text", "text": format!(
-                        "<context ref=\"{uri_str}\">\n(Binary file not shown: only images and PDFs can be sent to Claude Code.)\n</context>"
-                    )}),
-                };
-                content.push(block);
-            }
-        }
-    }
-
+    content.extend(prompt.resources.0.iter().map(resource_block));
     for mention in prompt.mentions.blocks(embedded) {
-        match mention.text("type") {
-            Some("resource") => {
-                let res = &mention["resource"];
-                let uri = res.text("uri").ok_or(BridgeError::Unsupported)?;
-                let body = res.text("text").ok_or(BridgeError::Unsupported)?;
-                let context = format!("<context ref=\"{uri}\">\n{body}\n</context>");
-                content.push(json!({"type": "text", "text": context}));
-            }
-            Some("resource_link") => {
-                let uri = mention.text("uri").ok_or(BridgeError::Unsupported)?;
-                let path = url::Url::parse(uri)
-                    .ok()
-                    .filter(|url| url.scheme() == "file")
-                    .and_then(|url| url.to_file_path().ok())
-                    .ok_or(BridgeError::Unsupported)?;
-                if sage_acp_core::path_is_secret(&path, false) {
-                    let context = format!(
-                        "<context ref=\"{uri}\">\n(Not attached: Sage does not send credential files.)\n</context>"
-                    );
-                    content.push(json!({"type": "text", "text": context}));
-                } else {
-                    let path = path.display().to_string();
-                    let formatted = if path.contains(char::is_whitespace) {
-                        format!("@\"{path}\"")
-                    } else {
-                        format!("@{path}")
-                    };
-                    content.push(json!({"type": "text", "text": formatted}));
-                }
-            }
-            _ => return Err(BridgeError::Unsupported),
-        }
+        let text = mention_text(&mention).ok_or(BridgeError::Unsupported)?;
+        content.push(text_block(&text));
     }
-
     Ok(content)
 }
 
-fn sniff(blob: &str) -> Option<&'static str> {
-    let head = STANDARD.decode(blob.get(..16)?).ok()?;
-    match head.as_slice() {
+fn resource_block(resource: &Resource) -> Value {
+    let bytes = &resource.bytes;
+    let mut uri = url::Url::parse("sage-attachment:///").expect("static URI");
+    uri.set_path(&format!("{}/{}", resource.id, resource.name));
+    let readable = std::str::from_utf8(bytes).ok().filter(|body| {
+        serde_json::to_string(body).is_ok_and(|text| text.len() <= bytes.len() * 4 / 3 + 4)
+    });
+    if let Some(body) = readable {
+        return text_block(&context(uri.as_str(), body));
+    }
+    match sniff(bytes) {
+        Some(pdf @ "application/pdf") => base64_block("document", pdf, bytes),
+        Some(media_type) => base64_block("image", media_type, bytes),
+        None => text_block(&context(
+            uri.as_str(),
+            "(Binary file not shown: only images and PDFs can be sent to Claude Code.)",
+        )),
+    }
+}
+
+fn mention_text(mention: &Value) -> Option<String> {
+    match mention.text("type")? {
+        "resource" => {
+            let resource = &mention["resource"];
+            Some(context(resource.text("uri")?, resource.text("text")?))
+        }
+        "resource_link" => {
+            let uri = mention.text("uri")?;
+            let url = url::Url::parse(uri).ok()?;
+            let path = (url.scheme() == "file").then(|| url.to_file_path().ok())??;
+            if sage_acp_core::path_is_secret(&path, false) {
+                return Some(context(
+                    uri,
+                    "(Not attached: Sage does not send credential files.)",
+                ));
+            }
+            let path = path.display().to_string();
+            Some(if path.contains(char::is_whitespace) {
+                format!("@\"{path}\"")
+            } else {
+                format!("@{path}")
+            })
+        }
+        _ => None,
+    }
+}
+
+fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    match bytes.get(..12).unwrap_or(bytes) {
+        head if head.len() < 10 => None,
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
         [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
@@ -245,6 +243,8 @@ fn sniff(blob: &str) -> Option<&'static str> {
     }
 }
 
-fn base64_block(kind: &str, media_type: &str, data: &str) -> Value {
-    json!({"type": kind, "source": {"type": "base64", "media_type": media_type, "data": data}})
+fn base64_block(kind: &str, media_type: &str, bytes: &[u8]) -> Value {
+    json!({"type": kind, "source": {
+        "type": "base64", "media_type": media_type, "data": STANDARD.encode(bytes),
+    }})
 }

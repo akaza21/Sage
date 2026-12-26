@@ -1,28 +1,21 @@
 use sage_acp_core::MessageFields;
 use serde_json::Value;
 
-use super::{BridgeEvent, BridgeToolFinish, Inbound, SdkBridge};
+use super::{BridgeEvent, BridgeToolFinish, Inbound, SdkBridge, ToolStart, inbound::called_tool};
 use crate::sdk::tools_result::{extract_web_sources, finish_exit_code, result_images, result_text};
-use sage_acp_protocol::intent::ToolCategory;
+use sage_acp_protocol::intent::{ToolCategory, WebSource};
 use sage_core::limits::DIFF_SIDE_BYTES_MAX;
 
 impl SdkBridge {
     pub(super) fn stream_tool_block_start(&mut self, event: &Value, inbound: &mut Inbound) {
         let block = &event["content_block"];
-        let kind = block.text("type");
-        if !matches!(kind, Some("tool_use" | "server_tool_use" | "mcp_tool_use")) {
+        let Some((id, name)) = called_tool(block).filter(|_| {
+            matches!(
+                block.text("type"),
+                Some("tool_use" | "server_tool_use" | "mcp_tool_use")
+            )
+        }) else {
             return;
-        }
-        let (Some(id), Some(raw_name)) = (block.text("id"), block.text("name")) else {
-            return;
-        };
-        let name = match (kind, block.text("server_name")) {
-            (Some("mcp_tool_use"), Some(server))
-                if !server.is_empty() && !raw_name.starts_with("mcp__") =>
-            {
-                format!("mcp__{server}__{raw_name}")
-            }
-            _ => raw_name.to_owned(),
         };
         let streamable = matches!(
             name.as_str(),
@@ -51,33 +44,26 @@ impl SdkBridge {
                 | "ExitPlanMode"
         ) || name.starts_with("mcp__");
         if streamable && !self.tools.contains_key(id) && !self.subagents.contains_key(id) {
-            inbound.events.push(BridgeEvent::ToolStart {
+            inbound.push(BridgeEvent::ToolStart(ToolStart {
                 id: id.to_owned(),
                 name,
                 input: block.get("input").cloned().unwrap_or(Value::Null),
-                display_title: None,
-                asked_again: false,
-            });
+                ..ToolStart::default()
+            }));
         }
     }
 
     pub(super) fn tool_progress(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let Some(id) = sdk.text("tool_use_id") else {
+        let Some(id) = sdk
+            .text("tool_use_id")
+            .filter(|id| self.tools.contains_key(*id))
+        else {
             return;
         };
-        if !self.tools.contains_key(id) {
-            return;
-        }
-        let output = sdk
-            .get("output")
-            .or_else(|| sdk.get("stdout"))
-            .or_else(|| sdk.get("stderr"))
-            .or_else(|| sdk.get("content"))
-            .and_then(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .or_else(|| result_text(Some(v)))
-            })
+        let output = ["output", "stdout", "stderr", "content"]
+            .into_iter()
+            .find_map(|key| sdk.get(key))
+            .and_then(|output| result_text(Some(output)))
             .filter(|text| !text.trim().is_empty());
         let progress = sdk
             .get("progress")
@@ -93,7 +79,7 @@ impl SdkBridge {
                     .map(|secs| format!("Running ({}s)", secs.floor() as u64))
             });
         if output.is_some() || progress.is_some() {
-            inbound.events.push(BridgeEvent::ToolProgress {
+            inbound.push(BridgeEvent::ToolProgress {
                 id: id.to_owned(),
                 output,
                 progress,
@@ -120,30 +106,20 @@ impl SdkBridge {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         });
-        let images = result_images(content);
         let exit_code = content
             .and_then(|c| c.get("return_code"))
             .and_then(Value::as_i64)
             .and_then(|code| i32::try_from(code).ok())
             .or_else(|| finish_exit_code(&name, category, failed, false, text.as_deref()));
-        let web_sources = if category == ToolCategory::WebSearch {
-            extract_web_sources(content, None, text.as_deref())
-        } else {
-            Vec::new()
-        };
-        inbound
-            .events
-            .push(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish {
-                id: id.to_owned(),
-                name,
-                failed,
-                is_create: false,
-                text,
-                exit_code,
-                original_file: None,
-                images,
-                web_sources,
-            })));
+        inbound.push(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish {
+            id: id.to_owned(),
+            failed,
+            exit_code,
+            images: result_images(content),
+            web_sources: web_sources(category, content, None, text.as_deref()),
+            text,
+            ..BridgeToolFinish::default()
+        })));
     }
 
     pub(super) fn tool_results(&mut self, sdk: &Value, inbound: &mut Inbound) {
@@ -164,7 +140,7 @@ impl SdkBridge {
                 }
                 continue;
             }
-            if self.task_result(id, failed, sdk.get("tool_use_result"), inbound) {
+            if self.task_result(id, failed, &sdk["tool_use_result"], inbound) {
                 continue;
             }
             let Some((name, category)) = self.tools.remove(id) else {
@@ -173,49 +149,44 @@ impl SdkBridge {
             if failed && self.interrupted {
                 continue;
             }
-            let raw_text = result_text(block.get("content"));
-            let images = result_images(block.get("content"));
+            let content = block.get("content");
+            let output = &sdk["tool_use_result"];
+            let raw_text = result_text(content);
             let is_edit = matches!(category, ToolCategory::Edit | ToolCategory::Create);
-            let is_create = !failed
-                && is_edit
-                && sdk.pointer("/tool_use_result/type").and_then(Value::as_str) == Some("create");
-            let original_file = (!failed && is_edit)
-                .then(|| {
-                    sdk.pointer("/tool_use_result/originalFile")
-                        .and_then(Value::as_str)
-                        .filter(|text| text.len() <= DIFF_SIDE_BYTES_MAX)
-                        .map(str::to_owned)
-                })
-                .flatten();
-            let background = sdk
-                .pointer("/tool_use_result/backgroundTaskId")
-                .and_then(Value::as_str)
-                .is_some();
-            let exit_code =
-                finish_exit_code(&name, category, failed, background, raw_text.as_deref());
-            let web_sources = if category == ToolCategory::WebSearch {
-                extract_web_sources(
-                    block.get("content"),
-                    sdk.get("tool_use_result"),
-                    raw_text.as_deref(),
-                )
-            } else {
-                Vec::new()
-            };
-            let text = raw_text.filter(|_| failed || !is_edit);
-            inbound
-                .events
-                .push(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish {
-                    id: id.to_owned(),
-                    name,
+            let edited = !failed && is_edit;
+            let original_file = output
+                .text("originalFile")
+                .filter(|text| edited && text.len() <= DIFF_SIDE_BYTES_MAX);
+            let background = output.text("backgroundTaskId").is_some();
+            inbound.push(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish {
+                id: id.to_owned(),
+                failed,
+                is_create: edited && output.text("type") == Some("create"),
+                exit_code: finish_exit_code(
+                    &name,
+                    category,
                     failed,
-                    is_create,
-                    text,
-                    exit_code,
-                    original_file,
-                    images,
-                    web_sources,
-                })));
+                    background,
+                    raw_text.as_deref(),
+                ),
+                original_file: original_file.map(str::to_owned),
+                images: result_images(content),
+                web_sources: web_sources(category, content, Some(output), raw_text.as_deref()),
+                text: raw_text.filter(|_| failed || !is_edit),
+            })));
         }
+    }
+}
+
+fn web_sources(
+    category: ToolCategory,
+    content: Option<&Value>,
+    output: Option<&Value>,
+    text: Option<&str>,
+) -> Vec<WebSource> {
+    if category == ToolCategory::WebSearch {
+        extract_web_sources(content, output, text)
+    } else {
+        Vec::new()
     }
 }

@@ -3,7 +3,7 @@ use std::{borrow::Cow, collections::VecDeque};
 use sage_acp_core::{MessageFields, Prompt};
 use serde_json::{Value, json};
 
-use super::outbound::image_blocks;
+use super::outbound::{image_blocks, text_block};
 use super::{BridgeError, Inbound, MAX_PENDING, Pending, SdkBridge, SteerState};
 
 #[derive(Debug)]
@@ -31,7 +31,7 @@ impl SdkBridge {
             return Err(BridgeError::Capacity);
         }
         let text = prompt.resources.inline(prompt.as_str());
-        let mut content = vec![json!({"type": "text", "text": text})];
+        let mut content = vec![text_block(&text)];
         content.extend(image_blocks(prompt));
         let uuid = uuid::Uuid::new_v4().to_string();
         self.steers.push(uuid.clone());
@@ -45,8 +45,9 @@ impl SdkBridge {
         Ok((user, uuid))
     }
 
-    pub(super) fn unsteer(&mut self, uuid: &str) {
-        self.steers.retain(|steer| steer != uuid);
+    pub(super) fn unsteer(&mut self, uuid: &str) -> bool {
+        let steer = self.steers.iter().position(|steer| steer == uuid);
+        steer.map(|index| self.steers.remove(index)).is_some()
     }
 
     pub(super) fn stop(&mut self) -> Result<Value, BridgeError> {
@@ -162,9 +163,8 @@ impl SdkBridge {
     }
 
     pub(super) fn withdrawn(&mut self, uuid: &str, reply: Option<&Value>, inbound: &mut Inbound) {
-        let cancelled = reply.and_then(|reply| reply.get("cancelled")) == Some(&Value::Bool(true));
-        if self.steers.iter().any(|steer| steer == uuid) {
-            self.steers.retain(|steer| steer != uuid);
+        let cancelled = reply.is_some_and(|reply| reply.flag("cancelled") == Some(true));
+        if self.unsteer(uuid) {
             inbound.steers.push((uuid.to_owned(), SteerState::Dropped));
         }
         if !self.interrupted || self.prompt.is_none() {
@@ -195,14 +195,14 @@ impl SdkBridge {
             Some("queued") => inbound.steers.push((uuid.to_owned(), SteerState::Waiting)),
             Some("started") => {
                 inbound.steers.push((uuid.to_owned(), SteerState::Read));
-                self.steers.retain(|steer| steer != uuid);
+                self.unsteer(uuid);
                 if self.held.take().is_some() {
                     self.streamed.clear();
                 }
             }
             Some("completed" | "cancelled" | "discarded" | "refused") => {
                 inbound.steers.push((uuid.to_owned(), SteerState::Dropped));
-                self.steers.retain(|steer| steer != uuid);
+                self.unsteer(uuid);
                 if let Some(held) = self.release_held() {
                     self.result(&held, inbound);
                 }
@@ -278,11 +278,8 @@ impl SdkBridge {
     }
 
     fn release_held(&mut self) -> Option<Value> {
-        if self.steers.is_empty() && self.waiting_prompt.is_none() {
-            self.held.take()
-        } else {
-            None
-        }
+        let free = self.steers.is_empty() && self.waiting_prompt.is_none();
+        free.then(|| self.held.take()).flatten()
     }
 
     pub(super) fn end_steers(&mut self, inbound: &mut Inbound) {

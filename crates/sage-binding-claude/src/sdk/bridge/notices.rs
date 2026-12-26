@@ -1,6 +1,6 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{AuthFailureKind, BridgeEvent, Inbound, SdkBridge};
+use super::{BridgeEvent, Inbound, SdkBridge, commands::available_commands};
 use sage_acp_core::{MessageFields, neutralized, redact_reply};
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -29,7 +29,7 @@ impl SdkBridge {
     pub(super) fn system(&mut self, sdk: &Value, inbound: &mut Inbound) {
         let field = |key: &str| sdk.text(key);
         match field("subtype") {
-            Some("init") => self.startup_diagnostics(sdk, inbound),
+            Some("init") => Self::startup_diagnostics(sdk, inbound),
             Some("status") => self.status(sdk, inbound),
             Some("compact_boundary") => {
                 let meta = &sdk["compact_metadata"];
@@ -52,8 +52,9 @@ impl SdkBridge {
                     "Context compacted",
                     SessionActivityState::Completed,
                     progress.as_deref(),
+                    None,
                 );
-                inbound.events.push(BridgeEvent::CompactionNotice);
+                inbound.push(BridgeEvent::CompactionNotice);
             }
             Some("thinking_tokens") => {
                 if let Some(tokens) = sdk
@@ -61,7 +62,7 @@ impl SdkBridge {
                     .and_then(|n| u32::try_from(n).ok())
                     .filter(|&n| n > 0)
                 {
-                    inbound.events.push(BridgeEvent::Thought {
+                    inbound.push(BridgeEvent::Thought {
                         text: String::new(),
                         estimated_tokens: Some(tokens),
                     });
@@ -82,6 +83,7 @@ impl SdkBridge {
                     &format!("Retrying the request to Claude{status}"),
                     SessionActivityState::Running,
                     Some(&format!("Attempt {attempt} of {total}")),
+                    None,
                 );
             }
             Some("hook_started" | "hook_progress" | "hook_response") => hook(sdk, inbound),
@@ -104,7 +106,7 @@ impl SdkBridge {
                     SessionNoticeLevel::Info
                 };
                 if let Some(text) = field("text") {
-                    push_notice(inbound, level, None, !high, text);
+                    push_notice(inbound, level, !high, text);
                 }
             }
             Some("informational") => {
@@ -114,19 +116,13 @@ impl SdkBridge {
                     _ => SessionNoticeLevel::Info,
                 };
                 if let Some(text) = field("content") {
-                    push_notice(
-                        inbound,
-                        level,
-                        None,
-                        level != SessionNoticeLevel::Error,
-                        text,
-                    );
+                    push_notice(inbound, level, level != SessionNoticeLevel::Error, text);
                 }
             }
             Some("model_refusal_fallback") => {
                 if let (Some(from), Some(to)) = (field("original_model"), field("fallback_model")) {
                     let text = format!("Claude Code switched from {from} to {to} after a refusal.");
-                    push_notice(inbound, SessionNoticeLevel::Warning, None, true, &text);
+                    push_notice(inbound, SessionNoticeLevel::Warning, true, &text);
                     if let Ok(model_id) = ModelId::new("modelId", clip(to, ID_BYTES)) {
                         inbound
                             .session
@@ -140,7 +136,6 @@ impl SdkBridge {
                 push_notice(
                     inbound,
                     SessionNoticeLevel::Error,
-                    None,
                     false,
                     &formatted.headline,
                 );
@@ -148,21 +143,20 @@ impl SdkBridge {
             Some("permission_denied") => {
                 if let Some(tool) = field("tool_name") {
                     let text = format!("Claude Code's automatic review denied {tool}.");
-                    push_notice(inbound, SessionNoticeLevel::Warning, None, false, &text);
+                    push_notice(inbound, SessionNoticeLevel::Warning, false, &text);
                 }
             }
             Some("session_writes_lost") => {
                 push_notice(
                     inbound,
                     SessionNoticeLevel::Error,
-                    None,
                     false,
                     "Claude Code could not save this chat: the disk is full.",
                 );
             }
             Some("local_command_output") => {
                 if let Some(text) = field("content").filter(|text| !text.is_empty()) {
-                    inbound.events.push(BridgeEvent::Text {
+                    inbound.push(BridgeEvent::Text {
                         item_id: None,
                         text: text.to_owned(),
                         complete: false,
@@ -170,12 +164,10 @@ impl SdkBridge {
                 }
             }
             Some("commands_changed") => {
-                if let Some(commands) = sdk.get("commands")
-                    && let Ok(commands) =
-                        super::commands::available_commands(&json!({"commands": commands}))
+                if sdk.get("commands").is_some()
+                    && let Ok(commands) = available_commands(sdk)
                 {
-                    let event = self.catalog_update(commands);
-                    inbound.events.push(event);
+                    self.catalog_changed(commands, inbound);
                 }
             }
             _ => {}
@@ -183,28 +175,22 @@ impl SdkBridge {
     }
 
     pub(super) fn auth_status(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let Some(error) = sdk
-            .text("error")
-            .map(str::trim)
-            .filter(|error| !error.is_empty())
-        else {
-            return;
-        };
-        if sdk.flag("isAuthenticating") == Some(true) {
+        let error = sdk.text("error").map(str::trim).unwrap_or_default();
+        if error.is_empty() || sdk.flag("isAuthenticating") == Some(true) {
             return;
         }
         let detail = prose(error, SESSION_NOTICE_TEXT_BYTES)
             .unwrap_or_else(|| "Claude Code requires sign-in.".to_owned());
-        self.auth_error = Some(AuthFailureKind::AuthStatus(detail.clone()));
+        self.auth_error = Some(detail.clone());
         if self.prompt.is_some() {
             self.finish_auth_failure(&detail, inbound);
         } else if self.pending_session() {
-            inbound.events.push(BridgeEvent::AuthRequired { detail });
+            inbound.push(BridgeEvent::AuthRequired { detail });
         } else {
-            push_notice(
+            push_named_notice(
                 inbound,
                 SessionNoticeLevel::Warning,
-                Some("claude-auth-status"),
+                "claude-auth-status",
                 false,
                 &detail,
             );
@@ -229,6 +215,7 @@ impl SdkBridge {
                 "Compacting the conversation",
                 state,
                 error,
+                None,
             );
         }
         let mode = sdk.text("permissionMode");
@@ -238,9 +225,7 @@ impl SdkBridge {
         };
         if settings.has_mode(mode) && settings.mode != mode {
             settings.mode = mode.to_owned();
-            inbound
-                .events
-                .push(BridgeEvent::ModeUpdated(mode.to_owned()));
+            inbound.push(BridgeEvent::ModeUpdated(mode.to_owned()));
         }
     }
 
@@ -248,7 +233,7 @@ impl SdkBridge {
         if std::mem::take(&mut self.retrying) {
             let label = "Retrying the request to Claude";
             let state = SessionActivityState::Completed;
-            activity(inbound, RETRY_ACTIVITY, "retry", label, state, None);
+            activity(inbound, RETRY_ACTIVITY, "retry", label, state, None, None);
         }
     }
 }
@@ -278,30 +263,35 @@ fn hook(sdk: &Value, inbound: &mut Inbound) {
         &label,
         state,
         output,
+        None,
     );
 }
 
-pub(super) fn push_notice(
+fn push_notice(inbound: &mut Inbound, level: SessionNoticeLevel, diagnostic: bool, text: &str) {
+    add_notice(inbound, level, None, diagnostic, text);
+}
+
+fn push_named_notice(
     inbound: &mut Inbound,
     level: SessionNoticeLevel,
-    id: Option<&str>,
+    id: &str,
     diagnostic: bool,
     text: &str,
 ) -> bool {
-    let identity = match id {
-        Some(raw) => match RequiredText::new("noticeIdentity", clip(raw, ID_BYTES)) {
-            Ok(id) => Some(id),
-            Err(_) => return false,
-        },
-        None => None,
-    };
-    let Some(text) = prose(text, SESSION_NOTICE_TEXT_BYTES) else {
-        return false;
-    };
-    let (Ok(text), Ok(source)) = (
-        RequiredText::new("noticeText", text),
-        RequiredText::new("noticeSource", SOURCE.to_owned()),
-    ) else {
+    RequiredText::new("noticeIdentity", clip(id, ID_BYTES))
+        .is_ok_and(|id| add_notice(inbound, level, Some(id), diagnostic, text))
+}
+
+fn add_notice(
+    inbound: &mut Inbound,
+    level: SessionNoticeLevel,
+    identity: Option<RequiredText<1024>>,
+    diagnostic: bool,
+    text: &str,
+) -> bool {
+    let text = prose(text, SESSION_NOTICE_TEXT_BYTES)
+        .and_then(|text| RequiredText::new("noticeText", text).ok());
+    let (Some(text), Ok(source)) = (text, RequiredText::new("noticeSource", SOURCE)) else {
         return false;
     };
     inbound
@@ -318,17 +308,6 @@ pub(super) fn push_notice(
 }
 
 pub(super) fn activity(
-    inbound: &mut Inbound,
-    id: &str,
-    kind: &'static str,
-    label: &str,
-    state: SessionActivityState,
-    progress: Option<&str>,
-) {
-    activity_with_command(inbound, id, kind, label, state, progress, None);
-}
-
-pub(super) fn activity_with_command(
     inbound: &mut Inbound,
     id: &str,
     kind: &'static str,
