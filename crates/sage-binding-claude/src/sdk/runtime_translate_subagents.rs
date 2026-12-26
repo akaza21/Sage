@@ -8,7 +8,7 @@ use sage_acp_protocol::{
 };
 
 use super::super::{
-    bridge::{BridgeChildEvent, ChildOutcome},
+    bridge::{ChildEvent, ChildOutcome},
     tools::ToolSpec,
     tools_result::{spec_execution, spec_input_summary},
 };
@@ -57,14 +57,14 @@ fn clip_child_text(input: &str) -> &str {
 impl SdkTranslator {
     pub(in crate::sdk) fn translate_child_event(
         &mut self,
-        event: BridgeChildEvent,
+        key: String,
+        event: ChildEvent,
         identity: &TurnIds<'_>,
         resources: &dyn ResourceMapper,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         match event {
-            BridgeChildEvent::Spawned {
-                key,
+            ChildEvent::Spawned {
                 label,
                 prompt,
                 model,
@@ -91,7 +91,7 @@ impl SdkTranslator {
                 }
                 self.children.children.insert(key, row);
             }
-            BridgeChildEvent::Text { key, item_id, text } => {
+            ChildEvent::Text { item_id, text } => {
                 if !self.children.children.contains_key(&key) {
                     return Ok(());
                 }
@@ -111,7 +111,7 @@ impl SdkTranslator {
                     },
                 )?);
             }
-            BridgeChildEvent::Thought { key, item_id, text } => {
+            ChildEvent::Thought { item_id, text } => {
                 if !self.children.children.contains_key(&key) {
                     return Ok(());
                 }
@@ -132,7 +132,7 @@ impl SdkTranslator {
                     },
                 )?);
             }
-            BridgeChildEvent::ToolProgress { key, id, progress } => {
+            ChildEvent::ToolProgress { id, progress } => {
                 let Some(row) = self.children.children.get(&key) else {
                     return Ok(());
                 };
@@ -162,12 +162,7 @@ impl SdkTranslator {
                     },
                 )?);
             }
-            BridgeChildEvent::ToolStart {
-                key,
-                id,
-                name,
-                input,
-            } => {
+            ChildEvent::ToolStart { id, name, input } => {
                 let Some(row) = self.children.children.get_mut(&key) else {
                     return Ok(());
                 };
@@ -210,13 +205,7 @@ impl SdkTranslator {
                     payload,
                 )?);
             }
-            BridgeChildEvent::ToolFinish {
-                key,
-                id,
-                name: _,
-                failed,
-                text,
-            } => {
+            ChildEvent::ToolFinish { id, failed, text } => {
                 let Some(row) = self.children.children.get_mut(&key) else {
                     return Ok(());
                 };
@@ -252,7 +241,7 @@ impl SdkTranslator {
                     },
                 )?);
             }
-            BridgeChildEvent::Ended { key, outcome } => {
+            ChildEvent::Ended(outcome) => {
                 let Some(row) = self.children.children.remove(&key) else {
                     return Ok(());
                 };

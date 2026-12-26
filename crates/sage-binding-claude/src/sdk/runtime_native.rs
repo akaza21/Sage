@@ -87,7 +87,7 @@ impl ClaudeSdkRuntime {
             let config = self.binding.config_directory();
             let sdk = self
                 .bridge()?
-                .fork_at(config, target.turn_id.clone())
+                .fork(config, Some(target.turn_id.clone()))
                 .or_operation()?;
             return self.control_egress(&sdk);
         }
@@ -127,7 +127,7 @@ impl ClaudeSdkRuntime {
 
     pub(super) fn fork_egress(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
         let config = self.binding.config_directory();
-        let sdk = self.bridge()?.fork(config).or_operation()?;
+        let sdk = self.bridge()?.fork(config, None).or_operation()?;
         self.control_egress(&sdk)
     }
 }

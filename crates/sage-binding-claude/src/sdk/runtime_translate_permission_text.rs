@@ -7,7 +7,7 @@ use sage_core::limits::LIMITS;
 use std::collections::BTreeMap;
 
 use super::super::{
-    bridge::{PermissionAsk, PermissionChoice, notices_clip},
+    bridge::{AlwaysChoice, PermissionAsk, notices_clip},
     tools::ToolSpec,
 };
 use super::diffs::pending_file_change;
@@ -151,7 +151,7 @@ fn with_plan_text(label: &str, plan: Option<&str>) -> String {
     })
 }
 
-pub(super) fn always_allow_scopes_of(always: &[&PermissionChoice]) -> AlwaysAllowScopes {
+pub(super) fn always_allow_scopes_of(always: &[&AlwaysChoice]) -> AlwaysAllowScopes {
     let scopes: Option<Vec<_>> = always
         .iter()
         .map(|opt| {

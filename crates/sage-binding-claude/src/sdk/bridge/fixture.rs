@@ -14,18 +14,15 @@ pub(in crate::sdk) fn initialized() -> SdkBridge {
         "models": [{"value":"sonnet","displayName":"Sonnet","supportsEffort":true,"supportedEffortLevels":["low","high"]}],
     });
     let init = bridge.inbound(&success(&sdk, reply)).unwrap();
-    let [BridgeEvent::Initialized { settings, commands }] = &init.events[..] else {
-        panic!("expected Initialized: {:?}", init.events);
-    };
-    assert_eq!(settings.mode, "default");
-    assert_eq!(commands[0].name, "compact");
+    assert_eq!(init.events, [BridgeEvent::Initialized]);
+    assert_eq!(bridge.session_settings().unwrap().mode, "default");
 
     let sdk = bridge.outbound(BridgeCommand::StartSession).unwrap();
     assert_eq!(sdk["request"]["subtype"], "get_settings");
     let ready = bridge
         .inbound(&success(&sdk, json!({"applied":{}})))
         .unwrap();
-    let [BridgeEvent::SessionReady { commands }] = &ready.events[..] else {
+    let [BridgeEvent::SessionReady(commands)] = &ready.events[..] else {
         panic!("expected SessionReady: {:?}", ready.events);
     };
     assert_eq!(commands.len(), 1);

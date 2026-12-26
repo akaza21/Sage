@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::super::{
-    bridge::{BridgeEvent, FailedPending, Inbound},
+    bridge::{BridgeEvent, Inbound},
     runtime_translate::{auth_refusal_detail, conversation_missing},
 };
 use super::{
@@ -128,9 +128,9 @@ impl ClaudeSdkRuntime {
                 &self.session_id,
                 self.active.as_ref(),
             )?;
-            for child in inbound.children {
+            for (key, child) in inbound.children {
                 self.translator
-                    .translate_child_event(child, &ids, resources, &mut out)?;
+                    .translate_child_event(key, child, &ids, resources, &mut out)?;
             }
             for event in out {
                 observed = true;
@@ -156,7 +156,7 @@ impl ClaudeSdkRuntime {
         observed: &mut bool,
     ) -> Result<bool, AdapterRuntimeError> {
         match event {
-            BridgeEvent::Initialized { .. } => {
+            BridgeEvent::Initialized => {
                 let goal = self
                     .bridge
                     .as_ref()
@@ -173,7 +173,7 @@ impl ClaudeSdkRuntime {
                 self.held
                     .push_event(batch, AdapterEvent::Initialized { capabilities })?;
             }
-            BridgeEvent::SessionReady { commands } => {
+            BridgeEvent::SessionReady(commands) => {
                 let expected = self.pending_session_open.take().or_frame()?;
                 let external_str = self
                     .bridge
@@ -218,15 +218,11 @@ impl ClaudeSdkRuntime {
                     return Ok(true);
                 }
             }
-            BridgeEvent::PendingFailed { pending, .. } => match pending {
-                FailedPending::Mode | FailedPending::Option => {
-                    self.pending_config = false;
-                    return Err(AdapterRuntimeError::ConfigMutationRejected);
-                }
-                FailedPending::Initialize | FailedPending::Session => {
-                    return Err(AdapterRuntimeError::Frame);
-                }
-            },
+            BridgeEvent::ConfigRefused => {
+                self.pending_config = false;
+                return Err(AdapterRuntimeError::ConfigMutationRejected);
+            }
+            BridgeEvent::StartRefused => return Err(AdapterRuntimeError::Frame),
             BridgeEvent::AuthRequired { detail } => {
                 self.refusal_detail = auth_refusal_detail(&detail);
                 if self.pending_session_open.take().is_some() {
@@ -315,24 +311,9 @@ impl ClaudeSdkRuntime {
                     BridgeEvent::Plan(entries) => {
                         self.translator.translate_plan(entries, &ids, &mut out)?;
                     }
-                    BridgeEvent::ToolStart {
-                        id,
-                        name,
-                        input,
-                        display_title,
-                        asked_again,
-                    } => self.translator.translate_tool_start(
-                        super::super::runtime_translate::turn::ToolStartInput {
-                            id,
-                            name,
-                            input,
-                            display_title,
-                            asked_again,
-                        },
-                        &ids,
-                        resources,
-                        &mut out,
-                    )?,
+                    BridgeEvent::ToolStart(start) => self
+                        .translator
+                        .translate_tool_start(start, &ids, resources, &mut out)?,
                     BridgeEvent::ToolRunning { id } => {
                         self.translator.tool_running_update(&id, &ids, &mut out)?
                     }
@@ -356,9 +337,12 @@ impl ClaudeSdkRuntime {
                             &mut out,
                         )?;
                     }
-                    BridgeEvent::PermissionWithdrawn(withdrawal) => {
+                    BridgeEvent::PermissionWithdrawn {
+                        wire_id,
+                        tool_goes_on,
+                    } => {
                         self.translator.resolve_withdrawn(
-                            &withdrawal,
+                            (&wire_id, tool_goes_on),
                             &ids,
                             &mut self.denials,
                             resources,

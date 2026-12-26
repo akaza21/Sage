@@ -4,40 +4,46 @@ use sage_acp_core::{MessageFields, normalized_label_text, sanitize_command_summa
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{
-        MAX_WEB_SOURCES, NormalizedPlanEntry, NormalizedPlanState, ToolCategory, ToolDetail,
-        ToolExecution, WebSource,
+        MAX_PLAN_ENTRIES, MAX_WEB_SOURCES, NormalizedPlanEntry, NormalizedPlanState, ToolCategory,
+        ToolDetail, ToolExecution, WebSource,
     },
 };
 
 use super::tools::ToolSpec;
 
+pub(in crate::sdk) fn plan_state(status: &str) -> Option<NormalizedPlanState> {
+    Some(match status {
+        "pending" => NormalizedPlanState::Pending,
+        "in_progress" => NormalizedPlanState::InProgress,
+        "completed" => NormalizedPlanState::Completed,
+        "failed" => NormalizedPlanState::Failed,
+        "skipped" => NormalizedPlanState::Skipped,
+        _ => return None,
+    })
+}
+
+pub(in crate::sdk) fn plan_entry(
+    content: &str,
+    active_form: Option<&str>,
+    state: NormalizedPlanState,
+) -> Option<NormalizedPlanEntry> {
+    let running = active_form.filter(|_| state == NormalizedPlanState::InProgress);
+    let label = normalized_label_text::<512>("planEntry", running.unwrap_or(content)).ok()?;
+    Some(NormalizedPlanEntry { label, state })
+}
+
 pub(in crate::sdk) fn plan_entries(name: &str, input: &Value) -> Option<Vec<NormalizedPlanEntry>> {
     if name != "TodoWrite" {
         return None;
     }
-    let entries = input
-        .get("todos")?
-        .as_array()?
-        .iter()
-        .filter_map(|todo| {
-            let state = match todo.get("status")?.as_str()? {
-                "pending" => NormalizedPlanState::Pending,
-                "in_progress" => NormalizedPlanState::InProgress,
-                "completed" => NormalizedPlanState::Completed,
-                "failed" => NormalizedPlanState::Failed,
-                "skipped" => NormalizedPlanState::Skipped,
-                _ => return None,
-            };
-            let content = match todo.text("activeForm") {
-                Some(active) if state == NormalizedPlanState::InProgress => active,
-                _ => todo.get("content")?.as_str()?,
-            };
-            let label = normalized_label_text::<512>("planEntry", content).ok()?;
-            Some(NormalizedPlanEntry { label, state })
-        })
-        .take(sage_acp_protocol::intent::MAX_PLAN_ENTRIES)
-        .collect::<Vec<_>>();
-    Some(entries)
+    let entries = input.list("todos")?.iter().filter_map(|todo| {
+        let content = todo.text("content");
+        let active_form = todo.text("activeForm");
+        let state = plan_state(todo.text("status")?)?;
+        plan_entry(content.or(active_form)?, active_form, state)
+            .filter(|_| content.is_some() || state == NormalizedPlanState::InProgress)
+    });
+    Some(entries.take(MAX_PLAN_ENTRIES).collect())
 }
 
 pub(in crate::sdk) fn result_text(content: Option<&Value>) -> Option<String> {

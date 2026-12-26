@@ -68,10 +68,9 @@ pub fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
     };
     known_or_probe(&PROBING, known, || {
         let replies = ask(binding);
-        if let Some(snapshot) = replies
-            .as_ref()
-            .and_then(|(_, _, usage)| usage.as_ref())
-            .and_then(super::bridge::parse_usage_snapshot)
+        if let Some((_, _, Some(usage))) = &replies
+            && let UsageProbeOutcome::Limits(snapshot) =
+                super::bridge::parse_usage_probe_outcome(usage)
         {
             PROBED_USAGE.store(digest, snapshot);
         }

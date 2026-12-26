@@ -1,11 +1,18 @@
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 
 use super::{
     BridgeError, Inbound, Pending, SdkBridge,
     notices::{TASK_PREFIX, prose},
 };
+use crate::sdk::fork::Fork;
 use sage_acp_core::{McpInventory, MessageFields, NativeRpcReply};
-use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
+use sage_acp_protocol::{
+    contract::{SafeText, SageTurnId},
+    intent::ExternalId,
+    session_control::SessionControl,
+};
 use sage_core::limits::MAX_REWIND_FILES;
 
 const MAX_ABANDONED_REQUESTS: usize = 4;
@@ -21,12 +28,15 @@ pub(super) enum PassiveRequest {
 impl PassiveRequest {
     pub(super) fn answered(self, reply: Result<&Value, &str>, inbound: &mut Inbound) {
         match (self, reply) {
-            (Self::McpList, Ok(reply)) => SdkBridge::mcp_listed(reply, inbound),
+            (Self::McpList, Ok(reply)) => {
+                inbound.native = Some(
+                    McpInventory::from_claude(reply)
+                        .map_or(NativeRpcReply::Rejected, NativeRpcReply::McpServers),
+                );
+            }
             (Self::Usage, reply) => super::usage::answered(reply.ok(), inbound),
             (Self::FilePlan, Ok(reply)) => file_plan(reply, inbound),
-            (Self::McpList | Self::McpReconnect | Self::FilePlan, reply) => {
-                SdkBridge::controlled(reply, inbound)
-            }
+            (_, reply) => SdkBridge::controlled(reply, inbound),
         }
     }
 }
@@ -134,8 +144,7 @@ impl SdkBridge {
                     | Pending::Barrier
                     | Pending::Restore
                     | Pending::Passive(_)
-                    | Pending::Fork(_)
-                    | Pending::ForkAt(..)
+                    | Pending::Fork { .. }
             )
         })
     }
@@ -148,62 +157,32 @@ impl SdkBridge {
         }
     }
 
-    fn mcp_listed(reply: &Value, inbound: &mut Inbound) {
-        inbound.native = Some(
-            McpInventory::from_claude(reply)
-                .map_or(NativeRpcReply::Rejected, NativeRpcReply::McpServers),
-        );
-    }
-
     pub(in crate::sdk) fn fork(
         &mut self,
-        config: Option<std::path::PathBuf>,
-    ) -> Result<Value, BridgeError> {
-        if self.controlling() || self.prompt.is_some() {
-            return Err(BridgeError::Capacity);
-        }
-        self.control(json!({"subtype": "get_settings"}), Pending::Fork(config))
-    }
-
-    pub(super) fn forked(&self, config: Option<&std::path::Path>, inbound: &mut Inbound) {
-        inbound.native = Some(
-            config
-                .and_then(|config| super::super::fork::Fork::of(&self.session_id, config))
-                .and_then(|fork| {
-                    sage_acp_protocol::intent::ExternalId::new("externalSessionId", fork.id()).ok()
-                })
-                .map_or(NativeRpcReply::Rejected, NativeRpcReply::Forked),
-        );
-    }
-
-    pub(in crate::sdk) fn fork_at(
-        &mut self,
-        config: Option<std::path::PathBuf>,
-        turn: sage_acp_protocol::contract::SageTurnId,
+        config: Option<PathBuf>,
+        before: Option<SageTurnId>,
     ) -> Result<Value, BridgeError> {
         if self.controlling() || self.prompt.is_some() {
             return Err(BridgeError::Capacity);
         }
         self.control(
-            json!({"subtype":"get_settings"}),
-            Pending::ForkAt(config, turn),
+            json!({"subtype": "get_settings"}),
+            Pending::Fork { config, before },
         )
     }
 
-    pub(super) fn forked_at(
+    pub(super) fn forked(
         &self,
-        config: Option<&std::path::Path>,
-        turn: &str,
+        config: Option<PathBuf>,
+        before: Option<SageTurnId>,
         inbound: &mut Inbound,
     ) {
+        let fork = config.and_then(|config| match before {
+            Some(turn) => Fork::before(&self.session_id, &config, turn.as_str()).ok(),
+            None => Fork::of(&self.session_id, &config),
+        });
         inbound.native = Some(
-            config
-                .and_then(|config| {
-                    super::super::fork::Fork::before(&self.session_id, config, turn).ok()
-                })
-                .and_then(|fork| {
-                    sage_acp_protocol::intent::ExternalId::new("externalSessionId", fork.id()).ok()
-                })
+            fork.and_then(|fork| ExternalId::new("externalSessionId", fork.id()).ok())
                 .map_or(NativeRpcReply::Rejected, NativeRpcReply::Forked),
         );
     }

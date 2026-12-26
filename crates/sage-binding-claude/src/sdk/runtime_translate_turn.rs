@@ -5,7 +5,7 @@ use sage_acp_protocol::{
 };
 
 use super::super::{
-    bridge::{BridgeToolFinish, TurnOutcome},
+    bridge::{BridgeToolFinish, ToolStart, TurnOutcome},
     tools::ToolSpec,
     tools_result::{spec_execution, spec_input_summary},
 };
@@ -24,23 +24,15 @@ use sage_acp_core::{
     sanitized_read_output,
 };
 
-pub(in crate::sdk) struct ToolStartInput {
-    pub(in crate::sdk) id: String,
-    pub(in crate::sdk) name: String,
-    pub(in crate::sdk) input: serde_json::Value,
-    pub(in crate::sdk) display_title: Option<String>,
-    pub(in crate::sdk) asked_again: bool,
-}
-
 impl SdkTranslator {
     pub(in crate::sdk) fn translate_tool_start(
         &mut self,
-        start: ToolStartInput,
+        start: ToolStart,
         identity: &TurnIds<'_>,
         resources: &dyn ResourceMapper,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
-        let ToolStartInput {
+        let ToolStart {
             id,
             name,
             input,
@@ -131,7 +123,6 @@ impl SdkTranslator {
     ) -> Result<(), AdapterRuntimeError> {
         let BridgeToolFinish {
             id,
-            name: _,
             failed,
             is_create,
             text,

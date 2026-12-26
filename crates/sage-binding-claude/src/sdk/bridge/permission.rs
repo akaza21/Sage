@@ -1,17 +1,17 @@
 use serde_json::{Value, json};
 
 use super::permission_suggestions::{
-    ALLOW_ONCE, DECLINED, EXIT_PLAN, admitted_suggestions, always_option_ids, always_options,
-    opt_text, permission_response_payload, refuse,
+    ALLOW_EDITS, ALLOW_ONCE, DECLINED, EXIT_PLAN, KEEP_PLANNING, admitted_suggestions,
+    allow_updating, always_options, opt_text, refuse, saved_for,
 };
-pub(super) use super::permission_suggestions::{ANSWER, REJECT, decision, deny};
+pub(super) use super::permission_suggestions::{ANSWER, decision, deny};
 use super::{
-    AfterAnswer, BridgeError, BridgeEvent, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission,
-    PermissionAsk, PermissionChoice, SdkBridge,
+    AfterAnswer, AlwaysChoice, Asked, BridgeError, BridgeEvent, Inbound, MAX_TRACKED_TOOLS,
+    OPEN_APPROVALS, Permission, PermissionAsk, SdkBridge,
 };
 use crate::option_admitted;
 use sage_acp_core::{MessageFields, refused};
-use sage_acp_protocol::{intent::PermissionOptionKind, permissions::PermissionDecision};
+use sage_acp_protocol::permissions::PermissionDecision;
 
 const REASON_MAX_BYTES: usize = 2048;
 const TOO_MANY: &str = "Too many approvals are already waiting for the user.";
@@ -30,130 +30,92 @@ impl SdkBridge {
         inbound: &mut Inbound,
     ) -> Result<(), BridgeError> {
         let name = request.text("tool_name").ok_or(BridgeError::Frame)?;
-        if !self.prompted {
-            inbound.replies.push(decision(request_id, deny(NO_TURN)));
-            return Ok(());
-        }
-        if self.declining {
-            inbound.replies.push(decision(request_id, deny(UNANSWERED)));
-            return Ok(());
-        }
-        if self.permissions.len() + self.answering.len() >= OPEN_APPROVALS {
-            inbound.replies.push(decision(request_id, deny(TOO_MANY)));
-            return Ok(());
-        }
         let input = request.get("input").cloned().unwrap_or_else(|| json!({}));
-        let (user_input, question_texts) = match name {
-            "AskUserQuestion" => match super::questions::questions(&input) {
-                Some((req, texts)) => (Some(req), Some(texts)),
-                None => {
-                    inbound
-                        .replies
-                        .push(decision(request_id, deny(QUESTIONS_UNSUPPORTED)));
-                    return Ok(());
-                }
-            },
-            _ => (None, None),
+        let mut ask = PermissionAsk {
+            tool_name: name.to_owned(),
+            title: opt_text(request, "title"),
+            display_name: opt_text(request, "display_name"),
+            description: opt_text(request, "description"),
+            decision_reason: opt_text(request, "decision_reason"),
+            blocked_path: opt_text(request, "blocked_path"),
+            once: ALLOW_ONCE,
+            ..PermissionAsk::default()
         };
-        let suggestions = request
-            .list("permission_suggestions")
-            .map(|rules| admitted_suggestions(rules))
-            .filter(|rules| !rules.is_empty());
-        let accepts_edits = suggestions
-            .as_ref()
-            .is_some_and(|rules| rules.iter().any(|rule| rule["type"] == "setMode"));
-        let suggestions = suggestions.map(Value::Array);
-        let tool_call_id = request
+        let asked = match name {
+            "AskUserQuestion" => super::questions::questions(&input).map(|(form, texts)| {
+                ask.once = ANSWER;
+                ask.user_input = Some(form);
+                Asked::Questions(texts)
+            }),
+            "ExitPlanMode" => {
+                ask.once = EXIT_PLAN[0].0;
+                ask.always = vec![AlwaysChoice {
+                    id: EXIT_PLAN[1].0.to_owned(),
+                    label: EXIT_PLAN[1].1.to_owned(),
+                }];
+                Some(Asked::PlanExit)
+            }
+            _ => {
+                let rules = request.list("permission_suggestions");
+                let rules = rules.map_or_else(Vec::new, |rules| admitted_suggestions(rules));
+                ask.always = always_options(&rules);
+                Some(Asked::Tool(rules))
+            }
+        };
+        let tool = request
             .text("tool_use_id")
             .map_or_else(|| format!("permission-{request_id}"), str::to_owned);
-        if !self.tools.contains_key(&tool_call_id) {
-            if self.tools.len() >= MAX_TRACKED_TOOLS {
-                inbound.replies.push(decision(request_id, deny(TOO_MANY)));
-                return Ok(());
-            }
-            let category = crate::sdk::tools::ToolSpec::from_call(name, &input).category;
-            self.tools
-                .insert(tool_call_id.clone(), (name.to_owned(), category));
-            inbound.events.push(BridgeEvent::ToolStart {
-                id: tool_call_id.clone(),
-                name: name.to_owned(),
-                input: input.clone(),
-                display_title: None,
-                asked_again: false,
-            });
-        }
-        let mut options = if name == "ExitPlanMode" {
-            EXIT_PLAN
-                .iter()
-                .map(|(id, kind, label, _)| PermissionChoice {
-                    id: (*id).to_owned(),
-                    label: (*label).to_owned(),
-                    kind: *kind,
-                })
-                .collect()
-        } else if question_texts.is_some() {
-            vec![PermissionChoice {
-                id: ANSWER.to_owned(),
-                label: "Answer".to_owned(),
-                kind: PermissionOptionKind::AllowOnce,
-            }]
-        } else {
-            vec![PermissionChoice {
-                id: ALLOW_ONCE.to_owned(),
-                label: "Yes".to_owned(),
-                kind: PermissionOptionKind::AllowOnce,
-            }]
+        let known = self.tools.contains_key(&tool);
+        let mut refuse = |why| {
+            inbound.replies.push(decision(request_id, deny(why)));
+            Ok(())
         };
-        if let Some(rules) = suggestions
-            .as_ref()
-            .and_then(Value::as_array)
-            .filter(|_| question_texts.is_none() && name != "ExitPlanMode")
-        {
-            options.extend(always_options(rules, accepts_edits));
+        let asked = match asked {
+            _ if !self.prompted => return refuse(NO_TURN),
+            _ if self.declining => return refuse(UNANSWERED),
+            _ if self.approvals_full() => return refuse(TOO_MANY),
+            None => return refuse(QUESTIONS_UNSUPPORTED),
+            _ if !known && self.tools.len() >= MAX_TRACKED_TOOLS => return refuse(TOO_MANY),
+            Some(asked) => asked,
+        };
+        if !known {
+            self.open_tool(&tool, name, &input, None, inbound);
         }
-        options.push(PermissionChoice {
-            id: REJECT.to_owned(),
-            label: "No".to_owned(),
-            kind: PermissionOptionKind::RejectOnce,
-        });
         if self.prompt.is_none() {
             inbound.started = true;
             self.approval_turn = true;
         }
+        let permission = Permission {
+            request_id: request_id.to_owned(),
+            asked,
+            input,
+            tool,
+            agent: request.text("agent_id").map(str::to_owned),
+            request: request.clone(),
+        };
+        self.ask(permission, ask, inbound);
+        Ok(())
+    }
+
+    pub(super) fn approvals_full(&self) -> bool {
+        self.permissions.len() + self.answering.len() >= OPEN_APPROVALS
+    }
+
+    pub(super) fn ask(
+        &mut self,
+        permission: Permission,
+        ask: PermissionAsk,
+        inbound: &mut Inbound,
+    ) {
         self.next_permission += 1;
         let wire_id = format!("perm-{}", self.next_permission);
-        self.permissions.insert(
-            wire_id.clone(),
-            Permission {
-                request_id: request_id.to_owned(),
-                input: input.clone(),
-                suggestions,
-                questions: question_texts,
-                plan_exit: name == "ExitPlanMode",
-                agent: request.text("agent_id").map(str::to_owned),
-                tool: tool_call_id.clone(),
-                request: request.clone(),
-                form: None,
-            },
-        );
-        inbound
-            .events
-            .push(BridgeEvent::PermissionAsk(Box::new(PermissionAsk {
-                wire_id,
-                tool_call_id,
-                tool_name: name.to_owned(),
-                input,
-                title: opt_text(request, "title"),
-                display_name: opt_text(request, "display_name"),
-                description: opt_text(request, "description"),
-                decision_reason: opt_text(request, "decision_reason"),
-                blocked_path: opt_text(request, "blocked_path"),
-                options,
-                plan_exit: name == "ExitPlanMode",
-                user_input,
-                elicitation_title: None,
-            })));
-        Ok(())
+        inbound.push(BridgeEvent::PermissionAsk(Box::new(PermissionAsk {
+            wire_id: wire_id.clone(),
+            tool_call_id: permission.tool.clone(),
+            input: permission.input.clone(),
+            ..ask
+        })));
+        self.permissions.insert(wire_id, permission);
     }
 
     pub(super) fn withdraw(
@@ -215,10 +177,10 @@ impl SdkBridge {
     }
 
     fn unanswered(&self, permission: &Permission) -> Value {
-        let response = match permission.form {
-            Some(_) => refused(false),
-            None if self.interrupted => deny(STOPPED),
-            None => deny(UNANSWERED),
+        let response = match permission.asked {
+            Asked::Form(_) => refused(false),
+            _ if self.interrupted => deny(STOPPED),
+            _ => deny(UNANSWERED),
         };
         decision(&permission.request_id, response)
     }
@@ -229,7 +191,7 @@ impl SdkBridge {
         in_asked_order.sort_by_key(|(wire_id, _)| wire_id.len());
         for (wire_id, permission) in in_asked_order {
             let outlives_turn = self.outlives_turn(&permission);
-            if permission.form.is_some() || (outlives_turn && self.interrupted) {
+            if matches!(permission.asked, Asked::Form(_)) || (outlives_turn && self.interrupted) {
                 inbound.replies.push(self.unanswered(&permission));
             } else if outlives_turn {
                 self.outlived
@@ -248,8 +210,8 @@ impl SdkBridge {
             self.can_use_tool(&request_id, &request, &mut inbound)?;
         }
         for event in &mut inbound.events {
-            if let BridgeEvent::ToolStart { asked_again, .. } = event {
-                *asked_again = true;
+            if let BridgeEvent::ToolStart(start) = event {
+                start.asked_again = true;
             }
         }
         Ok(Some(inbound))
@@ -258,109 +220,34 @@ impl SdkBridge {
     pub(super) fn permission_reply(
         &mut self,
         wire_id: &str,
-        decision_value: &PermissionDecision,
+        decided: &PermissionDecision,
     ) -> Result<Value, BridgeError> {
-        let permission = self
+        let response = self
             .permissions
             .get(wire_id)
+            .and_then(|permission| permission.response(decided))
             .ok_or(BridgeError::Unsupported)?;
-        let selected_option = match decision_value {
-            PermissionDecision::Ask => return Err(BridgeError::Unsupported),
-            PermissionDecision::AllowOnce => Some(if permission.plan_exit {
-                EXIT_PLAN[0].0.to_owned()
-            } else if permission.questions.is_some() || permission.form.is_some() {
-                ANSWER.to_owned()
-            } else {
-                ALLOW_ONCE.to_owned()
-            }),
-            PermissionDecision::AllowAlways(scope) => {
-                if permission.questions.is_some() || permission.form.is_some() {
-                    return Err(BridgeError::Unsupported);
-                }
-                let option_id = if permission.plan_exit {
-                    let chosen = scope.as_ref().map(|s| s.as_str()).unwrap_or(EXIT_PLAN[1].0);
-                    if chosen != EXIT_PLAN[1].0 {
-                        return Err(BridgeError::Unsupported);
-                    }
-                    chosen.to_owned()
-                } else {
-                    let offered = always_option_ids(permission.suggestions.as_ref());
-                    let chosen = match scope {
-                        None => offered.first().cloned(),
-                        Some(s) => offered.into_iter().find(|id| id == s.as_str()),
-                    }
-                    .ok_or(BridgeError::Unsupported)?;
-                    if !option_admitted(&chosen, "allow_always", permission.plan_exit) {
-                        return Err(BridgeError::Unsupported);
-                    }
-                    chosen
-                };
-                Some(option_id)
-            }
-            PermissionDecision::Answer(_) => {
-                if permission.questions.is_none() && permission.form.is_none() {
-                    return Err(BridgeError::Unsupported);
-                }
-                Some(ANSWER.to_owned())
-            }
-            PermissionDecision::Deny(_) => None,
-        };
         let permission = self
             .permissions
             .remove(wire_id)
             .ok_or(BridgeError::Unsupported)?;
-        self.answering.insert(permission.request_id.clone());
-        if let Some(form) = &permission.form {
-            let answers = match decision_value {
-                PermissionDecision::Answer(answers) => Some(answers),
-                PermissionDecision::AllowOnce => None,
-                PermissionDecision::Deny(_) => None,
-                _ => return Err(BridgeError::Unsupported),
-            };
-            let response = super::elicitation::result(form, answers);
+        let Permission {
+            request_id, tool, ..
+        } = permission;
+        self.answering.insert(request_id.clone());
+        if matches!(permission.asked, Asked::Form(_)) {
             if response["action"] == "accept" {
-                self.after_answer.insert(
-                    permission.request_id.clone(),
-                    AfterAnswer::Finish(permission.tool),
-                );
+                self.after_answer
+                    .insert(request_id.clone(), AfterAnswer::Finish(tool));
             } else {
-                self.tools.remove(&permission.tool);
+                self.tools.remove(&tool);
             }
-            return Ok(decision(&permission.request_id, response));
+        } else if response["behavior"] == "allow" {
+            self.after_answer
+                .insert(request_id.clone(), AfterAnswer::Run(tool.clone()));
+            self.allowed_tools.insert(tool, permission.agent);
         }
-        let reason = decision_value
-            .deny_reason()
-            .map(str::trim)
-            .filter(|reason| !reason.is_empty() && reason.len() <= REASON_MAX_BYTES);
-        let response = if let Some(texts) = &permission.questions {
-            match decision_value {
-                PermissionDecision::Deny(_) => refuse(reason, DECLINED),
-                PermissionDecision::Answer(answers) => {
-                    let input = super::questions::answered(&permission.input, texts, answers);
-                    json!({"behavior": "allow", "updatedInput": input})
-                }
-                PermissionDecision::AllowOnce => {
-                    json!({"behavior": "allow", "updatedInput": permission.input})
-                }
-                _ => return Err(BridgeError::Unsupported),
-            }
-        } else {
-            permission_response_payload(
-                permission.input,
-                permission.suggestions,
-                permission.plan_exit,
-                selected_option.as_deref(),
-                reason,
-            )
-        };
-        if response["behavior"] == "allow" {
-            self.after_answer.insert(
-                permission.request_id.clone(),
-                AfterAnswer::Run(permission.tool.clone()),
-            );
-            self.allowed_tools.insert(permission.tool, permission.agent);
-        }
-        Ok(decision(&permission.request_id, response))
+        Ok(decision(&request_id, response))
     }
 
     pub(super) fn cancel_permission(&mut self, wire_id: &str) -> Result<Value, BridgeError> {
@@ -369,10 +256,63 @@ impl SdkBridge {
             .remove(wire_id)
             .ok_or(BridgeError::Unsupported)?;
         self.answering.insert(permission.request_id.clone());
-        let response = match permission.form {
-            Some(_) => refused(false),
-            None => deny(DECLINED),
+        let response = match permission.asked {
+            Asked::Form(_) => refused(false),
+            _ => deny(DECLINED),
         };
         Ok(decision(&permission.request_id, response))
+    }
+}
+
+impl Permission {
+    fn response(&self, decided: &PermissionDecision) -> Option<Value> {
+        use PermissionDecision::{AllowAlways, AllowOnce, Answer, Ask, Deny};
+        let allow = |input: &Value| json!({"behavior": "allow", "updatedInput": input});
+        let reason = decided
+            .deny_reason()
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty() && reason.len() <= REASON_MAX_BYTES);
+        Some(match (&self.asked, decided) {
+            (_, Ask) => return None,
+            (Asked::Form(form), Answer(answers)) => super::elicitation::result(form, Some(answers)),
+            (Asked::Form(form), AllowOnce | Deny(_)) => super::elicitation::result(form, None),
+            (Asked::PlanExit, Deny(_)) => refuse(reason, KEEP_PLANNING),
+            (_, Deny(_)) => refuse(reason, DECLINED),
+            (Asked::Questions(texts), Answer(answers)) => {
+                allow(&super::questions::answered(&self.input, texts, answers))
+            }
+            (Asked::Questions(_) | Asked::Tool(_), AllowOnce) => allow(&self.input),
+            (Asked::PlanExit, AllowOnce) => self.leave_plan(EXIT_PLAN[0].2),
+            (Asked::PlanExit, AllowAlways(scope)) => {
+                let (id, _, mode) = EXIT_PLAN[1];
+                if scope.as_ref().is_some_and(|scope| scope.as_str() != id) {
+                    return None;
+                }
+                self.leave_plan(mode)
+            }
+            (Asked::Tool(rules), AllowAlways(scope)) => {
+                let chosen = always_options(rules).into_iter().find(|option| {
+                    scope
+                        .as_ref()
+                        .is_none_or(|scope| scope.as_str() == option.id)
+                })?;
+                if !option_admitted(&chosen.id, "allow_always", false) {
+                    return None;
+                }
+                match saved_for(rules, &chosen.id) {
+                    rules if rules.is_empty() && chosen.id != ALLOW_EDITS => deny(DECLINED),
+                    rules => allow_updating(&self.input, json!(rules)),
+                }
+            }
+            (Asked::Form(_) | Asked::Questions(_), AllowAlways(_))
+            | (Asked::Tool(_) | Asked::PlanExit, Answer(_)) => return None,
+        })
+    }
+
+    fn leave_plan(&self, mode: &str) -> Value {
+        allow_updating(
+            &self.input,
+            json!([{"type": "setMode", "mode": mode, "destination": "session"}]),
+        )
     }
 }

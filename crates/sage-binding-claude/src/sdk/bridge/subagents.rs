@@ -1,10 +1,10 @@
 use sage_acp_core::MessageFields;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value;
 
 use super::{
-    BridgeChildEvent, BridgeEvent, BridgeToolFinish, ChildOutcome, Inbound, MAX_TRACKED_TOOLS,
+    BridgeEvent, BridgeToolFinish, ChildEvent, ChildOutcome, Inbound, MAX_TRACKED_TOOLS,
     Permission, SdkBridge, notices::prose,
 };
 use crate::OPEN_CHILDREN;
@@ -20,10 +20,6 @@ pub(super) struct Subagent {
     handback_tools: HashSet<String>,
 }
 
-fn spawns(name: &str) -> bool {
-    matches!(name, "Agent" | "Task")
-}
-
 impl SdkBridge {
     pub(super) fn spawn(
         &mut self,
@@ -32,26 +28,25 @@ impl SdkBridge {
         input: &Value,
         inbound: &mut Inbound,
     ) -> bool {
-        if !spawns(name) || self.subagents.len() >= OPEN_CHILDREN {
+        if !matches!(name, "Agent" | "Task") || self.subagents.len() >= OPEN_CHILDREN {
             return false;
         }
         let text = |key: &str, max| input.text(key).and_then(|text| prose(text, max));
-        let background = input.flag("run_in_background").unwrap_or(false);
         self.subagents.insert(
             id.to_owned(),
             Subagent {
-                background,
+                background: input.flag("run_in_background") == Some(true),
                 ..Subagent::default()
             },
         );
-        inbound.children.push(BridgeChildEvent::Spawned {
-            key: id.to_owned(),
+        let spawned = ChildEvent::Spawned {
             label: text("description", 512)
                 .or_else(|| text("subagent_type", 512))
                 .unwrap_or_default(),
             prompt: text("prompt", 16_384).unwrap_or_default(),
             model: text("model", 256),
-        });
+        };
+        inbound.child(id, spawned);
         true
     }
 
@@ -80,19 +75,19 @@ impl SdkBridge {
                             let Some(text) = block.text("text") else {
                                 continue;
                             };
-                            if self.subagents.get(key).is_some_and(|sub| sub.handed_back) {
+                            let Some(sub) =
+                                self.subagents.get_mut(key).filter(|sub| !sub.handed_back)
+                            else {
                                 continue;
-                            }
-                            if !text.trim().is_empty()
-                                && let Some(sub) = self.subagents.get_mut(key)
-                            {
+                            };
+                            if !text.trim().is_empty() {
                                 sub.last_text = Some(text.trim().to_owned());
                             }
-                            inbound.children.push(BridgeChildEvent::Text {
-                                key: key.to_owned(),
+                            let said = ChildEvent::Text {
                                 item_id: format!("{message_id}:{index}"),
                                 text: text.to_owned(),
-                            });
+                            };
+                            inbound.child(key, said);
                         }
                         Some("thinking") => {
                             let Some(thinking) = block
@@ -103,11 +98,11 @@ impl SdkBridge {
                             else {
                                 continue;
                             };
-                            inbound.children.push(BridgeChildEvent::Thought {
-                                key: key.to_owned(),
+                            let thought = ChildEvent::Thought {
                                 item_id: format!("{message_id}:thought:{index}"),
                                 text: thinking.to_owned(),
-                            });
+                            };
+                            inbound.child(key, thought);
                         }
                         Some("tool_use") => self.child_tool(key, block, inbound),
                         _ => {}
@@ -115,12 +110,12 @@ impl SdkBridge {
                 }
             }
             Some("tool_progress") => {
-                let Some(id) = sdk.text("tool_use_id") else {
+                let Some(id) = sdk
+                    .text("tool_use_id")
+                    .filter(|id| self.child_tools.contains_key(*id))
+                else {
                     return;
                 };
-                if !self.child_tools.contains_key(id) {
-                    return;
-                }
                 if let Some(progress) = sdk
                     .get("summary")
                     .or_else(|| sdk.get("content"))
@@ -128,11 +123,8 @@ impl SdkBridge {
                     .and_then(Value::as_str)
                     .and_then(|text| prose(text, 512))
                 {
-                    inbound.children.push(BridgeChildEvent::ToolProgress {
-                        key: key.to_owned(),
-                        id: id.to_owned(),
-                        progress,
-                    });
+                    let id = id.to_owned();
+                    inbound.child(key, ChildEvent::ToolProgress { id, progress });
                 }
             }
             Some("user") => {
@@ -140,24 +132,19 @@ impl SdkBridge {
                     let Some(id) = block.text("tool_use_id") else {
                         continue;
                     };
-                    if self
+                    let handback = self
                         .subagents
                         .get_mut(key)
-                        .is_some_and(|sub| sub.handback_tools.remove(id))
-                    {
+                        .is_some_and(|sub| sub.handback_tools.remove(id));
+                    if handback || self.child_tools.remove(id).is_none() {
                         continue;
                     }
-                    let Some((_, name)) = self.child_tools.remove(id) else {
-                        continue;
-                    };
-                    let failed = block.flag("is_error") == Some(true);
-                    inbound.children.push(BridgeChildEvent::ToolFinish {
-                        key: key.to_owned(),
+                    let finished = ChildEvent::ToolFinish {
                         id: id.to_owned(),
-                        name,
-                        failed,
+                        failed: block.flag("is_error") == Some(true),
                         text: result_text(block.get("content")),
-                    });
+                    };
+                    inbound.child(key, finished);
                 }
             }
             _ => {}
@@ -181,14 +168,13 @@ impl SdkBridge {
         if self.child_tools.len() >= MAX_TRACKED_TOOLS || self.child_tools.contains_key(id) {
             return;
         }
-        self.child_tools
-            .insert(id.to_owned(), (key.to_owned(), name.to_owned()));
-        inbound.children.push(BridgeChildEvent::ToolStart {
-            key: key.to_owned(),
+        self.child_tools.insert(id.to_owned(), key.to_owned());
+        let start = ChildEvent::ToolStart {
             id: id.to_owned(),
             name: name.to_owned(),
             input: block.get("input").cloned().unwrap_or(Value::Null),
-        });
+        };
+        inbound.child(key, start);
     }
 
     pub(super) fn end_child(
@@ -202,52 +188,40 @@ impl SdkBridge {
         let Some(subagent) = self.subagents.remove(key) else {
             return;
         };
-        let open: Vec<_> = self
-            .child_tools
-            .iter()
-            .filter(|(_, (owner, _))| owner == key)
-            .map(|(id, (_, name))| (id.clone(), name.clone()))
-            .collect();
-        for (id, name) in open {
-            self.child_tools.remove(&id);
-            inbound.children.push(BridgeChildEvent::ToolFinish {
-                key: key.to_owned(),
+        let (open, others): (BTreeMap<_, _>, _) = std::mem::take(&mut self.child_tools)
+            .into_iter()
+            .partition(|(_, owner)| owner == key);
+        self.child_tools = others;
+        for id in open.into_keys() {
+            let cut_off = ChildEvent::ToolFinish {
                 id,
-                name,
                 failed: true,
                 text: None,
-            });
+            };
+            inbound.child(key, cut_off);
         }
-        if let Some(report) = subagent.handback_report {
-            if subagent.last_text.as_ref() != Some(&report) {
-                inbound.children.push(BridgeChildEvent::Text {
-                    key: key.to_owned(),
-                    item_id: format!("{key}:handback"),
-                    text: report,
-                });
+        let last = match subagent.handback_report {
+            Some(report) => (subagent.last_text.as_ref() != Some(&report))
+                .then(|| (format!("{key}:handback"), report)),
+            None if subagent.last_text.is_none() && outcome == ChildOutcome::Completed => {
+                final_text
+                    .filter(|text| !text.trim().is_empty())
+                    .map(|text| (format!("{key}:result"), text))
             }
-        } else if subagent.last_text.is_none()
-            && outcome == ChildOutcome::Completed
-            && let Some(text) = final_text.filter(|t| !t.trim().is_empty())
-        {
-            inbound.children.push(BridgeChildEvent::Text {
-                key: key.to_owned(),
-                item_id: format!("{key}:result"),
-                text,
-            });
+            None => None,
+        };
+        if let Some((item_id, text)) = last {
+            inbound.child(key, ChildEvent::Text { item_id, text });
         }
-        inbound.children.push(BridgeChildEvent::Ended {
-            key: key.to_owned(),
-            outcome,
-        });
+        inbound.child(key, ChildEvent::Ended(outcome));
     }
 
     pub(super) fn unfinished_tools(&mut self) -> Vec<BridgeEvent> {
         let mut allowed = std::mem::take(&mut self.allowed_tools);
         allowed.append(&mut self.answered_elsewhere);
         std::mem::take(&mut self.tools)
-            .into_iter()
-            .filter_map(|(tool, (name, _))| {
+            .into_keys()
+            .filter_map(|tool| {
                 let delegated = allowed
                     .get(&tool)
                     .and_then(|agent| self.asking_subagent(agent.as_deref(), &tool))
@@ -255,9 +229,11 @@ impl SdkBridge {
                 if self.interrupted && !delegated {
                     return None;
                 }
-                Some(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish::empty(
-                    tool, name, !delegated,
-                ))))
+                Some(BridgeEvent::ToolFinish(Box::new(BridgeToolFinish {
+                    id: tool,
+                    failed: !delegated,
+                    ..BridgeToolFinish::default()
+                })))
             })
             .collect()
     }
@@ -283,7 +259,7 @@ impl SdkBridge {
             .or_else(|| {
                 self.child_tools
                     .get(tool)
-                    .and_then(|(owner, _)| self.subagents.get_key_value(owner))
+                    .and_then(|owner| self.subagents.get_key_value(owner))
             })
     }
 
@@ -313,10 +289,7 @@ impl SdkBridge {
             field("status"),
             Some("async_launched" | "backgrounded" | "running" | "in_progress")
         );
-        let is_async_flag = output
-            .and_then(|output| output.get("isAsync"))
-            .and_then(Value::as_bool)
-            == Some(true);
+        let is_async_flag = output.and_then(|output| output.flag("isAsync")) == Some(true);
         let async_text = content_text.is_some_and(|text| text.contains("Async agent launched"));
         if async_status || is_async_flag || async_text {
             subagent.background = true;
@@ -368,28 +341,24 @@ impl SdkBridge {
 }
 
 fn extract_handback_report(input: Option<&Value>) -> Option<String> {
-    let value = input?;
-    if let Some(text) = value.as_str() {
-        let trimmed = text.trim();
-        return (!trimmed.is_empty()).then(|| trimmed.to_owned());
+    let told = |value: &Value| {
+        let text = value.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    let input = input?;
+    if input.is_string() {
+        return told(input);
     }
-    let map = value.as_object()?;
-    for key in [
+    let map = input.as_object()?;
+    let named = [
         "report", "summary", "result", "output", "message", "text", "content",
-    ] {
-        if let Some(text) = map.text(key) {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
-            }
-        }
+    ];
+    if let Some(text) = named.iter().find_map(|key| told(map.get(*key)?)) {
+        return Some(text);
     }
     let parts: Vec<String> = map
         .iter()
-        .filter_map(|(k, v)| {
-            let text = v.as_str()?.trim();
-            (!text.is_empty()).then(|| format!("{k}: {text}"))
-        })
+        .filter_map(|(key, value)| Some(format!("{key}: {}", told(value)?)))
         .collect();
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }

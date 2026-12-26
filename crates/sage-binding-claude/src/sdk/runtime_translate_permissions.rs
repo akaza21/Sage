@@ -13,7 +13,7 @@ use sage_acp_protocol::{
 };
 
 use super::super::{
-    bridge::{PermissionAsk, PermissionChoice, Withdrawal},
+    bridge::{AlwaysChoice, PermissionAsk},
     tools::ToolSpec,
     tools_result::{spec_detail, spec_execution},
 };
@@ -84,9 +84,8 @@ impl SdkTranslator {
             .filter(|cmd| !cmd.trim().is_empty())
             .map(|cmd| displayable_command(cmd, command_cwd, resources));
         let requested_label = |generic: bool| {
-            ask.elicitation_title
+            ask.title
                 .as_deref()
-                .or(ask.title.as_deref())
                 .or_else(|| {
                     ask.display_name
                         .as_deref()
@@ -99,59 +98,58 @@ impl SdkTranslator {
                 })
         };
 
-        let (emit_row, category, current_label) = if let Some(tracked) =
-            self.tools.get_mut(&ask.tool_call_id)
-        {
-            let prev_state = tracked.state;
-            tracked.state = ToolState::WaitingForApproval;
-            let mut changed = prev_state != ToolState::WaitingForApproval;
-            if let Some(new_label) = requested_label(tracked.generic_label)
-                && (tracked.generic_label || ask.title.is_some() || ask.elicitation_title.is_some())
-                && new_label != tracked.label
-            {
-                tracked.label = new_label;
-                tracked.generic_label = false;
-                changed = true;
-            }
-            if let Some(cmd) = command_input
-                && tracked.input_summary.as_ref() != Some(&cmd)
-            {
-                tracked.input_summary = Some(cmd);
-                changed = true;
-            }
-            if spec.plan_text.is_some() {
-                let asked = spec_detail(&spec).map(Box::new);
-                changed |= tracked.execution.detail != asked;
-                tracked.execution.detail = asked;
-            }
-            (changed, tracked.category, tracked.label.clone())
-        } else {
-            let generic = spec.generic_label;
-            let label = requested_label(generic).unwrap_or_else(|| {
-                let clean = collapse_windows_path_backslashes(&spec.label);
-                normalized_label_text::<512>("toolLabel", clean.as_ref()).expect("spec label")
-            });
-            let locations = map_locations(&spec.paths, resources)?;
-            let tracked = TrackedTool {
-                row: turn_scoped_key(&ask.tool_call_id, None)?,
-                state: ToolState::WaitingForApproval,
-                category: spec.category,
-                label: label.clone(),
-                generic_label: generic && ask.title.is_none() && ask.elicitation_title.is_none(),
-                input_summary: command_input,
-                output_summary: None,
-                locations,
-                execution: spec_execution(&spec),
+        let (emit_row, category, current_label) =
+            if let Some(tracked) = self.tools.get_mut(&ask.tool_call_id) {
+                let prev_state = tracked.state;
+                tracked.state = ToolState::WaitingForApproval;
+                let mut changed = prev_state != ToolState::WaitingForApproval;
+                if let Some(new_label) = requested_label(tracked.generic_label)
+                    && (tracked.generic_label || ask.title.is_some())
+                    && new_label != tracked.label
+                {
+                    tracked.label = new_label;
+                    tracked.generic_label = false;
+                    changed = true;
+                }
+                if let Some(cmd) = command_input
+                    && tracked.input_summary.as_ref() != Some(&cmd)
+                {
+                    tracked.input_summary = Some(cmd);
+                    changed = true;
+                }
+                if spec.plan_text.is_some() {
+                    let asked = spec_detail(&spec).map(Box::new);
+                    changed |= tracked.execution.detail != asked;
+                    tracked.execution.detail = asked;
+                }
+                (changed, tracked.category, tracked.label.clone())
+            } else {
+                let generic = spec.generic_label;
+                let label = requested_label(generic).unwrap_or_else(|| {
+                    let clean = collapse_windows_path_backslashes(&spec.label);
+                    normalized_label_text::<512>("toolLabel", clean.as_ref()).expect("spec label")
+                });
+                let locations = map_locations(&spec.paths, resources)?;
+                let tracked = TrackedTool {
+                    row: turn_scoped_key(&ask.tool_call_id, None)?,
+                    state: ToolState::WaitingForApproval,
+                    category: spec.category,
+                    label: label.clone(),
+                    generic_label: generic && ask.title.is_none(),
+                    input_summary: command_input,
+                    output_summary: None,
+                    locations,
+                    execution: spec_execution(&spec),
+                };
+                if matches!(
+                    self.tools.insert(ask.tool_call_id.clone(), tracked),
+                    sage_acp_core::ToolInsertOutcome::ActiveCapReached
+                ) {
+                    return Ok(());
+                }
+                self.tools.set_pinned(&ask.tool_call_id, true);
+                (true, spec.category, label)
             };
-            if matches!(
-                self.tools.insert(ask.tool_call_id.clone(), tracked),
-                sage_acp_core::ToolInsertOutcome::ActiveCapReached
-            ) {
-                return Ok(());
-            }
-            self.tools.set_pinned(&ask.tool_call_id, true);
-            (true, spec.category, label)
-        };
 
         if emit_row {
             self.push_tool_event(&ask.tool_call_id, ItemLifecycle::Streaming, identity, out)?;
@@ -174,17 +172,12 @@ impl SdkTranslator {
             resources,
         );
 
-        let allow_once_option_id = ask
-            .options
-            .iter()
-            .find(|opt| opt.kind == PermissionOptionKind::AllowOnce)
-            .map(|opt| opt.id.clone());
-        let always: Vec<&PermissionChoice> = ask
-            .options
+        let allow_once_option_id = Some(ask.once.to_owned());
+        let always: Vec<&AlwaysChoice> = ask
+            .always
             .iter()
             .filter(|opt| {
-                opt.kind == PermissionOptionKind::AllowAlways
-                    && !opt.id.is_empty()
+                !opt.id.is_empty()
                     && opt.id.len() <= 64
                     && option_admitted(
                         &opt.id,
@@ -327,14 +320,14 @@ impl SdkTranslator {
 
     pub(in crate::sdk) fn resolve_withdrawn(
         &mut self,
-        withdrawal: &Withdrawal,
+        (wire_id, tool_goes_on): (&str, bool),
         identity: &TurnIds<'_>,
         denials: &mut BTreeMap<String, DenialRecord>,
         resources: &dyn ResourceMapper,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         let Some(record) = denials
-            .get_mut(&withdrawal.wire_id)
+            .get_mut(wire_id)
             .filter(|record| record.state == DenialState::Pending)
         else {
             return Ok(());
@@ -342,7 +335,7 @@ impl SdkTranslator {
         record.reply = PermissionReply::Cancelled;
         record.state = DenialState::Written;
         let tool_id = record.tool_id.clone();
-        if withdrawal.tool_goes_on {
+        if tool_goes_on {
             self.tool_running_update(&tool_id, identity, out)?;
         } else {
             out.extend(self.settle_tool_permission(
@@ -353,7 +346,7 @@ impl SdkTranslator {
                 resources,
             )?);
         }
-        let request_id = ExternalId::new("permissionRequest", &withdrawal.wire_id).or_frame()?;
+        let request_id = ExternalId::new("permissionRequest", wire_id).or_frame()?;
         out.push(AdapterEvent::PermissionResolved {
             turn_id: identity.turn_id()?,
             external_request_id: request_id,
