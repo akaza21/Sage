@@ -183,18 +183,15 @@ impl NativeRpcIntent {
     }
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GoalState {
     Unsupported,
     Offline,
-    #[default]
     Loading,
     Unavailable,
     NoGoal,
-    Goal {
-        snapshot: GoalSnapshot,
-    },
+    Goal { snapshot: GoalSnapshot },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -222,10 +219,18 @@ pub enum GoalStatus {
     Complete,
 }
 
-#[derive(Default)]
 pub struct ReportedGoal {
     live: bool,
     state: GoalState,
+}
+
+impl Default for ReportedGoal {
+    fn default() -> Self {
+        Self {
+            live: false,
+            state: GoalState::Loading,
+        }
+    }
 }
 
 #[derive(Default)]
