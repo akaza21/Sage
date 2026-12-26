@@ -247,6 +247,42 @@ fn same_line_and_column(
     new_text.floor_char_boundary(target)
 }
 
+fn common_suffix_len_chunks<'a>(
+    mut old_chunks: impl Iterator<Item = &'a str>,
+    mut new_chunks: impl Iterator<Item = &'a str>,
+    max_end: usize,
+) -> usize {
+    let mut same = 0usize;
+    let mut ob = old_chunks.next().unwrap_or("").as_bytes();
+    let mut nb = new_chunks.next().unwrap_or("").as_bytes();
+    while same < max_end && !ob.is_empty() && !nb.is_empty() {
+        let step = ob.len().min(nb.len()).min(max_end - same);
+        let o_tail = &ob[ob.len() - step..];
+        let n_tail = &nb[nb.len() - step..];
+        if o_tail == n_tail {
+            same += step;
+            ob = &ob[..ob.len() - step];
+            nb = &nb[..nb.len() - step];
+            if ob.is_empty() {
+                ob = old_chunks.next().unwrap_or("").as_bytes();
+            }
+            if nb.is_empty() {
+                nb = new_chunks.next().unwrap_or("").as_bytes();
+            }
+        } else {
+            let diff = o_tail
+                .iter()
+                .rev()
+                .zip(n_tail.iter().rev())
+                .position(|(a, b)| a != b)
+                .unwrap_or(step);
+            same += diff;
+            break;
+        }
+    }
+    same
+}
+
 pub(super) fn changed_ranges_rope(old: &Rope, new: &Rope) -> (Range<usize>, Range<usize>) {
     let mut start = 0usize;
     let mut old_chunks = old.chunks();
@@ -286,18 +322,14 @@ pub(super) fn changed_ranges_rope(old: &Rope, new: &Rope) -> (Range<usize>, Rang
         .floor_char_boundary(start)
         .min(new.floor_char_boundary(start));
     let max_end = (old.len() - start).min(new.len() - start);
-    let mut same_end = 0usize;
-    for (a, b) in old
-        .chars_at(old.len())
-        .reversed()
-        .zip(new.chars_at(new.len()).reversed())
-    {
-        let len = a.len_utf8();
-        if a != b || same_end + len > max_end {
-            break;
-        }
-        same_end += len;
-    }
+    let same_end = common_suffix_len_chunks(
+        old.chunks_at(old.len()).0.reversed(),
+        new.chunks_at(new.len()).0.reversed(),
+        max_end,
+    );
+    let old_end = old.ceil_char_boundary(old.len() - same_end);
+    let new_end = new.ceil_char_boundary(new.len() - same_end);
+    let same_end = (old.len() - old_end).min(new.len() - new_end);
     (start..old.len() - same_end, start..new.len() - same_end)
 }
 
@@ -327,17 +359,16 @@ pub(super) fn changed_ranges_str_rope(old: &str, new: &Rope) -> (Range<usize>, R
     }
     let start = start.min(new.floor_char_boundary(start));
     let max_end = (old.len() - start).min(new.len() - start);
-    let mut same_end = 0usize;
-    for (a, b) in old[start..]
-        .chars()
-        .rev()
-        .zip(new.chars_at(new.len()).reversed())
-    {
-        let len = a.len_utf8();
-        if a != b || same_end + len > max_end {
-            break;
-        }
-        same_end += len;
+    let same_end = common_suffix_len_chunks(
+        std::iter::once(&old[start..]),
+        new.chunks_at(new.len()).0.reversed(),
+        max_end,
+    );
+    let mut old_end = old.len() - same_end;
+    while old_end < old.len() && !old.is_char_boundary(old_end) {
+        old_end += 1;
     }
+    let new_end = new.ceil_char_boundary(new.len() - same_end);
+    let same_end = (old.len() - old_end).min(new.len() - new_end);
     (start..old.len() - same_end, start..new.len() - same_end)
 }

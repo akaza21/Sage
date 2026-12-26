@@ -1,6 +1,8 @@
 //! What the saved editor options mean for the code on screen.
 
 use std::cell::RefCell;
+use std::hash::{Hash as _, Hasher as _};
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use gpui::{
@@ -126,7 +128,74 @@ pub(super) fn rope_eq_str(rope: &Rope, other: &str) -> bool {
     offset == other.len()
 }
 
-pub(super) fn inspect_rope_large_file(rope: &Rope, hint_max_line: usize) -> LargeFileProfile {
+pub(super) fn inspect_rope_after_edit(
+    new_rope: &Rope,
+    new_range: Option<&Range<usize>>,
+    prev: LargeFileProfile,
+) -> LargeFileProfile {
+    let total_bytes = new_rope.len();
+    if total_bytes <= LARGE_FILE_DISABLE_HIGHLIGHT_BYTES {
+        return LargeFileProfile::inspect_chunks(new_rope.chunks(), total_bytes);
+    }
+    let mut max_line = prev.max_line_bytes;
+    if let Some(new_range) = new_range {
+        let start_line = new_rope.offset_to_point(new_range.start).row;
+        let end_line = new_rope.offset_to_point(new_range.end).row;
+        for row in start_line..=end_line.min(new_rope.lines_len().saturating_sub(1)) {
+            max_line = max_line.max(new_rope.slice_line(row).len());
+        }
+    }
+    inspect_rope_large_file(new_rope, max_line)
+}
+
+const LARGE_ROPE_HASH_WINDOW_BYTES: usize = 16 * 1024;
+
+fn hash_rope_window(rope: &Rope, start: usize, hasher: &mut impl Hasher) {
+    let end = start
+        .saturating_add(LARGE_ROPE_HASH_WINDOW_BYTES)
+        .min(rope.len());
+    if start >= end {
+        return;
+    }
+    let (chunks, chunk_start) = rope.chunks_at(start);
+    let (mut skip, mut left) = (start - chunk_start, end - start);
+    for chunk in chunks {
+        let bytes = &chunk.as_bytes()[std::mem::take(&mut skip)..];
+        let take = bytes.len().min(left);
+        bytes[..take].hash(hasher);
+        left -= take;
+        if left == 0 {
+            break;
+        }
+    }
+}
+
+pub(super) fn hash_rope(rope: &Rope) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let len = rope.len();
+    len.hash(&mut hasher);
+    if len <= LARGE_FILE_DISABLE_HIGHLIGHT_BYTES {
+        for chunk in rope.chunks() {
+            chunk.as_bytes().hash(&mut hasher);
+        }
+    } else {
+        rope.lines_len().hash(&mut hasher);
+        hash_rope_window(rope, 0, &mut hasher);
+        hash_rope_window(
+            rope,
+            (len / 2).saturating_sub(LARGE_ROPE_HASH_WINDOW_BYTES / 2),
+            &mut hasher,
+        );
+        hash_rope_window(
+            rope,
+            len.saturating_sub(LARGE_ROPE_HASH_WINDOW_BYTES),
+            &mut hasher,
+        );
+    }
+    hasher.finish()
+}
+
+fn inspect_rope_large_file(rope: &Rope, hint_max_line: usize) -> LargeFileProfile {
     let total_bytes = rope.len();
     let lines = rope.lines_len();
     let mut max_line = hint_max_line;

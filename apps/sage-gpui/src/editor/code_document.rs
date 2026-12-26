@@ -17,10 +17,12 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::active_code::resolve_doc_target;
 use super::code_options::{
-    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_and_chunk_display, rope_eq_str,
+    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_and_chunk_display, inspect_rope_after_edit,
+    rope_eq_str,
 };
 use super::code_tab::CodeTabView;
-use super::code_tab_state::{HistoryUpdate, TabUndoHistory, inspect_rope_after_edit};
+use super::code_tab_follow::changed_ranges_rope;
+use super::code_tab_state::{HistoryUpdate, TabUndoHistory};
 use super::symbols::DocumentSymbol;
 pub(crate) use super::symbols::lsp_bridge::definitions::FileChange;
 pub(super) use super::symbols::lsp_bridge::definitions::{
@@ -311,12 +313,15 @@ impl CodeDocument {
         if self.loading || self.is_edit_locked() {
             return;
         }
-        match history {
-            HistoryUpdate::Record => self.undo_history.record_edit(&self.text.0, &text),
-            HistoryUpdate::Live(op) => self.undo_history.on_live_replay(op, &self.text.0, &text),
-            HistoryUpdate::None => {}
+        let ranges = (history != HistoryUpdate::None
+            || text.len() > LARGE_FILE_DISABLE_HIGHLIGHT_BYTES)
+            .then(|| changed_ranges_rope(&self.text.0, &text));
+        self.large_file =
+            inspect_rope_after_edit(&text, ranges.as_ref().map(|r| &r.1), self.large_file);
+        if let Some(ranges) = ranges {
+            self.undo_history
+                .apply_update(history, &self.text.0, &text, ranges);
         }
-        self.large_file = inspect_rope_after_edit(&self.text.0, &text, self.large_file);
         self.text = DocumentRope(text);
         self.loaded_shared = None;
         self.display_override = self.large_file.chunked_single_line.then(|| {

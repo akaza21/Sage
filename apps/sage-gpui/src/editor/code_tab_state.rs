@@ -1,6 +1,5 @@
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
-use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -9,11 +8,10 @@ use gpui_component::Rope;
 use gpui_component::input::{
     EditorState, MoveDown, MovePageDown, MovePageUp, MoveUp, Redo, RopeExt as _, Undo,
 };
-use sage_editor::{LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, LargeFileProfile};
 
 use crate::state::ActiveOverlay;
 
-use super::code_tab_follow::changed_ranges_rope;
+use super::code_options::hash_rope;
 use super::code_tab_keys::{
     CloseFindBar, FindInFile, FindNext, FindPrevious, GoToLine, GoToSymbol, ReplaceAllInFile,
     ReplaceInFile, SaveFile,
@@ -99,8 +97,26 @@ impl TabUndoHistory {
         self.coalesce_open = false;
     }
 
-    pub(super) fn record_edit(&mut self, old_rope: &Rope, new_rope: &Rope) {
-        let (old_range, new_range) = changed_ranges_rope(old_rope, new_rope);
+    pub(super) fn apply_update(
+        &mut self,
+        history: HistoryUpdate,
+        old_rope: &Rope,
+        new_rope: &Rope,
+        ranges: (Range<usize>, Range<usize>),
+    ) {
+        match history {
+            HistoryUpdate::Record => self.record_edit(old_rope, new_rope, ranges),
+            HistoryUpdate::Live(op) => self.on_live_replay(op, old_rope, new_rope, ranges),
+            HistoryUpdate::None => {}
+        }
+    }
+
+    pub(super) fn record_edit(
+        &mut self,
+        old_rope: &Rope,
+        new_rope: &Rope,
+        (old_range, new_range): (Range<usize>, Range<usize>),
+    ) {
         if old_range.is_empty() && new_range.is_empty() {
             return;
         }
@@ -141,9 +157,14 @@ impl TabUndoHistory {
         self.tip_hash = Some(hash_rope(new_rope));
     }
 
-    pub(super) fn on_live_replay(&mut self, op: LiveHistoryOp, old_rope: &Rope, new_rope: &Rope) {
+    pub(super) fn on_live_replay(
+        &mut self,
+        op: LiveHistoryOp,
+        old_rope: &Rope,
+        new_rope: &Rope,
+        (old_range, new_range): (Range<usize>, Range<usize>),
+    ) {
         self.coalesce_open = false;
-        let (old_range, new_range) = changed_ranges_rope(old_rope, new_rope);
         if old_range.is_empty() && new_range.is_empty() {
             return;
         }
@@ -317,28 +338,6 @@ impl ParkedUndoMap {
     }
 }
 
-pub(super) fn inspect_rope_after_edit(
-    old_rope: &Rope,
-    new_rope: &Rope,
-    prev: LargeFileProfile,
-) -> LargeFileProfile {
-    let total_bytes = new_rope.len();
-    if total_bytes <= LARGE_FILE_DISABLE_HIGHLIGHT_BYTES {
-        return LargeFileProfile::inspect_chunks(new_rope.chunks(), total_bytes);
-    }
-    let (_, new_range) = changed_ranges_rope(old_rope, new_rope);
-    let start_line = new_rope.offset_to_point(new_range.start).row;
-    let end_line = new_rope.offset_to_point(new_range.end).row;
-    let mut max_line = prev.max_line_bytes;
-    for row in start_line..=end_line.min(new_rope.lines_len().saturating_sub(1)) {
-        let len = new_rope.slice_line(row).len();
-        if len > max_line {
-            max_line = len;
-        }
-    }
-    super::code_options::inspect_rope_large_file(new_rope, max_line)
-}
-
 pub(super) fn bind_code_tab_actions<V: CodeTabActions>(
     div: Div,
     can_replace: bool,
@@ -417,13 +416,4 @@ pub(super) fn apply_parked_to_editor(
         ed.set_selected_range(pos..pos, cx);
         ed.set_scroll_y_f64(scroll, cx);
     });
-}
-
-fn hash_rope(rope: &Rope) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    rope.len().hash(&mut hasher);
-    for chunk in rope.chunks() {
-        chunk.as_bytes().hash(&mut hasher);
-    }
-    hasher.finish()
 }

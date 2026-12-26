@@ -274,6 +274,7 @@ impl CodeDocument {
                 let saved_text = SharedString::from(saved.document.buffer.content);
                 if saved_edit_seq == self.edit_seq && !rope_eq_str(&self.text, &saved_text) {
                     self.text = DocumentRope(Rope::from(saved_text.as_ref()));
+                    self.undo_history.validate_or_clear(&self.text.0);
                     self.loaded_shared = Some(saved_text.clone());
                     self.content_revision = self.content_revision.wrapping_add(1);
                     cx.emit(DocumentEvent::Edited {
