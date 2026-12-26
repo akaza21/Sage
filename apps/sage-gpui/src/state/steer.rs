@@ -5,7 +5,6 @@ mod message_box;
 use gpui::Context;
 use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
 use sage_acp_store::{AcpChatPage, ItemContent};
-use sage_domain::chat::WorkbenchWindowMode;
 
 use super::{PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
