@@ -15,8 +15,7 @@ use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 use sage_workbench_store::ProjectRegistryStore;
 
 use crate::service::{
-    AcpService, ChatRuntimeRelease, CodexSessionError, SessionDispatchError,
-    explicit_close_deadline,
+    AcpService, CodexSessionError, SessionDispatchError, explicit_close_deadline,
     project_roots::ProjectRoots,
     registry::{AdmittedBindingRecord, BindingProjectRoot},
 };
@@ -129,31 +128,37 @@ impl AcpService {
             )
             .await
         {
-            let error = match release {
-                ChatRuntimeRelease::TurnRunning => CodexSessionError::PromptRefused(
-                    "Stop the running turn before changing access mode.",
-                ),
-                ChatRuntimeRelease::LaneBusy
-                | ChatRuntimeRelease::ControlRunning
-                | ChatRuntimeRelease::Unsettled => CodexSessionError::Recovery,
-            };
+            let error = super::release_refusal(
+                release,
+                "Stop the running turn before changing access mode.",
+            );
             return Err(SessionDispatchError::Operation(error));
         }
-        let admitted = self
-            .resolve_session_binding(binding_id)
-            .map_err(|_| SessionDispatchError::Binding)?;
-        let project_root = match project_root {
-            Some(root) => root,
-            None => resolve_project_root(
-                &self.database,
-                &admitted,
-                &owner.project_id,
-                project_generation,
-            )?,
-        };
+        let (admitted, project_root) =
+            self.admit_for_access(binding_id, &owner, project_generation, project_root)?;
         let pre_rev = fresh_projection_revision(&self.database, &owner.project_id, &owner.chat_id)?;
         self.activate_with_access(admitted, owner, pre_rev, project_root, want_full_access)
             .await
+    }
+
+    fn admit_for_access(
+        &self,
+        binding_id: &BindingId,
+        owner: &RuntimeOwner,
+        generation: ProjectGeneration,
+        project_root: Option<BindingProjectRoot>,
+    ) -> Result<(AdmittedBindingRecord<'_>, BindingProjectRoot), SessionDispatchError> {
+        let admitted = self
+            .resolve_session_binding(binding_id)
+            .map_err(|_| SessionDispatchError::Binding)?;
+        let roots = DatabaseProjectRoots {
+            project_id: &owner.project_id,
+            generation,
+        };
+        let project_root = project_root
+            .map_or_else(|| admitted.project_root(&self.database, &roots), Ok)
+            .map_err(|_| SessionDispatchError::Operation(CodexSessionError::Intent))?;
+        Ok((admitted, project_root))
     }
 
     async fn activate_with_access(
@@ -194,16 +199,10 @@ impl AcpService {
         want_full_access: bool,
         project_root: Option<BindingProjectRoot>,
     ) -> Result<RuntimeOwner, SessionDispatchError> {
-        let prior_model_id = sage_acp_store::durable_session_row(
-            &self.database,
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-        )
-        .ok()
-        .flatten()
-        .and_then(|row| row.model_id)
-        .and_then(|model| ModelId::new("modelId", model).ok());
+        let prior_model_id = super::load_durable_session(&self.database, &owner)
+            .ok()
+            .and_then(|row| row.model_id)
+            .and_then(|model| ModelId::new("modelId", model).ok());
         let close_rev =
             fresh_projection_revision(&self.database, &owner.project_id, &owner.chat_id)?;
         let close_cmd = CloseSessionCommand {
@@ -214,18 +213,8 @@ impl AcpService {
         };
         sage_core::blocking::in_place(|| self.close_session(close_cmd))
             .map_err(SessionDispatchError::Operation)?;
-        let admitted_start = self
-            .resolve_session_binding(binding_id)
-            .map_err(|_| SessionDispatchError::Binding)?;
-        let project_root = match project_root {
-            Some(root) => root,
-            None => resolve_project_root(
-                &self.database,
-                &admitted_start,
-                &owner.project_id,
-                project_generation,
-            )?,
-        };
+        let (admitted_start, project_root) =
+            self.admit_for_access(binding_id, &owner, project_generation, project_root)?;
         let model_id =
             prior_model_id.filter(|model| admitted_start.accepts_launch_model(model.as_str()));
         let canonical_binding = BindingId::new("bindingId", admitted_start.binding_id())
@@ -290,21 +279,6 @@ impl AcpService {
         }
         Ok(intent)
     }
-}
-
-fn resolve_project_root(
-    database: &Database,
-    admitted: &crate::service::registry::AdmittedBindingRecord<'_>,
-    project_id: &SageProjectId,
-    generation: ProjectGeneration,
-) -> Result<BindingProjectRoot, SessionDispatchError> {
-    let roots = DatabaseProjectRoots {
-        project_id,
-        generation,
-    };
-    admitted
-        .project_root(database, &roots)
-        .map_err(|_| SessionDispatchError::Operation(CodexSessionError::Intent))
 }
 
 fn fresh_projection_revision(

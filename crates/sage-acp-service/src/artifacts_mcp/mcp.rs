@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
 use sage_acp_core::{
-    ARTIFACT_MCP_FRAME_BYTES, ArtifactKindDto, ArtifactRecordDto, ArtifactSummaryDto,
-    ArtifactToolError, JsonRpcEnvelope,
+    ARTIFACT_MCP_FRAME_BYTES, ArtifactToolError, JsonRpcEnvelope, canonical_artifact_tool_name,
 };
-use sage_core::artifacts::{MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES};
+use sage_core::artifacts::{
+    ArtifactKind, ArtifactRecord, ArtifactSummary, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES,
+    MAX_TITLE_BYTES,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -83,7 +85,7 @@ pub struct SavedArtifact {
     pub id: String,
     pub version: i64,
     pub title: String,
-    pub kind: ArtifactKindDto,
+    pub kind: ArtifactKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     pub summary: String,
@@ -99,9 +101,9 @@ pub trait ArtifactsMcpPort: Send + Sync + 'static {
     fn update_artifact(&self, args: UpdateArtifactArgs)
     -> Result<SavedArtifact, ArtifactToolError>;
     fn patch_artifact(&self, args: PatchArtifactArgs) -> Result<SavedArtifact, ArtifactToolError>;
-    fn list_artifacts(&self) -> Result<Vec<ArtifactSummaryDto>, ArtifactToolError>;
-    fn read_artifact(&self, args: ReadArtifactArgs)
-    -> Result<ArtifactRecordDto, ArtifactToolError>;
+    fn write_refused(&self) {}
+    fn list_artifacts(&self) -> Result<Vec<ArtifactSummary>, ArtifactToolError>;
+    fn read_artifact(&self, args: ReadArtifactArgs) -> Result<ArtifactRecord, ArtifactToolError>;
 }
 
 pub fn artifacts_mcp_tools() -> Vec<Value> {
@@ -251,7 +253,7 @@ pub(super) fn call_artifact_tool(
     name: &str,
     args: Value,
 ) -> Result<Value, ArtifactToolError> {
-    match name {
+    let answer = match name {
         "sage_create_artifact" => decode_tool(args, |a| port.create_artifact(a)),
         "sage_update_artifact" => decode_tool(args, |a| port.update_artifact(a)),
         "sage_patch_artifact" => decode_tool(args, |a| port.patch_artifact(a)),
@@ -263,7 +265,11 @@ pub(super) fn call_artifact_tool(
         _ => Err(ArtifactToolError::InvalidParams(format!(
             "Unknown tool: {name}"
         ))),
+    };
+    if answer.is_err() && canonical_artifact_tool_name(name).is_some() {
+        port.write_refused();
     }
+    answer
 }
 
 fn decode_tool<A: for<'de> Deserialize<'de>, T: Serialize>(

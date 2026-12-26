@@ -29,6 +29,7 @@ pub use self::turn_ops::build_command_prompt;
 pub use self::worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 mod external_vault;
 mod git;
+mod live_config;
 mod lsp;
 mod model_discovery;
 pub(crate) mod new_session;
@@ -75,8 +76,7 @@ use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
 use sage_resource_monitor::{ResourceMonitor, ResourceSnapshot};
 use sage_terminal::TerminalSessionPort;
-use sage_workbench_store::{ProjectRegistryStore, SettingsStore, SideChatStore, WorkbenchStore};
-use sage_workspace::Workspace;
+use sage_workbench_store::{SettingsStore, SideChatStore, WorkbenchStore};
 use tokio::sync::broadcast;
 
 pub use passwords::{
@@ -104,6 +104,7 @@ pub enum BackendEvent {
         project_id: String,
         chat_id: String,
     },
+    ArtifactsNotice(sage_acp_service::ArtifactsNotice),
     SubthreadsChanged {
         project_id: String,
         parent_chat_id: String,
@@ -123,9 +124,9 @@ pub enum BackendEvent {
     RepoStateChanged {
         project_id: Option<String>,
     },
-    QuotaUpdated(sage_acp_service::ProviderUsageSummaryDto),
+    QuotaUpdated(sage_db::provider_usage::ProviderUsageSummary),
     QuotaProbeFinished {
-        summary: Option<sage_acp_service::ProviderUsageSummaryDto>,
+        summary: Option<sage_db::provider_usage::ProviderUsageSummary>,
         error: Option<String>,
     },
     VoiceProgress(VoiceProgressDto),
@@ -163,6 +164,10 @@ pub enum BackendEvent {
 }
 
 use self::event_batch::GpuiProjectionSink;
+
+fn invalid_request(err: impl std::fmt::Display) -> AppError {
+    AppError::InvalidRequest(err.to_string())
+}
 
 /// Shared, thread-safe handle to all Sage backend engines.
 #[derive(Clone)]
@@ -268,7 +273,7 @@ impl BackendRuntime {
                 title_settings: Some(Arc::new(move || title_settings.title_preferences().ok())),
             },
         )
-        .map_err(|_| AppError::InvalidRequest("bounded ACP restart recovery failed".into()))?;
+        .map_err(|_| invalid_request("bounded ACP restart recovery failed; history preserved"))?;
         artifacts::wire_artifacts_mcp(&acp, &events);
         acp.acknowledge_projection_bootstrap();
         sage_acp_service::configure_antigravity_models_cache_path(
@@ -399,27 +404,5 @@ impl BackendRuntime {
 
     pub fn sample_resources(&self) -> ResourceSnapshot {
         lock(&self.inner.resource_monitor).sample()
-    }
-
-    pub fn workspace_for_root(&self, pid: &str, rid: &str) -> AppResult<Workspace> {
-        self.open_root(pid, Some(rid))
-    }
-    pub fn primary_workspace(&self, pid: &str) -> AppResult<Workspace> {
-        self.open_root(pid, None)
-    }
-    fn open_root(&self, pid: &str, rid: Option<&str>) -> AppResult<Workspace> {
-        let m = if rid.is_some() {
-            "root does not belong to project"
-        } else {
-            "project has no roots"
-        };
-        let r = self
-            .inner
-            .database
-            .root_records(pid)?
-            .into_iter()
-            .find(|r| rid.is_none_or(|id| r.id == id))
-            .ok_or_else(|| AppError::InvalidRequest(m.into()))?;
-        Workspace::open(pid, &r.id, Path::new(&r.absolute_path))
     }
 }

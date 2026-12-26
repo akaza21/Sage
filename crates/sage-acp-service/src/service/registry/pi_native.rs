@@ -8,25 +8,20 @@ use sage_binding_pi::{
 };
 
 use super::{
-    Admission, AdmittedBinding, AuthProvider, BindingProjectRoot, BindingRecord, ModelProvider,
-    RegistryAdmissionUnavailable, RootPolicy,
+    Admission, AdmittedBinding, BindingProjectRoot, BindingRecord, RegistryAdmissionUnavailable,
+    RootPolicy,
 };
 
 pub(super) fn record(registration: Arc<PiBindingRegistration>) -> BindingRecord {
     BindingRecord {
-        harness_id: "pi",
-        binding_id: PI_BINDING_ID,
-        wire: None,
-        root_policy: RootPolicy::Pi,
-        session_operations_enabled: true,
-        admission: Admission::PiNative(registration),
-        launch_factory,
-        supported_capabilities: capabilities,
-        turn_dispatch: crate::service::AcpService::send_session_turn,
-        cancel_dispatch: crate::service::AcpService::cancel_session_turn,
         launch_effort: Some(sage_binding_pi::launch_effort_option),
-        model_provider: ModelProvider::NoAccountModels,
-        auth_provider: AuthProvider::None,
+        ..BindingRecord::new(
+            ("pi", PI_BINDING_ID),
+            RootPolicy::Pi,
+            Admission::PiNative(registration),
+            launch_factory,
+            capabilities,
+        )
     }
 }
 

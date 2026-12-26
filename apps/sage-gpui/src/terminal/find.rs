@@ -1,9 +1,8 @@
-//! Bounded find-in-terminal search (`Ctrl+Shift+F`) over grid + scrollback (`T8`).
+use std::time::Duration;
 
 use alacritty_terminal::Term;
 use alacritty_terminal::grid::{Dimensions as _, Scroll};
-use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::Flags as CellFlags;
+use alacritty_terminal::index::Line;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     Styled as _, div, px,
@@ -14,10 +13,12 @@ use gpui_component::{IconName, Sizable as _, h_flex};
 use crate::theme::SagePalette;
 
 use super::TerminalDock;
+use super::cells::line_text;
 use super::events::TerminalEventListener;
 use crate::ui::{ghost_icon_button, tinted_icon, words};
 
 const MAX_FIND_MATCHES: usize = 512;
+const REFRESH_PAUSE: Duration = Duration::from_millis(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalFindMatch {
@@ -25,76 +26,36 @@ pub struct TerminalFindMatch {
     pub start_col: usize,
     pub end_col: usize,
 }
-
-/// Finds up to `MAX_FIND_MATCHES` case-insensitive occurrences of `query` across scrollback
-/// and visible grid lines.
-pub fn find_in_terminal(term: &Term<TerminalEventListener>, query: &str) -> Vec<TerminalFindMatch> {
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
+fn find_in_terminal(term: &Term<TerminalEventListener>, query: &str) -> Vec<TerminalFindMatch> {
+    let wanted: Vec<char> = query.trim().to_lowercase().chars().collect();
+    if wanted.is_empty() {
         return Vec::new();
     }
-    let needle_chars: Vec<char> = needle.chars().collect();
-    let needle_len = needle_chars.len();
     let grid = term.grid();
-    let cols = grid.columns();
-    let topmost = grid.topmost_line().0;
-    let bottommost = grid.bottommost_line().0;
-
-    let mut matches = Vec::new();
-    let mut chars: Vec<(usize, char)> = Vec::with_capacity(cols);
-    for line_num in topmost..=bottommost {
-        if matches.len() >= MAX_FIND_MATCHES {
-            break;
-        }
-        let row = &grid[Line(line_num)];
+    let (mut matches, mut chars) = (Vec::new(), Vec::with_capacity(grid.columns()));
+    for line in grid.topmost_line().0..=grid.bottommost_line().0 {
         chars.clear();
-        for col in 0..cols {
-            let cell = &row[Column(col)];
-            if cell.flags.contains(CellFlags::WIDE_CHAR_SPACER) {
+        for (col, ch) in line_text(term, Line(line)) {
+            chars.extend(ch.to_lowercase().map(|ch| (col, ch)));
+        }
+        let mut rest = chars.as_slice();
+        while let Some(found) = rest.get(..wanted.len()) {
+            if !found.iter().map(|(_, ch)| ch).eq(&wanted) {
+                rest = &rest[1..];
                 continue;
             }
-            let ch = if cell.c == '\0' { ' ' } else { cell.c };
-            for lc in ch.to_lowercase() {
-                chars.push((col, lc));
+            matches.push(TerminalFindMatch {
+                line,
+                start_col: found[0].0,
+                end_col: found[wanted.len() - 1].0 + 1,
+            });
+            if matches.len() == MAX_FIND_MATCHES {
+                return matches;
             }
-        }
-        if chars.len() < needle_len {
-            continue;
-        }
-        let mut i = 0;
-        while i + needle_len <= chars.len() {
-            if (0..needle_len).all(|k| chars[i + k].1 == needle_chars[k]) {
-                let start_col = chars[i].0;
-                let end_col = chars[i + needle_len - 1].0 + 1;
-                matches.push(TerminalFindMatch {
-                    line: line_num,
-                    start_col,
-                    end_col,
-                });
-                if matches.len() >= MAX_FIND_MATCHES {
-                    break;
-                }
-                i += needle_len;
-            } else {
-                i += 1;
-            }
+            rest = &rest[wanted.len()..];
         }
     }
     matches
-}
-
-/// Scrolls the terminal display so `target_line` is visible near the middle of the viewport.
-pub fn scroll_to_find_line(term: &mut Term<TerminalEventListener>, target_line: i32) {
-    let grid = term.grid();
-    let screen_lines = grid.screen_lines() as i32;
-    let history = grid.history_size() as i32;
-    let desired_row = screen_lines / 2;
-    let desired_offset = (desired_row - target_line).clamp(0, history);
-    let current_offset = grid.display_offset() as i32;
-    let delta = desired_offset - current_offset;
-    if delta != 0 {
-        term.scroll_display(Scroll::Delta(delta));
-    }
 }
 
 impl TerminalDock {
@@ -108,75 +69,72 @@ impl TerminalDock {
 
     pub(super) fn close_find(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         self.find_open = false;
-        self.find_matches.clear();
-        self.find_active_idx = 0;
+        self.forget_matches();
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
+    pub(super) fn forget_matches(&mut self) {
+        self.find_matches.clear();
+        self.find_active_idx = 0;
+    }
+
     pub(super) fn refresh_find_matches(&mut self, scroll_to_first: bool, cx: &mut Context<Self>) {
-        let query = self.find_input.read(cx).value().to_string();
-        self.find_matches = self
-            .active_tab()
-            .map(|tab| find_in_terminal(&tab.term, &query))
-            .unwrap_or_default();
-        if self.find_matches.is_empty()
-            || scroll_to_first
-            || self.find_active_idx >= self.find_matches.len()
-        {
+        let query = self.find_input.read(cx).value();
+        let tab = self.active_tab();
+        self.find_matches = tab.map_or_else(Vec::new, |tab| find_in_terminal(&tab.term, &query));
+        if scroll_to_first || self.find_active_idx >= self.find_matches.len() {
             self.find_active_idx = 0;
         }
-        if scroll_to_first
-            && let Some(first) = self.find_matches.first().copied()
-            && let Some(tab) = self.active_tab_mut()
-        {
-            scroll_to_find_line(&mut tab.term, first.line);
+        if scroll_to_first {
+            self.show_active_match();
         }
         cx.notify();
     }
 
-    /// Max-wait 120ms coalesced refresh so continuous PTY output never starves Find updates (`A6`).
+    fn show_active_match(&mut self) {
+        if let Some(found) = self.find_matches.get(self.find_active_idx).copied()
+            && let Some(tab) = self.active_tab_mut()
+        {
+            let grid = tab.term.grid();
+            let middle = grid.screen_lines() as i32 / 2;
+            let offset = (middle - found.line).clamp(0, grid.history_size() as i32);
+            let by = offset - grid.display_offset() as i32;
+            tab.term.scroll_display(Scroll::Delta(by));
+        }
+    }
+
     pub(super) fn schedule_find_refresh(&mut self, cx: &mut Context<Self>) {
         if !self.find_open || self.find_refresh_pending {
             return;
         }
         self.find_refresh_pending = true;
-        cx.spawn(async move |weak, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(120))
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                this.find_refresh_pending = false;
-                if this.find_open {
-                    this.refresh_find_matches(false, cx);
+        cx.spawn(async move |dock, cx| {
+            cx.background_executor().timer(REFRESH_PAUSE).await;
+            dock.update(cx, |dock, cx| {
+                dock.find_refresh_pending = false;
+                if dock.find_open {
+                    dock.refresh_find_matches(false, cx);
                 }
-            });
+            })
+            .ok();
         })
         .detach();
     }
 
     pub(super) fn step_find_match(&mut self, delta: isize, cx: &mut Context<Self>) {
         let total = self.find_matches.len();
-        if total == 0 {
-            return;
+        if total > 0 {
+            let next = self.find_active_idx as isize + delta;
+            self.find_active_idx = next.rem_euclid(total as isize) as usize;
+            self.show_active_match();
+            cx.notify();
         }
-        let next = (self.find_active_idx as isize + delta).rem_euclid(total as isize) as usize;
-        self.find_active_idx = next;
-        let line = self.find_matches[next].line;
-        if let Some(tab) = self.active_tab_mut() {
-            scroll_to_find_line(&mut tab.term, line);
-        }
-        cx.notify();
     }
 
-    pub(crate) fn reorder_tab_by_id(
-        &mut self,
-        from_tab_id: usize,
-        to_tab_id: usize,
-        cx: &mut Context<Self>,
-    ) {
-        let key = self.active_project_key();
-        if self.registry.reorder_tab(&key, from_tab_id, to_tab_id) {
+    pub(crate) fn reorder_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        let project = self.active_project_key();
+        if self.registry.reorder_tab(&project, from, to) {
             cx.notify();
         }
     }
@@ -213,7 +171,6 @@ pub(super) fn render_find_bar(
         .h(px(32.0))
         .px(px(8.0))
         .gap(px(5.0))
-        .items_center()
         .rounded(px(8.0))
         .bg(palette.popover)
         .border_1()

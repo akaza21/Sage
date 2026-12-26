@@ -11,13 +11,13 @@ use super::ChatPane;
 use super::find_registry::{RenderedFindRegistry, count_text_view_find_matches};
 use super::header::FindMatch;
 use super::md_preprocess::preprocess_chat_markdown;
-use super::selectable_md::{ChatScopeSlot, SelectionScope};
+use super::selectable_md::SelectionScope;
 use super::user_bubble_body::count_user_bubble_find_matches;
 use crate::mermaid::{MarkdownSegment, may_contain_diagram, needs_segments, split_mermaid_blocks};
 
 pub(super) fn register_chat_find_invalidator(slot_tag: &str, cx: &mut gpui::Context<ChatPane>) {
     let weak = cx.weak_entity();
-    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
+    let scope = SelectionScope::chat(slot_tag);
     RenderedFindRegistry::set_invalidator(
         scope,
         std::rc::Rc::new(move |cx| {

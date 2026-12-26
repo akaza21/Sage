@@ -1,375 +1,292 @@
-use std::sync::Arc;
-
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_db::database::Database;
 use sage_workbench_store::{
-    SubthreadState, SubthreadTransition, WaitReason, WakeMode, cancel_descendants_in_store,
-    cancel_subthread_cascade, get_delegated_subthread, move_subthread,
+    DelegatedSubthreadSummary, SubthreadState, SubthreadTransition, WaitReason, WakeMode,
+    cancel_descendants_in_store, cancel_subthread_cascade, get_delegated_subthread, move_subthread,
 };
-use tokio::time::Instant;
 
 use super::runner::{
-    ChildOwnerRef, ChildRunner, ChildSteerRequest, ChildTurnRequest, DispatchMode, DispatchReceipt,
-    RunnerError,
+    ChildOwnerRef, ChildSteerRequest, ChildTurnRequest, DispatchMode, DispatchReceipt, RunnerError,
+    find_harness,
 };
-use super::supervisor_handle::{DelegationHandle, SupervisorCmd};
-use super::supervisor_turn::notify_parent_ui;
-use super::watchdog::WatchdogTracker;
+use super::spawn_approval::approve_spawn_in_store;
+use super::supervisor_handle::{DelegationHandle, DelegationSupervisor};
 use super::wire::{DelegationError, DelegationErrorCode};
 
-pub(super) struct DispatchOutcome {
-    pub parent_chat_id: String,
-    pub started: bool,
-    pub failed_and_wake: bool,
+pub(super) fn stored_access(raw: &str) -> SessionAccessMode {
+    SessionAccessMode::parse(raw).unwrap_or(SessionAccessMode::ReadOnly)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Internal supervisor dispatch helper with explicit clock instant"
-)]
-pub(super) fn dispatch_queued_child(
-    database: &Database,
-    runner: &dyn ChildRunner,
-    watchdog: &mut WatchdogTracker,
+pub(super) fn child_turn(
     project_id: &str,
-    child_chat_id: &str,
+    child: &DelegatedSubthreadSummary,
     prompt: String,
-    access_mode: SessionAccessMode,
-    now: Instant,
-) -> Option<DispatchOutcome> {
-    let summary = get_delegated_subthread(database, project_id, child_chat_id)
-        .ok()
-        .flatten()?;
-    if summary.state != SubthreadState::Queued || summary.wait_reason.is_some() {
-        return None;
-    }
-    // N8: claim the queued row atomically (Queued -> Starting, clearing initial_prompt)
-    // before invoking the runner, and use a deterministic intent id so re-dispatch
-    // can never start a duplicate first turn.
-    let claimed = move_subthread(
-        database,
-        project_id,
-        child_chat_id,
-        SubthreadTransition::new(&[SubthreadState::Queued], SubthreadState::Starting),
-    )
-    .is_ok_and(|parent| parent.is_some());
-    if !claimed {
-        return None;
-    }
-    let req = ChildTurnRequest {
+    client_intent_id: String,
+) -> ChildTurnRequest {
+    ChildTurnRequest {
         project_id: project_id.to_owned(),
-        chat_id: child_chat_id.to_owned(),
-        binding_id: summary.binding_id,
-        model_id: summary.model_id,
-        effort: summary.requested_effort,
-        access_mode: Some(access_mode),
+        chat_id: child.child_chat_id.clone(),
+        binding_id: child.binding_id.clone(),
+        model_id: child.model_id.clone(),
+        effort: child.requested_effort.clone(),
+        access_mode: Some(stored_access(&child.access_mode)),
         prompt,
-        client_intent_id: format!("spawn-{child_chat_id}"),
-    };
-    match runner.start_turn(req) {
-        Ok(_) => {
-            watchdog.track_running(project_id, child_chat_id, false, now);
-            Some(DispatchOutcome {
-                parent_chat_id: summary.parent_chat_id,
-                started: true,
-                failed_and_wake: false,
-            })
-        }
-        Err(_) => {
-            super::supervisor_queue::clear_child_queued_prompts(
-                database,
-                project_id,
-                child_chat_id,
-            );
-            let applied = move_subthread(
-                database,
-                project_id,
-                child_chat_id,
-                SubthreadTransition::new(&[SubthreadState::Starting], SubthreadState::Failed)
-                    .because(Some("harnessExited"))
-                    .settling(true),
-            )
-            .is_ok_and(|parent| parent.is_some());
-            applied.then_some(DispatchOutcome {
-                parent_chat_id: summary.parent_chat_id,
-                started: false,
-                failed_and_wake: summary.wake_mode == WakeMode::Always,
-            })
-        }
-    }
-}
-
-pub(super) struct SendMessageOp<'a> {
-    pub project_id: &'a str,
-    pub parent_chat_id: &'a str,
-    pub child_chat_id: &'a str,
-    pub prompt: String,
-    pub delivery: &'a str,
-    pub now: Instant,
-}
-
-pub(super) fn send_child_message(
-    database: &Database,
-    runner: Option<Arc<dyn ChildRunner>>,
-    watchdog: &mut WatchdogTracker,
-    op: SendMessageOp<'_>,
-) -> Result<(DispatchReceipt, bool), DelegationError> {
-    let SendMessageOp {
-        project_id,
-        parent_chat_id,
-        child_chat_id,
-        prompt,
-        delivery,
-        now,
-    } = op;
-    let summary = get_delegated_subthread(database, project_id, child_chat_id)
-        .map_err(|_| DelegationError::new(DelegationErrorCode::Internal, "Store read failed"))?
-        .filter(|s| s.parent_chat_id == parent_chat_id)
-        .ok_or_else(|| {
-            DelegationError::new(DelegationErrorCode::NotFound, "Sub-agent not found")
-        })?;
-    if summary.state == SubthreadState::Orphaned {
-        return Err(DelegationError::new(
-            DelegationErrorCode::Terminal,
-            "Cannot send to an orphaned sub-agent.",
-        ));
-    }
-    let runner = runner.ok_or_else(|| {
-        DelegationError::new(DelegationErrorCode::Internal, "Child runner unavailable")
-    })?;
-    let access_mode =
-        SessionAccessMode::parse(&summary.access_mode).unwrap_or(SessionAccessMode::ReadOnly);
-    let receipt_id = format!("rcpt-{}", uuid::Uuid::new_v4());
-    let turn_req = ChildTurnRequest {
-        project_id: project_id.to_owned(),
-        chat_id: child_chat_id.to_owned(),
-        binding_id: summary.binding_id.clone(),
-        model_id: summary.model_id.clone(),
-        effort: summary.requested_effort.clone(),
-        access_mode: Some(access_mode),
-        prompt: prompt.clone(),
-        client_intent_id: receipt_id.clone(),
-    };
-    let idle_for_new_turn = summary.state.is_settled()
-        || (summary.state == SubthreadState::Waiting
-            && summary.wait_reason == Some(WaitReason::Input));
-    let result = match delivery {
-        "queue" => {
-            if idle_for_new_turn {
-                runner.start_turn(turn_req)
-            } else {
-                runner.enqueue(turn_req)
-            }
-        }
-        "steer" => runner.steer(ChildSteerRequest {
-            project_id: project_id.to_owned(),
-            chat_id: child_chat_id.to_owned(),
-            prompt,
-            client_message_id: receipt_id,
-        }),
-        "auto" => {
-            if idle_for_new_turn {
-                runner.start_turn(turn_req)
-            } else {
-                let harnesses = runner.admitted_harnesses();
-                let can_steer = summary
-                    .binding_id
-                    .as_deref()
-                    .and_then(|id| harnesses.iter().find(|h| h.harness_id == id))
-                    .is_some_and(|h| h.active_turn_steer);
-                if can_steer {
-                    runner
-                        .steer(ChildSteerRequest {
-                            project_id: project_id.to_owned(),
-                            chat_id: child_chat_id.to_owned(),
-                            prompt,
-                            client_message_id: receipt_id,
-                        })
-                        .or_else(|_| runner.enqueue(turn_req))
-                } else {
-                    runner.enqueue(turn_req)
-                }
-            }
-        }
-        other => {
-            return Err(DelegationError::invalid_arguments(format!(
-                "Invalid delivery mode '{other}'"
-            )));
-        }
-    };
-    let receipt = result.map_err(map_runner_error)?;
-    let transitioned = receipt.mode == DispatchMode::StartedTurn
-        && (summary.state.is_settled()
-            || (summary.state == SubthreadState::Waiting
-                && summary.wait_reason != Some(WaitReason::Approval)));
-    if transitioned {
-        let _ = move_subthread(
-            database,
-            project_id,
-            child_chat_id,
-            SubthreadTransition::new(
-                &[
-                    SubthreadState::Waiting,
-                    SubthreadState::Completed,
-                    SubthreadState::Failed,
-                    SubthreadState::Cancelled,
-                    SubthreadState::TimedOut,
-                ],
-                SubthreadState::Running,
-            ),
-        );
-        watchdog.track_running(project_id, child_chat_id, false, now);
-    }
-    Ok((receipt, transitioned))
-}
-
-pub(super) struct CancelSubthreadOp<'a> {
-    pub project_id: &'a str,
-    pub parent_chat_id: &'a str,
-    pub child_chat_id: &'a str,
-    pub cascade: bool,
-    pub reason: &'a str,
-    pub notify_parent: bool,
-}
-
-pub(super) fn cancel_child_subthread(
-    database: &Database,
-    runner: Option<Arc<dyn ChildRunner>>,
-    watchdog: &mut WatchdogTracker,
-    op: CancelSubthreadOp<'_>,
-) -> Result<(bool, Vec<String>), DelegationError> {
-    let CancelSubthreadOp {
-        project_id,
-        parent_chat_id,
-        child_chat_id,
-        cascade,
-        reason,
-        notify_parent,
-    } = op;
-    let Some(outcome) = cancel_subthread_cascade(
-        database,
-        project_id,
-        parent_chat_id,
-        child_chat_id,
-        reason,
-        cascade,
-        notify_parent,
-    )
-    .map_err(|_| DelegationError::new(DelegationErrorCode::Internal, "Cancel failed"))?
-    else {
-        return Err(DelegationError::new(
-            DelegationErrorCode::NotFound,
-            "Sub-agent not found",
-        ));
-    };
-    for id in &outcome.cancelled_ids {
-        if let Some(ref r) = runner {
-            let _ = r.cancel(ChildOwnerRef {
-                project_id: project_id.to_owned(),
-                chat_id: id.clone(),
-            });
-        }
-        watchdog.remove(id);
-    }
-    Ok((outcome.already_settled, outcome.cancelled_ids))
-}
-
-pub(super) fn cancel_parent_descendants(
-    database: &Database,
-    runner: Option<Arc<dyn ChildRunner>>,
-    watchdog: &mut WatchdogTracker,
-    project_id: &str,
-    parent_chat_id: &str,
-    reason: &str,
-) -> Vec<String> {
-    let cancelled = cancel_descendants_in_store(database, project_id, parent_chat_id, reason)
-        .unwrap_or_default();
-    for id in &cancelled {
-        if let Some(ref r) = runner {
-            let _ = r.cancel(ChildOwnerRef {
-                project_id: project_id.to_owned(),
-                chat_id: id.clone(),
-            });
-        }
-        watchdog.remove(id);
-    }
-    cancelled
-}
-
-fn map_runner_error(error: RunnerError) -> DelegationError {
-    match error {
-        RunnerError::QueueFull => {
-            DelegationError::new(DelegationErrorCode::QueueFull, error.to_string())
-        }
-        RunnerError::CapLiveTrees => {
-            DelegationError::new(DelegationErrorCode::CapLiveTrees, error.to_string())
-        }
-        RunnerError::SteerUnsupported | RunnerError::Busy => {
-            DelegationError::new(DelegationErrorCode::Internal, error.to_string())
-        }
-        RunnerError::LaunchFailed(_) | RunnerError::Unavailable(_) => {
-            DelegationError::new(DelegationErrorCode::Internal, "Sub-agent dispatch failed.")
-        }
+        client_intent_id,
     }
 }
 
 impl DelegationHandle {
-    pub fn set_spawn_approval_required(&self, required: bool) {
-        self.spawn_approval.set_required(required);
-    }
-
-    pub fn notify_parent_ui_change(&self, project_id: &str, parent_chat_id: &str) {
-        notify_parent_ui(self, project_id, parent_chat_id);
-    }
-
-    pub async fn approve_spawn(
+    pub(super) fn child(
         &self,
-        project_id: String,
-        parent_chat_id: String,
-        child_chat_id: String,
+        project_id: &str,
+        child_chat_id: &str,
+    ) -> Option<DelegatedSubthreadSummary> {
+        get_delegated_subthread(&self.database, project_id, child_chat_id)
+            .ok()
+            .flatten()
+    }
+
+    pub(super) fn move_child(
+        &self,
+        project_id: &str,
+        child_chat_id: &str,
+        transition: SubthreadTransition<'_>,
+    ) -> Option<String> {
+        move_subthread(&self.database, project_id, child_chat_id, transition)
+            .ok()
+            .flatten()
+    }
+
+    pub(super) fn claim_child(
+        &self,
+        project_id: &str,
+        child_chat_id: &str,
+        from: SubthreadState,
+    ) -> bool {
+        let starting =
+            SubthreadTransition::new(std::slice::from_ref(&from), SubthreadState::Starting);
+        self.move_child(project_id, child_chat_id, starting)
+            .is_some()
+    }
+
+    pub(super) fn fail_child(
+        &self,
+        project_id: &str,
+        child_chat_id: &str,
+        from: SubthreadState,
+    ) -> bool {
+        self.clear_queued_prompts(project_id, child_chat_id);
+        let failed = SubthreadTransition::new(std::slice::from_ref(&from), SubthreadState::Failed)
+            .because(Some("harnessExited"))
+            .settling(true);
+        self.move_child(project_id, child_chat_id, failed).is_some()
+    }
+}
+
+impl DelegationSupervisor {
+    pub(super) fn track_started(&mut self, project_id: &str, child_chat_id: &str) {
+        let now = self.handle.now();
+        self.watchdog
+            .track_running(project_id, child_chat_id, false, now);
+        self.handle.track_active_child(child_chat_id);
+    }
+
+    pub(super) fn stop_child(&mut self, project_id: &str, child_chat_id: &str) {
+        if let Some(runner) = self.handle.runner() {
+            let _ = runner.cancel(ChildOwnerRef {
+                project_id: project_id.to_owned(),
+                chat_id: child_chat_id.to_owned(),
+            });
+        }
+        self.watchdog.remove(child_chat_id);
+        self.handle.clear_queued_prompts(project_id, child_chat_id);
+        self.handle.set_stalled(child_chat_id, false);
+        self.handle.untrack_active_child(child_chat_id);
+    }
+
+    /// N8: claims the queued row (Queued -> Starting, clearing initial_prompt) before the
+    /// runner starts, with a deterministic intent id, so a second dispatch never starts a
+    /// duplicate first turn.
+    pub(super) fn dispatch_queued(
+        &mut self,
+        project_id: &str,
+        child_chat_id: &str,
+        prompt: String,
+        access_mode: SessionAccessMode,
+    ) {
+        let handle = &self.handle;
+        let Some(runner) = handle.runner() else {
+            return;
+        };
+        let Some(child) = handle.child(project_id, child_chat_id) else {
+            return;
+        };
+        if child.state != SubthreadState::Queued
+            || child.wait_reason.is_some()
+            || !handle.claim_child(project_id, child_chat_id, SubthreadState::Queued)
+        {
+            return;
+        }
+        let request = ChildTurnRequest {
+            access_mode: Some(access_mode),
+            ..child_turn(project_id, &child, prompt, format!("spawn-{child_chat_id}"))
+        };
+        if runner.start_turn(request).is_ok() {
+            self.track_started(project_id, child_chat_id);
+        } else if !handle.fail_child(project_id, child_chat_id, SubthreadState::Starting) {
+            return;
+        } else if child.wake_mode == WakeMode::Always {
+            handle.notify_waiters(&child.parent_chat_id);
+            self.schedule_parent_wake(project_id, &child.parent_chat_id);
+        }
+        self.handle
+            .notify_parent_ui_change(project_id, &child.parent_chat_id);
+    }
+
+    pub(super) fn send_message(
+        &mut self,
+        project_id: &str,
+        parent_chat_id: &str,
+        child_chat_id: &str,
+        prompt: String,
+        delivery: &str,
+    ) -> Result<DispatchReceipt, DelegationError> {
+        let child = get_delegated_subthread(&self.handle.database, project_id, child_chat_id)
+            .map_err(DelegationError::store_read)?
+            .filter(|child| child.parent_chat_id == parent_chat_id)
+            .ok_or_else(DelegationError::not_found)?;
+        if child.state == SubthreadState::Orphaned {
+            return Err(DelegationError::new(
+                DelegationErrorCode::Terminal,
+                "Cannot send to an orphaned sub-agent.",
+            ));
+        }
+        let runner = self
+            .handle
+            .runner()
+            .ok_or_else(|| DelegationError::internal("Child runner unavailable"))?;
+        let receipt_id = format!("rcpt-{}", uuid::Uuid::new_v4());
+        let turn = child_turn(project_id, &child, prompt.clone(), receipt_id.clone());
+        let steer = ChildSteerRequest {
+            project_id: project_id.to_owned(),
+            chat_id: child_chat_id.to_owned(),
+            prompt,
+            client_message_id: receipt_id,
+        };
+        let settled = child.state.is_settled();
+        let waiting = child.state == SubthreadState::Waiting;
+        let idle = settled || waiting && child.wait_reason == Some(WaitReason::Input);
+        let can_steer = || {
+            find_harness(&runner.admitted_harnesses(), child.binding_id.as_deref())
+                .is_some_and(|harness| harness.active_turn_steer)
+        };
+        let result = match delivery {
+            "steer" => runner.steer(steer),
+            "queue" | "auto" if idle => runner.start_turn(turn),
+            "auto" if can_steer() => runner.steer(steer).or_else(|_| runner.enqueue(turn)),
+            "queue" | "auto" => runner.enqueue(turn),
+            other => return Err(DelegationError::unknown("delivery mode", other)),
+        };
+        let receipt = result.map_err(runner_refusal)?;
+        if receipt.mode == DispatchMode::StartedTurn
+            && (settled || waiting && child.wait_reason != Some(WaitReason::Approval))
+        {
+            let from = [
+                SubthreadState::Waiting,
+                SubthreadState::Completed,
+                SubthreadState::Failed,
+                SubthreadState::Cancelled,
+                SubthreadState::TimedOut,
+            ];
+            let running = SubthreadTransition::new(&from, SubthreadState::Running);
+            self.handle.move_child(project_id, child_chat_id, running);
+            self.track_started(project_id, child_chat_id);
+            self.handle
+                .notify_parent_ui_change(project_id, parent_chat_id);
+        }
+        Ok(receipt)
+    }
+
+    pub(super) fn cancel_subthread(
+        &mut self,
+        project_id: &str,
+        parent_chat_id: &str,
+        child_chat_id: &str,
+        cascade: bool,
+        reason: &str,
+        notify_parent: bool,
+    ) -> Result<(bool, Vec<String>), DelegationError> {
+        let outcome = cancel_subthread_cascade(
+            &self.handle.database,
+            project_id,
+            parent_chat_id,
+            child_chat_id,
+            reason,
+            cascade,
+            notify_parent,
+        )
+        .map_err(|_| DelegationError::internal("Cancel failed"))?
+        .ok_or_else(DelegationError::not_found)?;
+        self.finish_cancelled(project_id, parent_chat_id, &outcome.cancelled_ids);
+        if notify_parent && !outcome.cancelled_ids.is_empty() {
+            self.schedule_parent_wake(project_id, parent_chat_id);
+        }
+        Ok((outcome.already_settled, outcome.cancelled_ids))
+    }
+
+    pub(super) fn cancel_descendants(
+        &mut self,
+        project_id: &str,
+        parent_chat_id: &str,
+        reason: &str,
+    ) -> Vec<String> {
+        let cancelled =
+            cancel_descendants_in_store(&self.handle.database, project_id, parent_chat_id, reason)
+                .unwrap_or_default();
+        self.finish_cancelled(project_id, parent_chat_id, &cancelled);
+        cancelled
+    }
+
+    fn finish_cancelled(&mut self, project_id: &str, parent_chat_id: &str, ids: &[String]) {
+        for id in ids {
+            self.stop_child(project_id, id);
+        }
+        if !ids.is_empty() {
+            self.handle.tell_parent(project_id, parent_chat_id);
+        }
+    }
+
+    pub(super) fn approve_spawn(
+        &mut self,
+        project_id: &str,
+        parent_chat_id: &str,
+        child_chat_id: &str,
         allow_for_chat: bool,
     ) -> Result<bool, DelegationError> {
-        self.ask(|reply| SupervisorCmd::ApproveSpawn {
+        let approved = approve_spawn_in_store(
+            &self.handle.database,
+            &self.handle.spawn_approval,
             project_id,
             parent_chat_id,
             child_chat_id,
             allow_for_chat,
-            reply,
-        })
-        .await
+        )?;
+        if approved {
+            self.resync_non_settled();
+            self.handle
+                .notify_parent_ui_change(project_id, parent_chat_id);
+        }
+        Ok(approved)
     }
+}
 
-    pub async fn decline_spawn(
-        &self,
-        project_id: String,
-        parent_chat_id: String,
-        child_chat_id: String,
-    ) -> Result<bool, DelegationError> {
-        let (_, cancelled) = self
-            .cancel_subthread(
-                project_id,
-                parent_chat_id,
-                child_chat_id,
-                false,
-                "spawnDeclined".into(),
-                true,
-            )
-            .await?;
-        Ok(!cancelled.is_empty())
-    }
-
-    pub async fn reconcile_missing_bindings(
-        &self,
-        missing_bindings: std::collections::HashSet<String>,
-    ) -> Option<Vec<String>> {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        self.tx
-            .send(SupervisorCmd::ReconcileMissingBindings {
-                missing_bindings,
-                reply: tx,
-            })
-            .await
-            .ok()?;
-        rx.await.ok()
-    }
+fn runner_refusal(error: RunnerError) -> DelegationError {
+    let code = match error {
+        RunnerError::QueueFull => DelegationErrorCode::QueueFull,
+        RunnerError::CapLiveTrees => DelegationErrorCode::CapLiveTrees,
+        RunnerError::SteerUnsupported | RunnerError::Busy => DelegationErrorCode::Internal,
+        RunnerError::LaunchFailed(_) | RunnerError::Unavailable(_) => {
+            return DelegationError::internal("Sub-agent dispatch failed.");
+        }
+    };
+    DelegationError::new(code, error.to_string())
 }

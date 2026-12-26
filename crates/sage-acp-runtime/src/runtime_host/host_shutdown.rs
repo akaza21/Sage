@@ -14,7 +14,6 @@ impl RuntimeHost {
         if self.lifecycle.load(Ordering::Acquire) != HOST_RUNNING {
             return self.shutdown_before(deadline);
         }
-        self.record_shutdown_phase("drain");
         match self.submit_with_timeout(
             HostCommand::State,
             deadline.saturating_duration_since(Instant::now()),
@@ -22,7 +21,6 @@ impl RuntimeHost {
             Ok(_) | Err(HostError::Closed | HostError::State | HostError::Intent) => {}
             Err(error) => return Err(error),
         }
-        self.record_shutdown_phase("accept");
         match self.outcome_with_timeout(
             HostCommand::AcceptDurableCompleted,
             deadline.saturating_duration_since(Instant::now()),
@@ -30,19 +28,16 @@ impl RuntimeHost {
             Ok(_) | Err(HostError::Closed | HostError::State | HostError::Intent) => {}
             Err(error) => return Err(error),
         }
-        self.record_shutdown_phase("begin_park");
         match self.outcome_with_timeout(
             HostCommand::BeginPark,
             deadline.saturating_duration_since(Instant::now()),
         ) {
             Ok(_) | Err(HostError::Closed | HostError::State) => {}
             Err(HostError::Intent) => {
-                self.record_shutdown_phase("begin_park_intent");
                 return self.shutdown_before(deadline);
             }
             Err(error) => return Err(error),
         }
-        self.record_shutdown_phase("finish_park");
         match self.outcome_with_timeout(
             HostCommand::FinishPark,
             deadline.saturating_duration_since(Instant::now()),
@@ -50,20 +45,7 @@ impl RuntimeHost {
             Ok(_) | Err(HostError::Closed | HostError::State) => {}
             Err(error) => return Err(error),
         }
-        self.record_shutdown_phase("join");
         self.shutdown_before(deadline)
-    }
-
-    fn record_shutdown_phase(&self, _phase: &'static str) {
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            *sage_core::sync::lock(&self.last_shutdown_phase) = _phase;
-        }
-    }
-
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn last_shutdown_phase(&self) -> &'static str {
-        *sage_core::sync::lock(&self.last_shutdown_phase)
     }
 
     pub(crate) fn shutdown_before(&self, deadline: Instant) -> Result<(), HostError> {

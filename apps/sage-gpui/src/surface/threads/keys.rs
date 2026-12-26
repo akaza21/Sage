@@ -2,9 +2,9 @@ use gpui::{Context, KeyDownEvent, ScrollStrategy, Window};
 
 use super::ThreadsPage;
 use super::table::Item;
-use crate::surface::page_menu::asks_for_menu;
 use crate::surface::peek::Peek;
 use crate::surface::row_list::ListPage as _;
+use crate::ui::asks_for_menu;
 
 impl ThreadsPage {
     pub(super) fn on_page_key(

@@ -44,6 +44,7 @@ mod steer;
 mod subagent_ops;
 mod threads;
 mod types;
+mod unsaved_artifacts;
 mod unsent_work;
 mod voice_ops;
 mod workbench_extras;
@@ -52,7 +53,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::Task;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_service::ProviderUsageSummaryDto;
+use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::{
     chat::{AgentChatSplit, WorkbenchWindowMode},
     harness::{HarnessDefinition, ModelOption},
@@ -107,7 +108,7 @@ pub struct WorkbenchState {
     pub window_mode: WorkbenchWindowMode,
     pub theme: UiTheme,
     pub dark_preset: DarkThemePreset,
-    pub provider_usage: Option<ProviderUsageSummaryDto>,
+    pub provider_usage: Option<ProviderUsageSummary>,
     pub device_prefs: DevicePreferences,
     pub sidebar_enrichment: SidebarEnrichment,
     pub transcript_display: TranscriptDisplayPrefs,
@@ -126,6 +127,7 @@ pub struct WorkbenchState {
     pub overview_terminals: Vec<sage_acp_core::BackgroundTerminal>,
     pub draft_commands_rev: u64,
     pub pinned_apps_rev: u64,
+    pub(crate) pinned_apps_unreadable: bool,
     pub hovered_rail_pinned_app: Option<HoveredRailPinnedApp>,
     pub composer_drafts: HashMap<String, String>,
     pub composer_plan_modes: HashMap<String, bool>,
@@ -269,6 +271,7 @@ impl WorkbenchState {
             transcript_display,
             editor_settings,
             onboarding_completed,
+            sidebar_show_branches,
             runtime,
             window_mode: layout.window_mode,
             theme: appearance.theme,
@@ -290,6 +293,7 @@ impl WorkbenchState {
             overview_terminals: Vec::new(),
             draft_commands_rev: 0,
             pinned_apps_rev: 0,
+            pinned_apps_unreadable: false,
             hovered_rail_pinned_app: None,
             composer_drafts: HashMap::new(),
             composer_plan_modes,
@@ -328,7 +332,6 @@ impl WorkbenchState {
             editor_tool_rail_width: layout.editor_tool_rail_width,
             editor_panel_height: layout.editor_panel_height,
             surface_page: SurfacePage::Now,
-            sidebar_show_branches,
             sidebar_show_timestamps: rail_view.show_timestamps,
             sidebar_show_badges: rail_view.show_status_badges,
             sidebar_auto_pin: rail_view.auto_pin,

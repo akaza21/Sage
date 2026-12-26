@@ -1,7 +1,7 @@
 //! Harness readiness classification, filtering, and plain-language summaries
 //! shared by `settings/harnesses.rs`, `settings/harness_card.rs`, and `settings/harness_drawer.rs`.
 
-use sage_acp_service::ProviderUsageSummaryDto;
+use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::harness::{HarnessCharacterisation, HarnessDefinition, HarnessUnavailableReason};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +123,7 @@ pub fn is_harness_visible_in_settings(harness: &HarnessDefinition) -> bool {
 
 fn harness_has_live_quota(
     harness: &HarnessDefinition,
-    usage: Option<&ProviderUsageSummaryDto>,
+    usage: Option<&ProviderUsageSummary>,
 ) -> bool {
     usage.is_some_and(|u| {
         u.quotas.iter().any(|q| {
@@ -136,7 +136,7 @@ fn harness_has_live_quota(
 pub fn classify_harness_auth(
     harness: &HarnessDefinition,
     card_state: HarnessCardState,
-    usage: Option<&ProviderUsageSummaryDto>,
+    usage: Option<&ProviderUsageSummary>,
 ) -> HarnessAuthDisplay {
     match card_state {
         HarnessCardState::NeedsSignIn => HarnessAuthDisplay::NeedsSignIn,

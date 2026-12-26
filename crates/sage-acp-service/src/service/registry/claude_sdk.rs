@@ -13,19 +13,16 @@ use super::{
 
 pub(super) fn record(registration: Arc<ClaudeSdkBindingRegistration>) -> BindingRecord {
     BindingRecord {
-        harness_id: "claude-code",
-        binding_id: CLAUDE_SDK_BINDING_ID,
-        wire: None,
-        root_policy: RootPolicy::Claude,
-        session_operations_enabled: true,
-        admission: Admission::ClaudeSdk(registration),
-        launch_factory,
-        supported_capabilities: capabilities,
-        turn_dispatch: crate::service::AcpService::send_session_turn,
-        cancel_dispatch: crate::service::AcpService::cancel_session_turn,
         launch_effort: Some(sage_binding_claude::sdk::launch_effort_option),
         model_provider: ModelProvider::ClaudeAdapter,
         auth_provider: AuthProvider::Claude,
+        ..BindingRecord::new(
+            ("claude-code", CLAUDE_SDK_BINDING_ID),
+            RootPolicy::Claude,
+            Admission::ClaudeSdk(registration),
+            launch_factory,
+            capabilities,
+        )
     }
 }
 

@@ -78,18 +78,6 @@ impl SpawnApprovalPolicy {
     }
 }
 
-pub(super) fn spawn_wait_reason(
-    policy: &SpawnApprovalPolicy,
-    project_id: &str,
-    parent_chat_id: &str,
-    workspace_mode: WorkspaceMode,
-    access_mode: SessionAccessMode,
-) -> Option<WaitReason> {
-    policy
-        .requires_approval(project_id, parent_chat_id, workspace_mode, access_mode)
-        .then_some(WaitReason::SpawnApproval)
-}
-
 pub(super) fn approve_spawn_in_store(
     database: &Database,
     policy: &SpawnApprovalPolicy,
@@ -98,15 +86,10 @@ pub(super) fn approve_spawn_in_store(
     child_chat_id: &str,
     allow_for_chat: bool,
 ) -> Result<bool, DelegationError> {
-    let Some(summary) = get_delegated_subthread(database, project_id, child_chat_id)
-        .map_err(|_| DelegationError::new(DelegationErrorCode::Internal, "Store read failed"))?
-        .filter(|s| s.parent_chat_id == parent_chat_id)
-    else {
-        return Err(DelegationError::new(
-            DelegationErrorCode::NotFound,
-            "Sub-agent not found",
-        ));
-    };
+    let summary = get_delegated_subthread(database, project_id, child_chat_id)
+        .map_err(DelegationError::store_read)?
+        .filter(|summary| summary.parent_chat_id == parent_chat_id)
+        .ok_or_else(DelegationError::not_found)?;
     if summary.state != SubthreadState::Queued
         || summary.wait_reason != Some(WaitReason::SpawnApproval)
     {
@@ -121,50 +104,51 @@ pub(super) fn approve_spawn_in_store(
         child_chat_id,
         SubthreadTransition::new(&[SubthreadState::Queued], SubthreadState::Queued),
     )
-    .map_err(|_| DelegationError::new(DelegationErrorCode::Internal, "Store write failed"))?;
+    .map_err(|_| DelegationError::internal("Store write failed"))?;
     Ok(moved.is_some())
 }
 
-pub(super) fn map_store_error(err: DelegationStoreError) -> DelegationError {
-    match err {
-        DelegationStoreError::ParentNotFound => {
-            DelegationError::new(DelegationErrorCode::ParentNotActive, err.to_string())
-        }
-        DelegationStoreError::NotFound => {
-            DelegationError::new(DelegationErrorCode::NotFound, err.to_string())
-        }
-        DelegationStoreError::CapDepth { limit } => {
-            DelegationError::new(DelegationErrorCode::CapDepth, err.to_string())
-                .with_details(json!({ "limit": limit }))
-        }
-        DelegationStoreError::CapActiveParent { limit, active } => {
-            DelegationError::new(DelegationErrorCode::CapActiveParent, err.to_string())
-                .with_details(json!({ "limit": limit, "active": active }))
-        }
-        DelegationStoreError::CapActiveGlobal { limit, active } => {
-            DelegationError::new(DelegationErrorCode::CapActiveGlobal, err.to_string())
-                .with_details(json!({ "limit": limit, "active": active }))
-        }
-        DelegationStoreError::CapLifetime { limit, total } => {
-            DelegationError::new(DelegationErrorCode::CapLifetime, err.to_string())
-                .with_details(json!({ "limit": limit, "total": total }))
-        }
-        DelegationStoreError::WriterBusy => {
-            DelegationError::new(DelegationErrorCode::WriterBusy, err.to_string())
-        }
+pub(super) fn map_store_error(error: DelegationStoreError) -> DelegationError {
+    let (code, details) = match &error {
+        DelegationStoreError::ParentNotFound => (DelegationErrorCode::ParentNotActive, None),
+        DelegationStoreError::NotFound => (DelegationErrorCode::NotFound, None),
+        DelegationStoreError::CapDepth { limit } => (
+            DelegationErrorCode::CapDepth,
+            Some(json!({ "limit": limit })),
+        ),
+        DelegationStoreError::CapActiveParent { limit, active } => (
+            DelegationErrorCode::CapActiveParent,
+            Some(json!({ "limit": limit, "active": active })),
+        ),
+        DelegationStoreError::CapActiveGlobal { limit, active } => (
+            DelegationErrorCode::CapActiveGlobal,
+            Some(json!({ "limit": limit, "active": active })),
+        ),
+        DelegationStoreError::CapLifetime { limit, total } => (
+            DelegationErrorCode::CapLifetime,
+            Some(json!({ "limit": limit, "total": total })),
+        ),
+        DelegationStoreError::WriterBusy => (DelegationErrorCode::WriterBusy, None),
         DelegationStoreError::WorktreeUnavailable => {
-            DelegationError::new(DelegationErrorCode::WorktreeUnavailable, err.to_string())
+            (DelegationErrorCode::WorktreeUnavailable, None)
         }
-        DelegationStoreError::RequestIdConflict => {
-            DelegationError::new(DelegationErrorCode::RequestIdConflict, err.to_string())
-        }
+        DelegationStoreError::RequestIdConflict => (DelegationErrorCode::RequestIdConflict, None),
         DelegationStoreError::CursorExpired { reset_cursor } => {
-            DelegationError::new(DelegationErrorCode::CursorExpired, "Read cursor expired.")
-                .with_details(json!({ "resetCursor": reset_cursor }))
+            return DelegationError::new(
+                DelegationErrorCode::CursorExpired,
+                "Read cursor expired.",
+            )
+            .with_details(json!({ "resetCursor": reset_cursor }));
         }
-        DelegationStoreError::InvalidInput(msg) => DelegationError::invalid_arguments(msg),
+        DelegationStoreError::InvalidInput(message) => {
+            return DelegationError::invalid_arguments(message);
+        }
         DelegationStoreError::Storage(_) => {
-            DelegationError::new(DelegationErrorCode::Internal, "Delegation store fault.")
+            return DelegationError::internal("Delegation store fault.");
         }
+    };
+    DelegationError {
+        details,
+        ..DelegationError::new(code, error.to_string())
     }
 }

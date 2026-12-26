@@ -319,6 +319,43 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
     assert!((text_top(vcx) - before).abs() < 24.0);
 }
 
+#[gpui::test]
+fn a_diagram_that_gets_its_size_late_never_moves_the_text_below_it(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let steps = (0..9).map(|step| format!("S{step}[Late step {step}] --> S{}\n", step + 1));
+    let diagram = format!("```mermaid\nflowchart TD\n{}```", steps.collect::<String>());
+    let notes = "Notes about persistence.\n\n".repeat(60);
+    let content = (
+        None,
+        says(TextRole::Assistant, &format!("{notes}{diagram}\n\n{notes}")),
+    );
+    let turns = vec![turn(&page, 1, TurnState::Completed, vec![content])];
+    page.turns = BoundedVec::new("turns", turns).unwrap();
+    let item = page.turns.as_slice()[0].items.as_slice()[0].id.clone();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let picture: &'static str = format!("md-primary-{}-m1-diag-img", item.as_str()).leak();
+    let text_below = |vcx: &mut VisualTestContext| {
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+        vcx.read(|cx| {
+            let views = RenderedFindRegistry::views_for_item(scope, item.as_str(), cx);
+            f32::from(views[1].1.read(cx).bounds().top())
+        })
+    };
+    let mut steps_with_picture = 0;
+    for step in 0..80 {
+        let before = text_below(vcx);
+        wheel(vcx, 40.0);
+        settle(vcx);
+        let moved = text_below(vcx) - before;
+        assert!((moved - 40.0).abs() < 2.0, "step {step} moved {moved}");
+        steps_with_picture += usize::from(vcx.debug_bounds(picture).is_some());
+        if steps_with_picture == 5 {
+            return;
+        }
+    }
+    panic!("the diagram was never drawn");
+}
+
 fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32) {
     let (project, chat) = (page.project_id.as_str(), page.chat_id.as_str());
     let message = r#"{"kind":"text","payload":{"role":"user","text":"A message of the history"}}"#;
@@ -1593,6 +1630,49 @@ fn keys_and_selected_text_survive_scrolling_far_away_in_a_long_chat(cx: &mut Tes
     vcx.simulate_keystrokes("end");
     rest(vcx);
     assert_eq!(selected(vcx), all);
+}
+
+#[gpui::test]
+fn a_message_you_read_stays_in_place_when_the_window_gets_narrower(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let answer = "A sentence of a long answer. ".repeat(60);
+    let turns = (1..=20).rev().map(|ordinal| {
+        let said = vec![
+            (None, says(TextRole::User, &"A line\n".repeat(8))),
+            (None, says(TextRole::Assistant, &answer)),
+        ];
+        turn(&page, ordinal, TurnState::Completed, said)
+    });
+    page.turns = BoundedVec::new("turns", turns.collect()).unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let rest = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_millis(600));
+        settle(vcx);
+    };
+    rest(vcx);
+    let position = vcx.debug_bounds("turn-row-turn-20").unwrap().center();
+    let scroll_up = |vcx: &mut VisualTestContext, by| {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), by)),
+            ..Default::default()
+        });
+        rest(vcx);
+    };
+    let top_of = |vcx: &mut VisualTestContext| {
+        let row = vcx.debug_bounds("turn-row-turn-15").unwrap();
+        row.top()
+    };
+    scroll_up(vcx, px(1200.0));
+    for _ in 0..3 {
+        let left = px(10.0) - top_of(vcx);
+        scroll_up(vcx, left);
+    }
+    let before = top_of(vcx);
+    vcx.simulate_resize(gpui::size(px(560.0), px(520.0)));
+    rest(vcx);
+    let after = top_of(vcx);
+    assert!((after - before).abs() < px(24.0), "{before} became {after}");
 }
 
 fn another_agent_answers(rt: &BackendRuntime, project: &str, chat: &str) -> String {

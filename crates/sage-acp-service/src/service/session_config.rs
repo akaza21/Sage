@@ -53,14 +53,9 @@ impl AcpService {
             (true, true) => self.confirm_restored(&intent.owner, &intent.mutation),
             (false, _) => {}
         }
-        if matches!(
-            result,
-            Err(sage_acp_runtime::HostError::Unavailable
-                | sage_acp_runtime::HostError::Closed
-                | sage_acp_runtime::HostError::Deadline
-                | sage_acp_runtime::HostError::DeliveryUnknown
-                | sage_acp_runtime::HostError::RecoveryRequired)
-        ) {
+        if let Err(error) = &result
+            && super::session_control::needs_recovery(error, false)
+        {
             self.retain_config_effect_recovery(intent.owner.clone(), host);
         }
         result.map(|_| ())

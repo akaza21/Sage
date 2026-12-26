@@ -5,6 +5,7 @@ use serde_json::Value;
 use sage_acp_core::{Frame, FrameWriteOutcome, MessageFields, OutboundFrame, ZeroProcessToken};
 
 use super::{CodexDiscoveryContent, CodexDiscoveryError, CodexDiscoveryProtocol, ProtocolProgress};
+use crate::admission::CodexAdmissionUnavailable;
 
 const DISCOVERY_MODEL_PAGE_LIMIT: u32 = 4;
 const DISCOVERY_INTERLEAVED_NOTIFICATION_LIMIT: usize = 16;
@@ -155,6 +156,16 @@ pub enum CodexDiscoveryRunError {
     Busy,
     #[error("Codex discovery process cleanup could not prove zero processes")]
     Cleanup,
+}
+
+impl From<CodexAdmissionUnavailable> for CodexDiscoveryRunError {
+    fn from(error: CodexAdmissionUnavailable) -> Self {
+        match error {
+            CodexAdmissionUnavailable::Drift => Self::Drift,
+            CodexAdmissionUnavailable::Projection(_) => Self::CapabilityProjectionUnavailable,
+            CodexAdmissionUnavailable::IndependentAdmission => Self::BindingUnavailable,
+        }
+    }
 }
 
 impl From<CodexDiscoveryError> for CodexDiscoveryRunError {

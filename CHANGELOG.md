@@ -83,6 +83,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Sage has a new icon, a silver folded S on black, in the taskbar, the tray, the title bar, and wherever the app shows its own mark.
 - Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.
 - Sage needs less memory with many chats and files open. A long chat keeps only the messages near the visible part drawn, and the Editor keeps the colors of the files you looked at last. Waiting and typing in a long chat redraws only the message box, not the whole chat.
 - Your own messages stand on a faint blue bubble, so they are easy to find while scrolling. A long message that is shortened no longer turns gray.
@@ -114,6 +115,16 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Overview: a finished background task shows `done`, `failed` or `stopped` instead of a long text over the edge, and a command of several lines stays on one line. `Tasks` does not say `Stopped` or offer `Proceed` while subagents still work, and `Proceed` stays after turns that the agent starts itself.
 - Usage: an older session no longer replaces newer numbers and rows of Claude's usage. When an agent works but sent no usage, its card says so and no longer claims that you must sign in. The note about a usage limit goes away within a minute after the limit has reset.
 - A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
+- A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
+- A chat with a large diagram opens at once, and `Rendering diagram…` stands in its place until it is drawn. Before, the whole window stood still while the diagram was measured, and the chat looked empty. The text you read stays where it is when the diagram arrives. Saving a diagram as SVG no longer stops the window either.
+- `Open in Agent` on Now and in Peek opens the fork or side thread whose answer or question is shown. Before, it opened the main chat of the thread.
+- A reply typed on Now or in Peek goes to the fork or side thread whose answer is shown, and a line under the box names that chat. If the card changes to another chat while you type, the reply still goes to the chat you started it for. Before, every reply went to the main chat of the thread.
+- In Projects and Threads, `Shift+F10` opens the menu of the first row when none is chosen yet. Before, it did nothing until an arrow key chose a row.
+- After a click on Refresh in Files, `Tab` goes on from there. Before, it could start at the top left of the window.
+- Clear Terminal in PowerShell leaves no empty lines at the top when you type right after it.
+- A file under Artifacts in Overview opens in Editor, as it does in the Artifacts tab. Before, the click did nothing you could see. With more than five artifacts, `Browse all` in the last row opens the list of all of them, with its search.
+- The notice that pinned apps could not be loaded shows once. Before, every browser tab showed it again.
+- Screen readers name the `PNG` and `SVG` buttons in a diagram's menu, and the same words show as their tooltip.
 - A long question from an agent is shown whole in the chat, also when its answers have explanations. A scrollbar shows when there are more answers below.
 - A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
 - The first message of a thread started from Now no longer shows twice for a moment when the thread is opened in Agent.
@@ -184,6 +195,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - After a start in Agent, and after a change between Surface, Agent and Editor, you can type at once: the keyboard goes back to where you left it, or to the message box. On Now that place is the message box when nothing waits for you, else the number keys that answer the first card. A request that arrives later leaves the keyboard in the message box. A long chat scrolls to the message button that `Tab` reaches, and `Tab` also reaches the tabs, `Reload page`, `Ask` and the `…` menu of the browser.
 - `Tab` also reaches the tools, servers and pinned sites of `New tab`, the site information of the browser and the buttons in it. `Home` and `End` work in menus. Closing a tab or opening an address keeps the keyboard in the right pane, and `Recent Commits` in Source Control takes the keyboard and gives it back on `Escape`. The keyboard ring has the accent color on every button, and a browser tab in the background keeps its title.
 - A page that arrives late no longer takes the keyboard from the browser's find bar or menu, where the next keys went into the page.
+- A terminal opened from `New tab` with `Enter` has the keyboard at once. What you type while a shell starts is kept and goes to that shell.
+- The keyboard reaches the files in the right pane: `Tab` to the rows, arrows, `Home` and `End` to move, `Enter` to open, `Shift+F10` for the menu.
+- After a restart, Overview shows the artifacts of the chat, whichever tab is open in the right pane.
 - Screen readers get the names of the rows in Threads, Projects, Recents and the Archive, of the buttons at the message box, and of the pages, themes and switches in Settings.
 - Screen readers get the Editor's side bar, open file, and changes at any time, not only right after they are drawn, and the names of the menus from File to Help.
 - Changes side by side give both versions the same width and wrap long lines, so the new version is no longer cut off. While two files stand side by side, changes show inline.

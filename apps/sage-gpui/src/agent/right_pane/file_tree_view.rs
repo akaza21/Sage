@@ -2,14 +2,15 @@
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Point, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::WorkspaceEntry;
+use sage_domain::resource::ResourceRef;
 
 use crate::editor::dir_tree::TreeRow;
 use crate::file_actions::{FileContextMenuTarget, system_file_rows};
@@ -22,7 +23,10 @@ use crate::theme::SagePalette;
 use super::file_tree::{RightPaneFileTree, browsable_project};
 use super::loaders::search_pill;
 use super::{AgentRightPane, notice_row, split_path};
-use crate::ui::{ContextMenu, fold_icon, ghost_icon_button, tinted_icon, words};
+use crate::ui::{
+    ContextMenu, KeyboardStop as _, asks_for_menu, fold_icon, follow_keyboard, ghost_icon_button,
+    tinted_icon, words,
+};
 
 const FILES_TREE_CTX_MENU_ID: &str = "rp-files-tree-ctx";
 
@@ -48,6 +52,39 @@ pub(super) fn render_files_tree_context_menu(
     Some(menu.render(palette, window, close, cx))
 }
 
+impl AgentRightPane {
+    fn open_file_menu(
+        &mut self,
+        resource: ResourceRef,
+        is_dir: bool,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let project = self.state.read(cx).active_project.as_ref();
+        self.file_context_menu = project.map(|project| FileContextMenuTarget {
+            project_id: project.id.clone(),
+            resource,
+            is_dir,
+            position,
+        });
+        cx.notify();
+    }
+
+    fn open_menu_of_selected_file(&mut self, cx: &mut Context<Self>) {
+        let query = self.file_tree.query(cx);
+        let (mut rows, _) = self.file_tree.rows(self.state.read(cx), &query);
+        let at = self.file_tree.selected_row(&rows);
+        let scroll = self.file_tree.scroll(&query);
+        if let Some(place) = scroll.bounds_for_item(at)
+            && at < rows.len()
+        {
+            let position = place.bottom_left() + scroll.offset();
+            let entry = rows.swap_remove(at).entry;
+            self.open_file_menu(entry.resource, entry.kind == "directory", position, cx);
+        }
+    }
+}
+
 impl RightPaneFileTree {
     pub(super) fn render(
         &self,
@@ -62,7 +99,14 @@ impl RightPaneFileTree {
             IconName::RefreshCw,
             "Refresh workspace tree",
         )
-        .on_click(cx.listener(|pane, _, _, cx| pane.file_tree.refresh(&pane.state, cx)));
+        .debug_selector(|| "rp-tree-refresh".into())
+        .track_focus(&self.refresh_focus)
+        .on_click(cx.listener(|pane, _, window, cx| {
+            if !pane.file_tree.focus.is_focused(window) {
+                window.focus(&pane.file_tree.refresh_focus, cx);
+            }
+            pane.file_tree.refresh(&pane.state, cx);
+        }));
         let filter = search_pill(input, 12.0, p)
             .flex_1()
             .min_w_0()
@@ -80,7 +124,7 @@ impl RightPaneFileTree {
         } else if let Some(err) = self.tree.error() {
             notice_row(err, p)
         } else if !query.is_empty() {
-            self.render_filtered_results(&query, p, cx)
+            self.render_filtered_results(pane, &query, p, cx)
         } else if self.tree.is_loading() && self.tree.is_empty() {
             let skeleton = render_list_skeleton("rp-file-tree-skeleton", 5, *p, true);
             let skeleton = div().px(px(12.0)).py(px(10.0)).child(skeleton);
@@ -106,27 +150,28 @@ impl RightPaneFileTree {
         p: &SagePalette,
         cx: &Context<AgentRightPane>,
     ) -> AnyElement {
-        let mut hit_cap = false;
-        let mut rows = Vec::new();
-        let project = pane.state.read(cx).active_project.as_ref();
-        for root in project.iter().flat_map(|project| &project.roots) {
-            self.tree.collect_rows(&root.id, &mut rows, &mut hit_cap);
-        }
+        let (rows, hit_cap) = self.rows(pane.state.read(cx), "");
+        let selected = self.selected_row(&rows);
         if rows.is_empty() {
             return notice_row("This folder is empty.", p);
         }
-        let rows =
-            (rows.into_iter().enumerate()).map(|(idx, row)| render_tree_item(idx, row, p, cx));
+        let rows = rows.into_iter().enumerate().map(|(idx, row)| {
+            let is_dir = row.entry.kind == "directory";
+            let expanded = row.expanded;
+            self.follow_keys(render_tree_item(idx, row, p, cx), idx == selected, p)
+                .when(is_dir, |row| row.aria_expanded(expanded))
+        });
         let cap = format!("Showing first {MAX_EXPLORER_ENTRIES} entries.");
-        file_rows("rp-file-tree-scroll")
-            .overflow_y_scrollbar()
+        let rows = self
+            .file_rows("rp-file-tree-scroll", "", cx)
             .children(rows)
-            .children(hit_cap.then(|| notice_row(&cap, p)))
-            .into_any_element()
+            .children(hit_cap.then(|| notice_row(&cap, p)));
+        self.with_scrollbar(rows, "")
     }
 
     fn render_filtered_results(
         &self,
+        pane: &AgentRightPane,
         query: &str,
         p: &SagePalette,
         cx: &Context<AgentRightPane>,
@@ -151,16 +196,16 @@ impl RightPaneFileTree {
         if self.index_loading && self.flat_index.is_empty() {
             return notice_row("Filtering files…", p);
         }
-        let mut matches = (self.flat_index.iter())
-            .filter(|file| file.resource.relative_path.to_lowercase().contains(query))
-            .take(MAX_EXPLORER_ENTRIES)
-            .peekable();
-        if matches.peek().is_none() {
+        let (matches, _) = self.rows(pane.state.read(cx), query);
+        if matches.is_empty() {
             return notice_row("No matching files.", p);
         }
-        let rows = matches.enumerate().map(|(idx, entry)| {
+        let selected = self.selected_row(&matches);
+        let rows = matches.iter().enumerate().map(|(idx, row)| {
+            let entry = &row.entry;
             let (name, dir) = split_path(&entry.resource.relative_path);
-            tree_item_shell(("rp-tree-flt", idx), entry, p, cx)
+            let row = tree_item_shell(("rp-tree-flt", idx), entry, p, cx);
+            self.follow_keys(row, idx == selected, p)
                 .h(px(28.0))
                 .px(px(6.0))
                 .gap(px(6.0))
@@ -176,21 +221,50 @@ impl RightPaneFileTree {
                     row.child(dir.max_w(px(76.0)).truncate())
                 })
         });
-        file_rows("rp-file-tree-filter-scroll")
-            .overflow_y_scrollbar()
-            .children(rows)
+        let rows = self
+            .file_rows("rp-file-tree-filter-scroll", query, cx)
+            .children(rows);
+        self.with_scrollbar(rows, query)
+    }
+
+    fn follow_keys(&self, row: Stateful<Div>, is_selected: bool, p: &SagePalette) -> Stateful<Div> {
+        row.when(is_selected, |row| {
+            row.track_focus(&self.focus).keyboard_stop(p)
+        })
+    }
+
+    fn file_rows(
+        &self,
+        id: &'static str,
+        query: &str,
+        cx: &Context<AgentRightPane>,
+    ) -> Stateful<Div> {
+        follow_keyboard(v_flex(), id, self.scroll(query))
+            .role(Role::Tree)
+            .aria_label("Files")
+            .size_full()
+            .px(px(6.0))
+            .pb(px(10.0))
+            .gap(px(1.0))
+            .on_key_down(cx.listener(|pane, event, _, cx| {
+                if asks_for_menu(event) {
+                    pane.open_menu_of_selected_file(cx);
+                } else if !pane.file_tree.press_key(&pane.state, event, cx) {
+                    return;
+                }
+                cx.stop_propagation();
+            }))
+    }
+
+    fn with_scrollbar(&self, rows: Stateful<Div>, query: &str) -> AnyElement {
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(rows)
+            .vertical_scrollbar(self.scroll(query))
             .into_any_element()
     }
-}
-
-fn file_rows(id: &'static str) -> Stateful<Div> {
-    v_flex()
-        .id(id)
-        .flex_1()
-        .min_h_0()
-        .px(px(6.0))
-        .pb(px(10.0))
-        .gap(px(1.0))
 }
 
 /// Shared clickable row shell: folders toggle in the tree, files open in Editor mode, and a
@@ -207,6 +281,8 @@ fn tree_item_shell(
     let hover = p.row_hover;
     h_flex()
         .id(id)
+        .role(Role::TreeItem)
+        .aria_label(entry.name.clone())
         .debug_selector(move || format!("rp-tree-entry-{path}"))
         .rounded(px(6.0))
         .cursor_pointer()
@@ -215,18 +291,13 @@ fn tree_item_shell(
             MouseButton::Right,
             cx.listener(move |pane, event: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                let project = pane.state.read(cx).active_project.as_ref();
-                pane.file_context_menu = project.map(|project| FileContextMenuTarget {
-                    project_id: project.id.clone(),
-                    resource: clicked.clone(),
-                    is_dir,
-                    position: event.position,
-                });
-                cx.notify();
+                pane.open_file_menu(clicked.clone(), is_dir, event.position, cx);
             }),
         )
-        .on_click(cx.listener(move |pane, _, _, cx| {
+        .on_click(cx.listener(move |pane, _, window, cx| {
             let file = file.clone();
+            pane.file_tree.selected = Some((id.1, file.clone()));
+            window.focus(&pane.file_tree.focus, cx);
             if is_dir {
                 let (root, path) = (file.root_id, file.relative_path);
                 pane.file_tree.toggle_dir(&pane.state, root, path, cx);
@@ -242,7 +313,7 @@ fn render_tree_item(
     row: TreeRow,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
-) -> impl IntoElement + use<> {
+) -> Stateful<Div> {
     let color = if row.entry.ignored {
         p.text_dim
     } else {

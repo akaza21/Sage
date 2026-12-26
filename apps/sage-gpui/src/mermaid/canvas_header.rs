@@ -4,15 +4,17 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderImage, SharedString, Stateful, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, RenderImage, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::card::{DiagramEntryState, make_diagram_cache_key, retry_cached_diagram};
 use super::highlight::{highlighted_code, render_highlighted_code_list};
 use super::raster::DiagramRasterSpec;
+use crate::agent::chat_pane::selectable_md::SelectionScope;
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
@@ -35,6 +37,7 @@ pub struct DiagramCanvasOptions {
     pub(super) is_raw_svg: bool,
     pub(super) frameless: bool,
     pub(super) stem: String,
+    pub(super) scrolls_in: Option<(SelectionScope, ScrollHandle)>,
 }
 
 impl DiagramCanvasOptions {
@@ -62,6 +65,7 @@ impl DiagramCanvasOptions {
             is_raw_svg,
             frameless: false,
             stem: stem.to_owned(),
+            scrolls_in: None,
         }
     }
 
@@ -280,8 +284,12 @@ pub(super) fn format_pill(
     label: &'static str,
     p: SagePalette,
 ) -> Stateful<Div> {
+    let name = SharedString::from(format!("Save as {label}"));
     words(10.0, p.text_secondary, label)
         .id(id.into())
+        .role(Role::Button)
+        .aria_label(name.clone())
+        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         .px(px(5.0))
         .py(px(1.0))
         .rounded(px(4.0))

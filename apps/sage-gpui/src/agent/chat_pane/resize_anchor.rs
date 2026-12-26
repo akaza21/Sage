@@ -1,375 +1,214 @@
-//! Viewport-width reflow scroll anchoring for `ChatPane` (`W22-L4`, `V4`).
-//!
-//! Keeps ordinary Markdown prose as one unsplit `TextView` (pixel-identical layout) and delegates
-//! line-level `TextView::on_reveal` probing and post-resize restoration to `resize_reveal.rs`.
-
 use std::time::Instant;
 
-use gpui::{App, Context, Entity, IntoElement, ScrollHandle, Styled, Window, canvas, px};
+use gpui::{App, Context, IntoElement, Pixels, Styled, Window, canvas, px};
 
 use super::ChatPane;
-use super::resize_reveal::{
-    AnchorRestoreRequest, RevealIntercept, clear_restore_intercept, set_reveal_intercept,
-    trigger_anchor_restore,
-};
-use super::resize_target::{ScrollAnchorTarget, capture_anchor_target, pick_probe_range};
+use super::resize_reveal::ScrollAnchor;
 use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
-use super::selectable_md::{ChatScopeSlot, SelectionScope};
 
-pub(super) use super::resize_reveal::{clear_reveal_intercept, handle_markdown_reveal};
+const MAX_RESTORE_FRAMES: u8 = 6;
 
-const WIDTH_CHANGE_EPSILON_PX: f32 = 2.0;
-
-struct WidthChangeCtx<'a> {
-    effective_w: f32,
-    win_w: f32,
-    is_following_bottom: bool,
-    scroll_handle: &'a ScrollHandle,
-    slot_tag: &'a str,
-    pane: &'a Entity<ChatPane>,
-}
-
+/// Keeps what you read in place while the transcript gets wider or narrower.
 #[derive(Default)]
 pub(super) struct ResizeScrollTracker {
-    last_width_px: f32,
-    last_window_w_px: f32,
-    last_scroll_y: f32,
-    anchor: Option<ScrollAnchorTarget>,
-    restore_pending: bool,
-    restore_started_at: Option<Instant>,
-    restore_seq: u64,
-    restore_frames: u8,
-    scroll_child_count: usize,
+    width: Pixels,
+    window_width: Pixels,
+    scroll_y: Pixels,
+    anchor: Option<ScrollAnchor>,
+    restoring: Option<u8>,
+    pub(super) rows: usize,
+}
+
+fn is_new_width(last: Pixels, width: Pixels) -> bool {
+    last > px(1.0) && (width - last).abs() > px(2.0)
 }
 
 impl ResizeScrollTracker {
-    pub(super) fn clear(&mut self) {
-        *self = Self::default();
-    }
-
     pub(super) fn clear_anchor(&mut self) {
         self.anchor = None;
     }
 
-    pub(super) fn cancel_pending_restore(&mut self, scope: SelectionScope, cx: &mut App) {
-        if self.restore_pending {
-            self.restore_pending = false;
-            self.restore_frames = 0;
-            self.restore_started_at = None;
-            clear_restore_intercept(scope, cx);
+    pub(super) fn is_restoring(&self) -> bool {
+        self.restoring.is_some()
+    }
+
+    pub(super) fn measured_width(&self) -> Option<Pixels> {
+        (self.width > px(1.0)).then_some(self.width)
+    }
+
+    pub(super) fn keep_line(&mut self, anchor: ScrollAnchor) {
+        if !self.is_restoring() {
+            self.anchor = Some(anchor);
         }
     }
 
-    pub(super) fn is_restore_pending(&self) -> bool {
-        self.restore_pending
+    fn has_scrolled(&self, y: Pixels) -> bool {
+        !self.is_restoring() && (y - self.scroll_y).abs() > px(0.5)
     }
 
-    pub(super) fn measured_width_px(&self) -> Option<f32> {
-        (self.last_width_px > 1.0).then_some(self.last_width_px)
+    fn rest_at_bottom(&mut self, width: Pixels, scroll_y: Pixels) {
+        (self.width, self.scroll_y) = (width, scroll_y);
+        (self.anchor, self.restoring) = (None, None);
     }
+}
 
-    pub(super) fn set_child_count(&mut self, count: usize) {
-        self.scroll_child_count = count;
-    }
-
-    pub(super) fn commit_line_anchor(
-        &mut self,
-        is_following_bottom: bool,
-        target: ScrollAnchorTarget,
-    ) {
-        if !is_following_bottom && !self.restore_pending {
-            self.anchor = Some(target);
+impl ChatPane {
+    pub(super) fn cancel_width_restore(&mut self, cx: &mut App) {
+        if self.resize_anchor.restoring.take().is_some() {
+            TranscriptScrollOwner::drop_restore(self.scope(), None, cx);
         }
     }
 
-    /// Captures the current reading anchor when viewport width is stable and not following bottom.
-    pub(super) fn capture_if_stable(
-        &mut self,
-        scroll_handle: &ScrollHandle,
-        slot_tag: &str,
-        is_following_bottom: bool,
-        pane: &Entity<ChatPane>,
-        cx: &mut App,
-    ) {
-        let vp = scroll_handle.bounds();
-        let (cur_w, cur_h) = (f32::from(vp.size.width), f32::from(vp.size.height));
-        if cur_w <= 1.0 || cur_h <= 1.0 {
+    pub(super) fn finish_width_restore(&mut self) {
+        let (tracker, handle) = (&mut self.resize_anchor, &self.scroll_handle);
+        let (width, scroll_y) = (handle.bounds().size.width, handle.offset().y);
+        self.follow_bottom.sync_offset(-f32::from(scroll_y));
+        if width > px(1.0) {
+            tracker.width = width;
+        }
+        (tracker.scroll_y, tracker.restoring) = (scroll_y, None);
+    }
+
+    fn capture_anchor(&mut self, cx: &mut Context<Self>) {
+        let (view, scroll_y) = (
+            self.scroll_handle.bounds().size,
+            self.scroll_handle.offset().y,
+        );
+        let tracker = &mut self.resize_anchor;
+        if view.width <= px(1.0) || view.height <= px(1.0) {
             return;
         }
-        if is_following_bottom {
-            self.last_width_px = cur_w;
-            self.anchor = None;
-            self.restore_pending = false;
+        if self.follow_bottom.is_following() {
+            return tracker.rest_at_bottom(view.width, scroll_y);
+        }
+        if tracker.is_restoring() || is_new_width(tracker.width, view.width) {
             return;
         }
-        if self.restore_pending
-            || (self.last_width_px > 1.0
-                && (cur_w - self.last_width_px).abs() > WIDTH_CHANGE_EPSILON_PX)
-        {
-            return;
-        }
-        self.last_width_px = cur_w;
-        self.last_scroll_y = f32::from(scroll_handle.offset().y);
-        let (fallback, probe_candidate) =
-            capture_anchor_target(scroll_handle, self.scroll_child_count, slot_tag, cx);
-        self.anchor = fallback;
-        if let Some((item_id, seg_idx, tv, est_byte)) = probe_candidate {
-            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
-            let rendered = tv.read(cx).rendered_text();
-            if let Some(range) = pick_probe_range(rendered.as_str(), est_byte) {
-                set_reveal_intercept(
-                    scope,
-                    RevealIntercept::ProbeLine {
-                        pane: pane.downgrade(),
-                        item_id,
-                        seg_idx,
-                        range: range.clone(),
-                        step: 0,
-                    },
-                    cx,
-                );
-                tv.update(cx, |s, cx| {
-                    let _ = s.reveal_range(range, cx);
-                });
-            }
+        (tracker.width, tracker.scroll_y) = (view.width, scroll_y);
+        let anchor = self.reading_anchor(self.resize_anchor.rows, cx);
+        self.resize_anchor.anchor.clone_from(&anchor);
+        if let Some(anchor) = anchor {
+            self.probe_line(anchor, cx);
         }
     }
 
-    pub(super) fn schedule_capture_after_scroll(
-        &mut self,
-        pane: &Entity<ChatPane>,
-        window: &mut Window,
-    ) {
-        if self.restore_pending {
+    pub(super) fn capture_anchor_next_frame(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.resize_anchor.is_restoring() {
             return;
         }
-        let weak = pane.downgrade();
+        let pane = cx.weak_entity();
         window.on_next_frame(move |_, cx| {
-            let _ = weak.update(cx, |this, cx| {
-                let pane_ent = cx.entity();
-                this.resize_anchor.capture_if_stable(
-                    &this.scroll_handle,
-                    this.slot.tag(),
-                    this.follow_bottom.is_following(),
-                    &pane_ent,
-                    cx,
-                );
+            let _ = pane.update(cx, |pane, cx| {
+                pane.capture_anchor(cx);
                 cx.notify();
             });
         });
     }
 
-    pub(super) fn sync_on_render(
-        &mut self,
-        scroll_handle: &ScrollHandle,
-        slot_tag: &str,
-        is_following_bottom: bool,
-        pane: &Entity<ChatPane>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let vp = scroll_handle.bounds();
-        let (cur_w, cur_h, win_w) = (
-            f32::from(vp.size.width),
-            f32::from(vp.size.height),
-            f32::from(window.viewport_size().width),
+    pub(super) fn sync_width(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (view, scroll_y) = (
+            self.scroll_handle.bounds().size,
+            self.scroll_handle.offset().y,
         );
-        if cur_w <= 1.0 || cur_h <= 1.0 {
+        let window_width = window.viewport_size().width;
+        let tracker = &mut self.resize_anchor;
+        if view.width <= px(1.0) || view.height <= px(1.0) {
             return;
         }
-        let pane_changed = self.last_width_px > 1.0
-            && (cur_w - self.last_width_px).abs() > WIDTH_CHANGE_EPSILON_PX;
-        let win_changed = self.last_window_w_px > 1.0
-            && (win_w - self.last_window_w_px).abs() > WIDTH_CHANGE_EPSILON_PX;
-        if pane_changed || win_changed {
-            self.begin_width_change(
-                WidthChangeCtx {
-                    effective_w: cur_w,
-                    win_w,
-                    is_following_bottom,
-                    scroll_handle,
-                    slot_tag,
-                    pane,
-                },
-                window,
-                cx,
-            );
-            return;
+        if is_new_width(tracker.width, view.width)
+            || is_new_width(tracker.window_width, window_width)
+        {
+            return self.begin_width_change(view.width, window, cx);
         }
-        if is_following_bottom {
-            self.last_width_px = cur_w;
-            self.last_window_w_px = win_w;
-            self.last_scroll_y = f32::from(scroll_handle.offset().y);
-            self.anchor = None;
-            self.restore_pending = false;
-            self.restore_frames = 0;
-            return;
+        tracker.window_width = window_width;
+        if self.follow_bottom.is_following() {
+            return tracker.rest_at_bottom(view.width, scroll_y);
         }
-        if self.last_width_px <= 1.0 {
-            self.last_width_px = cur_w;
+        if tracker.width <= px(1.0) {
+            tracker.width = view.width;
         }
-        self.last_window_w_px = win_w;
-        let cur_scroll_y = f32::from(scroll_handle.offset().y);
-        if self.restore_pending {
-            self.restore_frames = self.restore_frames.saturating_add(1);
-            if self.restore_frames >= 6 {
-                let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
-                clear_reveal_intercept(scope, cx);
-                self.finish_restore(cur_w, cur_scroll_y);
+        if let Some(frames) = &mut tracker.restoring {
+            *frames += 1;
+            if *frames >= MAX_RESTORE_FRAMES {
+                TranscriptScrollOwner::drop_intercept(self.scope(), cx);
+                self.finish_width_restore();
             }
-            return;
-        }
-        if (cur_scroll_y - self.last_scroll_y).abs() > 0.5 {
-            self.last_scroll_y = cur_scroll_y;
-            self.schedule_capture_after_scroll(pane, window);
+        } else if tracker.has_scrolled(scroll_y) {
+            tracker.scroll_y = scroll_y;
+            self.capture_anchor_next_frame(window, cx);
         }
     }
 
-    fn begin_width_change(&mut self, ctx: WidthChangeCtx<'_>, window: &mut Window, cx: &App) {
-        if ctx.is_following_bottom {
-            self.last_width_px = ctx.effective_w;
-            self.last_window_w_px = ctx.win_w;
-            self.last_scroll_y = f32::from(ctx.scroll_handle.offset().y);
-            self.anchor = None;
-            self.restore_pending = false;
-            self.restore_started_at = None;
-            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(ctx.slot_tag));
-            let started_at = Instant::now();
-            let handle = ctx.scroll_handle.clone();
-            window.on_next_frame(move |w, cx| {
-                if TranscriptScrollOwner::apply_scroll_to_bottom(
-                    scope,
-                    &handle,
-                    ScrollWriteKind::ResizeRestore { started_at },
-                    cx,
-                ) {
-                    w.refresh();
+    fn begin_width_change(&mut self, width: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+        let started_at = Instant::now();
+        let scroll_y = self.scroll_handle.offset().y;
+        let tracker = &mut self.resize_anchor;
+        tracker.window_width = window.viewport_size().width;
+        if self.follow_bottom.is_following() {
+            tracker.rest_at_bottom(width, scroll_y);
+            cx.on_next_frame(window, move |pane, window, cx| {
+                let kind = ScrollWriteKind::ResizeRestore { started_at };
+                let (scope, handle) = (pane.scope(), &pane.scroll_handle);
+                if TranscriptScrollOwner::apply_scroll_to_bottom(scope, handle, kind, cx) {
+                    window.refresh();
                 }
             });
             return;
         }
-        if self.anchor.is_none() {
-            self.anchor =
-                capture_anchor_target(ctx.scroll_handle, self.scroll_child_count, ctx.slot_tag, cx)
-                    .0;
-        }
-        self.last_width_px = ctx.effective_w;
-        self.last_window_w_px = ctx.win_w;
-        if let Some(anchor) = self.anchor.clone() {
-            let started_at = Instant::now();
-            self.restore_pending = true;
-            self.restore_started_at = Some(started_at);
-            self.restore_frames = 0;
-            self.restore_seq = self.restore_seq.wrapping_add(1);
-            let restore_seq = self.restore_seq;
-            let slot_owned = ctx.slot_tag.to_owned();
-            let handle = ctx.scroll_handle.clone();
-            let pane = ctx.pane.clone();
-            window.on_next_frame(move |window, cx| {
-                trigger_anchor_restore(
-                    AnchorRestoreRequest {
-                        pane: &pane,
-                        handle: &handle,
-                        slot_tag: &slot_owned,
-                        target: &anchor,
-                        restore_seq,
-                        started_at,
-                    },
-                    window,
-                    cx,
-                );
+        tracker.width = width;
+        let anchor = tracker.anchor.take();
+        let anchor = anchor.or_else(|| self.reading_anchor(self.resize_anchor.rows, cx));
+        self.resize_anchor.anchor.clone_from(&anchor);
+        if let Some(anchor) = anchor {
+            self.resize_anchor.restoring = Some(0);
+            cx.on_next_frame(window, move |pane, window, cx| {
+                pane.restore_anchor(anchor, started_at, window, cx);
             });
         }
     }
 
-    pub(super) fn finish_restore(&mut self, settled_pane_w: f32, settled_scroll_y: f32) {
-        if settled_pane_w > 1.0 {
-            self.last_width_px = settled_pane_w;
-        }
-        self.last_scroll_y = settled_scroll_y;
-        self.restore_pending = false;
-        self.restore_started_at = None;
-        self.restore_frames = 0;
-    }
-
-    pub(super) fn render_width_probe(
-        &self,
-        pane: Entity<ChatPane>,
-        scroll_handle: ScrollHandle,
-    ) -> impl IntoElement {
-        let (last_w, last_y, pending) =
-            (self.last_width_px, self.last_scroll_y, self.restore_pending);
+    pub(super) fn render_width_probe(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (pane, handle) = (cx.weak_entity(), self.scroll_handle.clone());
+        let (last_width, last_y) = (self.resize_anchor.width, self.resize_anchor.scroll_y);
+        let is_restoring = self.resize_anchor.is_restoring();
         canvas(
             move |bounds, window, _| {
-                let cur_w = f32::from(bounds.size.width);
-                if cur_w <= 1.0 {
+                let width = bounds.size.width;
+                let is_new = is_new_width(last_width, width);
+                let has_scrolled = !is_restoring && (handle.offset().y - last_y).abs() > px(0.5);
+                if width <= px(1.0) || !(is_new || has_scrolled) {
                     return;
                 }
-                let width_changed =
-                    last_w > 1.0 && (cur_w - last_w).abs() > WIDTH_CHANGE_EPSILON_PX;
-                let scroll_changed =
-                    !pending && (f32::from(scroll_handle.offset().y) - last_y).abs() > 0.5;
-                if !width_changed && !scroll_changed {
-                    return;
-                }
-                let weak = pane.downgrade();
                 window.on_next_frame(move |window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        apply_probe_update(this, cur_w, width_changed, window, cx);
+                    let _ = pane.update(cx, |pane, cx| {
+                        if is_new {
+                            pane.apply_probed_width(width, window, cx);
+                        } else {
+                            pane.apply_probed_scroll(cx);
+                        }
                     });
                 });
             },
-            |_, _, _, _| {},
+            |_, (), _, _| {},
         )
         .w_full()
         .h(px(0.0))
     }
-}
 
-fn apply_probe_update(
-    pane: &mut ChatPane,
-    probed_w: f32,
-    width_changed: bool,
-    window: &mut Window,
-    cx: &mut Context<ChatPane>,
-) {
-    let is_following = pane.follow_bottom.is_following();
-    let pane_ent = cx.entity();
-    if !width_changed {
-        if !pane.resize_anchor.restore_pending
-            && !is_following
-            && (f32::from(pane.scroll_handle.offset().y) - pane.resize_anchor.last_scroll_y).abs()
-                > 0.5
-        {
-            pane.resize_anchor.capture_if_stable(
-                &pane.scroll_handle,
-                pane.slot.tag(),
-                false,
-                &pane_ent,
-                cx,
-            );
+    fn apply_probed_scroll(&mut self, cx: &mut Context<Self>) {
+        let has_scrolled = (self.resize_anchor).has_scrolled(self.scroll_handle.offset().y);
+        if has_scrolled && !self.follow_bottom.is_following() {
+            self.capture_anchor(cx);
             cx.notify();
         }
-        return;
     }
-    let pane_w = f32::from(pane.scroll_handle.bounds().size.width);
-    let effective_w = if pane_w > 1.0 { pane_w } else { probed_w };
-    if pane.resize_anchor.last_width_px > 1.0
-        && (effective_w - pane.resize_anchor.last_width_px).abs() <= WIDTH_CHANGE_EPSILON_PX
-    {
-        return;
+
+    fn apply_probed_width(&mut self, probed: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+        let measured = self.scroll_handle.bounds().size.width;
+        let width = if measured > px(1.0) { measured } else { probed };
+        let last = self.resize_anchor.width;
+        if last <= px(1.0) || is_new_width(last, width) {
+            self.begin_width_change(width, window, cx);
+        }
     }
-    let win_w = f32::from(window.viewport_size().width);
-    pane.resize_anchor.begin_width_change(
-        WidthChangeCtx {
-            effective_w,
-            win_w,
-            is_following_bottom: is_following,
-            scroll_handle: &pane.scroll_handle,
-            slot_tag: pane.slot.tag(),
-            pane: &pane_ent,
-        },
-        window,
-        cx,
-    );
 }

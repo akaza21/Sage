@@ -15,9 +15,11 @@ use gpui::{
 use gpui_component::text::TextViewState;
 use gpui_component::{Root, h_flex};
 use project_with_chat::ProjectWithChat;
+use sage_acp_core::UnsavedArtifact;
 use sage_acp_protocol::contract::{BoundedVec, SafeText, SageRootId};
 use sage_acp_protocol::intent::{SafeResourceLocation, SafeResourceRef};
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_acp_service::{ArtifactChange, ArtifactsNotice};
 use sage_acp_store::{
     AcpChatPage, FileChangeProjection, FileOperation, FilePairState, ItemContent, TextRole,
     TurnProjection,
@@ -30,13 +32,12 @@ use sage_gpui::agent::artifact_surface::{
     merge_chat_artifacts, validate_relative_artifact_path, write_artifact_file,
 };
 use sage_gpui::agent::selectable_md::{
-    ActiveSelectionScope, AnnotationMark, AnnotationMarkKind, AnnotationMarks, ChatScopeSlot,
-    SelectableMarkdown, SelectionScope, annotation_mark_ranges, link_annotation_marks,
-    link_annotation_marks_with_spans, occurrence_index_for_range, scope_container,
-    slice_marks_for_segment,
+    ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
+    SelectionScope, link_annotation_marks, mark_ranges, occurrence_index_for_range,
+    scope_container, slice_marks_for_segment,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::state::{EditorTabKind, LoadedChat, RightPaneLens, WorkbenchState};
 use sage_test_support::TestTempDir;
 
@@ -325,6 +326,25 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
     assert!(listed.iter().any(|artifact| artifact.from_db));
 }
 
+#[gpui::test]
+fn a_file_picked_in_overview_opens_while_the_list_is_shown(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    fs::write(saved.folder.join("repo/page.html"), "<p>Page</p>").unwrap();
+    let page = empty_page(&saved);
+    let files = changed_files(&saved, &["page.html"]);
+    let turn = finished_turn(&page, 1, vec![files]);
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    show_chat(vcx, &state, &saved, loaded(page, vec![turn]));
+    assert!(shown(vcx, "rp-art-explorer"));
+    let listed = state.read_with(vcx, |state, _| state.active_chat_artifact_catalog());
+    open_artifact(vcx, &state, &listed[0].id);
+    state.read_with(vcx, |state, _| {
+        let (_, file) = state.active_editor_file().unwrap();
+        assert_eq!(file.relative_path, "page.html");
+        assert_eq!(state.window_mode, WorkbenchWindowMode::Editor);
+    });
+}
+
 #[test]
 fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     for (path, group) in [
@@ -413,9 +433,8 @@ fn mark(id: &str, quote: &str, occurrence: usize) -> AnnotationMark {
         id: id.into(),
         quote: quote.into(),
         comment: "comment".into(),
-        meta: "You".into(),
+        footer: "You".into(),
         occurrence,
-        kind: AnnotationMarkKind::ArtifactComment,
     }
 }
 
@@ -441,7 +460,7 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
         ("Ship **it** Friday", "it Friday", "Ship **it** Friday"),
         ("one\ntwo", "one\ntwo", "one\ntwo"),
     ] {
-        let out = link_annotation_marks(source, &[mark("a", quote, 0)]);
+        let (out, _) = link_annotation_marks(source, &[mark("a", quote, 0)]);
         assert_eq!(out, linked, "{source:?}");
     }
 
@@ -459,13 +478,13 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
     ] {
         let mut marks = Vec::new();
         for (n, start) in starts.iter().enumerate() {
-            let (linked, _) = link_annotation_marks_with_spans(source, &marks);
+            let (linked, _) = link_annotation_marks(source, &marks);
             let selected = linked.find(start).unwrap();
             let occurrence = occurrence_index_for_range(&linked, quote, selected);
             assert_eq!(occurrence, n, "{start}");
             marks.push(mark(start, quote, occurrence));
         }
-        let (linked, spans) = link_annotation_marks_with_spans(source, &marks);
+        let (linked, spans) = link_annotation_marks(source, &marks);
         let view = cx.new(|cx| TextViewState::markdown(&linked, cx));
         cx.run_until_parked();
         let text = view.read_with(cx, |view, _| view.rendered_text());
@@ -479,13 +498,15 @@ fn a_comment_marks_the_same_words_that_were_selected(cx: &mut TestAppContext) {
         marks: Arc::new(vec![mark("a", "note", 0), mark("b", "note", 1)]),
         on_click: Arc::new(|_, _, _| {}),
     };
-    let second = slice_marks_for_segment(&marks, "second note", "first note\n");
+    let mut seen = [0, 0];
+    slice_marks_for_segment(&marks, "first note\n", &mut seen);
+    let second = slice_marks_for_segment(&marks, "second note", &mut seen);
     let [only] = &second.marks[..] else {
         panic!("one mark in the second segment");
     };
     assert_eq!((only.id.as_ref(), only.occurrence), ("b", 0));
     let overlapping = ["it Friday", "Friday and", "launch", "absent"].map(|q| mark("a", q, 0));
-    let ranges = annotation_mark_ranges("Ship it Friday and launch", &overlapping);
+    let ranges = mark_ranges("Ship it Friday and launch", None, &overlapping, &[]);
     assert_eq!(ranges, [5..14, 19..25]);
 }
 
@@ -559,4 +580,114 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
     open_artifact(vcx, &state, "plan");
     click_line(vcx, 56.);
     assert!(shown(vcx, "ann-focused-card-note-2"));
+}
+
+#[gpui::test]
+fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
+    cx: &mut TestAppContext,
+) {
+    let saved = ProjectWithChat::new();
+    save_artifact(&saved, "plan", ArtifactKind::Markdown, "The plan");
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    open_artifact(vcx, &state, "plan");
+    let notice = |chat: &str, change| {
+        BackendEvent::ArtifactsNotice(ArtifactsNotice {
+            project_id: saved.project.id.clone(),
+            chat_id: chat.to_owned(),
+            change,
+        })
+    };
+    let writing = |call: &str, id: Option<&str>, content: &str| {
+        ArtifactChange::Writing(UnsavedArtifact {
+            tool_call_id: call.to_owned(),
+            artifact_id: id.map(str::to_owned),
+            title: Some("Page".to_owned()),
+            kind: Some(ArtifactKind::Html),
+            language: None,
+            content: content.to_owned(),
+            open: true,
+            is_patch: false,
+        })
+    };
+    let send = |vcx: &mut VisualTestContext, events: Vec<BackendEvent>| {
+        state.update(vcx, |state, cx| state.handle_backend_events(events, cx));
+        settle(vcx);
+    };
+    const WRITING: &str = "rp-artifact-writing";
+
+    send(vcx, vec![notice("other", writing("call-0", None, "<p>"))]);
+    assert!(!shown(vcx, WRITING), "another chat");
+
+    state.update(vcx, |state, cx| {
+        state.open_right_pane_lens(RightPaneLens::Files, cx);
+    });
+    for lines in [1, 90, 180] {
+        let page = "<p>line</p>\n".repeat(lines);
+        send(
+            vcx,
+            vec![notice(&saved.chat, writing("call-1", None, &page))],
+        );
+        assert!(shown(vcx, WRITING), "{lines}");
+        assert!(!shown(vcx, "rp-art-mode-preview"), "nothing to edit yet");
+    }
+    assert!(
+        !shown(vcx, "rp-art-v-unsaved-call-1-html-live"),
+        "unfinished page"
+    );
+
+    save_artifact(&saved, "page", ArtifactKind::Markdown, "The page");
+    let change = ArtifactChange::Saved {
+        artifact_id: "page".to_owned(),
+        version: 1,
+    };
+    let project_id = saved.project.id.clone();
+    let chat_id = saved.chat.clone();
+    let reload = BackendEvent::ArtifactsChanged {
+        project_id,
+        chat_id,
+    };
+    send(vcx, vec![reload, notice(&saved.chat, change)]);
+    wait_for(vcx, "the saved artifact", |vcx| {
+        shown(vcx, "rp-artifact-active-page")
+    });
+    send(
+        vcx,
+        vec![notice(&saved.chat, writing("call-1", None, "late"))],
+    );
+    assert!(!shown(vcx, WRITING), "the call is over");
+
+    send(
+        vcx,
+        vec![notice(&saved.chat, writing("call-2", Some("page"), "new"))],
+    );
+    assert!(shown(vcx, WRITING), "a new version of the open artifact");
+    send(vcx, vec![notice(&saved.chat, ArtifactChange::Refused)]);
+    assert!(shown(vcx, "rp-artifact-active-page") && !shown(vcx, WRITING));
+
+    let beside = saved.runtime.create_chat(&saved.project.id).unwrap();
+    let focus = |vcx: &mut VisualTestContext, chat: &str, tab| {
+        state.update(vcx, |state, cx| {
+            state.focus_visible_chat(chat.to_owned(), cx);
+            state.open_right_pane_lens(tab, cx);
+        });
+        settle(vcx);
+    };
+    state.update(vcx, |state, cx| state.open_chat_to_side(beside.clone(), cx));
+    focus(vcx, &saved.chat, RightPaneLens::Files);
+    send(
+        vcx,
+        vec![notice(
+            &saved.chat,
+            writing("call-3", Some("page"), "newer"),
+        )],
+    );
+    assert!(shown(vcx, WRITING));
+    focus(vcx, &saved.chat, RightPaneLens::Files);
+    focus(vcx, &beside, RightPaneLens::Files);
+    send(vcx, vec![notice(&saved.chat, ArtifactChange::Refused)]);
+    focus(vcx, &saved.chat, RightPaneLens::Artifacts);
+    assert!(
+        !shown(vcx, WRITING),
+        "it ended while the other chat was open"
+    );
 }

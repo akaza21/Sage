@@ -90,8 +90,6 @@ impl Lane<'_> {
     ) -> Result<(), CodexSessionError> {
         let exit_kind = sage_acp_protocol::contract::RequiredText::new("exitKind", "hostCancel")
             .map_err(|_| CodexSessionError::Recovery)?;
-        #[cfg(all(test, windows))]
-        self.record_cancel_stage("park-store");
         sage_acp_store::park_session_after_zero_process(
             &self.database,
             sage_acp_store::ParkSessionCommand {
@@ -100,24 +98,10 @@ impl Lane<'_> {
                 now_millis: sage_core::time::now_millis(),
             },
         )
-        .map_err(|_error| {
-            #[cfg(all(test, windows))]
-            self.record_cancel_stage(match _error {
-                sage_acp_store::StoreError::Conflict(_) => "park-store-conflict",
-                sage_acp_store::StoreError::InvalidTransition(_) => "park-store-invalid-transition",
-                sage_acp_store::StoreError::TerminalConflict(_) => "park-store-terminal-conflict",
-                sage_acp_store::StoreError::Database(_) => "park-store-database",
-                _ => "park-store-other",
-            });
-            CodexSessionError::Recovery
-        })?;
-        #[cfg(all(test, windows))]
-        self.record_cancel_stage("park-scheduler");
+        .map_err(|_| CodexSessionError::Recovery)?;
         self.scheduler
             .recover_owner_after_zero_process(owner)
             .map_err(|_| CodexSessionError::Recovery)?;
-        #[cfg(all(test, windows))]
-        self.record_cancel_stage("park-forget");
         self.forget_stale_owner_recovery(owner);
         Ok(())
     }

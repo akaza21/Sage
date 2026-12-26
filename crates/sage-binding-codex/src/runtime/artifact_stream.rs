@@ -3,11 +3,9 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::incoming::{IncomingEvent, IngressDisposition};
-use sage_acp_core::{MessageFields, canonical_artifact_tool_name};
+use sage_acp_core::{ARTIFACTS_MCP_SERVER_NAME, MessageFields, canonical_artifact_tool_name};
 
 use super::CodexRuntime;
-
-const SAGE_BROWSER_MCP_SERVER: &str = "sage-browser";
 
 impl CodexRuntime {
     pub(super) fn snapshot_artifact_stream_frame(&self, value: &Value) -> Option<Value> {
@@ -18,7 +16,7 @@ impl CodexRuntime {
         }
         let item = value.pointer("/params/item")?.as_object()?;
         if item.text("type") != Some("mcpToolCall")
-            || item.text("server") != Some(SAGE_BROWSER_MCP_SERVER)
+            || item.text("server") != Some(ARTIFACTS_MCP_SERVER_NAME)
         {
             return None;
         }
@@ -53,7 +51,7 @@ impl CodexRuntime {
             return;
         };
         if item.text("type") != Some("mcpToolCall")
-            || item.text("server") != Some(SAGE_BROWSER_MCP_SERVER)
+            || item.text("server") != Some(ARTIFACTS_MCP_SERVER_NAME)
         {
             return;
         }
@@ -63,40 +61,16 @@ impl CodexRuntime {
         let Some(tool_name) = item.text("tool").and_then(canonical_artifact_tool_name) else {
             return;
         };
-        if let Some(arguments) = item.get("arguments") {
-            match arguments {
-                Value::Object(_) => {
-                    self.artifact_stream.observe_raw_input(
-                        tool_call_id,
-                        tool_name,
-                        arguments,
-                        Some(capability),
-                    );
-                }
-                Value::String(raw) => {
-                    if let Ok(parsed @ Value::Object(_)) = serde_json::from_str::<Value>(raw) {
-                        self.artifact_stream.observe_raw_input(
-                            tool_call_id,
-                            tool_name,
-                            &parsed,
-                            Some(capability),
-                        );
-                    } else if self.artifact_stream.start_tool(tool_call_id, tool_name) {
-                        self.artifact_stream
-                            .push_json_delta(tool_call_id, raw, Some(capability));
-                    }
-                }
-                _ => {}
-            }
-        }
-        let terminal = method == "item/completed"
+        let ended = method == "item/completed"
             || matches!(
                 item.text("status"),
                 Some("completed" | "failed" | "cancelled")
             );
-        if terminal {
+        if ended {
+            self.artifact_stream.finish_tool(tool_call_id, None);
+        } else if let Some(arguments) = item.get("arguments") {
             self.artifact_stream
-                .finish_tool(tool_call_id, Some(capability));
+                .observe_raw_input(tool_call_id, tool_name, arguments, capability);
         }
     }
 }

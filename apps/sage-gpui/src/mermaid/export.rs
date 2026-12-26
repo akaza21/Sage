@@ -96,13 +96,12 @@ pub(super) fn export_diagram_svg(
     window: &Window,
     cx: &mut App,
 ) {
-    match prepare_export_svg(source, is_raw_svg, dark) {
-        Ok(bytes) => {
-            let name = format!("{}.svg", sanitize_filename_stem(stem));
-            export_raw_bytes(bytes, &name, "SVG", state.clone(), window, cx);
-        }
-        Err(error) => toast(state, format!("Export SVG failed: {error}"), true, cx),
-    }
+    let (name, source) = (
+        format!("{}.svg", sanitize_filename_stem(stem)),
+        source.to_owned(),
+    );
+    let bytes = move || prepare_export_svg(&source, is_raw_svg, dark);
+    save_as(name, "SVG", bytes, state.clone(), window, cx);
 }
 
 pub fn export_raw_bytes(

@@ -12,7 +12,7 @@ use sage_acp_service::{
     ChildTurnRequest, DispatchMode, DispatchReceipt, DurableQueuedPrompt, QueuedPromptStatus,
     RunnerError, SubthreadView, summary_to_view,
 };
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::list_delegated_subthreads;
 
 use super::model_discovery::{SendPromptRequest, SteerTurnRequest};
@@ -20,6 +20,10 @@ use super::{BackendEvent, BackendRuntime, RuntimeInner};
 
 struct GpuiChildRunner {
     runtime: Weak<RuntimeInner>,
+}
+
+fn launch_failed(error: AppError) -> RunnerError {
+    RunnerError::LaunchFailed(error.public_message().to_owned())
 }
 
 impl GpuiChildRunner {
@@ -30,35 +34,23 @@ impl GpuiChildRunner {
             .ok_or_else(|| RunnerError::Unavailable("Sage runtime closed".into()))
     }
 
-    fn resolve_binding_id(
-        rt: &BackendRuntime,
-        project_id: &str,
-        chat_id: &str,
-        explicit: Option<&str>,
-    ) -> Result<String, RunnerError> {
-        if let Some(binding) = explicit.filter(|s| !s.trim().is_empty()) {
-            return Ok(binding.to_owned());
+    fn binding_for(rt: &BackendRuntime, req: &ChildTurnRequest) -> Result<String, RunnerError> {
+        let explicit = req.binding_id.as_ref().filter(|s| !s.trim().is_empty());
+        if let Some(binding) = explicit {
+            return Ok(binding.clone());
         }
-        if let Ok(page) = rt.load_chat_page(project_id, chat_id)
-            && let Some(sess) = page.current_session()
-        {
-            return Ok(sess.binding_id.as_str().to_owned());
-        }
-        Err(RunnerError::Unavailable(
-            "No harness binding attached to chat".into(),
-        ))
+        let page = rt.load_chat_page(&req.project_id, &req.chat_id).ok();
+        page.as_ref()
+            .and_then(|page| page.current_session())
+            .map(|session| session.binding_id.as_str().to_owned())
+            .ok_or_else(|| RunnerError::Unavailable("No harness binding attached to chat".into()))
     }
 }
 
 impl ChildRunner for GpuiChildRunner {
     fn start_turn(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
         let rt = self.upgrade()?;
-        let binding_id = Self::resolve_binding_id(
-            &rt,
-            &req.project_id,
-            &req.chat_id,
-            req.binding_id.as_deref(),
-        )?;
+        let binding_id = Self::binding_for(&rt, &req)?;
         let access_mode = rt
             .resolve_delegated_access_mode(
                 &req.project_id,
@@ -66,7 +58,7 @@ impl ChildRunner for GpuiChildRunner {
                 &binding_id,
                 req.access_mode,
             )
-            .map_err(|err| RunnerError::LaunchFailed(err.public_message().to_owned()))?;
+            .map_err(launch_failed)?;
         let send_req = SendPromptRequest {
             project_id: req.project_id.clone(),
             chat_id: req.chat_id.clone(),
@@ -82,11 +74,8 @@ impl ChildRunner for GpuiChildRunner {
         rt.inner
             .tokio
             .block_on(rt.send_prompt_with_intent(&send_req, intent_id, &cancelled))
-            .map_err(|err| RunnerError::LaunchFailed(err.public_message().to_owned()))?;
-        rt.emit(BackendEvent::ProjectionChanged {
-            project_id: req.project_id,
-            chat_id: req.chat_id,
-        });
+            .map_err(launch_failed)?;
+        rt.chat_changed(&req.project_id, &req.chat_id);
         Ok(DispatchReceipt {
             receipt_id: req.client_intent_id,
             mode: DispatchMode::StartedTurn,
@@ -130,12 +119,7 @@ impl ChildRunner for GpuiChildRunner {
 
     fn enqueue(&self, req: ChildTurnRequest) -> Result<DispatchReceipt, RunnerError> {
         let rt = self.upgrade()?;
-        let binding_id = Self::resolve_binding_id(
-            &rt,
-            &req.project_id,
-            &req.chat_id,
-            req.binding_id.as_deref(),
-        )?;
+        let binding_id = Self::binding_for(&rt, &req)?;
         let queue_pos = rt
             .inner
             .database
@@ -270,14 +254,11 @@ impl BackendRuntime {
             return Ok(Vec::new());
         }
         let defs = self.harness_definitions();
+        let delegation = self.inner.acp.delegation();
         Ok(rows
             .into_iter()
             .map(|summary| {
-                let stalled = self
-                    .inner
-                    .acp
-                    .delegation()
-                    .is_stalled(&summary.child_chat_id);
+                let stalled = delegation.is_stalled(&summary.child_chat_id);
                 let brand = summary.binding_id.as_deref().and_then(|bid| {
                     defs.iter()
                         .find(|d| d.binding_id.as_deref() == Some(bid) || d.id == bid)
@@ -286,6 +267,13 @@ impl BackendRuntime {
                 summary_to_view(summary, brand, None, stalled)
             })
             .collect())
+    }
+
+    pub(super) fn subthreads_changed(&self, project_id: String, parent_chat_id: String) {
+        self.emit(BackendEvent::SubthreadsChanged {
+            project_id,
+            parent_chat_id,
+        });
     }
 
     fn spawn_delegation_action<F, Fut>(
@@ -304,14 +292,8 @@ impl BackendRuntime {
         self.inner.tokio.spawn(async move {
             let delegation = rt.inner.acp.delegation().clone();
             match op(delegation, project_id.clone(), parent_chat_id.clone()).await {
-                Err(err) => rt.emit(BackendEvent::Toast {
-                    message: format!("{err_prefix}: {}", err.message),
-                    is_error: true,
-                }),
-                Ok(()) => rt.emit(BackendEvent::SubthreadsChanged {
-                    project_id,
-                    parent_chat_id,
-                }),
+                Err(err) => rt.report_failure(format!("{err_prefix}: {}", err.message)),
+                Ok(()) => rt.subthreads_changed(project_id, parent_chat_id),
             }
         });
     }
@@ -329,9 +311,8 @@ impl BackendRuntime {
             parent_chat_id,
             "Approve sub-agent failed",
             move |d, pid, parent| async move {
-                d.approve_spawn(pid, parent, child_chat_id, allow_for_chat)
-                    .await
-                    .map(|_| ())
+                let approved = d.approve_spawn(pid, parent, child_chat_id, allow_for_chat);
+                approved.await.map(drop)
             },
         );
     }
@@ -348,9 +329,7 @@ impl BackendRuntime {
             parent_chat_id,
             "Decline sub-agent failed",
             move |d, pid, parent| async move {
-                d.decline_spawn(pid, parent, child_chat_id)
-                    .await
-                    .map(|_| ())
+                d.decline_spawn(pid, parent, child_chat_id).await.map(drop)
             },
         );
     }
@@ -369,7 +348,7 @@ impl BackendRuntime {
             move |d, pid, parent| async move {
                 d.cancel_subthread(pid, parent, child_chat_id, true, "userStopped".into(), true)
                     .await
-                    .map(|_| ())
+                    .map(drop)
             },
         );
     }

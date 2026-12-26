@@ -16,10 +16,11 @@ mod transcript_quote;
 mod turn_undo;
 
 pub use artifacts_mcp::{
-    ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactsChangedNotice, ArtifactsMcpPort,
-    ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNoticeSink, CreateArtifactArgs,
-    PatchArtifactArgs, ReadArtifactArgs, SavedArtifact, StoreArtifactsPort, UpdateArtifactArgs,
-    artifacts_mcp_tools, run_artifacts_mcp_bridge_if_requested, validate_artifact_payload,
+    ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange, ArtifactsMcpPort,
+    ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNotice, ArtifactsNoticeSink,
+    CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, SavedArtifact, StoreArtifactsPort,
+    UpdateArtifactArgs, artifacts_mcp_tools, run_artifacts_mcp_bridge_if_requested,
+    validate_artifact_payload,
 };
 pub use attached_context::{
     AttachedContext, AttachedContextError, AttachedContexts, BrowserElementRefusal,
@@ -42,17 +43,12 @@ pub use delegation::runner::{
     RunnerError,
 };
 pub use delegation::schema::agents_mcp_tools;
-pub use delegation::supervisor::DelegationSupervisor;
-pub use delegation::supervisor_handle::DelegationHandle;
+pub use delegation::supervisor_handle::{DelegationHandle, DelegationSupervisor};
 pub use delegation::supervisor_wait::WaitCancelToken;
 pub use delegation::wake::{
     DeliveryOutcome, WAKE_BATCH_WINDOW, WakeNoticeItem, build_notice_items,
     commit_pending_subagent_updates, execute_parent_delivery, format_attached_updates,
     format_wake_notice, prepare_pending_subagent_updates,
-};
-pub use delegation::watchdog::{
-    MODEL_TIMEOUT_SECS, PROGRESS_FLUSH_INTERVAL_SECS, STALL_NOTICE_SECS, TOOL_TIMEOUT_SECS,
-    WatchdogAction, WatchdogActionKind, WatchdogTracker,
 };
 pub use delegation::wire::{
     AGENTS_PROTOCOL_VERSION, CallerInfo, CancelArgs, CancelResult, CapabilitiesResult,
@@ -106,9 +102,6 @@ pub use service::standard_auth::terminal_args_for_test as standard_auth_terminal
 pub use service::standard_auth::{
     StandardAcpAuthFailure, StandardAcpAuthOutcome, TerminalSignInLaunch,
     execute_authenticate as execute_standard_auth,
-};
-pub use service::usage::{
-    HarnessQuotaDto, ProviderSpendDto, ProviderUsageSummaryDto, QuotaWindowDto, SpendTotalsDto,
 };
 pub use service::usage_probe::{QuotaProbeTrigger, should_probe_harness_quota};
 pub use service::{

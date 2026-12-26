@@ -4,9 +4,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, Keystroke,
-    Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
-    div,
+    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, Keystroke, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div,
 };
 use gpui_component::Root;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -16,8 +16,8 @@ use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{CloseEditorTab, register_keybindings};
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
 use sage_gpui::terminal::{
-    CompleteSpawnOutcome, MAX_TERMINALS_PER_PROJECT, TerminalCapacityError, TerminalDock,
-    TerminalProjectAuthority, TerminalTabRegistry,
+    MAX_TERMINALS_PER_PROJECT, TerminalCapacityError, TerminalDock, TerminalProjectAuthority,
+    TerminalTabRegistry,
 };
 use sage_terminal::TerminalError;
 use sage_test_support::TestTempDir;
@@ -28,27 +28,27 @@ use editor_steps::{click, settle, wait_until};
 #[test]
 fn shells_run_on_in_their_project_until_it_is_removed() {
     let access = TerminalProjectAuthority::new(Some("a"));
-    let mut shells = TerminalTabRegistry::new();
+    let mut shells = TerminalTabRegistry::default();
     let in_a = access.current_scope().unwrap();
     for _ in 0..MAX_TERMINALS_PER_PROJECT {
         let shell = shells.begin_spawn(&in_a, None).unwrap();
-        shells.complete_spawn(shell.tab_id, &in_a, &access);
+        shells.complete_spawn(shell, &in_a, &access);
     }
     let one_more = shells.begin_spawn(&in_a, None);
     assert_eq!(one_more, Err(TerminalCapacityError::PerProjectLimit));
 
     access.sync_project(Some("b")).unwrap();
     let in_b = access.current_scope().unwrap();
-    assert!(shells.visible_tab_ids("b").is_empty());
+    assert_eq!(shells.project_count("b"), 0);
     let shell = shells.begin_spawn(&in_b, None).unwrap();
-    shells.complete_spawn(shell.tab_id, &in_b, &access);
+    shells.complete_spawn(shell, &in_b, &access);
     access.sync_project(None).unwrap();
     for scope in [&in_a, &in_b] {
         let allowed = access.authorize(&scope.project, scope.generation);
         assert!(allowed.is_ok(), "{scope:?}");
     }
-    let (_, generation) = access.sync_project(Some("a")).unwrap();
-    assert_eq!(generation, in_a.generation);
+    let back_in_a = access.sync_project(Some("a")).unwrap();
+    assert_eq!(back_in_a, in_a);
 
     access.sync_project(Some("b")).unwrap();
     access.reconcile_live_projects(&["b".to_owned()]);
@@ -63,33 +63,27 @@ fn shells_run_on_in_their_project_until_it_is_removed() {
 #[test]
 fn a_shell_that_starts_too_late_is_ended_and_else_joins_its_own_project() {
     let access = TerminalProjectAuthority::new(Some("a"));
-    let mut shells = TerminalTabRegistry::new();
+    let mut shells = TerminalTabRegistry::default();
     let scope = access.current_scope().unwrap();
 
     let closed = shells.begin_spawn(&scope, None).unwrap();
-    shells.close_tab(closed.tab_id);
-    let outcome = shells.complete_spawn(closed.tab_id, &scope, &access);
-    assert_eq!(outcome, CompleteSpawnOutcome::Terminate, "tab closed");
+    shells.close_tab(closed);
+    let outcome = shells.complete_spawn(closed, &scope, &access);
+    assert_eq!(outcome, None, "tab closed");
 
     let command = Some("npm run dev".to_owned());
     let hidden = shells.begin_spawn(&scope, command.clone()).unwrap();
     access.sync_project(Some("b")).unwrap();
-    assert_eq!(
-        shells.complete_spawn(hidden.tab_id, &scope, &access),
-        CompleteSpawnOutcome::Attach {
-            tab_id: hidden.tab_id,
-            project_id: "a".to_owned(),
-            generation: scope.generation,
-            queued_command: command,
-        }
-    );
+    let joined = shells.complete_spawn(hidden, &scope, &access).unwrap();
+    assert_eq!((joined.tab_id, joined.project_id.as_str()), (hidden, "a"));
+    assert_eq!(joined.queued_command, command);
     assert_eq!(shells.active_tab_id("b"), None);
 
     let stale = shells.begin_spawn(&scope, None).unwrap();
-    access.reload_project("a").unwrap();
-    let outcome = shells.complete_spawn(stale.tab_id, &scope, &access);
-    assert_eq!(outcome, CompleteSpawnOutcome::Terminate, "project reloaded");
-    assert_eq!(shells.visible_tab_ids("a").len(), 1);
+    access.reload_project("a");
+    let outcome = shells.complete_spawn(stale, &scope, &access);
+    assert_eq!(outcome, None, "project reloaded");
+    assert_eq!(shells.project_count("a"), 1);
 }
 
 struct TerminalInApp {
@@ -187,13 +181,17 @@ fn nothing_has_the_keyboard(vcx: &mut VisualTestContext) -> bool {
     vcx.update(|window, cx| window.focused(cx).is_none())
 }
 
-fn type_from_an_input_method(vcx: &mut VisualTestContext, text: &str) {
+fn commit_text(vcx: &mut VisualTestContext, text: &str) {
     let keystroke = Keystroke {
         modifiers: Modifiers::none(),
         key: String::new(),
         key_char: Some(text.into()),
     };
     assert!(vcx.update(|window, cx| window.dispatch_keystroke(keystroke, cx)));
+}
+
+fn type_from_an_input_method(vcx: &mut VisualTestContext, text: &str) {
+    commit_text(vcx, text);
     vcx.simulate_keystrokes("enter");
 }
 
@@ -248,6 +246,31 @@ fn only_a_running_shell_takes_the_keyboard_and_a_closed_one_stays_closed(cx: &mu
     });
     shells.reopen(vcx);
     assert!(nothing_has_the_keyboard(vcx), "a shell that ended");
+}
+
+#[gpui::test]
+fn text_typed_while_a_shell_starts_reaches_only_that_shell(cx: &mut TestAppContext) {
+    let (shells, vcx) = &mut Shells::open(cx);
+    shells.change(vcx, |s| {
+        s.window_mode = WorkbenchWindowMode::Editor;
+        s.terminal_open = false;
+    });
+    shells.open_project(vcx, "first");
+    shells.change(vcx, |s| s.terminal_open = true);
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(vcx.debug_bounds("term-starting-state").is_some());
+    commit_text(vcx, "mkdir for-");
+    vcx.write_to_clipboard(ClipboardItem::new_string("fir".into()));
+    vcx.simulate_keystrokes("ctrl-shift-v");
+    commit_text(vcx, "st\n");
+    shells.open_project(vcx, "second");
+    assert!(vcx.debug_bounds("term-starting-state").is_some());
+    commit_text(vcx, "mkdir for-second\n");
+    let made = |project: &str, name: &str| shells.folder.join(project).join(name).exists();
+    wait_until(vcx, "both commands", |_| {
+        made("first", "for-first") && made("second", "for-second")
+    });
+    assert!(!made("first", "for-second") && !made("second", "for-first"));
 }
 
 #[cfg(not(target_os = "macos"))]

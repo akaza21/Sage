@@ -1,7 +1,6 @@
 mod access_policy;
 mod adapter;
 mod admission;
-pub(crate) mod artifact_types;
 mod artifacts;
 mod attached_files;
 mod background_output;
@@ -82,13 +81,11 @@ pub use adapter::{
     ToolInsertOutcome, ToolLedger, ToolLookup, catalog_response_id, compact_dense_frame,
     compact_dense_value, json_bytes, response_id_for_discard, write_bounded_json_preview,
 };
-pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
 
 pub use admission::Admission;
 pub use artifacts::{
-    ARTIFACT_MCP_FRAME_BYTES, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactStreamEventV1,
-    ArtifactStreamTracker, ArtifactSummaryDto, artifact_mcp_tools, canonical_artifact_tool_name,
-    is_artifact_tool,
+    ARTIFACT_MCP_FRAME_BYTES, ArtifactStreamTracker, artifact_mcp_tools,
+    canonical_artifact_tool_name, is_artifact_tool,
 };
 pub use attached_files::{
     AttachedFile, attached_file_part, split_attached_files, without_attached_content,
@@ -177,7 +174,7 @@ pub use host_browse::{
 pub use host_tools::{
     AGENTS_MCP_SERVER_NAME, AGENTS_TOOL_NAMES, ARTIFACT_TOOL_NAMES, ARTIFACTS_MCP_SERVER_NAME,
     AgentsCapability, AgentsToolError, ArtifactCapability, ArtifactToolError, HELPER_ARGUMENT,
-    is_agents_tool,
+    UnsavedArtifact, is_agents_tool,
 };
 pub use intent_validation::{IntentError, IntentSnapshot, validate_base_intent};
 pub use later_permission::{LaterPermissionError, resolve_later_permission};

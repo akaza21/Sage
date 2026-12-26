@@ -1,5 +1,5 @@
 use sage_core::sync::lock;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::RuntimeHost;
@@ -22,23 +22,9 @@ pub(super) enum RuntimeSlotError {
 
 pub(super) enum State {
     Empty,
-    Starting {
+    Held {
         owner: RuntimeOwner,
-    },
-    StartingRecovery {
-        owner: RuntimeOwner,
-    },
-    Primed {
-        owner: RuntimeOwner,
-        host: Arc<RuntimeHost>,
-    },
-    Claimed {
-        owner: RuntimeOwner,
-        host: Arc<RuntimeHost>,
-    },
-    Recovery {
-        owner: RuntimeOwner,
-        host: Arc<RuntimeHost>,
+        phase: Phase,
     },
     Stopping {
         owner: Option<RuntimeOwner>,
@@ -47,11 +33,47 @@ pub(super) enum State {
     Stopped,
 }
 
+pub(super) enum Phase {
+    Starting,
+    StartingRecovery,
+    Primed(Arc<RuntimeHost>),
+    Claimed(Arc<RuntimeHost>),
+    Recovery(Arc<RuntimeHost>),
+}
+
+impl Phase {
+    fn host(&self) -> Option<&Arc<RuntimeHost>> {
+        match self {
+            Self::Primed(host) | Self::Claimed(host) | Self::Recovery(host) => Some(host),
+            Self::Starting | Self::StartingRecovery => None,
+        }
+    }
+}
+
 impl State {
     fn refusal(&self) -> RuntimeSlotError {
         match self {
             Self::Stopping { .. } | Self::Stopped => RuntimeSlotError::Stopping,
             _ => RuntimeSlotError::Foreign,
+        }
+    }
+
+    fn held(&mut self, owner: &RuntimeOwner) -> Result<&mut Phase, RuntimeSlotError> {
+        let refusal = self.refusal();
+        match self {
+            Self::Held {
+                owner: current,
+                phase,
+            } if *current == *owner => Ok(phase),
+            _ => Err(refusal),
+        }
+    }
+
+    fn vacant(&self) -> Result<(), RuntimeSlotError> {
+        match self {
+            Self::Empty => Ok(()),
+            Self::Held { .. } => Err(RuntimeSlotError::Occupied),
+            Self::Stopping { .. } | Self::Stopped => Err(RuntimeSlotError::Stopping),
         }
     }
 }
@@ -91,29 +113,21 @@ impl RuntimeSlot {
         host: Arc<RuntimeHost>,
     ) -> Result<(), RuntimeSlotError> {
         let mut state = self.lock();
-        match &*state {
-            State::Empty => {
-                *state = State::Claimed { owner, host };
-                Ok(())
-            }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            _ => Err(RuntimeSlotError::Occupied),
-        }
+        state.vacant()?;
+        let phase = Phase::Claimed(host);
+        *state = State::Held { owner, phase };
+        Ok(())
     }
 
     pub(super) fn reserve_start(&self, owner: RuntimeOwner) -> Result<(), RuntimeSlotError> {
         let mut state = self.lock();
-        match &*state {
-            State::Empty => {
-                self.config.reserve(owner.clone());
-                self.goal.reserve(owner.clone());
-                self.commands.reserve(owner.clone());
-                *state = State::Starting { owner };
-                Ok(())
-            }
-            State::Stopping { .. } | State::Stopped => Err(RuntimeSlotError::Stopping),
-            _ => Err(RuntimeSlotError::Occupied),
-        }
+        state.vacant()?;
+        self.config.reserve(owner.clone());
+        self.goal.reserve(owner.clone());
+        self.commands.reserve(owner.clone());
+        let phase = Phase::Starting;
+        *state = State::Held { owner, phase };
+        Ok(())
     }
 
     pub(super) fn finish_start(
@@ -122,74 +136,52 @@ impl RuntimeSlot {
         host: Arc<RuntimeHost>,
     ) -> Result<(), RuntimeSlotError> {
         let mut state = self.lock();
-        match &*state {
-            State::Starting { owner: current } if current == owner => {
-                *state = State::Primed {
-                    owner: current.clone(),
-                    host,
-                };
-                Ok(())
-            }
-            State::StartingRecovery { owner: current } if current == owner => {
-                Err(RuntimeSlotError::Recovery)
-            }
-            other => Err(other.refusal()),
+        let phase = state.held(owner)?;
+        match phase {
+            Phase::Starting => *phase = Phase::Primed(host),
+            Phase::StartingRecovery => return Err(RuntimeSlotError::Recovery),
+            _ => return Err(RuntimeSlotError::Foreign),
         }
+        Ok(())
     }
 
     pub(super) fn publish_start(&self, owner: &RuntimeOwner) -> Result<(), RuntimeSlotError> {
         let mut state = self.lock();
-        match &*state {
-            State::Primed {
-                owner: current,
-                host,
-            } if current == owner => {
-                *state = State::Claimed {
-                    owner: current.clone(),
-                    host: Arc::clone(host),
-                };
-                self.config.publish(owner);
-                self.goal.publish(owner);
-                drop(state);
-                self.commands.publish(owner);
-                Ok(())
-            }
-            State::StartingRecovery { owner: current } | State::Recovery { owner: current, .. }
-                if current == owner =>
-            {
-                Err(RuntimeSlotError::Recovery)
-            }
-            other => Err(other.refusal()),
+        let phase = state.held(owner)?;
+        match phase {
+            Phase::Primed(host) => *phase = Phase::Claimed(Arc::clone(host)),
+            Phase::StartingRecovery | Phase::Recovery(_) => return Err(RuntimeSlotError::Recovery),
+            Phase::Starting | Phase::Claimed(_) => return Err(RuntimeSlotError::Foreign),
         }
+        self.config.publish(owner);
+        self.goal.publish(owner);
+        drop(state);
+        self.commands.publish(owner);
+        Ok(())
+    }
+
+    fn vacate(&self, mut state: MutexGuard<'_, State>, owner: &RuntimeOwner) {
+        self.clear_channels(owner);
+        *state = State::Empty;
     }
 
     pub(super) fn abandon_start(&self, owner: &RuntimeOwner) -> Result<(), RuntimeSlotError> {
         let mut state = self.lock();
-        match &*state {
-            State::Starting { owner: current } if current == owner => {
-                self.clear_channels(owner);
-                *state = State::Empty;
-                Ok(())
-            }
-            State::StartingRecovery { owner: current } if current == owner => {
-                Err(RuntimeSlotError::Recovery)
-            }
-            other => Err(other.refusal()),
+        match state.held(owner)? {
+            Phase::Starting => self.vacate(state, owner),
+            Phase::StartingRecovery => return Err(RuntimeSlotError::Recovery),
+            _ => return Err(RuntimeSlotError::Foreign),
         }
+        Ok(())
     }
 
     pub(super) fn abort_start(&self, owner: &RuntimeOwner) -> Result<(), RuntimeSlotError> {
         let mut state = self.lock();
-        match &*state {
-            State::Starting { owner: current } | State::StartingRecovery { owner: current }
-                if current == owner =>
-            {
-                self.clear_channels(owner);
-                *state = State::Empty;
-                Ok(())
-            }
-            other => Err(other.refusal()),
+        match state.held(owner)? {
+            Phase::Starting | Phase::StartingRecovery => self.vacate(state, owner),
+            _ => return Err(RuntimeSlotError::Foreign),
         }
+        Ok(())
     }
 
     pub(super) fn abort_claimed_start(
@@ -198,90 +190,51 @@ impl RuntimeSlot {
         host: &Arc<RuntimeHost>,
     ) -> Result<(), RuntimeSlotError> {
         let mut state = self.lock();
-        match &*state {
-            State::Primed {
-                owner: current,
-                host: current_host,
-            }
-            | State::Claimed {
-                owner: current,
-                host: current_host,
-            }
-            | State::Recovery {
-                owner: current,
-                host: current_host,
-            } if current == owner && Arc::ptr_eq(current_host, host) => {
-                self.clear_channels(owner);
-                *state = State::Empty;
-                Ok(())
-            }
-            other => Err(other.refusal()),
+        let held = state.held(owner)?.host();
+        if !held.is_some_and(|current| Arc::ptr_eq(current, host)) {
+            return Err(RuntimeSlotError::Foreign);
         }
+        self.vacate(state, owner);
+        Ok(())
     }
 
     pub(super) fn for_owner(
         &self,
         owner: &RuntimeOwner,
     ) -> Result<Arc<RuntimeHost>, RuntimeSlotError> {
-        match &*self.lock() {
-            State::Claimed {
-                owner: current,
-                host,
-            } if current == owner => Ok(Arc::clone(host)),
-            State::Recovery { owner: current, .. } if current == owner => {
-                Err(RuntimeSlotError::Recovery)
-            }
-            State::StartingRecovery { owner: current } if current == owner => {
-                Err(RuntimeSlotError::Recovery)
-            }
-            other => Err(other.refusal()),
+        match self.lock().held(owner)? {
+            Phase::Claimed(host) => Ok(Arc::clone(host)),
+            Phase::Recovery(_) | Phase::StartingRecovery => Err(RuntimeSlotError::Recovery),
+            Phase::Starting | Phase::Primed(_) => Err(RuntimeSlotError::Foreign),
         }
     }
 
     pub(super) fn mark_recovery(&self, owner: &RuntimeOwner) -> Result<(), RuntimeSlotError> {
         self.config.set_hydrating(owner, false);
+        let remove_config = || {
+            self.config
+                .remove(owner)
+                .map_err(|_| RuntimeSlotError::Recovery)
+        };
         let mut state = self.lock();
-        match &*state {
-            State::Starting { owner: current } if current == owner => {
+        let phase = state.held(owner)?;
+        match phase {
+            Phase::Starting => {
                 self.clear_channels(owner);
-                *state = State::StartingRecovery {
-                    owner: current.clone(),
-                };
-                Ok(())
+                *phase = Phase::StartingRecovery;
             }
-            State::Primed {
-                owner: current,
-                host,
+            Phase::StartingRecovery => {}
+            Phase::Primed(host) | Phase::Claimed(host) => {
+                remove_config()?;
+                self.clear_reports(owner);
+                *phase = Phase::Recovery(Arc::clone(host));
             }
-            | State::Claimed {
-                owner: current,
-                host,
-            } if current == owner => {
-                self.config
-                    .remove(owner)
-                    .map_err(|_| RuntimeSlotError::Recovery)?;
-                self.goal.clear(owner);
-                self.commands.clear(owner);
-                self.mcp.clear(owner);
-                self.usage.clear(owner);
-                *state = State::Recovery {
-                    owner: current.clone(),
-                    host: Arc::clone(host),
-                };
-                Ok(())
+            Phase::Recovery(_) => {
+                self.clear_reports(owner);
+                remove_config()?;
             }
-            State::StartingRecovery { owner: current } if current == owner => Ok(()),
-            State::Recovery { owner: current, .. } if current == owner => {
-                self.goal.clear(owner);
-                self.commands.clear(owner);
-                self.mcp.clear(owner);
-                self.usage.clear(owner);
-                self.config
-                    .remove(owner)
-                    .map_err(|_| RuntimeSlotError::Recovery)
-            }
-            other => Err(other.refusal()),
         }
+        Ok(())
     }
 
     pub(super) fn release(
@@ -290,20 +243,12 @@ impl RuntimeSlot {
         host: &Arc<RuntimeHost>,
     ) -> Result<(), RuntimeSlotError> {
         let mut state = self.lock();
-        match &*state {
-            State::Claimed {
-                owner: current,
-                host: current_host,
-            } if current == owner && Arc::ptr_eq(current_host, host) => {
-                self.clear_channels(owner);
-                *state = State::Empty;
-                Ok(())
-            }
-            State::Recovery { owner: current, .. } if current == owner => {
-                Err(RuntimeSlotError::Recovery)
-            }
-            other => Err(other.refusal()),
+        match state.held(owner)? {
+            Phase::Claimed(current) if Arc::ptr_eq(current, host) => self.vacate(state, owner),
+            Phase::Recovery(_) => return Err(RuntimeSlotError::Recovery),
+            _ => return Err(RuntimeSlotError::Foreign),
         }
+        Ok(())
     }
 
     pub(super) fn release_recovered(
@@ -312,20 +257,14 @@ impl RuntimeSlot {
         host: &Arc<RuntimeHost>,
     ) -> Result<(), RuntimeSlotError> {
         let mut state = self.lock();
-        match &*state {
-            State::Recovery {
-                owner: current,
-                host: current_host,
-            } if current == owner && Arc::ptr_eq(current_host, host) => {
-                self.clear_channels(owner);
-                *state = State::Empty;
-                Ok(())
-            }
-            other => Err(other.refusal()),
+        match state.held(owner)? {
+            Phase::Recovery(current) if Arc::ptr_eq(current, host) => self.vacate(state, owner),
+            _ => return Err(RuntimeSlotError::Foreign),
         }
+        Ok(())
     }
 
-    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         lock(&self.state)
     }
 }

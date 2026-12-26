@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gpui::{
-    AppContext as _, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement as _, Styled as _, TestAppContext, VisualTestContext, div, px,
+    AppContext as _, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement as _, Styled as _, TestAppContext,
+    VisualTestContext, div, point, px,
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
@@ -472,4 +473,55 @@ fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mu
         s.context_chips_for(&chat).last().unwrap().payload.clone()
     });
     assert_eq!(sent, "src/lib.rs:1\nno");
+}
+
+#[gpui::test]
+fn the_keyboard_opens_folders_and_files_in_the_right_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Agent);
+    let vcx = mount(&fx, cx);
+    fx.state.update(vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Files, cx)
+    });
+    draw_settle(vcx);
+    let press = |vcx: &mut VisualTestContext, keys: &'static str| {
+        for key in keys.split(' ') {
+            vcx.simulate_keystrokes(key);
+            draw_settle(vcx);
+            let keystroke = Keystroke::parse(key).unwrap();
+            vcx.simulate_event(KeyUpEvent { keystroke });
+            draw_settle(vcx);
+        }
+    };
+    click(vcx, "rp-tree-refresh");
+    vcx.update(|window, cx| window.focus_next(cx));
+    press(vcx, "down shift-f10");
+    assert!(vcx.debug_bounds("rp-files-tree-ctx").is_some());
+    press(vcx, "escape home");
+    let refresh = vcx.debug_bounds("rp-tree-refresh").unwrap();
+    let filter = refresh.center() - point(px(60.0), px(0.0));
+    vcx.simulate_click(filter, Modifiers::default());
+    for _ in 0..2 {
+        vcx.update(|window, cx| window.focus_next(cx));
+    }
+    press(vcx, "enter down right");
+    assert!(
+        vcx.debug_bounds("rp-tree-entry-src/nested/deep.rs")
+            .is_some()
+    );
+    press(vcx, "down left left");
+    assert!(
+        vcx.debug_bounds("rp-tree-entry-src/nested/deep.rs")
+            .is_none()
+    );
+    press(vcx, "end home down down shift-f10");
+    assert!(vcx.debug_bounds("rp-files-tree-ctx").is_some());
+    press(vcx, "escape end");
+    fs::remove_file(fx.repo_a.join("README.md")).unwrap();
+    click(vcx, "rp-tree-refresh");
+    press(vcx, "enter");
+    fx.state.read_with(vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
+        let titles: Vec<_> = s.editor_tabs.iter().map(|tab| &tab.title).collect();
+        assert_eq!(titles, ["lib.rs"]);
+    });
 }

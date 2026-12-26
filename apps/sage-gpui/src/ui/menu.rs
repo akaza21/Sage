@@ -292,3 +292,8 @@ pub(crate) fn with_menu_keys(menu: Div, focus: &FocusHandle) -> Div {
         .tab_group()
         .on_key_down(move |event, window, cx| step_menu_focus(&keys, event, window, cx))
 }
+
+pub fn asks_for_menu(event: &KeyDownEvent) -> bool {
+    let pressed = &event.keystroke;
+    pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift)
+}

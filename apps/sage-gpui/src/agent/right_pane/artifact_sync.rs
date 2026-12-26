@@ -160,14 +160,20 @@ impl AgentRightPane {
                 return;
             };
             let hit = artifacts.iter().find(|art| match focus {
+                PendingArtifactFocus::All => false,
                 PendingArtifactFocus::Id(id) => art.id == *id,
                 PendingArtifactFocus::DiagramSource(source) => {
                     let source = source.trim();
                     !source.is_empty() && art.markdown.trim() == source
                 }
             });
-            if hit.is_none() && s.overview_artifacts.task.is_some() {
+            let shows_all = *focus == PendingArtifactFocus::All;
+            if hit.is_none() && !shows_all && s.overview_artifacts.task.is_some() {
                 return;
+            }
+            if shows_all {
+                self.artifact_explorer.reset();
+                self.artifact_explorer.open = true;
             }
             hit.map(|art| art.id.clone())
         };

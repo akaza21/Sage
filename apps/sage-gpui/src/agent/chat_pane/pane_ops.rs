@@ -11,7 +11,7 @@ use super::find_registry::RenderedFindRegistry;
 use super::header::FindMatch;
 use super::items::FindHighlight;
 use super::pending_turn::chat_has_live_work;
-use super::selectable_md::{ChatScopeSlot, SelectionScope};
+use super::scroll_owner::TranscriptScrollOwner;
 use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, resolve_slot_chat_id};
 use crate::state::{PermissionTarget, WorkbenchState};
 
@@ -117,7 +117,7 @@ impl ChatPane {
         self.find_debounced_query.clear();
         self.last_live_turn_id = None;
         self.had_pending_send = false;
-        self.resize_anchor.clear();
+        self.resize_anchor = Default::default();
         self.turn_window = Default::default();
         self.question_choices.clear();
         self.question_inputs.clear();
@@ -127,8 +127,8 @@ impl ChatPane {
         self.last_approval_request_id = None;
         self.selection.clear();
         self.follow_bottom.reset();
-        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
-        super::scroll_owner::TranscriptScrollOwner::clear_scope(scope, cx);
+        let scope = self.scope();
+        TranscriptScrollOwner::clear_scope(scope, cx);
         RenderedFindRegistry::clear_scope(scope, cx);
     }
 
@@ -137,8 +137,8 @@ impl ChatPane {
         if next == self.find_debounced_query && self.find_debounce_task.is_none() {
             return;
         }
-        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
-        super::scroll_owner::TranscriptScrollOwner::disarm_find_reveal(scope, cx);
+        let scope = self.scope();
+        TranscriptScrollOwner::disarm_find_reveal(scope, cx);
         self.find_match_idx = 0;
         self.find_has_jumped = false;
         self.find_pending_enter_jump = false;
@@ -231,10 +231,9 @@ impl ChatPane {
     fn jump_to_current_find_match(&mut self, cx: &mut Context<Self>) {
         if let Some(found) = self.find_matches.get(self.find_match_idx).copied() {
             self.temp_expand_turn_for_find_match(found, cx);
-            self.follow_bottom.pause();
-            self.resize_anchor.clear_anchor();
+            self.stop_following();
             self.find_jump_nonce = self.find_jump_nonce.wrapping_add(1);
-            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
+            let scope = self.scope();
             let chat_id = self.last_chat_id.as_deref();
             let s = self.state.read(cx);
             let row = chat_id
@@ -248,14 +247,9 @@ impl ChatPane {
                     )
                 });
             if found.is_user_prompt {
-                super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_item(
-                    scope,
-                    &self.scroll_handle,
-                    row + self.turn_window.first_row,
-                    cx,
-                );
+                self.jump_to_row(row + self.turn_window.first_row, cx);
             } else {
-                super::scroll_owner::TranscriptScrollOwner::arm_find_reveal(scope, cx);
+                TranscriptScrollOwner::arm_find_reveal(scope, cx);
             }
         }
         cx.notify();
@@ -339,7 +333,7 @@ impl ChatPane {
         if self.find_cache_key.as_ref() == Some(&key) {
             return;
         }
-        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
+        let scope = self.scope();
         self.find_parse_cache.begin_pass();
 
         // Pass 1 (zero-clone): count all user prompts (including TextRole::User), mounted

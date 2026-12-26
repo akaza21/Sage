@@ -8,7 +8,7 @@ use gpui::{
     px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
-use sage_acp_service::ProviderUsageSummaryDto;
+use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::harness::{HarnessBinarySource, HarnessDefinition};
 
 use super::SettingsView;
@@ -30,7 +30,7 @@ pub(super) fn render_harness_row(
     view: &SettingsView,
     harness: &HarnessDefinition,
     is_default: bool,
-    provider_usage: Option<&ProviderUsageSummaryDto>,
+    provider_usage: Option<&ProviderUsageSummary>,
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,

@@ -4,12 +4,11 @@ use std::{sync::MutexGuard, time::Instant};
 use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_core::{TreeExit, runtime_stopped};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::{HostError, SessionTreeLease, ZeroProcessProof};
-use sage_acp_store::ActivationAbortCategory;
+use sage_acp_runtime::{HostError, ZeroProcessProof};
 
 use super::{
     helpers::recovery_required,
-    types::{ActivationAbortIntent, PendingCodexRecovery},
+    types::{AbortedStart, PendingCodexRecovery},
 };
 
 impl Lane<'_> {
@@ -123,58 +122,32 @@ impl Lane<'_> {
             PendingCodexRecovery::Activation { recovery } => recovery
                 .shutdown_before_process_launch()
                 .map_err(|recovery| PendingCodexRecovery::Activation { recovery }),
-            PendingCodexRecovery::Launch {
-                abort,
-                category,
-                lease,
-                recovery,
-            } => match recovery.retry_zero() {
-                Ok(token) => self.shutdown_activation_after_token(abort, category, lease, token),
+            PendingCodexRecovery::Launch { start, recovery } => match recovery.retry_zero() {
+                Ok(token) => self.shutdown_activation_after_token(start, token),
                 Err(recovery) => Err(PendingCodexRecovery::Launch {
-                    abort,
-                    category,
-                    lease,
+                    start,
                     recovery: *recovery,
                 }),
             },
-            PendingCodexRecovery::PreRunner {
-                abort,
-                category,
-                lease,
-                control,
-            } => match control.terminate_zero_before(TreeExit::ParentShutdown, deadline) {
-                Ok((_, token)) => {
-                    self.shutdown_activation_after_token(abort, category, lease, token)
+            PendingCodexRecovery::PreRunner { start, control } => {
+                match control.terminate_zero_before(TreeExit::ParentShutdown, deadline) {
+                    Ok((_, token)) => self.shutdown_activation_after_token(start, token),
+                    Err(_) => Err(PendingCodexRecovery::PreRunner { start, control }),
                 }
-                Err(_) => Err(PendingCodexRecovery::PreRunner {
-                    abort,
-                    category,
-                    lease,
-                    control,
-                }),
-            },
-            PendingCodexRecovery::ZeroToken {
-                abort,
-                category,
-                lease,
-                token,
-            } => self.shutdown_activation_after_token(abort, category, lease, token),
-            PendingCodexRecovery::Abort {
-                abort,
-                category,
-                lease,
-                proof,
-            } => self.abort_activation(abort, category, lease, proof),
+            }
+            PendingCodexRecovery::ZeroToken { start, token } => {
+                self.shutdown_activation_after_token(start, token)
+            }
+            PendingCodexRecovery::Abort { start, proof } => self.abort_activation(start, proof),
             PendingCodexRecovery::ActivationCommitted { owner } => self
                 .release_activation_slot(&owner)
                 .map_err(|_| PendingCodexRecovery::ActivationCommitted { owner }),
             PendingCodexRecovery::Journal {
                 abort,
-                category,
                 journal,
                 proof,
                 ..
-            } => self.shutdown_journal(abort, category, journal, proof),
+            } => self.shutdown_journal(abort, journal, proof),
             PendingCodexRecovery::StartupHost {
                 owner,
                 host,
@@ -189,20 +162,15 @@ impl Lane<'_> {
             PendingCodexRecovery::LiveHost(_) | PendingCodexRecovery::LiveHostInFlight { .. } => {
                 Err(recovery)
             }
-            PendingCodexRecovery::Driver {
-                abort,
-                category,
-                mut driver,
-            } => {
+            PendingCodexRecovery::Driver { abort, mut driver } => {
                 driver.fail_before_runner();
                 match driver.take_zero_process_handoff_before(deadline) {
                     Ok(handoff) => {
                         let (_, journal, _) = handoff.parts.into_parts();
-                        self.shutdown_journal(abort, category, journal, handoff.proof)
+                        self.shutdown_journal(abort, journal, handoff.proof)
                     }
                     Err(failure) => Err(PendingCodexRecovery::Driver {
                         abort,
-                        category,
                         driver: failure.driver,
                     }),
                 }
@@ -300,44 +268,33 @@ impl Lane<'_> {
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(super) fn shutdown_activation_after_token(
         &self,
-        abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
-        lease: SessionTreeLease,
+        start: AbortedStart,
         token: sage_acp_core::ZeroProcessToken,
     ) -> Result<(), PendingCodexRecovery> {
-        match ZeroProcessProof::from_supervisor(abort.owner.clone(), &token) {
-            Ok(proof) => self.abort_activation(abort, category, lease, proof),
-            Err(_) => Err(PendingCodexRecovery::ZeroToken {
-                abort,
-                category,
-                lease,
-                token,
-            }),
+        match ZeroProcessProof::from_supervisor(start.abort.owner.clone(), &token) {
+            Ok(proof) => self.abort_activation(start, proof),
+            Err(_) => Err(PendingCodexRecovery::ZeroToken { start, token }),
         }
     }
 
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     fn abort_activation(
         &self,
-        abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
-        mut lease: SessionTreeLease,
+        mut start: AbortedStart,
         proof: ZeroProcessProof,
     ) -> Result<(), PendingCodexRecovery> {
-        match lease
-            .abort_activation_after_zero_process_blocking_retained(abort.command(category), proof)
+        let command = start.abort.command();
+        match start
+            .lease
+            .abort_activation_after_zero_process_blocking_retained(command, proof)
         {
             Ok(_) => {
+                let AbortedStart { abort, lease } = start;
                 drop(lease);
                 self.release_activation_slot(&abort.owner)
                     .map_err(|_| PendingCodexRecovery::ActivationCommitted { owner: abort.owner })
             }
-            Err((_, proof)) => Err(PendingCodexRecovery::Abort {
-                abort,
-                category,
-                lease,
-                proof,
-            }),
+            Err((_, proof)) => Err(PendingCodexRecovery::Abort { start, proof }),
         }
     }
 }

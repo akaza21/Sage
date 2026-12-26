@@ -9,9 +9,9 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 
 use super::apps::{app_name, load_app_early, open_app_in_agent};
+use super::provider_usage::provider_usage;
 use super::quota_ring::{
-    QUOTA_RING_BRANDS, provider_quota, quota_card_bottom, render_quota_ring, render_usage_card,
-    toggle_usage_card,
+    QUOTA_RING_BRANDS, quota_card_bottom, render_quota_ring, render_usage_card, toggle_usage_card,
 };
 use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView, rail_width};
 use crate::shell::{OpenSettings, with_keys};
@@ -147,7 +147,7 @@ impl SurfaceView {
         };
         let rings = shown_rings.iter().copied().map(|brand| {
             let open = self.open_usage == Some(brand);
-            render_quota_ring(&provider_quota(brand, snap), false, open, palette)
+            render_quota_ring(&provider_usage(brand, snap), false, open, palette)
                 .ml(px(1.0))
                 .debug_selector(move || format!("surface-usage-{brand:?}"))
                 .on_click(cx.listener(move |this, _, window, cx| {

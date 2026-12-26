@@ -12,11 +12,11 @@ use super::ChatPane;
 use super::header::{HeaderRenderProps, render_header, slot_owns_chat_controls};
 use super::pane_ops;
 use super::pinned_request::render_pinned_request;
-use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
+use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
 use crate::shell::{OpenCommandPalette, SwitchToEditorMode, keys_of};
 use crate::state::{ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
-use crate::theme::{SagePalette, sage_mark_icon};
+use crate::theme::{SagePalette, sage_icon};
 use sage_domain::harness::HarnessBrand;
 
 pub(crate) const STARTER_PROMPTS: [(&str, &str); 3] = [
@@ -189,23 +189,6 @@ pub(super) fn register_chat_selection_listener(slot_tag: &str, cx: &mut gpui::Co
         .detach();
 }
 
-pub(super) fn local_selection_anchor(
-    capture: &SelectionCapture,
-    bounds: gpui::Bounds<gpui::Pixels>,
-) -> (f32, f32, f32, f32) {
-    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    if bw > 20.0 && bh > 20.0 {
-        (
-            f32::from(capture.anchor_position.x - bounds.origin.x),
-            f32::from(capture.anchor_position.y - bounds.origin.y),
-            bw,
-            bh,
-        )
-    } else {
-        (260.0, 80.0, 640.0, 480.0)
-    }
-}
-
 impl ChatPane {
     pub(super) fn handle_transcript_key_down(
         &mut self,
@@ -214,7 +197,7 @@ impl ChatPane {
         cx: &mut gpui::Context<Self>,
     ) {
         let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
-        if super::scroll_owner::TranscriptScrollOwner::handle_transcript_scroll_key(self, ev, cx) {
+        if self.scroll_on_key(ev, cx) {
             return;
         }
         let Some(text) = printable_type_to_focus_text(ev) else {
@@ -339,7 +322,7 @@ pub(super) fn render_draft_view(
                 .justify_center()
                 .px(px(24.0))
                 .gap(px(8.0))
-                .child(sage_mark_icon(28.0, palette.text_muted))
+                .child(sage_icon(28.0))
                 .child(
                     div()
                         .pt(px(4.0))

@@ -271,16 +271,17 @@ impl TerminalProcess for ConPtyProcess {
         }
     }
 
-    fn clear_at_prompt(&mut self) -> Result<(), TerminalError> {
+    fn clear_at_prompt(&mut self) -> Result<bool, TerminalError> {
         let shell = Path::new(&self.shell_path).file_stem();
         let is_powershell = shell.is_some_and(|name| {
             name.eq_ignore_ascii_case("powershell") || name.eq_ignore_ascii_case("pwsh")
         });
         let running = self.job.active_processes(DESCENDANT_LIMIT);
-        if is_powershell && running.map_err(|_| TerminalError::Backend)? == 1 {
+        let is_at_prompt = is_powershell && running.map_err(|_| TerminalError::Backend)? == 1;
+        if is_at_prompt {
             self.write(CTRL_L)?;
         }
-        Ok(())
+        Ok(is_at_prompt)
     }
 
     fn terminate(&mut self) -> Result<(), TerminalError> {

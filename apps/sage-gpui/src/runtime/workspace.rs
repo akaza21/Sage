@@ -26,6 +26,7 @@ use sage_editor::{
 use sage_workbench_store::{
     EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
 };
+use sage_workspace::Workspace;
 
 use super::BackendRuntime;
 
@@ -351,4 +352,30 @@ pub fn validate_safe_svg_bytes(bytes: &[u8]) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+impl BackendRuntime {
+    pub fn workspace_for_root(&self, pid: &str, rid: &str) -> AppResult<Workspace> {
+        self.open_root(pid, Some(rid))
+    }
+
+    pub fn primary_workspace(&self, pid: &str) -> AppResult<Workspace> {
+        self.open_root(pid, None)
+    }
+
+    fn open_root(&self, pid: &str, rid: Option<&str>) -> AppResult<Workspace> {
+        let m = if rid.is_some() {
+            "root does not belong to project"
+        } else {
+            "project has no roots"
+        };
+        let r = self
+            .inner
+            .database
+            .root_records(pid)?
+            .into_iter()
+            .find(|r| rid.is_none_or(|id| r.id == id))
+            .ok_or_else(|| AppError::InvalidRequest(m.into()))?;
+        Workspace::open(pid, &r.id, Path::new(&r.absolute_path))
+    }
 }

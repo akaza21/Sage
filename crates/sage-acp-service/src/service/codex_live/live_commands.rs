@@ -58,16 +58,12 @@ impl Lane<'_> {
         outcome: HostOutcome,
     ) -> Result<HostOutcome, CodexSessionError> {
         let obeys_until = Instant::now() + STOP_OBEY_LIMIT;
-        #[cfg(all(test, windows))]
-        self.record_cancel_stage("durable-wait");
         while !self.cancel_is_durable(&owner, &turn_id) {
             let turn_is_over = self.turn_is_terminal(&owner, &turn_id);
             if turn_is_over && self.host_failed_closed(&host) {
                 return self.settle_cancel_on_failed_host(owner, turn_id, host);
             }
             if Instant::now() >= obeys_until {
-                #[cfg(all(test, windows))]
-                self.record_cancel_stage("durable-timeout");
                 if !turn_is_over
                     && let Err(error) = self.warn_in_chat(&owner, STOP_IGNORED.to_owned())
                 {
@@ -78,8 +74,6 @@ impl Lane<'_> {
             std::thread::sleep(Duration::from_millis(5));
         }
         let deadline = Instant::now() + sage_acp_core::close_budget();
-        #[cfg(all(test, windows))]
-        self.record_cancel_stage("converge");
         match self.converge_closed_shutdown(
             &owner,
             &host,
@@ -87,18 +81,8 @@ impl Lane<'_> {
             false,
             deadline,
         ) {
-            Ok(()) => {
-                #[cfg(all(test, windows))]
-                self.record_cancel_stage("park");
-                self.park_after_cancel_zero(&owner).map(|()| {
-                    #[cfg(all(test, windows))]
-                    self.record_cancel_stage("ok");
-                    outcome
-                })
-            }
+            Ok(()) => self.park_after_cancel_zero(&owner).map(|()| outcome),
             Err(_) => {
-                #[cfg(all(test, windows))]
-                self.record_cancel_stage("converge");
                 self.retain_live_failure_recovery(owner, host, LiveHostRecoveryPhase::CancelEffect);
                 Err(CodexSessionError::Recovery)
             }

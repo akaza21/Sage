@@ -4,10 +4,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, TestAppContext};
+use sage_core::artifacts::CreateAnnotationInput;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::agent::annotations::{
-    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationStore, NewAnnotation,
-    SelectionSource, TextSelectionAnchor, compose_annotations_feedback,
+    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationStore, SelectionSource,
+    TextSelectionAnchor, compose_annotations_feedback,
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
@@ -75,7 +76,15 @@ fn words_spoken_for_a_comment_never_reach_the_message_box(cx: &mut TestAppContex
             on_cancel: Rc::new(|_, _| {}),
             on_delete: None,
         };
-        AnnotationComposerView::new(state.clone(), "plan".into(), anchor, callbacks, window, cx)
+        AnnotationComposerView::new(
+            state.clone(),
+            "plan".into(),
+            anchor,
+            None,
+            callbacks,
+            window,
+            cx,
+        )
     });
     state.update(vcx, |s, cx| {
         for (text, is_final) in [("clarify", false), ("Clarify it", true), ("now", false)] {
@@ -107,11 +116,13 @@ fn words_spoken_for_a_comment_never_reach_the_message_box(cx: &mut TestAppContex
 
 #[test]
 fn only_open_comments_go_to_the_agent_as_last_edited() {
-    let mut comments = AnnotationStore::new();
+    let mut comments = AnnotationStore::default();
     let mut add = |quote: &str, comment: &str| {
-        comments.add(NewAnnotation {
-            target_id: "plan".into(),
-            source: SelectionSource::ArtifactPreview,
+        comments.add(CreateAnnotationInput {
+            id: String::new(),
+            project_id: "project".into(),
+            chat_id: "chat".into(),
+            artifact_id: "plan".into(),
             version: Some(2),
             quote: quote.into(),
             anchor: "L42".into(),
@@ -122,18 +133,17 @@ fn only_open_comments_go_to_the_agent_as_last_edited() {
     assert!(add("a quote", "  ").is_err());
     let resolved = add("a quote", "Already done").unwrap();
     let open = add("First line\nSecond line", "Split it").unwrap();
-    assert!(comments.edit_comment(&open.id, " ".into()).is_err());
-    comments.edit_comment(&open.id, "Join them".into()).unwrap();
-    assert!(comments.resolve(&resolved.id, 300));
+    assert!(comments.edit_comment(&open.id, " ").is_err());
+    comments.edit_comment(&open.id, "Join them").unwrap();
+    assert_eq!(comments.toggle_resolved(&resolved.id), Some(true));
     let feedback = |comments: &AnnotationStore| {
-        let comments: Vec<_> = comments.items_for("plan").into_iter().cloned().collect();
-        compose_annotations_feedback("Plan", &comments)
+        compose_annotations_feedback("Plan", &comments.notes_for("plan")).unwrap()
     };
     let sent = feedback(&comments);
     assert!(sent.contains("> First line\n> Second line\n"), "{sent}");
     assert!(sent.contains("Comment: Join them"), "{sent}");
     assert!(!sent.contains("Already done"), "{sent}");
-    assert!(comments.reopen(&resolved.id));
+    assert_eq!(comments.toggle_resolved(&resolved.id), Some(false));
     assert!(feedback(&comments).contains("Already done"));
 }
 

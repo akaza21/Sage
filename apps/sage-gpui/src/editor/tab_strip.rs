@@ -13,7 +13,7 @@ use crate::back_button::BackButton;
 use crate::file_icons::render_file_icon;
 use crate::shell::{NavigateBack, with_keys};
 use crate::state::{Comparison, EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, sage_icon};
 
 use super::EditorView;
 use super::sides::side_name;
@@ -210,7 +210,7 @@ impl EditorView {
             }
             EditorTabKind::Review { .. } => sign(Icon::new(IconName::Bot)),
             EditorTabKind::Settings => sign(Icon::new(IconName::Settings)),
-            EditorTabKind::Welcome => sign(Icon::empty().path("harnesses/sage-mark.svg")),
+            EditorTabKind::Welcome => sage_icon(13.0).into_any_element(),
         };
         let title = match &tab.kind {
             EditorTabKind::Diff { resource, .. } if self.shows_staged(at, &tab.id, cx) => {

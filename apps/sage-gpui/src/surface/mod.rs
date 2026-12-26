@@ -6,6 +6,7 @@ mod page_menu;
 mod peek;
 mod project_menu;
 mod projects;
+mod provider_usage;
 mod quota_ring;
 mod rail;
 mod recents;
@@ -14,7 +15,6 @@ mod row_list;
 mod row_parts;
 mod thread_menu;
 mod threads;
-mod usage_bars;
 mod usage_popover;
 
 use std::time::Duration;
@@ -24,7 +24,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::h_flex;
-use sage_acp_service::ProviderUsageSummaryDto;
+use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::{SurfacePreferences, UiTheme};
@@ -34,16 +34,16 @@ use self::archive::ArchivePage;
 use self::now::NowPage;
 pub(crate) use self::page_menu::PageMenu;
 use self::projects::{ProjectsPage, ShowThreads};
+pub(crate) use self::provider_usage::{ProviderUsage, provider_usage};
 pub(crate) use self::quota_ring::{
-    QUOTA_RING_BRANDS, provider_quota, render_quota_ring, render_usage_card, toggle_usage_card,
-    usage_card_id,
+    QUOTA_RING_BRANDS, render_quota_ring, render_usage_card, toggle_usage_card, usage_card_id,
 };
 use self::recents::RecentsPage;
 use self::row_list::ListPage;
 pub(crate) use self::thread_menu::{MENU_W, thread_menu};
 use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
-pub(crate) use self::usage_popover::{ProviderQuotaView, USAGE_CARD_W};
+pub(crate) use self::usage_popover::USAGE_CARD_W;
 use crate::settings::SettingsView;
 use crate::shell::display_chat_title;
 use crate::state::{SurfacePage, WorkbenchState};
@@ -83,7 +83,7 @@ struct SurfaceRenderSig {
     dark_preset: DarkThemePreset,
     device_name: String,
     harnesses: Vec<(Option<HarnessBrand>, String, bool, bool)>,
-    provider_usage: Option<ProviderUsageSummaryDto>,
+    provider_usage: Option<ProviderUsageSummary>,
     in_inbox: usize,
     pins: Vec<PinnedThread>,
 }

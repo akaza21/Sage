@@ -57,6 +57,7 @@ pub(in crate::service) struct ActivationAbortIntent {
     pub(super) owner: RuntimeOwner,
     pub(super) binding_digest: String,
     pub(super) artifact_digest: String,
+    pub(super) category: ActivationAbortCategory,
 }
 
 impl ActivationAbortIntent {
@@ -65,18 +66,31 @@ impl ActivationAbortIntent {
             owner: prepared.owner.clone(),
             binding_digest: hex_digest(&prepared.intent.binding_digest),
             artifact_digest: prepared.intent.artifact_digest.clone(),
+            category: ActivationAbortCategory::AssemblyFailure,
         }
     }
 
-    pub(super) fn command(&self, category: ActivationAbortCategory) -> AbortActivationCommand {
+    pub(super) fn after(&self, category: ActivationAbortCategory) -> Self {
+        Self {
+            category,
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn command(&self) -> AbortActivationCommand {
         AbortActivationCommand {
             owner: self.owner.clone(),
             binding_digest: self.binding_digest.clone(),
             artifact_digest: self.artifact_digest.clone(),
-            category,
+            category: self.category,
             now_millis: sage_core::time::now_millis(),
         }
     }
+}
+
+pub(crate) struct AbortedStart {
+    pub(super) abort: ActivationAbortIntent,
+    pub(super) lease: SessionTreeLease,
 }
 
 pub(super) type CodexProcess =
@@ -132,27 +146,19 @@ pub(crate) enum PendingCodexRecovery {
         recovery: sage_acp_runtime::ActivationRecovery,
     },
     Launch {
-        abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
-        lease: SessionTreeLease,
+        start: AbortedStart,
         recovery: sage_acp_core::LaunchRecovery,
     },
     PreRunner {
-        abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
-        lease: SessionTreeLease,
+        start: AbortedStart,
         control: RunnerControl,
     },
     ZeroToken {
-        abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
-        lease: SessionTreeLease,
+        start: AbortedStart,
         token: sage_acp_core::ZeroProcessToken,
     },
     Abort {
-        abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
-        lease: SessionTreeLease,
+        start: AbortedStart,
         proof: ZeroProcessProof,
     },
     ActivationCommitted {
@@ -160,7 +166,6 @@ pub(crate) enum PendingCodexRecovery {
     },
     Journal {
         abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
         journal: CoordinatorActivationJournal,
         proof: sage_acp_core::ZeroProcessToken,
         host: Option<(Arc<RuntimeHost>, bool)>,
@@ -177,7 +182,6 @@ pub(crate) enum PendingCodexRecovery {
     },
     Driver {
         abort: ActivationAbortIntent,
-        category: ActivationAbortCategory,
         driver: CodexActivationDriver,
     },
     Projection {
@@ -235,12 +239,11 @@ impl PendingCodexRecovery {
     pub(in crate::service) fn owner(&self) -> Option<RuntimeOwner> {
         match self {
             Self::Activation { recovery } => Some(recovery.owner().clone()),
-            Self::Launch { abort, .. }
-            | Self::PreRunner { abort, .. }
-            | Self::ZeroToken { abort, .. }
-            | Self::Abort { abort, .. }
-            | Self::Journal { abort, .. }
-            | Self::Driver { abort, .. } => Some(abort.owner.clone()),
+            Self::Launch { start, .. }
+            | Self::PreRunner { start, .. }
+            | Self::ZeroToken { start, .. }
+            | Self::Abort { start, .. } => Some(start.abort.owner.clone()),
+            Self::Journal { abort, .. } | Self::Driver { abort, .. } => Some(abort.owner.clone()),
             Self::LiveHost(recovery) => Some(recovery.owner.clone()),
             Self::ActivationCommitted { owner }
             | Self::StartupHost { owner, .. }

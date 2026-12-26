@@ -572,4 +572,10 @@ fn an_unreadable_pin_database_is_reported_once(cx: &mut TestAppContext) {
         draw(vcx);
     }
     assert_eq!(told(vcx), 1);
+
+    let (_next, vcx) = &mut open_pane(cx, &state, 2);
+    for _ in 0..8 {
+        draw(vcx);
+    }
+    assert_eq!(told(vcx), 1, "another tab says it again");
 }

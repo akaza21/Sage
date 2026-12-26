@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, InteractiveElement as _, IntoElement,
+    Animation, AnimationExt as _, AnyElement, Context, Div, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Toggled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
@@ -249,6 +249,13 @@ impl InboxCard {
         .inset_0()
     }
 
+    fn render_reply_note(&self, palette: &SagePalette, cx: &Context<Self>) -> Option<Div> {
+        let (thread, state) = (self.item.thread(), self.state.read(cx));
+        let note = state.reply_note(&thread.id, &thread.opens, self.reply_goes_to())?;
+        let note = words(12.0, palette.text_muted, note).mt(px(6.0)).truncate();
+        Some(note.debug_selector(|| "now-reply-note".to_owned()))
+    }
+
     fn render_reply(&self, palette: &SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
         let hover = palette.fill_active;
         reply_pill(palette)
@@ -310,6 +317,7 @@ impl Render for InboxCard {
             )
             .when(self.answers_by_number(), |card| {
                 card.child(self.render_reply(&palette, cx))
+                    .children(self.render_reply_note(&palette, cx))
             })
             .when(question(&self.item).is_some(), |card| {
                 card.child(

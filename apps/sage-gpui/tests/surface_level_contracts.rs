@@ -614,6 +614,9 @@ fn another_menu_forgets_the_project_about_to_be_removed(cx: &mut TestAppContext)
     bench.press(label("cmd-1", "ctrl-1"));
     bench.click("surface-rail-projects");
 
+    bench.press("shift-f10");
+    assert!(bench.shows("pa-rm"), "the first project has the menu");
+    bench.press("escape");
     bench.click(format!("surface-more-{other}").leak());
     bench.click("pa-rm");
     assert!(bench.shows("proj-rm-ok"));
@@ -1253,6 +1256,20 @@ fn typing_works_right_after_a_start_on_now(cx: &mut TestAppContext) {
     bench.settle();
     let draft = bench.read(|s| s.composer_drafts.get("__new_thread__").cloned());
     assert_eq!(draft.as_deref(), Some("a"));
+}
+
+#[gpui::test]
+fn a_terminal_opened_from_new_tab_has_the_keyboard(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.state.update(bench.vcx, |state, cx| {
+        state.open_right_pane_lens(RightPaneLens::NewTab, cx);
+    });
+    bench.settle();
+    bench.click("rp-nt-search-box");
+    bench.tab_and_press_enter(1);
+    assert_eq!(bench.read(|s| s.right_pane_lens), RightPaneLens::Terminal);
+    let places = bench.vcx.update(|window, _| window.context_stack());
+    assert!(places.iter().any(|place| place.contains("Terminal")));
 }
 
 #[gpui::test]

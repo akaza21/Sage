@@ -260,7 +260,7 @@ impl TerminalSessionPort {
         authority: &dyn TerminalAuthority,
         scope: &TerminalScope,
         handle: TerminalHandle,
-    ) -> Result<(), TerminalError> {
+    ) -> Result<bool, TerminalError> {
         self.with_session(authority, scope, handle, |s| s.process.clear_at_prompt())
             .await
     }
@@ -283,28 +283,6 @@ impl TerminalSessionPort {
         let _ = tokio::time::timeout(LONG_POLL, changed.changed()).await;
         let (current, _) = self.checked_output(authority, scope, handle).await?;
         current.page(cursor)
-    }
-
-    pub async fn close(
-        &self,
-        authority: &dyn TerminalAuthority,
-        scope: &TerminalScope,
-        handle: TerminalHandle,
-    ) -> Result<(), TerminalError> {
-        let _lease = authority
-            .lock_project(&scope.project, scope.generation)
-            .await?;
-        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let session = sessions
-            .get_mut(&handle.id)
-            .ok_or(TerminalError::UnknownSession)?;
-        if session.scope != *scope || session.revision != handle.revision {
-            return Err(TerminalError::InvalidScope);
-        }
-        session.process.terminate()?;
-        session.output.stop();
-        sessions.remove(&handle.id);
-        Ok(())
     }
 
     pub fn close_chat(

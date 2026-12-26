@@ -15,17 +15,6 @@ mod specs;
 
 use specs::*;
 
-const NO_FLAGS: FlagSpec = FlagSpec {
-    short_bool: "",
-    short_val: "",
-    long_bool: "",
-    long_val: "",
-    allow_numeric_dash: false,
-    allow_slash_switches: "",
-    max_positionals: None,
-    allow_win_paths: false,
-};
-
 fn has_word(table: &str, needle: &str) -> bool {
     table.split_whitespace().any(|w| w == needle)
 }
@@ -47,35 +36,8 @@ pub fn shell_command_may_mutate(command: &str) -> bool {
 /// kind, no globs or bracket wildcards (`* ? [ ]`), and no shell operators/expansions
 /// (`$ ; & | < > ^ ( ) { } ~ % !`). Windows path separators (`\`) are checked per verb below.
 fn is_plain_ascii_base(s: &str) -> bool {
-    s.bytes().all(|b| {
-        b.is_ascii()
-            && b >= 0x20
-            && b != 0x7f
-            && !matches!(
-                b,
-                b'\''
-                    | b'"'
-                    | b'`'
-                    | b'*'
-                    | b'?'
-                    | b'['
-                    | b']'
-                    | b'$'
-                    | b';'
-                    | b'&'
-                    | b'|'
-                    | b'<'
-                    | b'>'
-                    | b'^'
-                    | b'('
-                    | b')'
-                    | b'{'
-                    | b'}'
-                    | b'~'
-                    | b'%'
-                    | b'!'
-            )
-    })
+    s.bytes()
+        .all(|b| matches!(b, 0x20..0x7f) && !b"'\"`*?[]$;&|<>^(){}~%!".contains(&b))
 }
 
 /// Bare verb name with no path separators (`/`, `\`) and no extension (`.`).
@@ -115,227 +77,149 @@ fn segment_is_read_only(first: &str, rest: &[&str]) -> bool {
     if !is_bare_verb(first) {
         return false;
     }
-    match first.to_ascii_lowercase().as_str() {
-        "ls" => check_posix_flags(rest, LS_SPEC),
-        "dir" => check_posix_flags(rest, DIR_SPEC),
-        "pwd" => check_posix_flags(rest, PWD_SPEC),
-        "cat" => check_posix_flags(rest, CAT_SPEC),
-        "head" | "tail" => check_posix_flags(rest, HEAD_TAIL_SPEC),
-        "wc" => check_posix_flags(rest, WC_SPEC),
-        "rg" => check_posix_flags(rest, RG_SPEC),
-        "grep" | "egrep" | "fgrep" => check_posix_flags(rest, GREP_SPEC),
-        "which" | "where" | "type" => check_posix_flags(rest, WHICH_SPEC),
-        "stat" => check_posix_flags(rest, STAT_SPEC),
-        "file" => check_posix_flags(rest, FILE_SPEC),
-        "echo" => check_posix_flags(rest, ECHO_SPEC),
-        "printf" => check_posix_flags(rest, NO_FLAGS),
-        "tree" => check_posix_flags(rest, TREE_SPEC),
-        "sort" => check_posix_flags(rest, SORT_SPEC),
-        "uniq" => check_posix_flags(rest, UNIQ_SPEC),
-        "cut" => check_posix_flags(rest, CUT_SPEC),
-        "tr" => check_posix_flags(rest, TR_SPEC),
-        "find" => args_chars_allowed(rest, false) && check_find_args(rest),
-        "git" => args_chars_allowed(rest, false) && check_git_args(rest),
-        "get-content" => {
-            args_chars_allowed(rest, true)
-                && check_ps_flags(rest, PS_GET_CONTENT_BOOL, PS_GET_CONTENT_VAL)
+    let spec = match first.to_ascii_lowercase().as_str() {
+        "ls" => LS_SPEC,
+        "dir" => DIR_SPEC,
+        "pwd" => PWD_SPEC,
+        "cat" => CAT_SPEC,
+        "head" | "tail" => HEAD_TAIL_SPEC,
+        "wc" => WC_SPEC,
+        "rg" => RG_SPEC,
+        "grep" | "egrep" | "fgrep" => GREP_SPEC,
+        "which" | "where" | "type" => WHICH_SPEC,
+        "stat" => STAT_SPEC,
+        "file" => FILE_SPEC,
+        "echo" => ECHO_SPEC,
+        "printf" => NO_FLAGS,
+        "tree" => TREE_SPEC,
+        "sort" => SORT_SPEC,
+        "uniq" => UNIQ_SPEC,
+        "cut" => CUT_SPEC,
+        "tr" => TR_SPEC,
+        "find" => {
+            return args_chars_allowed(rest, false)
+                && check_word_flags(rest, FIND_BOOL_PREDS, FIND_VAL_PREDS, |flag| {
+                    (flag.to_owned(), false)
+                });
         }
-        "get-childitem" => {
-            args_chars_allowed(rest, true)
-                && check_ps_flags(rest, PS_GET_CHILDITEM_BOOL, PS_GET_CHILDITEM_VAL)
-        }
-        "select-string" => {
-            args_chars_allowed(rest, true)
-                && check_ps_flags(rest, PS_SELECT_STRING_BOOL, PS_SELECT_STRING_VAL)
-        }
-        "select-object" => {
-            args_chars_allowed(rest, false)
-                && check_ps_flags(rest, PS_SELECT_OBJECT_BOOL, PS_SELECT_OBJECT_VAL)
-        }
-        "measure-object" => {
-            args_chars_allowed(rest, false)
-                && check_ps_flags(rest, PS_MEASURE_OBJECT_BOOL, PS_MEASURE_OBJECT_VAL)
-        }
-        "where-object" => {
-            args_chars_allowed(rest, false) && check_ps_flags(rest, "", PS_WHERE_OBJECT_VAL)
-        }
-        _ => false,
-    }
+        "git" => return args_chars_allowed(rest, false) && check_git_args(rest),
+        verb => return check_powershell(verb, rest),
+    };
+    check_posix_flags(rest, spec)
 }
 
 fn check_posix_flags(rest: &[&str], spec: FlagSpec) -> bool {
     if !args_chars_allowed(rest, spec.allow_win_paths) {
         return false;
     }
-    let mut i = 0;
-    let mut after_dd = false;
+    let mut tokens = rest.iter();
     let mut positionals = 0usize;
-    while i < rest.len() {
-        let tok = rest[i];
-        if after_dd {
-            positionals += 1;
-            i += 1;
-            continue;
-        }
+    while let Some(&tok) = tokens.next() {
         if tok == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
+            positionals += tokens.len();
+            break;
         }
-        if let Some(long) = tok.strip_prefix("--") {
-            let (name, has_eq) = match long.split_once('=') {
-                Some((n, _)) => (n, true),
-                None => (long, false),
-            };
-            let full = format!("--{name}");
-            if has_eq {
-                if !has_word(spec.long_val, &full) {
-                    return false;
+        let allowed = if tok.starts_with("--") {
+            match tok.split_once('=') {
+                Some((name, _)) => has_word(spec.long_val, name),
+                None => {
+                    has_word(spec.long_bool, tok)
+                        || (has_word(spec.long_val, tok) && tokens.next().is_some())
                 }
-            } else if has_word(spec.long_bool, &full) {
-                // Boolean or optional-value flag given without `=`.
-            } else if has_word(spec.long_val, &full) {
-                i += 1;
-                if i >= rest.len() {
-                    return false;
-                }
-            } else {
-                return false;
             }
-            i += 1;
-            continue;
-        }
-        if tok.starts_with('-') && tok.len() > 1 {
-            let cluster = &tok[1..];
-            if spec.allow_numeric_dash && cluster.bytes().all(|b| b.is_ascii_digit()) {
-                i += 1;
-                continue;
-            }
-            let mut chars = cluster.chars();
-            while let Some(ch) = chars.next() {
-                if spec.short_bool.contains(ch) {
-                    continue;
-                }
-                if spec.short_val.contains(ch) {
-                    if chars.as_str().is_empty() {
-                        i += 1;
-                        if i >= rest.len() {
-                            return false;
-                        }
-                    }
-                    break;
-                }
-                return false;
-            }
-            i += 1;
-            continue;
-        }
-        if let Some(after_slash) = tok.strip_prefix('/')
-            && !after_slash.is_empty()
-            && !after_slash.contains('/')
-            && after_slash.as_bytes()[0].is_ascii_alphabetic()
-        {
+        } else if let Some(cluster) = tok.strip_prefix('-').filter(|flags| !flags.is_empty()) {
+            let numeric = spec.allow_numeric_dash && cluster.bytes().all(|b| b.is_ascii_digit());
+            let mut flags = cluster
+                .trim_start_matches(|ch| spec.short_bool.contains(ch))
+                .chars();
+            numeric
+                || flags.next().is_none_or(|ch| {
+                    spec.short_val.contains(ch)
+                        && (!flags.as_str().is_empty() || tokens.next().is_some())
+                })
+        } else if tok.strip_prefix('/').is_some_and(|switch| {
+            switch.starts_with(|ch: char| ch.is_ascii_alphabetic()) && !switch.contains('/')
+        }) {
             let switch = tok.split(':').next().unwrap_or(tok).to_ascii_lowercase();
-            if !has_word(spec.allow_slash_switches, &switch) {
-                return false;
-            }
-            i += 1;
-            continue;
+            has_word(spec.allow_slash_switches, &switch)
+        } else {
+            positionals += 1;
+            true
+        };
+        if !allowed {
+            return false;
         }
-        positionals += 1;
-        i += 1;
     }
     spec.max_positionals.is_none_or(|max| positionals <= max)
 }
 
-fn check_ps_flags(rest: &[&str], bool_flags: &str, val_flags: &str) -> bool {
-    let mut i = 0;
-    while i < rest.len() {
-        let tok = rest[i];
-        if tok.starts_with('-') && tok.len() > 1 {
-            let (name, has_colon) = match tok.split_once(':') {
-                Some((n, _)) => (n, true),
-                None => (tok, false),
-            };
-            let lower = name.to_ascii_lowercase();
-            if has_word(bool_flags, &lower) {
-                i += 1;
-                continue;
-            }
-            if has_word(val_flags, &lower) {
-                if !has_colon {
-                    i += 1;
-                    if i >= rest.len() {
-                        return false;
-                    }
-                }
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        i += 1;
-    }
-    true
+fn check_powershell(verb: &str, rest: &[&str]) -> bool {
+    let (win_paths, bool_flags, val_flags) = match verb {
+        "get-content" => (true, PS_GET_CONTENT_BOOL, PS_GET_CONTENT_VAL),
+        "get-childitem" => (true, PS_GET_CHILDITEM_BOOL, PS_GET_CHILDITEM_VAL),
+        "select-string" => (true, PS_SELECT_STRING_BOOL, PS_SELECT_STRING_VAL),
+        "select-object" => (false, PS_SELECT_OBJECT_BOOL, PS_SELECT_OBJECT_VAL),
+        "measure-object" => (false, PS_MEASURE_OBJECT_BOOL, PS_MEASURE_OBJECT_VAL),
+        "where-object" => (false, "", PS_WHERE_OBJECT_VAL),
+        _ => return false,
+    };
+    args_chars_allowed(rest, win_paths)
+        && check_word_flags(rest, bool_flags, val_flags, |flag| {
+            let name = flag.split(':').next().unwrap_or(flag);
+            (name.to_ascii_lowercase(), name.len() < flag.len())
+        })
 }
 
-fn check_find_args(rest: &[&str]) -> bool {
-    let mut i = 0;
-    while i < rest.len() {
-        let tok = rest[i];
-        if tok.starts_with('-') && tok.len() > 1 {
-            if has_word(FIND_BOOL_PREDS, tok) {
-                i += 1;
-                continue;
-            }
-            if has_word(FIND_VAL_PREDS, tok) {
-                i += 1;
-                if i >= rest.len() {
-                    return false;
-                }
-                i += 1;
-                continue;
-            }
+fn check_word_flags(
+    rest: &[&str],
+    bool_flags: &str,
+    val_flags: &str,
+    name_and_attached_value: fn(&str) -> (String, bool),
+) -> bool {
+    let mut tokens = rest.iter();
+    while let Some(tok) = tokens.next() {
+        if tok.len() == 1 || !tok.starts_with('-') {
+            continue;
+        }
+        let (name, has_value) = name_and_attached_value(tok);
+        let allowed = has_word(bool_flags, &name)
+            || (has_word(val_flags, &name) && (has_value || tokens.next().is_some()));
+        if !allowed {
             return false;
         }
-        i += 1;
     }
     true
 }
 
 fn check_git_args(rest: &[&str]) -> bool {
-    let mut i = 0;
-    while i < rest.len() && rest[i].starts_with('-') {
-        match rest[i] {
-            "--no-pager" | "-P" | "--literal-pathspecs" | "--no-optional-locks" => i += 1,
-            _ => return false,
-        }
+    let mut rest = rest;
+    while let Some((
+        &("--no-pager" | "-P" | "--literal-pathspecs" | "--no-optional-locks"),
+        after,
+    )) = rest.split_first()
+    {
+        rest = after;
     }
-    let Some(&sub) = rest.get(i) else {
+    let Some((&sub, args)) = rest.split_first() else {
         return false;
     };
-    let args = &rest[i + 1..];
-    match sub {
-        "status" => check_posix_flags(args, GIT_STATUS_SPEC),
-        "diff" => check_posix_flags(args, GIT_DIFF_SPEC),
-        "log" | "show" | "shortlog" => check_posix_flags(args, GIT_LOG_SPEC),
-        "ls-files" => check_posix_flags(args, GIT_LS_FILES_SPEC),
-        "rev-parse" => check_posix_flags(args, GIT_REV_PARSE_SPEC),
-        "branch" => check_git_branch(args),
-        "grep" => check_posix_flags(args, GIT_GREP_SPEC),
-        "blame" => check_posix_flags(args, GIT_BLAME_SPEC),
-        "describe" => check_posix_flags(args, GIT_DESCRIBE_SPEC),
-        "ls-tree" => check_posix_flags(args, GIT_LS_TREE_SPEC),
-        "cat-file" => check_posix_flags(args, GIT_CAT_FILE_SPEC),
-        _ => false,
-    }
-}
-
-fn check_git_branch(args: &[&str]) -> bool {
-    let has_list = args.iter().any(|&a| a == "--list" || a == "-l");
-    let spec = FlagSpec {
-        max_positionals: if has_list { None } else { Some(0) },
-        ..GIT_BRANCH_SPEC
+    let spec = match sub {
+        "status" => GIT_STATUS_SPEC,
+        "diff" => GIT_DIFF_SPEC,
+        "log" | "show" | "shortlog" => GIT_LOG_SPEC,
+        "ls-files" => GIT_LS_FILES_SPEC,
+        "rev-parse" => GIT_REV_PARSE_SPEC,
+        "branch" if args.iter().any(|arg| matches!(*arg, "--list" | "-l")) => FlagSpec {
+            max_positionals: None,
+            ..GIT_BRANCH_SPEC
+        },
+        "branch" => GIT_BRANCH_SPEC,
+        "grep" => GIT_GREP_SPEC,
+        "blame" => GIT_BLAME_SPEC,
+        "describe" => GIT_DESCRIBE_SPEC,
+        "ls-tree" => GIT_LS_TREE_SPEC,
+        "cat-file" => GIT_CAT_FILE_SPEC,
+        _ => return false,
     };
     check_posix_flags(args, spec)
 }

@@ -137,6 +137,9 @@ impl WorkbenchState {
         let was_running = from_projection && self.chat_pages.get(chat_id).is_some_and(is_live);
         self.chat_load_errors.remove(chat_id);
         self.apply_loaded_chat_page(chat_id, page);
+        if !self.chat_pages.get(chat_id).is_some_and(is_live) {
+            self.overview_artifacts.unsaved.turn_ended(chat_id);
+        }
         self.fill_empty_pinned_request(chat_id, cx);
         cx.notify();
         self.async_refresh
@@ -219,7 +222,9 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
-                if s.async_refresh.chat_page_load_gen.get(&cid).copied() != Some(load_gen) {
+                let newest = s.async_refresh.chat_page_load_gen.get(&cid).copied();
+                let shows_something = s.chat_pages.contains_key(&cid) || res.is_err();
+                if newest != Some(load_gen) && shows_something {
                     return;
                 }
                 if !s.visible_chat_ids().iter().any(|id| id == &cid) {

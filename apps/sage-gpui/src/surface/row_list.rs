@@ -13,7 +13,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::page::page_column;
-use super::page_menu::{PageMenu, RowMenu, anchor_under_row, asks_for_menu, menu_id};
+use super::page_menu::{PageMenu, RowMenu, anchor_under_row, menu_id};
 use super::row_parts::{row_action, selectable_list, selectable_row};
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds,
@@ -124,7 +124,7 @@ pub(super) trait ListPage: Render + Sized {
             && let Some(key) = list.selected.clone()
         {
             self.activate(&key, cx);
-        } else if !asks_for_menu(event) || !self.open_selected_menu(window, cx) {
+        } else if !crate::ui::asks_for_menu(event) || !self.open_selected_menu(window, cx) {
             return;
         }
         cx.stop_propagation();
@@ -132,10 +132,11 @@ pub(super) trait ListPage: Render + Sized {
 
     fn open_selected_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let list = self.list();
+        let first = || list.keys.iter().position(Option::is_some);
         if list.menu.is_none()
             && list.focus.is_focused(window)
-            && let Some(index) = list.selected_index()
-            && let Some(key) = list.selected.clone()
+            && let Some(index) = list.selected_index().or_else(first)
+            && let Some(key) = list.keys[index].clone()
             && self.has_menu(&key)
             && let Some(anchor) = self.anchor_of(index, cx)
         {
@@ -360,9 +361,8 @@ impl RowList {
     }
 
     pub(super) fn highlight_of(&self, key: &str, window: &Window) -> (bool, bool) {
-        let selected = self.is_selected(key);
-        let focused = selected && self.focus.is_focused(window) && window.last_input_was_keyboard();
-        (selected, focused)
+        let has_ring = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        (self.is_selected(key), self.is_selected(key) && has_ring)
     }
 
     pub(super) fn shows_menu(&self, key: &str) -> bool {
