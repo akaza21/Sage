@@ -145,6 +145,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Save link as…` in the browser always asks where to save, also when Sage is set to save downloads without asking. With asking on, a program you decided to keep asks too.
 - The reason why a message was not sent shows once, above the message box. The pop-up shows only when that chat is not on screen.
 - An OpenCode chat remembers its earlier messages after a restart of Sage. If the conversation was deleted in OpenCode, the chat goes on with a new one and says so.
+- That also works when the chat had a model. Before, the message was refused because the model was "no longer available".
+- The model menu lists the models that OpenCode, or an agent you added yourself, reports in a chat, and keeps them for new chats. Before, there was nothing to choose from.
 - A chat whose agent is older now than when the chat was last used says so, with both versions and what to do. So does a chat whose agent now runs from another copy or another config directory. Before, both only said `The chat session changed before sending. Try again.`
 - A chat whose agent could not start, for example before you signed in, works after the agent is updated or replaced. Before, the chat could not be used any more.
 - A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
@@ -237,6 +239,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Discard of several new files in Source Control goes on when one of them is already deleted.
 - Source Control: More Actions looks and works like the other menus, also with the arrow keys. A refused push says that the remote has newer commits, and Pull looks for them itself. `Escape` closes the question after a worktree could not be deleted, and the commit box stays in view in a low window.
 - With several folders open, the branch picker and the list of modified files in an empty Editor name the folder.
+- Search over all threads no longer finds the text of a turn that was undone.
+- Search in a narrow chat no longer cuts off the magnifier at the left. The text field gets narrower instead.
 - In the Editor, the keyboard stays in the file tree after a rename, and goes to the open file when a panel that filled the window closes. `Escape` answers the question before a discard with Cancel, and the `Up` and `Down` keys bring a cursor that was scrolled away back into view.
 - Open Recent lists a folder once, tells folders with the same name apart, and says when a folder is gone. A file that could not be opened is read again once it changes or is opened again.
 - A new chat or side thread starts with a model that has no thinking levels, also when the chat before it reported thinking as "off". Before, the message could not be sent.
@@ -252,6 +256,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Git commands of an agent or another program fail far less often because Sage uses the same repository at that moment ("unable to write symref for HEAD", "index.lock: File exists"). Sage lets them finish first, and Source Control still follows when they never pause.
 - A new branch is created and opened in one step, so nothing is left behind when your changes don't fit on it. Sage reads the repository only before and after its own Git work, and an error shows Git's reason.
 - A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says beside its title that Git is still working, and Sage asks before it quits meanwhile.
+- A branch picked in the status bar while other Git work runs is no longer dropped without a word. Sage says that Git is still working and to pick it again when that is done.
 - A project whose data cannot be read no longer moves its chats to the Archive when you switch projects, and no longer blocks the next start: Sage stays in the project you had open and lists the others.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
 - Replace in the Editor no longer changes the wrong text when the file changed after the matches were found. Pressing Replace again moves on to the next match.

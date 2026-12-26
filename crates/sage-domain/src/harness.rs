@@ -240,6 +240,20 @@ pub struct ModelOption {
 }
 
 impl ModelOption {
+    /// The id of the entry that leaves the choice to the agent; it is never sent to it.
+    pub const AGENTS_OWN: &str = "Default";
+
+    pub fn agents_own() -> Self {
+        Self {
+            id: Self::AGENTS_OWN.to_owned(),
+            name: "Default model".to_owned(),
+            description: None,
+            is_default: Some(true),
+            context_window: None,
+            effort_levels: None,
+        }
+    }
+
     /// `model`, or the listed default when none is named.
     pub fn launched<'a>(models: &'a [Self], model: Option<&str>) -> Option<&'a Self> {
         models.iter().find(|entry| match model {

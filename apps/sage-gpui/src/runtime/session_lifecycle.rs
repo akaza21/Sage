@@ -12,7 +12,7 @@ use sage_acp_store::{AcpChatPage, ActivateSessionCommand, SessionProjection};
 use sage_core::error::{AppError, AppResult};
 
 use super::invalid_request;
-use super::live_config::{Choice, Offer, choose, offer, poll, wanted};
+use super::live_config::{Choice, Offer, choose, offer, poll, wanted_model};
 use super::model_discovery::{DirectProjectRoots, format_activation_error};
 
 const MODEL_OPTIONS_POLLS: usize = 1_200;
@@ -139,7 +139,7 @@ pub fn select_model_option(
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
 ) -> ModelSelection {
-    let Some(target) = wanted(requested_model) else {
+    let Some(target) = wanted_model(requested_model) else {
         return ModelSelection::Current;
     };
     let option = match offer(config, |key| key == "model") {
@@ -162,7 +162,7 @@ pub(super) async fn apply_session_model(
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
 ) -> AppResult<()> {
-    let Some(target) = wanted(requested_model) else {
+    let Some(target) = wanted_model(requested_model) else {
         return Ok(());
     };
     let select =
