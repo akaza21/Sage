@@ -128,6 +128,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A long question from an agent is shown whole in the chat, also when its answers have explanations. A scrollbar shows when there are more answers below.
 - A second click on an answer to an agent, such as `Deny`, does nothing. Before, it said `Your answer wasn't sent` although the first click had worked.
 - A picture an agent reads from the project shows once under its turn. Before, it counted as two.
+- Under a turn in which an agent looked at many pictures, the first 16 show and the line says how many there were. Before, about half of them showed, and nothing said that more were left out.
+- A site opened beside a new chat stays there when you send the first message or choose a project for the chat.
+- `Save link as…` in the browser always asks where to save, also when Sage is set to save downloads without asking. With asking on, a program you decided to keep asks too.
+- The reason why a message was not sent shows once, above the message box. The pop-up shows only when that chat is not on screen.
 - A waiting message says how many text files it carries. Editing it, or undoing a sent message, puts the files back as files instead of as text in the message box.
 - The first message of a thread started from Now no longer shows twice for a moment when the thread is opened in Agent.
 - Screen readers hear that a greyed out button or menu row is unavailable.

@@ -248,6 +248,9 @@ impl WorkerCtx {
             }
             C::SaveLinkAs(href) => {
                 note_gesture(s);
+                if let Some(tab) = s.audio.top_frame_id.as_deref() {
+                    super::downloads_ops::note_link_to_save_as(tab);
+                }
                 return self.unit(seq, s.trigger_link_download(&href));
             }
             C::OpenLinkAt(x, y) => {

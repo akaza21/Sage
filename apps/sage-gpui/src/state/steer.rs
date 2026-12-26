@@ -365,21 +365,35 @@ impl WorkbenchState {
         prompt: String,
         error: String,
     ) {
-        let elsewhere = self.window_mode == WorkbenchWindowMode::Surface
-            || !self.visible_chat_ids().contains(&chat_id);
-        let message = match self.chat_title(&chat_id).filter(|_| elsewhere) {
-            Some(title) => format!("{}: {error}", crate::shell::display_chat_title(title)),
-            None => error.clone(),
-        };
+        if !self.shows_message_box_of(&chat_id) {
+            self.push_toast(self.named_unless_shown(&chat_id, &error), true);
+        }
         self.return_failed_send(chat_id, prompt, error);
-        self.push_toast(message, true);
+    }
+
+    fn shows_message_box_of(&self, chat_id: &str) -> bool {
+        self.window_mode != WorkbenchWindowMode::Surface
+            && self.shows_composer()
+            && self.visible_chat_ids().iter().any(|id| id == chat_id)
+    }
+
+    pub(super) fn named_unless_shown(&self, chat_id: &str, message: &str) -> String {
+        let is_shown = self.shows_message_box_of(chat_id);
+        match self.chat_title(chat_id).filter(|_| !is_shown) {
+            Some(title) => format!("{}: {message}", crate::shell::display_chat_title(title)),
+            None => message.to_owned(),
+        }
+    }
+
+    pub(super) fn return_unsent_prompt(&mut self, chat_id: &str, prompt: String) {
+        match self.pending_sends.remove(chat_id) {
+            Some(message) => self.put_in_message_box(chat_id, message),
+            None => self.merge_restored_draft(chat_id.to_owned(), prompt),
+        }
     }
 
     pub(super) fn return_failed_send(&mut self, chat_id: String, prompt: String, error: String) {
-        match self.pending_sends.remove(&chat_id) {
-            Some(message) => self.put_in_message_box(&chat_id, message),
-            None => self.merge_restored_draft(chat_id.clone(), prompt),
-        }
+        self.return_unsent_prompt(&chat_id, prompt);
         if !self.last_send_errors.contains_key(&chat_id)
             && self.last_send_errors.len() >= 16
             && let Some(evict) = self.last_send_errors.keys().next().cloned()

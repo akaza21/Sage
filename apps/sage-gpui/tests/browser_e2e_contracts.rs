@@ -733,6 +733,9 @@ fn the_address_follows_the_page_and_a_download_keeps_the_page(cx: &mut TestAppCo
         "/moving" => html(
             "<title>Moving</title><body onload=\"fetch('/leave').then(()=>history.pushState(0,'','#moved'))\">",
         ),
+        "/link" => {
+            html("<title>Link</title><a href='/dl' style='position:fixed;inset:0'>Notes</a>")
+        }
         path => html(&format!("<title>{path}</title>")),
     });
     let folder = TestTempDir::new("sage-real-downloads");
@@ -813,6 +816,24 @@ fn the_address_follows_the_page_and_a_download_keeps_the_page(cx: &mut TestAppCo
     clear_finished_downloads();
     draw(vcx);
     assert!(!shown(vcx, "browser-downloads-trigger"));
+
+    load(vcx, &pane, &url("link"));
+    wait_for_title(vcx, &pane, "Link");
+    let page = vcx.debug_bounds("browser-live-frame").unwrap().origin;
+    let at = page + point(px(40.), px(40.));
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    wait_for(vcx, "the page menu", |vcx| {
+        shown(vcx, "browser-page-context-menu")
+    });
+    click(vcx, "browser-ctx-save-link");
+    wait_for(vcx, "Save link as asks", |vcx| {
+        vcx.did_prompt_for_new_path()
+    });
+    let chosen = downloads.join("chosen.txt");
+    vcx.simulate_new_path_selection(|_| Some(chosen.clone()));
+    wait_for(vcx, "the chosen file", |_| {
+        std::fs::read_to_string(&chosen).is_ok_and(|text| text == "hello")
+    });
 }
 
 fn show_and_wake(vcx: &mut VisualTestContext, pane: &Entity<BrowserPane>, visible: bool) {

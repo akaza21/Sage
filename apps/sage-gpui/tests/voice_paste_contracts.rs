@@ -15,7 +15,7 @@ use sage_gpui::runtime::BackendEvent;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
     ComposerAttachment, ComposerContextChip, DRAFT_CHAT_KEY, LoadedChat, PendingSendSnapshot,
-    SentPrompt, SettingsSection, WorkbenchState, compose_prompt,
+    RightPaneLens, SentPrompt, SettingsSection, WorkbenchState, compose_prompt,
 };
 
 mod chat_turns;
@@ -313,6 +313,67 @@ fn a_queued_message_shows_before_the_first_turn_and_keeps_its_picture(cx: &mut T
         assert!(!s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
         let open = s.active_chat_id.as_ref();
         assert_eq!(open, Some(&chat), "a chat that is ready later stays behind");
+    });
+}
+
+#[gpui::test]
+fn a_site_opened_beside_a_new_chat_stays_when_the_chat_starts(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let other = at.folder.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let other = at.runtime.create_project(&other).unwrap().project.unwrap();
+    let state = state_of(&at, cx);
+    for (project, chosen) in [
+        (None, None),
+        (Some(&at.project), None),
+        (Some(&at.project), Some(&other.id)),
+        (None, Some(&other.id)),
+    ] {
+        if let Some(project) = project {
+            at.runtime.switch_project(&project.id).unwrap();
+        }
+        let site = state.update(cx, |s, cx| {
+            s.active_project = project.cloned();
+            s.active_chat_id = None;
+            s.sync_right_pane_tabs();
+            if project.is_none() && chosen.is_some() {
+                s.create_private_chat(cx);
+            }
+            let site = s.open_new_browser_tab(Some("https://a.test/".into()), cx);
+            if let Some(chosen) = chosen {
+                s.attach_active_chat_to_project(chosen, cx);
+            } else {
+                s.dispatch_prompt_to_chat(None, "Start".into(), false, cx)
+                    .unwrap();
+            }
+            RightPaneLens::Browser(site.unwrap())
+        });
+        cx.run_until_parked();
+        state.read_with(cx, |s, _| {
+            assert_ne!(s.active_chat_id.as_ref(), Some(&at.chat));
+            assert!(s.active_chat_id.is_some());
+            assert_eq!(
+                (&s.right_pane_tabs[..], s.right_pane_lens),
+                (&[site][..], site)
+            );
+            let tab = s.browser_tabs.last().unwrap();
+            let open = s.active_project.as_ref().map(|project| &project.id);
+            assert_eq!(tab.project_id.as_ref(), open);
+        });
+    }
+}
+
+#[gpui::test]
+fn a_failed_message_is_told_once_where_its_chat_is_shown(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let state = state_of(&at, cx);
+    state.update(cx, |s, cx| {
+        s.handle_backend_event(send_failed(&at.chat, "Start"), cx);
+        assert_eq!(s.last_send_errors[&at.chat], "Send failed: offline");
+        assert!(s.toasts.is_empty(), "{:?}", s.toasts);
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+        s.handle_backend_event(send_failed(&at.chat, "Start"), cx);
+        assert_eq!(s.toasts.len(), 1, "nothing else tells it here");
     });
 }
 

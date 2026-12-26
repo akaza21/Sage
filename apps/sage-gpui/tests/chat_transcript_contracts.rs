@@ -3142,41 +3142,56 @@ fn a_picture_an_agent_reads_is_shown_once(cx: &mut TestAppContext) {
         chat,
     } = ProjectWithChat::new();
     let mut page = rt.load_chat_page(&project.id, &chat).unwrap();
-    let [png, other] = [200, 90]
-        .map(|shade| sage_workbench_store::encode_bgra_png(8, 8, &[shade; 8 * 8 * 4]).unwrap());
-    std::fs::write(folder.join("repo/shot.png"), &png).unwrap();
-    let file = SafeResourceLocation::Resource {
-        resource: SafeResourceRef {
-            root_id: SageRootId::parse(&project.roots[0].id).unwrap(),
-            relative_path: words("shot.png"),
-        },
-    };
-    let read = ItemContent::ToolCall {
-        presentation: ToolPresentation::Read {
-            label: words("shot.png"),
+    let read = |name: &str| {
+        let file = SafeResourceLocation::Resource {
+            resource: SafeResourceRef {
+                root_id: SageRootId::parse(&project.roots[0].id).unwrap(),
+                relative_path: words(name),
+            },
+        };
+        let presentation = ToolPresentation::Read {
+            label: words(name),
             resources: BoundedVec::new("resources", vec![file]).unwrap(),
             line_start: None,
             line_end: None,
-        },
-        input_summary: None,
-        output_summary: None,
+        };
+        ItemContent::ToolCall {
+            presentation,
+            input_summary: None,
+            output_summary: None,
+        }
     };
     let picture = |bytes: &[u8]| ItemContent::Image {
         media_type: ImageMediaType::Png,
         data_url: words(&format!("data:image/png;base64,{}", STANDARD.encode(bytes))),
         source: ImageSource::Agent,
     };
-    let contents = vec![
-        (Some(ToolState::Completed), read),
-        (None, picture(&png)),
-        (None, picture(&other)),
-    ];
-    let done = turn(&page, 1, TurnState::Completed, contents);
-    page.turns = BoundedVec::new("turns", vec![done]).unwrap();
+    let turns = [(1, 1), (2, 30)].map(|(ordinal, files)| {
+        let mut contents = Vec::new();
+        for at in 0..=files {
+            let shade = (ordinal * 40 + at) as u8;
+            let png = sage_workbench_store::encode_bgra_png(8, 8, &[shade; 8 * 8 * 4]).unwrap();
+            if at < files {
+                let name = format!("shot-{ordinal}-{at}.png");
+                std::fs::write(folder.join("repo").join(&name), &png).unwrap();
+                contents.push((Some(ToolState::Completed), read(&name)));
+            }
+            contents.push((None, picture(&png)));
+        }
+        turn(&page, ordinal, TurnState::Completed, contents)
+    });
+    page.turns = BoundedVec::new("turns", turns.to_vec()).unwrap();
     let (_, vcx) = show_chat(cx, rt, page);
     settle(vcx);
-    assert!(vcx.debug_bounds("img-thumb-primary-turn-1-1").is_some());
-    assert!(vcx.debug_bounds("img-thumb-primary-turn-1-2").is_none());
+    for (last, after) in [
+        ("img-thumb-primary-turn-1-1", "img-thumb-primary-turn-1-2"),
+        ("img-thumb-primary-turn-2-15", "img-thumb-primary-turn-2-16"),
+    ] {
+        assert!(vcx.debug_bounds(last).is_some(), "{last}");
+        assert!(vcx.debug_bounds(after).is_none(), "{after}");
+    }
+    let shown = "img-count-primary-turn-2-16-of-31";
+    assert!(vcx.debug_bounds(shown).is_some());
 }
 
 #[gpui::test]

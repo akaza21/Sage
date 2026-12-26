@@ -87,6 +87,7 @@ pub(super) struct SentPicture {
 #[derive(Default)]
 pub(super) struct TurnImages {
     pub viewed: Vec<LightboxImageItem>,
+    pub viewed_in_all: usize,
     pub sent: Vec<SentPicture>,
 }
 
@@ -139,26 +140,41 @@ impl ImageCache {
         SentPicture { name, decoded }
     }
 
-    /// Pictures an agent looked at. Files that were not read before are added to `unread`.
+    /// The first pictures an agent looked at, and how many it looked at in all. An agent that
+    /// reads a file can also send the picture itself. Files that were not read before are added
+    /// to `unread`.
     fn viewed(
         &mut self,
         items: &[ItemProjection],
         sent: &[SageItemId],
         unread: &mut Vec<(String, ResourceRef)>,
-    ) -> Vec<LightboxImageItem> {
+    ) -> (Vec<LightboxImageItem>, usize) {
         let mut viewed = Vec::new();
+        let (mut pictures, mut files_seen) = (HashSet::new(), HashSet::new());
+        let (mut copies_to_come, mut left_out) = (0_usize, 0);
+        let mut is_new = |decoded: &Option<Arc<Image>>| {
+            (decoded.as_ref()).is_none_or(|image| pictures.insert(image.id))
+        };
         for item in items {
             match &item.content {
                 ItemContent::Image {
                     media_type,
                     data_url,
                     ..
-                } if !sent.contains(&item.id) && viewed.len() < MAX_VIEWED_IMAGES => {
+                } if !sent.contains(&item.id) => {
+                    let is_copy = copies_to_come > 0;
+                    copies_to_come = copies_to_come.saturating_sub(1);
+                    if viewed.len() >= MAX_VIEWED_IMAGES {
+                        left_out += usize::from(!is_copy);
+                        continue;
+                    }
                     let ending = media_type.as_str().rsplit('/').next().unwrap_or("img");
                     let label = format!("image-{}.{ending}", viewed.len() + 1);
                     let key = format!("img-item-{}", item.id.as_str());
                     let decoded = self.decoded(key, data_url.as_str());
-                    viewed.push(picture(label, "Viewed image".to_owned(), decoded));
+                    if is_new(&decoded) {
+                        viewed.push(picture(label, "Viewed image".to_owned(), decoded));
+                    }
                 }
                 ItemContent::ToolCall {
                     presentation:
@@ -169,28 +185,36 @@ impl ImageCache {
                     ..
                 } => {
                     let files = resources.as_slice().iter().filter_map(file_to_open);
-                    let images = files.filter(|file| format_of_file(&file.relative_path).is_some());
-                    for file in images.take(MAX_VIEWED_IMAGES - viewed.len()) {
+                    for file in files.filter(|f| format_of_file(&f.relative_path).is_some()) {
+                        copies_to_come += 1;
                         let path = file.relative_path.as_str();
-                        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                         let key = format!("img-res-{}:{path}", file.root_id);
+                        if !files_seen.insert(key.clone()) {
+                            continue;
+                        }
+                        if viewed.len() >= MAX_VIEWED_IMAGES {
+                            left_out += 1;
+                            continue;
+                        }
+                        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                         let decoded = self.kept(&key).unwrap_or_else(|| {
                             self.images.insert(key.clone(), None);
                             unread.push((key, file.clone()));
                             None
                         });
-                        viewed.push(LightboxImageItem {
-                            resource: Some(file),
-                            ..picture(name, label.as_str().to_owned(), decoded)
-                        });
+                        if is_new(&decoded) {
+                            viewed.push(LightboxImageItem {
+                                resource: Some(file),
+                                ..picture(name, label.as_str().to_owned(), decoded)
+                            });
+                        }
                     }
                 }
                 _ => {}
             }
         }
-        let mut seen = HashSet::new();
-        viewed.retain(|image| (image.decoded.as_ref()).is_none_or(|image| seen.insert(image.id)));
-        viewed
+        let total = viewed.len() + left_out;
+        (viewed, total)
     }
 }
 
@@ -213,7 +237,7 @@ impl ChatPane {
         let turns = self.earlier_turns.chronological_turns(chat).into_iter();
         let turns = turns.map(|(vm, turn, _)| {
             let (items, sent_ids) = (turn.items.as_slice(), vm.attachment_item_ids.as_slice());
-            let viewed = cache.viewed(items, sent_ids, &mut unread);
+            let (viewed, viewed_in_all) = cache.viewed(items, sent_ids, &mut unread);
             let sent = sent_ids.iter().filter_map(|id| {
                 let item = items.iter().find(|item| &item.id == id)?;
                 let ItemContent::Image { data_url, .. } = &item.content else {
@@ -224,6 +248,7 @@ impl ChatPane {
             TurnImages {
                 sent: sent.collect(),
                 viewed,
+                viewed_in_all,
             }
         });
         let turns = turns.collect();
