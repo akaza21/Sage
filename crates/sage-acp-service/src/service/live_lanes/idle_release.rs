@@ -152,8 +152,9 @@ impl AcpService {
             .filter_map(|(index, active)| {
                 let active = active?;
                 let idle_since = active.idle_since?;
-                view.due_with(&active.tree.chat_id, idle_since, now, limits)
-                    .then_some((index, active.tree, idle_since))
+                let is_due = view.due_with(&active.tree.chat_id, idle_since, now, limits)
+                    || self.is_archived(&active.tree);
+                is_due.then_some((index, active.tree, idle_since))
             })
             .collect()
     }
@@ -178,9 +179,11 @@ impl AcpService {
             .scheduler
             .active()
             .is_some_and(|active| &active.tree == owner && active.idle_since == Some(idle_since));
-        let still_due =
-            || lock(&self.idle_release.view).due_with(&owner.chat_id, idle_since, now, limits);
-        if !unchanged || !still_due() || !self.parks_resumably(index) {
+        let still_due = || {
+            self.parks_resumably(index)
+                && lock(&self.idle_release.view).due_with(&owner.chat_id, idle_since, now, limits)
+        };
+        if !unchanged || !(self.is_archived(owner) || still_due()) {
             return false;
         }
         self.lane_at(index).park_or_reclaim(deadline);
@@ -193,6 +196,11 @@ impl AcpService {
             tracing::warn!("an idle Chat's runtime park did not settle");
         }
         released
+    }
+
+    fn is_archived(&self, owner: &RuntimeOwner) -> bool {
+        sage_workbench_store::is_in_archived_thread(&self.database, owner.chat_id.as_str())
+            .unwrap_or(false)
     }
 
     pub(super) fn runs_background_work(&self, owner: &RuntimeOwner) -> bool {

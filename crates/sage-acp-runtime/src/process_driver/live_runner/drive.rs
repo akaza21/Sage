@@ -1,8 +1,8 @@
+use crate::process_driver::mailbox::ReceiveMode;
+use sage_acp_core::HarnessAdapter;
 use std::sync::Weak;
 
-use crate::adapter_pump::session_config::{
-    hydrate_model_config, write_deferred_fork_release, write_discovered_commands,
-};
+use crate::adapter_pump::session_config::{hydrate_model_config, offer};
 use crate::{AdapterPumpError, HostError, ProjectIntentAuthority, ReaderTerminal, RuntimeHost};
 use sage_acp_core::TreeExit;
 
@@ -57,11 +57,19 @@ async fn run_until_exit<H: HarnessProcess, Auth: ProjectIntentAuthority>(
                 let completed = &mut parts.completed;
                 hydrate_model_config(&mut completed.adapter, &mut parts.transport);
                 if completed.idle_decoder.is_frame_aligned() {
-                    write_deferred_fork_release(&mut completed.adapter, &mut parts.transport);
+                    offer(
+                        &mut completed.adapter,
+                        &mut parts.transport,
+                        HarnessAdapter::deferred_fork_release,
+                    );
                 }
             }
             FirstTurnWorkerState::Idle(parts) => {
-                write_discovered_commands(&mut parts.parts.adapter, &mut parts.transport);
+                offer(
+                    &mut parts.parts.adapter,
+                    &mut parts.transport,
+                    HarnessAdapter::discover_commands,
+                );
             }
             FirstTurnWorkerState::Active(active) => active.settle_steer(),
             _ => {}
@@ -127,7 +135,10 @@ async fn step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     let clock = context.clock.as_ref();
     let idle_deadlines = [*eof_deadline_millis, title_tick].map(|at| at.filter(|_| idle));
     let deadline = wait_deadline(pending_config, idle_deadlines, clock);
-    match context.mailbox.wait_next_until(deadline, clock) {
+    match context
+        .mailbox
+        .wait_until(ReceiveMode::All, deadline, clock)
+    {
         Ok(Some(ControlMessage::Worker(envelope))) => {
             return handle_worker(state, context, envelope, pending_config).await;
         }

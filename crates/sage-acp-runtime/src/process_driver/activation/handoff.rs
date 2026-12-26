@@ -9,8 +9,8 @@ use super::{ActivationDriverError, ActivationProcessDriver, State};
 use crate::process_driver::{
     DriverMailbox, HarnessProcess,
     activation_parts::{
-        ActivationDriverHandoff, ActivationProjectionRecoveryHandoff, ActivationRebindFailure,
-        ActivationZeroProcessHandoff, CompletedActivationDriverParts,
+        ActivationDriverHandoff, ActivationRebindFailure, ActivationZeroProcessHandoff,
+        CompletedActivationDriverParts,
     },
 };
 
@@ -38,8 +38,8 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
                 owner: self.owner,
                 clock: self.clock,
             }),
-            Err(error) => {
-                (self.pump, _) = *error;
+            Err(pump) => {
+                self.pump = *pump;
                 Err(self.kept(ActivationDriverError::NotReusable))
             }
         }
@@ -63,39 +63,37 @@ impl<H: HarnessProcess<Tree: RunnerProcessControl>, J: ActivationJournal>
     pub(crate) fn take_projection_recovery_before(
         mut self,
         deadline: Instant,
-    ) -> ActivationDriverHandoff<ActivationProjectionRecoveryHandoff<H, J>, Self> {
+    ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<H, J>, Self> {
         if self.state != State::ProjectionRecovery {
             return Err(self.kept(ActivationDriverError::NotReusable));
         }
         self.transport.close();
         let _ = self.control.request_termination(TreeExit::ParentShutdown);
         self.pending_exit = None;
-        let Ok((_, proof)) = self.control.wait_zero_before(deadline) else {
-            return Err(self.kept(ActivationDriverError::Tree));
-        };
-        match self.pump.try_into_recovery_parts() {
-            Ok(parts) => Ok(ActivationProjectionRecoveryHandoff { parts, proof }),
-            Err(error) => {
-                (self.pump, _) = *error;
-                Err(self.kept(ActivationDriverError::NotReusable))
-            }
-        }
+        self.take_stopped_before(deadline)
     }
 
     pub fn take_zero_process_handoff_before(
-        mut self,
+        self,
         deadline: Instant,
     ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<H, J>, Self> {
         if !matches!(self.state, State::Teardown(_)) {
             return Err(self.kept(ActivationDriverError::Tree));
         }
+        self.take_stopped_before(deadline)
+    }
+
+    fn take_stopped_before(
+        mut self,
+        deadline: Instant,
+    ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<H, J>, Self> {
         let Ok((_, proof)) = self.control.wait_zero_before(deadline) else {
             return Err(self.kept(ActivationDriverError::Tree));
         };
-        match self.pump.try_into_teardown_parts() {
+        match self.pump.try_into_stopped_parts() {
             Ok(parts) => Ok(ActivationZeroProcessHandoff { parts, proof }),
-            Err(error) => {
-                (self.pump, _) = *error;
+            Err(pump) => {
+                self.pump = *pump;
                 Err(self.kept(ActivationDriverError::NotReusable))
             }
         }

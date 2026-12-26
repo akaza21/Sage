@@ -13,28 +13,10 @@ pub struct IdleActivationParts<A, J, R> {
     turn_started: bool,
 }
 
-pub struct RecoveryActivationParts<A, J, R> {
+pub struct StoppedActivationParts<A, J, R> {
     pub adapter: A,
     pub journal: J,
     pub resources: R,
-}
-
-impl<A, J, R> RecoveryActivationParts<A, J, R> {
-    pub fn into_parts(self) -> (A, J, R) {
-        (self.adapter, self.journal, self.resources)
-    }
-}
-
-pub struct TeardownActivationParts<A, J, R> {
-    pub adapter: A,
-    pub journal: J,
-    pub resources: R,
-}
-
-impl<A, J, R> TeardownActivationParts<A, J, R> {
-    pub fn into_parts(self) -> (A, J, R) {
-        (self.adapter, self.journal, self.resources)
-    }
 }
 
 impl<A, J, R> IdleActivationParts<A, J, R> {
@@ -69,6 +51,10 @@ impl<A, J, R> IdleActivationParts<A, J, R> {
     pub fn journal(&self) -> &J {
         &self.journal
     }
+
+    pub(crate) fn journal_mut(&mut self) -> &mut J {
+        &mut self.journal
+    }
 }
 
 impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
@@ -101,22 +87,11 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
                     catalog = Some((models, next_cursor));
                 }
                 AdapterEvent::Session { id, event } => {
-                    let session = &self.session;
-                    if id.is_exact_session(
-                        &session.binding_digest,
-                        &session.owner,
-                        &session.external_session_id,
-                    ) {
+                    if self.session.owns(&id) {
                         self.pending_session_events.push(event);
                     }
                 }
-                AdapterEvent::TurnStarted { id }
-                    if id.is_exact_session(
-                        &self.session.binding_digest,
-                        &self.session.owner,
-                        &self.session.external_session_id,
-                    ) =>
-                {
+                AdapterEvent::TurnStarted { id } if self.session.owns(&id) => {
                     self.turn_started = true;
                 }
                 AdapterEvent::IgnoredLate

@@ -1,3 +1,4 @@
+use crate::process_driver::mailbox::ReceiveMode;
 use crate::{
     DriverClock, DriverError, HostError, PreparedProcessWrite, ProjectIntentAuthority,
     ReaderTerminal, TeardownCause,
@@ -77,7 +78,7 @@ async fn next_step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
             Err(_) if active.has_durable_terminal() => {
                 let deadline =
                     turn_deadline(active, pending_config, *eof_deadline_millis, None, clock);
-                match mailbox.wait_control_until(deadline, clock) {
+                match mailbox.wait_until(ReceiveMode::Control, deadline, clock) {
                     Ok(Some(ControlMessage::Worker(envelope))) => Next::Worker(Box::new(envelope)),
                     Ok(Some(message)) if process_tail(&message) => Next::Continue,
                     Ok(None) if pending_config.is_some() || active.steer_pending() => {
@@ -104,12 +105,12 @@ async fn next_step<H: HarnessProcess, Auth: ProjectIntentAuthority>(
         title_tick,
         clock,
     );
-    let next = if active.awaiting_write_observation() {
-        mailbox.wait_write_observation_until(deadline, clock)
+    let mode = if active.awaiting_write_observation() {
+        ReceiveMode::WriteObservation
     } else {
-        mailbox.wait_next_until(deadline, clock)
+        ReceiveMode::All
     };
-    match next {
+    match mailbox.wait_until(mode, deadline, clock) {
         Ok(Some(ControlMessage::Worker(envelope))) => Next::Worker(Box::new(envelope)),
         Ok(Some(message)) if active.has_durable_terminal() && process_tail(&message) => {
             Next::Continue

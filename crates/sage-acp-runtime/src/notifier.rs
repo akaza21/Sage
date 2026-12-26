@@ -267,41 +267,29 @@ impl ProjectionNotifier {
     }
 
     pub async fn shutdown_with_timeout(&self, timeout: Duration) -> bool {
+        match self.stop() {
+            Some(worker) => tokio::time::timeout(timeout, worker).await.is_ok(),
+            None => true,
+        }
+    }
+
+    fn stop(&self) -> Option<JoinHandle<()>> {
         {
             let mut state = lock(&self.inner.state);
-            state.lifecycle = Lifecycle::Shutdown;
-            state.pending.clear();
-            state.active_project = None;
-            state.active_stream_project = None;
-            state.greatest_revisions.clear();
-            state.bootstrap_ack_pending = false;
-            state.wake_scheduled = false;
+            *state = State {
+                lifecycle: Lifecycle::Shutdown,
+                in_flight: state.in_flight,
+                ..State::default()
+            };
         }
         self.inner.recovery_wake.notify_one();
-        let worker = lock(&self.worker).take();
-        if let Some(worker) = worker {
-            worker.abort();
-            return tokio::time::timeout(timeout, worker).await.is_ok();
-        }
-        true
+        lock(&self.worker).take().inspect(|worker| worker.abort())
     }
 }
 
 impl Drop for ProjectionNotifier {
     fn drop(&mut self) {
-        {
-            let mut state = lock(&self.inner.state);
-            state.lifecycle = Lifecycle::Shutdown;
-            state.pending.clear();
-            state.active_project = None;
-            state.active_stream_project = None;
-            state.greatest_revisions.clear();
-            state.bootstrap_ack_pending = false;
-            state.wake_scheduled = false;
-        }
-        if let Some(worker) = lock(&self.worker).take() {
-            worker.abort();
-        }
+        self.stop();
     }
 }
 

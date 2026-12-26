@@ -44,6 +44,15 @@ pub fn is_archived_chat(database: &Database, project: &str, chat: &str) -> AppRe
     )
 }
 
+pub fn is_in_archived_thread(database: &Database, chat: &str) -> AppResult<bool> {
+    database.connection().one(
+        "SELECT NOT EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=COALESCE(
+           (SELECT root_chat_id FROM delegated_subthreads WHERE child_chat_id=?1),?1))",
+        [chat],
+        |row| row.get(0),
+    )
+}
+
 pub(super) fn has_running_turn(
     connection: &Connection,
     project: &str,
