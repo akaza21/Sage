@@ -9,7 +9,7 @@ use super::{
         AdmittedStandardAcpBinding, StandardAcpAdmissionError, StandardAcpArtifact,
         StandardAcpCandidate, admit,
     },
-    launch::AcpLaunchAuthority,
+    launch::launch_spec,
     profile::{StandardAcpProfile, profile_for},
 };
 use crate::test_support::*;
@@ -52,10 +52,8 @@ fn an_admitted_program_starts_as_itself_until_it_changes() {
         &folder,
     );
     let environment = sage_acp_core::BoundedEnvironment::new(Vec::new()).expect("environment");
-    let spec = AcpLaunchAuthority::from_admitted_binding(&binding, 10, environment)
-        .expect("authority")
-        .into_launch_spec(root.expect("project root"))
-        .expect("launch spec");
+    let root = root.expect("project root");
+    let spec = launch_spec(&binding, 10, environment, &[], root).expect("launch spec");
     assert_eq!(spec.artifact.canonical_absolute_path, program);
     assert_eq!(spec.fixed_args.as_slice(), [std::ffi::OsStr::new("acp")]);
 

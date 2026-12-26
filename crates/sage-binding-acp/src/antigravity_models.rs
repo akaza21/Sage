@@ -3,113 +3,71 @@ use sage_domain::harness::ModelOption;
 const MAX_MODEL_LINES: usize = 128;
 const MAX_MODEL_FIELD_CHARS: usize = 128;
 
-const EFFORT_SUFFIXES: [(&str, &str); 5] = [
-    ("-low", "low"),
-    ("-medium", "medium"),
-    ("-high", "high"),
-    ("-xhigh", "xhigh"),
-    ("-max", "max"),
-];
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 pub(crate) fn parse_models_output(bytes: &[u8]) -> Vec<ModelOption> {
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return Vec::new();
-    };
-    let mut families: Vec<(String, String, Vec<&'static str>)> = Vec::new();
-    let mut parsed_rows = 0usize;
-    for raw_line in text.lines() {
-        if parsed_rows >= MAX_MODEL_LINES {
-            break;
-        }
-        let line = raw_line.trim();
-        let Some((raw_id, raw_name)) = line.split_once('\t') else {
-            continue;
-        };
-        let id = raw_id.trim();
-        let name = raw_name.trim();
-        if !valid_model_id(id) || !valid_display_name(name) {
-            continue;
-        }
-        parsed_rows += 1;
-        let (base_id, effort) = split_effort_suffix(id);
-        let base_name = effort
-            .map(|level| strip_display_effort_suffix(name, level))
-            .unwrap_or(name);
-        if let Some((_, _, levels)) = families.iter_mut().find(|(id, _, _)| id == base_id) {
-            if let Some(level) = effort
-                && !levels.contains(&level)
-            {
-                levels.push(level);
-            }
-        } else {
-            let mut levels = Vec::new();
-            if let Some(level) = effort {
-                levels.push(level);
-            }
-            families.push((base_id.to_owned(), base_name.to_owned(), levels));
-        }
+    let rows = std::str::from_utf8(bytes)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (id, name) = line.trim().split_once('\t')?;
+            let (id, name) = (id.trim(), name.trim());
+            (valid_field(id) && !id.contains(char::is_whitespace) && valid_field(name))
+                .then_some((id, name))
+        })
+        .take(MAX_MODEL_LINES);
+    let mut families: Vec<(&str, &str, Vec<usize>)> = Vec::new();
+    for (id, name) in rows {
+        let (id, effort) = split_effort(id);
+        let at = families
+            .iter()
+            .position(|(known, ..)| *known == id)
+            .unwrap_or_else(|| {
+                let name = effort.map_or(name, |effort| without_effort(name, EFFORTS[effort]));
+                families.push((id, name, Vec::new()));
+                families.len() - 1
+            });
+        families[at].2.extend(effort);
     }
     families
         .into_iter()
         .enumerate()
-        .map(|(index, (id, name, mut levels))| {
-            levels.sort_by_key(|level| effort_rank(level));
+        .map(|(index, (id, name, mut efforts))| {
+            efforts.sort_unstable();
+            efforts.dedup();
             ModelOption {
-                id,
-                name,
+                id: id.to_owned(),
+                name: name.to_owned(),
                 description: None,
                 is_default: Some(index == 0),
                 context_window: None,
-                effort_levels: (!levels.is_empty())
-                    .then(|| levels.into_iter().map(str::to_owned).collect()),
+                effort_levels: (!efforts.is_empty())
+                    .then(|| efforts.iter().map(|&at| EFFORTS[at].to_owned()).collect()),
             }
         })
         .collect()
 }
 
-fn valid_model_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.chars().count() <= MAX_MODEL_FIELD_CHARS
-        && !id.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+fn valid_field(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= MAX_MODEL_FIELD_CHARS
+        && !value.contains(char::is_control)
 }
 
-fn valid_display_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.chars().count() <= MAX_MODEL_FIELD_CHARS
-        && !name.chars().any(char::is_control)
-}
-
-fn split_effort_suffix(id: &str) -> (&str, Option<&'static str>) {
-    for (suffix, level) in EFFORT_SUFFIXES {
-        if let Some(base) = id.strip_suffix(suffix)
-            && !base.is_empty()
-        {
-            return (base, Some(level));
-        }
-    }
-    (id, None)
-}
-
-fn strip_display_effort_suffix<'a>(name: &'a str, effort: &str) -> &'a str {
-    let Some(open) = name.rfind(" (") else {
-        return name;
-    };
-    let suffix = &name[open + 2..];
-    let Some(inner) = suffix.strip_suffix(')') else {
-        return name;
-    };
-    if inner.eq_ignore_ascii_case(effort) {
-        let base = name[..open].trim_end();
-        if !base.is_empty() {
-            return base;
-        }
-    }
-    name
-}
-
-fn effort_rank(level: &str) -> usize {
-    EFFORT_SUFFIXES
+fn split_effort(id: &str) -> (&str, Option<usize>) {
+    EFFORTS
         .iter()
-        .position(|(_, known)| *known == level)
-        .unwrap_or(EFFORT_SUFFIXES.len())
+        .enumerate()
+        .find_map(|(at, effort)| {
+            let base = id.strip_suffix(effort)?.strip_suffix('-')?;
+            (!base.is_empty()).then_some((base, Some(at)))
+        })
+        .unwrap_or((id, None))
+}
+
+fn without_effort<'a>(name: &'a str, effort: &str) -> &'a str {
+    name.strip_suffix(')')
+        .and_then(|name| name.rsplit_once(" ("))
+        .filter(|(base, stated)| stated.eq_ignore_ascii_case(effort) && !base.trim().is_empty())
+        .map_or(name, |(base, _)| base.trim_end())
 }

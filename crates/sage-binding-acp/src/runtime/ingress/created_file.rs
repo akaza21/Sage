@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use sage_core::limits::DIFF_SIDE_BYTES_MAX;
 
-use super::super::{PermissionIntent, PermissionReply, PermissionState};
+use super::super::PermissionIntent;
 
 pub(super) fn target_absent(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
@@ -71,11 +71,7 @@ pub(super) fn attach_completed_created_file(
     let Some(permission) = permissions.values().find(|record| {
         record.tool_id == tool_id
             && record.turn_request_id == turn_request_id
-            && matches!(
-                record.reply,
-                PermissionReply::AllowOnce | PermissionReply::AllowAlways
-            )
-            && record.state == PermissionState::Written
+            && record.allow_written()
             && record.client_write_used
             && record.created_file_written
     }) else {

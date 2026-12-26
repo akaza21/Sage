@@ -1,15 +1,23 @@
 use sage_acp_core::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressResolution, EgressToken, Frame, HarnessAdapter, OrAdapterError,
-    ResourceMapper as SharedResourceMapper, request_payload_digest,
+    EgressResolution, EgressToken, Frame, HarnessAdapter, HarnessReplyKind, OrAdapterError,
+    OversizedResponseOutcome, ResourceMapper as SharedResourceMapper, decode_frame,
+    request_payload_digest,
 };
 use sage_acp_protocol::{
     intent::CapabilitySnapshotV1,
     session_config::{ConfigIntent, SessionConfig},
 };
+use serde_json::Value;
 
-use super::StandardAcpRuntime;
-use sage_acp_core::decode_frame;
+use super::{
+    StandardAcpRuntime, answer,
+    dense::{DenseAcpFrame, try_compact_dense_frame},
+    ingress::with_closing,
+    map_translation, permission_identity, sending,
+    session_ops::SessionOpen,
+    telling,
+};
 
 impl HarnessAdapter for StandardAcpRuntime {
     fn child_read_pending(&self) -> bool {
@@ -36,36 +44,32 @@ impl HarnessAdapter for StandardAcpRuntime {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let id = sage_acp_core::response_id_for_discard(frame).or_frame()?;
         match self.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(id)) {
-            sage_acp_core::OversizedResponseOutcome::Matched => {
-                AdapterBatch::new(vec![AdapterEvent::Absorbed], Vec::new())
-            }
-            sage_acp_core::OversizedResponseOutcome::Unknown
-            | sage_acp_core::OversizedResponseOutcome::Violation => Err(AdapterRuntimeError::Frame),
+            OversizedResponseOutcome::Matched => telling(AdapterEvent::Absorbed),
+            _ => Err(AdapterRuntimeError::Frame),
         }
     }
     fn accept_oversized_response(
         &mut self,
         id: &sage_acp_core::EnvelopeId,
-    ) -> sage_acp_core::OversizedResponseOutcome {
+    ) -> OversizedResponseOutcome {
         let Some(id) = id.as_u64() else {
-            return sage_acp_core::OversizedResponseOutcome::Unknown;
+            return OversizedResponseOutcome::Unknown;
         };
         if self.reject_title_read(id) {
-            return sage_acp_core::OversizedResponseOutcome::Matched;
+            return OversizedResponseOutcome::Matched;
         }
         if self
             .pending_native_read
-            .as_ref()
-            .is_some_and(|pending| pending.request_id == id)
+            .take_if(|pending| pending.request_id == id)
+            .is_some()
         {
-            self.pending_native_read = None;
             self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::TooLarge);
-            return sage_acp_core::OversizedResponseOutcome::Matched;
+            return OversizedResponseOutcome::Matched;
         }
         if self.pending.contains_key(&id) {
-            return sage_acp_core::OversizedResponseOutcome::Violation;
+            return OversizedResponseOutcome::Violation;
         }
-        sage_acp_core::OversizedResponseOutcome::Unknown
+        OversizedResponseOutcome::Unknown
     }
     fn oversize_notification(
         &mut self,
@@ -88,33 +92,22 @@ impl HarnessAdapter for StandardAcpRuntime {
         if let Ok(batch) = self.discard_invalid_response(frame) {
             return Ok(batch);
         }
-        match super::dense::try_compact_dense_frame(frame, error) {
-            Some(super::dense::DenseAcpFrame::Compacted(value)) => {
-                let wire_id = value
-                    .get("id")
-                    .and_then(|id| super::permission_identity(Some(id)).ok())
-                    .map(|(_, _, wire)| wire);
-                let digest = value
-                    .get("id")
-                    .is_some()
-                    .then(|| request_payload_digest(frame).or_frame())
-                    .transpose()?;
-                match self.ingest_notification(value, resources, digest, true) {
-                    Ok(batch) => Ok(batch),
-                    Err(_) if wire_id.is_some() => {
-                        dense_request_refusal_batch(wire_id.expect("checked"))
-                    }
-                    Err(err) => Err(err),
+        match try_compact_dense_frame(frame, error).or_frame()? {
+            DenseAcpFrame::Compacted(value) => {
+                let wire_id = permission_identity(value.get("id"));
+                let digest = request_digest(frame, &value)?;
+                match (
+                    self.ingest_notification(value, resources, digest, true),
+                    wire_id,
+                ) {
+                    (Err(_), Ok((_, _, wire_id))) => refuse_dense_request(&wire_id),
+                    (outcome, _) => outcome,
                 }
             }
-            Some(super::dense::DenseAcpFrame::RefuseRequest(wire_val)) => {
-                let (_, _, wire) = super::permission_identity(Some(&wire_val))?;
-                dense_request_refusal_batch(wire)
+            DenseAcpFrame::RefuseRequest(id) => {
+                refuse_dense_request(&permission_identity(Some(&id))?.2)
             }
-            Some(super::dense::DenseAcpFrame::IgnoreUnprojected) => {
-                AdapterBatch::new(vec![AdapterEvent::IgnoredLate], Vec::new())
-            }
-            None => Err(AdapterRuntimeError::Frame),
+            DenseAcpFrame::IgnoreUnprojected => telling(AdapterEvent::IgnoredLate),
         }
     }
     fn title_requires_teardown(&self) -> bool {
@@ -152,9 +145,8 @@ impl HarnessAdapter for StandardAcpRuntime {
     fn available_commands(&self) -> std::sync::Arc<sage_acp_core::CommandState> {
         self.active
             .as_ref()
-            .map_or_else(std::sync::Arc::default, |a| {
-                std::sync::Arc::clone(&a.commands)
-            })
+            .map(|active| active.commands.clone())
+            .unwrap_or_default()
     }
     fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
         let mut caps = self.capabilities.clone()?;
@@ -186,7 +178,7 @@ impl HarnessAdapter for StandardAcpRuntime {
             Some(active) => active
                 .translator
                 .start_allowed_tools()
-                .map_err(super::map_translation)?,
+                .map_err(map_translation)?,
             None => Vec::new(),
         };
         let cancel = self.flush_deferred_cancel()?;
@@ -248,9 +240,6 @@ impl HarnessAdapter for StandardAcpRuntime {
         &mut self,
         request_id: &sage_acp_protocol::contract::SageServerRequestId,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        if let Some(result) = self.cancel_elicitation(request_id.as_str()) {
-            return result.map(Some);
-        }
         self.cancel_pending_permission(request_id).map(Some)
     }
 
@@ -265,16 +254,25 @@ impl HarnessAdapter for StandardAcpRuntime {
             } => self.steer(prompt, client_message_id),
             AdapterCommand::Initialize => self.initialize(),
             AdapterCommand::NewSession { native_root, model } => {
-                self.new_session_cmd(native_root, model)
+                self.open_session(SessionOpen::New {
+                    root: native_root,
+                    model,
+                })
             }
             AdapterCommand::ResumeSession {
                 external_session_id,
                 native_root,
                 model,
-            } => self.resume_session_cmd(external_session_id, native_root, model),
+            } => self.open_session(SessionOpen::Resume {
+                external_session_id,
+                root: native_root,
+                model,
+            }),
             AdapterCommand::LoadSession {
                 external_session_id,
-            } => self.load_session_cmd(external_session_id),
+            } => self.open_session(SessionOpen::Load {
+                external_session_id,
+            }),
             AdapterCommand::Prompt {
                 prompt,
                 client_message_id,
@@ -291,30 +289,11 @@ impl HarnessAdapter for StandardAcpRuntime {
     }
 
     fn unfinished_replies(&mut self) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {
-        let events = match self.active.as_mut() {
-            Some(active) if active.turn.is_some() => {
-                let mut drained = active.coalescer.drain();
-                let mut unfinished = active.translator.unfinished_replies();
-                drained.retain(|event| {
-                    let super::super::translator::AdapterEvent::Item { external_key, .. } = event
-                    else {
-                        return true;
-                    };
-                    !unfinished.iter().any(|item| {
-                        matches!(
-                            item,
-                            super::super::translator::AdapterEvent::Item {
-                                external_key: unfinished_key,
-                                ..
-                            } if unfinished_key == external_key
-                        )
-                    })
-                });
-                drained.append(&mut unfinished);
-                drained
-            }
-            _ => return Ok(Vec::new()),
+        let Some(active) = self.active.as_mut().filter(|active| active.turn.is_some()) else {
+            return Ok(Vec::new());
         };
+        let drained = active.coalescer.drain();
+        let events = with_closing(drained, active.translator.unfinished_replies());
         self.translate_events(events)
     }
 
@@ -330,21 +309,17 @@ impl HarnessAdapter for StandardAcpRuntime {
     fn ingest_decoded(
         &mut self,
         frame: &Frame,
-        value: serde_json::Value,
+        value: Value,
         resources: &dyn SharedResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if self.read_title_response(&value, frame.len()) {
-            return AdapterBatch::new(vec![AdapterEvent::Absorbed], Vec::new());
+            return telling(AdapterEvent::Absorbed);
         }
         if self.try_ingest_native_read_response(&value, frame.len()) {
-            return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], Vec::new());
+            return telling(AdapterEvent::IgnoredLate);
         }
         if value.get("method").is_some() {
-            let digest = value
-                .get("id")
-                .is_some()
-                .then(|| request_payload_digest(frame).or_frame())
-                .transpose()?;
+            let digest = request_digest(frame, &value)?;
             self.ingest_notification(value, resources, digest, false)
         } else {
             self.ingest_response(value)
@@ -368,22 +343,17 @@ impl HarnessAdapter for StandardAcpRuntime {
     }
 }
 
-fn dense_request_refusal_batch(
-    wire: serde_json::Value,
-) -> Result<AdapterBatch, AdapterRuntimeError> {
-    let reply = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": wire,
-        "error": {
-            "code": -32000,
-            "message": "Dense request refused"
-        }
-    });
-    AdapterBatch::new(
-        Vec::new(),
-        vec![AdapterEgress::new(
-            super::outbound(reply)?,
-            EgressToken::harness_reply(sage_acp_core::HarnessReplyKind::Rejected),
-        )],
-    )
+fn request_digest(frame: &Frame, value: &Value) -> Result<Option<[u8; 32]>, AdapterRuntimeError> {
+    value
+        .get("id")
+        .map(|_| request_payload_digest(frame).or_frame())
+        .transpose()
+}
+
+fn refuse_dense_request(wire_id: &Value) -> Result<AdapterBatch, AdapterRuntimeError> {
+    sending(answer(
+        wire_id,
+        Err((-32000, "Dense request refused")),
+        EgressToken::harness_reply(HarnessReplyKind::Rejected),
+    )?)
 }

@@ -63,14 +63,8 @@ impl BindingRecord {
 
     pub fn recorded_sign_in(&self) -> (Option<String>, Vec<OfferedAuthMethod>) {
         match &self.admission {
-            Admission::Antigravity(registration) => (
-                registration.sign_in_notice(),
-                registration.offered_auth_methods(),
-            ),
-            Admission::CustomAcp(registration) => (
-                registration.sign_in_notice(),
-                registration.offered_auth_methods(),
-            ),
+            Admission::Antigravity(registration) => registration.sign_in.recorded(),
+            Admission::CustomAcp(registration) => registration.sign_in.recorded(),
             Admission::Codex(registration) if registration.signed_out() => (
                 None,
                 vec![OfferedAuthMethod {
@@ -88,8 +82,8 @@ impl BindingRecord {
 
     pub(crate) fn clear_recorded_sign_in(&self) {
         match &self.admission {
-            Admission::Antigravity(registration) => registration.clear_sign_in(),
-            Admission::CustomAcp(registration) => registration.session_ready(),
+            Admission::Antigravity(registration) => registration.sign_in.clear(),
+            Admission::CustomAcp(registration) => registration.sign_in.clear(),
             _ => {}
         }
     }

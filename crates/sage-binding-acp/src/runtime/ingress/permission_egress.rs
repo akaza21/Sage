@@ -1,9 +1,11 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::{AdapterRuntimeError, MessageFields, OrAdapterError};
+use sage_acp_core::{
+    AdapterEgress, AdapterRuntimeError, EgressToken, MessageFields, OrAdapterError,
+};
 use sage_acp_protocol::intent::ExternalId;
 
-use super::super::{PermissionReply, outbound};
+use super::super::{PermissionReply, answer};
 
 pub(super) fn offered_option_id(value: &Value, wanted: &str) -> Option<String> {
     value
@@ -35,20 +37,17 @@ pub(in super::super) fn permission_egress(
     reply: PermissionReply,
     replay: bool,
     selected_option_id: Option<&str>,
-) -> Result<sage_acp_core::AdapterEgress, AdapterRuntimeError> {
+) -> Result<AdapterEgress, AdapterRuntimeError> {
     let (outcome, token) = match reply {
         PermissionReply::Deny => (
             json!({"outcome":"cancelled"}),
-            sage_acp_core::EgressToken::mandatory_deny(request_id.clone(), replay),
+            EgressToken::mandatory_deny(request_id.clone(), replay),
         ),
         PermissionReply::AllowOnce | PermissionReply::AllowAlways => (
             json!({"outcome":"selected","optionId":selected_option_id.or_teardown()?}),
-            sage_acp_core::EgressToken::permission_allow(request_id.clone()),
+            EgressToken::permission_allow(request_id.clone()),
         ),
         PermissionReply::AwaitUser => return Err(AdapterRuntimeError::EgressIntent),
     };
-    Ok(sage_acp_core::AdapterEgress::new(
-        outbound(json!({"jsonrpc":"2.0","id":wire_id,"result":{"outcome":outcome}}))?,
-        token,
-    ))
+    answer(wire_id, Ok(json!({"outcome": outcome})), token)
 }

@@ -1,21 +1,30 @@
 use sage_acp_core::MessageFields;
-use serde_json::{Map, Value};
-
-use super::tool_classify::is_side_effect_other_tool_name;
-use super::tool_input::{command_cwd, command_exit_code};
-use super::tool_mcp::{McpToolInfo, tool_name_candidates};
-use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
 use sage_acp_protocol::{
     contract::SafeText,
-    intent::{SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution},
+    intent::{NormalizedPayload, SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution},
+    lifecycle::ToolState,
 };
 use sage_core::limits::LIMITS;
+
+use super::decode::{Locations, lifecycle_for_tool, text_bytes};
+use super::events::item_key;
+use super::tool_classify::is_side_effect_other_tool_name;
+use super::tool_input::{command_cwd, command_exit_code};
+use super::tool_mcp::{McpToolInfo, bare_tool_title, parse_mcp_tool_name, tool_name_candidates};
+use super::tool_snapshots::CommandSnapshot;
+use super::{AdapterEvent, Fields, ResourceMapper, StandardAcpTranslator, TranslationError};
 
 const OUTPUT_TAIL_BYTES: usize = 16_384;
 const MAX_PENDING_WRITE_BYTES: usize = 1_048_576;
 
-#[derive(Debug, Clone, Default)]
-pub(super) struct CommandOutcome {
+#[derive(Debug, Default)]
+pub(super) struct ToolRecord {
+    pub(super) category: Option<ToolCategory>,
+    pub(super) label: Option<SafeText<512>>,
+    pub(super) input: Option<SafeText<65536>>,
+    pub(super) settled_report: Option<ToolState>,
+    pub(super) snapshot: CommandSnapshot,
+    pub(super) detail: Option<ToolDetail>,
     cwd: Option<SafeResourceLocation>,
     exit_code: Option<i32>,
     tail: Option<SafeText<16384>>,
@@ -23,48 +32,31 @@ pub(super) struct CommandOutcome {
     side_effect: bool,
     mcp_server: Option<SafeText<128>>,
     mcp_tool: Option<SafeText<128>>,
-    detail: Option<ToolDetail>,
     pending_write: Option<(String, String)>,
     pending_write_rejected: bool,
 }
 
-fn write_pair_bytes(path: &str, content: &str) -> usize {
-    path.len().saturating_add(content.len())
-}
-
-impl CommandOutcome {
-    pub(super) fn tail_bytes(&self) -> usize {
-        self.tail.as_ref().map_or(0, |text| text.as_str().len())
-    }
-
-    pub(super) fn pending_write_bytes(&self) -> usize {
-        self.pending_write
-            .as_ref()
-            .map_or(0, |(path, content)| write_pair_bytes(path, content))
-    }
-}
-
 impl StandardAcpTranslator {
-    pub(crate) fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
-        if let Some(rest) = raw.strip_prefix("mcp__") {
-            let (server, tool) = rest.split_once("__")?;
-            return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
-        }
-        if let Some(rest) = raw.strip_prefix("mcp_") {
-            let (server, tool) = rest.split_once('_')?;
-            return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
-        }
-        None
+    pub(super) fn record(&self, id: &str) -> Option<&ToolRecord> {
+        self.turn.records.get(id)
+    }
+
+    pub(super) fn record_mut(&mut self, id: &str) -> &mut ToolRecord {
+        self.turn.records.entry(id.to_owned()).or_default()
+    }
+
+    pub(super) fn bytes_of_others(&self, id: &str, bytes: impl Fn(&ToolRecord) -> usize) -> usize {
+        let others = self.turn.records.iter().filter(|(other, _)| *other != id);
+        others.map(|(_, record)| bytes(record)).sum()
     }
 
     pub(crate) fn tracked_mcp_tool(&self, id: &str) -> Option<(&str, &str)> {
-        if self.tool_categories.get(id) != Some(&ToolCategory::Mcp) {
-            return None;
-        }
-        let outcome = self.command_outcomes.get(id)?;
+        let record = self
+            .record(id)
+            .filter(|record| record.category == Some(ToolCategory::Mcp))?;
         Some((
-            outcome.mcp_server.as_ref()?.as_str(),
-            outcome.mcp_tool.as_ref()?.as_str(),
+            record.mcp_server.as_ref()?.as_str(),
+            record.mcp_tool.as_ref()?.as_str(),
         ))
     }
 
@@ -76,14 +68,11 @@ impl StandardAcpTranslator {
         &self,
         id: &str,
         category: ToolCategory,
-        update: &Map<String, Value>,
+        update: &Fields,
     ) -> bool {
         category == ToolCategory::Execute
             && command_exit_code(update).is_some_and(|code| {
-                self.command_outcomes
-                    .get(id)
-                    .and_then(|outcome| outcome.exit_code)
-                    != Some(code)
+                self.record(id).and_then(|record| record.exit_code) != Some(code)
             })
     }
 
@@ -91,209 +80,139 @@ impl StandardAcpTranslator {
         &mut self,
         id: &str,
         category: ToolCategory,
-        update: &Map<String, Value>,
+        update: &Fields,
         terminal_output: Option<&str>,
         resources: &impl ResourceMapper,
         mcp: Option<&McpToolInfo>,
     ) -> Result<(), TranslationError> {
-        let cwd = (category == ToolCategory::Execute)
-            .then(|| command_cwd(update, resources))
-            .flatten();
-        let exit_code = (category == ToolCategory::Execute)
-            .then(|| command_exit_code(update))
-            .flatten();
-        let mcp_server = (category == ToolCategory::Mcp)
-            .then(|| mcp.map(|info| info.server.clone()))
-            .flatten();
-        let effective_server = mcp_server.as_ref().map(SafeText::as_str).or_else(|| {
-            self.command_outcomes
-                .get(id)
-                .and_then(|outcome| outcome.mcp_server.as_ref())
-                .map(SafeText::as_str)
-        });
-        let mcp_tool = (category == ToolCategory::Mcp)
-            .then(|| effective_server.and_then(|server| canonical_mcp_tool_name(update, server)))
-            .flatten()
-            .and_then(|name| SafeText::<128>::new("mcpTool", name).ok());
-        let side_effect = is_side_effect_other_tool(update);
-        let tail = terminal_output
-            .filter(|output| !output.is_empty())
-            .map(output_tail)
-            .transpose()?;
-        if cwd.is_none()
-            && exit_code.is_none()
-            && tail.is_none()
-            && !side_effect
-            && mcp_server.is_none()
-            && mcp_tool.is_none()
-        {
-            return Ok(());
-        }
-        let mut outcome = self.command_outcomes.get(id).cloned().unwrap_or_default();
-        if cwd.is_some() {
-            outcome.cwd = cwd;
-        }
-        if exit_code.is_some() {
-            outcome.exit_code = exit_code;
-        }
-        if side_effect {
-            outcome.side_effect = true;
-        }
-        if mcp_server.is_some() {
-            outcome.mcp_server = mcp_server;
-        }
-        if mcp_tool.is_some() {
-            outcome.mcp_tool = mcp_tool;
+        let tail = match terminal_output.filter(|output| !output.is_empty()) {
+            Some(output) => {
+                let (tail, truncated) = output_tail(output)?;
+                let others = self.bytes_of_others(id, |record| text_bytes(record.tail.as_ref()));
+                let fits = others + tail.as_str().len() <= LIMITS.wire.item_bytes_per_turn as usize;
+                fits.then_some((tail, truncated))
+            }
+            None => None,
+        };
+        let record = self.record_mut(id);
+        record.side_effect |= is_side_effect_other_tool(update);
+        match category {
+            ToolCategory::Execute => {
+                record.cwd = command_cwd(update, resources).or(record.cwd.take());
+                record.exit_code = command_exit_code(update).or(record.exit_code);
+            }
+            ToolCategory::Mcp => {
+                let server = mcp.map(|info| info.server.clone());
+                record.mcp_server = server.or(record.mcp_server.take());
+                let named = record
+                    .mcp_server
+                    .as_ref()
+                    .and_then(|server| canonical_mcp_tool_name(update, server.as_str()))
+                    .and_then(|name| SafeText::new("mcpTool", name).ok());
+                record.mcp_tool = named.or(record.mcp_tool.take());
+            }
+            _ => {}
         }
         if let Some((tail, truncated)) = tail {
-            let previous = outcome.tail.as_ref().map_or(0, |tail| tail.as_str().len());
-            let total = self
-                .command_tail_bytes
-                .saturating_sub(previous)
-                .saturating_add(tail.as_str().len());
-            if total <= LIMITS.wire.item_bytes_per_turn as usize {
-                self.command_tail_bytes = total;
-                outcome.tail = Some(tail);
-                outcome.truncated = truncated;
-            }
+            record.tail = Some(tail);
+            record.truncated = truncated;
         }
-        self.command_outcomes.insert(id.to_owned(), outcome);
         Ok(())
     }
 
-    pub(super) fn has_pending_write(&self, id: &str) -> bool {
-        self.command_outcomes.get(id).is_some_and(|outcome| {
-            outcome.pending_write.is_some() || outcome.pending_write_rejected
-        })
-    }
-
-    pub(super) fn record_pending_write(&mut self, id: &str, write: Option<(String, String)>) {
-        let Some((path, content)) = write else {
+    pub(super) fn record_pending_write(
+        &mut self,
+        id: &str,
+        write: impl FnOnce() -> Option<(String, String)>,
+    ) {
+        let known = self
+            .record(id)
+            .is_some_and(|record| record.pending_write.is_some() || record.pending_write_rejected);
+        let Some((path, content)) = (!known).then(write).flatten() else {
             return;
         };
-        let bytes = write_pair_bytes(&path, &content);
-        let old = self
-            .command_outcomes
-            .get(id)
-            .map_or(0, CommandOutcome::pending_write_bytes);
-        let next_total = self
-            .pending_write_bytes
-            .saturating_sub(old)
-            .saturating_add(bytes);
-        if next_total > MAX_PENDING_WRITE_BYTES {
-            self.command_outcomes
-                .entry(id.to_owned())
-                .or_default()
-                .pending_write_rejected = true;
-            return;
-        }
-        self.pending_write_bytes = next_total;
-        let entry = self.command_outcomes.entry(id.to_owned()).or_default();
-        entry.pending_write = Some((path, content));
-        entry.pending_write_rejected = false;
+        let waiting = self.bytes_of_others(id, |record| {
+            let write = record.pending_write.as_ref();
+            write.map_or(0, |(path, content)| path.len() + content.len())
+        });
+        let fits = waiting + path.len() + content.len() <= MAX_PENDING_WRITE_BYTES;
+        let record = self.record_mut(id);
+        record.pending_write = fits.then_some((path, content));
+        record.pending_write_rejected = !fits;
     }
 
     pub(super) fn take_pending_write(&mut self, id: &str) -> Option<(String, String)> {
-        let taken = self
-            .command_outcomes
-            .get_mut(id)
-            .and_then(|outcome| outcome.pending_write.take())?;
-        let bytes = write_pair_bytes(&taken.0, &taken.1);
-        self.pending_write_bytes = self.pending_write_bytes.saturating_sub(bytes);
-        Some(taken)
+        self.turn.records.get_mut(id)?.pending_write.take()
     }
 
-    pub(super) fn record_tool_detail(&mut self, id: &str, detail: Option<ToolDetail>) {
-        if let Some(detail) = detail {
-            self.command_outcomes
-                .entry(id.to_owned())
-                .or_default()
-                .detail = Some(detail);
-        }
-    }
-
-    pub(super) fn tool_detail(&self, id: &str) -> Option<&ToolDetail> {
-        self.command_outcomes
-            .get(id)
-            .and_then(|outcome| outcome.detail.as_ref())
-    }
-
-    pub(super) fn tool_execution(
+    pub(super) fn tool_card(
         &self,
         id: &str,
         category: ToolCategory,
-    ) -> Result<ToolExecution, TranslationError> {
-        let outcome = self.command_outcomes.get(id);
-        Ok(ToolExecution {
-            cwd: outcome.and_then(|outcome| outcome.cwd.clone()),
-            task_lifecycle: (category == ToolCategory::Subagent
-                && self.profile.task_tool_lifecycle)
-                .then_some(true),
-            exit_code: outcome.and_then(|outcome| outcome.exit_code),
-            output_tail: outcome.and_then(|outcome| outcome.tail.clone()),
-            output_truncated: outcome.is_some_and(|outcome| outcome.truncated),
-            mcp_server: outcome
-                .and_then(|outcome| outcome.mcp_server.clone())
-                .map(Box::new),
-            side_effect: outcome.is_some_and(|outcome| outcome.side_effect),
-            detail: outcome
-                .and_then(|outcome| outcome.detail.clone())
-                .map(Box::new),
+        state: ToolState,
+        label: SafeText<512>,
+        output_summary: Option<SafeText<65536>>,
+        locations: Locations,
+    ) -> Result<AdapterEvent, TranslationError> {
+        let record = self.record(id);
+        let execution = record.map(|record| ToolExecution {
+            cwd: record.cwd.clone(),
+            exit_code: record.exit_code,
+            output_tail: record.tail.clone(),
+            output_truncated: record.truncated,
+            mcp_server: record.mcp_server.clone().map(Box::new),
+            side_effect: record.side_effect,
+            detail: record.detail.clone().map(Box::new),
             ..Default::default()
+        });
+        let lifecycle = category == ToolCategory::Subagent && self.profile.task_tool_lifecycle;
+        Ok(AdapterEvent::Item {
+            external_key: item_key(id)?,
+            lifecycle: lifecycle_for_tool(state),
+            tool_state: Some(state),
+            payload: NormalizedPayload::ToolCall {
+                execution: ToolExecution {
+                    task_lifecycle: lifecycle.then_some(true),
+                    ..execution.unwrap_or_default()
+                },
+                category,
+                label,
+                input_summary: record.and_then(|record| record.input.clone()),
+                output_summary,
+                locations,
+                command_activity: Default::default(),
+            },
         })
     }
 }
 
-fn is_side_effect_other_tool(update: &Map<String, Value>) -> bool {
+fn is_side_effect_other_tool(update: &Fields) -> bool {
     tool_name_candidates(update).any(is_side_effect_other_tool_name)
         || update
             .text("title")
             .is_some_and(is_side_effect_other_tool_name)
 }
 
-fn canonical_mcp_tool_name<'a>(
-    update: &'a Map<String, Value>,
-    expected_server: &str,
-) -> Option<&'a str> {
+fn canonical_mcp_tool_name<'a>(update: &'a Fields, expected_server: &str) -> Option<&'a str> {
     let explicit_mcp = update.text("kind") == Some("mcp");
-    let meta = update.object("_meta");
-    for candidate in [
-        update.get("name"),
-        meta.and_then(|m| m.get("toolName")),
-        meta.and_then(|m| m.get("claudeCode"))
-            .and_then(|v| v.get("toolName")),
-        meta.and_then(|m| m.get("opencode"))
-            .and_then(|v| v.get("toolName")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(Value::as_str)
-    {
-        if let Some((server, tool)) = StandardAcpTranslator::parse_mcp_tool_name(candidate) {
-            if server == expected_server {
-                return Some(tool);
-            }
-        } else if explicit_mcp {
-            let trimmed = candidate.trim();
-            if !trimmed.is_empty() && !trimmed.starts_with("mcp_") {
-                return Some(trimmed);
+    for candidate in tool_name_candidates(update) {
+        match parse_mcp_tool_name(candidate) {
+            Some((server, tool)) if server == expected_server => return Some(tool),
+            Some(_) => {}
+            None => {
+                let name = candidate.trim();
+                if explicit_mcp && !name.is_empty() && !name.starts_with("mcp_") {
+                    return Some(name);
+                }
             }
         }
     }
-    if !explicit_mcp {
-        return None;
-    }
-    let title = update.text("title")?.trim();
-    let body = title
-        .strip_prefix("Run ")
-        .or_else(|| title.strip_prefix("run "))
-        .unwrap_or(title)
-        .trim();
-    if let Some((server, tool)) = StandardAcpTranslator::parse_mcp_tool_name(body) {
+    let title = bare_tool_title(update.text("title").filter(|_| explicit_mcp)?).trim();
+    if let Some((server, tool)) = parse_mcp_tool_name(title) {
         return (server == expected_server).then_some(tool);
     }
-    (!body.is_empty() && !body.contains(char::is_whitespace) && !body.starts_with("mcp_"))
-        .then_some(body)
+    (!title.is_empty() && !title.contains(char::is_whitespace) && !title.starts_with("mcp_"))
+        .then_some(title)
 }
 
 fn output_tail(output: &str) -> Result<(SafeText<16384>, bool), TranslationError> {

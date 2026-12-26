@@ -1,13 +1,14 @@
 use sage_acp_core::MessageFields;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use sage_acp_protocol::{
     codex_protocol::ChildTextRole,
+    contract::RequiredText,
     intent::{ExternalId, NormalizedPayload},
     lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
 
-use super::{PromptTerminal, usage};
+use super::{Fields, PromptTerminal, TranslationError, usage};
 
 pub(super) fn is_async_launch_ack(text: &str) -> bool {
     let t = text.trim();
@@ -19,51 +20,37 @@ pub(super) fn is_async_launch_ack(text: &str) -> bool {
             && !t.contains("\"report\""))
 }
 
-fn unwrap_task_result_xml(text: &str) -> &str {
-    let trimmed = text.trim();
-    if let Some(open) = trimmed.find("<task_result>")
-        && let Some(close) = trimmed[open + 13..].rfind("</task_result>")
-    {
-        let inner = trimmed[open + 13..open + 13 + close].trim();
-        if !inner.is_empty() {
-            return inner;
-        }
-    }
-    trimmed
+fn task_result(value: &Value) -> Option<&str> {
+    let text = value.as_str()?.trim();
+    let wrapped = text
+        .split_once("<task_result>")
+        .and_then(|(_, rest)| rest.rsplit_once("</task_result>"))
+        .map(|(inner, _)| inner.trim())
+        .filter(|inner| !inner.is_empty());
+    Some(wrapped.unwrap_or(text)).filter(|text| !text.is_empty())
 }
 
-pub(super) fn extract_collaboration_output(update: &Map<String, Value>) -> Option<String> {
-    if let Some(t) = update
-        .text("rawOutput")
-        .map(unwrap_task_result_xml)
-        .filter(|t| !t.is_empty())
-    {
-        return Some(t.to_owned());
+pub(super) fn extract_collaboration_output(update: &Fields) -> Option<String> {
+    let stated = update.get("rawOutput").and_then(|output| {
+        task_result(output).or_else(|| {
+            ["result", "output", "report", "summary", "text", "message"]
+                .iter()
+                .find_map(|key| task_result(output.get(key)?))
+        })
+    });
+    if let Some(text) = stated {
+        return Some(text.to_owned());
     }
-    if let Some(obj) = update.object("rawOutput")
-        && let Some(t) = ["result", "output", "report", "summary", "text", "message"]
-            .iter()
-            .find_map(|k| {
-                obj.get(*k)
-                    .and_then(Value::as_str)
-                    .map(unwrap_task_result_xml)
-                    .filter(|t| !t.is_empty())
-            })
-    {
-        return Some(t.to_owned());
-    }
-    let joined: Vec<&str> = update
+    let blocks: Vec<&str> = update
         .list("content")?
         .iter()
-        .filter_map(|e| {
-            e.get("text")
-                .or_else(|| e.pointer("/content/text"))
-                .and_then(Value::as_str)
-                .map(unwrap_task_result_xml)
-                .filter(|t| !t.is_empty())
-        })
+        .filter_map(|entry| task_result(block_text(entry)?))
         .collect();
-    (!joined.is_empty()).then(|| joined.join("\n"))
+    (!blocks.is_empty()).then(|| blocks.join("\n"))
+}
+
+pub(super) fn block_text(entry: &Value) -> Option<&Value> {
+    entry.get("text").or_else(|| entry.pointer("/content/text"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,4 +95,23 @@ pub enum AdapterEvent {
     Absorbed,
     IgnoredDuplicate,
     IgnoredLate,
+}
+
+impl AdapterEvent {
+    pub(super) fn item(
+        external_key: ExternalId,
+        lifecycle: ItemLifecycle,
+        payload: NormalizedPayload,
+    ) -> Self {
+        Self::Item {
+            external_key,
+            lifecycle,
+            tool_state: None,
+            payload,
+        }
+    }
+}
+
+pub(super) fn item_key(key: impl Into<String>) -> Result<ExternalId, TranslationError> {
+    Ok(RequiredText::new("externalItemId", key)?)
 }

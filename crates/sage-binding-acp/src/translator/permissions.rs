@@ -1,6 +1,9 @@
-use serde_json::{Map, Value};
+use std::path::Path;
+
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use sage_acp_core::{MessageFields, ToolLookup, normalized_label_text};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::{NormalizedPayload, ToolCategory},
@@ -9,28 +12,26 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::decode::{
-    always_allow_warning, category_label, lifecycle_for_tool, object, object_value,
-    offered_option_kinds, rpc_id, string, transition_tool,
+    always_allow_warning, category_label, object, offered_option_kinds, rpc_id, string,
+    transition_tool,
 };
+use super::events::item_key;
 use super::permission_text::{card_summary, permission_command};
-use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
-use sage_acp_core::{MessageFields, normalized_label_text};
+use super::tool_classify::refine_permission_category;
+use super::{AdapterEvent, Fields, StandardAcpTranslator, Translated, TranslationError};
 
 const MAX_PERMISSION_REQUESTS: usize = 8;
 
 impl StandardAcpTranslator {
-    pub fn translate_permission_request_value(
-        &mut self,
-        frame: Value,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
+    pub fn translate_permission_request_value(&mut self, frame: Value) -> Translated {
         self.translate_permission_request_value_with_roots(frame, &[])
     }
 
     pub fn translate_permission_request_value_with_roots(
         &mut self,
         frame: Value,
-        workspace_roots: &[&std::path::Path],
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
+        workspace_roots: &[&Path],
+    ) -> Translated {
         if self.terminal.is_some() {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
@@ -40,108 +41,92 @@ impl StandardAcpTranslator {
         let params = object(&frame, "params")?;
         self.validate_session(params.get("sessionId"))?;
         let request_id = rpc_id(frame.get("id"))?;
-        let tool = object_value(params.get("toolCall"))?;
+        let tool = object(&frame["params"], "toolCall")?;
         let tool_call_id: RequiredText<512> =
             RequiredText::new("toolCallId", string(tool, "toolCallId")?)?;
-        if let Some(existing) = self.resolved_permissions.get(request_id.as_str()) {
-            return if existing == tool_call_id.as_str() {
-                Ok(vec![AdapterEvent::IgnoredDuplicate])
-            } else {
-                Err(TranslationError::ForeignId)
-            };
+        let tool_id = tool_call_id.as_str();
+        let repeated = |asked: &String| match asked == tool_id {
+            true => Ok(vec![AdapterEvent::IgnoredDuplicate]),
+            false => Err(TranslationError::ForeignId),
+        };
+        if let Some(asked) = self.resolved_permissions.get(request_id.as_str()) {
+            return repeated(asked);
         }
-        let is_collab = self
-            .structural
-            .collaborations
-            .state(tool_call_id.as_str())
-            .is_some();
-        let current = match self.tools.lookup(tool_call_id.as_str()) {
-            sage_acp_core::ToolLookup::Present(&state) => state,
-            sage_acp_core::ToolLookup::Tombstoned => return Ok(vec![AdapterEvent::IgnoredLate]),
-            sage_acp_core::ToolLookup::Unknown => self
-                .structural
-                .collaborations
-                .state(tool_call_id.as_str())
-                .ok_or(TranslationError::OrphanToolUpdate)?,
+        let collaboration = self.turn.collaborations.state(tool_id);
+        let is_collab = collaboration.is_some();
+        let current = match self.tools.lookup(tool_id) {
+            ToolLookup::Present(state) => *state,
+            ToolLookup::Tombstoned => return Ok(vec![AdapterEvent::IgnoredLate]),
+            ToolLookup::Unknown => collaboration.ok_or(TranslationError::OrphanToolUpdate)?,
         };
         if current.is_terminal() {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
-        if let Some(existing) = self.permissions.get(request_id.as_str()) {
-            return if existing == tool_call_id.as_str() {
-                Ok(vec![AdapterEvent::IgnoredDuplicate])
-            } else {
-                Err(TranslationError::ForeignId)
-            };
+        if let Some(asked) = self.turn.permissions.get(request_id.as_str()) {
+            return repeated(asked);
         }
-        self.permissions.retain(|_, tracked_tool| {
-            self.tools
-                .get(tracked_tool)
-                .copied()
-                .or_else(|| self.structural.collaborations.state(tracked_tool))
+        let mut permissions = std::mem::take(&mut self.turn.permissions);
+        permissions.retain(|_, asked| {
+            self.permitted_state(asked)
                 .is_some_and(|state| !state.is_terminal())
         });
-        if self.permissions.len() >= MAX_PERMISSION_REQUESTS
-            || self.permissions.len() as u64 >= LIMITS.queues.server_requests_per_session
+        self.turn.permissions = permissions;
+        if self.turn.permissions.len() >= MAX_PERMISSION_REQUESTS
+            || self.turn.permissions.len() as u64 >= LIMITS.queues.server_requests_per_session
         {
             return Err(TranslationError::PermissionLimit);
         }
         if current != ToolState::WaitingForApproval {
             transition_tool(current, ToolState::WaitingForApproval)?;
         }
-        let category = if is_collab {
-            ToolCategory::Subagent
-        } else {
-            self.permission_category(tool_call_id.as_str(), tool)
-        };
         let command = permission_command(tool, workspace_roots)?;
-        let relabel = if is_collab {
-            None
-        } else {
-            self.adopt_permission_label(tool_call_id.as_str(), tool)
+        let mut category = ToolCategory::Subagent;
+        let mut relabel = None;
+        let mut restated = false;
+        if !is_collab {
+            category = self.permission_category(tool_id, tool);
+            relabel = self.adopt_permission_label(tool_id, tool);
+            let record = self.record_mut(tool_id);
+            restated = command.is_some() && record.input != command;
+            if restated {
+                record.input.clone_from(&command);
+            }
+        }
+        let summary = match command {
+            Some(command) => command,
+            None => self.permission_summary(tool_id, category, tool, workspace_roots)?,
         };
-        let restated =
-            !is_collab && self.adopt_permission_input(tool_call_id.as_str(), command.as_ref());
-        let summary = self.permission_summary(
-            tool_call_id.as_str(),
-            category,
-            tool,
-            command,
-            workspace_roots,
-        )?;
         let offered_option_kinds = offered_option_kinds(params)?;
-        if is_collab {
-            self.structural
-                .collaborations
-                .set_waiting(tool_call_id.as_str());
-        } else {
-            self.update_tool_state(tool_call_id.as_str(), ToolState::WaitingForApproval);
+        match self.turn.collaborations.tracks.get_mut(tool_id) {
+            Some(track) => track.state = ToolState::WaitingForApproval,
+            None => self.update_tool_state(tool_id, ToolState::WaitingForApproval),
         }
-        self.permissions.insert(
-            request_id.as_str().to_owned(),
-            tool_call_id.as_str().to_owned(),
-        );
-        self.sync_tool_pin(tool_call_id.as_str());
+        let asked = request_id.as_str().to_owned();
+        self.turn.permissions.insert(asked, tool_id.to_owned());
+        self.sync_tool_pin(tool_id);
         let mut events = Vec::with_capacity(2);
-        let relabel = match relabel {
-            Some(label) => Some(label),
-            None if restated => Some(self.permission_card_label(tool_call_id.as_str(), category)?),
-            None => None,
-        };
-        if let Some(label) = relabel {
-            events.push(self.tool_relabel_event(tool_call_id.as_str(), category, label)?);
+        if restated && relabel.is_none() {
+            relabel = Some(self.stated_or_fallback_label(tool_id, category)?);
         }
-        let permission_key = format!("permission:{}", request_id.as_str());
-        let permission_key = if permission_key.len() <= 512 {
-            permission_key
-        } else {
-            format!(
-                "permission:sha256:{:x}",
-                Sha256::digest(request_id.as_str().as_bytes())
-            )
-        };
+        if let Some(label) = relabel {
+            let snapshot = self.record(tool_id).map(|record| record.snapshot.clone());
+            let snapshot = snapshot.unwrap_or_default();
+            events.push(self.tool_card(
+                tool_id,
+                category,
+                ToolState::WaitingForApproval,
+                label,
+                snapshot.output,
+                snapshot.locations,
+            )?);
+        }
+        let mut permission_key = format!("permission:{}", request_id.as_str());
+        if permission_key.len() > 512 {
+            let digest = Sha256::digest(request_id.as_str().as_bytes());
+            permission_key = format!("permission:sha256:{digest:x}");
+        }
         events.push(AdapterEvent::Item {
-            external_key: RequiredText::new("externalItemId", permission_key)?,
+            external_key: item_key(permission_key)?,
             lifecycle: ItemLifecycle::Streaming,
             tool_state: Some(ToolState::WaitingForApproval),
             payload: NormalizedPayload::PermissionRequest {
@@ -158,75 +143,37 @@ impl StandardAcpTranslator {
         Ok(events)
     }
 
-    fn adopt_permission_label(
-        &mut self,
-        tool_call_id: &str,
-        tool: &Map<String, Value>,
-    ) -> Option<SafeText<512>> {
-        if self
-            .tool_labels
-            .get(tool_call_id)
-            .is_some_and(|label| !self.generic_permission_label(label.as_str()))
-        {
+    fn permitted_state(&self, tool_id: &str) -> Option<ToolState> {
+        let state = self.tools.get(tool_id).copied();
+        state.or_else(|| self.turn.collaborations.state(tool_id))
+    }
+
+    fn adopt_permission_label(&mut self, tool_id: &str, tool: &Fields) -> Option<SafeText<512>> {
+        let stated = self
+            .record(tool_id)
+            .and_then(|record| record.label.as_ref());
+        if stated.is_some_and(|label| !self.generic_permission_label(label.as_str())) {
             return None;
         }
-        let label = tool
+        let title = tool
             .text("title")
-            .filter(|title| !title.trim().is_empty())
-            .and_then(|title| normalized_label_text::<512>("toolLabel", title).ok())?;
-        self.tool_labels
-            .insert(tool_call_id.to_owned(), label.clone());
+            .filter(|title| !title.trim().is_empty())?;
+        let label: SafeText<512> = normalized_label_text("toolLabel", title).ok()?;
+        self.record_mut(tool_id).label = Some(label.clone());
         Some(label)
     }
 
-    fn tool_relabel_event(
-        &self,
-        tool_call_id: &str,
-        category: ToolCategory,
-        label: SafeText<512>,
-    ) -> Result<AdapterEvent, TranslationError> {
-        let (output_summary, locations) = self.command_snapshot(tool_call_id);
-        let execution = self.tool_execution(tool_call_id, category)?;
-        Ok(AdapterEvent::Item {
-            external_key: RequiredText::new("externalItemId", tool_call_id)?,
-            lifecycle: ItemLifecycle::Streaming,
-            tool_state: Some(ToolState::WaitingForApproval),
-            payload: NormalizedPayload::ToolCall {
-                execution,
-                category,
-                label,
-                input_summary: self.tool_inputs.get(tool_call_id).cloned(),
-                output_summary,
-                locations,
-                command_activity: Default::default(),
-            },
-        })
-    }
-
-    fn permission_category(
-        &mut self,
-        tool_call_id: &str,
-        tool: &Map<String, Value>,
-    ) -> ToolCategory {
+    fn permission_category(&mut self, tool_id: &str, tool: &Fields) -> ToolCategory {
         let requested = tool
             .text("kind")
             .map(ToolCategory::from_wire)
             .filter(|category| *category != ToolCategory::Other);
-        let existing = self.tool_categories.get(tool_call_id).copied();
-        let resolved = super::tool_classify::refine_permission_category(requested, existing, tool);
+        let existing = self.record(tool_id).and_then(|record| record.category);
+        let resolved = refine_permission_category(requested, existing, tool);
         if resolved != ToolCategory::Other {
-            self.tool_categories
-                .insert(tool_call_id.to_owned(), resolved);
+            self.record_mut(tool_id).category = Some(resolved);
         }
         resolved
-    }
-
-    fn permission_card_label(
-        &self,
-        tool_call_id: &str,
-        category: ToolCategory,
-    ) -> Result<SafeText<512>, TranslationError> {
-        self.stated_or_fallback_label(tool_call_id, category)
     }
 
     fn generic_permission_label(&self, label: &str) -> bool {
@@ -252,80 +199,31 @@ impl StandardAcpTranslator {
         .any(|category| label == category_label(self.profile, category))
     }
 
-    fn adopt_permission_input(
-        &mut self,
-        tool_call_id: &str,
-        command: Option<&SafeText<65536>>,
-    ) -> bool {
-        let Some(command) = command else {
-            return false;
-        };
-        if self.tool_inputs.get(tool_call_id) == Some(command) {
-            return false;
-        }
-        self.tool_inputs
-            .insert(tool_call_id.to_owned(), command.clone());
-        true
-    }
-
     pub(super) fn host_settled_tool(&self, tool_call_id: &str) -> bool {
         self.resolved_permissions
             .values()
             .any(|settled| settled == tool_call_id)
     }
 
-    fn settled_card_payload(
-        &self,
-        tool_call_id: &str,
-        outcome: Option<&'static str>,
-    ) -> Result<NormalizedPayload, TranslationError> {
-        let category = self
-            .tool_categories
-            .get(tool_call_id)
-            .copied()
-            .unwrap_or(ToolCategory::Other);
-        let (_, locations) = self.command_snapshot(tool_call_id);
-        Ok(NormalizedPayload::ToolCall {
-            execution: self.tool_execution(tool_call_id, category)?,
-            category,
-            label: self.permission_card_label(tool_call_id, category)?,
-            input_summary: self.tool_inputs.get(tool_call_id).cloned(),
-            output_summary: outcome
-                .map(|outcome| SafeText::new("toolOutput", outcome))
-                .transpose()?,
-            locations,
-            command_activity: Default::default(),
-        })
-    }
-
     fn permission_summary(
         &self,
-        tool_call_id: &str,
+        tool_id: &str,
         category: ToolCategory,
-        tool: &Map<String, Value>,
-        command: Option<SafeText<65536>>,
-        workspace_roots: &[&std::path::Path],
+        tool: &Fields,
+        workspace_roots: &[&Path],
     ) -> Result<SafeText<65536>, TranslationError> {
-        if let Some(command) = command {
-            return Ok(command);
+        let stated = self
+            .record(tool_id)
+            .and_then(|record| record.label.as_ref());
+        let named = stated.or_else(|| self.turn.collaborations.label(tool_id));
+        if let Some(named) = named.filter(|label| !self.generic_permission_label(label.as_str())) {
+            return card_summary(named.as_str(), category, tool, workspace_roots);
         }
-        let label = self
-            .tool_labels
-            .get(tool_call_id)
-            .or_else(|| self.structural.collaborations.label(tool_call_id));
-        let summary = match label {
-            Some(named) if !self.generic_permission_label(named.as_str()) => {
-                card_summary(named.as_str(), category, tool, workspace_roots)?
-            }
-            _ => SafeText::new(
-                "permissionSummary",
-                format!(
-                    "{} permission requested; awaiting your decision",
-                    self.profile.other_tool_label
-                ),
-            )?,
-        };
-        Ok(summary)
+        let tool = self.profile.other_tool_label;
+        Ok(SafeText::new(
+            "permissionSummary",
+            format!("{tool} permission requested; awaiting your decision"),
+        )?)
     }
 
     pub fn permission_decline_committed(
@@ -333,6 +231,7 @@ impl StandardAcpTranslator {
         request_id: &str,
     ) -> Result<AdapterEvent, TranslationError> {
         let tool_id = self
+            .turn
             .permissions
             .remove(request_id)
             .or_else(|| self.resolved_permissions.get(request_id).cloned())
@@ -345,21 +244,17 @@ impl StandardAcpTranslator {
     }
 
     pub(crate) fn permission_allow_settled(&mut self, request_id: &str) {
-        if let Some(tool_id) = self.permissions.remove(request_id) {
+        if let Some(tool_id) = self.turn.permissions.remove(request_id) {
             self.record_resolved_permission(request_id, &tool_id);
             self.allowed_tools.push(tool_id);
         }
     }
 
-    pub(crate) fn start_allowed_tools(&mut self) -> Result<Vec<AdapterEvent>, TranslationError> {
+    pub(crate) fn start_allowed_tools(&mut self) -> Translated {
         let mut allowed = std::mem::take(&mut self.allowed_tools);
         allowed.retain(|tool_id| {
-            self.tools
-                .get(tool_id)
-                .copied()
-                .or_else(|| self.structural.collaborations.state(tool_id))
-                == Some(ToolState::WaitingForApproval)
-                && !self.permissions.values().any(|asked| asked == tool_id)
+            self.permitted_state(tool_id) == Some(ToolState::WaitingForApproval)
+                && !self.turn.permissions.values().any(|asked| asked == tool_id)
         });
         allowed
             .into_iter()
@@ -373,11 +268,8 @@ impl StandardAcpTranslator {
         target: ToolState,
         outcome: Option<&'static str>,
     ) -> Result<AdapterEvent, TranslationError> {
-        if let Some(event) = self
-            .structural
-            .collaborations
-            .settle_permission(&tool_id, target)?
-        {
+        let collaborations = &mut self.turn.collaborations;
+        if let Some(event) = collaborations.settle_permission(&tool_id, target)? {
             return Ok(event);
         }
         let current = self
@@ -390,18 +282,23 @@ impl StandardAcpTranslator {
             transition_tool(current, target)?;
             self.update_tool_state(&tool_id, target);
         }
-        self.park_settled_diffs(&tool_id, target)?;
+        let mut parked = Vec::new();
+        self.settle_diffs(&tool_id, target, None, &mut parked)?;
+        self.turn.carry.append(&mut parked);
         self.sync_tool_pin(&tool_id);
         if settled {
             return Ok(AdapterEvent::IgnoredDuplicate);
         }
-        let payload = self.settled_card_payload(&tool_id, outcome)?;
-        Ok(AdapterEvent::Item {
-            external_key: RequiredText::new("externalItemId", tool_id)?,
-            lifecycle: lifecycle_for_tool(target),
-            tool_state: Some(target),
-            payload,
-        })
+        let record = self.record(&tool_id);
+        let category = record.and_then(|record| record.category);
+        let category = category.unwrap_or(ToolCategory::Other);
+        let locations = record.map(|record| record.snapshot.locations.clone());
+        let output = outcome
+            .map(|outcome| SafeText::new("toolOutput", outcome))
+            .transpose()?;
+        let label = self.stated_or_fallback_label(&tool_id, category)?;
+        let locations = locations.unwrap_or_default();
+        self.tool_card(&tool_id, category, target, label, output, locations)
     }
 
     fn record_resolved_permission(&mut self, request_id: &str, tool_id: &str) {

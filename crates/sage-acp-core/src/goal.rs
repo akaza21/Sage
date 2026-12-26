@@ -192,7 +192,9 @@ pub enum GoalState {
     Loading,
     Unavailable,
     NoGoal,
-    Goal { snapshot: GoalSnapshot },
+    Goal {
+        snapshot: GoalSnapshot,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

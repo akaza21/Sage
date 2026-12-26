@@ -1,5 +1,5 @@
 use sage_acp_core::MessageFields;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use sage_core::win32_path::windows_reserved_device_name;
 use serde_json::Value;
@@ -12,17 +12,12 @@ pub(super) fn is_read_only_inspection_permission(value: &Value) -> bool {
     if !matches!(kind, "read" | "search" | "think") {
         return false;
     }
-    let meta = tool_call.object("_meta");
-    if meta.and_then(|m| m.get("mcpServer")).is_some() {
+    if tool_call.pointer("/_meta/mcpServer").is_some() {
         return false;
     }
-    let name = tool_call
-        .get("name")
-        .or_else(|| meta.and_then(|m| m.get("toolName")))
-        .or_else(|| {
-            meta.and_then(|m| m.get("opencode"))
-                .and_then(|v| v.get("toolName"))
-        })
+    let name = ["/name", "/_meta/toolName", "/_meta/opencode/toolName"]
+        .iter()
+        .find_map(|path| tool_call.pointer(path))
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_ascii_lowercase();
@@ -32,92 +27,55 @@ pub(super) fn is_read_only_inspection_permission(value: &Value) -> bool {
     )
 }
 
-pub(super) fn workspace_edit_target(request: &Value, root: &Path) -> bool {
-    let Some(tool) = request.pointer("/params/toolCall") else {
-        return false;
-    };
-    if tool.text("kind") != Some("edit") {
-        return false;
-    }
-    let Some(input) = tool.object("rawInput") else {
-        return false;
-    };
-    if input
-        .keys()
-        .any(|key| !matches!(key.as_str(), "filepath" | "diff"))
+pub(super) fn workspace_edit_path(request: &Value, root: &Path) -> Option<PathBuf> {
+    let tool = request.pointer("/params/toolCall")?;
+    let input = tool.object("rawInput")?;
+    let primary = input.text("filepath")?;
+    let known = |key: &String| matches!(key.as_str(), "filepath" | "diff");
+    if tool.text("kind") != Some("edit") || !input.keys().all(known) || !path_inside(root, primary)
     {
-        return false;
+        return None;
     }
-    let Some(primary) = input.text("filepath") else {
-        return false;
+    let locations = tool.list("locations")?;
+    let only_primary = |location: &Value| {
+        location.as_object().is_some_and(|fields| fields.len() == 1)
+            && location.text("path") == Some(primary)
     };
-    if !path_inside(root, primary) {
-        return false;
+    if locations.is_empty() || !locations.iter().all(only_primary) {
+        return None;
     }
-    let Some(locations) = tool.list("locations") else {
-        return false;
-    };
-    if locations.is_empty()
-        || locations.iter().any(|location| {
-            location.as_object().is_none_or(|object| object.len() != 1)
-                || location
-                    .text("path")
-                    .is_none_or(|path| path != primary || !path_inside(root, path))
-        })
+    if let Some(content) = tool.get("content")
+        && !content
+            .as_array()?
+            .iter()
+            .all(|part| part.text("path") == Some(primary))
     {
-        return false;
+        return None;
     }
-    if let Some(content) = tool.get("content") {
-        let Some(content) = content.as_array() else {
-            return false;
-        };
-        if content.iter().any(|part| {
-            part.text("path")
-                .is_none_or(|path| path != primary || !path_inside(root, path))
-        }) {
-            return false;
-        }
+    if let Some(diff) = input.get("diff")
+        && !diff_names_only(diff.as_str()?, primary)
+    {
+        return None;
     }
-    if let Some(diff) = input.get("diff") {
-        let Some(diff) = diff.as_str() else {
-            return false;
-        };
-        let mut lines = diff.lines();
-        if lines.next() != Some(format!("Index: {primary}").as_str())
-            || !lines.next().is_some_and(|line| line.starts_with("===="))
-            || !lines.next().is_some_and(|line| {
-                line.strip_prefix("--- ")
-                    .is_some_and(|path| path == primary || path == "/dev/null")
-            })
-            || !lines.next().is_some_and(|line| {
-                line.strip_prefix("+++ ")
-                    .is_some_and(|path| path == primary || path == "/dev/null")
-            })
-            || lines.any(|line| line.starts_with("Index: ") || line.starts_with("diff --git "))
-        {
-            return false;
-        }
-    }
-    true
+    Some(primary.into())
 }
 
-pub(super) fn workspace_roots<'a>(
-    primary: &'a Path,
-    additional: &'a [std::path::PathBuf],
-) -> Vec<&'a Path> {
+fn diff_names_only(diff: &str, primary: &str) -> bool {
+    let mut lines = diff.lines();
+    let mut next = || lines.next().unwrap_or_default();
+    let named =
+        |path: Option<&str>| path.is_some_and(|path| path == primary || path == "/dev/null");
+    next().strip_prefix("Index: ") == Some(primary)
+        && next().starts_with("====")
+        && named(next().strip_prefix("--- "))
+        && named(next().strip_prefix("+++ "))
+        && !lines.any(|line| line.starts_with("Index: ") || line.starts_with("diff --git "))
+}
+
+pub(super) fn workspace_roots<'a>(primary: &'a Path, additional: &'a [PathBuf]) -> Vec<&'a Path> {
     std::iter::once(primary)
-        .chain(additional.iter().map(std::path::PathBuf::as_path))
+        .chain(additional.iter().map(PathBuf::as_path))
         .collect()
-}
-
-pub(super) fn workspace_edit_path(request: &Value, root: &Path) -> Option<std::path::PathBuf> {
-    workspace_edit_target(request, root).then(|| {
-        std::path::PathBuf::from(
-            request["params"]["toolCall"]["rawInput"]["filepath"]
-                .as_str()
-                .expect("validated filepath"),
-        )
-    })
 }
 
 pub(super) fn path_inside(root: &Path, candidate: &str) -> bool {
@@ -170,21 +128,10 @@ pub(super) fn path_inside(root: &Path, candidate: &str) -> bool {
 }
 
 fn admissible_filename(filename: &str) -> bool {
-    if filename.is_empty()
-        || filename == "."
-        || filename == ".."
-        || filename.ends_with(' ')
-        || filename.ends_with('.')
-        || filename.chars().any(|character| {
-            matches!(
-                character,
-                '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'
-            ) || character.is_control()
-        })
-    {
-        return false;
-    }
-    !windows_reserved_device_name(filename)
+    !filename.is_empty()
+        && !filename.ends_with([' ', '.'])
+        && !filename.contains(|c: char| r#"/\:<>"|?*"#.contains(c) || c.is_control())
+        && !windows_reserved_device_name(filename)
 }
 
 #[cfg(windows)]

@@ -46,11 +46,6 @@ impl StandardAcpCapabilityCeiling {
         collaboration_event_projection: true,
     };
 
-    pub(crate) const CUSTOM: Self = Self {
-        active_turn_steer: false,
-        ..Self::FULL
-    };
-
     pub(crate) const CORE_ONLY: Self = Self {
         resume_session: false,
         load_session: false,
@@ -198,10 +193,8 @@ impl StandardAcpVersionShape {
 }
 
 fn dotted_numeric(value: &str) -> bool {
-    let mut parts = value.split('.');
-    (0..3).all(|_| parts.next().is_some_and(numeric_component)) && parts.next().is_none()
-}
-
-fn numeric_component(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 10 && value.bytes().all(|byte| byte.is_ascii_digit())
+    let numeric = |part: &str| {
+        (1..=10).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    value.split('.').count() == 3 && value.split('.').all(numeric)
 }

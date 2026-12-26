@@ -1,21 +1,31 @@
-use serde_json::{Map, Value};
+use serde_json::Value;
 
+use sage_acp_core::{MessageFields, sanitized_command_output};
 use sage_acp_protocol::{
-    contract::{RequiredText, SafeText},
+    contract::SafeText,
     file_diff::line_change_counts,
     intent::{
         ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
-        UnavailableResourceReason,
     },
-    lifecycle::ItemLifecycle,
+    lifecycle::{ItemLifecycle, ToolState},
 };
 
-use super::super::surface::ToolCallContentKind;
-use super::diff_records::{DiffFacts, DiffObservation, DiffRecord, FrameState};
+use super::decode::string;
+use super::diff_records::{DiffFacts, DiffObservation};
+use super::events::item_key;
+use super::tool_snapshots::unwrap_command_envelope;
 use super::{
-    AdapterEvent, MAX_EVENTS_PER_FRAME, ResourceMapper, StandardAcpTranslator, TranslationError,
+    AdapterEvent, Fields, MAX_EVENTS_PER_FRAME, ResourceMapper, StandardAcpTranslator,
+    TranslationError,
 };
-use sage_acp_core::{MessageFields, sanitized_command_output};
+
+pub(super) struct ToolFrame<'a, R> {
+    pub(super) id: &'a ExternalId,
+    pub(super) update: &'a Fields,
+    pub(super) resources: &'a R,
+    pub(super) state: ToolState,
+    pub(super) late: bool,
+}
 
 #[derive(Default)]
 pub(super) struct ContentOutcome {
@@ -24,27 +34,26 @@ pub(super) struct ContentOutcome {
     pub(super) observed: Vec<(String, DiffObservation)>,
 }
 
+impl ContentOutcome {
+    pub(super) fn first_operation(&self) -> Option<FileChangeOperation> {
+        self.observed.first().map(|(_, seen)| seen.facts.operation)
+    }
+}
+
 impl StandardAcpTranslator {
     pub(super) fn content_events(
         &self,
-        id: &ExternalId,
-        update: &Map<String, Value>,
-        resources: &impl ResourceMapper,
-        frame: FrameState,
+        frame: &ToolFrame<'_, impl ResourceMapper>,
     ) -> Result<ContentOutcome, TranslationError> {
-        let Some(content) = update.list("content") else {
-            return Ok(ContentOutcome::default());
-        };
         let mut sink = ContentOutcome::default();
-        for (index, entry) in content.iter().take(MAX_EVENTS_PER_FRAME).enumerate() {
-            match entry.text("type").and_then(ToolCallContentKind::parse) {
-                Some(ToolCallContentKind::Diff) => {
-                    self.diff_events(id, index, entry, resources, frame, &mut sink)?;
-                }
-                Some(ToolCallContentKind::Terminal) => {
+        let content = frame.update.list("content").into_iter().flatten();
+        for (index, entry) in content.take(MAX_EVENTS_PER_FRAME).enumerate() {
+            match entry.text("type") {
+                Some("diff") => self.diff_events(frame, index, entry, &mut sink)?,
+                Some("terminal") => {
                     if let Some(output) = entry.text("output") {
-                        let (_, unwrapped) = super::tool_snapshots::unwrap_command_envelope(output);
-                        sink.terminal_output = Some(sanitized_command_output(unwrapped)?);
+                        let (_, output) = unwrap_command_envelope(output);
+                        sink.terminal_output = Some(sanitized_command_output(output)?);
                     }
                 }
                 _ => {}
@@ -53,54 +62,28 @@ impl StandardAcpTranslator {
         Ok(sink)
     }
 
-    pub(super) fn synthesize_created_diff(
+    pub(super) fn diff_events(
         &self,
-        id: &ExternalId,
-        path: &str,
-        new_text: &str,
-        resources: &impl ResourceMapper,
-        frame: FrameState,
-        sink: &mut ContentOutcome,
-    ) -> Result<(), TranslationError> {
-        let entry = serde_json::json!({
-            "type": "diff",
-            "path": path,
-            "newText": new_text,
-        });
-        self.diff_events(id, 0, &entry, resources, frame, sink)
-    }
-
-    fn diff_events(
-        &self,
-        id: &ExternalId,
+        frame: &ToolFrame<'_, impl ResourceMapper>,
         index: usize,
         entry: &Value,
-        resources: &impl ResourceMapper,
-        frame: FrameState,
         sink: &mut ContentOutcome,
     ) -> Result<(), TranslationError> {
-        let path = entry.text("path").ok_or(TranslationError::MalformedFrame)?;
+        let path = string(entry, "path")?;
         let (old_text, operation) = match entry.get("oldText") {
             None | Some(Value::Null) => ("", FileChangeOperation::Created),
-            Some(value) => (
-                value.as_str().ok_or(TranslationError::MalformedFrame)?,
-                FileChangeOperation::Updated,
-            ),
+            Some(_) => (string(entry, "oldText")?, FileChangeOperation::Updated),
         };
-        let new_text = entry
-            .text("newText")
-            .ok_or(TranslationError::MalformedFrame)?;
-        let external_key: ExternalId =
-            RequiredText::new("externalItemId", format!("{}:diff:{index}", id.as_str()))?;
-        let record = self.diff_record(external_key.as_str());
-        if record.is_some_and(DiffRecord::settled) {
+        let new_text = string(entry, "newText")?;
+        let external_key = item_key(format!("{}:diff:{index}", frame.id.as_str()))?;
+        let record = self.turn.diffs.get(external_key.as_str());
+        if record.is_some_and(|record| record.settled) {
             return Ok(());
         }
-        let poisoned = record.is_some_and(|record| record.bound_path() != path);
-        let mapped = if poisoned {
-            Err(record.map_or(UnavailableResourceReason::Unsupported, DiffRecord::reason))
-        } else {
-            resources.map_existing(path)
+        let moved = record.filter(|record| record.bound_path != path);
+        let mapped = match moved {
+            Some(record) => Err(record.reason),
+            None => frame.resources.map_existing(path),
         };
         let counts = line_change_counts(old_text, new_text);
         let facts = DiffFacts {
@@ -110,60 +93,43 @@ impl StandardAcpTranslator {
             operation,
             unavailable: mapped.as_ref().err().copied(),
         };
-        let frozen = record.and_then(DiffRecord::frozen);
-        let frozen_reason = record.and_then(DiffRecord::frozen_reason);
-        let streamed = !frame.settling
-            && !(!old_text.is_empty() && new_text.is_empty())
-            && !(poisoned && frozen.is_some())
-            && record.and_then(DiffRecord::streamed) != Some(&facts);
-        let resource = match frozen {
-            Some(resource) => SafeResourceLocation::Resource {
-                resource: resource.clone(),
-            },
-            None => match &mapped {
-                Ok(resource) => SafeResourceLocation::Resource {
-                    resource: resource.clone(),
-                },
-                Err(reason) => SafeResourceLocation::unavailable(frozen_reason.unwrap_or(*reason)),
-            },
-        };
-        let emitted = match &resource {
-            SafeResourceLocation::Resource { resource } => Some(resource.clone()),
-            SafeResourceLocation::Unavailable { .. } => None,
-        };
-        let emitted_reason = match &resource {
-            SafeResourceLocation::Resource { .. } => None,
-            SafeResourceLocation::Unavailable { reason, .. } => Some(*reason),
-        };
+        let frozen = record.and_then(|record| record.frozen.clone());
+        let streamed = !frame.state.is_terminal()
+            && (old_text.is_empty() || !new_text.is_empty())
+            && (moved.is_none() || frozen.is_none())
+            && record.and_then(|record| record.streamed.as_ref()) != Some(&facts);
+        let mut shown = None;
         if streamed {
-            sink.events.push(AdapterEvent::Item {
-                external_key: external_key.clone(),
-                lifecycle: ItemLifecycle::Streaming,
-                tool_state: None,
-                payload: NormalizedPayload::file_summary_only(
-                    FileChangeFacts {
-                        summary: SafeText::new("fileSummary", operation.describe(&resource))?,
-                        resource,
-                        additions: facts.additions,
-                        deletions: facts.deletions,
-                        operation,
-                    },
-                    false,
-                ),
-            });
+            let resource = match frozen.map_or(mapped, Ok) {
+                Ok(resource) => SafeResourceLocation::Resource { resource },
+                Err(reason) => {
+                    let first = record.and_then(|record| record.frozen_reason);
+                    SafeResourceLocation::unavailable(first.unwrap_or(reason))
+                }
+            };
+            shown = Some(resource.clone());
+            let facts = FileChangeFacts {
+                summary: SafeText::new("fileSummary", operation.describe(&resource))?,
+                resource,
+                additions: facts.additions,
+                deletions: facts.deletions,
+                operation,
+            };
+            sink.events.push(AdapterEvent::item(
+                external_key.clone(),
+                ItemLifecycle::Streaming,
+                NormalizedPayload::file_summary_only(facts, false),
+            ));
         }
-        sink.observed.push((
-            external_key.as_str().to_owned(),
-            DiffObservation {
-                facts,
-                old_text: old_text.to_owned(),
-                new_text: new_text.to_owned(),
-                late: frame.late,
-                streamed,
-                emitted: streamed.then_some(emitted).flatten(),
-                emitted_reason: streamed.then_some(emitted_reason).flatten(),
-            },
-        ));
+        let observation = DiffObservation {
+            facts,
+            old_text: old_text.to_owned(),
+            new_text: new_text.to_owned(),
+            late: frame.late,
+            shown,
+        };
+        sink.observed
+            .push((external_key.as_str().to_owned(), observation));
         Ok(())
     }
 }

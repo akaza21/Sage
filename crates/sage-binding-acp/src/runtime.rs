@@ -14,20 +14,21 @@ mod session_ops;
 mod steer;
 mod title_read;
 mod turn;
-pub use factory::{StandardAcpBindingSource, StandardAcpRuntimeFactory};
+pub use factory::StandardAcpRuntimeFactory;
 use ids::response_id;
 pub(super) use ids::scoped_permission_id;
 pub(super) use session_list::parse_rfc3339_seconds;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use sage_acp_core::{
-    AdapterEgress, AdapterRuntimeError, McpAdmission, MessageFields, OrAdapterError, OutboundFrame,
-    RefusalDetail,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken, McpAdmission,
+    MessageFields, OrAdapterError, OutboundFrame, RefusalDetail,
 };
 use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
     intent::{CapabilitySnapshotV1, ExternalId, ModelId},
     session_config::{ConfigId, ConfigValue, SessionConfig},
@@ -35,7 +36,8 @@ use sage_acp_protocol::{
 use sage_project::ProjectRootAuthority;
 
 use super::{
-    StandardAcpHandshake, StandardAcpProfile,
+    StandardAcpBindingSource, StandardAcpHandshake, StandardAcpProfile,
+    handshake::request_frame,
     translator::{StandardAcpTranslator, StreamCoalescer, TranslationError},
 };
 
@@ -98,7 +100,7 @@ struct TurnIntent {
     external_id: ExternalId,
     client_message_id: RequiredText<512>,
     request_id: u64,
-    access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+    access_mode: SessionAccessMode,
     prompt_written: bool,
     cancel_deferred: bool,
     tool_paths: BTreeMap<String, std::collections::BTreeSet<String>>,
@@ -111,7 +113,7 @@ struct DeferredPrompt {
     mode_id: String,
     request_id: u64,
     cancelled: bool,
-    access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+    access_mode: SessionAccessMode,
 }
 
 struct PermissionIntent {
@@ -128,6 +130,26 @@ struct PermissionIntent {
     client_write_used: bool,
     created_file_content: Option<String>,
     created_file_written: bool,
+}
+
+impl PermissionIntent {
+    fn allowed(&self) -> bool {
+        matches!(
+            self.reply,
+            PermissionReply::AllowOnce | PermissionReply::AllowAlways
+        )
+    }
+
+    fn allow_written(&self) -> bool {
+        self.allowed() && self.state == PermissionState::Written
+    }
+
+    fn option_id(&self, reply: PermissionReply) -> Option<&str> {
+        match reply {
+            PermissionReply::AllowAlways => self.allow_always_option_id.as_deref(),
+            _ => self.allow_once_option_id.as_deref(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -148,12 +170,9 @@ enum PermissionState {
 
 enum PendingRequest {
     Initialize,
-    NewSession,
-    ResumeSession {
-        expected_id: ExternalId,
-    },
-    LoadSession {
-        expected_id: ExternalId,
+    OpenSession {
+        expected_id: Option<ExternalId>,
+        loaded: bool,
     },
     InitialModel {
         external_id: ExternalId,
@@ -254,6 +273,19 @@ impl StandardAcpRuntime {
         self
     }
 
+    fn next_id(&self) -> u64 {
+        self.next_request_id.saturating_add(1)
+    }
+
+    fn request(
+        &mut self,
+        pending: PendingRequest,
+        method: &str,
+        params: Value,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        self.reserve(pending, request_frame(self.next_id(), method, params))
+    }
+
     fn reserve(
         &mut self,
         pending: PendingRequest,
@@ -263,16 +295,32 @@ impl StandardAcpRuntime {
             return Err(AdapterRuntimeError::Operation);
         }
         let id = response_id(&value)?;
-        if id != self.next_request_id.saturating_add(1) {
+        if id != self.next_id() {
             return Err(AdapterRuntimeError::Operation);
         }
         let frame = outbound(value)?;
         self.pending.insert(id, pending);
         self.next_request_id = id;
-        Ok(AdapterEgress::new(
-            frame,
-            sage_acp_core::EgressToken::request(id),
-        ))
+        Ok(AdapterEgress::new(frame, EgressToken::request(id)))
+    }
+
+    fn require(
+        &self,
+        offered: impl FnOnce(&CapabilitySnapshotV1) -> bool,
+    ) -> Result<(), AdapterRuntimeError> {
+        self.capabilities
+            .as_ref()
+            .is_some_and(offered)
+            .then_some(())
+            .ok_or(AdapterRuntimeError::UnsupportedCommand)
+    }
+
+    fn turn(&self) -> Option<&TurnIntent> {
+        self.active.as_ref()?.turn.as_ref()
+    }
+
+    fn turn_mut(&mut self) -> Option<&mut TurnIntent> {
+        self.active.as_mut()?.turn.as_mut()
     }
 
     fn initialize(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
@@ -310,6 +358,27 @@ fn permission_identity(
     };
     let token = format!("{kind}:{id}");
     Ok((token, id, wire))
+}
+
+fn answer(
+    wire_id: &Value,
+    outcome: Result<Value, (i32, &str)>,
+    token: EgressToken,
+) -> Result<AdapterEgress, AdapterRuntimeError> {
+    let (key, body) = match outcome {
+        Ok(result) => ("result", result),
+        Err((code, message)) => ("error", json!({"code": code, "message": message})),
+    };
+    let frame = outbound(json!({"jsonrpc": "2.0", "id": wire_id, key: body}))?;
+    Ok(AdapterEgress::new(frame, token))
+}
+
+fn sending(egress: AdapterEgress) -> Result<AdapterBatch, AdapterRuntimeError> {
+    AdapterBatch::new(Vec::new(), vec![egress])
+}
+
+fn telling(event: AdapterEvent) -> Result<AdapterBatch, AdapterRuntimeError> {
+    AdapterBatch::new(vec![event], Vec::new())
 }
 
 fn outbound(value: Value) -> Result<OutboundFrame, AdapterRuntimeError> {

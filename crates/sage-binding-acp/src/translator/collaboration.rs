@@ -1,84 +1,39 @@
-use std::collections::{BTreeMap, VecDeque};
-
-use serde_json::{Map, Value};
-
+use sage_acp_core::{normalized_label_text, normalized_text};
 use sage_acp_protocol::{
     codex_protocol::ChildTextRole,
     contract::SafeText,
     intent::{ExternalId, NormalizedPayload},
     lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
-use sage_core::limits::LIMITS;
 
-pub(super) use super::collaboration_parse::{
-    CollaborationTrack, child_key, collaboration_event, has_structural_subagent_shape,
+use super::collaboration_parse::{
+    CollaborationTrack, child_key, collaboration_event, output_model_id, parse_collaboration_input,
 };
-use super::collaboration_parse::{output_model_id, parse_collaboration_input};
 use super::decode::{lifecycle_for_tool, parse_tool_state, transition_tool};
-use super::events::{extract_collaboration_output, is_async_launch_ack};
-use super::{AdapterEvent, MAX_TRACKED_TOOLS, StandardAcpTranslator, TranslationError};
-use sage_acp_core::{normalized_label_text, normalized_text};
-use sage_acp_protocol::contract::RequiredText;
+use super::events::{extract_collaboration_output, is_async_launch_ack, item_key};
+use super::ordered::Ordered;
+use super::{
+    AdapterEvent, Fields, MAX_TRACKED_TOOLS, StandardAcpTranslator, TEXT_BYTES, TranslationError,
+};
 
 #[derive(Debug, Default)]
-pub(super) struct CollaborationState {
-    pub(super) tracks: BTreeMap<String, CollaborationTrack>,
-    order: VecDeque<String>,
+pub(super) struct Collaborations {
+    pub(super) tracks: Ordered<CollaborationTrack>,
 }
 
-impl CollaborationState {
-    pub(super) fn count(&self) -> usize {
-        self.tracks.len()
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.tracks.clear();
-        self.order.clear();
-    }
-
-    pub(super) fn insert_track(&mut self, id: String, track: CollaborationTrack) {
-        if !self.tracks.contains_key(&id) {
-            self.order.push_back(id.clone());
-        }
-        self.tracks.insert(id, track);
-    }
-
+impl Collaborations {
     pub(super) fn evict_if_full(&mut self, cap: usize) -> Option<String> {
         if self.tracks.len() < cap {
             return None;
         }
-        let evicted = self
-            .order
-            .iter()
-            .find(|k| self.tracks.get(*k).is_some_and(|t| !t.async_launched))
-            .cloned()
-            .or_else(|| {
-                self.order
-                    .iter()
-                    .find(|k| self.tracks.contains_key(*k))
-                    .cloned()
-            })
-            .or_else(|| self.tracks.keys().next().cloned())?;
-        self.tracks.remove(&evicted);
-        self.order.retain(|k| k != &evicted);
+        let finished = |(_, track): &&(String, CollaborationTrack)| !track.async_launched;
+        let mut tracks = self.tracks.iter();
+        let oldest = tracks
+            .find(finished)
+            .or_else(|| self.tracks.iter().next())?;
+        let evicted = oldest.0.clone();
+        self.tracks.retain(|id, _| id != evicted.as_str());
         Some(evicted)
-    }
-
-    pub(super) fn upsert_async_track(
-        &mut self,
-        id: String,
-        cap: usize,
-        create: impl FnOnce() -> CollaborationTrack,
-    ) -> (&mut CollaborationTrack, Option<String>) {
-        let evicted = if self.tracks.contains_key(&id) {
-            None
-        } else {
-            let ev = self.evict_if_full(cap);
-            self.order.push_back(id.clone());
-            ev
-        };
-        let entry = self.tracks.entry(id).or_insert_with(create);
-        (entry, evicted)
     }
 
     pub(super) fn state(&self, id: &str) -> Option<ToolState> {
@@ -87,14 +42,6 @@ impl CollaborationState {
 
     pub(super) fn label(&self, id: &str) -> Option<&SafeText<512>> {
         self.tracks.get(id).map(|track| &track.label)
-    }
-
-    pub(super) fn set_waiting(&mut self, id: &str) -> bool {
-        let Some(track) = self.tracks.get_mut(id) else {
-            return false;
-        };
-        track.state = ToolState::WaitingForApproval;
-        true
     }
 
     pub(super) fn settle_permission(
@@ -110,8 +57,69 @@ impl CollaborationState {
         }
         transition_tool(track.state, next)?;
         track.state = next;
-        let external_key: ExternalId = RequiredText::new("externalItemId", id)?;
-        Ok(Some(collaboration_event(&external_key, track)?))
+        collaboration_event(&item_key(id)?, track).map(Some)
+    }
+}
+
+pub(super) fn child_status(
+    id: &ExternalId,
+    status: TurnState,
+) -> Result<AdapterEvent, TranslationError> {
+    Ok(AdapterEvent::ChildTurnStatus {
+        child_thread_id: id.clone(),
+        child_turn_id: child_key(id, "turn")?,
+        status,
+    })
+}
+
+fn child_text(
+    id: &ExternalId,
+    name: &str,
+    role: ChildTextRole,
+    lifecycle: ItemLifecycle,
+    text: SafeText<TEXT_BYTES>,
+) -> Result<AdapterEvent, TranslationError> {
+    Ok(AdapterEvent::ChildLiveItem {
+        child_thread_id: id.clone(),
+        child_turn_id: child_key(id, "turn")?,
+        item_id: child_key(id, name)?,
+        role: Some(role),
+        lifecycle,
+        tool_state: None,
+        payload: NormalizedPayload::Text { text, phase: None },
+    })
+}
+
+fn child_prompt(
+    id: &ExternalId,
+    track: &CollaborationTrack,
+) -> Result<Option<AdapterEvent>, TranslationError> {
+    let Some(prompt) = &track.message else {
+        return Ok(None);
+    };
+    let text = SafeText::new("text", prompt.as_str())?;
+    let role = ChildTextRole::User;
+    child_text(id, "prompt", role, ItemLifecycle::Completed, text).map(Some)
+}
+
+pub(super) fn child_result(
+    id: &ExternalId,
+    lifecycle: ItemLifecycle,
+    output: &str,
+) -> Result<Option<AdapterEvent>, TranslationError> {
+    let Ok(text) = normalized_text("text", output) else {
+        return Ok(None);
+    };
+    child_text(id, "result", ChildTextRole::Assistant, lifecycle, text).map(Some)
+}
+
+fn adopt<T: PartialEq>(known: &mut T, stated: Option<T>) -> bool {
+    match stated {
+        Some(stated) if stated != *known => {
+            *known = stated;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -119,13 +127,10 @@ impl StandardAcpTranslator {
     pub(super) fn try_collaboration_call(
         &mut self,
         id: &ExternalId,
-        update: &Map<String, Value>,
+        update: &Fields,
     ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
-        if !self
-            .profile
-            .capability_ceiling
-            .collaboration_event_projection
-        {
+        let ceiling = &self.profile.capability_ceiling;
+        if !ceiling.collaboration_event_projection {
             return Ok(None);
         }
         if id == &self.external_session_id {
@@ -136,73 +141,46 @@ impl StandardAcpTranslator {
             return Ok(None);
         };
         let state = parse_tool_state(update.get("status"), ToolState::Pending)?;
-        if let Some(existing) = self.structural.collaborations.tracks.get(id.as_str()) {
-            return if existing.state == state {
-                Ok(Some(vec![AdapterEvent::IgnoredDuplicate]))
-            } else {
-                Err(TranslationError::DuplicateTool)
-            };
+        match self.turn.collaborations.state(id.as_str()) {
+            Some(known) if known == state => {
+                return Ok(Some(vec![AdapterEvent::IgnoredDuplicate]));
+            }
+            Some(_) => return Err(TranslationError::DuplicateTool),
+            None => {}
         }
-        if self.structural.collaborations.tracks.len() >= MAX_TRACKED_TOOLS
-            || self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
-        {
+        if self.turn.collaborations.tracks.len() >= MAX_TRACKED_TOOLS || !self.has_item_room() {
             return Err(TranslationError::ToolLimit);
         }
-        let label = match parsed.label {
-            Some(label) => label,
-            None => SafeText::new("label", "Subagent")?,
-        };
         let track = CollaborationTrack {
             state,
-            label,
+            label: match parsed.label {
+                Some(label) => label,
+                None => SafeText::new("label", "Subagent")?,
+            },
             message: parsed.message,
             model: parsed.model,
             async_launched: false,
         };
-        let mut events = vec![collaboration_event(id, &track)?];
-        let turn_id = child_key(id, "turn")?;
-        events.push(AdapterEvent::ChildTurnStatus {
-            child_thread_id: id.clone(),
-            child_turn_id: turn_id.clone(),
-            status: TurnState::Running,
-        });
-        if let Some(prompt) = &track.message {
-            events.push(AdapterEvent::ChildLiveItem {
-                child_thread_id: id.clone(),
-                child_turn_id: turn_id,
-                item_id: child_key(id, "prompt")?,
-                role: Some(ChildTextRole::User),
-                lifecycle: ItemLifecycle::Completed,
-                tool_state: None,
-                payload: NormalizedPayload::Text {
-                    text: SafeText::new("text", prompt.as_str())?,
-                    phase: None,
-                },
-            });
-        }
-        self.structural
-            .collaborations
-            .insert_track(id.as_str().to_owned(), track);
+        let mut events = vec![
+            collaboration_event(id, &track)?,
+            child_status(id, TurnState::Running)?,
+        ];
+        events.extend(child_prompt(id, &track)?);
+        self.turn.collaborations.tracks.insert(id.as_str(), track);
         Ok(Some(events))
     }
 
     pub(super) fn try_collaboration_update(
         &mut self,
         id: &ExternalId,
-        update: &Map<String, Value>,
+        update: &Fields,
     ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
-        let Some(mut track) = self
-            .structural
-            .collaborations
-            .tracks
-            .get(id.as_str())
-            .cloned()
-        else {
+        let Some(mut track) = self.turn.collaborations.tracks.get(id.as_str()).cloned() else {
             return Ok(None);
         };
         let current = track.state;
-        let parsed_state = parse_tool_state(update.get("status"), current)?;
-        let next = self.reported_state(id.as_str(), current, parsed_state);
+        let reported = parse_tool_state(update.get("status"), current)?;
+        let next = self.reported_state(id.as_str(), current, reported);
         if current.is_terminal() {
             return Ok(Some(vec![if next != current {
                 AdapterEvent::IgnoredLate
@@ -213,38 +191,22 @@ impl StandardAcpTranslator {
         let mut changed = next != current;
         let had_message = track.message.is_some();
         if let Some(refreshed) = parse_collaboration_input(update)? {
-            if let Some(label) = refreshed.label
-                && label != track.label
-            {
-                track.label = label;
-                changed = true;
-            }
-            if let Some(message) = refreshed.message
-                && track.message.as_ref() != Some(&message)
-            {
-                track.message = Some(message);
-                changed = true;
-            }
-            if let Some(model) = refreshed.model
-                && track.model.as_ref() != Some(&model)
-            {
-                track.model = Some(model);
-                changed = true;
-            }
+            changed |= adopt(&mut track.label, refreshed.label);
+            changed |= adopt(&mut track.message, refreshed.message.map(Some));
+            changed |= adopt(&mut track.model, refreshed.model.map(Some));
         }
         if track.model.is_none()
-            && let Some(raw_model) = output_model_id(update)
-            && let Ok(model) = normalized_label_text::<256>("model", &raw_model.replace('\0', ""))
+            && let Some(model) = output_model_id(update)
+            && let Ok(model) = normalized_label_text("model", &model.replace('\0', ""))
         {
             track.model = Some(model);
             changed = true;
         }
         let output = extract_collaboration_output(update);
-        if next == ToolState::Completed && output.as_deref().is_some_and(is_async_launch_ack) {
+        let launched = output.as_deref().is_some_and(is_async_launch_ack);
+        if next == ToolState::Completed && launched {
             track.async_launched = true;
-            changed = true;
-        }
-        if !changed && output.is_none() {
+        } else if !changed && output.is_none() {
             return Ok(Some(vec![AdapterEvent::IgnoredDuplicate]));
         }
         if next != current {
@@ -252,49 +214,21 @@ impl StandardAcpTranslator {
             track.state = next;
         }
         let mut events = vec![collaboration_event(id, &track)?];
-        let turn_id = child_key(id, "turn")?;
-        if !had_message && let Some(prompt) = &track.message {
-            events.push(AdapterEvent::ChildLiveItem {
-                child_thread_id: id.clone(),
-                child_turn_id: turn_id.clone(),
-                item_id: child_key(id, "prompt")?,
-                role: Some(ChildTextRole::User),
-                lifecycle: ItemLifecycle::Completed,
-                tool_state: None,
-                payload: NormalizedPayload::Text {
-                    text: SafeText::new("text", prompt.as_str())?,
-                    phase: None,
-                },
-            });
+        if !had_message {
+            events.extend(child_prompt(id, &track)?);
         }
-        if let Some(raw_output) = output
-            && !is_async_launch_ack(&raw_output)
-            && let Ok(text) = normalized_text::<262_144>("text", &raw_output)
-        {
-            events.push(AdapterEvent::ChildLiveItem {
-                child_thread_id: id.clone(),
-                child_turn_id: turn_id.clone(),
-                item_id: child_key(id, "result")?,
-                role: Some(ChildTextRole::Assistant),
-                lifecycle: lifecycle_for_tool(track.state),
-                tool_state: None,
-                payload: NormalizedPayload::Text { text, phase: None },
-            });
+        if let Some(output) = output.filter(|_| !launched) {
+            events.extend(child_result(id, lifecycle_for_tool(next), &output)?);
         }
-        if track.state.is_terminal() && !track.async_launched {
-            events.push(AdapterEvent::ChildTurnStatus {
-                child_thread_id: id.clone(),
-                child_turn_id: turn_id,
-                status: match track.state {
-                    ToolState::Completed => TurnState::Completed,
-                    ToolState::Failed => TurnState::Failed,
-                    _ => TurnState::Cancelled,
-                },
-            });
+        if next.is_terminal() && !track.async_launched {
+            let status = match next {
+                ToolState::Completed => TurnState::Completed,
+                ToolState::Failed => TurnState::Failed,
+                _ => TurnState::Cancelled,
+            };
+            events.push(child_status(id, status)?);
         }
-        self.structural
-            .collaborations
-            .insert_track(id.as_str().to_owned(), track);
+        self.turn.collaborations.tracks.insert(id.as_str(), track);
         Ok(Some(events))
     }
 }

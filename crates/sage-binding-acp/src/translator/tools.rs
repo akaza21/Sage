@@ -1,23 +1,20 @@
-use serde_json::{Map, Value};
-
-use sage_acp_core::{MessageFields, browse_tool_summary};
+use sage_acp_core::{MessageFields, ToolLookup, browse_tool_summary};
 use sage_acp_protocol::{
-    contract::{BoundedVec, RequiredText, SafeText},
-    intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory},
+    contract::{RequiredText, SafeText},
+    intent::{ExternalId, ToolCategory},
+    lifecycle::ToolState,
 };
-use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
-use super::decode::{lifecycle_for_tool, parse_tool_state, string, transition_tool};
-use super::diff_records::FrameState;
+use super::decode::{Locations, parse_tool_state, string, transition_tool};
+use super::diff_content::ToolFrame;
 use super::structural_tools::file_action_label;
 use super::tool_classify::{refine_category, structured_input_summary};
-use super::tool_detail::{ToolDetailInput, WriteCreateCtx};
 use super::tool_input::command_input_patch;
 use super::tool_mcp::mcp_tool_info;
-use super::tool_snapshots::{
-    CommandPatch, command_update_payload, content_update_payload, path_locations,
+use super::tool_snapshots::{CommandSnapshot, path_locations, stated_output};
+use super::{
+    AdapterEvent, Fields, ResourceMapper, StandardAcpTranslator, Translated, TranslationError,
 };
-use super::{AdapterEvent, ResourceMapper, StandardAcpTranslator, TranslationError};
 
 pub(super) const POST_TERMINAL_TOOL_MUTATION: &str =
     "ACP harness mutated a settled tool call after it reached a terminal state";
@@ -25,344 +22,241 @@ pub(super) const POST_TERMINAL_TOOL_MUTATION: &str =
 impl StandardAcpTranslator {
     pub(super) fn tool_call(
         &mut self,
-        update: &Map<String, Value>,
+        update: &Fields,
         resources: &impl ResourceMapper,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
+    ) -> Translated {
         let id: ExternalId = RequiredText::new("toolCallId", string(update, "toolCallId")?)?;
         if let Some(events) = self.try_focus_call(&id, update)? {
             return Ok(events);
         }
-        if let Some(events) = self.try_step_plan_call(&id, update)? {
+        if let Some(events) = self.try_step_plan(&id, update, true)? {
             return Ok(events);
         }
         if let Some(events) = self.try_collaboration_call(&id, update)? {
             return Ok(events);
         }
-        let base_category = update
+        let base = update
             .text("kind")
             .map_or(ToolCategory::Other, ToolCategory::from_wire);
-        let mcp = mcp_tool_info(update, base_category == ToolCategory::Mcp);
-        let category = refine_category(base_category, update, mcp.as_ref(), resources);
-        let state = parse_tool_state(
-            update.get("status"),
-            sage_acp_protocol::lifecycle::ToolState::Pending,
-        )?;
+        let mcp = mcp_tool_info(update, base == ToolCategory::Mcp);
+        let category = refine_category(base, update, mcp.as_ref(), resources);
+        let state = parse_tool_state(update.get("status"), ToolState::Pending)?;
         match self.tools.lookup(id.as_str()) {
-            sage_acp_core::ToolLookup::Present(&current) => {
-                if current == state {
-                    return Ok(vec![AdapterEvent::IgnoredDuplicate]);
-                }
-                return Err(TranslationError::DuplicateTool);
+            ToolLookup::Present(current) if *current == state => {
+                return Ok(vec![AdapterEvent::IgnoredDuplicate]);
             }
-            sage_acp_core::ToolLookup::Tombstoned => {
-                return Ok(vec![AdapterEvent::IgnoredLate]);
-            }
-            sage_acp_core::ToolLookup::Unknown => {}
+            ToolLookup::Present(_) => return Err(TranslationError::DuplicateTool),
+            ToolLookup::Tombstoned => return Ok(vec![AdapterEvent::IgnoredLate]),
+            ToolLookup::Unknown => {}
         }
-        let command = category == ToolCategory::Execute;
-        let protocol_locations = path_locations(category, update, resources)?;
-        let snapshot =
-            output_payload(category, update, protocol_locations)?.apply((None, Default::default()));
-        let locations = snapshot.1.clone();
-        let retained = self.admit_snapshot(id.as_str(), snapshot, command)?;
+        let locations = path_locations(category, update, resources)?.unwrap_or_default();
+        let snapshot = CommandSnapshot {
+            output: stated_output(category, update)?.flatten(),
+            locations: locations.clone(),
+        };
+        let snapshot = self.admit_snapshot(id.as_str(), snapshot);
         if !self.admit_tool_state(id.as_str(), state) {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
-        self.tool_categories
-            .insert(id.as_str().to_owned(), category);
-        self.store_command_snapshot(id.as_str(), retained);
-        let (output_summary, _) = self.command_snapshot(id.as_str());
-        let input_summary = command_input_patch(category, update, false, resources)
+        let output = snapshot.output.clone();
+        let input = command_input_patch(category, update, false, resources)
             .flatten()
             .or_else(|| browse_tool_summary("toolInput", update))
             .or_else(|| structured_input_summary(category, update, resources));
-        if let Some(summary) = input_summary.as_ref() {
-            self.tool_inputs
-                .insert(id.as_str().to_owned(), summary.clone());
-        }
+        let record = self.record_mut(id.as_str());
+        record.category = Some(category);
+        record.snapshot = snapshot;
+        record.input = input;
         let label = self.resolve_tool_label(id.as_str(), update, category, mcp.as_ref())?;
-        let frame = FrameState {
-            settling: state.is_terminal(),
+        let frame = ToolFrame {
+            id: &id,
+            update,
+            resources,
+            state,
             late: false,
         };
-        let mut outcome = self.content_events(&id, update, resources, frame)?;
-        let category = self.finalize_write_create(
-            WriteCreateCtx {
-                id: &id,
-                category,
-                state,
-                update,
-                frame,
-            },
-            resources,
-            &mut outcome,
-        )?;
-        self.tool_categories
-            .insert(id.as_str().to_owned(), category);
-        let label =
-            match file_action_label(update, category, &locations, &outcome.observed, resources)? {
-                Some(file) => {
-                    self.tool_labels
-                        .insert(id.as_str().to_owned(), file.clone());
-                    file
-                }
-                None => label,
-            };
+        let mut outcome = self.content_events(&frame)?;
+        let category = self.finalize_write_create(&frame, category, &mut outcome)?;
+        self.record_mut(id.as_str()).category = Some(category);
+        let label = match file_action_label(&frame, category, &locations, &outcome.observed)? {
+            Some(file) => {
+                self.record_mut(id.as_str()).label = Some(file.clone());
+                file
+            }
+            None => label,
+        };
+        let terminal_output = outcome.terminal_output.as_deref();
         self.record_command_outcome(
             id.as_str(),
             category,
             update,
-            outcome.terminal_output.as_deref(),
+            terminal_output,
             resources,
             mcp.as_ref(),
         )?;
-        self.update_tool_detail(
-            ToolDetailInput {
-                id: id.as_str(),
-                category,
-                update,
-                input_summary: input_summary.as_ref().map(SafeText::as_str),
-                mcp: mcp.as_ref(),
-            },
-            &outcome.observed,
-            resources,
-        );
-        self.record_diffs(id.as_str(), std::mem::take(&mut outcome.observed));
-        let execution = self.tool_execution(id.as_str(), category)?;
-        let mut events = Vec::with_capacity(outcome.events.len().saturating_add(1));
-        events.push(AdapterEvent::Item {
-            external_key: id.clone(),
-            lifecycle: lifecycle_for_tool(state),
-            tool_state: Some(state),
-            payload: NormalizedPayload::ToolCall {
-                execution,
-                category,
-                label,
-                input_summary,
-                output_summary,
-                locations,
-                command_activity: Default::default(),
-            },
-        });
-        events.append(&mut outcome.events);
-        self.settle_diffs(id.as_str(), state, Some(resources), &mut events)?;
-        self.sync_tool_pin(id.as_str());
-        Ok(events)
+        let operation = outcome.first_operation();
+        self.update_tool_detail(&frame, category, mcp.as_ref(), operation);
+        self.record_diffs(id.as_str(), outcome.observed);
+        self.show_tool(&frame, category, label, output, locations, outcome.events)
     }
 
     pub(super) fn tool_update(
         &mut self,
-        update: &Map<String, Value>,
+        update: &Fields,
         resources: &impl ResourceMapper,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
+    ) -> Translated {
         let id: ExternalId = RequiredText::new("toolCallId", string(update, "toolCallId")?)?;
         if let Some(events) = self.try_focus_update(&id, update)? {
             return Ok(events);
         }
-        if let Some(events) = self.try_step_plan_update(&id, update)? {
+        if let Some(events) = self.try_step_plan(&id, update, false)? {
             return Ok(events);
         }
         if let Some(events) = self.try_collaboration_update(&id, update)? {
             return Ok(events);
         }
         let current = match self.tools.lookup(id.as_str()) {
-            sage_acp_core::ToolLookup::Present(&current) => current,
-            sage_acp_core::ToolLookup::Tombstoned => {
-                return Ok(vec![AdapterEvent::IgnoredLate]);
-            }
-            sage_acp_core::ToolLookup::Unknown => {
-                return Err(TranslationError::OrphanToolUpdate);
-            }
+            ToolLookup::Present(current) => *current,
+            ToolLookup::Tombstoned => return Ok(vec![AdapterEvent::IgnoredLate]),
+            ToolLookup::Unknown => return Err(TranslationError::OrphanToolUpdate),
         };
-        let parsed = parse_tool_state(update.get("status"), current)?;
-        let next = self.reported_state(id.as_str(), current, parsed);
-        let base_category = self
-            .tool_categories
-            .get(id.as_str())
-            .copied()
+        let reported = parse_tool_state(update.get("status"), current)?;
+        let next = self.reported_state(id.as_str(), current, reported);
+        let record = self
+            .record(id.as_str())
             .ok_or(TranslationError::OrphanToolUpdate)?;
-        let mcp = mcp_tool_info(update, base_category == ToolCategory::Mcp);
-        let category = refine_category(base_category, update, mcp.as_ref(), resources);
-        let command = category == ToolCategory::Execute;
-        let protocol_locations = path_locations(category, update, resources)?;
-        let patch = output_payload(category, update, protocol_locations.clone())?;
-        let input_summary = command_input_patch(
-            category,
+        let base = record.category.ok_or(TranslationError::OrphanToolUpdate)?;
+        let mcp = mcp_tool_info(update, base == ToolCategory::Mcp);
+        let category = refine_category(base, update, mcp.as_ref(), resources);
+        let stated_locations = path_locations(category, update, resources)?;
+        let stated = stated_output(category, update)?;
+        let input = command_input_patch(category, update, record.input.is_some(), resources)
+            .or_else(|| match record.input {
+                Some(_) => None,
+                None => structured_input_summary(category, update, resources).map(Some),
+            });
+        let changed = input.as_ref().is_some_and(|input| record.input != *input)
+            || stated
+                .as_ref()
+                .is_some_and(|output| record.snapshot.output != *output)
+            || self.reports_new_exit_code(id.as_str(), category, update)
+            || stated_locations.is_some()
+            || update.contains_key("title");
+        let output = stated.unwrap_or_else(|| record.snapshot.output.clone());
+        let locations = stated_locations.unwrap_or_else(|| record.snapshot.locations.clone());
+        let frame = ToolFrame {
+            id: &id,
             update,
-            self.tool_inputs.contains_key(id.as_str()),
             resources,
-        )
-        .or_else(|| {
-            (!self.tool_inputs.contains_key(id.as_str()))
-                .then(|| structured_input_summary(category, update, resources))
-                .flatten()
-                .map(Some)
-        });
-        let input_changed = input_summary
-            .as_ref()
-            .is_some_and(|input| self.tool_inputs.get(id.as_str()) != input.as_ref());
-        let exit_reported = self.reports_new_exit_code(id.as_str(), category, update);
-        let frame = FrameState {
-            settling: next.is_terminal(),
+            state: next,
             late: current.is_terminal(),
         };
-        let mut outcome = self.content_events(&id, update, resources, frame)?;
-        let category = self.finalize_write_create(
-            WriteCreateCtx {
-                id: &id,
-                category,
-                state: next,
-                update,
-                frame,
-            },
-            resources,
-            &mut outcome,
-        )?;
-        let observed = std::mem::take(&mut outcome.observed);
-        let merged_locations = protocol_locations
-            .clone()
-            .unwrap_or_else(|| self.command_snapshot(id.as_str()).1);
-        let file_label =
-            file_action_label(update, category, &merged_locations, &observed, resources)?;
-        let detail_obs: Vec<_> = observed
-            .iter()
-            .map(|(k, obs)| (k.clone(), obs.facts.clone()))
-            .collect();
-        let refreshed = self.record_diffs(id.as_str(), observed);
+        let mut outcome = self.content_events(&frame)?;
+        let changed = changed || outcome.terminal_output.is_some();
+        let category = self.finalize_write_create(&frame, category, &mut outcome)?;
+        let file_label = file_action_label(&frame, category, &locations, &outcome.observed)?;
+        let operation = outcome.first_operation();
+        let refreshed = self.record_diffs(id.as_str(), outcome.observed);
         if current.is_terminal() {
-            let reported = update
-                .get("status")
-                .is_some()
-                .then_some(next)
-                .filter(|reported| *reported != current);
-            if let Some(reported) = reported {
-                if !self.host_settled_tool(id.as_str()) {
-                    return Err(TranslationError::TerminalConflict);
-                }
-                if reported.is_terminal() {
-                    match self.settled_reports.get(id.as_str()) {
-                        Some(previous) if *previous != reported => {
-                            return Err(TranslationError::TerminalConflict);
-                        }
-                        Some(_) => {}
-                        None => {
-                            self.settled_reports
-                                .insert(id.as_str().to_owned(), reported);
-                        }
-                    }
-                }
-            }
-            let mutating = !patch.retains_output(&self.command_snapshot(id.as_str()))
-                || input_changed
-                || exit_reported
-                || protocol_locations.is_some()
-                || outcome.terminal_output.is_some()
-                || update.get("title").is_some();
-            if mutating {
-                tracing::warn!(tool_state = ?current, "{POST_TERMINAL_TOOL_MUTATION}");
-            }
-            let mut settled = std::mem::take(&mut outcome.events);
-            self.settle_diffs(id.as_str(), current, Some(resources), &mut settled)?;
-            if !settled.is_empty() {
-                return Ok(settled);
-            }
-            if mutating || refreshed || reported.is_some() {
-                return Ok(vec![AdapterEvent::IgnoredLate]);
-            }
-            return Ok(vec![AdapterEvent::IgnoredDuplicate]);
+            return self.late_update(&frame, current, changed, refreshed, outcome.events);
         }
-        if next == current
-            && !input_changed
-            && !exit_reported
-            && patch.retains_output(&self.command_snapshot(id.as_str()))
-            && protocol_locations.is_none()
-            && outcome.events.is_empty()
-            && !refreshed
-            && outcome.terminal_output.is_none()
-            && update.get("title").is_none()
-        {
+        if next == current && !changed && !refreshed && outcome.events.is_empty() {
             return Ok(vec![AdapterEvent::IgnoredDuplicate]);
         }
         if next != current {
             transition_tool(current, next)?;
         }
-        let merged = patch.apply(self.command_snapshot(id.as_str()));
-        let locations = merged.1.clone();
-        let (retained_output, retained_locations) =
-            self.admit_snapshot(id.as_str(), merged, command)?;
-        if let Some(input) = input_summary {
-            self.set_command_input(id.as_str(), input);
+        let snapshot = CommandSnapshot {
+            output,
+            locations: locations.clone(),
+        };
+        let snapshot = self.admit_snapshot(id.as_str(), snapshot);
+        if let Some(input) = input {
+            self.record_mut(id.as_str()).input = input;
         }
+        let terminal_output = outcome.terminal_output.as_deref();
         self.record_command_outcome(
             id.as_str(),
             category,
             update,
-            outcome.terminal_output.as_deref(),
+            terminal_output,
             resources,
             mcp.as_ref(),
         )?;
-        let output_summary = match category {
-            ToolCategory::Execute => retained_output.clone(),
-            _ => retained_output
-                .clone()
-                .or_else(|| browse_tool_summary("toolOutput", update)),
-        };
-        let current_input = self.tool_inputs.get(id.as_str()).cloned();
-        self.update_tool_detail_facts(
-            ToolDetailInput {
-                id: id.as_str(),
-                category,
-                update,
-                input_summary: current_input.as_ref().map(SafeText::as_str),
-                mcp: mcp.as_ref(),
-            },
-            &detail_obs,
-            resources,
-        );
-        let execution = self.tool_execution(id.as_str(), category)?;
+        self.update_tool_detail(&frame, category, mcp.as_ref(), operation);
         let label = match file_label {
             Some(label) => {
-                self.tool_labels
-                    .insert(id.as_str().to_owned(), label.clone());
+                self.record_mut(id.as_str()).label = Some(label.clone());
                 label
             }
             None => self.resolve_tool_label(id.as_str(), update, category, mcp.as_ref())?,
         };
-        let mut events = Vec::with_capacity(outcome.events.len().saturating_add(1));
-        events.push(AdapterEvent::Item {
-            external_key: id.clone(),
-            lifecycle: lifecycle_for_tool(next),
-            tool_state: Some(next),
-            payload: NormalizedPayload::ToolCall {
-                execution,
-                category,
-                label,
-                input_summary: self.tool_inputs.get(id.as_str()).cloned(),
-                output_summary,
-                locations,
-                command_activity: Default::default(),
-            },
+        let output = snapshot.output.clone().or_else(|| {
+            let browsed = category != ToolCategory::Execute;
+            browsed.then(|| browse_tool_summary("toolOutput", update))?
         });
-        events.append(&mut outcome.events);
+        let record = self.record_mut(id.as_str());
+        record.category = Some(category);
+        record.snapshot = snapshot;
         if next != current {
             self.update_tool_state(id.as_str(), next);
         }
-        self.tool_categories
-            .insert(id.as_str().to_owned(), category);
-        self.store_command_snapshot(id.as_str(), (retained_output, retained_locations));
-        self.settle_diffs(id.as_str(), next, Some(resources), &mut events)?;
-        self.sync_tool_pin(id.as_str());
+        self.show_tool(&frame, category, label, output, locations, outcome.events)
+    }
+
+    fn late_update(
+        &mut self,
+        frame: &ToolFrame<'_, impl ResourceMapper>,
+        current: ToolState,
+        changed: bool,
+        refreshed: bool,
+        mut events: Vec<AdapterEvent>,
+    ) -> Translated {
+        let id = frame.id.as_str();
+        let restated = frame.state != current;
+        if restated {
+            if !self.host_settled_tool(id) {
+                return Err(TranslationError::TerminalConflict);
+            }
+            if frame.state.is_terminal() {
+                let first = self
+                    .record_mut(id)
+                    .settled_report
+                    .get_or_insert(frame.state);
+                if *first != frame.state {
+                    return Err(TranslationError::TerminalConflict);
+                }
+            }
+        }
+        if changed {
+            tracing::warn!(tool_state = ?current, "{POST_TERMINAL_TOOL_MUTATION}");
+        }
+        self.settle_diffs(id, current, Some(frame.resources), &mut events)?;
+        if events.is_empty() {
+            events.push(if changed || refreshed || restated {
+                AdapterEvent::IgnoredLate
+            } else {
+                AdapterEvent::IgnoredDuplicate
+            });
+        }
         Ok(events)
     }
-}
 
-fn output_payload(
-    category: ToolCategory,
-    update: &Map<String, Value>,
-    locations: Option<BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>>,
-) -> Result<CommandPatch, TranslationError> {
-    match category {
-        ToolCategory::Execute => command_update_payload(update, locations),
-        _ => content_update_payload(update, locations),
+    fn show_tool(
+        &mut self,
+        frame: &ToolFrame<'_, impl ResourceMapper>,
+        category: ToolCategory,
+        label: SafeText<512>,
+        output: Option<SafeText<65536>>,
+        locations: Locations,
+        changes: Vec<AdapterEvent>,
+    ) -> Translated {
+        let id = frame.id.as_str();
+        let mut events =
+            vec![self.tool_card(id, category, frame.state, label, output, locations)?];
+        events.extend(changes);
+        self.settle_diffs(id, frame.state, Some(frame.resources), &mut events)?;
+        self.sync_tool_pin(id);
+        Ok(events)
     }
 }

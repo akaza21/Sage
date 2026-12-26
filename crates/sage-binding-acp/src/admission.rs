@@ -1,8 +1,10 @@
 use std::{
-    path::{Component, Path, PathBuf},
+    ffi::OsString,
+    path::{Component, PathBuf},
     sync::Arc,
 };
 
+use sage_acp_core::{authentic_regular_file, cached_sha256_file};
 use sha2::{Digest, Sha256};
 
 use super::profile::StandardAcpProfile;
@@ -20,6 +22,20 @@ pub struct StandardAcpArtifact {
 pub struct StandardAcpCandidate {
     pub runtime: StandardAcpArtifact,
     pub reported_version: String,
+}
+
+impl StandardAcpCandidate {
+    pub(crate) fn measure(path: PathBuf, version: &str) -> Option<Self> {
+        let measured = authentic_regular_file(&path).then(|| std::fs::metadata(&path).ok())??;
+        Some(Self {
+            runtime: StandardAcpArtifact {
+                sha256: cached_sha256_file(&path)?,
+                byte_len: measured.len(),
+                path,
+            },
+            reported_version: version.to_owned(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -71,6 +87,12 @@ impl AdmittedStandardAcpBinding {
         &self.candidate.reported_version
     }
 
+    pub(crate) fn launch_args(&self, of_session: &[String]) -> Vec<OsString> {
+        let fixed = self.profile.fixed_args.iter().map(OsString::from);
+        let chosen = of_session.iter().chain(&self.extension.args);
+        fixed.chain(chosen.map(OsString::from)).collect()
+    }
+
     pub fn revalidate(&self) -> Result<(), StandardAcpAdmissionError> {
         validate_artifact(&self.candidate.runtime)
     }
@@ -94,7 +116,10 @@ pub(crate) fn admit_extended(
     candidate: StandardAcpCandidate,
     extension: StandardAcpLaunchExtension,
 ) -> Result<Arc<AdmittedStandardAcpBinding>, StandardAcpAdmissionError> {
-    validate_candidate(profile, &candidate)?;
+    if !profile.version_shape.accepts(&candidate.reported_version) {
+        return Err(StandardAcpAdmissionError::Version);
+    }
+    validate_artifact(&candidate.runtime)?;
     let mut digest = Sha256::new()
         .chain_update(BINDING_DIGEST_DOMAIN)
         .chain_update(binding_id.as_bytes())
@@ -120,58 +145,31 @@ pub(crate) fn admit_extended(
     }))
 }
 
-fn validate_candidate(
-    profile: &StandardAcpProfile,
-    candidate: &StandardAcpCandidate,
-) -> Result<(), StandardAcpAdmissionError> {
-    if !profile.version_shape.accepts(&candidate.reported_version) {
-        return Err(StandardAcpAdmissionError::Version);
-    }
-    validate_artifact(&candidate.runtime)
-}
-
 fn validate_artifact(artifact: &StandardAcpArtifact) -> Result<(), StandardAcpAdmissionError> {
-    validate_artifact_location(artifact)?;
-    if std::fs::metadata(&artifact.path)
-        .ok()
-        .is_none_or(|metadata| metadata.len() != artifact.byte_len)
-        || !valid_sha256(&artifact.sha256)
-        || sage_acp_core::cached_sha256_file(&artifact.path)
-            .is_none_or(|digest| digest != artifact.sha256)
-    {
-        return Err(StandardAcpAdmissionError::Drift);
-    }
-    Ok(())
-}
-
-fn validate_artifact_location(
-    artifact: &StandardAcpArtifact,
-) -> Result<(), StandardAcpAdmissionError> {
     let path = &artifact.path;
-    validate_path(path)?;
-    (super::custom_executable::native_executable_name(path, cfg!(windows))
-        && sage_acp_core::authentic_regular_file(path))
-    .then_some(())
-    .ok_or(StandardAcpAdmissionError::Path)
-}
-
-fn validate_path(path: &Path) -> Result<(), StandardAcpAdmissionError> {
-    if !path.is_absolute()
-        || path.as_os_str().is_empty()
-        || path
+    let direct = path.is_absolute()
+        && !path
             .components()
-            .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+            .any(|part| matches!(part, Component::ParentDir | Component::CurDir));
+    if !direct
+        || !super::custom_executable::native_executable_name(path, cfg!(windows))
+        || !authentic_regular_file(path)
     {
         return Err(StandardAcpAdmissionError::Path);
     }
-    Ok(())
+    let unchanged = std::fs::metadata(path).is_ok_and(|found| found.len() == artifact.byte_len)
+        && valid_sha256(&artifact.sha256)
+        && cached_sha256_file(path).is_some_and(|digest| digest == artifact.sha256);
+    unchanged
+        .then_some(())
+        .ok_or(StandardAcpAdmissionError::Drift)
 }
 
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -1,61 +1,46 @@
 use sage_acp_core::ShownReply;
 use sage_acp_protocol::{intent::NormalizedPayload, lifecycle::ItemLifecycle};
-use sage_core::limits::LIMITS;
 
 use super::decode::turn_scoped_key;
-use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
+use super::{AdapterEvent, StandardAcpTranslator, Translated, TranslationError};
 
 impl From<ShownReply> for AdapterEvent {
     fn from(reply: ShownReply) -> Self {
-        Self::Item {
-            external_key: reply.external_key,
-            lifecycle: reply.lifecycle,
-            tool_state: None,
-            payload: reply.payload,
-        }
+        Self::item(reply.external_key, reply.lifecycle, reply.payload)
+    }
+}
+
+fn block_key(base: &str, block: u32) -> String {
+    match block {
+        0 => base.to_owned(),
+        block => format!("{base}-{block}"),
     }
 }
 
 impl StandardAcpTranslator {
     pub(super) fn thought_base(&self) -> String {
-        match self.thought_block {
-            0 => "thought".to_owned(),
-            block => format!("thought-{block}"),
-        }
+        block_key("thought", self.turn.thought_block)
     }
 
     pub(super) fn message_base(&self) -> String {
-        match self.message_block {
-            0 => "agent-message".to_owned(),
-            block => format!("agent-message-{block}"),
-        }
+        block_key("agent-message", self.turn.message_block)
     }
 
-    pub(crate) fn advance_message_block(&mut self) -> Result<Vec<AdapterEvent>, TranslationError> {
-        let key = turn_scoped_key(&self.message_base(), self.turn_scope())?;
-        let closed = self.replies.close(key.as_str());
-        if closed.is_some() {
-            self.message_block = self.message_block.saturating_add(1);
-        }
-        Ok(closed.into_iter().map(Into::into).collect())
+    pub(crate) fn advance_message_block(&mut self) -> Translated {
+        let closed = self.close_block(&self.message_base())?;
+        self.turn.message_block += u32::from(closed.is_some());
+        Ok(Vec::from_iter(closed))
     }
 
-    pub(super) fn close_thought_block(&mut self) -> Result<Vec<AdapterEvent>, TranslationError> {
-        let key = turn_scoped_key(&self.thought_base(), self.turn_scope())?;
-        let closed = self.replies.close(key.as_str());
-        if closed.is_some() {
-            self.thought_block = self.thought_block.saturating_add(1);
-        }
-        Ok(closed.into_iter().map(Into::into).collect())
+    pub(super) fn close_thought_block(&mut self) -> Translated {
+        let closed = self.close_block(&self.thought_base())?;
+        self.turn.thought_block += u32::from(closed.is_some());
+        Ok(Vec::from_iter(closed))
     }
 
-    pub(super) fn admit_open_item(&self, key: &str) -> Result<(), TranslationError> {
-        if !self.replies.is_open(key)
-            && self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
-        {
-            return Err(TranslationError::ItemLimit);
-        }
-        Ok(())
+    fn close_block(&mut self, base: &str) -> Result<Option<AdapterEvent>, TranslationError> {
+        let key = turn_scoped_key(base, self.turn_scope())?;
+        Ok(self.turn.replies.close(key.as_str()).map(Into::into))
     }
 
     pub(super) fn remember_open(&mut self, events: &mut Vec<AdapterEvent>) {
@@ -73,12 +58,13 @@ impl StandardAcpTranslator {
             {
                 let kind = std::mem::discriminant(payload);
                 let superseded = self
+                    .turn
                     .replies
                     .close_superseded(external_key.as_str(), |open| {
                         std::mem::discriminant(open) == kind
                     });
                 ended.extend(superseded.map(Into::into));
-                self.replies.remember(external_key, payload);
+                self.turn.replies.remember(external_key, payload);
             }
         }
         events.splice(0..0, ended);
@@ -88,7 +74,7 @@ impl StandardAcpTranslator {
         if self.pending_prompt.is_none() {
             return Vec::new();
         }
-        let unfinished = self.replies.close_all(false);
+        let unfinished = self.turn.replies.close_all(false);
         unfinished.into_iter().map(Into::into).collect()
     }
 }

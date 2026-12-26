@@ -1,24 +1,19 @@
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use sage_acp_core::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_number};
 use sage_domain::harness::HarnessUnavailableReason;
 
 use super::{
-    AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpBindingSource,
-    StandardAcpCandidate,
+    AdmittedStandardAcpBinding, SignIn, StandardAcpBindingSource, StandardAcpCandidate,
     admission::{StandardAcpLaunchExtension, admit_extended},
     custom_executable::check_custom_executable,
-    profile::{
-        StandardAcpCapabilityCeiling, StandardAcpClientCapabilities, StandardAcpProfile,
-        StandardAcpVersionShape,
-    },
+    profile::{StandardAcpClientCapabilities, StandardAcpProfile, StandardAcpVersionShape},
 };
 
 pub const CUSTOM_ACP_POLICY_ID: &str = "custom-acp";
-const NOTICE_CHARS: usize = 480;
 
 const fn custom_profile(id: &'static str) -> StandardAcpProfile {
     StandardAcpProfile {
@@ -36,7 +31,6 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
         elicitation: true,
         authenticate_on_auth_required: true,
         close_characterised: false,
-        capability_ceiling: StandardAcpCapabilityCeiling::CUSTOM,
         ..StandardAcpProfile::PLAIN
     }
 }
@@ -56,30 +50,26 @@ pub enum CustomAcpUnavailable {
 }
 
 #[derive(Debug)]
-enum State {
-    Pending,
-    Empty,
-    Configured {
-        agent: CustomAcpAgent,
-        binding: Result<Arc<AdmittedStandardAcpBinding>, CustomAcpUnavailable>,
-    },
+struct Configured {
+    agent: CustomAcpAgent,
+    binding: Result<Arc<AdmittedStandardAcpBinding>, CustomAcpUnavailable>,
 }
+
+type Slot = Result<Configured, CustomAcpUnavailable>;
 
 #[derive(Debug)]
 pub struct CustomAcpRegistration {
     profile: &'static StandardAcpProfile,
-    state: Mutex<State>,
-    sign_in: Mutex<Option<String>>,
-    sign_in_methods: Mutex<Vec<sage_domain::harness::OfferedAuthMethod>>,
+    slot: Mutex<Slot>,
+    pub sign_in: SignIn,
 }
 
 impl CustomAcpRegistration {
     pub fn startup(slot: usize) -> Option<Self> {
         Some(Self {
             profile: CUSTOM_PROFILES.get(slot.checked_sub(1)?)?,
-            state: Mutex::new(State::Pending),
-            sign_in: Mutex::new(None),
-            sign_in_methods: Mutex::new(Vec::new()),
+            slot: Mutex::new(Err(CustomAcpUnavailable::Pending)),
+            sign_in: SignIn::default(),
         })
     }
 
@@ -88,108 +78,68 @@ impl CustomAcpRegistration {
     }
 
     pub fn apply(&self, agent: Option<&CustomAcpAgent>) {
-        let mut state = self.lock();
-        if let (
-            State::Configured {
-                agent: held,
-                binding: Ok(_),
-            },
-            Some(agent),
-        ) = (&*state, agent)
-            && held == agent
+        let mut slot = self.lock();
+        if let Ok(held) = &*slot
+            && held.binding.is_ok()
+            && Some(&held.agent) == agent
         {
             return;
         }
-        *state = match agent {
-            Some(agent) if custom_acp_number(&agent.id).is_some() => State::Configured {
+        *slot = agent
+            .filter(|agent| custom_acp_number(&agent.id).is_some())
+            .map(|agent| Configured {
                 binding: admit_agent(self.profile, agent),
                 agent: agent.clone(),
-            },
-            _ => State::Empty,
-        };
-        drop(state);
-        self.clear_sign_in();
+            })
+            .ok_or(CustomAcpUnavailable::NotConfigured);
+        drop(slot);
+        self.sign_in.clear();
     }
 
     pub fn agent_id(&self) -> Option<String> {
-        match &*self.lock() {
-            State::Configured { agent, .. } => Some(agent.id.clone()),
-            State::Pending | State::Empty => None,
-        }
+        self.lock().as_ref().ok().map(|held| held.agent.id.clone())
     }
 
     pub fn serves(&self, id: &str) -> bool {
-        matches!(&*self.lock(), State::Configured { agent, .. } if agent.id == id)
+        self.lock().as_ref().is_ok_and(|held| held.agent.id == id)
     }
 
     pub fn is_vacant(&self) -> bool {
-        !matches!(&*self.lock(), State::Configured { .. })
-    }
-
-    fn clear_sign_in(&self) {
-        *sage_core::sync::lock(&self.sign_in) = None;
-        sage_core::sync::lock(&self.sign_in_methods).clear();
+        self.lock().is_err()
     }
 
     pub fn display_name(&self) -> Option<String> {
-        match &*self.lock() {
-            State::Configured { agent, .. } => Some(agent.name.clone()),
-            State::Pending | State::Empty => None,
-        }
+        self.lock()
+            .as_ref()
+            .ok()
+            .map(|held| held.agent.name.clone())
     }
 
     pub fn admitted(&self) -> Option<Arc<AdmittedStandardAcpBinding>> {
-        match &*self.lock() {
-            State::Configured {
-                binding: Ok(binding),
-                ..
-            } => Some(Arc::clone(binding)),
-            _ => None,
-        }
+        self.lock().as_ref().ok()?.binding.clone().ok()
     }
 
     pub fn unavailable(&self) -> Option<CustomAcpUnavailable> {
         match &*self.lock() {
-            State::Pending => Some(CustomAcpUnavailable::Pending),
-            State::Empty => Some(CustomAcpUnavailable::NotConfigured),
-            State::Configured { binding, .. } => binding.as_ref().err().copied(),
+            Ok(held) => held.binding.as_ref().err().copied(),
+            Err(unavailable) => Some(*unavailable),
         }
     }
 
     pub fn refresh(&self) -> Result<Arc<AdmittedStandardAcpBinding>, CustomAcpUnavailable> {
-        let mut state = self.lock();
-        let State::Configured { agent, binding } = &mut *state else {
-            return Err(self.unavailable_of(&state));
-        };
-        if let Ok(current) = binding
-            && current.revalidate().is_ok()
-        {
-            return Ok(Arc::clone(current));
+        let mut slot = self.lock();
+        let held = slot.as_mut().map_err(|unavailable| *unavailable)?;
+        if !matches!(&held.binding, Ok(binding) if binding.revalidate().is_ok()) {
+            held.binding = admit_agent(self.profile, &held.agent);
         }
-        *binding = admit_agent(self.profile, agent);
-        binding.clone()
+        held.binding.clone()
     }
 
-    pub fn sign_in_notice(&self) -> Option<String> {
-        sage_core::sync::lock(&self.sign_in).clone()
-    }
-
-    pub fn offered_auth_methods(&self) -> Vec<sage_domain::harness::OfferedAuthMethod> {
-        sage_core::sync::lock(&self.sign_in_methods).clone()
-    }
-
-    fn unavailable_of(&self, state: &State) -> CustomAcpUnavailable {
-        match state {
-            State::Pending => CustomAcpUnavailable::Pending,
-            _ => CustomAcpUnavailable::NotConfigured,
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|poisoned| {
-            let mut state = poisoned.into_inner();
-            *state = State::Empty;
-            state
+    fn lock(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(|poisoned| {
+            let mut slot = poisoned.into_inner();
+            *slot = Err(CustomAcpUnavailable::NotConfigured);
+            slot
         })
     }
 }
@@ -199,17 +149,8 @@ impl StandardAcpBindingSource for CustomAcpRegistration {
         self.refresh().ok()
     }
 
-    fn record_sign_in(&self, notice: &str) {
-        let notice: String = notice.chars().take(NOTICE_CHARS).collect();
-        *sage_core::sync::lock(&self.sign_in) = Some(notice);
-    }
-
-    fn record_sign_in_methods(&self, methods: Vec<sage_domain::harness::OfferedAuthMethod>) {
-        *sage_core::sync::lock(&self.sign_in_methods) = methods;
-    }
-
-    fn session_ready(&self) {
-        self.clear_sign_in();
+    fn sign_in(&self) -> Option<&SignIn> {
+        Some(&self.sign_in)
     }
 }
 
@@ -229,21 +170,15 @@ fn admit_agent(
     agent: &CustomAcpAgent,
 ) -> Result<Arc<AdmittedStandardAcpBinding>, CustomAcpUnavailable> {
     let path = PathBuf::from(&agent.executable);
-    let metadata =
-        check_custom_executable(&path).map_err(|_| CustomAcpUnavailable::ExecutableInvalid)?;
-    let candidate = StandardAcpCandidate {
-        runtime: StandardAcpArtifact {
-            sha256: sage_acp_core::cached_sha256_file(&path)
-                .ok_or(CustomAcpUnavailable::ExecutableInvalid)?,
-            byte_len: metadata.len(),
-            path,
-        },
-        reported_version: String::new(),
-    };
-    let extension = StandardAcpLaunchExtension {
-        args: agent.args.clone(),
-        saved_env_names: agent.saved_env_names.clone(),
-    };
-    admit_extended(profile, &agent.id, candidate, extension)
-        .map_err(|_| CustomAcpUnavailable::ExecutableInvalid)
+    check_custom_executable(&path)
+        .ok()
+        .and_then(|_| StandardAcpCandidate::measure(path, ""))
+        .and_then(|candidate| {
+            let extension = StandardAcpLaunchExtension {
+                args: agent.args.clone(),
+                saved_env_names: agent.saved_env_names.clone(),
+            };
+            admit_extended(profile, &agent.id, candidate, extension).ok()
+        })
+        .ok_or(CustomAcpUnavailable::ExecutableInvalid)
 }

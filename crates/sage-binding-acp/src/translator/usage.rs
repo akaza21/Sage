@@ -1,13 +1,17 @@
-use sage_acp_core::MessageFields;
-use serde_json::{Map, Value};
+use sage_acp_core::{MessageFields, redact_reply, sanitize_diagnostic_text};
+use serde_json::Value;
 
 use sage_acp_protocol::{
-    contract::RequiredText,
+    contract::{RequiredText, has_unsafe_display_character},
     intent::session_event::{SessionNotice, SessionNoticeLevel, UsageLimitNotice},
     usage::TurnSpendReport,
 };
 
-use super::super::runtime::parse_rfc3339_seconds;
+use sage_core::text::clip_utf8;
+
+use super::Fields;
+use super::decode::{filled, first_field};
+use crate::runtime::parse_rfc3339_seconds;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageLimitClassification {
@@ -18,116 +22,74 @@ pub struct UsageLimitClassification {
 
 pub(crate) fn extract_turn_spend(result: &Value) -> Option<TurnSpendReport> {
     let usage = result.object("usage")?;
-    let raw_input = u64_field(usage, &["inputTokens", "input_tokens"]).unwrap_or(0);
-    let raw_output = u64_field(usage, &["outputTokens", "output_tokens"]).unwrap_or(0);
-    let raw_cached_read = u64_field(
-        usage,
-        &["cachedReadTokens", "cacheReadTokens", "cache_read_tokens"],
-    )
-    .unwrap_or(0);
-    let cache_write_tokens = u64_field(
-        usage,
-        &[
-            "cachedWriteTokens",
-            "cacheWriteTokens",
-            "cache_write_tokens",
-        ],
-    )
-    .unwrap_or(0);
-    let thought_tokens = u64_field(usage, &["thoughtTokens", "thought_tokens"]).unwrap_or(0);
-    let total_tokens = u64_field(usage, &["totalTokens", "total_tokens"]);
-    let cost_usd = usage
-        .get("costUsd")
-        .or_else(|| usage.get("cost_usd"))
-        .and_then(Value::as_f64);
+    let tokens = |keys: &[&str]| keys.iter().find_map(|key| usage.number(key));
+    let raw_input = tokens(&["inputTokens", "input_tokens"]).unwrap_or(0);
+    let raw_output = tokens(&["outputTokens", "output_tokens"]).unwrap_or(0);
+    let cached = tokens(&["cachedReadTokens", "cacheReadTokens", "cache_read_tokens"]);
+    let written = tokens(&[
+        "cachedWriteTokens",
+        "cacheWriteTokens",
+        "cache_write_tokens",
+    ]);
+    let thought = tokens(&["thoughtTokens", "thought_tokens"]).unwrap_or(0);
+    let total = tokens(&["totalTokens", "total_tokens"]);
+    let includes_thought = thought > 0 && Some(raw_input.saturating_add(raw_output)) == total;
+    let cost = first_field(usage, &["costUsd", "cost_usd"]).and_then(Value::as_f64);
+    let name = |keys: &[&str]| Some(first_field(usage, keys)?.as_str()?.to_owned());
 
-    let input_tokens = raw_input.max(raw_cached_read);
-    let cache_read_tokens = raw_cached_read.min(input_tokens);
-
-    let output_tokens = match total_tokens {
-        Some(total) if thought_tokens > 0 && raw_input.saturating_add(raw_output) == total => {
-            raw_output
-        }
-        _ => raw_output.saturating_add(thought_tokens),
-    };
-
-    let model_id = usage
-        .get("modelId")
-        .or_else(|| usage.get("model"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let provider_id = usage
-        .get("providerId")
-        .or_else(|| usage.get("provider"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-
+    let cache_read_tokens = cached.unwrap_or(0);
     let report = TurnSpendReport {
-        input_tokens,
-        output_tokens,
+        input_tokens: raw_input.max(cache_read_tokens),
+        output_tokens: if includes_thought {
+            raw_output
+        } else {
+            raw_output.saturating_add(thought)
+        },
         cache_read_tokens,
-        cache_write_tokens,
+        cache_write_tokens: written.unwrap_or(0),
         cost_micros: None,
-        model_id,
-        provider_id,
+        model_id: name(&["modelId", "model"]),
+        provider_id: name(&["providerId", "provider"]),
     }
-    .with_cost_usd(cost_usd)
+    .with_cost_usd(cost)
     .sanitized();
 
     let has_any = report.input_tokens > 0
         || report.output_tokens > 0
-        || report.cache_read_tokens > 0
         || report.cache_write_tokens > 0
         || report.cost_micros.is_some();
     has_any.then_some(report)
 }
 
-pub(crate) fn classify_usage_limit(error: &Map<String, Value>) -> Option<UsageLimitClassification> {
+pub(crate) fn classify_usage_limit(error: &Fields) -> Option<UsageLimitClassification> {
     let data = error.get("data");
-    let data_obj = data.and_then(Value::as_object);
-    let http_status = data_obj
-        .and_then(|d| {
-            d.get("httpStatus")
-                .or_else(|| d.get("http_status"))
-                .or_else(|| d.get("statusCode"))
-                .or_else(|| d.get("status"))
-                .and_then(Value::as_u64)
-        })
-        .or_else(|| {
-            error
-                .get("code")
-                .and_then(Value::as_i64)
-                .filter(|code| *code == 429)
-                .map(|_| 429)
-        });
+    let details = data.and_then(Value::as_object);
+    let statuses = ["httpStatus", "http_status", "statusCode", "status"];
+    let http_status = details
+        .and_then(|details| first_field(details, &statuses)?.as_u64())
+        .or_else(|| error.number("code"));
 
     let raw_message = error.text("message").unwrap_or_default();
-    let mut signals = vec![raw_message];
-    if let Some(d) = data_obj {
-        for key in [
-            "errorKind",
-            "error_kind",
-            "code",
-            "status",
-            "reason",
-            "type",
-            "message",
-            "detail",
-        ] {
-            if let Some(text) = d.text(key) {
-                signals.push(text);
-            }
-        }
-    } else if let Some(text) = data.and_then(Value::as_str) {
-        signals.push(text);
-    }
-
-    let is_limit = http_status == Some(429) || signals.iter().any(|s| matches_usage_limit_token(s));
-    if !is_limit {
+    let detail_keys = [
+        "errorKind",
+        "error_kind",
+        "code",
+        "status",
+        "reason",
+        "type",
+        "message",
+        "detail",
+    ];
+    let stated = detail_keys.iter().filter_map(|key| details?.text(key));
+    let mut signals = [raw_message]
+        .into_iter()
+        .chain(data.and_then(Value::as_str))
+        .chain(stated);
+    if http_status != Some(429) && !signals.any(matches_usage_limit_token) {
         return None;
     }
 
-    let resets_at_ms = data_obj.and_then(parse_reset_timestamp_ms);
+    let resets_at_ms = details.and_then(parse_reset_timestamp_ms);
     let resets_at_secs = resets_at_ms.map(|ms| ms / 1_000).filter(|secs| *secs > 0);
     let message = sanitize_limit_message(raw_message, 8_192);
     Some(UsageLimitClassification {
@@ -166,53 +128,36 @@ pub(crate) fn build_usage_limit_notice(
 }
 
 fn sanitize_limit_message(raw: &str, max_bytes: usize) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return "Usage limit reached".to_owned();
-    }
-    let pre_clipped = sage_core::text::clip_utf8(trimmed, max_bytes);
-    let redacted = sage_acp_core::redact_reply("usageLimitMessage", pre_clipped, max_bytes)
-        .unwrap_or_else(|_| sage_acp_core::sanitize_diagnostic_text(pre_clipped));
-    let cleaned: String = redacted
-        .chars()
-        .map(|ch| {
-            if sage_acp_protocol::contract::has_unsafe_display_character(ch) {
-                ' '
-            } else {
-                ch
-            }
-        })
-        .collect();
-    let final_text = sage_core::text::clip_utf8(cleaned.trim(), max_bytes).trim();
-    if final_text.is_empty() {
-        "Usage limit reached".to_owned()
-    } else {
-        final_text.to_owned()
-    }
+    let clipped = clip_utf8(raw.trim(), max_bytes);
+    let redacted = redact_reply("usageLimitMessage", clipped, max_bytes)
+        .unwrap_or_else(|_| sanitize_diagnostic_text(clipped));
+    let shown = redacted.replace(has_unsafe_display_character, " ");
+    filled(clip_utf8(shown.trim(), max_bytes))
+        .unwrap_or("Usage limit reached")
+        .to_owned()
 }
 
 fn matches_usage_limit_token(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    lower.contains("resource_exhausted")
-        || lower.contains("quota_exceeded")
-        || lower.contains("quota exceeded")
-        || lower.contains("rate_limit")
-        || lower.contains("rate limit")
-        || lower.contains("usage_limit")
-        || lower.contains("usage limit")
-        || lower.contains("too_many_requests")
-        || lower.contains("too many requests")
-        || contains_http_429(&lower)
+    let phrases = [
+        "resource_exhausted",
+        "quota_exceeded",
+        "quota exceeded",
+        "rate_limit",
+        "rate limit",
+        "usage_limit",
+        "usage limit",
+        "too_many_requests",
+        "too many requests",
+    ];
+    phrases.iter().any(|phrase| lower.contains(phrase))
+        || lower
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .any(|token| token == "429")
 }
 
-fn contains_http_429(lower: &str) -> bool {
-    lower
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .any(|token| token == "429")
-}
-
-fn parse_reset_timestamp_ms(data: &Map<String, Value>) -> Option<i64> {
-    for key in [
+fn parse_reset_timestamp_ms(data: &Fields) -> Option<i64> {
+    let resets = [
         "resetAtMs",
         "resetsAtMs",
         "reset_at_ms",
@@ -221,70 +166,52 @@ fn parse_reset_timestamp_ms(data: &Map<String, Value>) -> Option<i64> {
         "resetsAt",
         "reset_at",
         "resets_at",
-    ] {
-        if let Some(value) = data.get(key)
-            && let Some(ms) =
-                parse_epoch_or_iso_ms(value, key.ends_with("Ms") || key.ends_with("_ms"))
-        {
-            return Some(ms);
-        }
+    ];
+    let stated = resets.iter().find_map(|key| {
+        let explicit_ms = key.ends_with("Ms") || key.ends_with("_ms");
+        parse_epoch_or_iso_ms(data.get(*key)?, explicit_ms)
+    });
+    if stated.is_some() {
+        return stated;
     }
     let now_ms = sage_core::time::now_millis();
-    for key in ["retryAfterMs", "retry_after_ms"] {
-        if let Some(delay_ms) = data.get(key).and_then(Value::as_i64).filter(|v| *v > 0) {
-            return Some(now_ms.saturating_add(delay_ms));
-        }
+    let delay_ms = ["retryAfterMs", "retry_after_ms"]
+        .iter()
+        .find_map(|key| data.get(*key)?.as_i64().filter(|delay| *delay > 0));
+    if let Some(delay_ms) = delay_ms {
+        return Some(now_ms.saturating_add(delay_ms));
     }
-    for key in [
+    let retries = [
         "retryAfterSeconds",
         "retry_after_seconds",
         "retryAfter",
         "retry_after",
-    ] {
-        if let Some(value) = data.get(key) {
-            if let Some(secs) = value
-                .as_i64()
-                .or_else(|| value.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
-                .filter(|v| *v > 0)
-            {
-                return Some(now_ms.saturating_add(secs.saturating_mul(1_000)));
-            }
-            if let Some(text) = value.as_str()
-                && let Some(secs) = parse_rfc3339_seconds(text).filter(|s| *s > 0)
-            {
-                return Some(secs.saturating_mul(1_000));
-            }
+    ];
+    retries.iter().find_map(|key| {
+        let value = data.get(*key)?;
+        match whole_number(value).filter(|seconds| *seconds > 0) {
+            Some(seconds) => Some(now_ms.saturating_add(seconds.saturating_mul(1_000))),
+            None => iso_ms(value.as_str()?),
         }
-    }
-    None
+    })
+}
+
+fn whole_number(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str()?.trim().parse().ok())
+}
+
+fn iso_ms(text: &str) -> Option<i64> {
+    let seconds = parse_rfc3339_seconds(text).filter(|seconds| *seconds > 0)?;
+    Some(seconds.saturating_mul(1_000))
 }
 
 fn parse_epoch_or_iso_ms(value: &Value, explicit_ms: bool) -> Option<i64> {
-    if let Some(num) = value.as_i64() {
-        if num <= 0 {
-            return None;
-        }
-        return Some(if explicit_ms || num >= 10_000_000_000 {
-            num
-        } else {
-            num.saturating_mul(1_000)
-        });
+    match whole_number(value) {
+        Some(number) if number <= 0 => None,
+        Some(number) if explicit_ms || number >= 10_000_000_000 => Some(number),
+        Some(number) => Some(number.saturating_mul(1_000)),
+        None => iso_ms(value.as_str()?.trim()),
     }
-    let text = value.as_str()?.trim();
-    if let Ok(num) = text.parse::<i64>() {
-        if num <= 0 {
-            return None;
-        }
-        return Some(if explicit_ms || num >= 10_000_000_000 {
-            num
-        } else {
-            num.saturating_mul(1_000)
-        });
-    }
-    let secs = parse_rfc3339_seconds(text).filter(|s| *s > 0)?;
-    Some(secs.saturating_mul(1_000))
-}
-
-fn u64_field(map: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
-    keys.iter().find_map(|key| map.number(key))
 }
