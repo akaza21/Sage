@@ -1,3 +1,4 @@
+use crate::process_driver::mailbox::ReceiveMode;
 use std::{
     collections::VecDeque,
     future::Future,
@@ -558,7 +559,7 @@ fn a_full_mailbox_still_hands_over_a_worker_command_ahead_of_a_process_exit() {
         .submit_worker(WorkerCommand::Shutdown)
         .expect("shutdown");
     assert!(matches!(
-        mailbox.wait_control_until(None, &SystemDriverClock),
+        mailbox.wait_until(ReceiveMode::Control, None, &SystemDriverClock),
         Ok(Some(ControlMessage::Worker(_)))
     ));
 }
@@ -1031,12 +1032,12 @@ fn sole_blocking_reader_preserves_raw_chunk_order_before_eof() {
     let clock = FakeClock::default();
     for expected in chunks {
         assert!(matches!(
-            mailbox.wait_next_until(None, &clock),
+            mailbox.wait_until(ReceiveMode::All, None, &clock),
             Ok(Some(ControlMessage::StdoutChunk(chunk))) if chunk == expected
         ));
     }
     assert!(matches!(
-        mailbox.wait_next_until(None, &clock),
+        mailbox.wait_until(ReceiveMode::All, None, &clock),
         Ok(Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof)))
     ));
 }

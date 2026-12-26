@@ -60,21 +60,19 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
             turn.driver.runtime_owner().runtime_epoch,
             sage_acp_protocol::contract::RuntimeEpoch::ZERO
         );
-        Self {
-            delivery: PromptDelivery::new(turn_id.clone(), prompt, access_mode),
-            turn,
-            cancel_intent: None,
-            cancel_wire: CancelWireState::NotAttempted,
-            cancel_attempts: 0,
-            durable_mutation_unknown: false,
-            pending_steer: None,
-        }
+        let delivery = PromptDelivery::new(turn_id.clone(), prompt, access_mode);
+        Self::with_delivery(turn, delivery)
     }
 
     pub(crate) fn started_by_harness(turn: PreparedDriverTurn<H, J>) -> Self {
+        let delivery = PromptDelivery::delivered(turn.dispatch.turn_id().clone());
+        Self::with_delivery(turn, delivery)
+    }
+
+    fn with_delivery(turn: PreparedDriverTurn<H, J>, delivery: PromptDelivery) -> Self {
         Self {
-            delivery: PromptDelivery::delivered(turn.dispatch.turn_id().clone()),
             turn,
+            delivery,
             cancel_intent: None,
             cancel_wire: CancelWireState::NotAttempted,
             cancel_attempts: 0,

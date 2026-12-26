@@ -118,11 +118,22 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         clock: Arc<dyn DriverClock>,
         _admission: DriverAdmission,
     ) -> Self {
+        Self::running(pump, transport, control, Some(lease), owner, clock)
+    }
+
+    pub(super) fn running(
+        pump: AdapterPump<H::Adapter, J, H::Resources>,
+        transport: H::Input,
+        control: H::Tree,
+        lease: Option<L>,
+        owner: RuntimeOwner,
+        clock: Arc<dyn DriverClock>,
+    ) -> Self {
         Self {
             pump,
             transport,
             control,
-            lease: Some(lease),
+            lease,
             owner,
             clock,
             state: DriverState::Running,

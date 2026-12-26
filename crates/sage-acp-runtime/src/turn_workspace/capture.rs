@@ -122,6 +122,21 @@ pub(super) async fn capture_with_limit(root: &Path, limit: u64) -> Option<Worksp
     capture_known_repository(root, limit).await
 }
 
+async fn list_files(root: &Path, command: &[&str], limit: usize) -> Option<Vec<u8>> {
+    let mut arguments = vec!["--no-literal-pathspecs"];
+    arguments.extend(command);
+    arguments.extend([
+        "--",
+        ".",
+        ":(exclude,icase)node_modules/**",
+        ":(exclude,icase)**/node_modules/**",
+        ":(exclude,icase).git/**",
+        ":(exclude,icase)**/.git/**",
+    ]);
+    let listed = run_git(root, &arguments, limit).await.ok()?;
+    (listed.succeeded() && !listed.stdout_truncated).then_some(listed.stdout)
+}
+
 async fn capture_known_repository(root: &Path, limit: u64) -> Option<WorkspaceMark> {
     let _permit = SNAPSHOTS.acquire().await.ok()?;
     let deadline = Instant::now() + CAPTURE_DEADLINE;
@@ -137,32 +152,20 @@ async fn capture_known_repository(root: &Path, limit: u64) -> Option<WorkspaceMa
     } else {
         let (head, index) = tokio::join!(
             history::read_head(root),
-            run_git(
+            list_files(
                 root,
                 &[
-                    "--no-literal-pathspecs",
                     "ls-files",
                     "--cached",
                     "--others",
                     "--exclude-standard",
                     "-z",
-                    "--",
-                    ".",
-                    ":(exclude,icase)node_modules/**",
-                    ":(exclude,icase)**/node_modules/**",
-                    ":(exclude,icase).git/**",
-                    ":(exclude,icase)**/.git/**",
                 ],
                 MAX_INDEX_BYTES,
             ),
         );
         let head = head?;
-        let index = index.ok()?;
-        if !index.succeeded() || index.stdout_truncated {
-            return None;
-        }
-        for (seen, path) in index
-            .stdout
+        for (seen, path) in index?
             .split(|byte| *byte == 0)
             .filter(|path| !path.is_empty())
             .enumerate()
@@ -177,30 +180,19 @@ async fn capture_known_repository(root: &Path, limit: u64) -> Option<WorkspaceMa
         }
         head
     };
-    let status = run_git(
+    let status = list_files(
         root,
         &[
-            "--no-literal-pathspecs",
             "status",
             "--porcelain=v1",
             "-z",
             "--untracked-files=all",
             "--no-renames",
-            "--",
-            ".",
-            ":(exclude,icase)node_modules/**",
-            ":(exclude,icase)**/node_modules/**",
-            ":(exclude,icase).git/**",
-            ":(exclude,icase)**/.git/**",
         ],
         MAX_STATUS_BYTES,
     )
-    .await
-    .ok()?;
-    if !status.succeeded() || status.stdout_truncated {
-        return None;
-    }
-    let mut mark = parse_mark(&anchor, &status.stdout, false)?;
+    .await?;
+    let mut mark = parse_mark(&anchor, &status, false)?;
     mark.head = Some(head);
     let current = Directory::root(root)?;
     mark.root_identity = Some(identity);

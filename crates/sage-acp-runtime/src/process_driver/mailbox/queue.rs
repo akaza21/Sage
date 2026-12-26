@@ -3,7 +3,7 @@ use sage_acp_core::{QueueError, ReservedQueue};
 use super::{ControlMessage, MailboxError};
 
 #[derive(Clone, Copy)]
-pub(super) enum ReceiveMode {
+pub(in crate::process_driver) enum ReceiveMode {
     All,
     Control,
     WriteObservation,

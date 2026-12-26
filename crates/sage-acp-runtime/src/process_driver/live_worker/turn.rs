@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::{HostError, HostPromptIntent, ProjectIntentAuthority};
 use sage_acp_core::HarnessAdapter;
+use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::super::{
     CompletedActivationDriverParts, CompletedDriverParts, DriverError, HarnessProcess,
@@ -12,15 +13,21 @@ use super::turn_write::{TurnAttempt, TurnStep, keep_active};
 use super::{
     FirstTurnWorkerContext, FirstTurnWorkerState,
     closing::{self, EndingSession},
+    halted,
 };
 
 #[path = "turn/prepare_error.rs"]
 mod prepare_error;
 
-fn validate_command_prompt(
-    adapter: &impl HarnessAdapter,
+fn admit_prompt(
     intent: &HostPromptIntent,
+    owner: &RuntimeOwner,
+    adapter: &impl HarnessAdapter,
+    ready: bool,
 ) -> Result<(), HostError> {
+    if intent.owner() != *owner {
+        return Err(HostError::Intent);
+    }
     let prompt = &intent.command.prompt;
     if let Some(refusal) = adapter.prompt_refusal(prompt, intent.access_mode) {
         return Err(HostError::PromptRefused(refusal));
@@ -31,7 +38,11 @@ fn validate_command_prompt(
             .validate(revision, prompt.as_str())
             .map_err(|_| HostError::Intent)?;
     }
-    Ok(())
+    if ready {
+        Ok(())
+    } else {
+        Err(HostError::Capacity)
+    }
 }
 
 pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthority>(
@@ -42,16 +53,11 @@ pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthor
     let (command, responder) = envelope.into_parts();
     match command {
         WorkerCommand::PreparePrompt(intent) => {
-            if intent.owner() != context.owner {
-                responder.respond(Err(HostError::Intent));
-                return FirstTurnWorkerState::Reusable(parts);
-            }
-            if let Err(error) = validate_command_prompt(&parts.completed.adapter, &intent) {
+            let ready = parts.completed.ready_to_bind() && !parts.turn_started();
+            if let Err(error) =
+                admit_prompt(&intent, &context.owner, &parts.completed.adapter, ready)
+            {
                 responder.respond(Err(error));
-                return FirstTurnWorkerState::Reusable(parts);
-            }
-            if !parts.completed.ready_to_bind() || parts.turn_started() {
-                responder.respond(Err(HostError::Capacity));
                 return FirstTurnWorkerState::Reusable(parts);
             }
             let prompt = intent.command.prompt.clone();
@@ -71,7 +77,7 @@ pub(super) async fn handle_reusable<H: HarnessProcess, Auth: ProjectIntentAuthor
                         intent.access_mode,
                     )))
                 }
-                Err(failure) => prepare_error::settle_next(failure, responder),
+                Err(failure) => prepare_error::settle_next(*failure, responder),
             }
         }
         WorkerCommand::AcceptLatestCompleted => {
@@ -96,16 +102,9 @@ pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>
     let (command, responder) = envelope.into_parts();
     match command {
         WorkerCommand::PreparePrompt(intent) => {
-            if intent.owner() != context.owner {
-                responder.respond(Err(HostError::Intent));
-                return FirstTurnWorkerState::Idle(parts);
-            }
-            if let Err(error) = validate_command_prompt(&parts.parts.adapter, &intent) {
+            let ready = parts.ready_to_bind() && !parts.parts.turn_started();
+            if let Err(error) = admit_prompt(&intent, &context.owner, &parts.parts.adapter, ready) {
                 responder.respond(Err(error));
-                return FirstTurnWorkerState::Idle(parts);
-            }
-            if !parts.ready_to_bind() || parts.parts.turn_started() {
-                responder.respond(Err(HostError::Capacity));
                 return FirstTurnWorkerState::Idle(parts);
             }
             let prompt = intent.command.prompt.clone();
@@ -125,7 +124,10 @@ pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>
                         access_mode: intent.access_mode,
                     }
                 }
-                Err(failure) => prepare_error::settle_first(*failure, responder),
+                Err(failure) => {
+                    responder.respond(Err(HostError::RecoveryRequired));
+                    halted("first-turn-prepare", *failure)
+                }
             }
         }
         WorkerCommand::BeginClose(command) if command.owner == context.owner => {

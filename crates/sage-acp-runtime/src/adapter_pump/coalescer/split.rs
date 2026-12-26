@@ -6,10 +6,7 @@ use crate::adapter_pump::{
     error::AdapterPumpError, events::DurableAdapterEvent, payload::finalize_event_payload,
 };
 
-/// Conservative batch header overhead matching `adapter_store_journal::command::preflight`.
 const BATCH_HEADER_OVERHEAD_BYTES: usize = 4 * 1024;
-/// Conservative per-fact retained overhead covering `AdapterInboundEvent` size,
-/// scope strings, item ids, and digest fields in `command::preflight`.
 const PER_FACT_OVERHEAD_BYTES: usize =
     std::mem::size_of::<sage_acp_store::AdapterInboundEvent>() + 1_024;
 

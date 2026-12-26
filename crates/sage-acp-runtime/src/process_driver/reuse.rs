@@ -116,21 +116,14 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> CompletedDriv
         >,
     ) -> BindTurnResult<H, J, L> {
         match bind(self.completed) {
-            Ok(pump) => Ok(ProcessAdapterDriver {
+            Ok(pump) => Ok(ProcessAdapterDriver::running(
                 pump,
-                transport: self.transport,
-                control: self.control,
-                lease: self.lease,
-                owner: self.owner,
-                clock: self.clock,
-                state: DriverState::Running,
-                delivery_unknown: false,
-                durable_mutation_unknown: false,
-                teardown_detail: None,
-                harness_error: None,
-                stderr_watermark: None,
-                pending_exit: None,
-            }),
+                self.transport,
+                self.control,
+                self.lease,
+                self.owner,
+                self.clock,
+            )),
             Err(error) => {
                 (self.completed, _) = *error;
                 Err(Box::new(RebindFailure {

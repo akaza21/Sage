@@ -1,5 +1,6 @@
 mod diagnostic;
 
+use crate::process_driver::mailbox::ReceiveMode;
 use crate::{AdapterBatchJournal, AdapterPumpError, NonfatalRefusal};
 
 use super::{DriverStep, ProcessAdapterDriver};
@@ -81,12 +82,14 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         .into_iter()
         .flatten()
         .min();
-        let message = if self.pump.next_turn_started() {
-            mailbox.wait_control_until(deadline, self.clock.as_ref())
+        let mode = if self.pump.next_turn_started() {
+            ReceiveMode::Control
         } else {
-            mailbox.wait_next_until(deadline, self.clock.as_ref())
-        }
-        .map_err(DriverError::Mailbox)?;
+            ReceiveMode::All
+        };
+        let message = mailbox
+            .wait_until(mode, deadline, self.clock.as_ref())
+            .map_err(DriverError::Mailbox)?;
         match message {
             Some(message) => {
                 let now_millis = self.clock.now_millis();

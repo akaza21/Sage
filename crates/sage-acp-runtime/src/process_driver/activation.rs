@@ -1,4 +1,5 @@
 use crate::CoordinatorActivationJournal;
+use crate::process_driver::mailbox::ReceiveMode;
 use std::sync::Arc;
 
 mod diagnostic;
@@ -126,7 +127,11 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
         self.ensure_running()?;
         self.settle_due_exit(self.clock.now_millis())?;
         let message = mailbox
-            .wait_next_until(self.pending_exit_deadline_millis(), self.clock.as_ref())
+            .wait_until(
+                ReceiveMode::All,
+                self.pending_exit_deadline_millis(),
+                self.clock.as_ref(),
+            )
             .map_err(|_| ActivationDriverError::Mailbox)?
             .ok_or_else(|| {
                 self.settle_due_exit(self.clock.now_millis())
