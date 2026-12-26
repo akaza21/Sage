@@ -1,30 +1,67 @@
 //! Wire `GitOpRequest` dispatch handler.
 
-use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
+use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::rpc::{GitOpRequest, GitOpResponse, HostRpcError, WireGitDiffScope};
 use sage_repo_state::RefreshReason;
 
+use crate::dispatch_workspace::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
+
+pub(crate) struct CloneAbortGuard {
+    engine: Arc<LocalHostEngine>,
+    clone_id: Option<String>,
+}
+
+impl CloneAbortGuard {
+    pub(crate) fn for_request(engine: Arc<LocalHostEngine>, req: &GitOpRequest) -> Self {
+        let clone_id = match req {
+            GitOpRequest::Clone { clone_id, .. } => clone_id.clone(),
+            _ => None,
+        };
+        Self { engine, clone_id }
+    }
+
+    pub(crate) fn disarm(&mut self) {
+        self.clone_id = None;
+    }
+}
+
+impl Drop for CloneAbortGuard {
+    fn drop(&mut self) {
+        if let Some(id) = self.clone_id.take() {
+            self.engine.cancel_clone_by_id(&id);
+        }
+    }
+}
 
 pub(crate) fn handle_git_op(
     engine: &LocalHostEngine,
     req: GitOpRequest,
 ) -> Result<GitOpResponse, HostRpcError> {
     match req {
-        GitOpRequest::Status { project_id } => {
-            let status = engine
-                .block_on_tokio(
-                    engine
-                        .repo_state()
-                        .refresh_and_wait(&project_id, RefreshReason::UserRefresh),
-                )
+        GitOpRequest::Status {
+            project_id,
+            refresh,
+        } => {
+            let cached = (!refresh)
+                .then(|| engine.repo_state().snapshot(&project_id))
+                .flatten();
+            let status = cached
+                .or_else(|| {
+                    engine.block_on_tokio(
+                        engine
+                            .repo_state()
+                            .refresh_and_wait(&project_id, RefreshReason::UserRefresh),
+                    )
+                })
                 .or_else(|| engine.repo_state().snapshot(&project_id))
                 .map(|s| s.status.clone())
                 .ok_or_else(|| HostRpcError::NotFound {
@@ -74,6 +111,35 @@ pub(crate) fn handle_git_op(
             &resources,
             GitFileMutationAction::Discard,
         ),
+        GitOpRequest::DiscardShown {
+            project_id,
+            shown,
+            scope,
+        } => {
+            engine
+                .git_discard_shown_file(&project_id, &shown, scope.map(map_diff_scope))
+                .map_err(map_app_error)?;
+            Ok(GitOpResponse::Ack)
+        }
+        GitOpRequest::ChangeAll {
+            project_id,
+            root_id,
+            action,
+        } => {
+            let count = engine
+                .git_change_all(&project_id, &root_id, action)
+                .map_err(map_app_error)?;
+            Ok(GitOpResponse::Count { count })
+        }
+        GitOpRequest::StageAllToCommit {
+            project_id,
+            root_id,
+        } => {
+            let count = engine
+                .git_stage_all_to_commit(&project_id, &root_id)
+                .map_err(map_app_error)?;
+            Ok(GitOpResponse::Count { count })
+        }
         GitOpRequest::Commit {
             project_id,
             root_id,
@@ -81,8 +147,12 @@ pub(crate) fn handle_git_op(
             amend_sha,
         } => {
             match amend_sha {
-                Some(sha) => engine.git_amend(&project_id, &root_id, &sha, Some(&message)),
-                None => engine.git_commit(&project_id, &root_id, &message),
+                Some(sha) => engine.git_amend(&project_id, &root_id, &sha, message.as_deref()),
+                None => engine.git_commit(
+                    &project_id,
+                    &root_id,
+                    message.as_deref().unwrap_or_default(),
+                ),
             }
             .map_err(map_app_error)?;
             Ok(GitOpResponse::Ack)
@@ -111,9 +181,10 @@ pub(crate) fn handle_git_op(
             root_id,
             name,
             checkout: _,
+            from,
         } => {
             engine
-                .git_create_branch(&project_id, &root_id, &name, None)
+                .git_create_branch(&project_id, &root_id, &name, from.as_deref())
                 .map_err(map_app_error)?;
             Ok(GitOpResponse::Ack)
         }
@@ -130,9 +201,10 @@ pub(crate) fn handle_git_op(
         GitOpRequest::Fetch {
             project_id,
             root_id,
+            remote,
         } => {
             engine
-                .git_fetch_remote(&project_id, &root_id, "origin")
+                .git_fetch_remote(&project_id, &root_id, &remote)
                 .map_err(map_app_error)?;
             Ok(GitOpResponse::Ack)
         }
@@ -148,9 +220,20 @@ pub(crate) fn handle_git_op(
         GitOpRequest::Push {
             project_id,
             root_id,
+            remote,
         } => {
             engine
-                .git_push_remote(&project_id, &root_id, "origin")
+                .git_push_remote(&project_id, &root_id, &remote)
+                .map_err(map_app_error)?;
+            Ok(GitOpResponse::Ack)
+        }
+        GitOpRequest::Sync {
+            project_id,
+            root_id,
+            remote,
+        } => {
+            engine
+                .git_sync_remote(&project_id, &root_id, &remote)
                 .map_err(map_app_error)?;
             Ok(GitOpResponse::Ack)
         }
@@ -176,22 +259,60 @@ pub(crate) fn handle_git_op(
                 .collect();
             Ok(GitOpResponse::Worktrees { worktrees_json })
         }
-        GitOpRequest::Clone { url, parent_dir } => {
+        GitOpRequest::Clone {
+            url,
+            parent_dir,
+            clone_id,
+        } => {
+            let parent_path = expand_remote_path(parent_dir.as_str())?;
+            let progress_engine = engine.clone();
+            let progress_id = clone_id.clone();
+            let last_sent = Arc::new(Mutex::new(Option::<Instant>::None));
             let path = engine
-                .clone_repository(
+                .clone_repository_named(
+                    clone_id,
                     &url,
-                    Path::new(parent_dir.as_str()),
+                    &parent_path,
                     Arc::new(AtomicBool::new(false)),
-                    |_| {},
+                    move |line| {
+                        let Some(id) = progress_id.as_ref() else {
+                            return;
+                        };
+                        let now = Instant::now();
+                        let should_emit = {
+                            let mut guard = last_sent
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if guard
+                                .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(120))
+                            {
+                                *guard = Some(now);
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if should_emit {
+                            progress_engine.emit(HostEvent::CloneProgress {
+                                clone_id: id.clone(),
+                                line: line.trim_start_matches("remote: ").to_owned(),
+                            });
+                        }
+                    },
                 )
                 .map_err(map_app_error)?;
+            let clean = sage_core::win32_path::simplified(&path);
             let cloned_path =
-                RemotePath::new(path.to_string_lossy().into_owned()).map_err(|err| {
+                RemotePath::new(clean.to_string_lossy().into_owned()).map_err(|err| {
                     HostRpcError::InvalidRequest {
                         message: err.to_string(),
                     }
                 })?;
             Ok(GitOpResponse::Clone { cloned_path })
+        }
+        GitOpRequest::CancelClone { clone_id } => {
+            engine.cancel_clone_by_id(&clone_id);
+            Ok(GitOpResponse::Ack)
         }
     }
 }
@@ -203,12 +324,12 @@ fn mutate_wire_resources(
     action: GitFileMutationAction,
 ) -> Result<GitOpResponse, HostRpcError> {
     let Some(first) = resources.first() else {
-        return Ok(GitOpResponse::Ack);
+        return Ok(GitOpResponse::Count { count: 0 });
     };
-    engine
+    let count = engine
         .git_change_files(project_id, &first.root_id, resources, action)
         .map_err(map_app_error)?;
-    Ok(GitOpResponse::Ack)
+    Ok(GitOpResponse::Count { count })
 }
 
 fn map_diff_scope(scope: WireGitDiffScope) -> GitDiffScope {

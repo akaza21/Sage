@@ -107,7 +107,7 @@ impl WorkbenchState {
                 } = event
             {
                 if self.active_repo_project().as_deref() == Some(pid.as_str()) {
-                    self.refresh_repo_state(pid, sage_repo_state::RefreshReason::FileWatch);
+                    self.runtime.fetch_remote_repo_state_cached(host_id, pid);
                 }
                 return;
             }

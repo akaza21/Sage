@@ -59,6 +59,7 @@ fn host_replaced_by_newer(event: &HostEvent) -> Option<[Option<String>; 2]> {
         | HostEvent::PinnedAppsChanged
         | HostEvent::QuotaUpdated(_)
         | HostEvent::RemotePortsChanged { .. } => Some([None, None]),
+        HostEvent::CloneProgress { clone_id, .. } => Some([Some(clone_id.clone()), None]),
         HostEvent::OpenRequestsChanged
         | HostEvent::ArtifactsNotice(_)
         | HostEvent::HarnessRefreshFinished { .. }

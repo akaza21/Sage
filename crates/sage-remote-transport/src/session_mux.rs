@@ -26,8 +26,23 @@ pub use crate::session_wire::SessionConfig;
 const CONTROL_RPC_DEADLINE: Duration = Duration::from_secs(30);
 const REPLY_RPC_DEADLINE: Duration = Duration::from_secs(30);
 const DATA_RPC_DEADLINE: Duration = Duration::from_secs(60);
+const LONG_GIT_RPC_DEADLINE: Duration = Duration::from_secs(600);
 
-fn rpc_deadline(lane: RpcLane) -> Duration {
+fn rpc_deadline(lane: RpcLane, req: &HostRequest) -> Duration {
+    use sage_host_protocol::rpc::GitOpRequest;
+    if matches!(
+        req,
+        HostRequest::GitOp(
+            GitOpRequest::Clone { .. }
+                | GitOpRequest::Fetch { .. }
+                | GitOpRequest::Pull { .. }
+                | GitOpRequest::Push { .. }
+                | GitOpRequest::Sync { .. }
+                | GitOpRequest::Commit { .. }
+        )
+    ) {
+        return LONG_GIT_RPC_DEADLINE;
+    }
     match lane {
         RpcLane::Control => CONTROL_RPC_DEADLINE,
         RpcLane::Reply => REPLY_RPC_DEADLINE,
@@ -291,6 +306,7 @@ impl HostBackend for RemoteHostSession {
                 });
             }
             let lane = lane_for_request(&req);
+            let deadline = rpc_deadline(lane, &req);
             let frame = WireFrame::RpcRequest {
                 req_id,
                 lane,
@@ -307,7 +323,6 @@ impl HostBackend for RemoteHostSession {
                 });
             }
             guard.mark_sent();
-            let deadline = rpc_deadline(lane);
             let wait_res = if tokio::runtime::Handle::try_current().is_ok() {
                 tokio::time::timeout(deadline, rx).await
             } else {

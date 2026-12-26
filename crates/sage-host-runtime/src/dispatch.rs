@@ -1,6 +1,5 @@
 //! Typed `HostRequest` -> `HostResponse` dispatch entrypoint.
 
-use std::path::Path;
 use std::sync::{Arc, PoisonError};
 
 use sage_acp_protocol::contract::SageProjectId;
@@ -9,7 +8,8 @@ use sage_host_protocol::rpc::{
     WireTurnStatus,
 };
 
-use crate::git_wire::handle_git_op;
+use crate::dispatch_workspace::expand_remote_path;
+use crate::git_wire::{CloneAbortGuard, handle_git_op};
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 impl LocalHostEngine {
@@ -97,9 +97,8 @@ impl LocalHostEngine {
                 Ok(HostResponse::Ack)
             }
             HostRequest::CreateProject { folder } => {
-                let snap = self
-                    .create_project(Path::new(folder.as_str()))
-                    .map_err(map_app_error)?;
+                let path = expand_remote_path(folder.as_str())?;
+                let snap = self.create_project(&path).map_err(map_app_error)?;
                 Ok(HostResponse::Bootstrap(Box::new(snap)))
             }
             HostRequest::SwitchProject { target_project_id } => {
@@ -109,8 +108,9 @@ impl LocalHostEngine {
                 Ok(HostResponse::Bootstrap(Box::new(snap)))
             }
             HostRequest::AddProjectRoot { project_id, folder } => {
+                let path = expand_remote_path(folder.as_str())?;
                 let summary = self
-                    .add_project_root(&project_id, Path::new(folder.as_str()))
+                    .add_project_root(&project_id, &path)
                     .map_err(map_app_error)?;
                 Ok(HostResponse::ProjectSummary(summary))
             }
@@ -292,12 +292,14 @@ impl LocalHostEngine {
                 Ok(HostResponse::WorkspaceOp(self.handle_workspace_op(op)?))
             }
             HostRequest::GitOp(op) => {
+                let mut abort_guard = CloneAbortGuard::for_request(Arc::clone(self), &op);
                 let engine = Arc::clone(self);
                 let resp = tokio::task::spawn_blocking(move || handle_git_op(&engine, op))
                     .await
                     .map_err(|e| HostRpcError::InvalidRequest {
                         message: format!("git task failed: {e}"),
                     })??;
+                abort_guard.disarm();
                 Ok(HostResponse::GitOp(resp))
             }
             HostRequest::TerminalOp(op) => {

@@ -22,21 +22,30 @@ pub(super) fn remote_unsupported(feature: &str) -> AppError {
     ))
 }
 
-fn join_rel(parent: &str, name: &str) -> String {
-    let trimmed = name.trim_matches(['/', '\\']);
+fn validate_entry_name(name: &str) -> AppResult<&str> {
+    if name.contains(['/', '\\']) || name.is_empty() || name == "." || name == ".." {
+        return Err(AppError::InvalidRequest(
+            "Choose a single file or folder name without slashes.".into(),
+        ));
+    }
+    Ok(name)
+}
+
+fn join_rel(parent: &str, name: &str) -> AppResult<String> {
+    let valid = validate_entry_name(name)?;
     if parent.is_empty() {
-        trimmed.to_owned()
+        Ok(valid.to_owned())
     } else {
-        format!("{}/{trimmed}", parent.trim_end_matches('/'))
+        Ok(format!("{}/{valid}", parent.trim_end_matches('/')))
     }
 }
 
-fn sibling_rel(current: &str, new_name: &str) -> String {
-    let trimmed = new_name.trim_matches(['/', '\\']);
-    match current.rsplit_once('/') {
-        Some((dir, _)) if !dir.is_empty() => format!("{dir}/{trimmed}"),
-        _ => trimmed.to_owned(),
-    }
+fn sibling_rel(current: &str, new_name: &str) -> AppResult<String> {
+    let valid = validate_entry_name(new_name)?;
+    Ok(match current.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => format!("{dir}/{valid}"),
+        _ => valid.to_owned(),
+    })
 }
 
 impl BackendRuntime {
@@ -197,9 +206,18 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<DocumentVersion> {
-        Ok(self
-            .remote_open_editor_document(host_id, project_id, resource)?
-            .base)
+        match self.remote_workspace_op(
+            host_id,
+            WorkspaceOpRequest::EditorFileOnDisk {
+                project_id: project_id.to_owned(),
+                resource: resource.clone(),
+            },
+        )? {
+            WorkspaceOpResponse::DocumentVersion(ver) => Ok(ver),
+            _ => Err(AppError::InvalidRequest(
+                "unexpected EditorFileOnDisk response".into(),
+            )),
+        }
     }
 
     pub(super) fn remote_save_editor_document(
@@ -207,12 +225,14 @@ impl BackendRuntime {
         host_id: HostId,
         project_id: &str,
         request: BufferSnapshotRequest,
+        as_typed: bool,
     ) -> AppResult<EditorSaveResult> {
         match self.remote_workspace_op(
             host_id,
             WorkspaceOpRequest::EditorSave {
                 project_id: project_id.to_owned(),
                 request,
+                as_typed,
             },
         )? {
             WorkspaceOpResponse::EditorSave(saved) => {
@@ -223,6 +243,45 @@ impl BackendRuntime {
                 "unexpected EditorSave response".into(),
             )),
         }
+    }
+
+    pub(super) fn remote_save_editor_text_as(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        request: BufferRebaseRequest,
+    ) -> AppResult<EditorSaveResult> {
+        match self.remote_workspace_op(
+            host_id,
+            WorkspaceOpRequest::EditorSaveAs {
+                project_id: project_id.to_owned(),
+                request,
+            },
+        )? {
+            WorkspaceOpResponse::EditorSave(saved) => {
+                self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
+                Ok(saved)
+            }
+            _ => Err(AppError::InvalidRequest(
+                "unexpected EditorSaveAs response".into(),
+            )),
+        }
+    }
+
+    pub(super) fn remote_check_folder_can_be_trashed(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<()> {
+        let _ = self.remote_workspace_op(
+            host_id,
+            WorkspaceOpRequest::CheckFolderCanBeTrashed {
+                project_id: project_id.to_owned(),
+                resource: resource.clone(),
+            },
+        )?;
+        Ok(())
     }
 
     pub(super) fn remote_rebase_editor_document(
@@ -258,7 +317,7 @@ impl BackendRuntime {
     ) -> AppResult<ResourceRef> {
         let created = ResourceRef {
             root_id: parent.root_id.clone(),
-            relative_path: join_rel(&parent.relative_path, name),
+            relative_path: join_rel(&parent.relative_path, name)?,
         };
         let _ = self.remote_workspace_op(
             host_id,
@@ -281,7 +340,7 @@ impl BackendRuntime {
     ) -> AppResult<ResourceRef> {
         let to = ResourceRef {
             root_id: resource.root_id.clone(),
-            relative_path: sibling_rel(&resource.relative_path, new_name),
+            relative_path: sibling_rel(&resource.relative_path, new_name)?,
         };
         let _ = self.remote_workspace_op(
             host_id,

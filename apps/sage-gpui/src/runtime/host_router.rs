@@ -317,6 +317,7 @@ impl BackendRuntime {
             HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorSave {
                 project_id: project_id.to_owned(),
                 request: req,
+                as_typed: false,
             }),
         )
         .map_err(|e| e.to_string())?;

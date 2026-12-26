@@ -127,7 +127,7 @@ impl BackendRuntime {
     ) -> AppResult<EditorSaveResult> {
         match self.host_for_project(project_id) {
             HostId::Local => self.inner.engine.save_editor_document(project_id, request),
-            host => self.remote_save_editor_document(host, project_id, request),
+            host => self.remote_save_editor_document(host, project_id, request, false),
         }
     }
 
@@ -141,7 +141,7 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .save_editor_text_as_typed(project_id, request),
-            host => self.remote_save_editor_document(host, project_id, request),
+            host => self.remote_save_editor_document(host, project_id, request, true),
         }
     }
 
@@ -249,12 +249,13 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Ok(());
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .check_folder_can_be_trashed(project_id, resource),
+            host => self.remote_check_folder_can_be_trashed(host, project_id, resource),
         }
-        self.inner
-            .engine
-            .check_folder_can_be_trashed(project_id, resource)
     }
 
     pub fn git_resolve_conflict(
@@ -333,7 +334,7 @@ impl BackendRuntime {
     ) -> AppResult<EditorSaveResult> {
         match self.host_for_project(project_id) {
             HostId::Local => self.inner.engine.save_editor_text_as(project_id, request),
-            host => self.remote_rebase_editor_document(host, project_id, request),
+            host => self.remote_save_editor_text_as(host, project_id, request),
         }
     }
 

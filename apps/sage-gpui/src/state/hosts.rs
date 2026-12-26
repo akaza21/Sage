@@ -132,6 +132,7 @@ pub struct HostRegistryState {
     pub open_add_host_form: bool,
     pub auto_connect_started: bool,
     pub remote_folder_picker: Option<super::RemoteFolderPickerRequest>,
+    pub remote_clone_toasts: HashMap<String, (u64, String)>,
     pub workspaces: HostWorkspaceMap,
 }
 
@@ -163,6 +164,7 @@ impl HostRegistryState {
             open_add_host_form: false,
             auto_connect_started: false,
             remote_folder_picker: None,
+            remote_clone_toasts: HashMap::new(),
             workspaces: HostWorkspaceMap::default(),
         }
     }

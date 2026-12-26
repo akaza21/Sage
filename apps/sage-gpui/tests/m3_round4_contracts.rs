@@ -12,11 +12,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use gpui::{AppContext as _, TestAppContext};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::editor::{BufferSnapshotRequest, TextEncoding};
+use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
@@ -39,7 +41,7 @@ use sage_workbench_store::{
 use sage_workspace::search::{SearchControl, WorkspaceSearchOptions};
 use uuid::Uuid;
 
-use sage_gpui::runtime::{BackendRuntime, friendly_connect_error};
+use sage_gpui::runtime::{BackendRuntime, FileQuery, friendly_connect_error};
 use sage_gpui::state::{ActiveOverlay, WorkbenchState, prompt_open_project_folder};
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -95,12 +97,14 @@ fn sample_record(iid: HostInstanceId, name: &str) -> RemoteHostRecord {
 struct RealEngineConnector {
     engine: Arc<LocalHostEngine>,
     host_name: String,
+    status_calls: Arc<AtomicUsize>,
 }
 
 impl TransportConnector for RealEngineConnector {
     fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
         let engine = Arc::clone(&self.engine);
         let host_name = self.host_name.clone();
+        let status_calls = Arc::clone(&self.status_calls);
         Box::pin(async move {
             let (client_io, server_io) = tokio::io::duplex(256 * 1024);
             let (client_read, client_write) = tokio::io::split(client_io);
@@ -146,6 +150,14 @@ impl TransportConnector for RealEngineConnector {
                         WireFrame::RpcRequest {
                             req_id, payload, ..
                         } => {
+                            if matches!(
+                                payload,
+                                HostRequest::GitOp(
+                                    sage_host_protocol::rpc::GitOpRequest::Status { .. }
+                                )
+                            ) {
+                                status_calls.fetch_add(1, Ordering::SeqCst);
+                            }
                             let res = engine.dispatch(&client_id, payload).await;
                             let reply = WireFrame::RpcResponse {
                                 req_id,
@@ -213,6 +225,7 @@ fn gpui_cx_spawn_session_call_does_not_panic_without_tokio_reactor(cx: &mut Test
     let conn = Arc::new(RealEngineConnector {
         engine: Arc::clone(&remote_engine),
         host_name: "ubuntu-dev".into(),
+        status_calls: Arc::new(AtomicUsize::new(0)),
     });
     let session = local_rt
         .tokio_handle()
@@ -268,6 +281,7 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
     fs::create_dir_all(&repo_dir).expect("create repo dir");
     fs::write(repo_dir.join("hello.txt"), "alpha line\n").expect("write hello.txt");
     run_git(&repo_dir, &["init"]);
+    run_git(&repo_dir, &["checkout", "-B", "main"]);
     run_git(&repo_dir, &["config", "user.email", "sage@example.com"]);
     run_git(&repo_dir, &["config", "user.name", "Sage Test"]);
     run_git(&repo_dir, &["add", "hello.txt"]);
@@ -292,22 +306,29 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
     let remote = HostId::Remote(iid);
     let rec = sample_record(iid, "Ubuntu Box");
     local_rt.upsert_remote_host(rec.clone()).expect("upsert");
+    let status_calls = Arc::new(AtomicUsize::new(0));
     let conn = Arc::new(RealEngineConnector {
         engine: Arc::clone(&remote_engine),
         host_name: "ubuntu-box".into(),
+        status_calls: Arc::clone(&status_calls),
     });
     local_rt
         .tokio_handle()
         .block_on(local_rt.connect_test_remote_session(rec, conn))
         .expect("connect");
 
-    // 1. Remote directory browsing (`RC 5062632714`).
+    // 1. Remote directory browsing (`RC 5062632714`, `5063053330`).
     let parent_rp = RemotePath::new(repo_parent.to_string_lossy().into_owned()).unwrap();
     let (cur, _parent, dirs) = local_rt
         .tokio_handle()
         .block_on(local_rt.list_remote_dirs_on_host(remote, Some(parent_rp)))
         .expect("list_remote_dirs_on_host");
     assert!(!cur.as_str().is_empty());
+    assert!(
+        !cur.as_str().starts_with(r"\\?\"),
+        "remote dir path must not expose Windows verbatim prefix: {}",
+        cur.as_str()
+    );
     assert!(
         dirs.iter().any(|d| d.name == "demo-repo"),
         "expected demo-repo in {dirs:?}"
@@ -375,7 +396,7 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
     // 6. Remote Git status, diff, stage, and commit.
     let status = local_rt
         .tokio_handle()
-        .block_on(local_rt.fetch_remote_repo_status(remote, &pid))
+        .block_on(local_rt.fetch_remote_repo_status(remote, &pid, true))
         .expect("remote git status");
     assert!(status.roots.iter().any(|r| r.state == "repository"));
 
@@ -427,6 +448,228 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
             .any(|h| h.install_state == "detecting"),
         "daemon must finish startup harness discovery"
     );
+
+    // 9. Round-5 contracts: UTF-8/indent/long-line/regex search `preview_match` (`5063053297`),
+    //    multi-pattern include globs (`5063053320`), remote `find_files` (`5063053322`),
+    //    `keep_unsaved_text` error (`5063053303`), `DiscardShown` stale-diff refusal (`5063053307`),
+    //    amend without new message (`5063053317`), non-origin push + create_branch `from` (`5063053308`),
+    //    `git_change_all` with conflict (`5063053314`), and bounded `RepoStateChanged` -> `Status` (`5063053301`).
+    let first_oid = run_git(&repo_dir, &["rev-parse", "HEAD~1"]);
+    let head_oid = run_git(&repo_dir, &["rev-parse", "HEAD"]);
+    let long_prefix = "x".repeat(220);
+    fs::write(
+        repo_dir.join("utf8.rs"),
+        format!("日本語 needle\n    indented needle here\n{long_prefix} needle tail\n"),
+    )
+    .unwrap();
+    let (hits, _) = local_rt
+        .search_workspace(
+            &pid,
+            "nee[a-z]+e",
+            &WorkspaceSearchOptions {
+                use_regex: true,
+                include_patterns: vec!["*.rs".into(), "*.txt".into()],
+                ..Default::default()
+            },
+            &SearchControl::default(),
+        )
+        .expect("remote regex + multi-glob search");
+    assert!(
+        hits.iter().any(|h| h.resource.relative_path == "utf8.rs")
+            && hits.iter().any(|h| h.resource.relative_path == "hello.txt"),
+        "expected hits across both *.rs and *.txt, got {hits:?}"
+    );
+    for hit in &hits {
+        assert!(
+            hit.preview.is_char_boundary(hit.preview_match.start)
+                && hit.preview.is_char_boundary(hit.preview_match.end),
+            "invalid char boundary in {:?}",
+            hit
+        );
+        assert_eq!(
+            &hit.preview[hit.preview_match.clone()],
+            "needle",
+            "wrong preview_match slice in {:?}",
+            hit
+        );
+    }
+
+    let found = local_rt
+        .find_files(
+            &pid,
+            &FileQuery {
+                text: "hltx".into(),
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .expect("remote find_files");
+    match found {
+        sage_workspace::path_index::query::Outcome::Ready { results, .. } => {
+            assert!(
+                results.iter().any(|r| r.relative_path == "hello.txt"),
+                "expected fuzzy subsequence match for hello.txt, got {results:?}"
+            );
+        }
+        sage_workspace::path_index::query::Outcome::Superseded => {
+            panic!("expected Ready outcome from remote find_files, got Superseded")
+        }
+    }
+
+    let unsaved_err = local_rt.keep_unsaved_text(
+        &pid,
+        BufferSnapshotRequest {
+            resource: res.clone(),
+            base: local_rt
+                .editor_file_on_disk(&pid, &res)
+                .expect("remote editor_file_on_disk"),
+            line_ending: "lf".into(),
+            encoding: TextEncoding::default(),
+            content: "draft".into(),
+            revision: 1,
+        },
+        &AtomicU64::new(1),
+    );
+    assert!(
+        unsaved_err.is_err(),
+        "remote keep_unsaved_text must return Err instead of silently claiming kept"
+    );
+
+    // DiscardShown refuses when file changed after diff was shown.
+    fs::write(
+        repo_dir.join("hello.txt"),
+        "alpha line\nbeta needle\nshown change\n",
+    )
+    .unwrap();
+    let shown_diff = local_rt.git_file_diff(&pid, &res).expect("shown diff");
+    fs::write(
+        repo_dir.join("hello.txt"),
+        "alpha line\nbeta needle\nshown change\nunseen agent edit\n",
+    )
+    .unwrap();
+    let discard_err = local_rt
+        .git_discard_shown_file(&pid, &shown_diff, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        discard_err.contains("changed since its changes were shown"),
+        "expected stale diff refusal, got: {discard_err}"
+    );
+    assert!(
+        fs::read_to_string(repo_dir.join("hello.txt"))
+            .unwrap()
+            .contains("unseen agent edit"),
+        "unseen edit must survive refused DiscardShown"
+    );
+
+    // Amend without new message preserves commit subject.
+    local_rt.git_stage(&pid, &res).expect("stage for amend");
+    local_rt
+        .git_amend(&pid, &root_id, &head_oid, None)
+        .expect("remote git_amend with None message");
+    assert_eq!(
+        run_git(&repo_dir, &["log", "-1", "--pretty=%s"]),
+        "remote commit test"
+    );
+
+    // Push to non-origin remote `fork` leaves `origin` untouched; create_branch respects `from`.
+    let origin_bare = repo_parent.join("origin.git");
+    let fork_bare = repo_parent.join("fork.git");
+    fs::create_dir_all(&origin_bare).unwrap();
+    fs::create_dir_all(&fork_bare).unwrap();
+    run_git(&origin_bare, &["init", "--bare"]);
+    run_git(&fork_bare, &["init", "--bare"]);
+    run_git(
+        &repo_dir,
+        &["remote", "add", "origin", &origin_bare.to_string_lossy()],
+    );
+    run_git(
+        &repo_dir,
+        &["remote", "add", "fork", &fork_bare.to_string_lossy()],
+    );
+    local_rt
+        .git_push_remote(&pid, &root_id, "fork")
+        .expect("remote push to fork");
+    assert!(
+        !run_git(&fork_bare, &["for-each-ref"]).is_empty(),
+        "fork remote must receive pushed branch"
+    );
+    assert!(
+        run_git(&origin_bare, &["for-each-ref"]).is_empty(),
+        "origin remote must remain untouched when pushing to fork"
+    );
+    run_git(&repo_dir, &["branch", "base-branch", &first_oid]);
+    local_rt
+        .git_create_branch(&pid, &root_id, "from-first", Some("base-branch"))
+        .expect("remote create_branch with from");
+    assert_eq!(run_git(&repo_dir, &["rev-parse", "HEAD"]), first_oid);
+    local_rt
+        .git_checkout_branch(&pid, &root_id, "main")
+        .expect("checkout main");
+
+    // Stage all stages clean untracked file while leaving a conflicted file alone (`5063053314`).
+    run_git(&repo_dir, &["checkout", "-b", "side", &first_oid]);
+    fs::write(repo_dir.join("hello.txt"), "side branch content\n").unwrap();
+    run_git(&repo_dir, &["add", "hello.txt"]);
+    run_git(&repo_dir, &["commit", "-m", "side"]);
+    run_git(&repo_dir, &["checkout", "main"]);
+    let merge = Command::new("git")
+        .args(["merge", "side"])
+        .current_dir(&repo_dir)
+        .output()
+        .expect("git merge conflict");
+    assert!(!merge.status.success(), "expected merge conflict");
+    fs::write(repo_dir.join("new_ok.txt"), "stage me\n").unwrap();
+    let left_out = local_rt
+        .git_change_all(&pid, &root_id, GitFileMutationAction::Stage)
+        .expect("remote git_change_all stage with conflict");
+    assert_eq!(left_out, 0, "no symlinked files should be left out");
+    let porcelain = run_git(&repo_dir, &["status", "--porcelain"]);
+    assert!(
+        porcelain.contains("A  new_ok.txt") && porcelain.contains("UU hello.txt"),
+        "expected new_ok.txt staged and hello.txt still conflicted, got:\n{porcelain}"
+    );
+    run_git(&repo_dir, &["merge", "--abort"]);
+
+    // Status loop check (`5063053301`): answering RepoStateChanged with cached Status (`refresh=false`)
+    // must NOT trigger another RepoStateChanged storm.
+    let mut ev_rx = remote_engine.subscribe();
+    status_calls.store(0, Ordering::SeqCst);
+    local_rt.tokio_handle().block_on(async {
+        let _ = local_rt.fetch_remote_repo_status(remote, &pid, true).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(350);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, ev_rx.recv()).await {
+                Ok(Ok(seq))
+                    if matches!(
+                        seq.event,
+                        HostEvent::RepoStateChanged {
+                            project_id: Some(ref p)
+                        } if p == &pid
+                    ) =>
+                {
+                    let _ = local_rt.fetch_remote_repo_status(remote, &pid, false).await;
+                }
+                Ok(Ok(_)) => {}
+                _ => break,
+            }
+        }
+    });
+    let calls_seen = status_calls.load(Ordering::SeqCst);
+    assert!(
+        calls_seen <= 3,
+        "cached Status on RepoStateChanged must not loop; saw {calls_seen} Status RPCs in 350ms"
+    );
+
+    // Remote cancel_clone_on_host RPC reaches daemon cleanly (`5063053327`).
+    local_rt
+        .tokio_handle()
+        .block_on(local_rt.cancel_clone_on_host(remote, "nonexistent-clone".into()))
+        .expect("cancel_clone_on_host");
 
     let _ = fs::remove_dir_all(&repo_parent);
 }

@@ -50,6 +50,27 @@ impl BackendRuntime {
             self.inner.engine.repo_state().refresh(project_id, reason);
             return;
         };
+        let force_refresh = matches!(
+            reason,
+            RefreshReason::UserRefresh | RefreshReason::GitMutation | RefreshReason::WorkspaceEdit
+        );
+        self.fetch_remote_repo_state_async(host_id, iid, project_id, force_refresh);
+    }
+
+    pub fn fetch_remote_repo_state_cached(&self, host_id: HostId, project_id: &str) {
+        let HostId::Remote(iid) = host_id else {
+            return;
+        };
+        self.fetch_remote_repo_state_async(host_id, iid, project_id, false);
+    }
+
+    fn fetch_remote_repo_state_async(
+        &self,
+        host_id: HostId,
+        iid: HostInstanceId,
+        project_id: &str,
+        refresh: bool,
+    ) {
         let key = (iid, project_id.to_owned());
         {
             let mut refreshing =
@@ -66,6 +87,7 @@ impl BackendRuntime {
                     host_id,
                     HostRequest::GitOp(GitOpRequest::Status {
                         project_id: pid.clone(),
+                        refresh,
                     }),
                 )
                 .await;
@@ -118,25 +140,6 @@ impl BackendRuntime {
                     .get(&(iid, project_id.to_owned()))
                     .cloned()
             }
-        }
-    }
-
-    pub async fn fetch_remote_repo_status(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-    ) -> AppResult<ProjectRepositoryStatus> {
-        match self
-            .call_host(
-                host_id,
-                HostRequest::GitOp(GitOpRequest::Status {
-                    project_id: project_id.to_owned(),
-                }),
-            )
-            .await?
-        {
-            HostResponse::GitOp(GitOpResponse::Status(status)) => Ok(status),
-            _ => Err(AppError::InvalidRequest("unexpected GitOp::Status".into())),
         }
     }
 

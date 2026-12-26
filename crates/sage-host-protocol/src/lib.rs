@@ -11,4 +11,5 @@ pub mod id;
 pub mod route;
 pub mod rpc;
 mod rpc_fs_git;
+mod rpc_git_term;
 mod rpc_ops;

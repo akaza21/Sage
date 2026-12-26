@@ -144,12 +144,12 @@ impl BoundedPermissionLedger {
 
 #[derive(Default)]
 pub(crate) struct RunningClones {
-    pub(crate) cancels: Mutex<Vec<Arc<AtomicBool>>>,
+    pub(crate) cancels: Mutex<Vec<(Option<String>, Arc<AtomicBool>)>>,
     pub(crate) ended: Condvar,
 }
 
 impl RunningClones {
-    pub(crate) fn list(&self) -> MutexGuard<'_, Vec<Arc<AtomicBool>>> {
+    pub(crate) fn list(&self) -> MutexGuard<'_, Vec<(Option<String>, Arc<AtomicBool>)>> {
         self.cancels.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

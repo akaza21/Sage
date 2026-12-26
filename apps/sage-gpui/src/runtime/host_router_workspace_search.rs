@@ -17,7 +17,23 @@ use sage_workspace::path_index::{
 };
 use sage_workspace::search::{WorkspaceSearchMatch, WorkspaceSearchOptions};
 
+use super::host_router_workspace::remote_unsupported;
 use super::{BackendRuntime, FileQuery};
+
+fn validated_preview_match(
+    preview: &str,
+    wire_range: Option<std::ops::Range<usize>>,
+) -> std::ops::Range<usize> {
+    if let Some(range) = wire_range
+        && range.start <= range.end
+        && range.end <= preview.len()
+        && preview.is_char_boundary(range.start)
+        && preview.is_char_boundary(range.end)
+    {
+        return range;
+    }
+    0..0
+}
 
 fn decode_remote_dirs(
     resp: HostResponse,
@@ -56,10 +72,6 @@ impl BackendRuntime {
         query: &str,
         options: &WorkspaceSearchOptions,
     ) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
-        let include_glob =
-            (!options.include_patterns.is_empty()).then(|| options.include_patterns.join(","));
-        let exclude_glob =
-            (!options.exclude_patterns.is_empty()).then(|| options.exclude_patterns.join(","));
         match self.remote_workspace_op(
             host_id,
             WorkspaceOpRequest::Search {
@@ -67,24 +79,23 @@ impl BackendRuntime {
                 query: query.to_owned(),
                 case_sensitive: options.case_sensitive,
                 regex: options.use_regex,
-                include_glob,
-                exclude_glob,
+                include_glob: None,
+                exclude_glob: None,
+                include_globs: options.include_patterns.clone(),
+                exclude_globs: options.exclude_patterns.clone(),
             },
         )? {
             WorkspaceOpResponse::Search { hits, truncated } => {
-                let q_len = query.len().max(1);
                 let out = hits
                     .into_iter()
                     .map(|h| {
-                        let start =
-                            h.column.saturating_sub(1).min(h.line_text.len() as u32) as usize;
-                        let end = (start + q_len).min(h.line_text.len());
+                        let preview_match = validated_preview_match(&h.line_text, h.preview_match);
                         WorkspaceSearchMatch {
                             resource: h.resource,
                             line_number: h.line,
                             column_number: h.column,
                             preview: h.line_text,
-                            preview_match: start..end,
+                            preview_match,
                             fingerprint: String::new(),
                         }
                     })
@@ -141,46 +152,41 @@ impl BackendRuntime {
         project_id: &str,
         query: &FileQuery,
     ) -> AppResult<Outcome> {
-        let (entries, truncated) = self
-            .remote_list_workspace_files_bounded(host_id, project_id)?
-            .unwrap_or_default();
-        let needle = query.text.trim().to_ascii_lowercase();
-        let limit = if query.limit == 0 { 100 } else { query.limit };
-        let total = entries.len();
-        let mut results = Vec::new();
-        for entry in entries {
-            let rel = &entry.resource.relative_path;
-            let lower = rel.to_ascii_lowercase();
-            let matched = needle.is_empty() || lower.contains(&needle);
-            if matched {
-                let positions = if needle.is_empty() {
-                    Vec::new()
-                } else if let Some(idx) = lower.find(&needle) {
-                    (idx..idx + needle.len()).map(|i| i as u32).collect()
-                } else {
-                    Vec::new()
-                };
-                results.push(Ranked {
-                    root_id: entry.resource.root_id,
-                    relative_path: entry.resource.relative_path,
-                    positions,
-                });
-                if results.len() >= limit {
-                    break;
-                }
-            }
-        }
-        Ok(Outcome::Ready {
-            results,
-            files: total,
-            truncated,
-            heap_bytes: 0,
-            readied: Readied {
-                built: false,
-                refreshing: false,
-                took: Duration::ZERO,
+        match self.remote_workspace_op(
+            host_id,
+            WorkspaceOpRequest::FindFiles {
+                project_id: project_id.to_owned(),
+                text: query.text.clone(),
+                limit: query.limit,
+                recent: query.recent.clone(),
             },
-        })
+        )? {
+            WorkspaceOpResponse::FoundFiles {
+                results,
+                files,
+                truncated,
+            } => Ok(Outcome::Ready {
+                results: results
+                    .into_iter()
+                    .map(|r| Ranked {
+                        root_id: r.root_id,
+                        relative_path: r.relative_path,
+                        positions: r.positions,
+                    })
+                    .collect(),
+                files,
+                truncated,
+                heap_bytes: 0,
+                readied: Readied {
+                    built: false,
+                    refreshing: false,
+                    took: Duration::ZERO,
+                },
+            }),
+            _ => Err(AppError::InvalidRequest(
+                "unexpected FindFiles response".into(),
+            )),
+        }
     }
 
     pub fn keep_unsaved_text(
@@ -190,7 +196,7 @@ impl BackendRuntime {
         latest_revision: &AtomicU64,
     ) -> AppResult<()> {
         if self.host_for_project(project_id).is_remote() {
-            return Ok(());
+            return Err(remote_unsupported("Keeping an unsaved recovery copy"));
         }
         self.inner
             .engine

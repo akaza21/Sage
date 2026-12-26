@@ -96,9 +96,37 @@ impl BackendRuntime {
                 return Err(remote_unsupported("Resolving merge conflicts"));
             }
         };
-        let _ = self.remote_git_op(host_id, op)?;
+        let left_out = match self.remote_git_op(host_id, op)? {
+            GitOpResponse::Count { count } => count,
+            GitOpResponse::Ack => 0,
+            _ => {
+                return Err(AppError::InvalidRequest(
+                    "unexpected GitOp mutation response".into(),
+                ));
+            }
+        };
         self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
-        Ok(resources.len())
+        Ok(left_out)
+    }
+
+    pub(super) fn remote_git_discard_shown_file(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        shown: &FileDiff,
+        scope: Option<GitDiffScope>,
+    ) -> AppResult<()> {
+        let scope = map_wire_scope(scope)?;
+        let _ = self.remote_git_op(
+            host_id,
+            GitOpRequest::DiscardShown {
+                project_id: project_id.to_owned(),
+                shown: shown.clone(),
+                scope,
+            },
+        )?;
+        self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
+        Ok(())
     }
 
     pub(super) fn remote_git_change_all(
@@ -108,33 +136,49 @@ impl BackendRuntime {
         root_id: &str,
         action: GitFileMutationAction,
     ) -> AppResult<usize> {
-        let status = match self.remote_git_op(
+        let count = match self.remote_git_op(
             host_id,
-            GitOpRequest::Status {
+            GitOpRequest::ChangeAll {
                 project_id: project_id.to_owned(),
+                root_id: root_id.to_owned(),
+                action,
             },
         )? {
-            GitOpResponse::Status(st) => st,
-            _ => return Err(AppError::InvalidRequest("unexpected GitOp::Status".into())),
+            GitOpResponse::Count { count } => count,
+            GitOpResponse::Ack => 0,
+            _ => {
+                return Err(AppError::InvalidRequest(
+                    "unexpected GitOp::ChangeAll".into(),
+                ));
+            }
         };
-        let Some(root) = status.roots.into_iter().find(|r| r.root_id == root_id) else {
-            return Ok(0);
+        self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
+        Ok(count)
+    }
+
+    pub(super) fn remote_git_stage_all_to_commit(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        root_id: &str,
+    ) -> AppResult<usize> {
+        let count = match self.remote_git_op(
+            host_id,
+            GitOpRequest::StageAllToCommit {
+                project_id: project_id.to_owned(),
+                root_id: root_id.to_owned(),
+            },
+        )? {
+            GitOpResponse::Count { count } => count,
+            GitOpResponse::Ack => 0,
+            _ => {
+                return Err(AppError::InvalidRequest(
+                    "unexpected GitOp::StageAllToCommit".into(),
+                ));
+            }
         };
-        let resources: Vec<ResourceRef> = root
-            .changes
-            .into_iter()
-            .filter(|c| match action {
-                GitFileMutationAction::Stage | GitFileMutationAction::Discard => {
-                    !c.worktree_status.is_empty()
-                }
-                GitFileMutationAction::Unstage => !c.index_status.is_empty(),
-                GitFileMutationAction::KeepOurs
-                | GitFileMutationAction::KeepTheirs
-                | GitFileMutationAction::MarkResolved => false,
-            })
-            .map(|c| c.resource)
-            .collect();
-        self.remote_git_mutate_resources(host_id, project_id, &resources, action)
+        self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
+        Ok(count)
     }
 
     pub(super) fn remote_git_commit(
@@ -142,7 +186,7 @@ impl BackendRuntime {
         host_id: HostId,
         project_id: &str,
         root_id: &str,
-        message: &str,
+        message: Option<&str>,
         amend_sha: Option<String>,
     ) -> AppResult<()> {
         let _ = self.remote_git_op(
@@ -150,7 +194,7 @@ impl BackendRuntime {
             GitOpRequest::Commit {
                 project_id: project_id.to_owned(),
                 root_id: root_id.to_owned(),
-                message: message.to_owned(),
+                message: message.map(str::to_owned),
                 amend_sha,
             },
         )?;
@@ -211,6 +255,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         name: &str,
+        from: Option<&str>,
     ) -> AppResult<()> {
         let _ = self.remote_git_op(
             host_id,
@@ -219,6 +264,7 @@ impl BackendRuntime {
                 root_id: root_id.to_owned(),
                 name: name.to_owned(),
                 checkout: true,
+                from: from.map(str::to_owned),
             },
         )?;
         self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
@@ -311,6 +357,7 @@ impl BackendRuntime {
         host_id: HostId,
         address: &str,
         parent: RemotePath,
+        clone_id: Option<String>,
     ) -> AppResult<RemotePath> {
         match self
             .call_host(
@@ -318,12 +365,44 @@ impl BackendRuntime {
                 HostRequest::GitOp(GitOpRequest::Clone {
                     url: address.to_owned(),
                     parent_dir: parent,
+                    clone_id,
                 }),
             )
             .await?
         {
             HostResponse::GitOp(GitOpResponse::Clone { cloned_path }) => Ok(cloned_path),
             _ => Err(AppError::InvalidRequest("unexpected GitOp::Clone".into())),
+        }
+    }
+
+    pub async fn cancel_clone_on_host(&self, host_id: HostId, clone_id: String) -> AppResult<()> {
+        let _ = self
+            .call_host(
+                host_id,
+                HostRequest::GitOp(GitOpRequest::CancelClone { clone_id }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn fetch_remote_repo_status(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        refresh: bool,
+    ) -> AppResult<sage_domain::repository::ProjectRepositoryStatus> {
+        match self
+            .call_host(
+                host_id,
+                HostRequest::GitOp(GitOpRequest::Status {
+                    project_id: project_id.to_owned(),
+                    refresh,
+                }),
+            )
+            .await?
+        {
+            HostResponse::GitOp(GitOpResponse::Status(status)) => Ok(status),
+            _ => Err(AppError::InvalidRequest("unexpected GitOp::Status".into())),
         }
     }
 }

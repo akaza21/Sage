@@ -248,6 +248,9 @@ pub(crate) fn lane_for_request(req: &HostRequest) -> sage_host_protocol::frame::
         | HostRequest::DeclineSubthread { .. }
         | HostRequest::CancelSubthread { .. }
         | HostRequest::TerminalOp(_) => RpcLane::Reply,
+        HostRequest::GitOp(sage_host_protocol::rpc::GitOpRequest::CancelClone { .. }) => {
+            RpcLane::Control
+        }
         HostRequest::ArtifactOp(_)
         | HostRequest::DiscoverHarnesses { .. }
         | HostRequest::ListModels { .. }

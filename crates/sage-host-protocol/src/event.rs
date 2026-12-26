@@ -261,6 +261,10 @@ pub enum HostEvent {
     RepoStateChanged {
         project_id: Option<String>,
     },
+    CloneProgress {
+        clone_id: String,
+        line: String,
+    },
     QuotaUpdated(ProviderUsageSummaryDto),
     QuotaProbeFinished {
         summary: Option<ProviderUsageSummaryDto>,

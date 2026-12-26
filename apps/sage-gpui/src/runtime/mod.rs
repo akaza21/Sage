@@ -376,7 +376,7 @@ fn map_host_event(engine: &LocalHostEngine, event: HostEvent) -> Option<BackendE
                 HostEvent::PinnedAppsChanged => Some(BackendEvent::PinnedAppsChanged),
                 HostEvent::QuotaUpdated(_) => engine.provider_usage().map(BackendEvent::QuotaUpdated),
                 HostEvent::QuotaProbeFinished { summary, error } => Some(BackendEvent::QuotaProbeFinished { summary: summary.and_then(|_| engine.provider_usage()), error }),
-                HostEvent::OpenExternalUrl { .. } | HostEvent::RemotePortsChanged { .. } | HostEvent::TerminalEnded { .. } | HostEvent::BrowserMcpCommand { .. } | HostEvent::BrowserTabLifecycle { .. } | HostEvent::HostShuttingDown { .. } => None,
+                HostEvent::OpenExternalUrl { .. } | HostEvent::RemotePortsChanged { .. } | HostEvent::TerminalEnded { .. } | HostEvent::CloneProgress { .. } | HostEvent::BrowserMcpCommand { .. } | HostEvent::BrowserTabLifecycle { .. } | HostEvent::HostShuttingDown { .. } => None,
             }
         };
     }

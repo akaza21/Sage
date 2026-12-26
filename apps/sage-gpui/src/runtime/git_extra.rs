@@ -130,7 +130,7 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .git_create_branch(project_id, root_id, name, from),
-            host => self.remote_git_create_branch(host, project_id, root_id, name),
+            host => self.remote_git_create_branch(host, project_id, root_id, name, from),
         }
     }
 
@@ -160,6 +160,7 @@ impl BackendRuntime {
                 GitOpRequest::Fetch {
                     project_id: project_id.to_owned(),
                     root_id: root_id.to_owned(),
+                    remote: remote.to_owned(),
                 },
             ),
         }
@@ -177,6 +178,7 @@ impl BackendRuntime {
                 GitOpRequest::Push {
                     project_id: project_id.to_owned(),
                     root_id: root_id.to_owned(),
+                    remote: remote.to_owned(),
                 },
             ),
         }
@@ -188,24 +190,15 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .git_sync_remote(project_id, root_id, remote),
-            host => {
-                self.remote_git_simple(
-                    host,
-                    project_id,
-                    GitOpRequest::Pull {
-                        project_id: project_id.to_owned(),
-                        root_id: root_id.to_owned(),
-                    },
-                )?;
-                self.remote_git_simple(
-                    host,
-                    project_id,
-                    GitOpRequest::Push {
-                        project_id: project_id.to_owned(),
-                        root_id: root_id.to_owned(),
-                    },
-                )
-            }
+            host => self.remote_git_simple(
+                host,
+                project_id,
+                GitOpRequest::Sync {
+                    project_id: project_id.to_owned(),
+                    root_id: root_id.to_owned(),
+                    remote: remote.to_owned(),
+                },
+            ),
         }
     }
 

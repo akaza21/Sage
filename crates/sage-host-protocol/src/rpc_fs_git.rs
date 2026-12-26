@@ -1,15 +1,19 @@
+use std::ops::Range;
+
 use sage_domain::{
     editor::{
-        BufferRebaseRequest, BufferSnapshotRequest, EditorDocument, EditorSaveResult, FileDiff,
-        TextFile,
+        BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorDocument,
+        EditorSaveResult, TextFile,
     },
     project::DirectoryListing,
-    repository::ProjectRepositoryStatus,
     resource::ResourceRef,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::id::RemotePath;
+pub use crate::rpc_git_term::{
+    GitOpRequest, GitOpResponse, TerminalOpRequest, TerminalOpResponse, WireGitDiffScope,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,6 +158,16 @@ pub enum WorkspaceOpRequest {
     EditorSave {
         project_id: String,
         request: BufferSnapshotRequest,
+        #[serde(default)]
+        as_typed: bool,
+    },
+    EditorSaveAs {
+        project_id: String,
+        request: BufferRebaseRequest,
+    },
+    EditorFileOnDisk {
+        project_id: String,
+        resource: ResourceRef,
     },
     EditorRebase {
         project_id: String,
@@ -163,13 +177,30 @@ pub enum WorkspaceOpRequest {
         project_id: String,
         resource: ResourceRef,
     },
+    CheckFolderCanBeTrashed {
+        project_id: String,
+        resource: ResourceRef,
+    },
     Search {
         project_id: String,
         query: String,
         case_sensitive: bool,
         regex: bool,
+        #[serde(default)]
         include_glob: Option<String>,
+        #[serde(default)]
         exclude_glob: Option<String>,
+        #[serde(default)]
+        include_globs: Vec<String>,
+        #[serde(default)]
+        exclude_globs: Vec<String>,
+    },
+    FindFiles {
+        project_id: String,
+        text: String,
+        limit: usize,
+        #[serde(default)]
+        recent: Vec<ResourceRef>,
     },
     QuickOpenIndex {
         project_id: String,
@@ -201,6 +232,16 @@ pub struct WorkspaceSearchHitWire {
     pub line: u32,
     pub column: u32,
     pub line_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_match: Option<Range<usize>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireRankedFile {
+    pub root_id: String,
+    pub relative_path: String,
+    pub positions: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,10 +255,16 @@ pub enum WorkspaceOpResponse {
         bytes: Vec<u8>,
     },
     EditorDocument(EditorDocument),
+    DocumentVersion(DocumentVersion),
     EditorSave(EditorSaveResult),
     EditorRebase(EditorSaveResult),
     Search {
         hits: Vec<WorkspaceSearchHitWire>,
+        truncated: bool,
+    },
+    FoundFiles {
+        results: Vec<WireRankedFile>,
+        files: usize,
         truncated: bool,
     },
     QuickOpenIndex {
@@ -244,148 +291,3 @@ impl PartialEq for WorkspaceOpResponse {
 }
 
 impl Eq for WorkspaceOpResponse {}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum WireGitDiffScope {
-    Staged,
-    Unstaged,
-    Commit { oid: String },
-    SinceBase { base: String, head: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
-pub enum GitOpRequest {
-    Status {
-        project_id: String,
-    },
-    Diff {
-        project_id: String,
-        resource: ResourceRef,
-        scope: Option<WireGitDiffScope>,
-        whole_file: bool,
-    },
-    Stage {
-        project_id: String,
-        resources: Vec<ResourceRef>,
-    },
-    Unstage {
-        project_id: String,
-        resources: Vec<ResourceRef>,
-    },
-    Discard {
-        project_id: String,
-        resources: Vec<ResourceRef>,
-    },
-    Commit {
-        project_id: String,
-        root_id: String,
-        message: String,
-        amend_sha: Option<String>,
-    },
-    Branches {
-        project_id: String,
-        root_id: String,
-    },
-    CreateBranch {
-        project_id: String,
-        root_id: String,
-        name: String,
-        checkout: bool,
-    },
-    CheckoutBranch {
-        project_id: String,
-        root_id: String,
-        branch: String,
-    },
-    Fetch {
-        project_id: String,
-        root_id: String,
-    },
-    Pull {
-        project_id: String,
-        root_id: String,
-    },
-    Push {
-        project_id: String,
-        root_id: String,
-    },
-    Worktrees {
-        project_id: String,
-        root_id: String,
-    },
-    Clone {
-        url: String,
-        parent_dir: RemotePath,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
-pub enum GitOpResponse {
-    Status(ProjectRepositoryStatus),
-    Diff(FileDiff),
-    Ack,
-    Branches {
-        branches: Vec<String>,
-        current: Option<String>,
-    },
-    Worktrees {
-        worktrees_json: Vec<serde_json::Value>,
-    },
-    Clone {
-        cloned_path: RemotePath,
-    },
-}
-
-impl PartialEq for GitOpResponse {
-    fn eq(&self, other: &Self) -> bool {
-        serde_json::to_value(self).ok() == serde_json::to_value(other).ok()
-    }
-}
-
-impl Eq for GitOpResponse {}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
-pub enum TerminalOpRequest {
-    Open {
-        project_id: String,
-        cwd: Option<RemotePath>,
-        cols: u16,
-        rows: u16,
-        initial_command: Option<String>,
-    },
-    Write {
-        handle: u64,
-        data: Vec<u8>,
-    },
-    Resize {
-        handle: u64,
-        cols: u16,
-        rows: u16,
-    },
-    Attach {
-        handle: u64,
-        #[serde(default)]
-        last_stream_seq: u64,
-    },
-    Close {
-        handle: u64,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
-pub enum TerminalOpResponse {
-    Opened {
-        handle: u64,
-        cwd: Option<RemotePath>,
-    },
-    Attached {
-        latest_stream_seq: u64,
-        gap: bool,
-    },
-    Ack,
-}

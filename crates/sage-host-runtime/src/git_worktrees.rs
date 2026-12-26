@@ -34,19 +34,45 @@ impl LocalHostEngine {
         cancelled: Arc<AtomicBool>,
         progress: impl Fn(&str) + Send + Sync + 'static,
     ) -> AppResult<PathBuf> {
+        self.clone_repository_named(None, address, parent, cancelled, progress)
+    }
+
+    pub fn clone_repository_named(
+        &self,
+        clone_id: Option<String>,
+        address: &str,
+        parent: &Path,
+        cancelled: Arc<AtomicBool>,
+        progress: impl Fn(&str) + Send + Sync + 'static,
+    ) -> AppResult<PathBuf> {
         let cancel = Arc::clone(&cancelled);
         let clone = sage_git::clone::clone_repository(address, parent, cancelled, progress);
-        self.inner.clones.list().push(Arc::clone(&cancel));
+        self.inner
+            .clones
+            .list()
+            .push((clone_id, Arc::clone(&cancel)));
         let cloned = self.block_on_tokio(clone);
         let mut running = self.inner.clones.list();
-        running.retain(|other| !Arc::ptr_eq(other, &cancel));
+        running.retain(|(_, other)| !Arc::ptr_eq(other, &cancel));
         self.inner.clones.ended.notify_all();
         cloned
     }
 
+    pub fn cancel_clone_by_id(&self, clone_id: &str) -> bool {
+        let running = self.inner.clones.list();
+        let mut matched = false;
+        for (id, cancelled) in running.iter() {
+            if id.as_deref() == Some(clone_id) {
+                cancelled.store(true, Ordering::Release);
+                matched = true;
+            }
+        }
+        matched
+    }
+
     pub(crate) fn cancel_clones(&self) {
         let running = self.inner.clones.list();
-        for cancelled in running.iter() {
+        for (_, cancelled) in running.iter() {
             cancelled.store(true, Ordering::Release);
         }
         let ended = &self.inner.clones.ended;

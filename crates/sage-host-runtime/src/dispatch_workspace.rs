@@ -1,16 +1,38 @@
 //! Workspace RPC dispatch and `StagePromptAttachment` bounded staging registry.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::rpc::{
-    HostRpcError, RemoteDirEntry, WireProjectRootPath, WorkspaceEntryCreateKind,
+    HostRpcError, RemoteDirEntry, WireProjectRootPath, WireRankedFile, WorkspaceEntryCreateKind,
     WorkspaceOpRequest, WorkspaceOpResponse, WorkspaceSearchHitWire,
 };
 use sage_workbench_store::ProjectRegistryStore;
+use sage_workspace::path_index::query::Outcome;
 use sage_workspace::search::{SearchControl, WorkspaceSearchOptions};
 
+use crate::engine_dto_types::FileQuery;
 use crate::local_engine::{LocalHostEngine, map_app_error};
+
+pub(crate) fn expand_remote_path(raw: &str) -> Result<PathBuf, HostRpcError> {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        std::env::home_dir().ok_or_else(|| HostRpcError::NotFound {
+            message: "Could not determine the home folder on the remote computer.".into(),
+        })
+    } else if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        Ok(std::env::home_dir()
+            .ok_or_else(|| HostRpcError::NotFound {
+                message: "Could not determine the home folder on the remote computer.".into(),
+            })?
+            .join(rest))
+    } else {
+        Ok(PathBuf::from(trimmed))
+    }
+}
 
 impl LocalHostEngine {
     pub(crate) fn handle_workspace_op(
@@ -107,11 +129,33 @@ impl LocalHostEngine {
             WorkspaceOpRequest::EditorSave {
                 project_id,
                 request,
+                as_typed,
+            } => {
+                let saved = if as_typed {
+                    self.save_editor_text_as_typed(&project_id, request)
+                } else {
+                    self.save_editor_document(&project_id, request)
+                }
+                .map_err(map_app_error)?;
+                Ok(WorkspaceOpResponse::EditorSave(saved))
+            }
+            WorkspaceOpRequest::EditorSaveAs {
+                project_id,
+                request,
             } => {
                 let saved = self
-                    .save_editor_document(&project_id, request)
+                    .save_editor_text_as(&project_id, request)
                     .map_err(map_app_error)?;
                 Ok(WorkspaceOpResponse::EditorSave(saved))
+            }
+            WorkspaceOpRequest::EditorFileOnDisk {
+                project_id,
+                resource,
+            } => {
+                let ver = self
+                    .editor_file_on_disk(&project_id, &resource)
+                    .map_err(map_app_error)?;
+                Ok(WorkspaceOpResponse::DocumentVersion(ver))
             }
             WorkspaceOpRequest::EditorRebase {
                 project_id,
@@ -130,6 +174,14 @@ impl LocalHostEngine {
                     .map_err(map_app_error)?;
                 Ok(WorkspaceOpResponse::Ack)
             }
+            WorkspaceOpRequest::CheckFolderCanBeTrashed {
+                project_id,
+                resource,
+            } => {
+                self.check_folder_can_be_trashed(&project_id, &resource)
+                    .map_err(map_app_error)?;
+                Ok(WorkspaceOpResponse::Ack)
+            }
             WorkspaceOpRequest::Search {
                 project_id,
                 query,
@@ -137,12 +189,26 @@ impl LocalHostEngine {
                 regex,
                 include_glob,
                 exclude_glob,
+                include_globs,
+                exclude_globs,
             } => {
+                let mut include_patterns = include_globs;
+                if include_patterns.is_empty()
+                    && let Some(raw) = include_glob
+                {
+                    include_patterns.push(raw);
+                }
+                let mut exclude_patterns = exclude_globs;
+                if exclude_patterns.is_empty()
+                    && let Some(raw) = exclude_glob
+                {
+                    exclude_patterns.push(raw);
+                }
                 let options = WorkspaceSearchOptions {
                     case_sensitive,
                     use_regex: regex,
-                    include_patterns: include_glob.into_iter().collect(),
-                    exclude_patterns: exclude_glob.into_iter().collect(),
+                    include_patterns,
+                    exclude_patterns,
                     ..Default::default()
                 };
                 let control = SearchControl::default();
@@ -156,9 +222,51 @@ impl LocalHostEngine {
                         line: h.line_number,
                         column: h.column_number,
                         line_text: h.preview,
+                        preview_match: Some(h.preview_match),
                     })
                     .collect();
                 Ok(WorkspaceOpResponse::Search { hits, truncated })
+            }
+            WorkspaceOpRequest::FindFiles {
+                project_id,
+                text,
+                limit,
+                recent,
+            } => {
+                let query = FileQuery {
+                    text,
+                    limit: if limit == 0 { 100 } else { limit.min(500) },
+                    recent,
+                    ..Default::default()
+                };
+                let outcome = self
+                    .find_files(&project_id, &query)
+                    .map_err(map_app_error)?;
+                let (results, files, truncated) = match outcome {
+                    Outcome::Ready {
+                        results,
+                        files,
+                        truncated,
+                        ..
+                    } => (
+                        results
+                            .into_iter()
+                            .map(|r| WireRankedFile {
+                                root_id: r.root_id,
+                                relative_path: r.relative_path,
+                                positions: r.positions,
+                            })
+                            .collect(),
+                        files,
+                        truncated,
+                    ),
+                    Outcome::Superseded => (Vec::new(), 0, false),
+                };
+                Ok(WorkspaceOpResponse::FoundFiles {
+                    results,
+                    files,
+                    truncated,
+                })
             }
             WorkspaceOpRequest::QuickOpenIndex { project_id } => {
                 let entries = self
@@ -202,33 +310,15 @@ impl LocalHostEngine {
 fn list_remote_dirs(path: Option<RemotePath>) -> Result<WorkspaceOpResponse, HostRpcError> {
     const MAX_REMOTE_DIRS: usize = 500;
     let target = match path {
-        Some(raw) if !raw.as_str().trim().is_empty() => {
-            let trimmed = raw.as_str().trim();
-            if trimmed == "~" {
-                std::env::home_dir().ok_or_else(|| HostRpcError::NotFound {
-                    message: "Could not determine the home folder on the remote computer.".into(),
-                })?
-            } else if let Some(rest) = trimmed
-                .strip_prefix("~/")
-                .or_else(|| trimmed.strip_prefix("~\\"))
-            {
-                std::env::home_dir()
-                    .ok_or_else(|| HostRpcError::NotFound {
-                        message: "Could not determine the home folder on the remote computer."
-                            .into(),
-                    })?
-                    .join(rest)
-            } else {
-                std::path::PathBuf::from(trimmed)
-            }
-        }
+        Some(raw) if !raw.as_str().trim().is_empty() => expand_remote_path(raw.as_str())?,
         _ => std::env::home_dir()
             .or_else(|| std::env::current_dir().ok())
             .ok_or_else(|| HostRpcError::NotFound {
                 message: "Could not determine a starting folder on the remote computer.".into(),
             })?,
     };
-    let canonical = std::fs::canonicalize(&target).unwrap_or(target);
+    let canonical =
+        sage_core::win32_path::simplified(&std::fs::canonicalize(&target).unwrap_or(target));
     if !canonical.is_dir() {
         return Err(HostRpcError::NotFound {
             message: format!("Folder does not exist: {}", canonical.display()),
@@ -250,7 +340,8 @@ fn list_remote_dirs(path: Option<RemotePath>) -> Result<WorkspaceOpResponse, Hos
         if name.is_empty() {
             continue;
         }
-        let Ok(entry_path) = RemotePath::new(item.path().to_string_lossy().into_owned()) else {
+        let clean_path = sage_core::win32_path::simplified(&item.path());
+        let Ok(entry_path) = RemotePath::new(clean_path.to_string_lossy().into_owned()) else {
             continue;
         };
         entries.push(RemoteDirEntry {

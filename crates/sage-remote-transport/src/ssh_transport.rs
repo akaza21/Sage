@@ -40,6 +40,7 @@ pub use crate::ssh_wire::{
 pub const MAX_CONCURRENT_SSH_DIALS: usize = 2;
 const MAX_PROBE_OUTPUT_BYTES: usize = 512 * 1024;
 const SSH_EXEC_TIMEOUT: Duration = Duration::from_secs(30);
+const SSH_UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 #[cfg(unix)]
 const CONTROL_EXIT_TIMEOUT: Duration = Duration::from_millis(100);
 
@@ -243,7 +244,12 @@ impl SshControlMaster {
             );
         let err_task = tokio::spawn(async move { read_async_capped(stderr_pipe, 65_536).await });
 
-        let status = tokio::time::timeout(SSH_EXEC_TIMEOUT, child.wait())
+        let timeout = if stdin_bytes.is_some() {
+            SSH_UPLOAD_TIMEOUT
+        } else {
+            SSH_EXEC_TIMEOUT
+        };
+        let status = tokio::time::timeout(timeout, child.wait())
             .await
             .map_err(|_| {
                 let _ = tree.terminate();

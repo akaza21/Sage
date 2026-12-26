@@ -88,6 +88,12 @@ impl WorkbenchState {
             HostEvent::TerminalEnded { .. } => {
                 self.projection_revision = self.projection_revision.wrapping_add(1);
             }
+            HostEvent::CloneProgress { clone_id, line } => {
+                if let Some((toast, title)) = self.hosts.remote_clone_toasts.get(&clone_id).cloned()
+                {
+                    self.show_progress(toast, format!("{title}\n{line}"), cx);
+                }
+            }
             HostEvent::HostShuttingDown { reason } => {
                 if let HostId::Remote(iid) = host_id {
                     self.hosts

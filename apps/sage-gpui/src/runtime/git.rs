@@ -162,14 +162,7 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .git_discard_shown_file(project_id, shown, scope),
-            host => self
-                .remote_git_mutate_resources(
-                    host,
-                    project_id,
-                    std::slice::from_ref(&shown.resource),
-                    GitFileMutationAction::Discard,
-                )
-                .map(|_| ()),
+            host => self.remote_git_discard_shown_file(host, project_id, shown, scope),
         }
     }
 
@@ -194,9 +187,7 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .git_stage_all_to_commit(project_id, root_id),
-            host => {
-                self.remote_git_change_all(host, project_id, root_id, GitFileMutationAction::Stage)
-            }
+            host => self.remote_git_stage_all_to_commit(host, project_id, root_id),
         }
     }
 
@@ -249,7 +240,7 @@ impl BackendRuntime {
     pub fn git_commit(&self, project_id: &str, root_id: &str, message: &str) -> AppResult<()> {
         match self.host_for_project(project_id) {
             HostId::Local => self.inner.engine.git_commit(project_id, root_id, message),
-            host => self.remote_git_commit(host, project_id, root_id, message, None),
+            host => self.remote_git_commit(host, project_id, root_id, Some(message), None),
         }
     }
 
@@ -270,7 +261,7 @@ impl BackendRuntime {
                 host,
                 project_id,
                 root_id,
-                message.unwrap_or_default(),
+                message,
                 Some(expected_head_oid.to_owned()),
             ),
         }

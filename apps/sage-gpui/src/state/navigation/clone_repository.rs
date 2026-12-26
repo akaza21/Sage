@@ -107,33 +107,62 @@ impl WorkbenchState {
     ) {
         let host_name = self.host_display_name(&host_id);
         let title = format!("Cloning Git repository “{name}” on {host_name}…");
-        let toast = self.push_progress_toast(title, cx);
+        let toast = self.push_progress_toast(title.clone(), cx);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.set_message_action(toast, MessageAction::Cancel(Arc::clone(&cancelled)));
+        let clone_id = uuid::Uuid::new_v4().to_string();
+        self.hosts
+            .remote_clone_toasts
+            .insert(clone_id.clone(), (toast, title));
         let runtime = self.runtime.clone();
+        let cancel_rt = runtime.clone();
+        let cancel_id = clone_id.clone();
+        let cancel_flag = Arc::clone(&cancelled);
+        let done_flag = Arc::new(AtomicBool::new(false));
+        let done_watch = Arc::clone(&done_flag);
+        cx.spawn(async move |_, cx| {
+            while !done_watch.load(Ordering::Acquire) {
+                if cancel_flag.load(Ordering::Acquire) {
+                    let _ = cancel_rt.cancel_clone_on_host(host_id, cancel_id).await;
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let cloned = runtime
-                .clone_repository_on_host(host_id, &address, parent)
+                .clone_repository_on_host(host_id, &address, parent, Some(clone_id.clone()))
                 .await;
-            let _ = this.update(cx, |state, cx| match cloned {
-                Ok(folder) => {
-                    let ask =
-                        format!("“{name}” is cloned on {host_name}. Would you like to open it?");
-                    let toast = state.finish_progress_toast(toast, ask, false, cx);
-                    state.set_message_action(
-                        toast,
-                        MessageAction::OpenRemoteFolder(host_id, folder),
-                    );
-                }
-                Err(error) => {
-                    let error = match error {
-                        AppError::InvalidRequest(why) => why,
-                        error => error.to_string(),
-                    };
-                    state.finish_progress_toast(
-                        toast,
-                        format!("“{name}” could not be cloned: {error}"),
-                        true,
-                        cx,
-                    );
+            done_flag.store(true, Ordering::Release);
+            let was_cancelled = cancelled.load(Ordering::Acquire);
+            let _ = this.update(cx, |state, cx| {
+                state.hosts.remote_clone_toasts.remove(&clone_id);
+                match cloned {
+                    Ok(folder) => {
+                        let ask = format!(
+                            "“{name}” is cloned on {host_name}. Would you like to open it?"
+                        );
+                        let toast = state.finish_progress_toast(toast, ask, false, cx);
+                        state.set_message_action(
+                            toast,
+                            MessageAction::OpenRemoteFolder(host_id, folder),
+                        );
+                    }
+                    Err(error) => {
+                        let error = match error {
+                            AppError::InvalidRequest(why) => why,
+                            error => error.to_string(),
+                        };
+                        let message = if was_cancelled {
+                            error
+                        } else {
+                            format!("“{name}” could not be cloned: {error}")
+                        };
+                        state.finish_progress_toast(toast, message, !was_cancelled, cx);
+                    }
                 }
             });
         })
