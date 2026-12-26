@@ -49,6 +49,7 @@ pub struct ProjectChatSearchResponse {
     pub query: String,
     pub results: Vec<ProjectChatSearchResult>,
     pub has_more: bool,
+    pub is_partial: bool,
     pub elapsed_ms: u64,
 }
 
@@ -129,10 +130,8 @@ fn search_with_limits(
     limits: SearchLimits,
 ) -> AppResult<ProjectChatSearchResponse> {
     let query = validate_chat_search_request(request)?;
-    let started = Instant::now();
-    reader::with_snapshot(database, started + limits.deadline, |connection| {
-        ensure_deadline(started, limits.deadline)?;
-
+    reader::with_snapshot(database, limits.deadline, |connection, started| {
+        let mut is_partial = false;
         let mut chats = if query.is_empty() {
             load_title_matches(connection, &request.project_id, "", limits)?
         } else {
@@ -141,7 +140,7 @@ fn search_with_limits(
             }
             let needle = query.to_lowercase();
             let mut matched = load_title_matches(connection, &request.project_id, &needle, limits)?;
-            fts::load_fts_matches(
+            let texts = fts::load_fts_matches(
                 database,
                 connection,
                 &request.project_id,
@@ -149,7 +148,11 @@ fn search_with_limits(
                 &mut matched,
                 started,
                 limits.deadline,
-            )?;
+            );
+            if let Err(error) = texts {
+                tracing::warn!(%error, "chat texts could not be searched");
+                is_partial = true;
+            }
             matched.sort_by(|left, right| {
                 right
                     .updated_at
@@ -159,7 +162,6 @@ fn search_with_limits(
             });
             matched
         };
-        ensure_deadline(started, limits.deadline)?;
 
         let mut results = Vec::with_capacity(limits.max_results);
         let mut has_more = false;
@@ -196,6 +198,7 @@ fn search_with_limits(
             query,
             results,
             has_more,
+            is_partial,
             elapsed_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
         };
         if response_bytes(&response)? > limits.max_response_bytes {
@@ -329,6 +332,7 @@ fn fits_response_budget(
         query: query.into(),
         results,
         has_more: true,
+        is_partial: false,
         elapsed_ms: u64::MAX,
     };
     Ok(response_bytes(&probe)? <= maximum)

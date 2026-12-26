@@ -264,18 +264,11 @@ impl Database {
         }))
     }
 
-    pub fn chat_search_reader(&self) -> AppResult<Option<SearchReaderGuard<'_>>> {
-        let Some(reader) = self.search_reader.as_ref() else {
-            return Ok(None);
-        };
-        let guard = reader.try_lock().map_err(|_| {
-            sage_core::error::AppError::ResourceLimit(
-                "Chat search is already reading a snapshot".into(),
-            )
-        })?;
-        Ok(guard
+    pub fn chat_search_reader(&self) -> Option<SearchReaderGuard<'_>> {
+        let connection = lock(self.search_reader.as_ref()?);
+        connection
             .is_some()
-            .then_some(SearchReaderGuard { connection: guard }))
+            .then_some(SearchReaderGuard { connection })
     }
 
     pub fn write_connection(&self) -> AppResult<WriteConnection<'_>> {

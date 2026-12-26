@@ -1,5 +1,7 @@
 mod common;
 
+use std::time::Duration;
+
 use common::TestStore;
 use rusqlite::params;
 use sage_acp_core::Prompt;
@@ -10,8 +12,8 @@ use sage_acp_protocol::{
 use sage_acp_store::{StartSessionCommand, hex_digest, load_chat_page, start_session};
 use sage_db::chat_search_index::IndexedChatItem;
 use sage_workbench_store::{
-    CleanupScope, DataCleanupStore, ProjectChatSearchRequest, create_private_chat,
-    search_project_chats, set_private_chat_project,
+    CleanupScope, DataCleanupStore, ProjectChatSearchRequest, ProjectChatSearchResponse,
+    create_private_chat, search_project_chats, set_private_chat_project,
 };
 
 #[test]
@@ -54,14 +56,47 @@ fn cleaning_up_archived_chats_also_removes_their_text_from_search() {
     let short = store.db.chat_search_index().query(&store.project, "NE", 10);
     assert_eq!(short.unwrap().len(), 1);
     execute(&store, "UPDATE chats SET title='Übersicht Walk 995'", []);
+    let found = search(&store, "übersicht walk").results;
+    assert!(found.iter().any(|hit| hit.chat_id == live));
+}
+
+fn search(store: &TestStore, query: &str) -> ProjectChatSearchResponse {
     let request = ProjectChatSearchRequest {
         project_id: store.project.clone(),
         project_generation: 0,
         expected_transition_epoch: 0,
-        query: "übersicht walk".into(),
+        query: query.into(),
     };
-    let found = search_project_chats(&store.db, &request).unwrap().results;
-    assert!(found.iter().any(|hit| hit.chat_id == live));
+    search_project_chats(&store.db, &request).unwrap()
+}
+
+#[test]
+fn a_chat_search_waits_for_the_one_before_it() {
+    let store = TestStore::new();
+    let chat = store.add_chat(&store.project);
+    execute(&store, "UPDATE chats SET title='Release notes'", []);
+    let earlier_search = store.db.chat_search_reader();
+    let response = std::thread::scope(|threads| {
+        let later_search = threads.spawn(|| search(&store, "release"));
+        std::thread::sleep(Duration::from_millis(400));
+        drop(earlier_search);
+        later_search.join().unwrap()
+    });
+    assert!(response.results.iter().any(|hit| hit.chat_id == chat));
+    assert!(!response.is_partial);
+}
+
+#[test]
+fn a_chat_is_found_by_its_title_when_the_texts_cannot_be_searched() {
+    let store = TestStore::new();
+    let chat = store.add_chat(&store.project);
+    execute(&store, "UPDATE chats SET title='Release notes'", []);
+    let index = store.db.profile_directory().unwrap().join("chat-search.db");
+    let index = rusqlite::Connection::open(index).unwrap();
+    index.execute("DROP TABLE chat_search_items", []).unwrap();
+    let response = search(&store, "release");
+    assert!(response.results.iter().any(|hit| hit.chat_id == chat));
+    assert!(response.is_partial);
 }
 
 fn add_private_chat(store: &TestStore) -> (String, String) {

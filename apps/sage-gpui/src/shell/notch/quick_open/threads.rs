@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_acp_protocol::contract::SageChatId;
+use sage_workspace::search::SearchControl;
 
 use super::QuickOpen;
 use super::entries::{Entry, Rails};
@@ -18,6 +19,8 @@ use crate::ui::words;
 
 const MAX_THREADS: usize = 5;
 const MAX_RECENT_THREADS: usize = 3;
+const MAX_SEARCH_ROUNDS: usize = 40;
+const PARTLY_SEARCHED: &str = "Not every thread could be searched. Type more to try again.";
 
 impl QuickOpen {
     pub(super) fn searches_threads(&self) -> bool {
@@ -33,18 +36,26 @@ impl QuickOpen {
         let runtime = state.runtime.clone();
         let projects: Vec<_> = state.all_chat_containers().cloned().collect();
         self.chats.begin(&projects, query.clone());
-        let is_pending = self.chats.is_pending;
+        let mut rounds = if self.chats.is_pending {
+            MAX_SEARCH_ROUNDS
+        } else {
+            0
+        };
         self.list_found(cx);
+        let control = SearchControl::default();
+        self.text_search = control.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            if is_pending {
-                let runtime = runtime.clone();
-                let hits = cx
-                    .background_spawn(
-                        async move { search_chats(runtime.database(), &projects, &query) },
-                    )
+            while rounds > 0 {
+                let (runtime, control) = (runtime.clone(), control.clone());
+                let (projects, query) = (projects.clone(), query.clone());
+                let found = cx
+                    .background_spawn(async move {
+                        search_chats(runtime.database(), &projects, &query, &control)
+                    })
                     .await;
+                rounds = if found.1 { rounds - 1 } else { 0 };
                 let _ = this.update(cx, |this, cx| {
-                    this.chats.finish(hits);
+                    this.chats.show(found, rounds > 0);
                     this.list_found(cx);
                 });
             }
@@ -181,7 +192,8 @@ impl QuickOpen {
                 .child(div().truncate().child(text))
         };
         let pending = self.chats.is_pending;
-        let nothing = (self.entries.is_empty() && !pending).then(|| match query {
+        let partial = self.chats.is_partial && !pending;
+        let nothing = (self.entries.is_empty() && !pending && !partial).then(|| match query {
             "" => "No threads yet.".to_owned(),
             _ => format!("Nothing matches “{query}”."),
         });
@@ -210,6 +222,7 @@ impl QuickOpen {
             .children(recent.then(|| line("Recent threads".to_owned())))
             .child(list)
             .children(pending.then(|| render_chat_search_loading(palette)))
+            .children(partial.then(|| line(PARTLY_SEARCHED.to_owned())))
             .children(nothing.map(line))
     }
 }
