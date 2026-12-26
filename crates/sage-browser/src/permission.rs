@@ -1,9 +1,9 @@
 use super::{
     BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
-    developer::DeveloperModePolicy,
+    bounds::web_address, developer::DeveloperModePolicy,
 };
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -46,16 +46,27 @@ impl<T: BrowserCapabilityDispatch + ?Sized> BrowserCapabilityDispatch for &mut T
     }
 }
 
+type Check = Option<Arc<dyn Fn() -> bool + Send + Sync>>;
+
+fn holds(check: &Check) -> bool {
+    check.as_ref().is_none_or(|check| check())
+}
+
+#[derive(Clone, Default)]
+struct Guards {
+    tab: Check,
+    owner: Check,
+    witness: Check,
+}
+
 #[derive(Clone)]
 pub struct BrowserDispatchPermit {
     authority: BrowserAuthority,
     scope: BrowserScope,
     revision: u64,
     owner_generation: u64,
-    tab_is_current: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    owner_is_current: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    owner_witness: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    elevated_is_current: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    guards: Guards,
+    elevated_is_current: Check,
     issued: Arc<AtomicBool>,
 }
 
@@ -79,7 +90,19 @@ struct AuthorityState {
     navigation_invalidation: bool,
 }
 
+impl AuthorityState {
+    fn revise(&mut self) {
+        self.revision = self.revision.saturating_add(1);
+        self.grant_origin = None;
+        self.navigation_invalidation = false;
+    }
+}
+
 impl BrowserAuthority {
+    fn state(&self) -> Result<MutexGuard<'_, AuthorityState>, BrowserFailure> {
+        self.0.lock().map_err(|_| BrowserFailure::Unavailable)
+    }
+
     pub fn attached(
         scope: BrowserScope,
         origin: &str,
@@ -100,11 +123,9 @@ impl BrowserAuthority {
     #[cfg(test)]
     pub(crate) fn set_origin(&self, origin: &str) -> Result<(), BrowserFailure> {
         let origin = normalized_origin(origin)?;
-        let mut state = self.0.lock().map_err(|_| BrowserFailure::Unavailable)?;
+        let mut state = self.state()?;
         state.origin = origin;
-        state.revision = state.revision.saturating_add(1);
-        state.grant_origin = None;
-        state.navigation_invalidation = false;
+        state.revise();
         Ok(())
     }
 
@@ -112,9 +133,7 @@ impl BrowserAuthority {
     pub(crate) fn owner_changed(&self, generation: u64) {
         if let Ok(mut state) = self.0.lock() {
             state.owner_generation = generation;
-            state.revision = state.revision.saturating_add(1);
-            state.grant_origin = None;
-            state.navigation_invalidation = false;
+            state.revise();
         }
     }
 
@@ -122,9 +141,7 @@ impl BrowserAuthority {
         if let Ok(mut state) = self.0.lock() {
             state.active = false;
             state.handing_off = false;
-            state.revision = state.revision.saturating_add(1);
-            state.grant_origin = None;
-            state.navigation_invalidation = false;
+            state.revise();
         }
     }
 
@@ -140,8 +157,7 @@ impl BrowserAuthority {
         if let Ok(mut state) = self.0.lock() {
             state.active = false;
             state.handing_off = false;
-            state.revision = state.revision.saturating_add(1);
-            state.grant_origin = None;
+            state.revise();
             state.navigation_invalidation = true;
         }
     }
@@ -176,21 +192,16 @@ impl BrowserAuthority {
 }
 
 fn normalized_origin(value: &str) -> Result<String, BrowserFailure> {
-    let url = url::Url::parse(value).map_err(|_| BrowserFailure::InvalidRequest)?;
-    if !matches!(url.scheme(), "http" | "https") || url.username() != "" || url.password().is_some()
-    {
-        return Err(BrowserFailure::InvalidRequest);
-    }
-    Ok(url.origin().ascii_serialization())
+    web_address(value)
+        .map(|url| url.origin().ascii_serialization())
+        .ok_or(BrowserFailure::InvalidRequest)
 }
 
 pub struct BrowserPermissionGate<P, D> {
     port: P,
     decider: D,
     authority: BrowserAuthority,
-    tab_is_current: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    owner_is_current: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    owner_witness: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    guards: Guards,
     developer: Option<Arc<dyn DeveloperModePolicy>>,
 }
 
@@ -200,9 +211,7 @@ impl<P, D> BrowserPermissionGate<P, D> {
             port,
             decider,
             authority,
-            tab_is_current: None,
-            owner_is_current: None,
-            owner_witness: None,
+            guards: Guards::default(),
             developer: None,
         }
     }
@@ -211,17 +220,17 @@ impl<P, D> BrowserPermissionGate<P, D> {
         mut self,
         check: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.tab_is_current = Some(Arc::new(check));
+        self.guards.tab = Some(Arc::new(check));
         self
     }
 
     pub fn with_owner_guard(mut self, check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        self.owner_is_current = Some(Arc::new(check));
+        self.guards.owner = Some(Arc::new(check));
         self
     }
 
     pub fn with_owner_witness(mut self, check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        self.owner_witness = Some(Arc::new(check));
+        self.guards.witness = Some(Arc::new(check));
         self
     }
 }
@@ -245,11 +254,7 @@ impl<P: BrowserCapabilityDispatch, D: BrowserPermissionDecider> BrowserPermissio
     ) -> Result<BrowserResult, BrowserFailure> {
         let session = request.scope.session_id.as_str();
         let (revision, owner_generation, origin, already_granted) = {
-            let state = self
-                .authority
-                .0
-                .lock()
-                .map_err(|_| BrowserFailure::Unavailable)?;
+            let state = self.authority.state()?;
             if !state.active || state.scope != request.scope {
                 return Err(BrowserFailure::Denied);
             }
@@ -295,11 +300,9 @@ impl<P: BrowserCapabilityDispatch, D: BrowserPermissionDecider> BrowserPermissio
             scope: request.scope.clone(),
             revision,
             owner_generation,
-            tab_is_current: self.tab_is_current.clone(),
-            owner_is_current: self.owner_is_current.clone(),
-            owner_witness: self.owner_witness.clone(),
+            guards: self.guards.clone(),
             elevated_is_current: elevated.map(|elevated| elevated.issue_check(session, &origin)),
-            issued: Arc::new(AtomicBool::new(false)),
+            issued: Arc::default(),
         };
         let pending = self.port.dispatch(request, permit.clone())?;
         let outcome = pending();
@@ -326,16 +329,8 @@ impl<P: BrowserCapabilityDispatch, D: BrowserPermissionDecider> BrowserPermissio
         if navigation_result {
             return Ok(result);
         }
-        let mut state = self
-            .authority
-            .0
-            .lock()
-            .map_err(|_| BrowserFailure::Unavailable)?;
-        if !permit.authority_live(&state)
-            || state.scope != request.scope
-            || state.revision != revision
-            || state.owner_generation != owner_generation
-        {
+        let mut state = self.authority.state()?;
+        if !permit.names(&state) {
             return Err(permit.revoked_failure());
         }
         if choice == BrowserPermissionChoice::AllowForOriginSession {

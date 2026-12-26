@@ -1,8 +1,8 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use crate::projection::BrowserOperationProjection;
 
-use super::{StoreError, history::TurnRow};
+use super::{StoreError, history::TurnRow, rows::Rows};
 
 pub(crate) mod validation;
 pub(crate) mod write;
@@ -55,11 +55,8 @@ pub(super) fn load(
             {
                 return Err(StoreError::Corrupt("browser operation owner"));
             }
-            let terminal: Option<(String, i64, String)> = connection
-                .query_row(TERMINAL_SQL, params![turn.session_id, sequence], |row| {
-                    row.try_into()
-                })
-                .optional()?;
+            let terminal: Option<(String, i64, String)> =
+                connection.maybe(TERMINAL_SQL, params![turn.session_id, sequence])?;
             if let Some((payload, bytes, digest)) = terminal {
                 if bytes != payload.len() as i64
                     || digest != super::facts::hex_digest(payload.as_bytes())
@@ -86,15 +83,12 @@ pub(super) fn load(
         })
         .collect::<Result<Vec<_>, _>>()?;
     operations.reverse();
-    let collapsed: Option<String> = connection
-        .query_row(
-            "SELECT json_object('count',COALESCE(SUM(json_extract(payload_json,'$.count')),0))
+    let collapsed: Option<String> = connection.maybe(
+        "SELECT json_object('count',COALESCE(SUM(json_extract(payload_json,'$.count')),0))
          FROM session_facts WHERE project_id=?1 AND chat_id=?2
              AND session_id=?3 AND turn_id=?4 AND kind='browserOperationsCollapsed'",
-            params![turn.project_id, turn.chat_id, turn.session_id, turn.id],
-            |row| row.get(0),
-        )
-        .optional()?;
+        params![turn.project_id, turn.chat_id, turn.session_id, turn.id],
+    )?;
     let count = collapsed
         .map(|value| serde_json::from_str::<serde_json::Value>(&value))
         .transpose()

@@ -1,15 +1,25 @@
 //! CDP page navigation, native history stepping, and ready-state polling for `ChromiumSession`.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use super::cdp_pipe::CdpError;
+use super::cdp_pipe::{CdpError, CdpPipeBus};
 use super::chromium::{ChromiumSession, FrameSnapshot, MAX_SCREENSHOT_BYTES};
 use super::fetch::validate_and_normalize_url;
 use super::started_navigation::{NAV_TIMEOUT, navigation_timed_out};
+
+pub(super) struct FaviconCapture {
+    pub(super) bus: Arc<CdpPipeBus>,
+    pub(super) session_id: String,
+    pub(super) origin: String,
+    pub(super) in_flight: Arc<AtomicBool>,
+    pub(super) found: Arc<AtomicBool>,
+}
 
 fn is_real_nav_url(url: &str) -> bool {
     let u = url.trim();
@@ -244,39 +254,35 @@ impl ChromiumSession {
     }
 
     /// Prepares a non-blocking off-worker favicon capture task (`P2-6`), capped at 1 in-flight
-    /// capture per tab and at most 2 attempts per origin so worker input never blocks.
-    pub(super) fn prepare_favicon_capture(
-        &mut self,
-        url: &str,
-    ) -> Option<(
-        std::sync::Arc<super::cdp_pipe::CdpPipeBus>,
-        String,
-        String,
-        std::sync::Arc<std::sync::atomic::AtomicBool>,
-    )> {
-        use std::sync::atomic::Ordering;
+    /// capture per tab and at most 2 attempts per page until its
+    /// origin has an icon, so worker input never blocks.
+    pub(super) fn prepare_favicon_capture(&mut self, url: &str) -> Option<FaviconCapture> {
         if self.sandbox.is_some() || self.last_is_error_page {
             return None;
         }
         let origin = super::clear_data::origin_of_url(url)?;
-        if self.last_favicon_origin.as_deref() == Some(origin.as_str()) {
+        if self.favicon_found.0 != origin {
+            self.favicon_found = (origin.clone(), Default::default());
+        }
+        let page = self.audio.top_frame_nav_gen;
+        if self.favicon_attempts.0 != page {
+            self.favicon_attempts = (page, 0);
+        }
+        let found = &self.favicon_found.1;
+        if found.load(Ordering::Acquire)
+            || self.favicon_attempts.1 >= 2
+            || self.favicon_in_flight.swap(true, Ordering::AcqRel)
+        {
             return None;
         }
-        let attempts = match &self.favicon_attempts {
-            Some((prev, n)) if prev == &origin => *n,
-            _ => 0,
-        };
-        if attempts >= 2 || self.favicon_in_flight.swap(true, Ordering::AcqRel) {
-            return None;
-        }
-        self.favicon_attempts = Some((origin.clone(), attempts + 1));
-        self.last_favicon_origin = Some(origin.clone());
-        Some((
-            std::sync::Arc::clone(&self.bus),
-            self.session_id.clone(),
+        self.favicon_attempts.1 += 1;
+        Some(FaviconCapture {
+            bus: Arc::clone(&self.bus),
+            session_id: self.session_id.clone(),
             origin,
-            std::sync::Arc::clone(&self.favicon_in_flight),
-        ))
+            in_flight: Arc::clone(&self.favicon_in_flight),
+            found: Arc::clone(found),
+        })
     }
 
     pub(super) fn fetch_top_frame_id(&mut self) -> Result<String, CdpError> {

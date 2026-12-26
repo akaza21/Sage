@@ -13,6 +13,26 @@ pub fn truncate_utf8(text: &mut String, max_bytes: usize) {
     text.truncate(clip_utf8(text, max_bytes).len());
 }
 
+/// The text after `prefix`, whose ASCII letters may be upper or lower case.
+pub fn after_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (start, rest) = text.split_at_checked(prefix.len())?;
+    start.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
+/// The first `max_chars` letters of `text`, followed by `ending` if some are left out.
+pub fn clip_chars(text: &str, max_chars: usize, ending: &str) -> String {
+    match text.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}{ending}", text[..end].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
+/// `1 file`, `2 files`: a number with the word it counts.
+pub fn counted(count: usize, noun: &str) -> String {
+    let ending = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{ending}")
+}
+
 /// Overwrites every byte in `bytes` with zero using volatile writes and a
 /// compiler fence so secret buffers are not optimized away before release.
 pub fn wipe_bytes(bytes: &mut [u8]) {

@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use super::TabNavigation;
-use crate::{browsing_history::BrowsingHistory, favicon::admitted_data_url};
+use crate::{browsing_history::BrowsingHistory, favicon::admitted_data_url, redact::reorders_text};
 use sage_core::browser_url::admit_url;
 
 const HISTORY_TITLE_COALESCE: Duration = Duration::from_secs(2);
@@ -18,6 +18,12 @@ impl TabNavigation {
             browsing_history.record_title(label, &title);
             self.last_title_written_at = Some(Instant::now());
         }
+    }
+
+    fn visit(&mut self, label: &str, url: &str, browsing_history: &BrowsingHistory) {
+        let queued = browsing_history.record_visit(label, url, None);
+        self.visited_url = queued.then(|| url.to_owned());
+        self.last_title_written_at = None;
     }
 
     pub fn finish(
@@ -54,13 +60,10 @@ impl TabNavigation {
             && visit
             && (previous.as_deref() != Some(url) || self.visited_url.as_deref() != Some(url))
         {
-            let queued = browsing_history.record_visit(label, url, None);
-            self.visited_url = queued.then(|| url.to_owned());
-            self.last_title_written_at = None;
+            self.visit(label, url, browsing_history);
         }
         self.loading = false;
-        self.revision = self.revision.wrapping_add(1);
-        self.document_revision = self.document_revision.wrapping_add(1);
+        self.document_changed();
         true
     }
 
@@ -73,13 +76,13 @@ impl TabNavigation {
         same_document: bool,
         browsing_history: &BrowsingHistory,
     ) -> bool {
-        if admit_url(url).is_err() {
-            return false;
-        }
-        if self.loading
+        if admit_url(url).is_err()
+            || self.loading
             || self.last_error.is_some()
-            || self.committed_url.is_none()
-            || self.committed_url.as_deref() == Some(url)
+            || self
+                .committed_url
+                .as_deref()
+                .is_none_or(|committed| committed == url)
         {
             return false;
         }
@@ -87,15 +90,12 @@ impl TabNavigation {
         self.title = None;
         self.last_title_written_at = None;
         if !same_document {
-            let queued = browsing_history.record_visit(label, url, None);
-            self.visited_url = queued.then(|| url.to_owned());
+            self.visit(label, url, browsing_history);
         } else {
             record_same_document(browsing_history, label, self, url);
         }
         self.committed_url = Some(url.to_owned());
-        self.loading = false;
-        self.revision = self.revision.wrapping_add(1);
-        self.document_revision = self.document_revision.wrapping_add(1);
+        self.document_changed();
         true
     }
 
@@ -106,7 +106,7 @@ impl TabNavigation {
         raw: &str,
         browsing_history: &BrowsingHistory,
     ) -> bool {
-        if self.loading || self.last_error.is_some() || self.committed_url.as_deref() != Some(url) {
+        if !self.shows(url) {
             return false;
         }
         let title = sanitize_document_title(raw);
@@ -130,28 +130,21 @@ impl TabNavigation {
             }
         }
         self.title = title;
-        self.revision = self.revision.wrapping_add(1);
+        self.bump_revision();
         true
     }
 
     pub fn set_favicon_png(&mut self, url: &str, navigation_id: u64, bytes: Option<&[u8]>) -> bool {
-        let favicon = match bytes {
-            Some(bytes) => match admitted_data_url(bytes) {
-                Some(data_url) => Some(data_url),
-                None => return false,
-            },
-            None => None,
-        };
-        if self.loading
-            || self.last_error.is_some()
-            || self.committed_url.as_deref() != Some(url)
+        let favicon = bytes.and_then(admitted_data_url);
+        if favicon.is_none() && bytes.is_some()
+            || !self.shows(url)
             || self.navigation_id != Some(navigation_id)
             || self.favicon == favicon
         {
             return false;
         }
         self.favicon = favicon;
-        self.revision = self.revision.wrapping_add(1);
+        self.bump_revision();
         true
     }
 }
@@ -160,13 +153,14 @@ pub(crate) fn sanitize_document_title(raw: &str) -> Option<String> {
     let title = raw
         .chars()
         .take(256)
-        .filter(|character| {
-            !matches!(
-                character,
-                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-            )
+        .filter(|character| !reorders_text(*character))
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
         })
-        .map(|character| if character.is_control() { ' ' } else { character })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -174,7 +168,7 @@ pub(crate) fn sanitize_document_title(raw: &str) -> Option<String> {
         .chars()
         .take(80)
         .collect::<String>();
-    if title.is_empty() { None } else { Some(title) }
+    (!title.is_empty()).then_some(title)
 }
 
 pub(crate) fn record_same_document(

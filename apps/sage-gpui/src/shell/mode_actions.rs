@@ -52,7 +52,7 @@ impl WorkbenchView {
         let state = self.state.read(cx);
         let shows_chat = state.window_mode == WorkbenchWindowMode::Agent
             && state.subagent_stack.is_empty()
-            && !(state.right_pane_open && state.right_pane_expanded);
+            && !state.right_pane_covers_chat();
         shows_chat.then(|| self.agent_view.read(cx).active_pane(cx).clone())
     }
 

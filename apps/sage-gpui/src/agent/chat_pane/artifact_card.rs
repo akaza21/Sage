@@ -1,16 +1,16 @@
-//! Cross-harness clickable inline Artifact summary cards (`ARTIFACT-INLINE-CARD-1`) with
-//! per-pane memoized metadata lookup, miniature HTML JPEG previews, and split-pane focus routing.
+//! The card of an Artifact in a chat. A click opens the Artifact on the right.
 
 mod model;
 
 use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, ImageSource, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Task, div, img, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Div, FontWeight, ImageSource, InteractiveElement as _,
+    IntoElement as _, ObjectFit, ParentElement as _, RenderImage, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Task, div, img,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_store::ItemProjection;
 use sage_core::artifacts::ArtifactKind;
@@ -22,308 +22,206 @@ pub use self::model::{
     is_hoisted_artifact_card_item, normalize_artifact_kind,
 };
 use super::ChatPane;
-use super::shimmer::render_shimmer_text;
+use super::turn_ctx::TurnRenderCtx;
 use crate::agent::artifact_surface::{artifact_kind_icon, hash_artifact_text};
-use crate::mermaid::viewers::html_thumb_cache::{HtmlThumbCache, HtmlThumbKey};
+use crate::mermaid::viewers::html_thumb_cache::HtmlThumbKey;
 use crate::runtime::BackendRuntime;
-use crate::state::{PendingArtifactFocus, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::state::PendingArtifactFocus;
+use crate::ui::{Labeled as _, words};
 
-/// Per-pane memoized DB artifact metadata cache keyed by `(project_id, chat_id, artifacts_rev)`.
-/// Avoids rebuilding/cloning/hashing catalogs on streaming deltas or shimmer ticks (`A2`) and
-/// isolates each split pane to its own `chat_id` (`A3`).
+type SavedArtifacts = HashMap<String, ArtifactCardMeta>;
+type CatalogKey = (String, String, u64);
+
+/// The saved Artifacts of the chat this pane shows, read again when one of them changes.
 #[derive(Default)]
 pub(crate) struct ArtifactCardCatalogCache {
-    key: Option<(String, String, u64, bool)>,
-    entries: HashMap<String, ArtifactCardMeta>,
-    pending_key: Option<(String, String, u64)>,
-    load_task: Option<Task<()>>,
+    key: Option<CatalogKey>,
+    entries: SavedArtifacts,
+    loading: Option<(CatalogKey, Task<()>)>,
 }
 
-impl ArtifactCardCatalogCache {
-    pub(crate) fn clear(&mut self) {
-        (self.key, self.pending_key, self.load_task) = (None, None, None);
-        self.entries.clear();
-    }
-
-    pub(crate) fn entries(&self) -> &HashMap<String, ArtifactCardMeta> {
-        &self.entries
-    }
-}
-
-fn load_chat_artifact_card_meta(
+fn load_saved_artifacts(
     runtime: &BackendRuntime,
     project_id: &str,
     chat_id: &str,
-) -> Option<HashMap<String, ArtifactCardMeta>> {
-    let summaries = runtime.list_chat_artifacts(project_id, chat_id).ok()?;
-    let mut map = HashMap::with_capacity(summaries.len());
-    for s in summaries {
-        let kind = normalize_artifact_kind(s.kind.as_str());
-        let html_content_hash = (s.kind == ArtifactKind::Html)
-            .then(|| {
-                runtime
-                    .read_artifact_with_versions(project_id, chat_id, &s.id, None)
-                    .ok()
-                    .map(|rec| hash_artifact_text(&rec.content))
-            })
-            .flatten();
-        map.insert(
-            s.id.clone(),
-            ArtifactCardMeta {
-                id: s.id,
-                title: s.title,
-                kind,
-                language: s.language.filter(|l| !l.trim().is_empty()),
-                html_content_hash,
-            },
-        );
-    }
-    Some(map)
+) -> Option<SavedArtifacts> {
+    let saved = runtime.list_chat_artifacts(project_id, chat_id).ok()?;
+    let saved = saved.into_iter().map(|artifact| {
+        let is_html = artifact.kind == ArtifactKind::Html;
+        let read = || {
+            let id = &artifact.id;
+            let read = runtime.read_artifact_with_versions(project_id, chat_id, id, None);
+            Some(hash_artifact_text(&read.ok()?.content))
+        };
+        let meta = ArtifactCardMeta {
+            html_content_hash: is_html.then(read).flatten(),
+            id: artifact.id,
+            title: artifact.title,
+            kind: normalize_artifact_kind(artifact.kind.as_str()),
+            language: artifact.language.filter(|it| !it.trim().is_empty()),
+        };
+        (meta.id.clone(), meta)
+    });
+    Some(saved.collect())
 }
 
 impl ChatPane {
-    /// Lazily refreshes this pane's `ArtifactCardCatalogCache` for its own `(project_id, chat_id)`
-    /// ONLY when this pane's loaded turns actually contain artifact mutation tool calls (`A2`, `A3`).
     pub(super) fn sync_artifact_card_cache(
         &mut self,
         chat_id: Option<&str>,
         project_id: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(pid), Some(cid)) = (project_id, chat_id) else {
-            if !self.artifact_card_cache.entries.is_empty()
-                || self.artifact_card_cache.key.is_some()
-            {
-                self.artifact_card_cache.clear();
-            }
+        let cache = &mut self.artifact_card_cache;
+        let (Some(project_id), Some(chat_id)) = (project_id, chat_id) else {
+            *cache = Default::default();
             return;
         };
-        let (has_cards, rev, overview_match, runtime) = {
-            let s = self.state.read(cx);
-            let has_cards = s.chat_pages.get(cid).is_some_and(|loaded| {
-                loaded
-                    .page
-                    .turns
-                    .as_slice()
-                    .iter()
-                    .any(|t| t.items.as_slice().iter().any(is_artifact_card_item))
-            });
-            let rev = s.artifacts_revision;
-            let ov_match = s
-                .overview_artifacts
-                .db
-                .as_ref()
-                .is_some_and(|(p, c, r, _, _)| p == pid && c == cid && *r == rev);
-            (has_cards, rev, ov_match, s.runtime.clone())
+        let state = self.state.read(cx);
+        let revision = state.artifacts_revision;
+        let is_wanted = |(project, chat, at): &CatalogKey| {
+            project == project_id && chat == chat_id && *at == revision
         };
-        if !has_cards {
+        let loading = cache.loading.as_ref().map(|(key, _)| key);
+        if cache.key.iter().chain(loading).any(is_wanted) {
             return;
         }
-        let target_key = (pid.to_owned(), cid.to_owned(), rev, overview_match);
-        if self.artifact_card_cache.key.as_ref() == Some(&target_key) {
+        let has_card = state.chat_pages.get(chat_id).is_some_and(|chat| {
+            let mut turns = chat.page.turns.as_slice().iter();
+            turns.any(|turn| turn.items.as_slice().iter().any(is_artifact_card_item))
+        });
+        if !has_card {
             return;
         }
-        if overview_match {
-            let entries = self
-                .state
-                .read(cx)
-                .overview_artifacts
-                .db
-                .as_ref()
-                .map(|(_, _, _, items, _)| build_artifact_card_meta_map(items))
-                .unwrap_or_default();
-            self.artifact_card_cache.entries = entries;
-            self.artifact_card_cache.key = Some(target_key);
-            (
-                self.artifact_card_cache.pending_key,
-                self.artifact_card_cache.load_task,
-            ) = (None, None);
+        let key = (project_id.to_owned(), chat_id.to_owned(), revision);
+        let overview = state.overview_artifacts.db.as_ref();
+        if let Some((.., saved, _)) = overview.filter(|(project, chat, at, ..)| {
+            project == project_id && chat == chat_id && *at == revision
+        }) {
+            *cache = ArtifactCardCatalogCache {
+                key: Some(key),
+                entries: build_artifact_card_meta_map(saved),
+                loading: None,
+            };
             return;
         }
-        let req_key = (pid.to_owned(), cid.to_owned(), rev);
-        if self.artifact_card_cache.pending_key.as_ref() == Some(&req_key) {
-            return;
-        }
-        self.artifact_card_cache.pending_key = Some(req_key.clone());
-        let (pid_bg, cid_bg) = (pid.to_owned(), cid.to_owned());
-        self.artifact_card_cache.load_task = Some(cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move { load_chat_artifact_card_meta(&runtime, &pid_bg, &cid_bg) })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                pane.artifact_card_cache.load_task = None;
-                if pane.artifact_card_cache.pending_key.as_ref() == Some(&req_key) {
-                    pane.artifact_card_cache.pending_key = None;
-                }
-                if pane.last_chat_id.as_deref() == Some(req_key.1.as_str())
-                    && let Some(map) = loaded
+        let (runtime, wanted) = (state.runtime.clone(), key.clone());
+        let load = cx
+            .background_spawn(async move { load_saved_artifacts(&runtime, &wanted.0, &wanted.1) });
+        let loaded = key.clone();
+        let task = cx.spawn(async move |pane, cx| {
+            let entries = load.await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.artifact_card_cache.loading = None;
+                if let Some(entries) = entries
+                    && pane.last_chat_id.as_ref() == Some(&loaded.1)
                 {
-                    pane.artifact_card_cache.entries = map;
-                    pane.artifact_card_cache.key =
-                        Some((req_key.0.clone(), req_key.1.clone(), req_key.2, false));
+                    pane.artifact_card_cache.entries = entries;
+                    pane.artifact_card_cache.key = Some(loaded);
                     cx.notify();
                 }
             });
-        }));
+        });
+        cache.loading = Some((key, task));
     }
 }
 
-#[derive(Default)]
-pub(super) struct ArtifactCardRenderCtx<'a> {
-    pub chat_id: Option<&'a str>,
-    pub catalog: Option<&'a HashMap<String, ArtifactCardMeta>>,
-    pub thumb_cache: Option<&'a HtmlThumbCache>,
-    pub narrow_pane: bool,
-}
+static NOTHING_SAVED: LazyLock<SavedArtifacts> = LazyLock::new(HashMap::new);
 
-static EMPTY_META: std::sync::OnceLock<HashMap<String, ArtifactCardMeta>> =
-    std::sync::OnceLock::new();
-
-fn meta_map<'a>(ctx: &'a ArtifactCardRenderCtx<'a>) -> &'a HashMap<String, ArtifactCardMeta> {
-    ctx.catalog
-        .unwrap_or_else(|| EMPTY_META.get_or_init(HashMap::new))
+fn saved_artifacts<'a>(ctx: &TurnRenderCtx<'a>) -> &'a SavedArtifacts {
+    if ctx.read_only {
+        &NOTHING_SAVED
+    } else {
+        &ctx.pane_ref.artifact_card_cache.entries
+    }
 }
 
 pub(super) fn render_inline_artifact_card(
-    slot_tag: &str,
     item: &ItemProjection,
-    shimmer_phase: f32,
-    ctx: &ArtifactCardRenderCtx<'_>,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
+    ctx: &TurnRenderCtx<'_>,
 ) -> Option<AnyElement> {
-    let model = extract_artifact_card_model(item, meta_map(ctx))?;
-    Some(render_card(
-        slot_tag,
-        item.id.as_str(),
-        &model,
-        shimmer_phase,
-        ctx,
-        state,
-        palette,
-    ))
+    let model = extract_artifact_card_model(item, saved_artifacts(ctx))?;
+    Some(render_card(item.id.as_str(), &model, ctx))
 }
 
 pub(super) fn render_turn_artifact_cards(
-    slot_tag: &str,
     vm: &TurnViewModel,
     by_id: &HashMap<&str, (usize, &ItemProjection)>,
-    shimmer_phase: f32,
-    ctx: &ArtifactCardRenderCtx<'_>,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
+    ctx: &TurnRenderCtx<'_>,
 ) -> Vec<AnyElement> {
-    let items: Vec<&ItemProjection> = vm
-        .working_item_ids
-        .iter()
-        .filter(|wid| vm.final_answer_id.as_ref() != Some(*wid))
-        .filter_map(|wid| by_id.get(wid.as_str()).map(|&(_, item)| item))
-        .collect();
-    collect_turn_artifact_cards(&items, meta_map(ctx))
+    let ids = vm.working_item_ids.iter();
+    let ids = ids.filter(|id| vm.final_answer_id.as_ref() != Some(*id));
+    let items = ids.filter_map(|id| by_id.get(id.as_str()).map(|&(_, item)| item));
+    let items: Vec<&ItemProjection> = items.collect();
+    collect_turn_artifact_cards(&items, saved_artifacts(ctx))
         .into_iter()
-        .map(|(item, model)| {
-            render_card(
-                slot_tag,
-                item.id.as_str(),
-                &model,
-                shimmer_phase,
-                ctx,
-                state,
-                palette,
-            )
-        })
+        .map(|(item, model)| render_card(item.id.as_str(), &model, ctx))
         .collect()
 }
 
-fn render_card_lead(
-    item_id: &str,
-    model: &ArtifactCardModel,
-    ctx: &ArtifactCardRenderCtx<'_>,
-    p: &SagePalette,
-) -> AnyElement {
-    let html_thumb = (model.kind == "HTML")
-        .then(|| {
-            ctx.chat_id
-                .zip(model.artifact_id.as_deref())
-                .zip(model.content_hash)
-                .and_then(|((cid, aid), hash)| {
-                    let key = HtmlThumbKey {
-                        chat_id: cid.to_owned(),
-                        artifact_id: aid.to_owned(),
-                        content_hash: hash,
-                        is_dark: p.is_dark,
-                    };
-                    ctx.thumb_cache.and_then(|c| c.card_thumb(&key))
-                })
-        })
-        .flatten();
-    if let Some(thumb) = html_thumb {
-        let thumb_sel = format!("artifact-card-thumb-{item_id}");
+fn saved_thumb(model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>) -> Option<Arc<RenderImage>> {
+    if model.kind != "HTML" {
+        return None;
+    }
+    ctx.html_thumbs?.card_thumb(&HtmlThumbKey {
+        chat_id: ctx.chat_id?.to_owned(),
+        artifact_id: model.artifact_id.clone()?,
+        content_hash: model.content_hash?,
+        is_dark: ctx.palette.is_dark,
+    })
+}
+
+fn render_card_lead(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>) -> Div {
+    let palette = ctx.palette;
+    if let Some(thumb) = saved_thumb(model, ctx) {
+        let selector = format!("artifact-card-thumb-{item_id}");
+        let thumb = img(ImageSource::Render(thumb)).w(px(56.0)).h(px(36.0));
         return div()
-            .debug_selector(move || thumb_sel)
+            .debug_selector(move || selector)
             .w(px(56.0))
             .h(px(36.0))
             .flex_shrink_0()
             .rounded(px(6.0))
             .overflow_hidden()
             .border_1()
-            .border_color(p.hairline)
-            .child(
-                img(ImageSource::Render(thumb))
-                    .w(px(56.0))
-                    .h(px(36.0))
-                    .object_fit(ObjectFit::Cover),
-            )
-            .into_any_element();
+            .border_color(palette.hairline)
+            .child(thumb.object_fit(ObjectFit::Cover));
     }
-    let (tile_bg, icon_color) = match model.status {
-        ArtifactCardStatus::Failed => (p.danger.opacity(0.12), p.danger),
-        ArtifactCardStatus::Stopped => (p.warning.opacity(0.12), p.warning),
-        _ => (p.accent_surface, p.accent_text),
+    let (tile, color) = match model.status {
+        ArtifactCardStatus::Failed => (palette.danger.opacity(0.12), palette.danger),
+        ArtifactCardStatus::Stopped => (palette.warning.opacity(0.12), palette.warning),
+        _ => (palette.accent_surface, palette.accent_text),
     };
     let icon = artifact_kind_icon(model.kind, model.language.as_deref().unwrap_or(""));
     h_flex()
-        .w(px(32.0))
-        .h(px(32.0))
+        .size(px(32.0))
         .flex_shrink_0()
-        .items_center()
         .justify_center()
         .rounded(px(8.0))
-        .bg(tile_bg)
-        .child(Icon::new(icon).size(px(15.0)).text_color(icon_color))
-        .into_any_element()
+        .bg(tile)
+        .child(Icon::new(icon).size(px(15.0)).text_color(color))
 }
 
-fn render_card(
-    slot_tag: &str,
-    item_id: &str,
-    model: &ArtifactCardModel,
-    shimmer_phase: f32,
-    ctx: &ArtifactCardRenderCtx<'_>,
-    state: &Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
-    let live = matches!(
-        model.status,
-        ArtifactCardStatus::Creating | ArtifactCardStatus::Updating
-    );
-    let sub_color = match model.status {
-        ArtifactCardStatus::Failed => p.danger,
-        ArtifactCardStatus::Stopped => p.warning,
-        _ => p.text_muted,
+fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>) -> AnyElement {
+    let (slot_tag, palette) = (ctx.pane_ref.slot.tag(), ctx.palette);
+    let (is_live, color) = match model.status {
+        ArtifactCardStatus::Creating | ArtifactCardStatus::Updating => (true, palette.text_muted),
+        ArtifactCardStatus::Completed => (false, palette.text_muted),
+        ArtifactCardStatus::Failed => (false, palette.danger),
+        ArtifactCardStatus::Stopped => (false, palette.warning),
     };
-    let subtitle = model.subtitle();
+    let artifact_id = model.artifact_id.as_deref();
     let selector = format!(
         "artifact-card-{slot_tag}-{}",
-        model.artifact_id.as_deref().unwrap_or(item_id)
+        artifact_id.unwrap_or(item_id)
     );
-    let item_sel = format!("artifact-card-item-{slot_tag}-{item_id}");
-    let aria = format!("Open artifact {}", model.title);
-    let click_target = model.clickable.then(|| model.artifact_id.clone()).flatten();
-    let click_chat = ctx.chat_id.map(str::to_owned);
-    let (row_hover, border_hover, st_click) = (p.row_hover, p.accent.opacity(0.6), state.clone());
+    let title_selector = format!("artifact-card-item-{slot_tag}-{item_id}");
+    let title = words(13.0, palette.text_primary, model.title.clone())
+        .debug_selector(move || title_selector)
+        .font_weight(FontWeight::SEMIBOLD)
+        .truncate();
+    let subtitle = ctx.moving_text(&model.subtitle(), is_live, color);
+    let (hover, hover_border) = (palette.row_hover, palette.accent.opacity(0.6));
     h_flex()
         .id(SharedString::from(format!("art-card-{slot_tag}-{item_id}")))
         .debug_selector(move || selector)
@@ -333,75 +231,42 @@ fn render_card(
         .px(px(10.0))
         .py(px(8.0))
         .gap(px(10.0))
-        .items_center()
         .rounded(px(12.0))
-        .bg(p.subcard)
+        .bg(palette.subcard)
         .border_1()
-        .border_color(p.hairline_strong)
-        .when_some(click_target, move |card, aid| {
-            let tip = aria.clone();
-            let cid = click_chat.clone();
-            card.aria_label(aria)
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .cursor_pointer()
-                .hover(move |s| s.bg(row_hover).border_color(border_hover))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let focus = PendingArtifactFocus::Id(aid.clone());
-                    st_click.update(cx, |s, cx| {
-                        s.open_chat_artifact_in_right_pane(cid.as_deref(), Some(focus), cx);
-                    });
-                })
-        })
-        .child(render_card_lead(item_id, model, ctx, p))
+        .border_color(palette.hairline_strong)
+        .child(render_card_lead(item_id, model, ctx))
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .gap(px(1.0))
-                .child(
-                    div()
-                        .debug_selector(move || item_sel)
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_primary)
-                        .truncate()
-                        .child(model.title.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(sub_color)
-                        .truncate()
-                        .child(render_shimmer_text(
-                            &subtitle,
-                            live,
-                            shimmer_phase,
-                            sub_color,
-                            p,
-                        )),
-                ),
+                .child(title)
+                .child(subtitle.text_size(px(11.5)).truncate()),
         )
-        .when(model.clickable, |card| {
-            card.child(
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(3.0))
-                    .when(!ctx.narrow_pane, |r| {
-                        r.child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(p.text_muted)
-                                .child("Open"),
-                        )
-                    })
-                    .child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(px(13.0))
-                            .text_color(p.text_muted),
-                    ),
-            )
+        .when_some(artifact_id.filter(|_| model.clickable), |card, id| {
+            let state = ctx.pane_ref.state.clone();
+            let chat = ctx.chat_id.filter(|_| !ctx.read_only).map(str::to_owned);
+            let focus = PendingArtifactFocus::Id(id.to_owned());
+            let open = words(11.5, palette.text_muted, "Open");
+            let arrow = Icon::new(IconName::ChevronRight).size(px(13.0));
+            card.labeled(format!("Open artifact {}", model.title))
+                .cursor_pointer()
+                .hover(move |card| card.bg(hover).border_color(hover_border))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let focus = Some(focus.clone());
+                    state.update(cx, |s, cx| {
+                        s.open_chat_artifact_in_right_pane(chat.as_deref(), focus, cx);
+                    });
+                })
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap(px(3.0))
+                        .children((!ctx.narrow_pane).then_some(open))
+                        .child(arrow.text_color(palette.text_muted)),
+                )
         })
         .into_any_element()
 }

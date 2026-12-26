@@ -3,10 +3,15 @@ use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_core::text::clip_utf8;
 use sage_db::database::Database;
 
-use super::history::load_project_roots;
-use super::projection_decode::decode_item;
-use super::threads::prompt_text;
-use super::{StoreError, item_rows, turn_undo};
+use super::{
+    StoreError,
+    history::load_project_roots,
+    item_rows,
+    projection_decode::{ItemRow, decode_item},
+    rows::FromRow,
+    threads::prompt_text,
+    turn_undo,
+};
 use crate::projection::ItemProjection;
 
 const MAX_SENT_MESSAGES: i64 = 2_000;
@@ -49,7 +54,7 @@ pub fn load_sent_messages(
 ) -> Result<Vec<SentMessage>, StoreError> {
     let connection = database.read_connection();
     let roots = load_project_roots(&connection, project_id)?;
-    let columns = item_rows::item_columns_sql(Some("i"));
+    let columns = item_rows::item_columns_sql("i");
     let is_visible = turn_undo::visible_turn!("i.session_id", "i.turn_id");
     let mut statement = connection.prepare_cached(&format!(
         "SELECT {columns} FROM items i JOIN turns t ON t.id=i.turn_id
@@ -66,7 +71,7 @@ pub fn load_sent_messages(
     ])?;
     let mut messages = Vec::new();
     while let Some(row) = rows.next()? {
-        match decode_item(item_rows::item_row_from_sql(row)?, None, &roots) {
+        match decode_item(ItemRow::from_row(row)?, None, &roots) {
             Ok(item) => messages.extend(SentMessage::from_item(&item)),
             Err(error) => tracing::debug!(%error, "skipped an unreadable message"),
         }

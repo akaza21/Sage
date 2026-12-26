@@ -1,7 +1,7 @@
 use sage_core::limits::BROWSER_LIMITS;
 use serde_json::{Value, json};
 
-const TOOLS: [&str; 9] = [
+pub(super) const TOOLS: [&str; 9] = [
     "listSurfaces",
     "openTab",
     "navigate",

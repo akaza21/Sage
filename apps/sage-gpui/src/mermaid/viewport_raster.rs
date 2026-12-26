@@ -1,10 +1,11 @@
 use std::collections::VecDeque;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use gpui::{ParsedSvg, SvgRenderer};
 use sage_core::sync::lock;
 
+use super::RenderedDiagram;
+use super::finished::{DiagramId, render_diagram};
 use super::hit_index::DiagramHitIndex;
 use super::normalize::{ViewportRasterPlan, ViewportRasterSpec, compute_viewport_raster_plan};
 use super::svg_safe::{
@@ -14,35 +15,9 @@ use super::svg_safe::{
 use super::svg_theme::{diagram_theme_hex, with_mermaid_text_weight};
 use super::text_extract::{DiagramTextOverlay, split_shapes_and_text_runs};
 use super::text_overlay::should_use_native_text_overlay;
-use super::{RenderedDiagram, render_diagram};
 
 const PARSED_SVG_LRU_CAP: usize = 4;
 const MAX_PARSED_SVG_CACHE_BYTES: usize = 2 * 1024 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DiagramId {
-    pub(super) text: (u64, usize),
-    pub(super) raw: bool,
-    pub(super) dark: bool,
-    theme: u32,
-}
-
-impl DiagramId {
-    pub fn of(src: &str, raw: bool, dark: bool) -> Self {
-        let mut hasher = DefaultHasher::new();
-        src.hash(&mut hasher);
-        Self {
-            text: (hasher.finish(), src.len()),
-            raw,
-            dark: !raw && dark,
-            theme: if raw {
-                0
-            } else {
-                crate::theme::active_diagram_theme_fingerprint(dark)
-            },
-        }
-    }
-}
 
 pub(super) fn text_and_hit_bytes(
     text: Option<&DiagramTextOverlay>,
@@ -78,10 +53,9 @@ impl ParsedSvgEntry {
         text_overlay: Option<DiagramTextOverlay>,
         split_failed: bool,
     ) -> Self {
-        let bytes = diagram.svg.len()
+        let bytes = diagram.byte_size()
             + changed_svg.as_ref().map_or(0, Vec::len)
-            + diagram.text_boxes.len() * std::mem::size_of::<Rect>()
-            + text_and_hit_bytes(text_overlay.as_ref(), diagram.hit_index.as_deref());
+            + text_and_hit_bytes(text_overlay.as_ref(), None);
         Self {
             key,
             diagram,
@@ -211,7 +185,7 @@ pub(super) fn resolve_parsed_tree(
     let known = lock(&PARSED_SVGS).find(|(known, _)| *known == id);
     let (diagram, split_failed) = match known {
         Some(entry) => (entry.diagram, entry.split_failed),
-        None => (Arc::new(render_diagram(src, raw, dark)?), false),
+        None => (render_diagram(src, raw, dark)?, false),
     };
     let plan = compute_viewport_raster_plan(diagram.width, diagram.height, spec);
     let cached = |key| lock(&PARSED_SVGS).find(|known| *known == key);

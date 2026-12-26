@@ -1,10 +1,11 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use sage_acp_protocol::lifecycle::ServerRequestState;
 
 use super::{
     EntityMutation, RequestStateCommand, StoreError,
     facts::{SessionWrite, commit, next_revision, turn_params},
+    rows::Rows,
     state::StoredName,
     store_error::ensure_one,
     terminal::{applied, duplicate},
@@ -42,14 +43,12 @@ fn apply_request_state_in(
     authority: ResolutionAuthority,
 ) -> Result<EntityMutation, StoreError> {
     let row: (String, i64, String, String) = transaction
-        .query_row(
+        .maybe(
             "SELECT state,revision,external_request_id,normalized_payload_json FROM server_requests
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
                AND runtime_epoch=?5 AND id=?6",
             turn_params![command, command.request_id.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("request"))?;
     let current = ServerRequestState::stored(&row.0)?;
     if current == command.state {
@@ -129,13 +128,12 @@ fn verify_terminal_item(
     normalized_payload_json: &str,
 ) -> Result<(), StoreError> {
     let tool_state = settled_tool_state(command.state)?;
-    let count: i64 = transaction.query_row(
+    let count: i64 = transaction.one(
         "SELECT COUNT(*) FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
          AND turn_id=?4 AND runtime_epoch=?5 AND kind='permissionRequest'
          AND external_item_id=?6 AND payload_json=?7 AND lifecycle='completed'
          AND tool_state=?8",
         turn_params![command, external_id, normalized_payload_json, tool_state],
-        |row| row.get(0),
     )?;
     if count == 1 {
         Ok(())

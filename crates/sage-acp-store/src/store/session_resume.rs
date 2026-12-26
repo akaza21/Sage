@@ -4,13 +4,11 @@
 //! A new head session on the current binding links to it, and its first
 //! activation resumes the linked native thread.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
-    contract::{
-        EntityRevision, ProjectionRevision, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
-    },
+    contract::{ProjectionRevision, SafeText, SageAgentSessionId, SageChatId, SageProjectId},
     lifecycle::SessionState,
 };
 
@@ -18,6 +16,7 @@ use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
     facts::commit,
+    rows::{Rows, row},
     session_head::{HeadSession, install_head},
     sessions::valid_digest,
 };
@@ -62,45 +61,34 @@ pub fn link_resumed_session(
         command.now_millis,
     )?;
     let conflict = StoreError::Conflict("resumedSession");
-    let parked = parked_head(&transaction, project, chat, earlier)?
+    let mut parked = parked_head(&transaction, project, chat, earlier)?
         .filter(|parked| parked.has_native_thread)
         .ok_or(conflict)?;
-    change.close_idle(&command.earlier_session_id, parked.revision)?;
-    let session_id = install_head(
-        &change,
-        HeadSession {
-            binding_id: &parked.binding_id,
-            binding_digest: &command.binding_digest,
-            harness_version: Some(command.harness_version.as_str()),
-            model_id: parked.model_id.as_deref(),
-            native: None,
-            resumes_session_id: Some(earlier),
-        },
-    )?;
-    // The new session resumes the earlier one's thread, so it keeps that
-    // session's confirmed config choices.
-    crate::session_config::choices::copy(&transaction, &command.earlier_session_id, &session_id)?;
+    parked.binding_digest = command.binding_digest;
+    parked.harness_version = Some(command.harness_version.as_str().to_owned());
     let payload = serde_json::json!({"resumesSessionId": earlier});
-    change.record(&session_id, "sessionResumeLinked", "committed", payload)?;
+    let session_id = replace_parked(
+        &change,
+        (&command.earlier_session_id, &parked),
+        Some(earlier),
+        ("sessionResumeLinked", payload),
+    )?;
     change.publish_quietly()?;
-    let linked = change.applied(
-        &session_id,
-        None,
-        SessionState::Created,
-        EntityRevision::ZERO,
-    );
+    let linked = change.created(&session_id);
     commit(transaction)?;
     Ok(linked)
 }
 
-/// A Chat's idle head session, with what a session that replaces it takes over.
-pub(super) struct ParkedHead {
-    pub(super) binding_id: String,
-    pub(super) binding_digest: String,
-    pub(super) harness_version: Option<String>,
-    pub(super) model_id: Option<String>,
-    pub(super) revision: i64,
-    pub(super) has_native_thread: bool,
+row! {
+    /// A Chat's idle head session, with what a session that replaces it takes over.
+    pub(super) struct ParkedHead {
+        pub(super) binding_id: String,
+        pub(super) binding_digest: String,
+        pub(super) harness_version: Option<String>,
+        pub(super) model_id: Option<String>,
+        pub(super) revision: i64,
+        pub(super) has_native_thread: bool,
+    }
 }
 
 pub(super) fn parked_head(
@@ -109,28 +97,41 @@ pub(super) fn parked_head(
     chat: &str,
     session: &str,
 ) -> Result<Option<ParkedHead>, StoreError> {
-    Ok(connection
-        .query_row(
-            "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,s.revision,
-                    s.external_session_id IS NOT NULL
-             FROM agent_sessions s JOIN chat_session_heads h ON h.session_id=s.id
-             WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3
-               AND s.state='ready' AND s.residency='cold'
-               AND NOT EXISTS(SELECT 1 FROM session_runtime_epochs e WHERE e.session_id=s.id
-                 AND e.state IN ('starting','running','terminating'))",
-            params![project, chat, session],
-            |row| {
-                Ok(ParkedHead {
-                    binding_id: row.get(0)?,
-                    binding_digest: row.get(1)?,
-                    harness_version: row.get(2)?,
-                    model_id: row.get(3)?,
-                    revision: row.get(4)?,
-                    has_native_thread: row.get(5)?,
-                })
-            },
-        )
-        .optional()?)
+    Ok(connection.maybe(
+        "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,s.revision,
+                s.external_session_id IS NOT NULL
+         FROM agent_sessions s JOIN chat_session_heads h ON h.session_id=s.id
+         WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3
+           AND s.state='ready' AND s.residency='cold'
+           AND NOT EXISTS(SELECT 1 FROM session_runtime_epochs e WHERE e.session_id=s.id
+             AND e.state IN ('starting','running','terminating'))",
+        params![project, chat, session],
+    )?)
+}
+
+/// Closes the parked `earlier` head and installs a session on its binding,
+/// which keeps its confirmed config choices and records why it took its place.
+pub(super) fn replace_parked(
+    change: &ChatChange<'_>,
+    (earlier, parked): (&SageAgentSessionId, &ParkedHead),
+    resumes_session_id: Option<&str>,
+    (fact, payload): (&str, serde_json::Value),
+) -> Result<SageAgentSessionId, StoreError> {
+    change.close_idle(earlier, parked.revision)?;
+    let session = install_head(
+        change,
+        HeadSession {
+            binding_id: &parked.binding_id,
+            binding_digest: &parked.binding_digest,
+            harness_version: parked.harness_version.as_deref(),
+            model_id: parked.model_id.as_deref(),
+            native: None,
+            resumes_session_id,
+        },
+    )?;
+    crate::session_config::choices::copy(change.transaction, earlier, &session)?;
+    change.record(&session, fact, "committed", payload)?;
+    Ok(session)
 }
 
 /// The Chat's head when it already continues the closed `earlier` session,
@@ -142,19 +143,16 @@ pub fn unstarted_continuation(
     chat: &str,
     earlier: &str,
 ) -> Result<Option<SessionMutation>, StoreError> {
-    let row: Option<(String, i64, i64)> = connection
-        .query_row(
-            "SELECT s.id,s.revision,c.projection_revision FROM agent_sessions s
+    let row: Option<(String, i64, i64)> = connection.maybe(
+        "SELECT s.id,s.revision,c.projection_revision FROM agent_sessions s
              JOIN chat_session_heads h ON h.session_id=s.id
              JOIN chats c ON c.project_id=s.project_id AND c.id=s.chat_id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.state='created'
                AND (s.resumes_session_id=?3 OR EXISTS(SELECT 1 FROM session_facts f
                  WHERE f.session_id=s.id AND f.kind='sessionRestarted'
                    AND json_extract(f.payload_json,'$.replacesSessionId')=?3))",
-            params![project, chat, earlier],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        params![project, chat, earlier],
+    )?;
     row.map(|(id, revision, projection)| {
         let session =
             SageAgentSessionId::parse(id).map_err(|_| StoreError::Corrupt("session id"))?;

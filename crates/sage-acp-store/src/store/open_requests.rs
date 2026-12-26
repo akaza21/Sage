@@ -3,7 +3,12 @@ use sage_core::limits::LIMITS;
 use sage_db::database::Database;
 
 use super::{
-    StoreError, history_items, item_rows, projection_decode::decode_item, terminalize::OPEN_TURNS,
+    StoreError,
+    facts::parse,
+    history_items, item_rows,
+    projection_decode::{ItemRow, decode_item},
+    rows::FromRow,
+    terminalize::OPEN_TURNS,
 };
 use crate::projection::ItemProjection;
 
@@ -34,7 +39,7 @@ pub fn load_open_requests(database: &Database) -> Result<Vec<OpenRequest>, Store
          JOIN agent_sessions s ON s.id=r.session_id
          WHERE r.kind='permission' AND r.state IN ('received','asked')
          ORDER BY r.created_at,r.id LIMIT {}",
-        item_rows::item_columns_sql(Some("i")),
+        item_rows::item_columns_sql("i"),
         OPEN_TURNS,
         LIMITS.queues.server_requests_global
     ))?;
@@ -50,14 +55,16 @@ pub fn load_open_requests(database: &Database) -> Result<Vec<OpenRequest>, Store
 }
 
 fn open_request(row: &rusqlite::Row<'_>) -> Result<OpenRequest, StoreError> {
-    let item = item_rows::item_row_from_sql(row)?;
+    let item = ItemRow::from_row(row)?;
     let permission = history_items::permission(row, &item)?;
     Ok(OpenRequest {
         item: decode_item(item, permission, &[])?,
-        request_id: SageServerRequestId::parse(row.get::<_, String>(20)?)
-            .map_err(|_| StoreError::Corrupt("server request id"))?,
-        thread_chat_id: SageChatId::parse(row.get::<_, String>(24)?)
-            .map_err(|_| StoreError::Corrupt("thread chat id"))?,
+        request_id: parse(
+            row.get(20)?,
+            SageServerRequestId::parse,
+            "server request id",
+        )?,
+        thread_chat_id: parse(row.get(24)?, SageChatId::parse, "thread chat id")?,
         thread_title: row.get(25)?,
         binding_id: row.get(26)?,
     })

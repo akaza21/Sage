@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use super::{CdpPort, CdpTransport, world::left};
+use super::{CdpPort, CdpTransport, parse, world::left};
 use crate::BrowserFailure;
 use sage_core::limits::BROWSER_LIMITS;
 
@@ -54,8 +54,7 @@ impl<T: CdpTransport> CdpPort<T> {
             left(deadline)?,
         )?;
         let response = admit(response)?;
-        let evaluation: Evaluation<'_> =
-            serde_json::from_str(&response).map_err(|_| BrowserFailure::Unavailable)?;
+        let evaluation: Evaluation<'_> = parse(&response)?;
         let Some(object_id) = evaluation
             .result
             .object_id
@@ -100,8 +99,7 @@ impl<T: CdpTransport> CdpPort<T> {
             if response.len() > envelope_limit {
                 return Err(BrowserFailure::Capacity);
             }
-            let metadata: Evaluation<'_> =
-                serde_json::from_str(&response).map_err(|_| BrowserFailure::Unavailable)?;
+            let metadata: Evaluation<'_> = parse(&response)?;
             let Some(pending_id) = metadata
                 .result
                 .object_id
@@ -186,8 +184,7 @@ impl<T: CdpTransport> CdpPort<T> {
         let response_limit = 2 * super::super::transport::INTERNAL_REQUEST_BYTES + 4096;
         let response =
             self.serializer_request("Runtime.evaluate", &params, response_limit, deadline)?;
-        let evaluation: Evaluation<'_> =
-            serde_json::from_str(&response).map_err(|_| BrowserFailure::Unavailable)?;
+        let evaluation: Evaluation<'_> = parse(&response)?;
         let id = evaluation
             .result
             .object_id
@@ -215,7 +212,7 @@ fn classify_pending(
     if response.len() > 2 * BROWSER_LIMITS.cdp_result_bytes + 4096 {
         return Err(BrowserFailure::Capacity);
     }
-    let parsed: Value = serde_json::from_str(&response).map_err(|_| BrowserFailure::Unavailable)?;
+    let parsed: Value = parse(&response)?;
     let properties = parsed["result"]
         .as_array()
         .ok_or(BrowserFailure::Unavailable)?;
@@ -285,8 +282,7 @@ fn decode(response: String) -> Result<String, BrowserFailure> {
     if response.len() > 2 * BROWSER_LIMITS.cdp_result_bytes + 4096 {
         return Err(BrowserFailure::Capacity);
     }
-    let mut parsed: Value =
-        serde_json::from_str(&response).map_err(|_| BrowserFailure::Unavailable)?;
+    let mut parsed: Value = parse(&response)?;
     if parsed
         .get("exceptionDetails")
         .is_some_and(|details| !details.is_null())

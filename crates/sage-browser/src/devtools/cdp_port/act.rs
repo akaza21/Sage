@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 use crate::devtools::snapshot::DocumentStamp;
 use crate::{BrowserAction, BrowserFailure};
 
-use super::{CdpPort, CdpTransport, highlight};
+use super::{CdpPort, CdpTransport, highlight, parse};
 
 pub(crate) fn perform<T: CdpTransport>(
-    port: &mut CdpPort<T>,
+    port: &CdpPort<T>,
     stamp: DocumentStamp,
     backend_id: u64,
     action: &BrowserAction,
@@ -15,6 +15,9 @@ pub(crate) fn perform<T: CdpTransport>(
     if port.stamp()? != stamp {
         return Err(BrowserFailure::StaleHandle);
     }
+    let send = |method: &str, params: Value| {
+        port.call(method, &params.to_string(), 4096, Duration::from_secs(5))
+    };
     match action {
         BrowserAction::Key { key, .. } => {
             let text = if key.chars().count() == 1 {
@@ -22,18 +25,16 @@ pub(crate) fn perform<T: CdpTransport>(
             } else {
                 ""
             };
-            marked(port, stamp, backend_id, |port| {
-                port.call(
-                    "DOM.focus",
-                    &json!({"backendNodeId": backend_id}).to_string(),
-                    4096,
-                    Duration::from_secs(5),
-                )?;
+            marked(port, stamp, backend_id, || {
+                send("DOM.focus", json!({"backendNodeId": backend_id}))?;
                 if port.stamp()? != stamp {
                     return Err(BrowserFailure::StaleHandle);
                 }
                 for kind in ["keyDown", "keyUp"] {
-                    port.call("Input.dispatchKeyEvent", &json!({"type":kind,"key":key,"text": if kind == "keyDown" { text } else { "" }}).to_string(), 4096, Duration::from_secs(5))?;
+                    send(
+                        "Input.dispatchKeyEvent",
+                        json!({"type":kind,"key":key,"text": if kind == "keyDown" { text } else { "" }}),
+                    )?;
                 }
                 Ok(true)
             })
@@ -54,18 +55,15 @@ pub(crate) fn perform<T: CdpTransport>(
                     )
                 },
             )?;
-            let resolved: Value =
-                serde_json::from_str(&resolved).map_err(|_| BrowserFailure::Unavailable)?;
+            let resolved: Value = parse(&resolved)?;
             let object_id = resolved["object"]["objectId"]
                 .as_str()
                 .ok_or(BrowserFailure::StaleHandle)?;
+            let release = || {
+                let _ = send("Runtime.releaseObject", json!({"objectId":object_id}));
+            };
             if port.stamp()? != stamp {
-                let _ = port.call(
-                    "Runtime.releaseObject",
-                    &json!({"objectId":object_id}).to_string(),
-                    4096,
-                    Duration::from_secs(5),
-                );
+                release();
                 return Err(BrowserFailure::StaleHandle);
             }
             let (function, arguments) = match action {
@@ -85,22 +83,11 @@ pub(crate) fn perform<T: CdpTransport>(
                 BrowserAction::Key { .. } => unreachable!(),
             };
             let params = json!({"objectId":object_id,"functionDeclaration":function,"arguments":arguments,"returnByValue":true});
-            let response = marked(port, stamp, backend_id, |port| {
-                port.call(
-                    "Runtime.callFunctionOn",
-                    &params.to_string(),
-                    4096,
-                    Duration::from_secs(5),
-                )
+            let response = marked(port, stamp, backend_id, || {
+                send("Runtime.callFunctionOn", params)
             });
-            let _ = port.call(
-                "Runtime.releaseObject",
-                &json!({"objectId":object_id}).to_string(),
-                4096,
-                Duration::from_secs(5),
-            );
-            let response: Value =
-                serde_json::from_str(&response?).map_err(|_| BrowserFailure::Unavailable)?;
+            release();
+            let response: Value = parse(&response?)?;
             if response.get("exceptionDetails").is_some() {
                 return Err(BrowserFailure::Unavailable);
             }
@@ -110,16 +97,16 @@ pub(crate) fn perform<T: CdpTransport>(
 }
 
 fn marked<T: CdpTransport, R>(
-    port: &mut CdpPort<T>,
+    port: &CdpPort<T>,
     stamp: DocumentStamp,
     backend_id: u64,
-    action: impl FnOnce(&mut CdpPort<T>) -> Result<R, BrowserFailure>,
+    action: impl FnOnce() -> Result<R, BrowserFailure>,
 ) -> Result<R, BrowserFailure> {
     if !highlight::mark(port, stamp, backend_id) {
-        return action(port);
+        return action();
     }
     std::thread::sleep(highlight::LEAD);
-    let result = action(port);
+    let result = action();
     highlight::clear(&port.transport);
     result
 }

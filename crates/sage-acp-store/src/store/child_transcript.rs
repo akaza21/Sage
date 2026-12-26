@@ -1,10 +1,9 @@
-use crate::store::facts::owner_params;
 use rusqlite::{Connection, TransactionBehavior, params};
 use sage_db::database::Database;
 
 use sage_acp_protocol::contract::ProjectionRevision;
 
-use crate::store::StoreError;
+use super::{StoreError, facts::owner_params, rows::Rows};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use sage_acp_protocol::codex_protocol::{ChildTranscriptSnapshot, MAX_SNAPSHOT_BYTES};
@@ -44,9 +43,7 @@ pub fn verify_current_binding(
     connection: &Connection,
     scope: &ChildTranscriptScope,
 ) -> Result<(), ChildTranscriptStoreError> {
-    let epoch = i64::try_from(scope.owner.runtime_epoch.get())
-        .map_err(|_| ChildTranscriptStoreError::Stale)?;
-    let found: bool = connection.query_row(
+    let found: bool = connection.one(
         "SELECT EXISTS(
            SELECT 1 FROM acp_child_thread_bindings b
            JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
@@ -69,22 +66,14 @@ pub fn verify_current_binding(
              AND NOT EXISTS(SELECT 1 FROM session_runtime_epochs later
                WHERE later.session_id=b.session_id AND later.runtime_epoch>b.runtime_epoch)
          )",
-        params![
-            scope.item_id,
-            scope.owner.project_id.as_str(),
-            scope.owner.chat_id.as_str(),
-            scope.owner.session_id.as_str(),
-            epoch,
+        owner_params![
+            [scope.item_id],
+            scope.owner,
             scope.child_thread_id,
-            scope.parent_thread_id,
+            scope.parent_thread_id
         ],
-        |row| row.get(0),
     )?;
-    if found {
-        Ok(())
-    } else {
-        Err(ChildTranscriptStoreError::Stale)
-    }
+    found.then_some(()).ok_or(ChildTranscriptStoreError::Stale)
 }
 
 pub fn persist_snapshot(
@@ -131,11 +120,10 @@ pub fn child_projection_epoch(
     project_id: &str,
     chat_id: &str,
 ) -> Result<u64, rusqlite::Error> {
-    let epoch: i64 = connection.query_row(
+    let epoch: i64 = connection.one(
         "SELECT COALESCE(MAX(updated_at),0) FROM acp_child_thread_transcripts
          WHERE project_id=?1 AND chat_id=?2",
         params![project_id, chat_id],
-        |row| row.get(0),
     )?;
     Ok(u64::try_from(epoch).unwrap_or(0))
 }
@@ -162,17 +150,15 @@ fn write_snapshot_in(
     if encoded.len() > MAX_SNAPSHOT_BYTES - 64 {
         return Err(ChildTranscriptStoreError::Capacity);
     }
-    let exists: bool = transaction.query_row(
+    let exists: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM acp_child_thread_transcripts WHERE native_child_thread_id=?1)",
         [scope.child_thread_id.as_str()],
-        |row| row.get(0),
     )?;
     if !exists {
-        let count: i64 = transaction.query_row(
+        let count: i64 = transaction.one(
             "SELECT COUNT(*) FROM acp_child_thread_transcripts
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4",
             owner_params![scope.owner],
-            |row| row.get(0),
         )?;
         if count >= 32 {
             return Err(ChildTranscriptStoreError::Capacity);
@@ -210,38 +196,29 @@ pub(super) fn load_snapshot_in(
     connection: &Connection,
     scope: &ChildTranscriptScope,
 ) -> Result<Option<ChildTranscriptSnapshot>, ChildTranscriptStoreError> {
-    use rusqlite::OptionalExtension;
     verify_current_binding(connection, scope)?;
-    let encoded: Option<String> = connection
-        .query_row(
-            "SELECT snapshot_json FROM acp_child_thread_transcripts
+    let encoded: Option<String> = connection.maybe(
+        "SELECT snapshot_json FROM acp_child_thread_transcripts
              WHERE native_child_thread_id=?1 AND project_id=?2 AND chat_id=?3
                AND session_id=?4 AND runtime_epoch=?5 AND parent_thread_id=?6",
-            owner_params![[scope.child_thread_id], scope.owner, scope.parent_thread_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    encoded
-        .map(|encoded| {
-            if encoded.len() > MAX_SNAPSHOT_BYTES {
-                return Err(ChildTranscriptStoreError::Corrupt);
-            }
-            serde_json::from_str(&encoded).map_err(|_| ChildTranscriptStoreError::Corrupt)
-        })
-        .transpose()
+        owner_params![[scope.child_thread_id], scope.owner, scope.parent_thread_id],
+    )?;
+    encoded.map(decode_snapshot).transpose()
+}
+
+fn decode_snapshot(encoded: String) -> Result<ChildTranscriptSnapshot, ChildTranscriptStoreError> {
+    if encoded.len() > MAX_SNAPSHOT_BYTES {
+        return Err(ChildTranscriptStoreError::Corrupt);
+    }
+    serde_json::from_str(&encoded).map_err(|_| ChildTranscriptStoreError::Corrupt)
 }
 
 pub fn load_earlier_snapshot(
     database: &Database,
     scope: &ChildTranscriptScope,
 ) -> Result<Option<ChildTranscriptSnapshot>, ChildTranscriptStoreError> {
-    use rusqlite::OptionalExtension;
-    let epoch = i64::try_from(scope.owner.runtime_epoch.get())
-        .map_err(|_| ChildTranscriptStoreError::Stale)?;
-    let encoded: Option<String> = database
-        .connection()
-        .query_row(
-            "SELECT t.snapshot_json FROM acp_child_thread_transcripts t
+    let encoded: Option<String> = database.connection().maybe(
+        "SELECT t.snapshot_json FROM acp_child_thread_transcripts t
          JOIN acp_child_thread_bindings b ON b.native_child_thread_id=t.native_child_thread_id
          JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
          JOIN items i ON i.id=b.item_id
@@ -261,29 +238,18 @@ pub fn load_earlier_snapshot(
            AND t.project_id=b.project_id AND t.chat_id=b.chat_id
            AND t.session_id=b.session_id AND t.runtime_epoch=b.runtime_epoch
            AND t.parent_thread_id=?7",
-            params![
-                scope.item_id,
-                scope.owner.project_id.as_str(),
-                scope.owner.chat_id.as_str(),
-                scope.owner.session_id.as_str(),
-                epoch,
-                scope.child_thread_id,
-                scope.parent_thread_id,
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
-    encoded
-        .map(|encoded| {
-            if encoded.len() > MAX_SNAPSHOT_BYTES {
-                return Err(ChildTranscriptStoreError::Corrupt);
-            }
-            let mut snapshot =
-                serde_json::from_str(&encoded).map_err(|_| ChildTranscriptStoreError::Corrupt)?;
-            settled::end_with_its_runtime(&mut snapshot);
-            Ok(snapshot)
-        })
-        .transpose()
+        owner_params![
+            [scope.item_id],
+            scope.owner,
+            scope.child_thread_id,
+            scope.parent_thread_id
+        ],
+    )?;
+    let mut snapshot = encoded.map(decode_snapshot).transpose()?;
+    if let Some(snapshot) = &mut snapshot {
+        settled::end_with_its_runtime(snapshot);
+    }
+    Ok(snapshot)
 }
 
 /// Projects a read-only subagent `ChildItem` into standard `ItemContent` through the shared

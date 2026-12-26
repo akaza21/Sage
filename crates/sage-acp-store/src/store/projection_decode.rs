@@ -4,41 +4,46 @@ use crate::projection::{
 };
 use sage_acp_protocol::{
     contract::{
-        BoundedVec, ContractError, EntityRevision, RuntimeEpoch, SafeText, SageActivityId,
-        SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageRootId, SageServerRequestId,
-        SageTurnId,
+        BoundedVec, ContractError, RuntimeEpoch, SafeText, SageActivityId, SageAgentSessionId,
+        SageChatId, SageItemId, SageProjectId, SageRootId, SageServerRequestId, SageTurnId,
     },
     intent::NormalizedPayload,
     lifecycle::{ItemLifecycle, ServerRequestState, ToolState},
 };
 use sage_core::text::clip_utf8;
 
-use super::{StoreError, StoredName};
+use super::{
+    StoreError, StoredName,
+    facts::{entity_revision_from_i64, nonnegative, parse, positive},
+    rows::row,
+};
 
 mod payload_integrity;
 pub(crate) mod resource_locations;
 
-pub(super) struct ItemRow {
-    pub id: String,
-    pub project_id: String,
-    pub chat_id: String,
-    pub session_id: String,
-    pub turn_id: String,
-    pub runtime_epoch: i64,
-    pub ordinal: i64,
-    pub origin: String,
-    pub activity_id: Option<String>,
-    pub kind: String,
-    pub lifecycle: String,
-    pub tool_state: Option<String>,
-    pub external_item_id: Option<String>,
-    pub payload_json: String,
-    pub payload_bytes: i64,
-    pub payload_digest: String,
-    pub revision: i64,
-    pub created_at: i64,
-    pub updated_at: i64,
-    pub terminal_at: Option<i64>,
+row! {
+    pub(super) struct ItemRow {
+        pub id: String,
+        pub project_id: String,
+        pub chat_id: String,
+        pub session_id: String,
+        pub turn_id: String,
+        pub runtime_epoch: i64,
+        pub ordinal: i64,
+        pub origin: String,
+        pub activity_id: Option<String>,
+        pub kind: String,
+        pub lifecycle: String,
+        pub tool_state: Option<String>,
+        pub external_item_id: Option<String>,
+        pub payload_json: String,
+        pub payload_bytes: i64,
+        pub payload_digest: String,
+        pub revision: i64,
+        pub created_at: i64,
+        pub updated_at: i64,
+        pub terminal_at: Option<i64>,
+    }
 }
 
 pub fn decode_payload(
@@ -108,7 +113,7 @@ pub(super) fn decode_item(
         },
         activity_id,
         lifecycle,
-        revision: revision(row.revision)?,
+        revision: entity_revision_from_i64(row.revision)?,
         created_at: row.created_at,
         updated_at: row.updated_at,
         terminal_at: row.terminal_at,
@@ -186,16 +191,20 @@ pub(super) fn content(
             locations,
             command_activity,
             execution,
-        } => decode_tool_call(ToolCallDecodeInput {
-            category,
-            label,
+        } => ItemContent::ToolCall {
+            presentation: presentation(ToolCall {
+                category,
+                label,
+                locations,
+                command_activity,
+                execution,
+                activity_id: activity.cloned(),
+                input_summary: input_summary.as_ref().map(SafeText::as_str),
+                output_summary: output_summary.as_ref().map(SafeText::as_str),
+            })?,
             input_summary,
             output_summary,
-            locations,
-            command_activity,
-            execution,
-            activity_id: activity.cloned(),
-        })?,
+        },
         NormalizedPayload::FileChangeDiff {
             resource,
             summary,
@@ -352,33 +361,13 @@ pub(crate) mod legacy_text;
 pub(crate) mod tool_presentation;
 use file_pair::admitted_pair_view;
 use legacy_text::parse_legacy_text;
-use tool_presentation::{ToolCallDecodeInput, decode_tool_call, retain_live_progress};
+use tool_presentation::{ToolCall, presentation, retain_live_progress};
 
 fn bounded_text<const N: usize>(
     field: &'static str,
     value: &str,
 ) -> Result<SafeText<N>, StoreError> {
     SafeText::new(field, clip_utf8(value, N)).map_err(contract)
-}
-fn revision(value: i64) -> Result<EntityRevision, StoreError> {
-    EntityRevision::new(value as u64).map_err(|_| StoreError::Corrupt("entity revision"))
-}
-fn nonnegative(value: i64, label: &'static str) -> Result<u64, StoreError> {
-    u64::try_from(value).map_err(|_| StoreError::Corrupt(label))
-}
-fn positive<T, E>(
-    value: i64,
-    ctor: fn(u64) -> Result<T, E>,
-    label: &'static str,
-) -> Result<T, StoreError> {
-    ctor(nonnegative(value, label)?).map_err(|_| StoreError::Corrupt(label))
-}
-fn parse<T, E>(
-    value: String,
-    ctor: fn(String) -> Result<T, E>,
-    label: &'static str,
-) -> Result<T, StoreError> {
-    ctor(value).map_err(|_| StoreError::Corrupt(label))
 }
 fn contract(_: ContractError) -> StoreError {
     StoreError::Corrupt("projection contract")
