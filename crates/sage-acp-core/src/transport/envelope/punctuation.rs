@@ -1,177 +1,100 @@
 use super::{
-    Container, EnvelopeScanner, Expect, MAX_EXACT_DEPTH, NumberState, ScanError, Token, TopField,
+    EnvelopeScanner, Expect, MAX_EXACT_DEPTH, Malformed, NumberState, NumberToken, StringToken,
+    Token, TopField,
 };
 
 impl EnvelopeScanner {
-    pub(super) fn feed_opaque(&mut self, byte: u8) -> Result<(), ScanError> {
+    fn feed_opaque(&mut self, byte: u8) -> Result<(), Malformed> {
         match byte {
-            b'"' => {
-                self.start_string(false);
-                Ok(())
-            }
+            b'"' => self.start_string(false),
             b'{' | b'[' => {
-                self.opaque_depth = self
-                    .opaque_depth
-                    .checked_add(1)
-                    .ok_or(ScanError::MalformedJson)?;
-                Ok(())
+                self.opaque_depth = self.opaque_depth.checked_add(1).ok_or(Malformed)?;
             }
             b'}' | b']' => {
                 self.opaque_depth -= 1;
                 if self.opaque_depth == 0 {
-                    self.depth = MAX_EXACT_DEPTH;
                     self.finish_value();
                 }
-                Ok(())
             }
-            b' '
-            | b'\t'
-            | b':'
-            | b','
-            | b'-'
-            | b'+'
-            | b'.'
-            | b'0'..=b'9'
-            | b'e'
-            | b'E'
-            | b't'
-            | b'r'
-            | b'u'
-            | b'f'
-            | b'a'
-            | b'l'
-            | b's'
-            | b'n' => Ok(()),
-            _ => Err(ScanError::MalformedJson),
+            _ if b" \t:,-+.0123456789eEtrufalsn".contains(&byte) => {}
+            _ => return Err(Malformed),
         }
+        Ok(())
     }
 
-    pub(super) fn feed_punctuation(&mut self, byte: u8) -> Result<(), ScanError> {
+    pub(super) fn feed_punctuation(&mut self, byte: u8) -> Result<(), Malformed> {
         if self.opaque_depth > 0 {
             return self.feed_opaque(byte);
         }
         if matches!(byte, b' ' | b'\t') {
             return Ok(());
         }
-        match self.expect {
-            Expect::KeyOrEnd | Expect::Key => match byte {
-                b'}' if matches!(self.expect, Expect::KeyOrEnd) => self.close(Container::Object)?,
-                b'"' => self.start_string(true),
-                _ => return Err(ScanError::MalformedJson),
-            },
-            Expect::Colon => {
-                if byte != b':' {
-                    return Err(ScanError::MalformedJson);
-                }
-                self.expect = Expect::Value;
+        let id = self.active_field == Some(TopField::Id);
+        let method = self.active_field == Some(TopField::Method);
+        let any_value = !id && !method;
+        match (self.expect, byte) {
+            (Expect::KeyOrEnd, b'}') | (Expect::ArrayValueOrEnd, b']') => self.close(),
+            (Expect::KeyOrEnd | Expect::Key, b'"') => self.start_string(true),
+            (Expect::Colon, b':') => self.expect = Expect::Value,
+            (Expect::CommaOrEnd, b',') => {
+                self.expect = if self.in_array() {
+                    Expect::Value
+                } else {
+                    Expect::Key
+                };
             }
-            Expect::ArrayValueOrEnd if byte == b']' => self.close(Container::Array)?,
-            Expect::Value | Expect::ArrayValueOrEnd => {
-                let top_id = self.depth == 1 && self.active_field == TopField::Id;
-                let top_method = self.depth == 1 && self.active_field == TopField::Method;
-                match byte {
-                    b'{' if !top_id && !top_method => self.open(Container::Object)?,
-                    b'[' if self.depth > 0 && !top_id && !top_method => {
-                        self.open(Container::Array)?
-                    }
-                    b'"' => self.start_string(false),
-                    b'-' | b'0'..=b'9' if !top_method => {
-                        if top_id && (self.id.is_some() || byte == b'-') {
-                            return Err(ScanError::MalformedJson);
-                        }
-                        let state = match byte {
-                            b'-' => NumberState::Sign,
-                            b'0' => NumberState::Zero,
-                            _ => NumberState::Integer,
-                        };
-                        let value = if byte.is_ascii_digit() {
-                            u64::from(byte - b'0')
-                        } else {
-                            0
-                        };
-                        self.token = Token::Number {
-                            state,
-                            id: top_id,
-                            value,
-                        };
-                    }
-                    b't' if !top_id && !top_method => {
-                        self.token = Token::Literal {
-                            bytes: b"true",
-                            index: 1,
-                        };
-                    }
-                    b'f' if !top_id && !top_method => {
-                        self.token = Token::Literal {
-                            bytes: b"false",
-                            index: 1,
-                        };
-                    }
-                    b'n' if !top_id && !top_method => {
-                        self.token = Token::Literal {
-                            bytes: b"null",
-                            index: 1,
-                        };
-                    }
-                    _ => return Err(ScanError::MalformedJson),
+            (Expect::CommaOrEnd, b'}') if !self.in_array() => self.close(),
+            (Expect::CommaOrEnd, b']') if self.in_array() => self.close(),
+            (Expect::Value | Expect::ArrayValueOrEnd, _) => match byte {
+                b'"' => self.start_string(false),
+                b'{' if any_value => self.open(false),
+                b'[' if any_value && self.depth > 0 => self.open(true),
+                b't' if any_value => self.token = Token::Literal(b"rue"),
+                b'f' if any_value => self.token = Token::Literal(b"alse"),
+                b'n' if any_value => self.token = Token::Literal(b"ull"),
+                b'-' if any_value => self.start_number(NumberState::Sign, false, 0),
+                b'0' if !method => self.start_number(NumberState::Zero, id, 0),
+                b'1'..=b'9' if !method => {
+                    self.start_number(NumberState::Integer, id, u64::from(byte - b'0'));
                 }
-            }
-            Expect::CommaOrEnd => match (self.top_container(), byte) {
-                (Some(Container::Object), b',') => self.expect = Expect::Key,
-                (Some(Container::Array), b',') => self.expect = Expect::Value,
-                (Some(Container::Object), b'}') => self.close(Container::Object)?,
-                (Some(Container::Array), b']') => self.close(Container::Array)?,
-                _ => return Err(ScanError::MalformedJson),
+                _ => return Err(Malformed),
             },
-            Expect::Done => return Err(ScanError::MalformedJson),
+            _ => return Err(Malformed),
         }
         Ok(())
     }
 
-    fn open(&mut self, kind: Container) -> Result<(), ScanError> {
+    fn open(&mut self, array: bool) {
         if self.depth >= MAX_EXACT_DEPTH {
             self.dense_depth_exceeded = true;
             self.opaque_depth = 1;
-            return Ok(());
+            return;
         }
         let bit = 1_u128 << self.depth;
-        match kind {
-            Container::Object => self.kinds &= !bit,
-            Container::Array => self.kinds |= bit,
-        }
-        self.depth += 1;
-        self.expect = match kind {
-            Container::Object => Expect::KeyOrEnd,
-            Container::Array => Expect::ArrayValueOrEnd,
+        self.arrays = if array {
+            self.arrays | bit
+        } else {
+            self.arrays & !bit
         };
-        Ok(())
+        self.depth += 1;
+        self.expect = if array {
+            Expect::ArrayValueOrEnd
+        } else {
+            Expect::KeyOrEnd
+        };
     }
 
-    fn close(&mut self, kind: Container) -> Result<(), ScanError> {
-        if self.top_container() != Some(kind) {
-            return Err(ScanError::MalformedJson);
-        }
+    fn close(&mut self) {
         self.depth -= 1;
         self.finish_value();
-        Ok(())
     }
 
-    pub(super) fn top_container(&self) -> Option<Container> {
-        if self.depth == 0 {
-            return None;
-        }
-        let bit = 1_u128 << (self.depth - 1);
-        if (self.kinds & bit) == 0 {
-            Some(Container::Object)
-        } else {
-            Some(Container::Array)
-        }
+    fn in_array(&self) -> bool {
+        self.arrays & (1 << (self.depth - 1)) != 0
     }
 
     pub(super) fn finish_value(&mut self) {
-        if self.depth <= 1 {
-            self.active_field = TopField::None;
-        }
+        self.active_field = None;
         self.expect = if self.depth == 0 {
             Expect::Done
         } else {
@@ -179,20 +102,15 @@ impl EnvelopeScanner {
         };
     }
 
-    pub(super) fn start_string(&mut self, key: bool) {
-        let candidates = if key && self.opaque_depth == 0 && self.depth == 1 {
-            self.spec.initial_mask()
-        } else {
-            0
-        };
-        self.token = Token::String {
+    fn start_number(&mut self, state: NumberState, id: bool, value: u64) {
+        self.token = Token::Number(NumberToken { state, id, value });
+    }
+
+    fn start_string(&mut self, key: bool) {
+        self.token = Token::String(StringToken {
             key,
-            candidates,
-            key_pos: 0,
-            escaped: false,
-            unicode_digits: 0,
-            unicode_value: 0,
-            pending_high: None,
-        };
+            candidates: 0b1111,
+            ..StringToken::default()
+        });
     }
 }

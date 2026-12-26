@@ -111,12 +111,9 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
         self.cancel_intent.as_ref()
     }
 
-    pub(crate) fn cancel_was_dispatched(&self) -> bool {
-        self.cancel_wire == CancelWireState::Complete
-    }
-
-    pub(crate) fn cancel_requires_convergence(&self) -> bool {
-        self.cancel_wire == CancelWireState::Teardown
+    pub(crate) fn give_up_cancel(&mut self) {
+        self.cancel_wire = CancelWireState::Teardown;
+        let _ = self.turn.driver.request_host_termination();
     }
 
     fn terminal_is_durable(&self) -> bool {

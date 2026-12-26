@@ -218,7 +218,7 @@ impl CodexAdapter {
             version.as_ref(),
             &supports,
         );
-        let _ = self.skills.list.replace_if_changed(commands);
+        let _ = self.skills.list.replace(Ok(commands));
     }
 
     pub(crate) fn skills_read_pending(&self) -> bool {

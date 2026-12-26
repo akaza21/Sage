@@ -6,17 +6,15 @@
 
 use sage_db::database::Database;
 
-use sage_acp_protocol::{
-    contract::{EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId},
-    lifecycle::SessionState,
+use sage_acp_protocol::contract::{
+    ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,
 };
 
 use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
     facts::commit,
-    session_head::{HeadSession, install_head},
-    session_resume::{parked_head, unstarted_continuation},
+    session_resume::{parked_head, replace_parked, unstarted_continuation},
     turn_undo::{UndoneThread, pending_thread_rewind},
 };
 
@@ -61,29 +59,15 @@ pub fn restart_undone_session(
         return Err(conflict);
     }
     let parked = parked_head(&transaction, project, chat, earlier)?.ok_or(conflict)?;
-    change.close_idle(&command.session_id, parked.revision)?;
-    let session_id = install_head(
-        &change,
-        HeadSession {
-            binding_id: &parked.binding_id,
-            binding_digest: &parked.binding_digest,
-            harness_version: parked.harness_version.as_deref(),
-            model_id: parked.model_id.as_deref(),
-            native: None,
-            resumes_session_id: None,
-        },
-    )?;
-    // The Chat goes on, so its confirmed config choices go on with it.
-    crate::session_config::choices::copy(&transaction, &command.session_id, &session_id)?;
     let payload = serde_json::json!({"replacesSessionId": earlier});
-    change.record(&session_id, "sessionRestarted", "committed", payload)?;
-    change.publish()?;
-    let restarted = change.applied(
-        &session_id,
+    let session_id = replace_parked(
+        &change,
+        (&command.session_id, &parked),
         None,
-        SessionState::Created,
-        EntityRevision::ZERO,
-    );
+        ("sessionRestarted", payload),
+    )?;
+    change.publish()?;
+    let restarted = change.created(&session_id);
     commit(transaction)?;
     Ok(restarted)
 }

@@ -251,7 +251,7 @@ fn is_block_opener_or_structural(trimmed: &str) -> bool {
     false
 }
 
-fn parse_opening_fence(trimmed_start: &str) -> Option<(char, usize)> {
+pub(super) fn parse_opening_fence(trimmed_start: &str) -> Option<(char, usize)> {
     let first = trimmed_start.chars().next()?;
     if first != '`' && first != '~' {
         return None;
@@ -267,7 +267,7 @@ fn parse_opening_fence(trimmed_start: &str) -> Option<(char, usize)> {
     Some((first, count))
 }
 
-fn is_closing_fence(trimmed_start: &str, fchar: char, min_len: usize) -> bool {
+pub(super) fn is_closing_fence(trimmed_start: &str, fchar: char, min_len: usize) -> bool {
     let count = trimmed_start.chars().take_while(|&c| c == fchar).count();
     count >= min_len && trimmed_start[count..].trim().is_empty()
 }

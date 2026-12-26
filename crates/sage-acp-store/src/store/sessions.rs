@@ -1,8 +1,8 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, EntityRevision, ProjectionRevision, SafeText, SageChatId, SageProjectId,
+        ClientIntentId, ProjectionRevision, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
     },
     intent::{BindingId, ModelId},
     lifecycle::{Residency, SessionState},
@@ -11,8 +11,9 @@ use sage_acp_protocol::{
 
 use super::{
     StoreError,
-    chat_change::{ChatChange, SessionMutation},
+    chat_change::{ChatChange, SessionMutation, StoredSession},
     facts::{commit, owner_params},
+    rows::Rows,
     session_head::{HeadSession, install_head},
 };
 
@@ -63,10 +64,9 @@ pub fn start_session(
         command.now_millis,
     )?;
     let (project, chat) = (command.project_id.as_str(), command.chat_id.as_str());
-    let occupied: bool = transaction.query_row(
+    let occupied: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2)",
         params![project, chat],
-        |row| row.get(0),
     )?;
     if occupied {
         return Err(StoreError::Conflict("chatSessionHead"));
@@ -78,17 +78,7 @@ pub fn start_session(
         chat,
         command.binding_id.as_str(),
     )?;
-    let session_id = install_head(
-        &change,
-        HeadSession {
-            binding_id: command.binding_id.as_str(),
-            binding_digest: &command.binding_digest,
-            harness_version: command.harness_version.as_ref().map(|v| v.as_str()),
-            model_id: command.model_id.as_ref().map(|v| v.as_str()),
-            native: None,
-            resumes_session_id: resumed.as_deref(),
-        },
-    )?;
+    let session_id = install_start(&change, &command, resumed.as_deref())?;
     // The Chat goes on from the session it ran last, so on the same binding
     // and model the new session takes over its confirmed config choices.
     if let Some(ended) = ended.filter(|ended| {
@@ -97,21 +87,37 @@ pub fn start_session(
     }) {
         crate::session_config::choices::copy(&transaction, &ended.session_id, &session_id)?;
     }
-    change.record_intent(
-        &session_id,
-        None,
-        "sessionStartIntent",
-        &command.client_intent_id,
-    )?;
-    change.publish()?;
-    let started = change.applied(
-        &session_id,
-        None,
-        SessionState::Created,
-        EntityRevision::ZERO,
-    );
+    let started = finish_start(&change, &command, &session_id)?;
     commit(transaction)?;
     Ok(started)
+}
+
+pub(super) fn install_start(
+    change: &ChatChange<'_>,
+    start: &StartSessionCommand,
+    resumes_session_id: Option<&str>,
+) -> Result<SageAgentSessionId, StoreError> {
+    install_head(
+        change,
+        HeadSession {
+            binding_id: start.binding_id.as_str(),
+            binding_digest: &start.binding_digest,
+            harness_version: start.harness_version.as_ref().map(|v| v.as_str()),
+            model_id: start.model_id.as_ref().map(|v| v.as_str()),
+            native: None,
+            resumes_session_id,
+        },
+    )
+}
+
+pub(super) fn finish_start(
+    change: &ChatChange<'_>,
+    start: &StartSessionCommand,
+    session: &SageAgentSessionId,
+) -> Result<SessionMutation, StoreError> {
+    change.record_intent(session, None, "sessionStartIntent", &start.client_intent_id)?;
+    change.publish()?;
+    Ok(change.created(session))
 }
 
 pub fn activate_session(
@@ -132,40 +138,25 @@ pub fn activate_session(
         command.expected_projection_revision,
         command.now_millis,
     )?;
-    let (state, revision): (String, i64) = transaction
-        .query_row(
-            "SELECT state,revision FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",
-            params![
-                command.owner.project_id.as_str(),
-                command.owner.chat_id.as_str(),
-                command.owner.session_id.as_str()
-            ],
-            |row| row.try_into(),
-        )
-        .optional()?
-        .ok_or(StoreError::Conflict("session"))?;
-    let target = match state.as_str() {
-        "created" => SessionState::Starting,
-        "ready" => SessionState::Recovering,
-        _ => {
-            return Err(StoreError::InvalidTransition("sessionActivation"));
-        }
+    let stored = StoredSession::load(&transaction, &command.owner)?;
+    let target = match stored.state {
+        SessionState::Created => SessionState::Starting,
+        SessionState::Ready => SessionState::Recovering,
+        _ => return Err(StoreError::InvalidTransition("sessionActivation")),
     };
-    let head:bool=transaction.query_row("SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",params![command.owner.project_id.as_str(),command.owner.chat_id.as_str(),command.owner.session_id.as_str()],|row|row.get(0))?;
+    let head:bool=transaction.one("SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",params![command.owner.project_id.as_str(),command.owner.chat_id.as_str(),command.owner.session_id.as_str()])?;
     // Bounded concurrency: at most `operational_live_trees` live
     // epochs exist at once, and never two for one session.
-    let (open, open_for_session): (i64, i64) = transaction.query_row(
+    let (open, open_for_session): (i64, i64) = transaction.one(
         "SELECT COUNT(*), COALESCE(SUM(session_id=?1),0) FROM session_runtime_epochs
          WHERE state IN ('starting','running','terminating')",
         [command.owner.session_id.as_str()],
-        |row| row.try_into(),
     )?;
     let capacity_available = open_for_session == 0
         && open < sage_core::limits::LIMITS.process.operational_live_trees as i64;
-    let maximum: i64 = transaction.query_row(
+    let maximum: i64 = transaction.one(
         "SELECT COALESCE(MAX(runtime_epoch),0) FROM session_runtime_epochs WHERE session_id=?1",
         [command.owner.session_id.as_str()],
-        |row| row.get(0),
     )?;
     if !head
         || !capacity_available
@@ -174,8 +165,12 @@ pub fn activate_session(
         return Err(StoreError::Conflict("runtimeEpoch"));
     }
     transaction.execute("INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at,exit_kind) VALUES(?1,?2,?3,?4,'starting',?5,?6,NULL,NULL)",owner_params![command.owner, command.artifact_digest, command.now_millis])?;
-    let revision =
-        change.move_session(&command.owner.session_id, revision, target, Residency::Hot)?;
+    let revision = change.move_session(
+        &command.owner.session_id,
+        stored.revision,
+        target,
+        Residency::Hot,
+    )?;
     change.record_intent(
         &command.owner.session_id,
         Some(command.owner.runtime_epoch),

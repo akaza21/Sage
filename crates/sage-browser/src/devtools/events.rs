@@ -22,10 +22,20 @@ pub trait Subscription {
     fn unregister(&self);
 }
 
-struct TabSubscription<R> {
+struct Registrations<R: Subscription>(Vec<R>);
+
+impl<R: Subscription> Drop for Registrations<R> {
+    fn drop(&mut self) {
+        for registration in self.0.iter().rev() {
+            registration.unregister();
+        }
+    }
+}
+
+struct TabSubscription<R: Subscription> {
     owner: Option<DiagnosticScope>,
     rings: Arc<Mutex<DiagnosticRings>>,
-    registrations: Vec<R>,
+    _registrations: Registrations<R>,
     state: Arc<AtomicU8>,
 }
 
@@ -94,36 +104,22 @@ impl<R: Subscription> SubscriptionTable<R> {
         }
         let rings = Arc::new(Mutex::new(initial));
         let state = Arc::new(AtomicU8::new(PENDING));
-        let mut registrations: Vec<R> = Vec::new();
+        let proceed = || match cancelled.load(Ordering::Acquire) {
+            true => Err(BrowserFailure::Unavailable),
+            false => Ok(()),
+        };
+        let mut registrations = Registrations(Vec::new());
         for event in EVENTS {
-            if cancelled.load(Ordering::Acquire) {
-                for registration in registrations.iter().rev() {
-                    registration.unregister();
-                }
-                return Err(BrowserFailure::Unavailable);
-            }
-            match register(event, rings.clone()) {
-                Ok(registration) => registrations.push(registration),
-                Err(error) => {
-                    for registration in registrations.iter().rev() {
-                        registration.unregister();
-                    }
-                    return Err(error);
-                }
-            }
+            proceed()?;
+            registrations.0.push(register(event, rings.clone())?);
         }
-        if cancelled.load(Ordering::Acquire) {
-            for registration in registrations.iter().rev() {
-                registration.unregister();
-            }
-            return Err(BrowserFailure::Unavailable);
-        }
+        proceed()?;
         self.tabs.insert(
             label.to_owned(),
             TabSubscription {
                 owner,
                 rings: rings.clone(),
-                registrations,
+                _registrations: registrations,
                 state: state.clone(),
             },
         );
@@ -150,19 +146,6 @@ impl<R: Subscription> SubscriptionTable<R> {
             tab.state.store(FAILED, Ordering::Release);
             if let Ok(mut rings) = tab.rings.lock() {
                 rings.suspend();
-            }
-            for registration in tab.registrations.iter().rev() {
-                registration.unregister();
-            }
-        }
-    }
-}
-
-impl<R: Subscription> Drop for SubscriptionTable<R> {
-    fn drop(&mut self) {
-        for tab in self.tabs.values() {
-            for registration in tab.registrations.iter().rev() {
-                registration.unregister();
             }
         }
     }

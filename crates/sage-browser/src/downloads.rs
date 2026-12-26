@@ -1,13 +1,18 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::Serialize;
 
 pub(crate) use crate::error::DownloadError;
+use crate::redact::reorders_text;
 use sage_core::browser_url::admit_url;
 
 pub(crate) mod folder;
 pub(crate) mod io;
-pub(crate) mod placeholder;
+#[cfg(windows)]
+mod placeholder;
 pub(crate) mod staging;
 pub(crate) mod worker;
 
@@ -34,10 +39,10 @@ pub struct DownloadView {
     pub error: Option<String>,
 }
 
+#[derive(Default)]
 pub struct DownloadRegistry {
-    next_id: u64,
+    last_id: u64,
     provenance: BTreeMap<String, NavigationProvenance>,
-    agent_generation: BTreeMap<String, u64>,
     pending_user_navigation: BTreeMap<String, PendingUserNavigation>,
     pub entries: BTreeMap<u64, DownloadView>,
     pub destinations: BTreeMap<u64, PathBuf>,
@@ -46,27 +51,11 @@ pub struct DownloadRegistry {
 struct PendingUserNavigation {
     url: String,
     navigation_id: Option<u64>,
-    agent_generation: u64,
-}
-
-impl Default for DownloadRegistry {
-    fn default() -> Self {
-        Self {
-            next_id: 1,
-            provenance: BTreeMap::new(),
-            agent_generation: BTreeMap::new(),
-            pending_user_navigation: BTreeMap::new(),
-            entries: BTreeMap::new(),
-            destinations: BTreeMap::new(),
-        }
-    }
 }
 
 impl DownloadRegistry {
     pub fn set_provenance(&mut self, tab_id: &str, provenance: NavigationProvenance) {
         if provenance == NavigationProvenance::Agent {
-            let generation = self.agent_generation.entry(tab_id.to_owned()).or_default();
-            *generation = generation.saturating_add(1);
             self.pending_user_navigation.remove(tab_id);
         }
         self.provenance.insert(tab_id.to_owned(), provenance);
@@ -82,7 +71,6 @@ impl DownloadRegistry {
             PendingUserNavigation {
                 url: url.to_owned(),
                 navigation_id: None,
-                agent_generation: *self.agent_generation.get(tab_id).unwrap_or(&0),
             },
         );
     }
@@ -96,20 +84,13 @@ impl DownloadRegistry {
     }
 
     pub fn finish_user_navigation(&mut self, tab_id: &str, id: u64, success: bool) {
-        if !self
-            .pending_user_navigation
-            .get(tab_id)
-            .is_some_and(|pending| pending.navigation_id == Some(id))
-        {
+        let pending = self.pending_user_navigation.get(tab_id);
+        if pending.is_none_or(|pending| pending.navigation_id != Some(id)) {
             return;
         }
-        let pending = self
-            .pending_user_navigation
-            .remove(tab_id)
-            .expect("checked pending user navigation");
-        if success && pending.agent_generation == *self.agent_generation.get(tab_id).unwrap_or(&0) {
-            self.provenance
-                .insert(tab_id.to_owned(), NavigationProvenance::User);
+        self.pending_user_navigation.remove(tab_id);
+        if success {
+            self.set_provenance(tab_id, NavigationProvenance::User);
         }
     }
 
@@ -132,10 +113,11 @@ impl DownloadRegistry {
         if self.entries.values().filter(|e| is_active(e.state)).count() >= MAX_ACTIVE_DOWNLOADS {
             return Err(R("browser download limit reached"));
         }
-        let id = self.next_id;
-        self.next_id = id
+        let id = self
+            .last_id
             .checked_add(1)
             .ok_or(R("browser download IDs exhausted"))?;
+        self.last_id = id;
         self.entries.insert(
             id,
             DownloadView {
@@ -150,17 +132,10 @@ impl DownloadRegistry {
             },
         );
         while self.entries.len() > MAX_DOWNLOADS {
-            let oldest_finished = self
-                .entries
-                .iter()
-                .find(|(_, entry)| !is_active(entry.state))
-                .map(|(id, _)| *id);
-            if let Some(id) = oldest_finished {
-                self.entries.remove(&id);
-                self.destinations.remove(&id);
-            } else {
+            let Some(oldest) = self.finished().next() else {
                 break;
-            }
+            };
+            self.remove_finished(oldest);
         }
         Ok(id)
     }
@@ -173,15 +148,17 @@ impl DownloadRegistry {
             .collect()
     }
 
+    fn entry(
+        &mut self,
+        id: u64,
+        admits: impl FnOnce(&DownloadView) -> bool,
+    ) -> Option<&mut DownloadView> {
+        self.entries.get_mut(&id).filter(|entry| admits(entry))
+    }
+
     pub fn record_destination(&mut self, id: u64, path: PathBuf) -> bool {
-        if !path.is_absolute() || path.file_name().is_none() {
-            return false;
-        }
-        if !self
-            .entries
-            .get(&id)
-            .is_some_and(|entry| entry.state == "choosingDestination")
-        {
+        let choosing = |entry: &DownloadView| entry.state == "choosingDestination";
+        if !path.is_absolute() || path.file_name().is_none() || self.entry(id, choosing).is_none() {
             return false;
         }
         self.saved_as(id, &path);
@@ -189,36 +166,22 @@ impl DownloadRegistry {
         true
     }
 
-    pub fn saved_as(&mut self, id: u64, path: &std::path::Path) -> bool {
-        let Some(name) = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(admitted_file_name)
-        else {
+    pub fn saved_as(&mut self, id: u64, path: &Path) -> bool {
+        let name = path.file_name().and_then(|name| name.to_str());
+        let Some(name) = name.and_then(admitted_file_name) else {
             return false;
         };
-        let Some(entry) = self.entries.get_mut(&id) else {
-            return false;
-        };
-        if entry.file_name == name {
-            return false;
-        }
-        entry.file_name = name;
-        true
+        self.entry(id, |entry| entry.file_name != name)
+            .map(|entry| entry.file_name = name)
+            .is_some()
     }
 
     pub fn destination_chosen(&mut self, id: u64) -> bool {
-        if !self.destinations.contains_key(&id) {
-            return false;
-        }
-        let Some(entry) = self.entries.get_mut(&id) else {
-            return false;
-        };
-        if entry.state != "choosingDestination" {
-            return false;
-        }
-        entry.state = "downloading";
-        true
+        self.destinations.contains_key(&id)
+            && self
+                .entry(id, |entry| entry.state == "choosingDestination")
+                .map(|entry| entry.state = "downloading")
+                .is_some()
     }
 
     pub fn folder_for_completed(&self, tab_id: &str, id: u64) -> Option<PathBuf> {
@@ -230,29 +193,22 @@ impl DownloadRegistry {
     }
 
     pub fn progress(&mut self, id: u64, received_bytes: u64, total_bytes: Option<u64>) -> bool {
-        let Some(entry) = self.entries.get_mut(&id) else {
-            return false;
-        };
-        if entry.state != "downloading" {
-            return false;
-        }
-        entry.received_bytes = received_bytes;
-        entry.total_bytes = total_bytes;
-        true
+        self.entry(id, |entry| entry.state == "downloading")
+            .map(|entry| {
+                entry.received_bytes = received_bytes;
+                entry.total_bytes = total_bytes;
+            })
+            .is_some()
     }
 
     pub fn settle(&mut self, id: u64, state: &'static str) -> bool {
-        if !matches!(state, "completed" | "interrupted" | "canceled" | "error") {
-            return false;
-        }
-        let Some(entry) = self.entries.get_mut(&id) else {
+        let Some(entry) = self.entry(id, |entry| match state {
+            "completed" | "error" => is_active(entry.state),
+            "interrupted" | "canceled" => is_cancelable(entry.state),
+            _ => false,
+        }) else {
             return false;
         };
-        if !is_active(entry.state)
-            || (entry.state == "publishing" && !matches!(state, "completed" | "error"))
-        {
-            return false;
-        }
         entry.state = state;
         if state != "completed" {
             self.destinations.remove(&id);
@@ -262,43 +218,25 @@ impl DownloadRegistry {
 
     pub fn cancel_tab(&mut self, tab_id: &str) -> Vec<u64> {
         self.provenance.remove(tab_id);
-        self.agent_generation.remove(tab_id);
         self.pending_user_navigation.remove(tab_id);
-        let ids = self
-            .entries
-            .iter_mut()
-            .filter_map(|(id, entry)| {
-                if entry.tab_id == tab_id && is_cancelable(entry.state) {
-                    entry.state = "canceled";
-                    Some(*id)
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        for id in &ids {
-            self.destinations.remove(id);
-        }
+        let mut ids: Vec<u64> = self.entries.keys().copied().collect();
+        ids.retain(|id| self.cancel(tab_id, *id));
         ids
     }
 
     pub fn cancel(&mut self, tab_id: &str, id: u64) -> bool {
-        let Some(entry) = self.entries.get_mut(&id) else {
-            return false;
-        };
-        if entry.tab_id != tab_id || !is_cancelable(entry.state) {
-            return false;
-        }
-        entry.state = "canceled";
-        self.destinations.remove(&id);
-        true
+        self.entry(id, |entry| entry.tab_id == tab_id).is_some() && self.settle(id, "canceled")
+    }
+
+    fn finished(&self) -> impl Iterator<Item = u64> {
+        self.entries
+            .values()
+            .filter(|entry| !is_active(entry.state))
+            .map(|entry| entry.id)
     }
 
     pub fn remove_finished(&mut self, id: u64) -> bool {
-        let Some(entry) = self.entries.get(&id) else {
-            return false;
-        };
-        if is_active(entry.state) {
+        if self.entry(id, |entry| !is_active(entry.state)).is_none() {
             return false;
         }
         self.entries.remove(&id);
@@ -307,14 +245,9 @@ impl DownloadRegistry {
     }
 
     pub fn clear_finished(&mut self) -> Vec<u64> {
-        let ids: Vec<u64> = self
-            .entries
-            .iter()
-            .filter_map(|(id, entry)| (!is_active(entry.state)).then_some(*id))
-            .collect();
+        let ids: Vec<u64> = self.finished().collect();
         for id in &ids {
-            self.entries.remove(id);
-            self.destinations.remove(id);
+            self.remove_finished(*id);
         }
         ids
     }
@@ -323,9 +256,7 @@ impl DownloadRegistry {
 fn admitted_file_name(name: &str) -> Option<String> {
     let name = name
         .chars()
-        .filter(|character| {
-            !matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
+        .filter(|character| !reorders_text(*character))
         .collect::<String>();
     (!name.is_empty()
         && name.len() <= 255

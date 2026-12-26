@@ -12,11 +12,6 @@ pub enum CommandWirePath {
     /// A binding-declared object field or array element on the catalog path.
     Field(&'static str, &'static Self),
     Elements(&'static Self),
-    Acp,
-    Rpc,
-    Params,
-    Update,
-    Data,
     Commands,
     /// A subtree the binding discards unread, such as the settings echo in a
     /// reply Sage only waits for. The frame byte, node and depth budgets
@@ -42,12 +37,15 @@ impl CommandWirePath {
                 .as_deref()
                 == Some("available_commands_update")
         {
-            Self::Acp
+            Self::Field(
+                "params",
+                &Self::Field("update", &Self::Field("availableCommands", &Self::Commands)),
+            )
         } else if envelope.r#type.as_deref() == Some("response")
             && envelope.command.as_deref() == Some("get_commands")
             && envelope.success == Some(true)
         {
-            Self::Rpc
+            Self::Field("data", &Self::Field("commands", &Self::Commands))
         } else {
             Self::Other
         }
@@ -55,11 +53,7 @@ impl CommandWirePath {
 
     pub fn child(self, key: &str) -> Self {
         match (self, key) {
-            (Self::Field(field, next), key) if field == key => *next,
-            (Self::Acp, "params") => Self::Params,
-            (Self::Params, "update") => Self::Update,
-            (Self::Update, "availableCommands") | (Self::Data, "commands") => Self::Commands,
-            (Self::Rpc, "data") => Self::Data,
+            (Self::Field(field, next), _) if field == key => *next,
             (Self::Unread, _) => Self::Unread,
             _ => Self::Other,
         }

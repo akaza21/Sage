@@ -1,5 +1,4 @@
-use crate::store::store_error::require;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
@@ -10,8 +9,10 @@ use sage_acp_protocol::{
 use super::{
     BeginCancelCommand, StoreError, TurnMutation,
     facts::{SessionWrite, commit, entity_revision_from_i64},
+    rows::Rows,
     send::{StoredTurn, transition_turn_in},
     state::StoredName,
+    store_error::require,
 };
 
 pub fn begin_cancel(
@@ -32,20 +33,16 @@ pub fn turn_is_terminal(
     session_id: &SageAgentSessionId,
     turn_id: &SageTurnId,
 ) -> Result<bool, StoreError> {
-    let state: Option<String> = database
-        .connection()
-        .query_row(
-            "SELECT state FROM turns
+    let state: Option<String> = database.connection().maybe(
+        "SELECT state FROM turns
              WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4",
-            params![
-                turn_id.as_str(),
-                project_id.as_str(),
-                chat_id.as_str(),
-                session_id.as_str()
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
+        params![
+            turn_id.as_str(),
+            project_id.as_str(),
+            chat_id.as_str(),
+            session_id.as_str()
+        ],
+    )?;
     Ok(state
         .as_deref()
         .map(TurnState::stored)
@@ -116,7 +113,7 @@ fn cancel_intent_revisions(
     transaction: &Transaction<'_>,
     command: &BeginCancelCommand,
 ) -> Result<(EntityRevision, EntityRevision), StoreError> {
-    let row: (i64, Option<String>, Option<String>) = transaction.query_row(
+    let row: (i64, Option<String>, Option<String>) = transaction.one(
         "SELECT COUNT(*), MIN(json_extract(payload_json,'$.expectedRevision')),
                 MIN(json_extract(payload_json,'$.resultingRevision'))
          FROM session_facts
@@ -130,7 +127,6 @@ fn cancel_intent_revisions(
             command.turn.turn_id.as_str(),
             command.client_intent_id.as_str()
         ],
-        |row| row.try_into(),
     )?;
     match row {
         (1, Some(expected), Some(resulting)) => {

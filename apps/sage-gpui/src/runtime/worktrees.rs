@@ -15,8 +15,7 @@ use sage_git::worktrees::{
 use sage_project::conservative_overlap_key;
 use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 use sage_workbench_store::{
-    CleanupOutcome, CleanupScope, DataCleanupStore as _, EditorBufferStore as _,
-    ProjectRegistryStore as _,
+    CleanupOutcome, CleanupScope, EditorBufferStore as _, ProjectRegistryStore as _,
 };
 
 use super::BackendRuntime;
@@ -170,7 +169,7 @@ impl BackendRuntime {
 
     pub fn remove_project(&self, project_id: &str) -> AppResult<CleanupOutcome> {
         self.end_idle_agents(project_id)?;
-        self.database().clean_up(project_id, CleanupScope::Project)
+        sage_workbench_store::clean_up(self.database(), project_id, CleanupScope::Project)
     }
 
     fn end_idle_agents(&self, project_id: &str) -> AppResult<()> {

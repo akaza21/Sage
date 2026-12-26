@@ -9,7 +9,7 @@ use sage_ui_model::SubagentOrigin;
 use super::subagent_row::open_as_chat_button;
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{outlined_button, subagent_status_label};
+use crate::ui::{outlined_button, picks, subagent_status_label, words};
 
 fn subagent_facts<'a>(
     view: &'a SubagentTranscriptView,
@@ -45,12 +45,9 @@ pub(super) fn subagent_tab_header(
         .border_color(palette.hairline)
         .child(subagent_status_label(status_id, view.ui_state, palette))
         .child(
-            div()
+            words(12.0, palette.text_muted, facts.join(" · "))
                 .min_w_0()
-                .truncate()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(facts.join(" · ")),
+                .truncate(),
         )
         .into_any_element()
 }
@@ -75,13 +72,10 @@ pub(super) fn subagent_heading(
         .items_start()
         .child(subagent_status_label(status_id, view.ui_state, palette))
         .child(
-            div()
+            words(22.0, palette.text_primary, view.role_label.clone())
                 .mt(px(14.0))
                 .w_full()
-                .text_size(px(22.0))
-                .font_medium()
-                .text_color(palette.text_primary)
-                .child(view.role_label.clone()),
+                .font_medium(),
         )
         .child(
             h_flex()
@@ -101,18 +95,15 @@ pub(super) fn subagent_actions(
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
-    let parent = state.clone();
     h_flex()
         .flex_wrap()
         .gap(px(8.0))
         .child(
             outlined_button("subagent-message-parent", "Message parent", palette)
-                .on_click(move |_, _, cx| {
-                    parent.update(cx, |state, cx| {
-                        state.truncate_subagent_stack(0, cx);
-                        state.request_composer_focus();
-                    });
-                })
+                .on_click(picks(state, |state, _, cx| {
+                    state.truncate_subagent_stack(0, cx);
+                    state.request_composer_focus();
+                }))
                 .child(Icon::new(AssetIcon::ArrowUpRight).size(px(13.0))),
         )
         .children(open_as_chat_button(view, state, palette))

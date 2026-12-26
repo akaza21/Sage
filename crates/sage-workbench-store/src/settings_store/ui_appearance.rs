@@ -1,5 +1,5 @@
 use rusqlite::{Transaction, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_db::columns::add_column;
 use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
@@ -160,9 +160,7 @@ fn sanitize_disabled_harnesses(raw: Vec<String>) -> Vec<String> {
 
 fn admitted_ui(mut value: UiAppearance) -> AppResult<UiAppearance> {
     if !FONT_SIZES.contains(&value.font_size) {
-        return Err(AppError::InvalidRequest(
-            "ui appearance is outside the supported values".into(),
-        ));
+        return refuse("ui appearance is outside the supported values");
     }
     value.dark_theme = validate_colors(value.dark_theme)?;
     value.light_theme = validate_colors(value.light_theme)?;

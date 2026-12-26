@@ -4,9 +4,9 @@ mod adapter_store_journal;
 mod bounded_thread;
 pub mod chat_title;
 mod coordinator;
+mod deadline;
 mod journal;
 mod journal_support;
-mod live_engine;
 #[cfg(any(test, feature = "test-support"))]
 mod mailbox;
 mod notifier;
@@ -26,7 +26,7 @@ pub use activation_pump::{
     ActivatedSession, ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
     ActivationPump, ActivationPumpError, ActivationReceipt, CoordinatorActivationHandoff,
     CoordinatorActivationJournal, CoordinatorShutdownHandoff, IdleActivationParts,
-    RecoveryActivationParts, TeardownActivationParts, intersect_capabilities,
+    StoppedActivationParts, intersect_capabilities,
 };
 pub use adapter_pump::steer::steered_prompt_items;
 pub use adapter_pump::{
@@ -43,7 +43,6 @@ pub use coordinator::{
 pub use journal::{
     JournalBatchBuilder, JournalError, JournalHandle, JournalLane, JournalRunner, JournalTicket,
 };
-pub use live_engine::{LiveRuntimeEngine, LiveRuntimePort, LiveWrite};
 #[cfg(any(test, feature = "test-support"))]
 pub use mailbox::{MailboxError, ProjectionMailbox, PublishDisposition};
 pub use notifier::{
@@ -52,17 +51,16 @@ pub use notifier::{
 };
 pub(crate) use process_driver::ReaderTerminal;
 pub use process_driver::{
-    ActivationDriverError, ActivationProcessDriver, ActivationProjectionRecoveryHandoff,
-    ActivationRebindFailure, ActivationStartFailure, ActivationZeroProcessHandoff,
-    ActiveCloseBeginState, BlockingStdout, BlockingStdoutReader, CloseError, CloseFailure,
-    ClosingProcessWrite, CompletedActivationDriverParts, CoordinatorZeroToken, DriverClock,
-    DriverError, DriverMailbox, DriverProgress, FirstTurnBindError, FirstTurnBindFailure,
+    ActivationDriverError, ActivationProcessDriver, ActivationRebindFailure,
+    ActivationStartFailure, ActivationZeroProcessHandoff, BlockingStdout, BlockingStdoutReader,
+    CompletedActivationDriverParts, CoordinatorZeroToken, DriverClock, DriverError, DriverMailbox,
+    DriverProgress, EXIT_OBSERVED, FirstTurnBindError, FirstTurnBindFailure,
     FirstTurnWorkerContext, HarnessProcess, LiveRunnerExit, LiveRunnerHandle,
     MailboxError as DriverMailboxError, PrepareTurnError, PrepareTurnFailure,
     PreparedActivationTurn, PreparedDriverTurn, PreparedProcessWrite, PreparedWriteError,
     ProcessAdapterDriver, ProcessLivePort, ProcessOf, ProcessTreeControl, RunnerControl,
     RunnerProcessControl, RunnerStartSubstep, StdinTransport, SystemDriverClock, TeardownCause,
-    TreeLeaseOwner, WorkerZeroProof, WriteFenceError, ZeroCloseState, ZeroProcessHandoff,
+    TreeLeaseOwner, WriteFenceError,
 };
 pub use projection_publisher::{
     ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher, TurnNotice,

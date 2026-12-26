@@ -7,7 +7,7 @@ use std::{
 
 use crate::BrowserFailure;
 
-use super::{CdpPort, CdpTransport};
+use super::{CdpPort, CdpTransport, parse};
 
 const WORLD_NAME: &str = "sage-agent";
 const TARGET_INFO_BYTES: usize = 3 * 1_048_576;
@@ -82,8 +82,7 @@ impl<T: CdpTransport> CdpPort<T> {
                 left,
             )
         })?;
-        let response: Value =
-            serde_json::from_str(&response).map_err(|_| BrowserFailure::Unavailable)?;
+        let response: Value = parse(&response)?;
         if response.get("exceptionDetails").is_some() {
             return Err(BrowserFailure::Unavailable);
         }
@@ -255,8 +254,4 @@ struct Frame {
 #[serde(rename_all = "camelCase")]
 struct CreatedWorld {
     execution_context_id: u64,
-}
-
-fn parse<R: serde::de::DeserializeOwned>(result: &str) -> Result<R, BrowserFailure> {
-    serde_json::from_str(result).map_err(|_| BrowserFailure::Unavailable)
 }

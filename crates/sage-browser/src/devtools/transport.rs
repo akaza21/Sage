@@ -13,6 +13,10 @@ pub fn admit_request(method: &str, params: &str) -> Result<(), BrowserFailure> {
     Ok(())
 }
 
+pub(crate) fn parse<'a, R: serde::Deserialize<'a>>(response: &'a str) -> Result<R, BrowserFailure> {
+    serde_json::from_str(response).map_err(|_| BrowserFailure::Unavailable)
+}
+
 pub struct Settled {
     pub url: String,
     pub navigation_id: u64,

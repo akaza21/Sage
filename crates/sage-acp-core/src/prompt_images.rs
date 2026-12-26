@@ -82,12 +82,11 @@ pub fn admit_sizes(
     sizes: impl IntoIterator<Item = usize>,
     total_bytes: usize,
 ) -> Result<(), ImageRefusal> {
-    let mut count = 0_usize;
-    let mut total = 0_usize;
-    for size in sizes {
-        count += 1;
-        total = total.saturating_add(size);
-    }
+    let (count, total) = sizes
+        .into_iter()
+        .fold((0_usize, 0_usize), |(count, total), size| {
+            (count + 1, total.saturating_add(size))
+        });
     if count > PROMPT_IMAGE_COUNT {
         return Err(ImageRefusal::TooMany);
     }

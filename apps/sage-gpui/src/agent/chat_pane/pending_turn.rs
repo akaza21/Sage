@@ -8,12 +8,13 @@ use gpui_component::{h_flex, v_flex};
 use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
-use super::items::FindHighlight;
+use super::image_cache::picture;
+use super::md_view::FindHighlight;
 use super::shimmer::render_shimmer_text;
 use super::turn::render_reply_author;
-use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
+use super::user_bubble::UserBubble;
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
-use crate::state::{DRAFT_CHAT_KEY, LightboxImageItem, PendingSendTurn, WorkbenchState};
+use crate::state::{DRAFT_CHAT_KEY, PendingSendTurn, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) async fn next_shimmer_frame(cx: &AsyncApp) {
@@ -66,54 +67,27 @@ pub(super) fn render_pending_send_turn(
     pane_ref: &ChatPane,
     pending: &PendingSendTurn,
     harness: Option<&HarnessDefinition>,
-    chat_id: Option<&str>,
     shimmer_phase: f32,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> impl IntoElement {
-    let slot_tag = pane_ref.slot.tag();
-    let attached_images: Vec<UserImageChip> = pending
-        .images
-        .iter()
-        .map(|img| UserImageChip {
-            label: img.label.clone(),
-            decoded: img.decoded.clone(),
-            lightbox: LightboxImageItem {
-                label: img.label.clone(),
-                caption: "Attached image".to_owned(),
-                data_url: None,
-                resource: None,
-                decoded: img.decoded.clone(),
-                render_image: None,
-                diagram_source: None,
-                text_overlay: None,
-                hit_index: None,
-            },
-        })
-        .collect();
-    let exp_key = format!("{slot_tag}-p-pending-{}", pending.client_intent_id);
-    let bubble = render_user_bubble(
-        &UserBubbleProps {
-            slot_tag,
-            item_id: &format!("pending-{}", pending.client_intent_id),
-            turn_id: "",
-            session_id: "",
-            text: &pending.display_text,
-            created_at: pending.created_at_ms,
-            expanded: pane_ref.expanded_prompts.contains(&exp_key),
-            chat_id,
-            can_retry: false,
-            actions: Default::default(),
-            rewind_menu_open: false,
-            has_unloaded_newer: false,
-            hl: FindHighlight::default(),
-            jump_anchor: None,
-            attached_images: &attached_images,
-        },
+    let images = pending.images.iter();
+    let images = images.map(|image| {
+        let caption = "Attached image".to_owned();
+        picture(image.label.clone(), caption, image.decoded.clone())
+    });
+    let bubble = UserBubble {
+        pane_ref,
         pane,
-        pane_ref.state.clone(),
         palette,
-    );
+        item_id: &format!("pending-{}", pending.client_intent_id),
+        text: &pending.display_text,
+        sent_at: pending.created_at_ms,
+        images: images.collect(),
+        hl: FindHighlight::default(),
+        buttons: Vec::new(),
+    };
+    let bubble = bubble.render();
 
     let elapsed_ms = i64::try_from(pending.started_at.elapsed().as_millis()).unwrap_or(0);
     let thinking_text = if elapsed_ms >= 2_000 {

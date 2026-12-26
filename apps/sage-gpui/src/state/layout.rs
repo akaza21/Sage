@@ -253,11 +253,19 @@ impl WorkbenchState {
             sidebar_w,
             crate::shell::splitter::SPLITTER_WIDTH_PX,
             self.right_pane_open,
-            self.right_pane_open && self.right_pane_expanded,
+            self.right_pane_covers_chat(),
             self.split_chats.is_some(),
             right_w,
         );
         (sidebar_w, plan)
+    }
+
+    pub(crate) fn right_pane_covers_chat(&self) -> bool {
+        self.right_pane_open && self.right_pane_expanded
+    }
+
+    pub(super) fn message_box_is_covered(&self) -> bool {
+        self.window_mode == WorkbenchWindowMode::Agent && self.right_pane_covers_chat()
     }
 
     pub fn set_split_percent(&mut self, percent: u8, cx: &mut Context<Self>) {
@@ -388,7 +396,7 @@ impl WorkbenchState {
             window_mode: self.window_mode,
             agent_sidebar_width: Some(f64::from(self.agent_sidebar_width)),
             agent_pane_open: self.right_pane_open,
-            agent_pane_maximized: self.right_pane_open && self.right_pane_expanded,
+            agent_pane_maximized: self.right_pane_covers_chat(),
             agent_pane_width: self.agent_right_pane_width.map(f64::from),
             agent_overview_percent: Some(f64::from(self.agent_overview_percent)),
             editor_panel_height: Some(f64::from(self.editor_panel_height)),

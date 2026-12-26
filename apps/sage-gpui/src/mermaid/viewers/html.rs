@@ -105,6 +105,10 @@ impl HtmlLivePreview {
         self.browser.read(cx).is_surface_booting()
     }
 
+    pub fn shows_page(&self, cx: &App) -> bool {
+        self.placeholder_thumb.is_some() || !self.is_surface_booting(cx)
+    }
+
     pub fn latest_frame_meta(&self, cx: &App) -> Option<(bool, bool)> {
         self.browser.read(cx).latest_frame_meta()
     }

@@ -16,6 +16,7 @@ use super::super::layout::Layout;
 use super::{LaneKey, ProjectFilter};
 use crate::surface::row_parts::selectable_list;
 use crate::theme::SagePalette;
+use crate::ui::{Named as _, tinted_icon, words};
 
 const MIN_LANE_PX: f32 = 270.0;
 const EDGE_PX: f32 = 48.0;
@@ -54,7 +55,7 @@ impl Render for DraggedCard {
 impl LaneKey {
     fn selector(&self) -> String {
         match self {
-            Self::Status(filter) => format!("lane-{}", filter.label()),
+            Self::Status(filter) => format!("lane-{}", filter.as_str()),
             Self::NotStarted => "lane-Not started".to_owned(),
             Self::Project(ProjectFilter::Project(id)) => format!("lane-project-{id}"),
             Self::Project(_) => "lane-no-project".to_owned(),
@@ -70,10 +71,7 @@ impl LaneKey {
             Self::NotStarted => (AssetIcon::Clock3, palette.text_muted),
             Self::Project(_) => (AssetIcon::Folder, palette.text_secondary),
         };
-        Icon::new(icon)
-            .size(px(16.0))
-            .flex_shrink_0()
-            .text_color(color)
+        tinted_icon(icon, 16.0, color).flex_shrink_0()
     }
 }
 
@@ -186,11 +184,10 @@ impl ThreadsPage {
             return div().into_any_element();
         };
         let palette = self.state.read(cx).palette();
-        let (selector, key) = (lane.key.selector(), lane.key.clone());
+        let key = lane.key.clone();
         let title = format!("{}, {}", lane.title, lane.threads.len());
         v_flex()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
+            .named(lane.key.selector())
             .w(px(width))
             .h_full()
             .rounded(px(12.0))
@@ -219,11 +216,8 @@ impl ThreadsPage {
                     .child(lane.key.icon(&palette))
                     .child(div().min_w_0().truncate().child(lane.title.clone()))
                     .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(palette.text_muted)
-                            .child(lane.threads.len().to_string()),
+                        words(13.0, palette.text_muted, lane.threads.len().to_string())
+                            .font_weight(FontWeight::NORMAL),
                     ),
             )
             .child(

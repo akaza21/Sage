@@ -4,12 +4,15 @@ use crate::test_support::{TestProject, find_tab};
 use sage_domain::project::BootstrapSnapshot;
 
 fn rename(store: &TestProject, chat_id: &str, title: &str) -> AppResult<()> {
-    store.database.rename_chat(&RenameChatRequest {
-        project_id: store.id.clone(),
-        chat_id: chat_id.into(),
-        title: title.into(),
-        current_layout: store.layout(),
-    })
+    rename_chat(
+        &store.database,
+        &RenameChatRequest {
+            project_id: store.id.clone(),
+            chat_id: chat_id.into(),
+            title: title.into(),
+            current_layout: store.layout(),
+        },
+    )
 }
 
 fn open_tabs(snapshot: &BootstrapSnapshot) -> serde_json::Value {
@@ -107,14 +110,14 @@ fn rename_changes_only_the_title_or_nothing_and_survives_a_restart() {
         title: "Must roll back".into(),
         current_layout: stale,
     };
-    assert!(store.database.rename_chat(&request).is_err());
+    assert!(rename_chat(&store.database, &request).is_err());
     assert_eq!(open_tabs(&store.snapshot()), expected);
     store.execute("DROP TRIGGER fail_title", []);
 
     assert!(rename(&store, &first, " \t ").is_err());
     assert!(rename(&store, "foreign-chat", "Foreign").is_err());
     request.project_id = "foreign-project".into();
-    assert!(store.database.rename_chat(&request).is_err());
+    assert!(rename_chat(&store.database, &request).is_err());
     let store = store.reopen();
     assert_eq!(open_tabs(&store.snapshot()), expected);
     assert_eq!(

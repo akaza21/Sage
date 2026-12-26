@@ -1,16 +1,17 @@
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
 };
 
+use crate::payload::{hex, sha256_of};
+use sage_core::bounded_read::read_capped;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::{
     ProbeLimits,
     candidates::{bounded_path_roots, path_candidates_for_basename},
+    parsing::version_numbers,
     validation::authentic_harness_file,
     version_probe::run_version_command,
 };
@@ -27,35 +28,12 @@ pub(crate) fn npm_global_roots() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         let mut roots = super::candidates::known_install_roots();
-        let mut extra = Vec::new();
-        if let Some(prefix) = std::env::var_os("NPM_CONFIG_PREFIX") {
-            extra.push(PathBuf::from(prefix));
-        }
-        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-            extra.push(
-                PathBuf::from(local_app_data)
-                    .join("pnpm")
-                    .join("global")
-                    .join("5"),
-            );
-        }
-        if let Some(app_data) = std::env::var_os("APPDATA") {
-            extra.push(
-                PathBuf::from(app_data)
-                    .join("pnpm")
-                    .join("global")
-                    .join("5"),
-            );
-        }
-        if let Some(profile) = std::env::var_os("USERPROFILE") {
-            extra.push(
-                PathBuf::from(profile)
-                    .join(".bun")
-                    .join("install")
-                    .join("global"),
-            );
-        }
-        for root in bounded_path_roots(extra) {
+        for root in bounded_path_roots(super::candidates::env_folders(&[
+            ("NPM_CONFIG_PREFIX", ""),
+            ("LOCALAPPDATA", r"pnpm\global\5"),
+            ("APPDATA", r"pnpm\global\5"),
+            ("USERPROFILE", r".bun\install\global"),
+        ])) {
             if !roots.contains(&root) {
                 roots.push(root);
             }
@@ -63,15 +41,7 @@ pub(crate) fn npm_global_roots() -> Vec<PathBuf> {
         roots
     }
     #[cfg(not(windows))]
-    {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let npm_prefix = std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from);
-        let nvm_bins = home
-            .as_deref()
-            .map(super::unix_roots::discover_nvm_node_bins)
-            .unwrap_or_default();
-        super::unix_roots::unix_npm_global_roots(home.as_deref(), npm_prefix.as_deref(), &nvm_bins)
-    }
+    super::unix_roots::from_environment(super::unix_roots::unix_npm_global_roots)
 }
 
 pub(crate) fn discover_node_matching(
@@ -81,7 +51,7 @@ pub(crate) fn discover_node_matching(
 ) -> Option<(PathBuf, String)> {
     let mut fallback = None;
     for path in paths {
-        if !authentic_harness_file(&path, node_basename()) {
+        if !authentic_harness_file(&path, NODE) {
             continue;
         }
         let Some(output) = run_version_command(&path, &[], limits) else {
@@ -103,57 +73,27 @@ pub(crate) fn discover_node_matching(
 }
 
 pub fn node_candidates() -> Vec<PathBuf> {
-    let mut candidates = path_candidates_for_basename(node_basename());
     #[cfg(windows)]
-    {
-        let mut extra_roots = Vec::new();
-        if let Some(program_files) = std::env::var_os("ProgramFiles") {
-            extra_roots.push(PathBuf::from(program_files).join("nodejs"));
-        }
-        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-            extra_roots.push(PathBuf::from(local_app_data).join("Volta").join("bin"));
-        }
-        if let Some(profile) = std::env::var_os("USERPROFILE") {
-            extra_roots.push(PathBuf::from(profile).join(".volta").join("bin"));
-        }
-        if let Some(nvm) = std::env::var_os("NVM_SYMLINK") {
-            extra_roots.push(PathBuf::from(nvm));
-        }
-        for root in bounded_path_roots(extra_roots) {
-            candidates.push(root.join(node_basename()));
-        }
-    }
+    let installed = super::candidates::env_folders(&[
+        ("ProgramFiles", "nodejs"),
+        ("LOCALAPPDATA", r"Volta\bin"),
+        ("USERPROFILE", r".volta\bin"),
+        ("NVM_SYMLINK", ""),
+    ]);
     #[cfg(not(windows))]
-    {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let nvm_bins = home
-            .as_deref()
-            .map(super::unix_roots::discover_nvm_node_bins)
-            .unwrap_or_default();
-        let extra_roots = super::unix_roots::unix_node_candidate_roots(home.as_deref(), &nvm_bins);
-        for root in bounded_path_roots(extra_roots) {
-            candidates.push(root.join(node_basename()));
-        }
-    }
-    first_occurrences(candidates)
-}
-
-fn first_occurrences(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let installed = super::unix_roots::from_environment(|home, _, nvm_bins| {
+        super::unix_roots::unix_node_candidate_roots(home, nvm_bins)
+    });
     let mut seen = std::collections::HashSet::new();
-    paths
+    let installed = bounded_path_roots(installed).into_iter();
+    path_candidates_for_basename(NODE)
         .into_iter()
+        .chain(installed.map(|root| root.join(NODE)))
         .filter(|path| seen.insert(path.clone()))
         .collect()
 }
 
-#[cfg(windows)]
-fn node_basename() -> &'static str {
-    "node.exe"
-}
-#[cfg(not(windows))]
-fn node_basename() -> &'static str {
-    "node"
-}
+const NODE: &str = if cfg!(windows) { "node.exe" } else { "node" };
 
 fn parse_node_version(output: &super::version_probe::StreamOutput) -> Option<String> {
     let raw = std::str::from_utf8(&output.bytes).ok()?.trim();
@@ -162,13 +102,7 @@ fn parse_node_version(output: &super::version_probe::StreamOutput) -> Option<Str
 }
 
 pub(crate) fn read_json(path: &Path) -> Option<Value> {
-    let metadata = path.metadata().ok()?;
-    if metadata.len() > PACKAGE_JSON_BYTES_MAX {
-        return None;
-    }
-    let bytes =
-        sage_core::bounded_read::read_capped(fs::File::open(path).ok()?, PACKAGE_JSON_BYTES_MAX)
-            .ok()??;
+    let bytes = read_capped(fs::File::open(path).ok()?, PACKAGE_JSON_BYTES_MAX).ok()??;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -181,25 +115,12 @@ pub(crate) fn required_package_text(value: &Value, key: &str) -> Option<String> 
 }
 
 fn valid_semver(value: &str) -> bool {
-    let mut parts = value.split('.');
-    valid_text(value)
-        && parts.next().is_some_and(valid_component)
-        && parts.next().is_some_and(valid_component)
-        && parts.next().is_some_and(valid_component)
-        && parts.next().is_none()
+    version_numbers::<u64>(value).is_some()
 }
 
-fn valid_component(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 10 && value.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn valid_text(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 256 && !value.contains('\0')
-}
-
-pub(crate) fn sha256_file(path: &Path) -> Option<String> {
+pub fn sha256_file(path: &Path) -> Option<String> {
     #[cfg(windows)]
-    let mut file = {
+    let file = {
         use std::os::windows::fs::OpenOptionsExt;
 
         fs::OpenOptions::new()
@@ -209,26 +130,12 @@ pub(crate) fn sha256_file(path: &Path) -> Option<String> {
             .ok()?
     };
     #[cfg(not(windows))]
-    let mut file = fs::File::open(path).ok()?;
-    let metadata = file.metadata().ok()?;
-    if metadata.len() > HASHED_FILE_BYTES_MAX || metadata.len() == 0 {
+    let file = fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    if !(1..=HASHED_FILE_BYTES_MAX).contains(&length) {
         return None;
     }
-    let mut hash = Sha256::new();
-    let mut bytes = 0_u64;
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer).ok()?;
-        if read == 0 {
-            break;
-        }
-        bytes = bytes.checked_add(read as u64)?;
-        if bytes > metadata.len() || bytes > HASHED_FILE_BYTES_MAX {
-            return None;
-        }
-        hash.update(&buffer[..read]);
-    }
-    (bytes == metadata.len()).then(|| format!("{:x}", hash.finalize()))
+    sha256_of(file, length).map(|digest| hex(&digest))
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -236,110 +143,83 @@ struct DigestCache {
     entries: Vec<DigestCacheEntry>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-struct DigestCacheEntry {
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
+struct FileStamp {
     path: PathBuf,
     length: u64,
     modified_seconds: u64,
     modified_nanos: u32,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct DigestCacheEntry {
+    #[serde(flatten)]
+    file: FileStamp,
     digest: String,
 }
 
 pub fn cached_sha256_file(path: &Path) -> Option<String> {
     let cache_path = digest_cache_path()?;
-    digest_with_cache(path, &cache_path, sha256_file)
+    digest_with_cache(path, &cache_path)
 }
 
 fn digest_cache_path() -> Option<PathBuf> {
+    const FILE: &str = "claude-digest-cache-v1.json";
     if let Some(root) = std::env::var_os("SAGE_DISPOSABLE_PROFILE_ROOT") {
-        return Some(
-            PathBuf::from(root)
-                .join("durable")
-                .join("claude-digest-cache-v1.json"),
-        );
+        return Some(PathBuf::from(root).join("durable").join(FILE));
     }
     if let Some(root) = sage_core::profile_dir::profile_dir_from_env().ok()? {
-        return Some(root.join("claude-digest-cache-v1.json"));
+        return Some(root.join(FILE));
     }
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME") {
-        return Some(PathBuf::from(home).join("Library/Caches/Sage/claude-digest-cache-v1.json"));
+        return Some(PathBuf::from(home).join("Library/Caches/Sage").join(FILE));
     }
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|| Some(std::env::temp_dir()))
-        .map(|root| root.join("Sage").join("claude-digest-cache-v1.json"))
+    let root = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    Some(root.join("Sage").join(FILE))
 }
 
-fn digest_with_cache(
-    path: &Path,
-    cache_path: &Path,
-    hash: impl FnOnce(&Path) -> Option<String>,
-) -> Option<String> {
+fn digest_with_cache(path: &Path, cache_path: &Path) -> Option<String> {
     let path = path.canonicalize().ok()?;
     let metadata = path.metadata().ok()?;
-    if metadata.len() == 0 || metadata.len() > HASHED_FILE_BYTES_MAX {
+    let modified = metadata.modified().ok()?;
+    let modified = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let file = FileStamp {
+        path,
+        length: metadata.len(),
+        modified_seconds: modified.as_secs(),
+        modified_nanos: modified.subsec_nanos(),
+    };
+    if !(1..=HASHED_FILE_BYTES_MAX).contains(&file.length) {
         return None;
     }
-    let modified = metadata
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    let length = metadata.len();
-    let modified_seconds = modified.as_secs();
-    let modified_nanos = modified.subsec_nanos();
-    let mut cache = read_digest_cache(cache_path);
-    if let Some(entry) = cache.entries.iter().find(|entry| {
-        entry.path == path
-            && entry.length == length
-            && entry.modified_seconds == modified_seconds
-            && entry.modified_nanos == modified_nanos
-    }) {
+    let mut cache = read_digest_cache(cache_path).unwrap_or_default();
+    if let Some(entry) = cache.entries.iter().find(|entry| entry.file == file) {
         return Some(entry.digest.clone());
     }
-    let digest = hash(&path)?;
-    cache.entries.retain(|entry| entry.path != path);
+    let digest = sha256_file(&file.path)?;
+    cache.entries.retain(|entry| entry.file.path != file.path);
     cache.entries.push(DigestCacheEntry {
-        path,
-        length,
-        modified_seconds,
-        modified_nanos,
+        file,
         digest: digest.clone(),
     });
-    if cache.entries.len() > DIGEST_CACHE_ENTRIES_MAX {
-        cache
-            .entries
-            .drain(0..cache.entries.len() - DIGEST_CACHE_ENTRIES_MAX);
-    }
+    let surplus = cache.entries.len().saturating_sub(DIGEST_CACHE_ENTRIES_MAX);
+    cache.entries.drain(..surplus);
     write_digest_cache(cache_path, &cache);
     Some(digest)
 }
 
-fn read_digest_cache(path: &Path) -> DigestCache {
-    let Ok(metadata) = path.metadata() else {
-        return DigestCache::default();
-    };
-    if metadata.len() > DIGEST_CACHE_BYTES_MAX {
-        return DigestCache::default();
-    }
-    fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+fn read_digest_cache(path: &Path) -> Option<DigestCache> {
+    let bytes = read_capped(fs::File::open(path).ok()?, DIGEST_CACHE_BYTES_MAX).ok()??;
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn write_digest_cache(path: &Path, cache: &DigestCache) {
-    let Some(parent) = path.parent() else {
-        return;
-    };
-    let Ok(bytes) = serde_json::to_vec(cache) else {
-        return;
-    };
-    if bytes.len() as u64 > DIGEST_CACHE_BYTES_MAX {
-        return;
-    }
-    if fs::create_dir_all(parent).is_ok() {
+    if let Some(parent) = path.parent()
+        && let Ok(bytes) = serde_json::to_vec(cache)
+        && bytes.len() as u64 <= DIGEST_CACHE_BYTES_MAX
+        && fs::create_dir_all(parent).is_ok()
+    {
         let _ = fs::write(path, bytes);
     }
 }

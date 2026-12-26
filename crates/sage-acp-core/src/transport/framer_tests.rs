@@ -20,7 +20,7 @@ fn decode_all_envelopes(
             if let Some(frame) = frame {
                 frames.push(frame.as_bytes().to_vec());
             }
-            assert!(decoder.capacities().0 <= frame_limit());
+            assert!(decoder.capacities().0 <= FRAME_LIMIT);
             assert!(decoder.capacities().1 <= READ_CHUNK_BYTES);
             if !decoder.has_pending_input() {
                 break;
@@ -58,7 +58,7 @@ fn split_crlf_and_multiple_frames_use_bounded_drain_without_loss() {
 
 #[test]
 fn exact_frame_boundary_succeeds_and_malformed_oversize_resyncs_to_newline() {
-    let limit = frame_limit();
+    let limit = FRAME_LIMIT;
     let mut decoder = IncrementalFrameDecoder::new();
     for chunk in vec![b'x'; limit].chunks(READ_CHUNK_BYTES) {
         assert!(decoder.push_chunk(chunk).unwrap().is_none());
@@ -124,13 +124,13 @@ fn chunk_and_internal_capacities_are_mechanically_bounded() {
     );
     decoder.push_chunk(&vec![b'x'; READ_CHUNK_BYTES]).unwrap();
     let (assembly, pending) = decoder.capacities();
-    assert!(assembly <= frame_limit());
+    assert!(assembly <= FRAME_LIMIT);
     assert!(pending <= READ_CHUNK_BYTES);
 }
 
 #[test]
 fn envelope_scanner_classifies_requests_responses_notifications_and_preserves_order() {
-    let pad = "x".repeat(frame_limit());
+    let pad = "x".repeat(FRAME_LIMIT);
     let raw = format!(
         "{{\"id\":7,\"method\":\"fs/write_text_file\",\"params\":\"{pad}\"}}\n\
          {{\"id\":\"req-8\",\"method\":\"session/request_permission\",\"params\":\"{pad}\"}}\n\
@@ -207,7 +207,7 @@ fn envelope_scanner_reads_every_harness_dialect_and_never_takes_a_request_for_a_
 #[test]
 fn envelope_scanner_validates_split_utf8_across_every_chunk_offset() {
     let prefix = "{\"id\":5,\"result\":\"é中😀";
-    let pad = "a".repeat(frame_limit());
+    let pad = "a".repeat(FRAME_LIMIT);
     let raw = format!("{prefix}{pad}é中😀\"}}\n");
     for chunk_size in [1, 2, 3] {
         let (_, envelopes) =
@@ -223,7 +223,7 @@ fn an_oversized_line_is_skipped_in_constant_memory_and_keeps_its_id_and_method()
     let deep = format!(
         "{{\"params\":{}\"{}\"{},\"id\":11,\"method\":\"deep/req\"}}\n",
         "[".repeat(200),
-        "x".repeat(8 * frame_limit()),
+        "x".repeat(8 * FRAME_LIMIT),
         "]".repeat(200)
     );
     let (frames, envelopes) = decode_all_envelopes(

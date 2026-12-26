@@ -5,7 +5,8 @@ use gpui::{
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::super::page_menu::{PageMenu, menu_id, menu_item};
+use super::super::menu_item::menu_item;
+use super::super::page_menu::{PageMenu, menu_id};
 use super::super::row_list::ListPage as _;
 use super::super::thread_menu::{MENU_W, thread_menu};
 use super::ThreadsPage;
@@ -69,10 +70,7 @@ impl ThreadsPage {
                 let mark_all = self.finished_threads(self.state.read(cx)).next().map(|_| {
                     let row = MenuRow::new("threads-menu-all-done", MARK_ALL_DONE)
                         .icon(AssetIcon::CircleCheck);
-                    menu_item(row, 9, palette, cx, |this: &mut Self, cx| {
-                        this.close_menu(cx);
-                        this.mark_all_done(cx);
-                    })
+                    menu_item(row, 9, palette, cx, Self::mark_all_done)
                 });
                 Some(thread_menu(
                     &thread.row.thread,
@@ -90,13 +88,14 @@ impl ThreadsPage {
     }
 
     fn render_grouping_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
-        let rows = Grouping::EACH.into_iter().enumerate();
+        let rows = [Grouping::Status, Grouping::Project]
+            .into_iter()
+            .enumerate();
         let rows = rows.map(|(index, grouping)| {
-            let label = grouping.label();
+            let label = grouping.as_str();
             let row = MenuRow::new(format!("threads-grouping-{label}"), label)
                 .checked(grouping == self.board.grouping);
             menu_item(row, index, palette, cx, move |this: &mut Self, cx| {
-                this.close_menu(cx);
                 this.set_grouping(grouping, cx);
             })
         });
@@ -109,7 +108,6 @@ impl ThreadsPage {
             let row = MenuRow::new(format!("threads-order-{order:?}"), order_label(order))
                 .checked(order == self.order);
             menu_item(row, index, palette, cx, move |this: &mut Self, cx| {
-                this.close_menu(cx);
                 this.set_order(order, cx);
             })
         });
@@ -125,7 +123,6 @@ impl ThreadsPage {
                 palette,
                 cx,
                 move |this: &mut Self, cx| {
-                    this.close_menu(cx);
                     this.set_has_pull_request(!only_linked, cx);
                 },
             ))
@@ -136,22 +133,20 @@ impl ThreadsPage {
         let all = (ProjectFilter::All, SharedString::from("All projects"));
         let rows = std::iter::once(&all)
             .chain(&self.table.projects)
-            .enumerate()
-            .map(|(index, (project, name))| {
-                let id = match project {
-                    ProjectFilter::Project(id) => format!("threads-project-{id}"),
-                    ProjectFilter::All => "threads-project-all".to_owned(),
-                    ProjectFilter::NoProject => "threads-project-none".to_owned(),
-                };
-                let checked = *project == self.project;
-                let project = project.clone();
-                let row = MenuRow::new(id, name.clone()).checked(checked);
-                menu_item(row, index, palette, cx, move |this: &mut Self, cx| {
-                    this.close_menu(cx);
-                    this.set_project(project.clone(), cx);
-                })
+            .enumerate();
+        let rows = rows.map(|(index, (project, name))| {
+            let id = match project {
+                ProjectFilter::Project(id) => format!("threads-project-{id}"),
+                ProjectFilter::All => "threads-project-all".to_owned(),
+                ProjectFilter::NoProject => "threads-project-none".to_owned(),
+            };
+            let checked = *project == self.project;
+            let project = project.clone();
+            let row = MenuRow::new(id, name.clone()).checked(checked);
+            menu_item(row, index, palette, cx, move |this: &mut Self, cx| {
+                this.set_project(project.clone(), cx);
             })
-            .collect::<Vec<_>>();
+        });
         v_flex()
             .id("threads-project-rows")
             .max_h(px(MAX_PROJECTS_H))

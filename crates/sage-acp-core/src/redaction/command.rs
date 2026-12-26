@@ -1,6 +1,6 @@
 use super::credentials::sensitive_header;
 use super::paths::{PathContext, PathMode, absolute_path};
-use super::secrets::{REDACTED, SecretContext, append};
+use super::secrets::{Bounded, REDACTED, SecretContext};
 use sage_acp_protocol::contract::ContractError;
 
 pub(crate) fn redact(
@@ -13,7 +13,7 @@ pub(crate) fn redact(
     let input = pem.as_ref();
     let scanned = super::values::redact_values(field, input, maximum, mode)?;
     let input = &scanned.text;
-    let mut output = String::new();
+    let mut output = Bounded::new(field, maximum);
     let mut secrets = SecretContext::default();
     let mut value = ShellValueContext::default();
     let mut budget = super::values::ValueBudget::default();
@@ -55,23 +55,23 @@ pub(crate) fn redact(
             body
         };
         if !continued {
-            append(&mut output, replacement, maximum, field)?;
+            output.push(replacement)?;
         }
         if (continued || value.in_value() || quoted || scanned_quote)
             && budget.exhausted(body, whitespace)
         {
-            append(&mut output, super::values::SECRET_LIMIT, maximum, field)?;
-            return Ok(output);
+            output.push(super::values::SECRET_LIMIT)?;
+            return Ok(output.text);
         }
         if !value.in_value() {
             budget = super::values::ValueBudget::default();
-            append(&mut output, whitespace, maximum, field)?;
+            output.push(whitespace)?;
         }
     }
     if scanned.exhausted {
-        append(&mut output, super::values::SECRET_LIMIT, maximum, field)?;
+        output.push(super::values::SECRET_LIMIT)?;
     }
-    Ok(output)
+    Ok(output.text)
 }
 
 #[derive(Default)]

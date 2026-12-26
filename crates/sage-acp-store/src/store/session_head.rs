@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use sage_db::database::Database;
 
 use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId};
@@ -7,6 +7,8 @@ use sage_core::limits::LIMITS;
 use super::{
     StoreError,
     chat_change::ChatChange,
+    facts::parse,
+    rows::Rows,
     store_error::{check_add, ensure_one},
 };
 
@@ -40,10 +42,9 @@ pub(super) fn install_head(
         change.chat.as_str(),
     );
     ensure_session_capacity(transaction, change.project, change.chat)?;
-    let ordinal: i64 = transaction.query_row(
+    let ordinal: i64 = transaction.one(
         "SELECT COALESCE(MAX(ordinal),-1)+1 FROM agent_sessions WHERE chat_id=?1",
         [chat],
-        |row| row.get(0),
     )?;
     let (state, external_session_id, capabilities_json) = match session.native {
         Some(native) => (
@@ -107,20 +108,17 @@ pub(super) fn ensure_session_capacity(
     project: &SageProjectId,
     chat: &SageChatId,
 ) -> Result<(), StoreError> {
-    let chat_count: i64 = transaction.query_row(
+    let chat_count: i64 = transaction.one(
         "SELECT COUNT(*) FROM agent_sessions WHERE chat_id=?1",
         [chat.as_str()],
-        |r| r.get(0),
     )?;
-    let project_count: i64 = transaction.query_row(
+    let project_count: i64 = transaction.one(
         "SELECT session_count FROM acp_project_usage WHERE project_id=?1",
         [project.as_str()],
-        |r| r.get(0),
     )?;
-    let global: i64 = transaction.query_row(
+    let global: i64 = transaction.one(
         "SELECT session_count FROM acp_store_usage WHERE singleton=1",
         [],
-        |r| r.get(0),
     )?;
     check_add(
         chat_count,
@@ -158,21 +156,17 @@ pub fn ended_head(
     project: &str,
     chat: &str,
 ) -> Result<Option<EndedHead>, StoreError> {
-    let row = connection
-        .query_row(
-            "SELECT s.id,s.binding_id,s.model_id FROM agent_sessions s
+    let row = connection.maybe::<(String, String, Option<String>)>(
+        "SELECT s.id,s.binding_id,s.model_id FROM agent_sessions s
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.legacy=0
                AND NOT EXISTS(SELECT 1 FROM chat_session_heads h
                               WHERE h.project_id=?1 AND h.chat_id=?2)
              ORDER BY s.ordinal DESC LIMIT 1",
-            params![project, chat],
-            |row| <(String, String, Option<String>)>::try_from(row),
-        )
-        .optional()?;
+        params![project, chat],
+    )?;
     row.map(|(id, binding_id, model_id)| {
         Ok(EndedHead {
-            session_id: SageAgentSessionId::parse(id)
-                .map_err(|_| StoreError::Corrupt("ended session id"))?,
+            session_id: parse(id, SageAgentSessionId::parse, "ended session id")?,
             binding_id,
             model_id,
         })
@@ -190,10 +184,9 @@ pub(super) fn resumable_conversation(
     chat: &str,
     binding: &str,
 ) -> Result<Option<String>, StoreError> {
-    let latest = connection
-        .query_row(
-            &format!(
-                "SELECT p.id, p.state IN ('failed','closed') AND {RESUMABLE}
+    let latest = connection.maybe::<(String, bool)>(
+        &format!(
+            "SELECT p.id, p.state IN ('failed','closed') AND {RESUMABLE}
                     AND NOT EXISTS(SELECT 1 FROM session_facts f WHERE f.session_id=p.id
                       AND f.kind='turnUndoSettled'
                       AND json_extract(f.payload_json,'$.state')='rolledBack')
@@ -202,11 +195,9 @@ pub(super) fn resumable_conversation(
                    AND EXISTS(SELECT 1 FROM turns t
                               WHERE t.session_id=p.id AND t.delivery_state='correlated')
                  ORDER BY p.ordinal DESC LIMIT 1"
-            ),
-            params![project, chat, binding],
-            |row| <(String, bool)>::try_from(row),
-        )
-        .optional()?;
+        ),
+        params![project, chat, binding],
+    )?;
     match latest {
         Some((earlier, true))
             if super::turn_undo::pending_thread_rewind(connection, &earlier)?.is_none() =>
@@ -221,7 +212,7 @@ pub fn forgets_earlier_messages(
     database: &Database,
     session: &SageAgentSessionId,
 ) -> Result<bool, StoreError> {
-    Ok(database.connection().query_row(
+    Ok(database.connection().one(
         concat!(
             "SELECT EXISTS(SELECT 1 FROM agent_sessions s
                JOIN agent_sessions p ON p.project_id=s.project_id
@@ -232,7 +223,6 @@ pub fn forgets_earlier_messages(
             ")"
         ),
         [session.as_str()],
-        |row| row.get(0),
     )?)
 }
 
@@ -242,7 +232,7 @@ pub fn runs_next_send(
     connection: &Connection,
     session: &SageAgentSessionId,
 ) -> rusqlite::Result<bool> {
-    connection.query_row(
+    connection.one(
         "SELECT EXISTS(SELECT 1 FROM chat_session_heads WHERE session_id=?1)
             OR (NOT EXISTS(SELECT 1 FROM chat_session_heads h
                            JOIN agent_sessions s
@@ -254,7 +244,6 @@ pub fn runs_next_send(
                         WHERE s.id=?1 AND l.legacy=0
                         ORDER BY l.ordinal DESC LIMIT 1))",
         [session.as_str()],
-        |row| row.get(0),
     )
 }
 
@@ -264,14 +253,10 @@ pub fn session_chat_and_binding(
     database: &Database,
     session: &SageAgentSessionId,
 ) -> Result<Option<(String, String)>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT chat_id, binding_id FROM agent_sessions WHERE id=?1",
-            [session.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?)
+    Ok(database.connection().maybe(
+        "SELECT chat_id, binding_id FROM agent_sessions WHERE id=?1",
+        [session.as_str()],
+    )?)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,9 +274,8 @@ pub fn current_or_last_session(
     chat_id: &str,
 ) -> Result<Option<ChatSession>, StoreError> {
     let connection = database.connection();
-    let Some((session_id, binding_id, model_id, chat_is_used)) = connection
-        .query_row(
-            "SELECT s.id, s.binding_id, s.model_id,
+    let Some((session_id, binding_id, model_id, chat_is_used)) = connection.maybe(
+        "SELECT s.id, s.binding_id, s.model_id,
                     EXISTS(SELECT 1 FROM turns t WHERE t.project_id=?1 AND t.chat_id=?2)
                  OR EXISTS(SELECT 1 FROM chat_lineage l
                            WHERE l.child_project_id=?1 AND l.child_chat_id=?2
@@ -300,17 +284,15 @@ pub fn current_or_last_session(
              LEFT JOIN chat_session_heads h ON h.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2
              ORDER BY h.session_id IS NOT NULL DESC, s.ordinal DESC LIMIT 1",
-            params![project_id, chat_id],
-            |row| row.try_into(),
-        )
-        .optional()?
+        params![project_id, chat_id],
+    )?
     else {
         return Ok(None);
     };
-    let chat_session_ids = connection
-        .prepare_cached("SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?2")?
-        .query_map(params![project_id, chat_id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
+    let chat_session_ids = connection.cached_rows(
+        "SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?2",
+        params![project_id, chat_id],
+    )?;
     Ok(Some(ChatSession {
         session_id,
         binding_id,

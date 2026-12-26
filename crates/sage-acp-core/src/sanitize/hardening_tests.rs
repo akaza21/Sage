@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    command_summary::sanitize_command_summary,
+    command_summary::sanitize_command_summary_with_roots,
     redaction::text::{Mode, redact},
 };
 
@@ -74,7 +74,10 @@ fn separated_assignment_values_are_redacted_in_prose_commands_and_console_output
                 .to_owned(),
             sanitized_content_output(input).unwrap(),
             sanitized_command_output(input).unwrap(),
-            sanitize_command_summary(input).unwrap().as_str().to_owned(),
+            sanitize_command_summary_with_roots(input, &[])
+                .unwrap()
+                .as_str()
+                .to_owned(),
         ] {
             assert!(!shown.contains("hunter2"), "{input}: {shown}");
             assert!(!shown.contains("abc123"), "{input}: {shown}");
@@ -119,7 +122,10 @@ fn at_file_and_attached_short_flag_paths_are_redacted_and_permissions_fail_close
         r"cc -LC:\Users\Alice\lib",
         r"cc -I\\server\private\inc",
     ] {
-        assert!(sanitize_command_summary(input).is_err(), "{input}");
+        assert!(
+            sanitize_command_summary_with_roots(input, &[]).is_err(),
+            "{input}"
+        );
         assert!(
             matches!(
                 redact("permissionCommand", input, 512, Mode::Permission),

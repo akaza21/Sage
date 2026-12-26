@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use sage_acp_protocol::lifecycle::ServerRequestState;
-use sage_acp_store::{RequestStateCommand, StoreError, StoreMutation, StoreMutationResult};
+use sage_acp_store::{
+    RequestStateCommand, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
+};
 
 use super::{
     adapter_pump::{
@@ -13,12 +15,9 @@ use super::{
 };
 use sage_acp_core::PumpIntent;
 
-mod activity;
 mod command;
-mod session_event;
-mod terminal_reason;
 
-use command::build_command;
+use command::{build_command, reject};
 
 pub struct SqliteAdapterBatchJournal {
     handle: JournalHandle,
@@ -35,10 +34,19 @@ impl SqliteAdapterBatchJournal {
         }
     }
 
-    fn next_deadline(&self) -> u64 {
-        u64::try_from(self.clock.now_millis())
+    async fn commit_one(
+        &self,
+        lane: JournalLane,
+        mutation: StoreMutation,
+    ) -> Result<StoreCommit, (&'static str, JournalError)> {
+        let deadline = u64::try_from(self.clock.now_millis())
             .unwrap_or_default()
-            .saturating_add(30_000)
+            .saturating_add(30_000);
+        let ticket = self
+            .handle
+            .enqueue_one(lane, mutation, deadline)
+            .map_err(|error| ("enqueue", error))?;
+        ticket.committed().await.map_err(|error| ("commit", error))
     }
 }
 
@@ -48,9 +56,9 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         events: Vec<DurableAdapterEvent>,
         actual_bytes: usize,
     ) -> Result<JournalReceipt, PumpJournalError> {
-        let rejection_context = JournalRejectionContext::from_events(&events);
+        let items: Vec<_> = events.iter().filter_map(logged_item).collect();
         let command = build_command(&self.intent, events, actual_bytes).inspect_err(|error| {
-            let kinds: Vec<&'static str> = rejection_context.items.iter().map(|i| i.kind).collect();
+            let kinds: Vec<_> = items.iter().map(|(kind, _)| kind).collect();
             tracing::warn!(
                 journal_phase = "preflight",
                 ?error,
@@ -58,42 +66,33 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
                 "ACP adapter journal preflight rejected batch"
             );
         })?;
-        let ticket = self
-            .handle
-            .enqueue_one(
+        let committed = self
+            .commit_one(
                 JournalLane::Data,
                 StoreMutation::AdapterInboundBatch(command),
-                self.next_deadline(),
             )
-            .map_err(|error| {
-                log_adapter_batch_rejection("enqueue", &rejection_context, &error);
-                map_journal(error)
+            .await
+            .map_err(|(phase, error)| {
+                log_rejection(phase, &items, &error);
+                map_journal(&error)
             })?;
-        let committed = ticket.committed().await.map_err(|error| {
-            log_adapter_batch_rejection("commit", &rejection_context, &error);
-            map_journal(error)
-        })?;
         let projection_revision = committed.projection_revision;
-        let mut results = committed.results;
-        let Some(StoreMutationResult::AdapterBatch(result)) = results.pop() else {
-            return Err(PumpJournalError::Rejected(
-                JournalRejectReason::ScopeOrShape,
-            ));
+        let Ok([StoreMutationResult::AdapterBatch(result)]) = <[_; 1]>::try_from(committed.results)
+        else {
+            return Err(reject(JournalRejectReason::ScopeOrShape));
         };
-        if !results.is_empty()
-            || result.projection_revision != projection_revision
+        if result.projection_revision != projection_revision
             || result.turn_cursor().projection_revision() != projection_revision
         {
-            return Err(PumpJournalError::Rejected(
-                JournalRejectReason::ScopeOrShape,
-            ));
+            return Err(reject(JournalRejectReason::ScopeOrShape));
         }
         let applied = result.disposition == sage_acp_store::MutationDisposition::Applied;
         let child_projection_epoch = result.child_projection_epoch;
-        let cursor = result.into_turn_cursor();
-        Ok(JournalReceipt::committed(projection_revision, cursor)
-            .with_child_projection_epoch(child_projection_epoch)
-            .with_applied(applied))
+        Ok(
+            JournalReceipt::committed(projection_revision, result.into_turn_cursor())
+                .with_child_projection_epoch(child_projection_epoch)
+                .with_applied(applied),
+        )
     }
 
     async fn transition_permission(
@@ -102,36 +101,27 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         state: ServerRequestState,
         now_millis: i64,
     ) -> Result<sage_acp_protocol::contract::ProjectionRevision, PumpJournalError> {
-        let ticket = self
-            .handle
-            .enqueue_one(
-                JournalLane::Control,
-                StoreMutation::RequestState(RequestStateCommand {
-                    owner: intent.owner.clone(),
-                    turn_id: intent.turn_id.clone(),
-                    request_id: intent.request_id.clone(),
-                    state,
-                    kept_answers: None,
-                    user_deny_note: None,
-                    now_millis,
-                }),
-                self.next_deadline(),
-            )
-            .map_err(map_journal)?;
-        let committed = ticket.committed().await.map_err(map_journal)?;
-        let projection_revision = committed.projection_revision;
-        let mut results = committed.results;
-        let Some(StoreMutationResult::Entity(entity)) = results.pop() else {
-            return Err(PumpJournalError::Rejected(
-                JournalRejectReason::ScopeOrShape,
-            ));
-        };
-        if !results.is_empty() || entity.projection_revision != projection_revision {
-            return Err(PumpJournalError::Rejected(
-                JournalRejectReason::ScopeOrShape,
-            ));
+        let mutation = StoreMutation::RequestState(RequestStateCommand {
+            owner: intent.owner.clone(),
+            turn_id: intent.turn_id.clone(),
+            request_id: intent.request_id.clone(),
+            state,
+            kept_answers: None,
+            user_deny_note: None,
+            now_millis,
+        });
+        let committed = self
+            .commit_one(JournalLane::Control, mutation)
+            .await
+            .map_err(|(_, error)| map_journal(&error))?;
+        match committed.results.as_slice() {
+            [StoreMutationResult::Entity(entity)]
+                if entity.projection_revision == committed.projection_revision =>
+            {
+                Ok(entity.projection_revision)
+            }
+            _ => Err(reject(JournalRejectReason::ScopeOrShape)),
         }
-        Ok(projection_revision)
     }
 
     fn try_rebind(mut self, intent: PumpIntent) -> Result<Self, (Self, PumpJournalError)> {
@@ -140,199 +130,94 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
     }
 }
 
-struct JournalRejectionContext {
-    items: Vec<JournalRejectionItem>,
-}
-
-struct JournalRejectionItem {
-    kind: &'static str,
-    external_item_id: String,
-}
-
-impl JournalRejectionContext {
-    fn from_events(events: &[DurableAdapterEvent]) -> Self {
-        let items = events
-            .iter()
-            .filter_map(|event| match event {
-                DurableAdapterEvent::Item {
-                    external_item_id,
-                    payload,
-                    ..
-                }
-                | DurableAdapterEvent::ChildThreadItem {
-                    external_item_id,
-                    payload,
-                    ..
-                }
-                | DurableAdapterEvent::RuntimePayload {
-                    external_item_id,
-                    payload,
-                    ..
-                } => Some(JournalRejectionItem {
-                    kind: payload.kind().as_str(),
-                    external_item_id: external_item_id.as_str().to_owned(),
-                }),
-                DurableAdapterEvent::ChildLiveItem {
-                    item_id, payload, ..
-                } => Some(JournalRejectionItem {
-                    kind: payload.kind().as_str(),
-                    external_item_id: item_id.as_str().to_owned(),
-                }),
-                DurableAdapterEvent::ActivityItem(activity) => Some(JournalRejectionItem {
-                    kind: activity.payload.kind().as_str(),
-                    external_item_id: activity.external_item_id.as_str().to_owned(),
-                }),
-                DurableAdapterEvent::FilePair {
-                    external_item_id, ..
-                } => Some(JournalRejectionItem {
-                    kind: "fileChangeDiff",
-                    external_item_id: external_item_id.as_str().to_owned(),
-                }),
-                DurableAdapterEvent::AgentWrite { .. } => Some(JournalRejectionItem {
-                    kind: "agentWrite",
-                    external_item_id: "turn-scoped".to_owned(),
-                }),
-                DurableAdapterEvent::PermissionRequest { intent, .. } => {
-                    Some(JournalRejectionItem {
-                        kind: "permissionRequest",
-                        external_item_id: intent.external_request_id.as_str().to_owned(),
-                    })
-                }
-                DurableAdapterEvent::PermissionResolved { request_id, .. } => {
-                    Some(JournalRejectionItem {
-                        kind: "permissionResolved",
-                        external_item_id: request_id.as_str().to_owned(),
-                    })
-                }
-                DurableAdapterEvent::UsageSnapshot { .. } => Some(JournalRejectionItem {
-                    kind: "usage",
-                    external_item_id: "turn-scoped".to_owned(),
-                }),
-                DurableAdapterEvent::TurnSpend { .. } => Some(JournalRejectionItem {
-                    kind: "turnSpend",
-                    external_item_id: "turn-scoped".to_owned(),
-                }),
-                DurableAdapterEvent::TerminalReason { .. } => Some(JournalRejectionItem {
-                    kind: "terminalReason",
-                    external_item_id: "turn-scoped".to_owned(),
-                }),
-                DurableAdapterEvent::ChildTurnStatus { child_turn_id, .. } => {
-                    Some(JournalRejectionItem {
-                        kind: "childTurnStatus",
-                        external_item_id: child_turn_id.as_str().to_owned(),
-                    })
-                }
-                DurableAdapterEvent::Session { .. } => Some(JournalRejectionItem {
-                    kind: "session",
-                    external_item_id: "session-scoped".to_owned(),
-                }),
-                DurableAdapterEvent::Turn { .. } => None,
-            })
-            .collect();
-        Self { items }
-    }
-}
-
-fn log_adapter_batch_rejection(
-    journal_phase: &'static str,
-    context: &JournalRejectionContext,
-    error: &JournalError,
-) {
-    let (sqlite_code, sqlite_extended_code, sqlite_message) = match error {
-        JournalError::Store(store_error) => store_error
-            .sqlite_failure_details()
-            .unwrap_or_else(|| ("none".to_owned(), "none".to_owned(), "none")),
-        _ => ("none".to_owned(), "none".to_owned(), "none"),
+fn logged_item(event: &DurableAdapterEvent) -> Option<(&'static str, String)> {
+    let (kind, id) = match event {
+        DurableAdapterEvent::Item {
+            external_item_id: id,
+            payload,
+            ..
+        }
+        | DurableAdapterEvent::ChildThreadItem {
+            external_item_id: id,
+            payload,
+            ..
+        }
+        | DurableAdapterEvent::RuntimePayload {
+            external_item_id: id,
+            payload,
+            ..
+        }
+        | DurableAdapterEvent::ChildLiveItem {
+            item_id: id,
+            payload,
+            ..
+        } => (payload.kind().as_str(), id.as_str()),
+        DurableAdapterEvent::ActivityItem(activity) => (
+            activity.payload.kind().as_str(),
+            activity.external_item_id.as_str(),
+        ),
+        DurableAdapterEvent::FilePair {
+            external_item_id, ..
+        } => ("fileChangeDiff", external_item_id.as_str()),
+        DurableAdapterEvent::PermissionRequest { intent, .. } => {
+            ("permissionRequest", intent.external_request_id.as_str())
+        }
+        DurableAdapterEvent::PermissionResolved { request_id, .. } => {
+            ("permissionResolved", request_id.as_str())
+        }
+        DurableAdapterEvent::ChildTurnStatus { child_turn_id, .. } => {
+            ("childTurnStatus", child_turn_id.as_str())
+        }
+        DurableAdapterEvent::AgentWrite { .. } => ("agentWrite", "turn-scoped"),
+        DurableAdapterEvent::UsageSnapshot { .. } => ("usage", "turn-scoped"),
+        DurableAdapterEvent::TurnSpend { .. } => ("turnSpend", "turn-scoped"),
+        DurableAdapterEvent::TerminalReason { .. } => ("terminalReason", "turn-scoped"),
+        DurableAdapterEvent::Session { .. } => ("session", "session-scoped"),
+        DurableAdapterEvent::Turn { .. } => return None,
     };
-
-    if context.items.is_empty() {
-        tracing::warn!(
-            journal_phase,
-            journal_rejection = journal_error_variant(error),
-            journal_error = ?error,
-            sqlite_code,
-            sqlite_extended_code,
-            sqlite_message,
-            "ACP adapter journal rejected inbound batch without an item"
-        );
-    }
-    for item in &context.items {
-        tracing::warn!(
-            journal_phase,
-            journal_rejection = journal_error_variant(error),
-            journal_error = ?error,
-            sqlite_code,
-            sqlite_extended_code,
-            sqlite_message,
-            item_kind = item.kind,
-            external_item_id = item.external_item_id,
-            "ACP adapter journal rejected inbound item"
-        );
-    }
+    Some((kind, id.to_owned()))
 }
 
-fn journal_error_variant(error: &JournalError) -> &'static str {
-    match error {
-        JournalError::Capacity { .. } => "capacity",
-        JournalError::BatchLimit => "batchLimit",
-        JournalError::Closed => "closed",
-        JournalError::SequenceExhausted => "sequenceExhausted",
-        JournalError::Deadline => "deadline",
-        JournalError::Store(error) => store_error_variant(error),
-    }
+fn log_rejection(journal_phase: &'static str, items: &[(&str, String)], error: &JournalError) {
+    let sqlite = match error {
+        JournalError::Store(error) => error.sqlite_failure_details(),
+        _ => None,
+    };
+    tracing::warn!(
+        journal_phase,
+        ?error,
+        ?sqlite,
+        ?items,
+        "ACP adapter journal rejected inbound batch"
+    );
 }
 
-fn store_error_variant(error: &StoreError) -> &'static str {
-    match error {
-        StoreError::Database(_) => "database",
-        StoreError::Capacity { .. } => "capacity",
-        StoreError::Conflict(_) => "conflict",
-        StoreError::InvalidTransition(_) => "invalidTransition",
-        StoreError::TerminalConflict(_) => "terminalConflict",
-        StoreError::Corrupt(_) => "corrupt",
-        StoreError::PayloadTooLarge => "payloadTooLarge",
-        StoreError::BatchShape => "batchShape",
-        StoreError::CommitUnknown => "commitUnknown",
-        StoreError::CounterExhausted => "counterExhausted",
-        StoreError::RewindUnavailable { .. } => "rewindUnavailable",
-        StoreError::RepositoryBusy(_) => "repositoryBusy",
-    }
-}
-
-fn map_journal(error: JournalError) -> PumpJournalError {
-    match error {
-        JournalError::Store(StoreError::CommitUnknown) => PumpJournalError::CommitUnknown,
+fn map_journal(error: &JournalError) -> PumpJournalError {
+    reject(match error {
+        JournalError::Store(StoreError::CommitUnknown) => return PumpJournalError::CommitUnknown,
         JournalError::Capacity { .. } | JournalError::Store(StoreError::Capacity { .. }) => {
-            PumpJournalError::Rejected(JournalRejectReason::Capacity)
+            JournalRejectReason::Capacity
         }
         JournalError::BatchLimit | JournalError::Store(StoreError::BatchShape) => {
-            PumpJournalError::Rejected(JournalRejectReason::BatchShape)
+            JournalRejectReason::BatchShape
         }
-        JournalError::Closed => PumpJournalError::Rejected(JournalRejectReason::Closed),
+        JournalError::Closed => JournalRejectReason::Closed,
         JournalError::SequenceExhausted | JournalError::Store(StoreError::CounterExhausted) => {
-            PumpJournalError::Rejected(JournalRejectReason::CounterExhausted)
+            JournalRejectReason::CounterExhausted
         }
-        JournalError::Deadline => PumpJournalError::Rejected(JournalRejectReason::Deadline),
-        JournalError::Store(StoreError::Conflict(_)) => {
-            PumpJournalError::Rejected(JournalRejectReason::Conflict)
-        }
+        JournalError::Deadline => JournalRejectReason::Deadline,
+        JournalError::Store(StoreError::Conflict(_)) => JournalRejectReason::Conflict,
         JournalError::Store(StoreError::InvalidTransition(_)) => {
-            PumpJournalError::Rejected(JournalRejectReason::InvalidTransition)
+            JournalRejectReason::InvalidTransition
         }
         JournalError::Store(StoreError::TerminalConflict(_)) => {
-            PumpJournalError::Rejected(JournalRejectReason::TerminalConflict)
+            JournalRejectReason::TerminalConflict
         }
-        JournalError::Store(StoreError::Corrupt(_)) => {
-            PumpJournalError::Rejected(JournalRejectReason::Corrupt)
-        }
-        JournalError::Store(StoreError::PayloadTooLarge) => {
-            PumpJournalError::Rejected(JournalRejectReason::PayloadTooLarge)
-        }
-        JournalError::Store(StoreError::Database(_)) => {
-            PumpJournalError::Rejected(JournalRejectReason::Database)
-        }
+        JournalError::Store(StoreError::Corrupt(_)) => JournalRejectReason::Corrupt,
+        JournalError::Store(StoreError::PayloadTooLarge) => JournalRejectReason::PayloadTooLarge,
+        JournalError::Store(StoreError::Database(_)) => JournalRejectReason::Database,
         JournalError::Store(
             StoreError::RewindUnavailable { .. } | StoreError::RepositoryBusy(_),
-        ) => PumpJournalError::Rejected(JournalRejectReason::Other),
-    }
+        ) => JournalRejectReason::Other,
+    })
 }

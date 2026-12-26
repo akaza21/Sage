@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Threading::{
 use sage_process::{error::LaunchError, handle::NativeHandle};
 
 pub(super) struct AttributeList {
-    storage: Vec<usize>,
+    _storage: Vec<usize>,
     pub(super) pointer: LPPROC_THREAD_ATTRIBUTE_LIST,
 }
 
@@ -49,50 +49,29 @@ impl AttributeList {
             unsafe { DeleteProcThreadAttributeList(pointer) };
             return Err(LaunchError::ContainmentFailure);
         }
-        Ok(Self { storage, pointer })
+        Ok(Self {
+            _storage: storage,
+            pointer,
+        })
     }
 }
 
 impl Drop for AttributeList {
     fn drop(&mut self) {
-        let _ = self.storage.len();
         // SAFETY: pointer was successfully initialized and is uniquely owned.
         unsafe { DeleteProcThreadAttributeList(self.pointer) };
     }
 }
 
-pub(super) struct StdioSet {
-    parent_stdin: File,
-    parent_stdout: File,
-    parent_stderr: File,
-}
-
-pub(super) struct ChildStdio([NativeHandle; 3]);
-
-impl ChildStdio {
-    pub(super) fn handles(&self) -> [HANDLE; 3] {
-        self.0.each_ref().map(NativeHandle::raw)
-    }
-}
-
-impl StdioSet {
-    pub(super) fn create() -> Result<(Self, ChildStdio), LaunchError> {
-        let (child_stdin, parent_stdin) = pipe(false)?;
-        let (child_stdout, parent_stdout) = pipe(true)?;
-        let (child_stderr, parent_stderr) = pipe(true)?;
-        Ok((
-            Self {
-                parent_stdin,
-                parent_stdout,
-                parent_stderr,
-            },
-            ChildStdio([child_stdin, child_stdout, child_stderr]),
-        ))
-    }
-
-    pub(super) fn into_parent(self) -> (File, File, File) {
-        (self.parent_stdin, self.parent_stdout, self.parent_stderr)
-    }
+/// Sage's ends of a child's stdin, stdout and stderr, and the child's own.
+pub(super) fn stdio() -> Result<([File; 3], [NativeHandle; 3]), LaunchError> {
+    let (child_stdin, stdin) = pipe(false)?;
+    let (child_stdout, stdout) = pipe(true)?;
+    let (child_stderr, stderr) = pipe(true)?;
+    Ok((
+        [stdin, stdout, stderr],
+        [child_stdin, child_stdout, child_stderr],
+    ))
 }
 
 fn pipe(parent_reads: bool) -> Result<(NativeHandle, File), LaunchError> {
@@ -119,9 +98,7 @@ fn pipe(parent_reads: bool) -> Result<(NativeHandle, File), LaunchError> {
     if unsafe { SetHandleInformation(parent.raw(), HANDLE_FLAG_INHERIT, 0) } == 0 {
         return Err(LaunchError::ContainmentFailure);
     }
-    let raw = parent.raw();
-    std::mem::forget(parent);
-    // SAFETY: ownership of raw transfers exactly once to File.
-    let file = unsafe { File::from_raw_handle(raw as RawHandle) };
+    // SAFETY: ownership of the handle transfers exactly once to File.
+    let file = unsafe { File::from_raw_handle(parent.into_raw() as RawHandle) };
     Ok((child, file))
 }

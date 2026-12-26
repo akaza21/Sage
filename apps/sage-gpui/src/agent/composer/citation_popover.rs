@@ -1,122 +1,107 @@
-//! Bounded composer-anchored popover listing every staged citation with edit/open, remove,
-//! and clear-all controls.
+//! The list of every quote added to a message.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 
 use super::ComposerView;
+use super::citation_chips::{citations, open_cited_artifact, remove_citation_button};
 use crate::popover::popover_surface;
 use crate::state::citation_format::quote_preview;
-use crate::state::{CitationSource, ComposerContextChip, PendingArtifactFocus, WorkbenchState};
+use crate::state::{CitationSource, ComposerContextChip, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, ghost_icon_button};
+use crate::ui::{Labeled as _, words};
 
-fn cite_action_pill(
+fn text_button(
     id: String,
     label: &'static str,
     tip: &'static str,
-    hover: Hsla,
     color: Hsla,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
+    hover: Hsla,
+) -> Stateful<Div> {
     h_flex()
         .id(SharedString::from(id))
         .h(px(22.0))
         .px(px(6.0))
         .rounded(px(5.0))
-        .items_center()
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .hover(move |button| button.bg(hover))
         .text_size(px(11.0))
         .text_color(color)
         .labeled(tip)
-        .on_click(on_click)
         .child(label)
-        .into_any_element()
 }
 
-/// Bounded composer-anchored popover listing every staged citation with edit/open, remove, and clear.
 pub(super) fn render_citations_popover(
     chips: &[ComposerContextChip],
     chat_key: &str,
     slot_tag: &str,
     narrow: bool,
-    p: &SagePalette,
+    palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let citation_chips: Vec<&ComposerContextChip> =
-        chips.iter().filter(|c| c.citation.is_some()).collect();
-    let count = citation_chips.len();
-    let (clear_st, clear_comp, clear_key) = (state.clone(), composer.clone(), chat_key.to_owned());
-    let hover = p.row_hover;
-
-    let mut list = v_flex()
-        .id(SharedString::from(format!("cite-pop-list-{slot_tag}")))
-        .w_full()
-        .max_h(px(240.0))
-        .overflow_y_scrollbar()
-        .gap(px(6.0));
-
-    for chip in citation_chips {
-        let Some(meta) = chip.citation.as_ref() else {
-            continue;
+    let citations = citations(chips);
+    let count = citations.len();
+    let hover = palette.row_hover;
+    let wrapped = |size: f32, height: f32, color: Hsla, text: String| {
+        words(size, color, text)
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .line_height(px(height))
+    };
+    let cards = citations.into_iter().map(|(chip, meta)| {
+        let (state_to_open, composer) = (state.clone(), composer.clone());
+        let button = |name: &str, label, tip| {
+            let id = format!("cite-pop-{name}-{slot_tag}-{}", chip.id);
+            text_button(id, label, tip, palette.text_secondary, hover)
         };
-        let (st_rm, st_open, comp_edit) = (state.clone(), state.clone(), composer.clone());
-        let (key_rm, cid_rm, cid_edit) = (chat_key.to_owned(), chip.id.clone(), chip.id.clone());
-        let quote = quote_preview(&meta.quote, 180);
-        let source_lbl = meta.source_label.clone();
-        let comment = meta.comment.clone();
-        let action_btn = if meta.source == CitationSource::Artifact {
-            meta.artifact_id.clone().map(|aid| {
-                cite_action_pill(
-                    format!("cite-pop-open-{slot_tag}-{}", chip.id),
-                    "Open",
-                    "Open artifact",
-                    hover,
-                    p.text_secondary,
-                    move |_, win, cx| {
-                        cx.stop_propagation();
-                        st_open.update(cx, |s, cx| {
-                            s.open_artifact_in_right_pane(
-                                Some(PendingArtifactFocus::Id(aid.clone())),
-                                cx,
-                            );
-                        });
-                        comp_edit.update(cx, |c, cx| c.close_popover(win, cx));
-                    },
-                )
-            })
-        } else {
-            Some(cite_action_pill(
-                format!("cite-pop-edit-{slot_tag}-{}", chip.id),
-                "Edit",
-                "Edit citation",
-                hover,
-                p.text_secondary,
-                move |_, win, cx| {
+        let action = match (meta.source, meta.artifact_id.clone()) {
+            (CitationSource::Artifact, None) => None,
+            (CitationSource::Artifact, Some(artifact)) => {
+                let open = button("open", "Open", "Open artifact");
+                Some(open.on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    comp_edit.update(cx, |c, cx| {
-                        c.close_popover_silent(cx);
-                        c.edit_citation_chip(&cid_edit, win, cx);
+                    open_cited_artifact(artifact.clone(), &state_to_open, cx);
+                    composer.update(cx, |composer, cx| composer.close_popover(window, cx));
+                }))
+            }
+            (CitationSource::Transcript, _) => {
+                let chip = chip.id.clone();
+                let edit = button("edit", "Edit", "Edit citation");
+                Some(edit.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    composer.update(cx, |composer, cx| {
+                        composer.close_popover_silent(cx);
+                        composer.edit_citation_chip(&chip, window, cx);
                     });
-                },
-            ))
+                }))
+            }
         };
-
-        let card = v_flex()
+        let source = meta.source_label.clone().map(|source| {
+            words(10.5, palette.text_muted, source)
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+        });
+        let quote = format!("“{}”", quote_preview(&meta.quote, 180));
+        let comment = meta.comment.as_ref().map(|comment| {
+            let comment = format!("Comment: {comment}");
+            wrapped(11.5, 16.0, palette.accent_text, comment)
+        });
+        let remove_id = SharedString::from(format!("cite-pop-rm-{slot_tag}-{}", chip.id));
+        v_flex()
             .w_full()
             .p(px(8.0))
             .gap(px(4.0))
             .rounded(px(8.0))
-            .bg(p.subcard)
+            .bg(palette.subcard)
             .border_1()
-            .border_color(p.hairline)
+            .border_color(palette.hairline)
             .child(
                 h_flex()
                     .w_full()
@@ -128,64 +113,42 @@ pub(super) fn render_citations_popover(
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.0))
-                            .when_some(source_lbl, |col, src| {
-                                col.child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.text_muted)
-                                        .truncate()
-                                        .child(src),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .whitespace_normal()
-                                    .text_size(px(12.0))
-                                    .line_height(px(16.5))
-                                    .text_color(p.text_primary)
-                                    .child(format!("“{quote}”")),
-                            ),
+                            .children(source)
+                            .child(wrapped(12.0, 16.5, palette.text_primary, quote)),
                     )
                     .child(
                         h_flex()
                             .flex_shrink_0()
-                            .items_center()
                             .gap(px(2.0))
-                            .when_some(action_btn, |row, btn| row.child(btn))
-                            .child(
-                                ghost_icon_button(
-                                    format!("cite-pop-rm-{slot_tag}-{}", chip.id),
-                                    IconName::Close,
-                                    "Remove citation",
-                                )
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    st_rm.update(cx, |s, cx| {
-                                        s.remove_context_chip(&key_rm, &cid_rm, cx);
-                                    });
-                                }),
-                            ),
+                            .children(action)
+                            .child(remove_citation_button(remove_id, chip, chat_key, state)),
                     ),
             )
-            .when_some(comment, |col, body| {
-                col.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_size(px(11.5))
-                        .line_height(px(16.0))
-                        .text_color(p.accent_text)
-                        .child(format!("Comment: {body}")),
-                )
-            });
-        list = list.child(card);
-    }
+            .children(comment)
+    });
+    let list = v_flex()
+        .id(SharedString::from(format!("cite-pop-list-{slot_tag}")))
+        .w_full()
+        .max_h(px(240.0))
+        .overflow_y_scrollbar()
+        .gap(px(6.0))
+        .children(cards);
 
-    popover_surface(p)
+    let title = words(12.0, palette.text_primary, format!("Citations ({count})"));
+    let (state, composer, chat_key) = (state.clone(), composer.clone(), chat_key.to_owned());
+    let clear = text_button(
+        format!("cite-clear-all-{slot_tag}"),
+        "Clear all",
+        "Clear all citations",
+        palette.text_muted,
+        hover,
+    )
+    .on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        state.update(cx, |s, cx| s.clear_citation_chips(&chat_key, cx));
+        composer.update(cx, |composer, cx| composer.close_popover(window, cx));
+    });
+    popover_surface(palette)
         .w(px(if narrow { 300.0 } else { 360.0 }))
         .max_w_full()
         .p(px(10.0))
@@ -193,29 +156,9 @@ pub(super) fn render_citations_popover(
         .child(
             h_flex()
                 .w_full()
-                .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_primary)
-                        .child(format!("Citations ({count})")),
-                )
-                .when(count > 0, |row| {
-                    row.child(cite_action_pill(
-                        format!("cite-clear-all-{slot_tag}"),
-                        "Clear all",
-                        "Clear all citations",
-                        hover,
-                        p.text_muted,
-                        move |_, win, cx| {
-                            cx.stop_propagation();
-                            clear_st.update(cx, |s, cx| s.clear_citation_chips(&clear_key, cx));
-                            clear_comp.update(cx, |c, cx| c.close_popover(win, cx));
-                        },
-                    ))
-                }),
+                .child(title.font_weight(FontWeight::SEMIBOLD))
+                .when(count > 0, |row| row.child(clear)),
         )
         .child(list)
         .into_any_element()

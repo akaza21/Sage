@@ -1,7 +1,7 @@
 use rusqlite::{Transaction, params};
 use sage_acp_core::{ChatTitleSource, canonical_chat_title};
 use sage_core::{error::AppError, limits::LIMITS, time::now_millis};
-use sage_db::{database::Database, error::SqliteResultExt, query::Query};
+use sage_db::{database::Database, query::Query};
 use uuid::Uuid;
 
 use super::{
@@ -68,78 +68,77 @@ pub fn create_delegated_subthread(
         return invalid("Sub-thread initial prompt must be 1..16384 bytes");
     }
 
-    let mut connection = database.write_connection()?;
-    let tx = connection.transaction().db()?;
-    let request = input
-        .client_request
-        .map(|(client_request_id, args_sha256)| DelegationRequest {
-            project_id: input.project_id,
-            parent_chat_id: input.parent_chat_id,
-            tool: DelegationToolKind::Spawn,
-            client_request_id,
-            args_sha256,
-        });
-    if let Some(request) = request
-        && let Some(result) = request.recorded_result_in(&tx)?
-    {
-        return Ok(CreateSubthreadOutcome::Replayed(result));
-    }
-    let (root_chat_id, depth) = admit_child(&tx, &input)?;
-    let now = now_millis();
-    let child_chat_id = format!("sub-{}", Uuid::new_v4());
-    tx.run(
-        "INSERT INTO chats(
+    database.change(|tx| {
+        let request = input
+            .client_request
+            .map(|(client_request_id, args_sha256)| DelegationRequest {
+                project_id: input.project_id,
+                parent_chat_id: input.parent_chat_id,
+                tool: DelegationToolKind::Spawn,
+                client_request_id,
+                args_sha256,
+            });
+        if let Some(request) = request
+            && let Some(result) = request.recorded_result_in(tx)?
+        {
+            return Ok(CreateSubthreadOutcome::Replayed(result));
+        }
+        let (root_chat_id, depth) = admit_child(tx, &input)?;
+        let now = now_millis();
+        let child_chat_id = format!("sub-{}", Uuid::new_v4());
+        tx.run(
+            "INSERT INTO chats(
            id,project_id,ordinal,title,projection_revision,created_at,updated_at,title_source
          ) SELECT ?1,?2,COALESCE(MAX(ordinal),-1)+1,?3,0,?4,?4,?5 FROM chats WHERE project_id=?2",
-        params![
-            child_chat_id,
-            input.project_id,
-            title,
-            now,
-            ChatTitleSource::User.as_str(),
-        ],
-    )?;
-    count_new_chat(&tx, input.project_id).map_err(|error| match error {
-        AppError::ResourceLimit(_) => DelegationStoreError::CapLifetime {
-            limit: LIMITS.durable.chats_per_project as i64,
-            total: LIMITS.durable.chats_per_project as i64,
-        },
-        error => error.into(),
-    })?;
-    tx.run(
-        "INSERT INTO delegated_subthreads(
+            params![
+                child_chat_id,
+                input.project_id,
+                title,
+                now,
+                ChatTitleSource::User.as_str(),
+            ],
+        )?;
+        count_new_chat(tx, input.project_id).map_err(|error| match error {
+            AppError::ResourceLimit(_) => DelegationStoreError::CapLifetime {
+                limit: LIMITS.durable.chats_per_project as i64,
+                total: LIMITS.durable.chats_per_project as i64,
+            },
+            error => error.into(),
+        })?;
+        tx.run(
+            "INSERT INTO delegated_subthreads(
            child_chat_id,project_id,parent_chat_id,root_chat_id,parent_turn_id,
            depth,role,requested_binding_id,requested_model_id,requested_effort,
            access_mode,workspace_mode,lifecycle,wait_reason,wake_mode,
            settle_generation,notified_generation,acked_generation,initial_prompt,
            last_progress_at,created_at,updated_at
          ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'queued',?13,?14,0,0,0,?15,?16,?16,?16)",
-        params![
-            child_chat_id,
-            input.project_id,
-            input.parent_chat_id,
-            root_chat_id,
-            input.parent_turn_id,
-            depth,
-            role,
-            input.binding_id,
-            input.model_id,
-            input.effort,
-            input.access_mode,
-            input.workspace_mode.as_str(),
-            Named(input.wait_reason),
-            input.wake_mode.as_str(),
-            input.initial_prompt,
-            now,
-        ],
-    )?;
-    let created = delegated_subthread_in(&tx, input.project_id, &child_chat_id)?
-        .ok_or(DelegationStoreError::NotFound)?;
-    if let Some(request) = request {
-        request.record_in(&tx, &build_request_result(&created))?;
-    }
-    tx.commit().db()?;
-    Ok(CreateSubthreadOutcome::Created(Box::new(created)))
+            params![
+                child_chat_id,
+                input.project_id,
+                input.parent_chat_id,
+                root_chat_id,
+                input.parent_turn_id,
+                depth,
+                role,
+                input.binding_id,
+                input.model_id,
+                input.effort,
+                input.access_mode,
+                input.workspace_mode.as_str(),
+                Named(input.wait_reason),
+                input.wake_mode.as_str(),
+                input.initial_prompt,
+                now,
+            ],
+        )?;
+        let created = delegated_subthread_in(tx, input.project_id, &child_chat_id)?
+            .ok_or(DelegationStoreError::NotFound)?;
+        if let Some(request) = request {
+            request.record_in(tx, &build_request_result(&created))?;
+        }
+        Ok(CreateSubthreadOutcome::Created(Box::new(created)))
+    })
 }
 
 fn admit_child(
@@ -160,10 +159,9 @@ fn admit_child(
             limit: MAX_DELEGATION_DEPTH,
         });
     }
-    let total: i64 = tx.one(
+    let total: i64 = tx.value(
         "SELECT COUNT(*) FROM delegated_subthreads WHERE project_id=?1 AND parent_chat_id=?2",
         params![input.project_id, input.parent_chat_id],
-        |row| row.get(0),
     )?;
     if total >= MAX_SUBTHREADS_PER_PARENT {
         return Err(DelegationStoreError::CapLifetime {

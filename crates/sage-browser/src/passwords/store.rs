@@ -1,7 +1,9 @@
 use std::path::Path;
 
+pub use sage_workbench_store::{
+    CredentialCounts as CredentialPage, CredentialRow as CredentialSummary,
+};
 use sage_workbench_store::{CredentialDb, CredentialDbError, CredentialTransaction};
-use serde::Serialize;
 use uuid::Uuid;
 
 use super::{
@@ -12,22 +14,6 @@ use super::{
 
 pub(crate) const MAX_LISTED: u32 = 200;
 pub(crate) const MAX_STORED: u32 = 50_000;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CredentialSummary {
-    pub id: String,
-    pub origin: String,
-    pub username: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CredentialPage {
-    pub total: u32,
-    pub matching: u32,
-    pub entries: Vec<CredentialSummary>,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Source {
@@ -48,8 +34,17 @@ pub(crate) struct NewCredential {
     pub password: Secret,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+impl NewCredential {
+    fn stored_as<'a>(&'a self, id: &'a str) -> Binding<'a> {
+        Binding {
+            id,
+            origin: &self.origin,
+            username: &self.username,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct MergeCounts {
     pub added: u32,
     pub updated: u32,
@@ -84,20 +79,7 @@ impl Store {
 
     pub(crate) fn page(&self, query: &str) -> VaultResult<CredentialPage> {
         let needle = query.trim().to_ascii_lowercase();
-        let page = self.0.page(&needle, MAX_LISTED)?;
-        Ok(CredentialPage {
-            total: page.total,
-            matching: page.matching,
-            entries: page
-                .entries
-                .into_iter()
-                .map(|row| CredentialSummary {
-                    id: row.id,
-                    origin: row.origin,
-                    username: row.username,
-                })
-                .collect(),
-        })
+        Ok(self.0.page(&needle, MAX_LISTED)?)
     }
 
     pub(crate) fn contains(&self, id: &str) -> VaultResult<bool> {
@@ -132,11 +114,7 @@ impl Store {
             let existing = transaction.find(&credential.origin, &credential.username)?;
             match existing {
                 Some((id, sealed)) => {
-                    let binding = Binding {
-                        id: &id,
-                        origin: &credential.origin,
-                        username: &credential.username,
-                    };
+                    let binding = credential.stored_as(&id);
                     if key.open(&binding, &sealed)?.expose() == credential.password.expose() {
                         counts.unchanged += 1;
                         continue;
@@ -146,12 +124,7 @@ impl Store {
                 }
                 None => {
                     let id = Uuid::new_v4().to_string();
-                    let binding = Binding {
-                        id: &id,
-                        origin: &credential.origin,
-                        username: &credential.username,
-                    };
-                    let sealed = key.seal(&binding, &credential.password)?;
+                    let sealed = key.seal(&credential.stored_as(&id), &credential.password)?;
                     transaction.insert(
                         &id,
                         &credential.origin,
@@ -207,11 +180,7 @@ impl Store {
     }
 
     pub(crate) fn delete(&self, id: &str) -> VaultResult<()> {
-        if self.0.delete(id)? {
-            Ok(())
-        } else {
-            Err(VaultError::NotFound)
-        }
+        self.0.delete(id)?.then_some(()).ok_or(VaultError::NotFound)
     }
 
     pub(crate) fn delete_all(&self) -> VaultResult<()> {

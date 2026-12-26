@@ -86,6 +86,20 @@ pub fn discover_nvm_node_bins(home: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+#[cfg(not(windows))]
+pub(crate) fn from_environment(
+    roots: impl FnOnce(Option<&Path>, Option<&Path>, &[PathBuf]) -> Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let npm_prefix = std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from);
+    let nvm_bins = home.as_deref().map(discover_nvm_node_bins);
+    roots(
+        home.as_deref(),
+        npm_prefix.as_deref(),
+        &nvm_bins.unwrap_or_default(),
+    )
+}
+
 pub fn unix_known_install_roots(
     home: Option<&Path>,
     npm_prefix: Option<&Path>,

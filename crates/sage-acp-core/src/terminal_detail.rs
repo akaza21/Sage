@@ -42,10 +42,9 @@ pub fn runtime_lost(
 ) -> TurnTerminalOutcome {
     let (reason, described) = match teardown.map(|outcome| (outcome.reason, outcome.message)) {
         Some((TurnTerminalReason::HarnessExited, _)) => {
-            let code = if let TreeExit::Exited { code } = exit {
-                code
-            } else {
-                None
+            let code = match exit {
+                TreeExit::Exited { code } => code,
+                _ => None,
             };
             (
                 TurnTerminalReason::HarnessExited,
@@ -59,12 +58,7 @@ pub fn runtime_lost(
         Some((reason, message)) => (reason, message.or_else(|| harness_exited(Some(exit)))),
         None => (exit_reason(exit), harness_exited(Some(exit))),
     };
-    TurnTerminalOutcome {
-        reason,
-        message: with_harness_error(described, exit, harness_error),
-        remediation: None,
-        resets_at_ms: None,
-    }
+    outcome(reason, with_harness_error(described, exit, harness_error))
 }
 
 /// Sage's description of a harness exit, followed by the harness's own
@@ -93,20 +87,21 @@ fn with_harness_error(
 /// The cause recorded when Sage settles a runtime whose exit its runner did
 /// not observe, so it can name neither an exit code nor a harness error.
 pub fn runtime_stopped() -> TurnTerminalOutcome {
-    TurnTerminalOutcome {
-        reason: TurnTerminalReason::Other,
-        message: Some("harness process stopped before this turn finished".to_owned()),
-        remediation: None,
-        resets_at_ms: None,
-    }
+    let message = "harness process stopped before this turn finished";
+    outcome(TurnTerminalReason::Other, Some(message.to_owned()))
 }
 
 /// The cause recorded on startup for a turn whose runtime outlived the
 /// previous Sage process.
 pub fn sage_closed() -> TurnTerminalOutcome {
+    let message = "Sage closed before this turn finished";
+    outcome(TurnTerminalReason::AppClosed, Some(message.to_owned()))
+}
+
+fn outcome(reason: TurnTerminalReason, message: Option<String>) -> TurnTerminalOutcome {
     TurnTerminalOutcome {
-        reason: TurnTerminalReason::AppClosed,
-        message: Some("Sage closed before this turn finished".to_owned()),
+        reason,
+        message,
         remediation: None,
         resets_at_ms: None,
     }
@@ -131,11 +126,7 @@ pub fn auth_required(message: Option<&str>) -> Option<String> {
 }
 
 pub fn remediation(value: Option<&'static str>) -> Option<String> {
-    let value = value?.trim();
-    if value.is_empty() {
-        return None;
-    }
-    bound(value.to_owned())
+    bound(value?.trim().to_owned())
 }
 
 pub fn refused_version(observed: &str, characterised: &[&str]) -> Option<String> {
@@ -154,20 +145,15 @@ pub fn refused_version(observed: &str, characterised: &[&str]) -> Option<String>
 fn sanitized(value: Option<&str>) -> Option<String> {
     let value = sanitize_diagnostic_text(value?.trim());
     let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(trimmed.to_owned())
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 fn bound(detail: String) -> Option<String> {
     if detail.is_empty() {
         return None;
     }
-    if detail.chars().count() <= DETAIL_CHARS {
+    if detail.chars().nth(DETAIL_CHARS).is_none() {
         return Some(detail);
     }
-    let mut bounded: String = detail.chars().take(DETAIL_CHARS - 1).collect();
-    bounded.push('…');
-    Some(bounded)
+    Some(detail.chars().take(DETAIL_CHARS - 1).chain(['…']).collect())
 }

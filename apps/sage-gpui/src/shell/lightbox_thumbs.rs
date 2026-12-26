@@ -151,7 +151,7 @@ pub(super) fn decode_lightbox_item(
         .or_else(|| item.data_url.as_deref().and_then(decode_data_url_image))
         .or_else(|| {
             let pid = snap.active_project.as_ref()?.id.as_str();
-            decode_workspace_image(snap, pid, item.resource.as_ref()?)
+            decode_workspace_image(&snap.runtime, pid, item.resource.as_ref()?)
         })
 }
 

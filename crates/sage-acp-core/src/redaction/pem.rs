@@ -17,39 +17,26 @@ pub(crate) struct RedactedPem<'a> {
 }
 
 pub(crate) fn redact_pem_with_status(value: &str) -> RedactedPem<'_> {
-    let Some((mut start, mut label)) = private_key_begin(value) else {
-        return RedactedPem {
-            text: Cow::Borrowed(value),
-            truncated: false,
-        };
-    };
     let mut remaining = value;
-    let mut output = String::with_capacity(value.len());
+    let mut output = String::new();
     let mut truncated = false;
-    loop {
-        output.push_str(&remaining[..start]);
-        output.push_str("[redacted]");
+    while let Some((start, label)) = private_key_begin(remaining) {
+        output.extend([&remaining[..start], "[redacted]"]);
         let block = &remaining[start..];
         let end = label.and_then(|label| {
             let end = format!("-----END {label}-----");
             scan_window(block).find(&end).map(|index| index + end.len())
         });
-        let consumed = end.unwrap_or_else(|| {
-            truncated = true;
-            block.len()
-        });
-        remaining = &block[consumed..];
-        let Some((next, next_label)) = private_key_begin(remaining) else {
-            output.push_str(remaining);
-            break;
-        };
-        start = next;
-        label = next_label;
+        truncated |= end.is_none();
+        remaining = &block[end.unwrap_or(block.len())..];
     }
-    RedactedPem {
-        text: Cow::Owned(output),
-        truncated,
-    }
+    let text = if output.is_empty() {
+        Cow::Borrowed(value)
+    } else {
+        output.push_str(remaining);
+        Cow::Owned(output)
+    };
+    RedactedPem { text, truncated }
 }
 
 fn private_key_begin(value: &str) -> Option<(usize, Option<&str>)> {

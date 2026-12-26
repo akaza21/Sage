@@ -64,10 +64,8 @@ impl PathContext {
             }
             self.windows = path == Some(PathKind::Windows) || continuation;
         }
-        if whitespace.contains(['\n', '\r']) || body.contains([';', '|', '&']) {
-            self.windows = false;
-            self.home_words = 0;
-        }
+        self.end_span(whitespace);
+        self.end_span(body);
         (path.is_some() || continuation).then_some(span)
     }
 
@@ -78,8 +76,7 @@ impl PathContext {
 
     pub(crate) fn end_span(&mut self, span: &str) {
         if span.contains([';', '|', '&', '\n', '\r']) {
-            self.windows = false;
-            self.home_words = 0;
+            *self = Self::default();
         }
     }
 }
@@ -147,6 +144,16 @@ pub fn absolute_path(value: &str, mode: PathMode) -> Option<PathKind> {
     detect_absolute_path(&normalized_slashes(value), mode)
 }
 
+/// The letter of the drive a Windows path such as `C:\repo` starts at.
+pub(crate) fn drive(path: &[u8]) -> Option<u8> {
+    match path {
+        [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic() => {
+            Some(letter.to_ascii_lowercase())
+        }
+        _ => None,
+    }
+}
+
 fn normalized_slashes(value: &str) -> std::borrow::Cow<'_, str> {
     if !value.as_bytes().windows(2).any(|pair| pair == b"\\/") {
         return std::borrow::Cow::Borrowed(value);
@@ -200,10 +207,7 @@ fn detect_absolute_path(value: &str, mode: PathMode) -> Option<PathKind> {
             .checked_sub(1)
             .is_none_or(|previous| bytes[previous] != b'\\')
             && unc_path(rest))
-            || (rest.len() >= 3
-                && rest[0].is_ascii_alphabetic()
-                && rest[1] == b':'
-                && matches!(rest[2], b'\\' | b'/'))
+            || drive(rest).is_some()
         {
             return Some(PathKind::Windows);
         }
@@ -314,12 +318,14 @@ pub(crate) fn system_shell_basename(token: &str) -> Option<&str> {
     }
     let trimmed = token.trim_matches(['"', '\'']);
     let lower = trimmed.to_ascii_lowercase();
-    let is_windows_shell = (lower.contains(r":\windows\system32\")
-        || lower.contains(":/windows/system32/")
-        || lower.contains(r":\windows\syswow64\")
-        || lower.contains(":/windows/syswow64/")
-        || lower.contains(r":\program files\powershell\")
-        || lower.contains(":/program files/powershell/")
+    let folders = [
+        r":\windows\system32\",
+        r":\windows\syswow64\",
+        r":\program files\powershell\",
+    ];
+    let is_windows_shell = (folders
+        .iter()
+        .any(|folder| lower.contains(folder) || lower.contains(&folder.replace('\\', "/")))
         || lower.contains(r":\program files\git\"))
         && matches!(
             lower.rsplit(['\\', '/']).next(),

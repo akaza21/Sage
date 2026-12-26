@@ -8,12 +8,13 @@ use sage_domain::chat::WorkbenchWindowMode;
 use super::card::{
     MAX_CACHE_BYTES, VIEWPORT_POOL_BYTES, diagram_cache_bytes, drop_all, evict_inline_to_budget,
 };
+use super::finished::DiagramId;
 use super::normalize::{
     ViewportRasterPlan, ViewportRasterSpec, compute_diagram_display_layout,
     compute_viewport_raster_plan,
 };
 use super::raster::{CachedDiagram, ViewportDrawing, ViewportKey};
-use super::viewport_raster::{DiagramId, clear_parsed_svg_cache};
+use super::viewport_raster::clear_parsed_svg_cache;
 use super::zoom_pan::{ZoomPanState, artifact_stage_height};
 use crate::state::{RightPaneLens, WorkbenchState};
 

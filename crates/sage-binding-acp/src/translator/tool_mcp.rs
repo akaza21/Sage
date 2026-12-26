@@ -2,6 +2,7 @@ use serde_json::{Map, Value};
 
 use sage_acp_core::{MessageFields, normalized_label_text};
 use sage_acp_protocol::contract::SafeText;
+use sage_core::text::after_prefix;
 
 pub(super) struct McpToolInfo {
     pub(super) server: SafeText<128>,
@@ -27,13 +28,10 @@ pub(super) fn tool_name_candidates(update: &Map<String, Value>) -> impl Iterator
 
 pub(super) fn mcp_title_tool_name(update: &Map<String, Value>) -> Option<&str> {
     let title = update.text("title")?.trim();
-    if title.len() >= 9 && title[..9].eq_ignore_ascii_case("mcp tool ") {
-        let rest = title[9..].trim();
-        return (!rest.is_empty()).then_some(rest);
-    }
-    if title.len() >= 5 && title[..5].eq_ignore_ascii_case("mcp: ") {
-        let rest = title[5..].trim();
-        return (!rest.is_empty()).then_some(rest);
+    for prefix in ["mcp tool ", "mcp: "] {
+        if let Some(rest) = after_prefix(title, prefix) {
+            return Some(rest.trim()).filter(|rest| !rest.is_empty());
+        }
     }
     if title.eq_ignore_ascii_case("mcp tool") {
         return Some("MCP tool");

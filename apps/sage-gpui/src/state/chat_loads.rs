@@ -134,7 +134,7 @@ impl WorkbenchState {
             Some(latest.and_then(|turn| turn.terminal_at))
         };
         let seen_ended_at = ended_at(self);
-        let was_running = from_projection && self.chat_pages.get(chat_id).is_some_and(is_live);
+        let was_running = self.chat_pages.get(chat_id).is_some_and(is_live);
         self.chat_load_errors.remove(chat_id);
         self.apply_loaded_chat_page(chat_id, page);
         if !self.chat_pages.get(chat_id).is_some_and(is_live) {
@@ -148,32 +148,31 @@ impl WorkbenchState {
         if from_projection || self.has_turn_since_send(chat_id) {
             self.reconcile_pending_send_for_chat(chat_id);
         }
-        if from_projection {
-            let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
-            if seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
-                && self.chats_on_screen().iter().any(|shown| shown == chat_id)
-            {
-                self.mark_chat_read(project_id, chat_id);
+        let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
+        if from_projection
+            && seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
+            && self.chats_on_screen().iter().any(|shown| shown == chat_id)
+        {
+            self.mark_chat_read(project_id, chat_id);
+        }
+        if was_running && !now_running {
+            if let Some(harness_id) = self.selection_for_chat(chat_id).harness_id {
+                self.refresh_usage_of(&harness_id);
             }
-            if was_running && !now_running {
-                if let Some(harness_id) = self.selection_for_chat(chat_id).harness_id {
-                    self.refresh_usage_of(&harness_id);
-                }
-                self.sync_editor_review_for_chat(chat_id, true);
-                self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
-                self.runtime
-                    .repo_state()
-                    .refresh_chat_pull_requests(chat_id);
-                let ended_ok = self.chat_pages.get(chat_id).is_some_and(|l| {
-                    l.page
-                        .turns
-                        .as_slice()
-                        .first()
-                        .is_none_or(|t| t.state == TurnState::Completed)
-                });
-                if ended_ok {
-                    self.drain_queued_prompt_if_idle(chat_id, cx);
-                }
+            self.sync_editor_review_for_chat(chat_id, true);
+            self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
+            self.runtime
+                .repo_state()
+                .refresh_chat_pull_requests(chat_id);
+            let ended_ok = self.chat_pages.get(chat_id).is_some_and(|l| {
+                l.page
+                    .turns
+                    .as_slice()
+                    .first()
+                    .is_none_or(|t| t.state == TurnState::Completed)
+            });
+            if ended_ok {
+                self.drain_queued_prompt_if_idle(chat_id, cx);
             }
         }
     }

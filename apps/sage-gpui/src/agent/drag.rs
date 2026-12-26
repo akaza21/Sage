@@ -38,47 +38,30 @@ impl AgentView {
     }
 
     pub(super) fn finish_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(kind) = self.dragging.take() else {
+        if self.dragging.take().is_none() {
             return;
-        };
-        match kind {
-            SplitterKind::AgentSidebar => {
-                if let Some(width) = self.drag_sidebar_width.take() {
-                    self.state.update(cx, |s, cx| {
-                        s.set_agent_sidebar_width(width, cx);
-                        s.persist_layout();
-                    });
-                }
-            }
-            SplitterKind::AgentOverview => {
-                if let Some(percent) = self.drag_overview_percent.take() {
-                    self.state.update(cx, |s, cx| {
-                        s.agent_overview_percent = percent;
-                        s.persist_layout();
-                        cx.notify();
-                    });
-                }
-            }
-            SplitterKind::AgentSplitChats => {
-                if let Some(pct) = self.drag_split_percent.take() {
-                    self.state.update(cx, |s, cx| {
-                        s.set_split_percent(pct, cx);
-                        s.persist_split_percent();
-                    });
-                }
-            }
-            SplitterKind::AgentRightPane => {
-                if let Some(width) = self.drag_right_pane_width.take() {
-                    self.state.update(cx, |s, cx| {
-                        s.set_agent_right_pane_width(width, cx);
-                        s.persist_layout();
-                    });
-                }
-            }
-            SplitterKind::EditorToolRail
-            | SplitterKind::EditorPanel
-            | SplitterKind::EditorSides => {}
         }
+        let sidebar_width = self.drag_sidebar_width.take();
+        let overview_percent = self.drag_overview_percent.take();
+        let split_percent = self.drag_split_percent.take();
+        let right_pane_width = self.drag_right_pane_width.take();
+        self.state.update(cx, |s, cx| {
+            if let Some(percent) = split_percent {
+                s.set_split_percent(percent, cx);
+                s.persist_split_percent();
+            }
+            if let Some(width) = sidebar_width {
+                s.set_agent_sidebar_width(width, cx);
+            } else if let Some(percent) = overview_percent {
+                s.agent_overview_percent = percent;
+                cx.notify();
+            } else if let Some(width) = right_pane_width {
+                s.set_agent_right_pane_width(width, cx);
+            } else {
+                return;
+            }
+            s.persist_layout();
+        });
         cx.notify();
     }
 
@@ -91,19 +74,21 @@ impl AgentView {
         self.dragging = Some(kind);
         let bounds_w = f32::from(event.bounds.size.width).max(1.0);
         let local_x = f32::from(event.event.position.x - event.bounds.origin.x);
+        let s = self.state.read(cx);
+        let sidebar = if s.sidebar_collapsed {
+            0.0
+        } else {
+            self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width)
+        };
+        let moved = |old: Option<f32>, new: f32| old.is_none_or(|old| (old - new).abs() >= 0.5);
         match kind {
+            SplitterKind::AgentSidebar if s.sidebar_collapsed => {}
             SplitterKind::AgentSidebar => {
-                if self.state.read(cx).sidebar_collapsed {
-                    return;
-                }
                 let panel_w = (local_x - SPLITTER_WIDTH_PX * 0.5).round().clamp(
                     f32::from(AGENT_SIDEBAR_BOUNDS.0),
                     f32::from(AGENT_SIDEBAR_BOUNDS.2),
                 );
-                if self
-                    .drag_sidebar_width
-                    .is_none_or(|prev| (prev - panel_w).abs() >= 0.5)
-                {
+                if moved(self.drag_sidebar_width, panel_w) {
                     self.drag_sidebar_width = Some(panel_w);
                     cx.notify();
                 }
@@ -120,41 +105,23 @@ impl AgentView {
             }
             SplitterKind::AgentRightPane => {
                 let raw_right = bounds_w - local_x - 8.0 - SPLITTER_WIDTH_PX * 0.5;
-                let (sidebar_total, has_split) = {
-                    let s = self.state.read(cx);
-                    let sb = if s.sidebar_collapsed {
-                        0.0
-                    } else {
-                        self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width)
-                    };
-                    (sb, s.split_chats.is_some() && bounds_w >= 1080.0)
-                };
+                let has_split = s.split_chats.is_some() && bounds_w >= 1080.0;
                 let (center_min, splitters) = if has_split {
                     (crate::state::AGENT_SPLIT_CENTER_MIN_PX, 3.0)
                 } else {
                     (AGENT_CENTER_MIN_PX, 2.0)
                 };
                 let max_fit =
-                    (bounds_w - sidebar_total - 8.0 - SPLITTER_WIDTH_PX * splitters - center_min)
+                    (bounds_w - sidebar - 8.0 - SPLITTER_WIDTH_PX * splitters - center_min)
                         .max(280.0);
                 let clamped = raw_right.min(max_fit).round().clamp(280.0, 1200.0);
-                if self
-                    .drag_right_pane_width
-                    .is_none_or(|prev| (prev - clamped).abs() >= 0.5)
-                {
+                if moved(self.drag_right_pane_width, clamped) {
                     self.drag_right_pane_width = Some(clamped);
                     cx.notify();
                 }
             }
             SplitterKind::AgentSplitChats => {
-                let sidebar_total = {
-                    let s = self.state.read(cx);
-                    if s.sidebar_collapsed {
-                        SPLITTER_WIDTH_PX
-                    } else {
-                        self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width) + SPLITTER_WIDTH_PX
-                    }
-                };
+                let sidebar_total = sidebar + SPLITTER_WIDTH_PX;
                 let chats_w = (bounds_w - sidebar_total - 8.0).max(1.0);
                 let pct = (((local_x - sidebar_total) / chats_w) * 100.0)
                     .round()

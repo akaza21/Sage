@@ -251,6 +251,10 @@ impl StandardAcpRuntime {
         if value.get("error").is_some() || !value.get("result").is_some_and(Value::is_object) {
             return self.refuse_sign_in();
         }
+        self.open_session_again()
+    }
+
+    pub(super) fn open_session_again(&mut self) -> Result<AdapterBatch, AdapterRuntimeError> {
         let open = self.sign_in.pending_open.clone().or_frame()?;
         self.handshake
             .reopen_session_as(self.next_request_id.saturating_add(1))

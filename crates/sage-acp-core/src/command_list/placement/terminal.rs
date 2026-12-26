@@ -94,8 +94,7 @@ impl TerminalMetadata {
             .0
             .iter()
             .filter(|row| row.terminal_only == Some(true) && row.control.is_none())
-            .flat_map(|row| std::iter::once(&row.name).chain(&row.aliases))
-            .cloned()
+            .flat_map(|row| row.names().map(str::to_owned))
             .collect();
         Ok(Self { curated, names })
     }

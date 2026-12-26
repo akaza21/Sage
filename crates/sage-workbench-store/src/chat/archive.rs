@@ -1,8 +1,7 @@
 use std::collections::HashSet;
 
 use rusqlite::params;
-use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_db::query::Query;
 
 use crate::{
@@ -56,39 +55,34 @@ impl ChatArchiveStore for Database {
         validate_chat_identifier("Project ID", &request.project_id)?;
         validate_chat_identifier("Chat ID", &request.chat_id)?;
         let project = &request.project_id;
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        let chats = open_thread_chats(&transaction, project, &request.chat_id)?;
-        for chat in &chats {
-            refuse_busy_chat(&transaction, project, &chat.chat_id)?;
-        }
-        if is_active_project(&transaction, project)? {
-            validate_request(request)?;
-            let attached = require_exact_attached_chats(&transaction, &request.current_layout)?;
-            if !chats.iter().all(|chat| attached.contains(&chat.chat_id)) {
-                return Err(AppError::InvalidRequest(
-                    "Chat is not attached to the active Project".into(),
-                ));
-            }
-            if attached.len() <= chats.len()
-                && !crate::private_chat::is_internal(&transaction, project)?
-            {
-                return Err(AppError::InvalidRequest(
-                    "the last attached chat cannot be archived".into(),
-                ));
-            }
-            let mut next_layout = request.current_layout.clone();
+        self.change(|transaction| {
+            let chats = open_thread_chats(transaction, project, &request.chat_id)?;
             for chat in &chats {
-                next_layout = delete::archived_layout(&next_layout, &chat.chat_id)?;
+                refuse_busy_chat(transaction, project, &chat.chat_id)?;
             }
-            persist_layout_in(&transaction, &next_layout)?;
-        } else {
-            for chat in &chats {
-                archive_foreign_chat(&transaction, project, &chat.chat_id)?;
+            if is_active_project(transaction, project)? {
+                validate_request(request)?;
+                let attached = require_exact_attached_chats(transaction, &request.current_layout)?;
+                if !chats.iter().all(|chat| attached.contains(&chat.chat_id)) {
+                    return refuse("Chat is not attached to the active Project");
+                }
+                if attached.len() <= chats.len()
+                    && !crate::private_chat::is_internal(transaction, project)?
+                {
+                    return refuse("the last attached chat cannot be archived");
+                }
+                let mut next_layout = request.current_layout.clone();
+                for chat in &chats {
+                    next_layout = delete::archived_layout(&next_layout, &chat.chat_id)?;
+                }
+                persist_layout_in(transaction, &next_layout)?;
+            } else {
+                for chat in &chats {
+                    archive_foreign_chat(transaction, project, &chat.chat_id)?;
+                }
             }
-        }
-        transaction.commit().db()?;
-        Ok(chats)
+            Ok(chats)
+        })
     }
 
     fn restore_thread(
@@ -98,35 +92,33 @@ impl ChatArchiveStore for Database {
     ) -> AppResult<()> {
         let project = &request.project_id;
         validate_chat_identifier("Project ID", project)?;
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        if is_active_project(&transaction, project)? {
-            validate_request(request)?;
-            let attached = require_exact_attached_chats(&transaction, &request.current_layout)?;
-            let mut next_layout = request.current_layout.clone();
-            for chat in chats {
-                validate_chat_identifier("Chat ID", &chat.chat_id)?;
-                if attached.contains(&chat.chat_id) {
-                    return Err(AppError::InvalidRequest(
-                        "Chat is already attached to the active Project".into(),
-                    ));
+        self.change(|transaction| {
+            if is_active_project(transaction, project)? {
+                validate_request(request)?;
+                let attached = require_exact_attached_chats(transaction, &request.current_layout)?;
+                let mut next_layout = request.current_layout.clone();
+                for chat in chats {
+                    validate_chat_identifier("Chat ID", &chat.chat_id)?;
+                    if attached.contains(&chat.chat_id) {
+                        return refuse("Chat is already attached to the active Project");
+                    }
+                    restore_tab(transaction, &mut next_layout, &chat.chat_id)?;
                 }
-                restore_tab(&transaction, &mut next_layout, &chat.chat_id)?;
+                validate_tab_projection(&next_layout.tabs)?;
+                persist_layout_in(transaction, &next_layout)?;
+            } else {
+                for chat in chats {
+                    validate_chat_identifier("Chat ID", &chat.chat_id)?;
+                    restore_foreign_chat(transaction, project, &chat.chat_id)?;
+                }
             }
-            validate_tab_projection(&next_layout.tabs)?;
-            persist_layout_in(&transaction, &next_layout)?;
-        } else {
             for chat in chats {
-                validate_chat_identifier("Chat ID", &chat.chat_id)?;
-                restore_foreign_chat(&transaction, project, &chat.chat_id)?;
+                if let Some(main_chat) = &chat.main_chat_id {
+                    link_side_thread_in(transaction, project, &chat.chat_id, main_chat)?;
+                }
             }
-        }
-        for chat in chats {
-            if let Some(main_chat) = &chat.main_chat_id {
-                link_side_thread_in(&transaction, project, &chat.chat_id, main_chat)?;
-            }
-        }
-        transaction.commit().db()
+            Ok(())
+        })
     }
 }
 
@@ -168,14 +160,10 @@ fn refuse_busy_chat(
 ) -> AppResult<()> {
     crate::side_chat_storage::refuse_parent_removal(transaction, project, chat)?;
     if delete::has_running_turn(transaction, project, chat)? {
-        return Err(AppError::InvalidRequest(
-            sage_acp_core::ChatRuntimeRelease::TurnRunning.message("archiving"),
-        ));
+        return refuse(sage_acp_core::ChatRuntimeRelease::TurnRunning.message("archiving"));
     }
     if delete::has_queued_prompts(transaction, project, chat)? {
-        return Err(AppError::InvalidRequest(
-            "Send or remove this Chat's queued prompts before archiving it".into(),
-        ));
+        return refuse("Send or remove this Chat's queued prompts before archiving it");
     }
     Ok(())
 }
@@ -216,9 +204,7 @@ fn validate_request(request: &ChatLifecycleRequest) -> AppResult<()> {
     validate_chat_identifier("Project ID", &request.project_id)?;
     validate_chat_identifier("Chat ID", &request.chat_id)?;
     if request.current_layout.project_id != request.project_id {
-        return Err(AppError::InvalidRequest(
-            "Chat lifecycle layout does not belong to the requested Project".into(),
-        ));
+        return refuse("Chat lifecycle layout does not belong to the requested Project");
     }
     validate_tab_projection(&request.current_layout.tabs)
 }
@@ -229,9 +215,7 @@ fn restore_foreign_chat(
     chat_id: &str,
 ) -> AppResult<()> {
     if chat_is_attached(transaction, project_id, chat_id)? {
-        return Err(AppError::InvalidRequest(
-            "Chat is already attached to that Project".into(),
-        ));
+        return refuse("Chat is already attached to that Project");
     }
     require_stored_tab_room(transaction, project_id)?;
     let title = chat_title(
@@ -259,15 +243,12 @@ fn archive_foreign_chat(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<()> {
-    let attached: i64 = transaction.one(
+    let attached: i64 = transaction.value(
         "SELECT COUNT(*) FROM chat_tabs WHERE project_id=?1",
         [project_id],
-        |row| row.get(0),
     )?;
     if attached <= 1 && !crate::private_chat::is_internal(transaction, project_id)? {
-        return Err(AppError::InvalidRequest(
-            "the last attached chat cannot be archived".into(),
-        ));
+        return refuse("the last attached chat cannot be archived");
     }
     let tab_id: Option<String> = transaction.maybe(
         "SELECT tab_id FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
@@ -275,9 +256,7 @@ fn archive_foreign_chat(
         |row| row.get(0),
     )?;
     let Some(tab_id) = tab_id else {
-        return Err(AppError::InvalidRequest(
-            "Chat is not attached to that Project".into(),
-        ));
+        return refuse("Chat is not attached to that Project");
     };
     let now = sage_core::time::now_millis();
     transaction.run(
@@ -310,10 +289,9 @@ fn require_exact_attached_chats(
         .filter(|tab| tab.kind == "chat")
         .map(|tab| tab.id.clone())
         .collect::<HashSet<_>>();
-    let rows = transaction.rows(
+    let rows = transaction.values::<String>(
         "SELECT chat_id FROM chat_tabs WHERE project_id=?1 ORDER BY chat_id LIMIT ?2",
         params![layout.project_id, MAX_RESTORED_TABS as i64 + 1],
-        |row| row.get::<_, String>(0),
     )?;
     if rows.len() > MAX_RESTORED_TABS {
         return Err(AppError::ResourceLimit(format!(
@@ -322,9 +300,7 @@ fn require_exact_attached_chats(
     }
     let durable = rows.into_iter().collect::<HashSet<_>>();
     if requested != durable {
-        return Err(AppError::InvalidRequest(
-            "Chat attachments changed before the requested transition".into(),
-        ));
+        return refuse("Chat attachments changed before the requested transition");
     }
     Ok(durable)
 }

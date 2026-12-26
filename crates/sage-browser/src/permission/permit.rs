@@ -1,8 +1,18 @@
 use super::*;
 
 impl BrowserDispatchPermit {
-    pub(super) fn authority_live(&self, state: &AuthorityState) -> bool {
-        state.active || (state.handing_off && self.elevated_is_current.is_some())
+    pub(super) fn names(&self, state: &AuthorityState) -> bool {
+        (state.active || (state.handing_off && self.elevated_is_current.is_some()))
+            && state.scope == self.scope
+            && state.revision == self.revision
+            && state.owner_generation == self.owner_generation
+    }
+
+    fn admits(&self, state: &AuthorityState) -> bool {
+        self.names(state)
+            && holds(&self.guards.tab)
+            && holds(&self.guards.witness)
+            && holds(&self.elevated_is_current)
     }
 
     pub fn with_live_lock<T>(
@@ -12,44 +22,21 @@ impl BrowserDispatchPermit {
         if !self.owner_current() {
             return Err(BrowserFailure::Denied);
         }
-        let state = self
-            .authority
-            .0
-            .lock()
-            .map_err(|_| BrowserFailure::Unavailable)?;
-        if !self.authority_live(&state)
-            || state.scope != self.scope
-            || state.revision != self.revision
-            || state.owner_generation != self.owner_generation
-            || self.tab_is_current.as_ref().is_some_and(|check| !check())
-            || self.owner_witness.as_ref().is_some_and(|check| !check())
-            || self
-                .elevated_is_current
-                .as_ref()
-                .is_some_and(|check| !check())
-        {
+        let state = self.authority.state()?;
+        if !self.admits(&state) {
             return Err(BrowserFailure::Denied);
         }
         issue()
     }
 
     pub fn is_live(&self) -> bool {
-        self.authority.0.lock().is_ok_and(|state| {
-            self.authority_live(&state)
-                && state.scope == self.scope
-                && state.revision == self.revision
-                && state.owner_generation == self.owner_generation
-                && self.tab_is_current.as_ref().is_none_or(|check| check())
-                && self.owner_witness.as_ref().is_none_or(|check| check())
-                && self
-                    .elevated_is_current
-                    .as_ref()
-                    .is_none_or(|check| check())
-        })
+        self.authority
+            .state()
+            .is_ok_and(|state| self.admits(&state))
     }
 
     pub(super) fn owner_current(&self) -> bool {
-        self.owner_is_current.as_ref().is_none_or(|check| check())
+        holds(&self.guards.owner)
     }
 
     pub fn mark_issued(&self) {
@@ -66,10 +53,7 @@ impl BrowserDispatchPermit {
 
     pub fn was_invalidated_by_navigation(&self) -> bool {
         self.authority.was_invalidated_by_navigation(self.revision)
-            && self
-                .elevated_is_current
-                .as_ref()
-                .is_none_or(|check| check())
+            && holds(&self.elevated_is_current)
     }
 
     pub fn revoke(&self) {

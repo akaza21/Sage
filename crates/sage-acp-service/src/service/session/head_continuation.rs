@@ -137,7 +137,7 @@ pub(super) fn restarts_after_undo(
     Ok(rewind.is_some_and(|rewind| rewind.thread == sage_acp_store::UndoneThread::Restart))
 }
 
-fn precedes(earlier: &str, later: &str) -> bool {
+pub(super) fn precedes(earlier: &str, later: &str) -> bool {
     matches!(
         (ReleaseVersion::parse(earlier), ReleaseVersion::parse(later)),
         (Some(earlier), Some(later))

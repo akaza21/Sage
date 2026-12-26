@@ -10,7 +10,7 @@ use gpui_component::v_flex;
 
 use super::model_flyouts::ShownModels;
 use super::model_menu::{EFFORT_LEVELS_ORDER, MORE_ORDER};
-use super::model_menu_parts::{RowMark, cap_effort, chosen_row, model_menu_row};
+use super::model_menu_parts::{RowMark, cap_effort, chosen_row, model_menu_row, text_when};
 use super::{ComposerView, ModelFlyout};
 use crate::theme::SagePalette;
 use crate::ui::{MenuScroll, picks};
@@ -27,7 +27,7 @@ pub(super) fn render_drill_body(
     composer: &Entity<ComposerView>,
 ) -> Option<AnyElement> {
     let slot_tag = shown.ctx.slot_tag;
-    let (title, back, list) = match shown.ctx.model_flyout {
+    let (title, back, list) = match shown.ctx.view.model_flyout {
         ModelFlyout::More if !shown.more.is_empty() => {
             let mut list = shown.rows("m-more", shown.more, MORE_ORDER, palette, composer);
             if !shown.older.is_empty() {
@@ -99,11 +99,7 @@ pub(super) fn render_effort_rows(
             None => (format!("m-eff-def-{slot_tag}"), "Default".to_owned()),
             Some(level) => (format!("m-eff-{slot_tag}-{level}"), cap_effort(level)),
         };
-        let color = if is_on {
-            palette.text_primary
-        } else {
-            palette.text_body
-        };
+        let color = text_when(is_on, palette);
         let check = format!("{id}-check");
         let (chat_key, level) = (chat_key.to_owned(), level.cloned());
         model_menu_row(

@@ -23,19 +23,7 @@ pub fn generated_title(raw: &str) -> Option<String> {
         return None;
     }
     let clean = strip_label_prefix(&clean);
-    let mut title = String::new();
-    for word in clean.split_whitespace().take(6) {
-        if title.chars().count() + usize::from(!title.is_empty()) + word.chars().count() > 50
-            || title.len() + usize::from(!title.is_empty()) + word.len()
-                > super::MAX_CHAT_TITLE_BYTES
-        {
-            break;
-        }
-        if !title.is_empty() {
-            title.push(' ')
-        }
-        title.push_str(word);
-    }
+    let (title, _) = super::prompt::fitting_words(clean.split_whitespace());
     let title = title.trim_end_matches(['.', '!', '?', '…']);
     if title.split_whitespace().count() < 3 || super::is_placeholder(title) {
         return None;

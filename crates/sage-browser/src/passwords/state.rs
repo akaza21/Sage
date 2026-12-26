@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Serialize;
 use tokio::task::AbortHandle;
 
 use super::{
@@ -29,8 +28,7 @@ const LOCK_FILE: &str = "passwords.lock";
 const MAX_QUERY_BYTES: usize = 256;
 pub(crate) const IDLE_AFTER: Duration = Duration::from_secs(5 * 60);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", tag = "status")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PasswordsOverview {
     Ready(CredentialPage),
     Unsupported,
@@ -42,7 +40,7 @@ pub struct PasswordsState(Arc<Shared>);
 struct Shared {
     directory: PathBuf,
     protector: Option<Arc<dyn KeyProtector>>,
-    vault: Mutex<Option<OpenVault>>,
+    vault: Mutex<Option<(VaultLock, Vault)>>,
     idle_watch: AtomicBool,
     clipboard: Arc<PendingClear>,
     copy_expiry: Mutex<Option<(u64, AbortHandle)>>,
@@ -51,6 +49,7 @@ struct Shared {
     revision: AtomicU64,
 }
 
+#[derive(Default)]
 struct ImportStatus {
     cancelled: AtomicBool,
     committed: Mutex<bool>,
@@ -70,17 +69,11 @@ impl ImportRun {
         let (opened, imported) = ImportedFile::open(file)?;
         let parsed = csv_import::read_file(opened, self)?;
         let counts = self.state.with_vault(|vault| {
-            let Vault {
-                store,
-                key_file,
-                key,
-                ..
-            } = vault;
-            let key = unlocked(key, key_file, store, true)?;
+            let (key, store) = vault.unlock(true)?;
             store.merge(key, Source::Csv, &parsed.credentials, self)
         })?;
         *lock(&self.state.0.imported_file) = Some(imported);
-        self.state.0.revision.fetch_add(1, Ordering::Release);
+        self.state.count_change();
         Ok((counts, parsed.skipped))
     }
 }
@@ -107,11 +100,6 @@ impl Drop for ImportRun {
     }
 }
 
-struct OpenVault {
-    lock: VaultLock,
-    vault: Vault,
-}
-
 struct Vault {
     store: Store,
     key_file: KeyFile,
@@ -127,6 +115,19 @@ impl Vault {
             self.key = None;
         }
         Ok(())
+    }
+
+    fn unlock(&mut self, create: bool) -> VaultResult<(&VaultKey, &mut Store)> {
+        let loaded = match &mut self.key {
+            Some(loaded) => loaded,
+            missing => missing.insert(match self.key_file.load()? {
+                Some(loaded) => loaded,
+                None if !self.store.is_empty()? => return Err(VaultError::KeyLost),
+                None if create => self.key_file.create()?,
+                None => return Err(VaultError::NotFound),
+            }),
+        };
+        Ok((loaded.key(), &mut self.store))
     }
 }
 
@@ -164,23 +165,19 @@ impl PasswordsState {
 
     fn with_vault<T>(&self, action: impl FnOnce(&mut Vault) -> VaultResult<T>) -> VaultResult<T> {
         let mut guard = lock(&self.0.vault);
-        let OpenVault {
-            lock: vault_lock,
-            vault,
-        } = match guard.as_mut() {
+        let (vault_lock, vault) = match guard.as_mut() {
             Some(open) => open,
             None => {
                 let protector = self.0.protector.clone().ok_or(VaultError::Unsupported)?;
                 std::fs::create_dir_all(&self.0.directory)?;
-                guard.insert(OpenVault {
-                    lock: VaultLock::open(&self.0.directory.join(LOCK_FILE))?,
-                    vault: Vault {
-                        store: Store::open(&self.0.directory.join(DATABASE_FILE))?,
-                        key_file: KeyFile::new(self.0.directory.join(KEY_FILE), protector),
-                        key: None,
-                        last_used: Instant::now(),
-                    },
-                })
+                let lock = VaultLock::open(&self.0.directory.join(LOCK_FILE))?;
+                let vault = Vault {
+                    store: Store::open(&self.0.directory.join(DATABASE_FILE))?,
+                    key_file: KeyFile::new(self.0.directory.join(KEY_FILE), protector),
+                    key: None,
+                    last_used: Instant::now(),
+                };
+                guard.insert((lock, vault))
             }
         };
         let held = vault_lock.acquire()?;
@@ -191,6 +188,16 @@ impl PasswordsState {
             self.watch_idle();
         }
         result
+    }
+
+    fn count_change(&self) {
+        self.0.revision.fetch_add(1, Ordering::Release);
+    }
+
+    fn change(&self, action: impl FnOnce(&mut Vault) -> VaultResult<()>) -> VaultResult<()> {
+        self.with_vault(action)?;
+        self.count_change();
+        Ok(())
     }
 
     fn watch_idle(&self) {
@@ -214,7 +221,7 @@ impl PasswordsState {
         let mut vault = lock(&self.0.vault);
         let idle_for = vault
             .as_ref()
-            .map(|open| now.saturating_duration_since(open.vault.last_used));
+            .map(|(_, vault)| now.saturating_duration_since(vault.last_used));
         match idle_for {
             Some(idle_for) if idle_for < IDLE_AFTER => Some(IDLE_AFTER - idle_for),
             _ => {
@@ -280,10 +287,7 @@ impl PasswordsState {
         if running.is_some() {
             return Err(VaultError::Invalid("An import is already running."));
         }
-        let status = Arc::new(ImportStatus {
-            cancelled: AtomicBool::new(false),
-            committed: Mutex::new(false),
-        });
+        let status = Arc::<ImportStatus>::default();
         *running = Some(Arc::clone(&status));
         Ok(ImportRun {
             state: self.clone(),
@@ -333,14 +337,14 @@ impl PasswordsState {
             if !vault.store.contains(id)? {
                 return Err(VaultError::NotFound);
             }
-            unlocked(&mut vault.key, &vault.key_file, &vault.store, false).map(drop)
+            vault.unlock(false).map(drop)
         })
     }
 
     pub fn password(&self, id: &str) -> VaultResult<Secret> {
         self.with_vault(|vault| {
-            let key = unlocked(&mut vault.key, &vault.key_file, &vault.store, false)?;
-            vault.store.password(key, id)
+            let (key, store) = vault.unlock(false)?;
+            store.password(key, id)
         })
     }
 
@@ -357,53 +361,21 @@ impl PasswordsState {
                 _ => {}
             }
         }
-        let out = self.with_vault(|vault| {
-            let key = unlocked(&mut vault.key, &vault.key_file, &vault.store, false)?;
-            vault.store.update(key, id, username, password)
-        });
-        if out.is_ok() {
-            self.0.revision.fetch_add(1, Ordering::Release);
-        }
-        out
+        self.change(|vault| {
+            let (key, store) = vault.unlock(false)?;
+            store.update(key, id, username, password)
+        })
     }
 
     pub fn delete(&self, id: &str) -> VaultResult<()> {
-        let out = self.with_vault(|vault| vault.store.delete(id));
-        if out.is_ok() {
-            self.0.revision.fetch_add(1, Ordering::Release);
-        }
-        out
+        self.change(|vault| vault.store.delete(id))
     }
 
     pub fn delete_all(&self) -> VaultResult<()> {
-        let out = self.with_vault(|vault| {
+        self.change(|vault| {
             vault.store.delete_all()?;
             vault.key = None;
             vault.key_file.remove()
-        });
-        if out.is_ok() {
-            self.0.revision.fetch_add(1, Ordering::Release);
-        }
-        out
-    }
-}
-
-fn unlocked<'a>(
-    key: &'a mut Option<LoadedKey>,
-    key_file: &KeyFile,
-    store: &Store,
-    create: bool,
-) -> VaultResult<&'a VaultKey> {
-    match key {
-        Some(loaded) => Ok(loaded.key()),
-        None => {
-            let loaded = match key_file.load()? {
-                Some(loaded) => loaded,
-                None if !store.is_empty()? => return Err(VaultError::KeyLost),
-                None if create => key_file.create()?,
-                None => return Err(VaultError::NotFound),
-            };
-            Ok(key.insert(loaded).key())
-        }
+        })
     }
 }

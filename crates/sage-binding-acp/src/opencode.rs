@@ -116,3 +116,6 @@ fn native_candidate(executable: &Path) -> Option<StandardAcpArtifact> {
         path,
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,3 +1,4 @@
+use crate::process_driver::mailbox::ReceiveMode;
 use std::{
     collections::VecDeque,
     future::Future,
@@ -246,7 +247,7 @@ impl ProcessTreeControl for FakeControl {
         Ok(())
     }
 
-    fn wait_root_exit(&self) -> Result<TreeExit, LaunchError> {
+    fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
         Err(LaunchError::Deadline)
     }
 
@@ -382,6 +383,20 @@ fn fragmented_multi_frame_chunks_coalesce_and_flush_on_the_single_deadline_wake(
     });
 }
 
+#[test]
+fn start_up_noise_read_together_with_a_message_does_not_hold_the_message_back() {
+    runtime().block_on(async {
+        let (mut driver, shared, _, _) = build_driver([text("one"), text("two")], []);
+        let mailbox = mailbox(b"loading\nready\n{}\n");
+        mailbox.try_push_chunk(b"{}\n".to_vec()).expect("next");
+
+        for _ in 0..2 {
+            driver.run_next(&mailbox).await.expect("chunk");
+        }
+        assert!(shared.lock().batches.is_empty());
+    });
+}
+
 fn finished_edit(name: &str, wrote: bool) -> AdapterEvent {
     let resource = SafeResourceRef::new(SageRootId::parse("root").expect("root"), name);
     AdapterEvent::Item {
@@ -451,7 +466,7 @@ fn a_refused_change_or_sign_in_keeps_the_frames_around_it_and_the_session() {
             (AdapterRuntimeError::SignInRequired, NonfatalRefusal::SignIn),
         ] {
             let (mut driver, shared, _, control) =
-                build_driver([text("after"), text("before"), text("later")], []);
+                build_driver(["after", "before", "behind", "later"].map(text), []);
             shared.lock().ingest_outcomes =
                 [Err(error), Err(error), Ok(()), Ok(()), Err(error)].into();
             let mailbox = mailbox(b"{}\n{}\n{}\n");
@@ -459,15 +474,15 @@ fn a_refused_change_or_sign_in_keeps_the_frames_around_it_and_the_session() {
                 driver.run_next(&mailbox).await,
                 Err(DriverError::Refused(refusal))
             );
-            assert_eq!(shared.lock().batches.len(), 2, "after {refusal:?}");
+            assert_eq!(shared.lock().batches.len(), 3, "after {refusal:?}");
             mailbox
-                .try_push_chunk(b"{}\n{}\n".to_vec())
-                .expect("before");
+                .try_push_chunk(b"{}\n{}\n{}\n".to_vec())
+                .expect("around");
             assert_eq!(
                 driver.run_next(&mailbox).await,
                 Err(DriverError::Refused(refusal))
             );
-            assert_eq!(shared.lock().batches.len(), 1, "before {refusal:?}");
+            assert_eq!(shared.lock().batches.len(), 1, "around {refusal:?}");
             mailbox.try_push_chunk(b"{}\n".to_vec()).expect("later");
             let progress = driver.run_next(&mailbox).await.expect("still usable");
             assert_eq!(progress.accepted_frames, 1, "{refusal:?}");
@@ -544,7 +559,7 @@ fn a_full_mailbox_still_hands_over_a_worker_command_ahead_of_a_process_exit() {
         .submit_worker(WorkerCommand::Shutdown)
         .expect("shutdown");
     assert!(matches!(
-        mailbox.wait_control_until(None, &SystemDriverClock),
+        mailbox.wait_until(ReceiveMode::Control, None, &SystemDriverClock),
         Ok(Some(ControlMessage::Worker(_)))
     ));
 }
@@ -562,7 +577,7 @@ fn a_cancel_written_not_at_all_can_be_retried_but_a_partly_written_one_ends_the_
         let intent = cancel("one", "message-one");
         let first = driver.dispatch_cancel(intent.clone()).await;
         assert_eq!(first.expect("known zero").zero_byte_failures, 1);
-        assert_eq!(driver.first_delivery_unknown(), None);
+        assert!(!driver.delivery_unknown());
 
         for _ in ["partly written", "never replayed"] {
             assert_eq!(
@@ -570,12 +585,7 @@ fn a_cancel_written_not_at_all_can_be_retried_but_a_partly_written_one_ends_the_
                 Err(TeardownRequired(TeardownCause::DeliveryUnknown))
             );
         }
-        assert_eq!(
-            driver.first_delivery_unknown(),
-            Some(FirstDeliveryUnknown {
-                source: DispatchSource::Cancel
-            })
-        );
+        assert!(driver.delivery_unknown());
         assert_eq!(driver.transport.writes, 2);
         assert_eq!(control.lock().expect("control").requested.len(), 1);
     });
@@ -1004,30 +1014,6 @@ fn one_live_adapter_and_tree_are_rebound_for_two_sequential_turns() {
     });
 }
 
-#[test]
-fn zero_process_handoff_never_releases_without_convergence_proof() {
-    runtime().block_on(async {
-        let (mut driver, _, _, control) = build_driver([], []);
-        let mailbox = mailbox(b"");
-        process_exits(&mailbox);
-        reader_ends(&mailbox);
-        drive_to_teardown(&mut driver, &mailbox).await;
-        assert!(matches!(
-            driver.take_zero_process_handoff(),
-            Err(DriverError::Tree)
-        ));
-        control.lock().expect("control").zero = true;
-        let handoff = driver
-            .take_zero_process_handoff()
-            .expect("exact zero proof");
-        assert_eq!(handoff.lease.runtime_owner(), &owner());
-        assert!(matches!(
-            driver.take_zero_process_handoff(),
-            Err(DriverError::Tree)
-        ));
-    });
-}
-
 struct ScriptStdout(VecDeque<&'static [u8]>);
 
 impl BlockingStdout for ScriptStdout {
@@ -1046,12 +1032,12 @@ fn sole_blocking_reader_preserves_raw_chunk_order_before_eof() {
     let clock = FakeClock::default();
     for expected in chunks {
         assert!(matches!(
-            mailbox.wait_next_until(None, &clock),
+            mailbox.wait_until(ReceiveMode::All, None, &clock),
             Ok(Some(ControlMessage::StdoutChunk(chunk))) if chunk == expected
         ));
     }
     assert!(matches!(
-        mailbox.wait_next_until(None, &clock),
+        mailbox.wait_until(ReceiveMode::All, None, &clock),
         Ok(Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof)))
     ));
 }
@@ -1266,7 +1252,8 @@ impl tracing::Subscriber for LoggedWarnings {
 #[test]
 fn a_failed_save_is_logged_once_with_its_class_and_without_the_chat() {
     let log = Arc::new(Mutex::new(Vec::new()));
-    let dispatch = tracing::Dispatch::new(LoggedWarnings(Arc::clone(&log)));
+    let [dispatch, _keeps_other_tests_from_turning_the_line_off] =
+        [Arc::clone(&log), Arc::default()].map(|log| tracing::Dispatch::new(LoggedWarnings(log)));
     let _guard = tracing::dispatcher::set_default(&dispatch);
 
     runtime().block_on(async {

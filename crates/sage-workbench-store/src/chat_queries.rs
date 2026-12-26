@@ -55,13 +55,12 @@ pub fn chat_is_live_in_active_project(
 /// (including inactive projects and private chats), bounded to 128 entries.
 pub fn active_turn_chat_ids(database: &Database) -> AppResult<Vec<String>> {
     let connection = database.read_connection();
-    connection.rows(
+    connection.values::<String>(
         "SELECT DISTINCT chat_id
                FROM turns
               WHERE terminal_at IS NULL
                 AND state NOT IN ('completed','cancelled','failed','interrupted','deliveryUnknown')
               LIMIT 128",
         [],
-        |row| row.get::<_, String>(0),
     )
 }

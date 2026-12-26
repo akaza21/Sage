@@ -4,7 +4,7 @@ use sage_acp_protocol::{
     scheduler::{RuntimeOwner, TreeLease},
 };
 use sage_acp_runtime::*;
-use sage_acp_store::AdapterTurnCursor;
+use sage_acp_store::{AdapterTurnCursor, SendObservation};
 use std::{
     sync::{Arc, Mutex},
     time::Instant,
@@ -60,30 +60,17 @@ impl RuntimeEngine for IdleEngine {
     fn dispatch_prompt(
         &mut self,
         _: &RuntimeOwner,
-        turn: &SageTurnId,
+        _: &SageTurnId,
     ) -> Result<PromptWrite, HostError> {
         self.process_gone
-            .then(|| PromptWrite::ZeroBytes(turn.clone()))
+            .then_some(PromptWrite::ZeroBytes)
             .ok_or(HostError::RecoveryRequired)
     }
-    fn retry_prompt(
-        &mut self,
-        owner: &RuntimeOwner,
-        turn: &SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        self.dispatch_prompt(owner, turn)
-    }
-    fn record_delivery_unknown(
+    fn observe_send(
         &mut self,
         _: &RuntimeOwner,
         _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Err(HostError::State)
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
+        _: SendObservation,
     ) -> Result<(), HostError> {
         Ok(())
     }

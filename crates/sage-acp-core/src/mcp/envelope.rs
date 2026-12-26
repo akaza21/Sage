@@ -1,10 +1,12 @@
 use sage_core::error::AppError;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
+
+use crate::MessageFields;
 
 const DEFAULT_MCP_PROTOCOL_VERSION: &str = "2025-06-18";
-const SUPPORTED_MCP_PROTOCOL_VERSIONS: &[&str] =
-    &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const SUPPORTED_MCP_PROTOCOL_VERSIONS: [&str; 4] =
+    ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 #[derive(Deserialize)]
 pub struct JsonRpcEnvelope {
@@ -33,33 +35,26 @@ impl JsonRpcEnvelope {
     }
 
     pub fn negotiated_protocol_version(&self) -> &'static str {
-        let Some(requested) = self.params.get("protocolVersion").and_then(Value::as_str) else {
-            return DEFAULT_MCP_PROTOCOL_VERSION;
-        };
+        let requested = self.params.text("protocolVersion");
         SUPPORTED_MCP_PROTOCOL_VERSIONS
-            .iter()
-            .copied()
-            .find(|supported| *supported == requested)
+            .into_iter()
+            .find(|supported| Some(*supported) == requested)
             .unwrap_or(DEFAULT_MCP_PROTOCOL_VERSION)
     }
 
     pub fn parse_tool_call_params(params: Value) -> Result<(String, Value), AppError> {
-        let call: McpCallParams = serde_json::from_value(params).map_err(|err| {
-            AppError::InvalidRequest(format!("Invalid tool call parameters: {err}"))
-        })?;
+        let invalid = |detail: String| {
+            AppError::InvalidRequest(format!("Invalid tool call parameters: {detail}"))
+        };
+        let call: McpCallParams =
+            serde_json::from_value(params).map_err(|err| invalid(err.to_string()))?;
         if call.name.trim().is_empty() {
-            return Err(AppError::InvalidRequest(
-                "Invalid tool call parameters: 'name' must not be empty".into(),
-            ));
+            return Err(invalid("'name' must not be empty".into()));
         }
-        let arguments = if call.arguments.is_null() {
-            json!({})
-        } else if call.arguments.is_object() {
-            call.arguments
-        } else {
-            return Err(AppError::InvalidRequest(
-                "Invalid tool call parameters: 'arguments' must be a JSON object".into(),
-            ));
+        let arguments = match call.arguments {
+            Value::Null => Value::Object(Map::new()),
+            Value::Object(_) => call.arguments,
+            _ => return Err(invalid("'arguments' must be a JSON object".into())),
         };
         Ok((call.name, arguments))
     }

@@ -51,10 +51,7 @@ impl OutboundFrame {
         &self.payload
     }
     pub fn wire_len(&self) -> usize {
-        self.payload
-            .len()
-            .checked_add(1)
-            .expect("validated frame length")
+        self.payload.len() + 1
     }
     pub fn class(&self) -> OutboundFrameClass {
         self.class
@@ -65,32 +62,19 @@ pub(crate) fn write_json_line_blocking<W: Write>(
     output: &mut W,
     frame: &OutboundFrame,
 ) -> FrameWriteOutcome {
-    let mut written = 0_usize;
-    for bytes in [frame.payload(), b"\n".as_slice()] {
-        let mut offset = 0_usize;
-        while offset < bytes.len() {
-            match output.write(&bytes[offset..]) {
-                Ok(0) => {
-                    return if written == 0 {
-                        FrameWriteOutcome::ZeroByteFailure
-                    } else {
-                        FrameWriteOutcome::DeliveryUnknown {
-                            bytes_written: written,
-                        }
-                    };
-                }
-                Ok(count) => {
+    let mut written = 0;
+    for mut rest in [frame.payload(), b"\n"] {
+        while !rest.is_empty() {
+            match output.write(rest) {
+                Ok(count) if count > 0 => {
                     written += count;
-                    offset += count;
+                    rest = &rest[count..];
                 }
-                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                Err(_) => {
-                    return if written == 0 {
-                        FrameWriteOutcome::ZeroByteFailure
-                    } else {
-                        FrameWriteOutcome::DeliveryUnknown {
-                            bytes_written: written,
-                        }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                _ if written == 0 => return FrameWriteOutcome::ZeroByteFailure,
+                _ => {
+                    return FrameWriteOutcome::DeliveryUnknown {
+                        bytes_written: written,
                     };
                 }
             }

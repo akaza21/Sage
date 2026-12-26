@@ -1,11 +1,13 @@
 pub mod composer;
 pub mod marks;
 pub mod popover;
+mod quote_places;
 pub mod store;
 
 pub use self::composer::{AnnotationComposerCallbacks, AnnotationComposerView, comment_card};
 pub use self::marks::ScopedAnnotationMarks;
 pub use self::popover::{pane_size, point_in_pane, render_selection_popover};
+pub(crate) use self::quote_places::places_in_parts;
 pub use self::store::{
     AnnotationStore, compose_annotations_feedback, stage_annotations_feedback_in_composer,
 };

@@ -63,15 +63,30 @@ impl WorkbenchState {
         to_chat: &str,
         project_id: &str,
     ) {
-        let mut moved = Vec::new();
+        let of_chat = |t: &&BrowserTabMeta| t.chat_id.as_deref() == Some(from_chat);
+        let ids = self.browser_tabs.iter().filter(of_chat).map(|t| t.id);
+        self.give_browser_tabs(ids.collect(), to_chat, project_id);
+    }
+
+    pub(in crate::state) fn browser_tabs_of_draft(&self) -> Vec<u64> {
+        let draft = (self.open_tab_owner().0, None);
+        let tabs = self.browser_tabs.iter().filter(|t| t.belongs_to(&draft));
+        tabs.map(|t| t.id).collect()
+    }
+
+    pub(in crate::state) fn give_browser_tabs(
+        &mut self,
+        ids: Vec<u64>,
+        chat_id: &str,
+        project_id: &str,
+    ) {
         for tab in &mut self.browser_tabs {
-            if tab.chat_id.as_deref() == Some(from_chat) {
-                tab.chat_id = Some(to_chat.to_owned());
+            if ids.contains(&tab.id) {
+                tab.chat_id = Some(chat_id.to_owned());
                 tab.project_id = Some(project_id.to_owned());
-                moved.push(tab.id);
             }
         }
-        self.persist_browser_tabs(moved.into_iter());
+        self.persist_browser_tabs(ids.into_iter());
         self.sync_right_pane_tabs();
     }
 

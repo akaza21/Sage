@@ -2,7 +2,7 @@ use crate::adapter::AdapterRuntimeError;
 use serde::Serialize;
 use serde_json::Value;
 
-const NAME_BYTES: usize = 128;
+pub(super) const NAME_BYTES: usize = 128;
 const DESCRIPTION_BYTES: usize = 1024;
 const HINT_BYTES: usize = 256;
 const MAX_ALIASES: usize = 8;
@@ -245,7 +245,7 @@ impl AvailableCommand {
 }
 
 /// The byte order mark counts as whitespace, as it does in the WebView's check of the same list.
-fn is_command_name(name: &str) -> bool {
+pub(super) fn is_command_name(name: &str) -> bool {
     !name.is_empty()
         && !name
             .chars()

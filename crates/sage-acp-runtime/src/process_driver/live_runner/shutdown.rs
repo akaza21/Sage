@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use crate::{BoundedThread, ProcessTreeControl, ProjectIntentAuthority, RunnerProcessControl};
+use crate::{
+    BoundedThread, CoordinatorZeroToken, ProcessTreeControl, ProjectIntentAuthority,
+    RunnerProcessControl,
+};
 use sage_acp_core::{
     EXIT_GRACE, TreeExit, close_budget, observed_exit, output_settle_deadline, runtime_lost,
 };
@@ -65,7 +68,7 @@ where
             false
         };
         let requested = if graceful {
-            control.request_graceful_termination_with_grace(exit.reason, EXIT_GRACE)
+            control.request_graceful_termination(exit.reason, EXIT_GRACE)
         } else {
             control.request_termination(exit.reason)
         };
@@ -119,13 +122,12 @@ where
                 }
                 ZeroProcessDisposition::Recover => {
                     if let Some(sessions) = context.session_recovery.as_ref()
-                        && let Ok(proof) =
-                            crate::ZeroProcessProof::from_supervisor(context.owner.clone(), &token)
+                        && let Ok(proof) = token.coordinator_proof(context.owner.clone())
                     {
                         recovered_after_exit = sessions
-                            .recover_runtime_after_zero_process_retained(
-                                context.owner.clone(),
-                                proof,
+                            .recover_runtime_after_zero_process(
+                                &context.owner,
+                                &proof,
                                 runtime_loss(&exit, root_exit, control),
                             )
                             .is_ok();

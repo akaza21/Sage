@@ -3,20 +3,18 @@
 //! same Chat transcript and recording a `sessionHarnessSwitch` fact when
 //! changing harnesses so Turn 1 can carry a bounded, redacted context summary.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_db::database::Database;
 
-use sage_acp_protocol::{
-    contract::{EntityRevision, SageAgentSessionId},
-    lifecycle::SessionState,
-};
+use sage_acp_protocol::contract::SageAgentSessionId;
 
 use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
-    facts::commit,
-    session_head::{HeadSession, install_head, resumable_conversation},
-    sessions::{StartSessionCommand, validate_start},
+    facts::{commit, parse},
+    rows::Rows,
+    session_head::resumable_conversation,
+    sessions::{StartSessionCommand, finish_start, install_start, validate_start},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,39 +47,32 @@ pub fn replace_session_head(
         start.now_millis,
     )?;
 
-    let existing: Option<(String, String, Option<String>, String, i64)> = transaction
-        .query_row(
-            "SELECT s.id,s.binding_id,s.model_id,s.state,s.revision
+    let existing: Option<(String, String, Option<String>, String, i64)> = transaction.maybe(
+        "SELECT s.id,s.binding_id,s.model_id,s.state,s.revision
              FROM chat_session_heads h
              JOIN agent_sessions s ON s.id=h.session_id
              WHERE h.project_id=?1 AND h.chat_id=?2",
-            params![start.project_id.as_str(), start.chat_id.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        params![start.project_id.as_str(), start.chat_id.as_str()],
+    )?;
 
     let mut previous_harness: Option<(SageAgentSessionId, String, Option<String>)> = None;
     if let Some((old_id, old_binding, old_model, old_state, old_revision)) = existing {
-        let active_turn: bool = transaction.query_row(
+        let active_turn: bool = transaction.one(
             "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1
                AND state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown'))",
-            [old_id.as_str()],
-            |row| row.get(0),
-        )?;
+            [old_id.as_str()])?;
         if active_turn {
             return Err(StoreError::Conflict("activeTurn"));
         }
-        let active_epoch: bool = transaction.query_row(
+        let active_epoch: bool = transaction.one(
             "SELECT EXISTS(SELECT 1 FROM session_runtime_epochs WHERE session_id=?1
                AND state IN ('starting','running','terminating'))",
             [old_id.as_str()],
-            |row| row.get(0),
         )?;
         if active_epoch {
             return Err(StoreError::Conflict("runtimeEpoch"));
         }
-        let old_session_id = SageAgentSessionId::parse(old_id)
-            .map_err(|_| StoreError::Corrupt("head session id"))?;
+        let old_session_id = parse(old_id, SageAgentSessionId::parse, "head session id")?;
         if matches!(old_state.as_str(), "created" | "ready" | "closing") {
             change.close_idle(&old_session_id, old_revision)?;
         } else {
@@ -103,17 +94,7 @@ pub fn replace_session_head(
     } else {
         None
     };
-    let session_id = install_head(
-        &change,
-        HeadSession {
-            binding_id: start.binding_id.as_str(),
-            binding_digest: &start.binding_digest,
-            harness_version: start.harness_version.as_ref().map(|v| v.as_str()),
-            model_id: start.model_id.as_ref().map(|v| v.as_str()),
-            native: None,
-            resumes_session_id: resumed.as_deref(),
-        },
-    )?;
+    let session_id = install_start(&change, &start, resumed.as_deref())?;
 
     if let Some((prev_id, prev_binding, prev_model)) = &previous_harness {
         if prev_binding == start.binding_id.as_str()
@@ -130,19 +111,7 @@ pub fn replace_session_head(
         }
     }
 
-    change.record_intent(
-        &session_id,
-        None,
-        "sessionStartIntent",
-        &start.client_intent_id,
-    )?;
-    change.publish()?;
-    let started = change.applied(
-        &session_id,
-        None,
-        SessionState::Created,
-        EntityRevision::ZERO,
-    );
+    let started = finish_start(&change, &start, &session_id)?;
     commit(transaction)?;
     Ok(started)
 }

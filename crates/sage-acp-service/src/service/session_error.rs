@@ -8,6 +8,10 @@ pub enum CodexSessionError {
     Binding(super::CodexAdmissionRefusal),
     #[error("the Codex session intent is stale or foreign")]
     Intent,
+    #[error("the session was used with agent version {used}, but {installed} is installed")]
+    OlderAgent { used: String, installed: String },
+    #[error("the session belongs to another copy or config directory of its agent")]
+    OtherAgentCopy,
     #[error("the session's model is no longer offered")]
     ModelGone,
     #[error("The pending undo could not be applied; the rewind remains pending.")]

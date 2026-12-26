@@ -5,23 +5,24 @@ use crate::{BrowserFailure, BrowserResult, admit_screenshot, validate_result};
 pub(crate) fn capture_png_with_fallback<T>(
     mut attempt: impl FnMut(f64) -> Result<T, BrowserFailure>,
 ) -> Result<T, BrowserFailure> {
-    for scale in [1.0, 0.75, 0.5] {
+    for scale in [1.0, 0.75] {
         match attempt(scale) {
-            Err(BrowserFailure::Capacity) if scale != 0.5 => continue,
+            Err(BrowserFailure::Capacity) => {}
             result => return result,
         }
     }
-    Err(BrowserFailure::Capacity)
+    attempt(0.5)
 }
 
 pub(crate) fn png_size(png_base64: &str) -> Option<(u32, u32)> {
-    let header = STANDARD.decode(png_base64.get(..32)?).ok()?;
-    if !header.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") {
-        return None;
-    }
-    let width = u32::from_be_bytes(header[16..20].try_into().ok()?);
-    let height = u32::from_be_bytes(header[20..24].try_into().ok()?);
-    Some((width, height))
+    image_size(&STANDARD.decode(png_base64.get(..32)?).ok()?)
+}
+
+fn image_size(png: &[u8]) -> Option<(u32, u32)> {
+    let size = png.strip_prefix(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")?;
+    let (width, rest) = size.split_first_chunk()?;
+    let (height, _) = rest.split_first_chunk()?;
+    Some((u32::from_be_bytes(*width), u32::from_be_bytes(*height)))
 }
 
 pub(crate) fn fit_factor(width: u32, height: u32) -> Option<f64> {
@@ -40,14 +41,9 @@ pub(crate) fn admit_png(png_base64: &str) -> Result<(u32, u32), BrowserFailure> 
     let bytes = STANDARD
         .decode(png_base64)
         .map_err(|_| BrowserFailure::InvalidRequest)?;
-    if STANDARD.encode(&bytes) != png_base64
-        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
-        || bytes.len() < 24
-    {
-        return Err(BrowserFailure::InvalidRequest);
-    }
-    let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
-    let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+    let (width, height) = image_size(&bytes)
+        .filter(|_| STANDARD.encode(&bytes) == png_base64)
+        .ok_or(BrowserFailure::InvalidRequest)?;
     admit_screenshot(width, height, png_base64.len())?;
     Ok((width, height))
 }

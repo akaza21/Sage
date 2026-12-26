@@ -7,7 +7,7 @@ use std::{
 
 use sage_test_support::test_wait;
 
-use crate::process::{TreeControl, TreeExit};
+use crate::process::{TreeControl, TreeExit, end_tree_before};
 
 /// A scratch folder for the markers a harness writes once its work lands.
 struct Scratch(sage_test_support::temp_dir::TestTempDir);
@@ -78,10 +78,7 @@ fn child(script: &str) -> Child {
 
 /// A harness tree as Sage runs one, with its stdin already closed.
 fn tree(epoch: u64, script: &str) -> TreeControl {
-    #[cfg(windows)]
     let tree = crate::process::launch_script_for_test(epoch, script);
-    #[cfg(not(windows))]
-    let tree = crate::process::launch_shell_for_test(epoch, script);
     let (mut stdin, _stdout, control) = tree.into_parts();
     stdin.close();
     control

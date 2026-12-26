@@ -1,9 +1,9 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use super::{redact_console, redact_url, safe_page_text, valid_page_context_tab_id};
+use super::{redact_console, redact_url, safe_page_text, valid_page_context_tab_id, web_address};
 pub(crate) use crate::error::ElementError;
 use sage_acp_protocol::contract::has_unsafe_display_character;
 use sage_core::limits::{ATTACHED_CONTEXT_LIMIT, ATTACHED_CONTEXT_NOTE_BYTES, BROWSER_LIMITS};
@@ -111,8 +111,8 @@ enum Target {
     Element,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, remote = "Self")]
 pub struct BrowserElement {
     kind: Kind,
     target: Target,
@@ -129,40 +129,15 @@ pub struct BrowserElement {
     pub comment: String,
 }
 
+impl Serialize for BrowserElement {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
 impl<'de> Deserialize<'de> for BrowserElement {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Wire {
-            kind: Kind,
-            target: Target,
-            ordinal: u8,
-            tab_id: String,
-            url: String,
-            title: String,
-            selector: String,
-            role: String,
-            name: String,
-            text: String,
-            #[serde(rename = "box")]
-            bounds: ElementBox,
-            comment: String,
-        }
-        let wire = Wire::deserialize(deserializer)?;
-        let element = BrowserElement {
-            kind: wire.kind,
-            target: wire.target,
-            ordinal: wire.ordinal,
-            tab_id: wire.tab_id,
-            url: wire.url,
-            title: wire.title,
-            selector: wire.selector,
-            role: wire.role,
-            name: wire.name,
-            text: wire.text,
-            bounds: wire.bounds,
-            comment: wire.comment,
-        };
+        let element = Self::deserialize(deserializer)?;
         validate_bounds(&element).map_err(de::Error::custom)?;
         Ok(element)
     }
@@ -248,57 +223,50 @@ pub fn redacted(element: &BrowserElement) -> Result<(), ElementError> {
 }
 
 pub(crate) fn validate_bounds(element: &BrowserElement) -> Result<(), ElementError> {
-    let reject = |field: &'static str| Err(ElementError::FieldRejected(field));
-    if !(1..=ATTACHED_CONTEXT_LIMIT).contains(&usize::from(element.ordinal)) {
-        return reject("ordinal");
-    }
-    if !valid_page_context_tab_id(&element.tab_id) {
-        return reject("tab");
-    }
-    if !valid_url(&element.url) {
-        return reject("url");
-    }
-    if !clean(&element.title, TITLE_BYTES, false) {
-        return reject("title");
-    }
-    if element.selector.is_empty() || !clean(&element.selector, SELECTOR_BYTES, false) {
-        return reject("selector");
-    }
-    if !valid_role(&element.role) {
-        return reject("role");
-    }
-    if !clean(&element.name, NAME_BYTES, false) {
-        return reject("name");
-    }
-    if !clean(&element.text, TEXT_BYTES, true) {
-        return reject("text");
-    }
     let ElementBox {
         x,
         y,
         width,
         height,
     } = element.bounds;
-    if ![x, y]
-        .iter()
-        .all(|value| (0..=COORDINATE_MAX).contains(value))
-        || ![width, height]
-            .iter()
-            .all(|value| (1..=EXTENT_MAX).contains(value))
-    {
-        return reject("box");
-    }
-    if element.comment.len() > ATTACHED_CONTEXT_NOTE_BYTES
-        || element
-            .comment
-            .chars()
-            .any(|ch| !matches!(ch, '\n' | '\t') && has_unsafe_display_character(ch))
-    {
-        return reject("comment");
-    }
-    match serde_json::to_vec(element) {
-        Ok(bytes) if bytes.len() <= ENTRY_BYTES => Ok(()),
-        _ => reject("entry"),
+    let within = |values: [i64; 2], range: std::ops::RangeInclusive<i64>| {
+        values.iter().all(|value| range.contains(value))
+    };
+    let checks = [
+        (
+            "ordinal",
+            (1..=ATTACHED_CONTEXT_LIMIT).contains(&usize::from(element.ordinal)),
+        ),
+        ("tab", valid_page_context_tab_id(&element.tab_id)),
+        ("url", valid_url(&element.url)),
+        ("title", clean(&element.title, TITLE_BYTES, false)),
+        (
+            "selector",
+            !element.selector.is_empty() && clean(&element.selector, SELECTOR_BYTES, false),
+        ),
+        ("role", valid_role(&element.role)),
+        ("name", clean(&element.name, NAME_BYTES, false)),
+        ("text", clean(&element.text, TEXT_BYTES, true)),
+        (
+            "box",
+            within([x, y], 0..=COORDINATE_MAX) && within([width, height], 1..=EXTENT_MAX),
+        ),
+        (
+            "comment",
+            element.comment.len() <= ATTACHED_CONTEXT_NOTE_BYTES
+                && element
+                    .comment
+                    .chars()
+                    .all(|ch| matches!(ch, '\n' | '\t') || !has_unsafe_display_character(ch)),
+        ),
+        (
+            "entry",
+            serde_json::to_vec(element).is_ok_and(|bytes| bytes.len() <= ENTRY_BYTES),
+        ),
+    ];
+    match checks.into_iter().find(|(_, admitted)| !admitted) {
+        Some((field, _)) => Err(ElementError::FieldRejected(field)),
+        None => Ok(()),
     }
 }
 
@@ -330,12 +298,7 @@ pub fn render_prompt(rendered: &mut String, elements: &[&BrowserElement]) {
 }
 
 fn valid_url(value: &str) -> bool {
-    value.len() <= URL_BYTES
-        && url::Url::parse(value).is_ok_and(|url| {
-            matches!(url.scheme(), "http" | "https")
-                && url.username().is_empty()
-                && url.password().is_none()
-        })
+    value.len() <= URL_BYTES && web_address(value).is_some()
 }
 
 fn valid_role(role: &str) -> bool {

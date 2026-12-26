@@ -21,17 +21,14 @@ use sage_acp_protocol::{
     session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigRevision},
     session_control::SessionControl,
 };
-use sage_acp_store::AdapterTurnCursor;
+use sage_acp_store::{AdapterTurnCursor, SendObservation};
 
 use super::mailbox::{Envelope, HostMailbox};
 use super::types::{HostCommand, HostReply};
 use super::*;
 use sage_test_support::test_wait::until;
 
-use crate::{
-    LiveRuntimePort,
-    process_driver::{DriverMailbox, ProcessLivePort},
-};
+use crate::process_driver::{DriverMailbox, ProcessLivePort};
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 type Gate = (mpsc::Sender<()>, mpsc::Receiver<()>);
@@ -73,7 +70,7 @@ impl FakeEngine {
     fn write(&mut self, name: &'static str) -> Result<PromptWrite, HostError> {
         self.step(name)?;
         let write = self.writes.pop_front();
-        Ok(write.unwrap_or_else(|| PromptWrite::Complete(turn())))
+        Ok(write.unwrap_or(PromptWrite::Complete))
     }
 }
 
@@ -156,20 +153,16 @@ impl RuntimeEngine for FakeEngine {
         self.write("retryPrompt")
     }
 
-    fn record_delivery_unknown(
+    fn observe_send(
         &mut self,
         _: &RuntimeOwner,
         _: &SageTurnId,
+        observation: SendObservation,
     ) -> Result<(), HostError> {
-        self.step("deliveryUnknown")
-    }
-
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        self.step("retryExhausted")
+        self.step(match observation {
+            SendObservation::ProcessLost => "retryExhausted",
+            _ => "deliveryUnknown",
+        })
     }
 
     fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
@@ -663,9 +656,8 @@ fn post_commit_cancel_begin_failure_retries_only_the_exact_begin_intent() {
 
 #[test]
 fn a_prompt_that_may_have_been_sent_is_never_sent_again() {
-    let other_turn = SageTurnId::parse("turn-other").unwrap();
-    let nothing = || PromptWrite::ZeroBytes(turn());
-    let possible = || PromptWrite::PossibleBytes(turn());
+    let nothing = PromptWrite::ZeroBytes;
+    let possible = PromptWrite::PossibleBytes;
     let all = [
         "preparePrompt",
         "dispatchPrompt",
@@ -687,31 +679,25 @@ fn a_prompt_that_may_have_been_sent_is_never_sent_again() {
             &all[..2],
         ),
         (
-            vec![possible()],
+            vec![possible],
             None,
             HostError::DeliveryUnknown,
             &possibly_sent[..],
         ),
         (
-            vec![possible()],
+            vec![possible],
             Some(("deliveryUnknown", HostError::RecoveryRequired)),
             HostError::DeliveryUnknown,
             &possibly_sent[..],
         ),
         (
-            vec![nothing()],
+            vec![nothing],
             Some(("retryPrompt", HostError::Unavailable)),
             HostError::Unavailable,
             &all[..3],
         ),
         (
-            vec![nothing(), PromptWrite::Complete(other_turn)],
-            None,
-            HostError::Intent,
-            &all[..3],
-        ),
-        (
-            vec![nothing(), nothing()],
+            vec![nothing, nothing],
             None,
             HostError::RetryExhausted,
             &all[..],

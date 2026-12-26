@@ -40,10 +40,9 @@ pub fn read_delegated_subthread_paged(
     let mut summary = delegated_subthread_in(&connection, query.project_id, query.child_chat_id)?
         .filter(|summary| summary.parent_chat_id == query.parent_chat_id)
         .ok_or(DelegationStoreError::NotFound)?;
-    let revision: i64 = connection.one(
+    let revision: i64 = connection.value(
         "SELECT projection_revision FROM chats WHERE project_id=?1 AND id=?2",
         child,
-        |row| row.get(0),
     )?;
     let after = match query.cursor {
         Some(cursor) => admit_cursor(&connection, &query, cursor, revision)?,
@@ -63,12 +62,11 @@ pub fn read_delegated_subthread_paged(
     events.truncate(MAX_EVENTS_PER_PAGE);
     let last_seq = events.last().map_or(after, |(seq, _)| *seq);
     let changed_files = if query.include_files {
-        connection.rows(
+        connection.values(
             "SELECT DISTINCT w.relative_path FROM acp_agent_file_writes w
              JOIN agent_sessions s ON s.id = w.session_id
              WHERE s.project_id=?1 AND s.chat_id=?2 ORDER BY w.relative_path ASC LIMIT 64",
             child,
-            |row| row.get(0),
         )?
     } else {
         Vec::new()
@@ -109,14 +107,13 @@ fn admit_cursor(
     revision: i64,
 ) -> Result<i64, DelegationStoreError> {
     let (cursor_revision, after) = decode_cursor(cursor)?;
-    let oldest: Option<i64> = connection.one(
+    let oldest: Option<i64> = connection.value(
         concat!(
             "SELECT MIN(i.rowid) FROM items i
              WHERE i.project_id=?1 AND i.chat_id=?2 AND i.origin='primary' AND ",
             sage_acp_store::visible_turn!("i.session_id", "i.turn_id")
         ),
         params![query.project_id, query.child_chat_id],
-        |row| row.get(0),
     )?;
     let before_oldest = oldest.map_or(0, |oldest| oldest.saturating_sub(1));
     if cursor_revision > revision || (after > 0 && after < before_oldest) {

@@ -7,7 +7,7 @@
 mod migrate;
 
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_core::text::clip_utf8;
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
@@ -118,7 +118,7 @@ pub struct PullRequestRecord {
 fn validate_chat_id(chat_id: &str) -> AppResult<&str> {
     let trimmed = chat_id.trim();
     if trimmed.is_empty() || trimmed.len() > 128 || trimmed.chars().any(char::is_control) {
-        return Err(AppError::InvalidRequest("invalid chat identifier".into()));
+        return refuse("invalid chat identifier");
     }
     Ok(trimmed)
 }
@@ -219,10 +219,9 @@ impl SettingsStore {
         }
         let connection = self.lock();
         let tx = connection.unchecked_transaction().db()?;
-        let current_max: i64 = tx.one(
+        let current_max: i64 = tx.value(
             "SELECT COALESCE(MAX(linked_at_ms), 0) FROM chat_pull_request_links",
             [],
-            |row| row.get(0),
         )?;
         let base = now_ms().max(current_max);
         let total = ordered_newest_first.len() as i64;
@@ -316,11 +315,8 @@ impl SettingsStore {
         F: FnMut(&str) -> AppResult<bool>,
     {
         let connection = self.lock();
-        let ids: Vec<String> = connection.rows(
-            "SELECT DISTINCT chat_id FROM chat_pull_request_links",
-            [],
-            |row| row.get(0),
-        )?;
+        let ids: Vec<String> =
+            connection.values("SELECT DISTINCT chat_id FROM chat_pull_request_links", [])?;
         for chat_id in ids {
             if !keep(&chat_id)? {
                 connection.run(

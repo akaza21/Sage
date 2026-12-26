@@ -1,10 +1,10 @@
 mod apps;
 mod archive;
+mod menu_item;
 mod now;
 mod page;
 mod page_menu;
 mod peek;
-mod project_menu;
 mod projects;
 mod provider_usage;
 mod quota_ring;

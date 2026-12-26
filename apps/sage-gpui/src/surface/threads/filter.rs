@@ -1,16 +1,19 @@
 use sage_acp_store::ListedThread;
+use sage_core::text_enum;
 
 use crate::ui::Status;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(in crate::surface) enum ThreadFilter {
-    #[default]
-    Open,
-    Inbox,
-    Running,
-    Interrupted,
-    Done,
-    All,
+text_enum! {
+    #[derive(Default)]
+    pub(in crate::surface) enum ThreadFilter {
+        #[default]
+        Open => "Open",
+        Inbox => "Inbox",
+        Running => "Running",
+        Interrupted => "Interrupted",
+        Done => "Done",
+        All => "All",
+    }
 }
 
 impl ThreadFilter {
@@ -22,32 +25,6 @@ impl ThreadFilter {
         Self::Done,
         Self::All,
     ];
-
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::Open => "Open",
-            Self::Inbox => "Inbox",
-            Self::Running => "Running",
-            Self::Interrupted => "Interrupted",
-            Self::Done => "Done",
-            Self::All => "All",
-        }
-    }
-
-    pub(super) fn from_label(label: &str) -> Option<Self> {
-        Self::EACH.into_iter().find(|each| each.label() == label)
-    }
-
-    pub(super) const fn selector(self) -> &'static str {
-        match self {
-            Self::Open => "threads-filter-open",
-            Self::Inbox => "threads-filter-inbox",
-            Self::Running => "threads-filter-running",
-            Self::Interrupted => "threads-filter-interrupted",
-            Self::Done => "threads-filter-done",
-            Self::All => "threads-filter-all",
-        }
-    }
 
     pub(in crate::surface) fn shows(self, status: Option<Status>) -> bool {
         match self {

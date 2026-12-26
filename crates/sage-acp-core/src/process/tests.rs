@@ -9,7 +9,6 @@ use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
 use sage_project::ProjectRootAuthority;
 
-use super::supervisor::LaunchFailureTracker;
 use super::*;
 
 #[cfg(not(windows))]
@@ -117,25 +116,6 @@ fn cooperative_wsl_supervisor_rejects_windows_tree_requirement_before_artifact_a
     );
     assert_eq!(pool.usage(), (0, 0));
     assert!(!missing.exists());
-}
-
-#[test]
-fn launch_zero_proof_requires_observation_and_is_exactly_once() {
-    let mut pre_spawn = LaunchFailureTracker::pre_spawn(41);
-    assert_eq!(pre_spawn.take_zero_token().unwrap().runtime_epoch(), 41);
-    assert!(pre_spawn.take_zero_token().is_none());
-
-    let mut cleaned_child = LaunchFailureTracker::child_created(42);
-    assert!(cleaned_child.take_zero_token().is_none());
-    cleaned_child.confirm_zero();
-    assert_eq!(cleaned_child.take_zero_token().unwrap().runtime_epoch(), 42);
-    assert!(cleaned_child.take_zero_token().is_none());
-
-    for error in [LaunchError::ContainmentFailure, LaunchError::Deadline] {
-        let mut unknown = LaunchFailureTracker::child_created(91);
-        assert_eq!(unknown.finish_zero(Err(error)).err(), Some(error));
-        assert!(unknown.take_zero_token().is_none());
-    }
 }
 
 #[test]
@@ -290,8 +270,8 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
         assert!(output.len() <= 4096);
     }
     assert!(matches!(
-        control.wait(),
-        Ok(TreeExit::Exited { code: Some(0) })
+        control.wait_zero(),
+        Ok((TreeExit::Exited { code: Some(0) }, _))
     ));
     let script = sage_core::win32_path::simplified(
         &canonical

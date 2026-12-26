@@ -1,6 +1,7 @@
 use super::{
     AcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
     adapter_batch::apply_adapter_inbound_batch_in, collect_provider_turn_spends, commit_batch,
+    rows::Rows,
 };
 
 pub struct DatabaseAcpStore {
@@ -179,7 +180,7 @@ fn collect_terminal_text_items(
     connection: &rusqlite::Connection,
     command: &super::AdapterInboundBatchCommand,
 ) -> Vec<sage_db::chat_search_index::IndexedChatItem> {
-    use rusqlite::{OptionalExtension, params};
+    use rusqlite::params;
     use sage_acp_protocol::intent::NormalizedPayload;
 
     let mut out = Vec::new();
@@ -198,7 +199,7 @@ fn collect_terminal_text_items(
             _ => continue,
         };
         let row: Option<(String, i64, i64)> = connection
-            .query_row(
+            .maybe(
                 "SELECT id, created_at, ordinal FROM items
                  WHERE session_id=?1 AND runtime_epoch=?2 AND external_item_id=?3 LIMIT 1",
                 params![
@@ -206,9 +207,7 @@ fn collect_terminal_text_items(
                     item.owner.runtime_epoch.get() as i64,
                     item.external_item_id.as_str(),
                 ],
-                |r| r.try_into(),
             )
-            .optional()
             .ok()
             .flatten();
         if let Some((item_id, created_at, ordinal)) = row {

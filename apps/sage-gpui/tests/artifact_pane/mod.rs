@@ -19,7 +19,7 @@ pub(crate) fn save_artifact(saved: &ProjectWithChat, id: &str, kind: ArtifactKin
         title: id.into(),
         kind,
         language: None,
-        summary: String::new(),
+        summary: id.into(),
         content: content.into(),
         actionable: false,
         now_ms: 1000,

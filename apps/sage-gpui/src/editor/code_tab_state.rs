@@ -5,9 +5,7 @@ use std::rc::Rc;
 
 use gpui::{App, Context, Div, Entity, Window, prelude::*};
 use gpui_component::Rope;
-use gpui_component::input::{
-    EditorState, MoveDown, MovePageDown, MovePageUp, MoveUp, Redo, RopeExt as _, Undo,
-};
+use gpui_component::input::{EditorState, MoveDown, MovePageDown, MovePageUp, MoveUp, Redo, Undo};
 
 use crate::state::ActiveOverlay;
 

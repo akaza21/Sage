@@ -1,4 +1,5 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use crate::store::rows::Rows;
+use rusqlite::{Transaction, params};
 
 use sage_acp_protocol::{
     contract::{ProjectionRevision, RuntimeEpoch},
@@ -34,7 +35,7 @@ pub(super) fn verify_owner(
     transaction: &Transaction<'_>,
     owner: &AdapterStoreOwner,
 ) -> Result<(), StoreError> {
-    let valid: bool = transaction.query_row(
+    let valid: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM turns t
          JOIN agent_sessions s ON s.id=t.session_id
          JOIN session_runtime_epochs e ON e.session_id=t.session_id
@@ -47,7 +48,6 @@ pub(super) fn verify_owner(
             owner.binding_digest,
             owner.external_session_id.as_str()
         ],
-        |row| row.get(0),
     )?;
     require(valid, "adapterBatchOwner")
 }
@@ -83,7 +83,7 @@ pub(super) fn current_projection(
     owner: &AdapterStoreOwner,
 ) -> Result<ProjectionRevision, StoreError> {
     let value: i64 = transaction
-        .query_row(
+        .maybe(
             "SELECT projection_revision FROM agent_sessions
              WHERE project_id=?1 AND chat_id=?2 AND id=?3",
             params![
@@ -91,9 +91,7 @@ pub(super) fn current_projection(
                 owner.owner.chat_id.as_str(),
                 owner.owner.session_id.as_str()
             ],
-            |row| row.get(0),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("adapterBatchOwner"))?;
     projection_from_i64(value)
 }
@@ -103,7 +101,7 @@ pub(super) fn has_durable_user_cancel_intent(
     owner: &AdapterStoreOwner,
 ) -> Result<bool, StoreError> {
     transaction
-        .query_row(
+        .one(
             "SELECT EXISTS(
                 SELECT 1 FROM turns
                 WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND id=?4 AND runtime_epoch=?5
@@ -115,7 +113,6 @@ pub(super) fn has_durable_user_cancel_intent(
                   )
             )",
             turn_params![owner],
-            |row| row.get(0),
         )
         .map_err(Into::into)
 }

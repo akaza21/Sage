@@ -1,9 +1,6 @@
 use std::sync::Arc;
 
-use crate::{
-    bindings::runtime::NativeRuntime,
-    service::{HarnessTurnAccess, load_intent_snapshot, session::PreparedActivation},
-};
+use crate::service::{HarnessTurnAccess, load_intent_snapshot, session::PreparedActivation};
 use sage_acp_core::{IntentSnapshot, NativeResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{
@@ -94,7 +91,7 @@ pub(crate) struct AbortedStart {
 }
 
 pub(super) type CodexProcess =
-    ProcessOf<NativeRuntime, NativeResourceMapper, CodexStdin, RunnerControl>;
+    ProcessOf<sage_acp_core::NativeRuntime, NativeResourceMapper, CodexStdin, RunnerControl>;
 pub(super) type CodexActivationDriver = ActivationProcessDriver<CodexProcess>;
 
 pub(in crate::service) struct LiveHostRecovery {

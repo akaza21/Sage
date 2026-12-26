@@ -36,6 +36,7 @@ pub(crate) mod new_session;
 mod open_requests;
 mod passwords;
 mod preferences;
+mod project_switch;
 mod quota_and_activity;
 mod repo_state;
 mod sent_pictures;
@@ -76,7 +77,7 @@ use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
 use sage_resource_monitor::{ResourceMonitor, ResourceSnapshot};
 use sage_terminal::TerminalSessionPort;
-use sage_workbench_store::{SettingsStore, SideChatStore, WorkbenchStore};
+use sage_workbench_store::{SettingsStore, WorkbenchStore};
 use tokio::sync::broadcast;
 
 pub use passwords::{
@@ -238,7 +239,7 @@ impl BackendRuntime {
                 storage_limits: StorageLimits::production(),
             },
         )?;
-        let _ = database.purge_side_chats();
+        let _ = sage_workbench_store::purge_side_chats(&database);
         sage_workbench_store::cleanup_empty_private_chats(&database);
         let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;
         if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
@@ -322,11 +323,7 @@ impl BackendRuntime {
             chat_page_load_delay_ms: AtomicU64::new(0),
             events,
         });
-        let (cmd_events, goal_events, weak) = (
-            inner.events.clone(),
-            inner.events.clone(),
-            Arc::downgrade(&inner),
-        );
+        let weak = Arc::downgrade(&inner);
         inner.acp.set_quota_changed_listener(Arc::new(move || {
             if let Some(rt) = weak.upgrade()
                 && let Ok(summary) = rt.acp.provider_usage()
@@ -334,13 +331,15 @@ impl BackendRuntime {
                 let _ = rt.events.send(BackendEvent::QuotaUpdated(summary));
             }
         }));
-        inner.acp.set_goal_notice_sink(Arc::new(move |ev| {
+        let goal_events = inner.events.clone();
+        inner.acp.set_goal_notice_sink(Arc::new(move |owner| {
             let _ = goal_events.send(BackendEvent::ProjectionChanged {
-                project_id: ev.sage_project_id.as_str().to_owned(),
-                chat_id: ev.sage_chat_id.as_str().to_owned(),
+                project_id: owner.project_id.as_str().to_owned(),
+                chat_id: owner.chat_id.as_str().to_owned(),
             });
         }));
-        inner.acp.set_commands_notice_sink(Arc::new(move |_| {
+        let cmd_events = inner.events.clone();
+        inner.acp.set_commands_notice_sink(Arc::new(move |_owner| {
             let _ = cmd_events.send(BackendEvent::CommandsChanged);
         }));
         turn_access::install_harness_turn_access(&inner);

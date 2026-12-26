@@ -3,19 +3,19 @@
 //! exact update command with Copy, `"Re-check"`, and `"Settings"` drawer link.
 
 use gpui::{
-    AnyElement, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, Div, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 
+use super::ComposerView;
 use crate::agent::error_banner::render_sign_in_button;
 use crate::settings::{HarnessCardState, classify_harness_readiness};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::copy_and_toast;
-use crate::ui::ghost_icon_button;
+use crate::ui::{Named as _, copy_and_toast, ghost_icon_button, picks, tinted_icon, words};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutdatedHarnessPrompt {
@@ -65,15 +65,27 @@ pub(super) fn render_outdated_harness_banner(
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
-    let hid = prompt.harness_id.clone();
-    let dbg_root = format!("outdated-harness-banner-{slot_tag}-{hid}");
-    let recheck_st = state.clone();
-    let settings_st = state.clone();
-    let copy_st = state.clone();
-    let cmd_chip = prompt.update_command.as_ref().map(|cmd| {
-        let cmd_text = cmd.clone();
-        let copy_cmd = cmd.clone();
-        let dbg_copy = format!("outdated-harness-copy-{slot_tag}-{hid}");
+    let id = format!("{slot_tag}-{}", prompt.harness_id);
+    let button = |name: &str, icon: IconName, label: &'static str| {
+        let selector = format!("outdated-harness-{name}-{id}");
+        Button::new(SharedString::from(format!("outdated-{name}-{id}")))
+            .debug_selector(move || selector.clone())
+            .icon(icon)
+            .label(label)
+            .ghost()
+            .xsmall()
+            .compact()
+    };
+    let recheck = button("recheck", IconName::RefreshCw, "Re-check")
+        .on_click(picks(state, |s, _, _| {
+            s.runtime.spawn_refresh_harnesses_and_caches()
+        }));
+    let settings = button("settings", IconName::Settings, "Settings")
+        .on_click(picks(state, |s, _, cx| {
+            s.open_settings_section(SettingsSection::Harnesses, cx)
+        }));
+    let command = prompt.update_command.clone().map(|command| {
+        let (state, copied) = (state.clone(), command.clone());
         h_flex()
             .gap(px(6.0))
             .items_center()
@@ -84,37 +96,20 @@ pub(super) fn render_outdated_harness_banner(
             .border_1()
             .border_color(palette.hairline)
             .child(
-                div()
+                words(11.0, palette.text_primary, command)
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .font_family(MONO_FONT_FAMILY)
-                    .text_size(px(11.0))
-                    .text_color(palette.text_primary)
-                    .child(cmd_text),
+                    .font_family(MONO_FONT_FAMILY),
             )
             .child(
-                Button::new(SharedString::from(format!(
-                    "outdated-copy-{slot_tag}-{hid}"
-                )))
-                .debug_selector(move || dbg_copy.clone())
-                .icon(IconName::Copy)
-                .label("Copy")
-                .ghost()
-                .xsmall()
-                .compact()
-                .on_click(move |_, _, cx| {
-                    copy_and_toast(&copy_st, copy_cmd.clone(), "Copied update command", cx);
+                button("copy", IconName::Copy, "Copy").on_click(move |_, _, cx| {
+                    copy_and_toast(&state, copied.clone(), "Copied update command", cx);
                 }),
             )
     });
-    let dbg_recheck = format!("outdated-harness-recheck-{slot_tag}-{hid}");
-    let dbg_settings = format!("outdated-harness-settings-{slot_tag}-{hid}");
     v_flex()
-        .id(SharedString::from(format!(
-            "outdated-banner-{slot_tag}-{hid}"
-        )))
-        .debug_selector(move || dbg_root.clone())
+        .named(format!("outdated-harness-banner-{id}"))
         .mb(px(6.0))
         .px(px(10.0))
         .py(px(8.0))
@@ -127,60 +122,22 @@ pub(super) fn render_outdated_harness_banner(
             h_flex()
                 .gap(px(7.0))
                 .items_center()
+                .child(tinted_icon(IconName::TriangleAlert, 13.0, palette.warning).flex_shrink_0())
                 .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(px(13.0))
-                        .flex_shrink_0()
-                        .text_color(palette.warning),
-                )
-                .child(
-                    div()
+                    words(12.0, palette.text_primary, prompt.headline.clone())
                         .flex_1()
                         .min_w_0()
                         .whitespace_normal()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_primary)
-                        .child(prompt.headline.clone()),
+                        .font_medium(),
                 ),
         )
-        .when_some(cmd_chip, |col, chip| col.child(chip))
+        .children(command)
         .child(
             h_flex()
                 .gap(px(6.0))
                 .items_center()
-                .child(
-                    Button::new(SharedString::from(format!(
-                        "outdated-recheck-{slot_tag}-{hid}"
-                    )))
-                    .debug_selector(move || dbg_recheck.clone())
-                    .icon(IconName::RefreshCw)
-                    .label("Re-check")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .on_click(move |_, _, cx| {
-                        recheck_st.update(cx, |s, _| {
-                            s.runtime.spawn_refresh_harnesses_and_caches();
-                        });
-                    }),
-                )
-                .child(
-                    Button::new(SharedString::from(format!(
-                        "outdated-settings-{slot_tag}-{hid}"
-                    )))
-                    .debug_selector(move || dbg_settings.clone())
-                    .icon(IconName::Settings)
-                    .label("Settings")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .on_click(move |_, _, cx| {
-                        settings_st.update(cx, |s, cx| {
-                            s.open_settings_section(SettingsSection::Harnesses, cx);
-                        });
-                    }),
-                ),
+                .child(recheck)
+                .child(settings),
         )
         .into_any_element()
 }
@@ -205,100 +162,67 @@ pub(super) fn render_send_error_banner(
             palette,
         )
     });
-    let dismiss_st = state.clone();
-    let dismiss_key = chat_key.to_owned();
-    let dbg_root = format!("send-error-banner-{slot_tag}");
-    let banner = h_flex()
-        .id(SharedString::from(format!("comp-send-err-{slot_tag}")))
-        .debug_selector(move || dbg_root.clone())
-        .mb(px(6.0))
-        .px(px(10.0))
-        .py(px(6.0))
-        .gap(px(7.0))
-        .items_center()
-        .rounded(px(8.0))
-        .bg(palette.danger_surface)
-        .border_1()
-        .border_color(palette.danger)
-        .child(
-            Icon::new(IconName::CircleAlert)
-                .size(px(13.0))
-                .flex_shrink_0()
-                .text_color(palette.danger),
+    let dismissed = chat_key.to_owned();
+    let banner = message_row(
+        tinted_icon(IconName::CircleAlert, 13.0, palette.danger),
+        words(11.5, palette.text_primary, error),
+        palette.danger,
+    )
+    .named(format!("send-error-banner-{slot_tag}"))
+    .py(px(6.0))
+    .bg(palette.danger_surface)
+    .children(sign_in)
+    .child(
+        ghost_icon_button(
+            format!("comp-send-err-x-{slot_tag}"),
+            IconName::Close,
+            "Dismiss error",
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .whitespace_normal()
-                .text_size(px(11.5))
-                .text_color(palette.text_primary)
-                .child(error),
-        )
-        .children(sign_in)
-        .child(
-            ghost_icon_button(
-                format!("comp-send-err-x-{slot_tag}"),
-                IconName::Close,
-                "Dismiss error",
-            )
-            .on_click(move |_, _, cx| {
-                let key = dismiss_key.clone();
-                dismiss_st.update(cx, |s, cx| {
-                    s.last_send_errors.remove(&key);
-                    cx.notify();
-                });
-            }),
-        )
-        .into_any_element();
-    Some(banner)
+        .on_click(picks(state, move |s, _, cx| {
+            s.last_send_errors.remove(&dismissed);
+            cx.notify();
+        })),
+    );
+    Some(banner.into_any_element())
 }
 
-pub(super) fn render_notice(msg: impl Into<SharedString>, palette: &SagePalette) -> Div {
+fn message_row(icon: Icon, text: Div, border: Hsla) -> Div {
     h_flex()
         .mb(px(6.0))
         .px(px(10.0))
-        .py(px(5.0))
         .gap(px(7.0))
         .items_center()
         .rounded(px(8.0))
-        .bg(palette.surface_elevated)
         .border_1()
-        .border_color(palette.hairline_strong)
-        .child(
-            Icon::new(IconName::Info)
-                .size(px(12.5))
-                .flex_shrink_0()
-                .text_color(palette.text_muted),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .whitespace_normal()
-                .text_size(px(11.5))
-                .text_color(palette.text_secondary)
-                .child(msg.into()),
-        )
+        .border_color(border)
+        .child(icon.flex_shrink_0())
+        .child(text.flex_1().min_w_0().whitespace_normal())
+}
+
+pub(super) fn render_notice(msg: impl Into<SharedString>, palette: &SagePalette) -> Div {
+    message_row(
+        tinted_icon(IconName::Info, 12.5, palette.text_muted),
+        words(11.5, palette.text_secondary, msg.into()),
+        palette.hairline_strong,
+    )
+    .py(px(5.0))
+    .bg(palette.surface_elevated)
 }
 
 pub(super) fn render_access_notice_banner(
     msg: String,
     slot_tag: &str,
-    composer: &Entity<super::ComposerView>,
+    composer: &Entity<ComposerView>,
     palette: &SagePalette,
-) -> AnyElement {
-    let dismiss_c = composer.clone();
-    render_notice(msg, palette)
-        .child(
-            ghost_icon_button(
-                format!("comp-acc-notice-x-{slot_tag}"),
-                IconName::Close,
-                "Dismiss notice",
-            )
-            .on_click(move |_, _, cx| {
-                dismiss_c.update(cx, |c, cx| c.dismiss_access_change_notice(cx));
-            }),
+) -> Div {
+    render_notice(msg, palette).child(
+        ghost_icon_button(
+            format!("comp-acc-notice-x-{slot_tag}"),
+            IconName::Close,
+            "Dismiss notice",
         )
-        .into_any_element()
+        .on_click(picks(composer, |c, _, cx| {
+            c.dismiss_access_change_notice(cx)
+        })),
+    )
 }

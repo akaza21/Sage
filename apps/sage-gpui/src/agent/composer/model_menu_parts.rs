@@ -1,19 +1,22 @@
 //! Empty-state readiness actions and effort/manage footer bars for the cascading model menu.
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessDefinition;
 
 use super::model_menu::{EFFORT_ORDER, MANAGE_ORDER};
 use super::{ComposerView, ModelFlyout};
 use crate::popover::popover_menu_row_shell;
+use crate::settings::ModelMenuEmptyState;
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, copy_and_toast, ghost_icon_button, picks};
+use crate::ui::{
+    KeyboardStop as _, Named as _, copy_and_toast, ghost_icon_button, picks, tinted_icon, words,
+};
 
 pub(super) fn on_enter<V: 'static>(
     view: &Entity<V>,
@@ -40,9 +43,10 @@ pub(super) fn cap_effort(raw: &str) -> String {
         return "Extra".to_owned();
     }
     let mut ch = raw.chars();
-    ch.next()
-        .map(|c| format!("{}{}", c.to_uppercase(), ch.as_str()))
-        .unwrap_or_else(|| "Auto".to_owned())
+    let Some(first) = ch.next() else {
+        return "Auto".to_owned();
+    };
+    first.to_uppercase().chain(ch).collect()
 }
 
 pub(super) fn render_model_empty_state(
@@ -56,15 +60,9 @@ pub(super) fn render_model_empty_state(
     let hover = menu_row_hover(palette);
     let harness_full = selected_harness.map_or("Harness", |h| h.name.as_str());
     let hid_cur = selected_harness.map_or("", |h| h.id.as_str());
-    let empty_state =
-        crate::settings::ModelMenuEmptyState::classify(selected_harness, models_loading);
-    let is_checking = empty_state == crate::settings::ModelMenuEmptyState::Checking;
-    let message = div()
-        .text_size(px(12.0))
-        .whitespace_normal()
-        .text_color(palette.text_muted)
-        .child(empty_state.message(harness_full));
-
+    let empty_state = ModelMenuEmptyState::classify(selected_harness, models_loading);
+    let is_checking = empty_state == ModelMenuEmptyState::Checking;
+    let message = words(12.0, palette.text_muted, empty_state.message(harness_full));
     let spinner = is_checking.then(|| {
         crate::loading::render_spinner(
             SharedString::from(format!("model-check-spinner-{slot_tag}")),
@@ -80,23 +78,20 @@ pub(super) fn render_model_empty_state(
             .gap(px(6.0))
             .items_center()
             .children(spinner)
-            .child(message.min_w_0()),
+            .child(message.whitespace_normal().min_w_0()),
     );
     let quiet = |id: &str, label: &'static str, color| {
-        div()
-            .id(SharedString::from(format!("{id}-{slot_tag}")))
+        words(11.0, color, label)
+            .named(format!("{id}-{slot_tag}"))
             .px(px(8.0))
             .py(px(4.0))
             .rounded(px(6.0))
             .bg(palette.fill_soft)
-            .text_size(px(11.0))
-            .text_color(color)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .menu_stop(label, palette)
-            .child(label)
     };
-    if empty_state == crate::settings::ModelMenuEmptyState::NotInstalled {
+    if empty_state == ModelMenuEmptyState::NotInstalled {
         let install = selected_harness.and_then(|h| h.install_command.clone());
         let install = install.map(|command| {
             quiet("m-copy-inst", "Copy install", palette.text_primary).on_click(picks(
@@ -121,7 +116,7 @@ pub(super) fn render_model_empty_state(
                 .children(install)
                 .child(locate),
         );
-    } else if empty_state == crate::settings::ModelMenuEmptyState::NeedsSignIn {
+    } else if empty_state == ModelMenuEmptyState::NeedsSignIn {
         let id = hid_cur.to_owned();
         let button = empty_state_button(
             format!("m-signin-{slot_tag}"),
@@ -133,7 +128,7 @@ pub(super) fn render_model_empty_state(
             c.state
                 .update(cx, |s, cx| s.start_harness_sign_in_async(id.clone(), cx));
         })));
-    } else if empty_state == crate::settings::ModelMenuEmptyState::DefaultModel
+    } else if empty_state == ModelMenuEmptyState::DefaultModel
         && let Some(chat_key) = can_pick_for_chat
     {
         let chat_key = chat_key.to_owned();
@@ -170,32 +165,22 @@ pub(super) fn model_menu_row(
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let label = label.into();
-    let selector = id.clone();
     let slot = h_flex().w(px(14.0)).justify_center().flex_shrink_0();
     let slot = match mark {
         RowMark::NoSlot => None,
         RowMark::None => Some(slot),
         RowMark::Dot => Some(slot.child(div().size(px(5.0)).rounded_full().bg(palette.accent))),
         RowMark::Model => {
-            let icon = Icon::new(AssetIcon::Sparkles).size(px(14.0));
-            Some(slot.child(icon.text_color(palette.text_muted)))
+            Some(slot.child(tinted_icon(AssetIcon::Sparkles, 14.0, palette.text_muted)))
         }
     };
-    popover_menu_row_shell(SharedString::from(id), palette)
-        .debug_selector(move || selector.clone())
+    popover_menu_row_shell(SharedString::from(id.clone()), palette)
+        .debug_selector(move || id.clone())
         .rounded(px(8.0))
         .menu_stop(label.clone(), palette)
         .tab_index(order)
         .children(slot)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(color)
-                .child(label),
-        )
+        .child(words(12.5, color, label).flex_1().min_w_0().truncate())
 }
 
 pub(super) fn chosen_row(
@@ -203,26 +188,20 @@ pub(super) fn chosen_row(
     check_selector: String,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let check = Icon::new(IconName::Check).size(px(13.0));
+    let check = tinted_icon(IconName::Check, 13.0, palette.text_muted);
     row.bg(palette.row_selected)
-        .font_weight(FontWeight::MEDIUM)
-        .child(
-            div()
-                .debug_selector(move || check_selector.clone())
-                .child(check.text_color(palette.text_muted)),
-        )
+        .font_medium()
+        .child(div().named(check_selector).child(check))
 }
 
 pub(super) fn opens_more(palette: &SagePalette) -> Icon {
-    Icon::new(IconName::ChevronRight)
-        .size(px(12.0))
-        .text_color(palette.text_dim)
+    tinted_icon(IconName::ChevronRight, 12.0, palette.text_dim)
 }
 
 fn empty_state_button(id: String, label: String, palette: &SagePalette) -> Stateful<Div> {
     let hover = palette.accent_hover;
-    div()
-        .id(SharedString::from(id))
+    words(11.5, palette.text_inverse, label.clone())
+        .named(id)
         .mx(px(8.0))
         .mb(px(4.0))
         .self_start()
@@ -230,12 +209,9 @@ fn empty_state_button(id: String, label: String, palette: &SagePalette) -> State
         .py(px(4.0))
         .rounded(px(6.0))
         .bg(palette.accent)
-        .text_size(px(11.5))
-        .text_color(palette.text_inverse)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .menu_stop(label.clone(), palette)
-        .child(label)
+        .menu_stop(label, palette)
 }
 
 pub(super) fn render_effort_bar(
@@ -284,12 +260,7 @@ pub(super) fn render_effort_bar(
                     c.set_model_flyout(next, false, cx);
                 }))
             })
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(effort_label),
-            )
+            .child(words(12.0, palette.text_muted, effort_label))
             .when(supports_effort, |d| d.child(opens_more(palette))),
         )
         .into_any_element()
@@ -305,7 +276,7 @@ pub(super) fn render_manage_bar(
     let hover = menu_row_hover(palette);
     let harness_id = hid_cur.to_owned();
     h_flex()
-        .id(SharedString::from(format!("m-manage-bar-{slot_tag}")))
+        .named(format!("m-manage-bar-{slot_tag}"))
         .p(px(6.0))
         .gap(px(4.0))
         .items_center()
@@ -318,7 +289,7 @@ pub(super) fn render_manage_bar(
         })
         .child(
             h_flex()
-                .id(SharedString::from(format!("m-manage-{slot_tag}")))
+                .named(format!("m-manage-{slot_tag}"))
                 .flex_1()
                 .h(px(28.0))
                 .px(px(8.0))
@@ -331,12 +302,7 @@ pub(super) fn render_manage_bar(
                 .tab_index(MANAGE_ORDER)
                 .on_click(picks(composer, ComposerView::manage_harnesses))
                 .child(div().w(px(14.0)).flex_shrink_0())
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child("Manage harnesses…"),
-                ),
+                .child(words(12.0, palette.text_muted, "Manage harnesses…")),
         )
         .child(
             ghost_icon_button(
@@ -355,4 +321,12 @@ pub(super) fn render_manage_bar(
             })),
         )
         .into_any_element()
+}
+
+pub(super) fn text_when(is_on: bool, palette: &SagePalette) -> Hsla {
+    if is_on {
+        palette.text_primary
+    } else {
+        palette.text_body
+    }
 }

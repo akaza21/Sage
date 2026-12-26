@@ -203,10 +203,10 @@ fn build_headline(
 
 fn is_error_envelope(value: &Value, http_status: Option<u16>) -> bool {
     http_status.is_some()
-        || value.get("error").is_some()
-        || value.get("type").and_then(Value::as_str) == Some("error")
-        || value.get("statusCode").is_some()
-        || value.get("detail").is_some()
+        || ["error", "statusCode", "detail"]
+            .iter()
+            .any(|name| value.get(name).is_some())
+        || value["type"] == "error"
 }
 
 fn extract_payload(trimmed: &str) -> ExtractedPayload {
@@ -232,30 +232,21 @@ fn unwrap_json_error(value: &Value, depth: u8, out: &mut ExtractedPayload) {
     if depth >= 4 {
         return;
     }
-    if let Some(status) = value
-        .get("status")
-        .or_else(|| value.get("statusCode"))
+    let field = |names: &[&str]| names.iter().find_map(|name| value.get(name));
+    let text = |names| {
+        let text = field(names).and_then(Value::as_str).map(str::trim);
+        text.filter(|text| !text.is_empty())
+    };
+    let status = field(&["status", "statusCode"])
         .and_then(Value::as_u64)
-        .and_then(|n| u16::try_from(n).ok())
-        .filter(|n| (400..=599).contains(n))
-    {
-        out.http_status.get_or_insert(status);
-    }
-    if let Some(code) = value
-        .get("code")
-        .or_else(|| value.get("type"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "error")
-    {
+        .and_then(|status| u16::try_from(status).ok());
+    out.http_status = out
+        .http_status
+        .or(status.filter(|status| (400..=599).contains(status)));
+    if let Some(code) = text(&["code", "type"]).filter(|code| *code != "error") {
         out.code = Some(code.to_owned());
     }
-    if let Some(msg) = value
-        .get("message")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(msg) = text(&["message"]) {
         if let Some(idx) = msg.find('{')
             && let Ok(nested) = serde_json::from_str::<Value>(&msg[idx..])
         {
@@ -275,15 +266,10 @@ fn unwrap_json_error(value: &Value, depth: u8, out: &mut ExtractedPayload) {
 }
 
 fn find_http_status(text: &str) -> Option<u16> {
-    for token in text.split(|ch: char| !ch.is_ascii_digit()) {
-        if token.len() == 3
-            && let Ok(code) = token.parse::<u16>()
-            && (400..=599).contains(&code)
-        {
-            return Some(code);
-        }
-    }
-    None
+    text.split(|ch: char| !ch.is_ascii_digit())
+        .filter(|token| token.len() == 3)
+        .filter_map(|token| token.parse().ok())
+        .find(|code| (400..=599).contains(code))
 }
 
 fn first_clean_sentence(msg: &str) -> String {

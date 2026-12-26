@@ -5,7 +5,7 @@ use gpui::Context;
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason, ModelOption};
 use sage_domain::project::AgentRailChat;
 use sage_repo_state::RefreshReason;
-use sage_workbench_store::{NewChatDefaults, SideChatStore as _};
+use sage_workbench_store::{NewChatDefaults, main_chat_of};
 
 use super::{DRAFT_CHAT_KEY, WorkbenchState};
 
@@ -157,7 +157,7 @@ impl WorkbenchState {
     }
 
     pub(super) fn belongs_to_a_thread(&self, project_id: &str, chat_id: &str) -> bool {
-        let main_chat = self.runtime.database().main_chat_of(project_id, chat_id);
+        let main_chat = main_chat_of(self.runtime.database(), project_id, chat_id);
         !matches!(main_chat, Ok(None))
     }
 
@@ -238,11 +238,12 @@ impl WorkbenchState {
             return;
         }
         let from_draft = self.active_chat_id.is_none() || self.holds_unsent_content(DRAFT_CHAT_KEY);
+        let tabs = self.browser_tabs_of_draft();
         match self.runtime.create_private_chat() {
             Ok(chat_id) => {
                 self.subagent_stack.clear();
                 self.return_thread = None;
-                let created = self.finish_created_chat(from_draft, chat_id, cx);
+                let created = self.finish_created_chat(from_draft, tabs, chat_id, cx);
                 self.apply_new_chat_defaults_to_chat(&created, cx);
                 self.request_composer_focus();
             }
@@ -306,6 +307,7 @@ impl WorkbenchState {
                         .settings()
                         .clear_agent_chat_split(target_project_id);
                     self.split_chats = None;
+                    self.move_browser_tabs(&cid, &cid, target_project_id);
                     self.chat_pages.remove(&cid);
                     self.reload_bootstrap_selecting(Some(cid.clone()));
                     if self.active_project.as_ref().map(|p| p.id.as_str())

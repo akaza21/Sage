@@ -1,5 +1,5 @@
 use rusqlite::{Transaction, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
@@ -62,9 +62,7 @@ impl SettingsStore {
         if !(MIN_WINDOW_WIDTH..=MAX_WINDOW_DIM).contains(&width)
             || !(MIN_WINDOW_HEIGHT..=MAX_WINDOW_DIM).contains(&height)
         {
-            return Err(AppError::InvalidRequest(
-                "window placement dimensions are out of range".into(),
-            ));
+            return refuse("window placement dimensions are out of range");
         }
         ROW.save(&self.lock(), params![x, y, width, height, maximized])
     }

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use crate::{
     ActiveDispatch, AdapterPump, AdapterPumpError, CoordinatorActivationHandoff,
     IdleActivationParts, JournalHandle, PrepareRecovery, ProjectIntentAuthority,
-    ProjectionPublisher, RecoveryActivationParts, SendCoordinator, SessionPumpIntent,
-    SqliteAdapterBatchJournal, TeardownActivationParts,
+    ProjectionPublisher, SendCoordinator, SessionPumpIntent, SqliteAdapterBatchJournal,
+    StoppedActivationParts,
 };
 use sage_acp_core::IncrementalFrameDecoder;
 use sage_acp_core::{ActiveTurnIntent, HarnessAdapter};
@@ -194,12 +194,6 @@ impl<H: HarnessProcess> PreparedActivationTurn<H> {
 }
 
 pub struct ActivationZeroProcessHandoff<H: HarnessProcess, J = CoordinatorActivationJournal> {
-    pub parts: TeardownActivationParts<H::Adapter, J, H::Resources>,
-    pub proof: ZeroProofOf<H>,
-}
-
-pub struct ActivationProjectionRecoveryHandoff<H: HarnessProcess, J = CoordinatorActivationJournal>
-{
-    pub parts: RecoveryActivationParts<H::Adapter, J, H::Resources>,
+    pub parts: StoppedActivationParts<H::Adapter, J, H::Resources>,
     pub proof: ZeroProofOf<H>,
 }

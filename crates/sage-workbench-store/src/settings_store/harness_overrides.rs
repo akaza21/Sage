@@ -1,7 +1,7 @@
 use std::path::{Component, Path};
 
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
@@ -56,16 +56,12 @@ impl SettingsStore {
             return read_overrides(&connection);
         }
 
-        let exists: bool = connection.one(
+        let exists: bool = connection.value(
             "SELECT EXISTS(SELECT 1 FROM harness_overrides WHERE harness_id = ?1)",
             params![id],
-            |row| row.get(0),
         )?;
         if !exists {
-            let count: i64 =
-                connection.one("SELECT COUNT(*) FROM harness_overrides", [], |row| {
-                    row.get(0)
-                })?;
+            let count: i64 = connection.value("SELECT COUNT(*) FROM harness_overrides", [])?;
             if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_HARNESS_OVERRIDES {
                 return Err(AppError::ResourceLimit(format!(
                     "at most {MAX_HARNESS_OVERRIDES} harness overrides are allowed"
@@ -105,13 +101,13 @@ fn read_overrides(connection: &Connection) -> AppResult<Vec<HarnessOverride>> {
 fn validate_harness_id(raw: &str) -> AppResult<&str> {
     let id = raw.trim();
     if id.is_empty() || id.len() > MAX_HARNESS_ID_BYTES {
-        return Err(AppError::InvalidRequest("invalid harness id".into()));
+        return refuse("invalid harness id");
     }
     if !id
         .bytes()
         .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
     {
-        return Err(AppError::InvalidRequest("invalid harness id".into()));
+        return refuse("invalid harness id");
     }
     Ok(id)
 }
@@ -125,14 +121,14 @@ fn normalize_optional_path(raw: Option<&str>, field: &str) -> AppResult<Option<S
         return Ok(None);
     }
     if trimmed.len() > MAX_PATH_BYTES || trimmed.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
-        return Err(AppError::InvalidRequest(format!(
+        return refuse(format!(
             "{field} must be a valid local path under {MAX_PATH_BYTES} bytes"
-        )));
+        ));
     }
     if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
-        return Err(AppError::InvalidRequest(format!(
+        return refuse(format!(
             "{field} must be a local path, not a network or UNC path"
-        )));
+        ));
     }
     let path = Path::new(trimmed);
     if !path.is_absolute()
@@ -140,9 +136,7 @@ fn normalize_optional_path(raw: Option<&str>, field: &str) -> AppResult<Option<S
             .components()
             .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
     {
-        return Err(AppError::InvalidRequest(format!(
-            "{field} must be a normalized absolute path"
-        )));
+        return refuse(format!("{field} must be a normalized absolute path"));
     }
     Ok(Some(trimmed.to_owned()))
 }

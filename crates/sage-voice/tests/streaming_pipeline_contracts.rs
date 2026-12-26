@@ -20,9 +20,9 @@ use std::f32::consts::PI;
 
 use sage_voice::{
     FORCED_SPLIT_SAMPLES, HANGOVER_FRAMES, LocalAgreementStabilizer, MAX_UTTERANCE_SAMPLES,
-    PARTIAL_CADENCE_SAMPLES, PRE_LOAD_MAX_SAMPLES, PRE_ROLL_SAMPLES, PreLoadBuffer, SAMPLE_RATE,
-    SegmentAction, SpeechSegmenter, StreamResampler, VAD_FRAME_SAMPLES, WorkerEvent,
-    capture_stream_error, scale_rms_to_waveform_level,
+    MicrophonePermissionStatus, PARTIAL_CADENCE_SAMPLES, PRE_LOAD_MAX_SAMPLES, PRE_ROLL_SAMPLES,
+    PreLoadBuffer, SAMPLE_RATE, SegmentAction, SpeechSegmenter, StreamResampler, VAD_FRAME_SAMPLES,
+    WorkerEvent, capture_stream_error, scale_rms_to_waveform_level,
 };
 
 /// Generates deterministic pitch-modulated harmonic vocal-tract audio that triggers
@@ -450,7 +450,7 @@ fn capture_stream_glitches_keep_session_alive_and_fatal_errors_are_actionable() 
         (ErrorKind::RealtimeDenied, None),
         (
             ErrorKind::PermissionDenied,
-            Some("Privacy & security > Microphone"),
+            MicrophonePermissionStatus::Denied.actionable_message(),
         ),
         (ErrorKind::DeviceBusy, Some("in use by another app")),
         (

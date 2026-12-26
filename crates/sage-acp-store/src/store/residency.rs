@@ -1,4 +1,3 @@
-use rusqlite::OptionalExtension;
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
@@ -11,6 +10,7 @@ use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
     facts::{commit, owner_params},
+    rows::Rows,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,14 +36,12 @@ pub(crate) fn park_session_after_zero_process_in(
 ) -> Result<SessionMutation, StoreError> {
     let transaction = connection.transaction()?;
     let row: (String, String, i64, i64, Option<String>) = transaction
-        .query_row(
+        .maybe(
             "SELECT s.state,e.state,s.revision,s.projection_revision,e.exit_kind
              FROM agent_sessions s JOIN session_runtime_epochs e ON e.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
             owner_params![command.owner],
-            |row| row.try_into(),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("runtimeEpoch"))?;
 
     if row.0 == "ready" && row.1 == "exited" {

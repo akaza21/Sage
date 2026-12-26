@@ -1,190 +1,184 @@
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use std::ops::RangeInclusive;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use sage_core::{error::AppResult, time::now_millis};
 use sage_db::error::SqliteResultExt;
 
-use crate::project_migration;
-
 use super::{
-    INITIAL, V2, V3, V6, V7, V8, V9, V10, V11, V12, V13, V14,
-    fingerprint::{self, SchemaClass},
-    invalid, legacy,
-    step::{apply_step_with, immediate, record_version},
-    tool_result_fold,
+    fingerprint::classify_connection, invalid, legacy, project_migration, tool_result_fold,
 };
 
-pub(crate) mod child_thread;
-pub(crate) mod item_kind;
-pub(super) use item_kind::{
-    apply_through_v18, apply_v17_steps, apply_v18_steps, build_fresh_v18,
-    upgrade_current_through_v9,
-};
+mod item_kind;
 
-pub(super) fn apply_through_v11(connection: &mut Connection) -> AppResult<()> {
-    let versions = connection
-        .prepare("SELECT version FROM schema_migrations ORDER BY version LIMIT 11")
-        .db()?
-        .query_map([], |row| row.get::<_, i64>(0))
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
+pub(super) const LATEST_VERSION: u32 = FIRST_CHANGE + CHANGES.len() as u32 - 1;
+const FIRST_CHANGE: u32 = 5;
+const LAST_REBUILD: u32 = 18;
+
+macro_rules! migration {
+    ($name:literal) => {
+        include_str!(concat!("../../migrations/", $name, ".sql"))
+    };
+}
+
+const PROJECTS_WITHOUT_LIFECYCLE: [&str; 3] = [
+    migration!("001_initial"),
+    migration!("002_diff_tabs"),
+    migration!("003_editor_buffers"),
+];
+
+enum Change {
+    Sql(&'static str),
+    /// Tables other tables point to are renamed without rewriting those tables.
+    RenamingReferencedTables(&'static str),
+    Rows(fn(&Transaction<'_>) -> AppResult<()>),
+}
+
+use Change::{RenamingReferencedTables, Rows, Sql};
+
+const CHANGES: [Change; 38] = [
+    Rows(legacy::convert),
+    Sql(migration!("006_resource_trash_intents")),
+    Sql(migration!("007_acp_activation_abort")),
+    Sql(migration!("008_permission_decisions")),
+    Sql(migration!("009_cancelled_permissions")),
+    Sql(migration!("010_acp_file_change_snapshots")),
+    Rows(add_turn_usage),
+    Sql(migration!("012_browser_tabs")),
+    Sql(migration!("013_chat_queued_prompts")),
+    Sql(migration!("014_chat_image_artifacts")),
+    Sql(migration!("015_acp_child_thread_bindings")),
+    Sql(migration!("016_acp_child_thread_transcripts")),
+    Rows(item_kind::add_compaction_notice),
+    Rows(item_kind::add_image),
+    Sql(migration!("019_turn_workspace_changes")),
+    Sql(migration!("020_chat_title_provenance")),
+    Sql(migration!("021_acp_session_scope")),
+    Sql(migration!("022_turn_notifications")),
+    Sql(migration!("023_session_config_choices")),
+    Sql(migration!("024_session_resume_link")),
+    Sql(migration!("025_chat_title_source")),
+    Sql(migration!("026_session_facts_turn_index")),
+    Sql(migration!("027_browser_operation_terminal_index")),
+    Sql(migration!("028_turn_undo_intent_indexes")),
+    Sql(migration!("029_imported_session_history")),
+    Sql(migration!("030_session_capabilities")),
+    Sql(migration!("031_acp_child_thread_states")),
+    Sql(migration!("032_private_chat_projects")),
+    Sql(migration!("033_sign_in_evidence_indexes")),
+    Sql(migration!("034_acp_agent_file_writes")),
+    Sql(migration!("035_catalog_capabilities")),
+    Sql(migration!("036_turn_usage_limit_reset")),
+    RenamingReferencedTables(migration!("037_delegation_and_limits")),
+    Sql(migration!("038_item_updated_index")),
+    Sql(migration!("039_turn_app_closed_reason")),
+    Sql(migration!("040_chat_project_move_guard")),
+    Sql(migration!("041_fork_rebind_identity_guard")),
+    RenamingReferencedTables(migration!("042_delegation_delivery")),
+];
+
+fn add_turn_usage(transaction: &Transaction<'_>) -> AppResult<()> {
+    transaction
+        .execute_batch(migration!("011_turn_usage_snapshots"))
         .db()?;
-    if versions.is_empty()
-        || versions.len() > 11
-        || versions
-            .iter()
-            .enumerate()
-            .any(|(index, version)| *version != index as i64 + 1)
-    {
-        return invalid("replacement source has unsupported migration history");
-    }
-    let last = versions.last().copied().unwrap_or(0);
-    if last == 11 {
-        return Ok(());
-    }
-    if last < 2 {
-        connection.execute_batch(V2).db()?;
-    }
-    if last < 3 {
-        connection.execute_batch(V3).db()?;
-    }
-    if last < 4 {
-        project_migration::migrate(connection)?;
-    }
-    if last < 5 {
-        apply_v5(connection)?;
-    }
-    if last < 6 {
-        apply_v6_and_v7_atomically(connection)?;
-        apply_v8(connection)?;
-        apply_v9(connection)?;
-        apply_v10(connection)?;
-        return apply_v11(connection);
-    }
-    if last < 7 {
-        apply_v7(connection)?;
-        apply_v8(connection)?;
-        apply_v9(connection)?;
-        apply_v10(connection)?;
-        return apply_v11(connection);
-    }
-    if last < 8 {
-        apply_v8(connection)?;
-    }
-    if last < 9 {
-        apply_v9(connection)?;
-    }
-    if last < 10 {
-        apply_v10(connection)?;
-    }
-    apply_v11(connection)
+    tool_result_fold::apply(transaction)
 }
 
-pub(super) fn apply_through_v12(connection: &mut Connection) -> AppResult<()> {
-    apply_through_v11(connection)?;
-    apply_v12(connection)
-}
-
-pub(super) fn apply_through_v13(connection: &mut Connection) -> AppResult<()> {
-    apply_through_v12(connection)?;
-    apply_v13(connection)
-}
-
-pub(super) fn apply_v5(connection: &mut Connection) -> AppResult<()> {
-    immediate(connection, |transaction| {
-        legacy::convert(transaction, now_millis())?;
-        verify_foreign_keys(transaction, "ACP migration failed its foreign-key check")
-    })?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV5 {
-        return invalid("database did not reach exact schema v5");
+/// Brings an admitted database to `target`, one verified transaction at a time.
+pub(super) fn upgrade(connection: &mut Connection, target: u32) -> AppResult<()> {
+    let mut version = classify_connection(connection)?.version();
+    while version < target {
+        let next = match version {
+            5 => 7,
+            16 => 18,
+            version => version + 1,
+        }
+        .min(target);
+        if next < FIRST_CHANGE {
+            apply_early_version(connection, next)?;
+        } else {
+            apply_versions(connection, version + 1..=next)?;
+            if classify_connection(connection)?.version() != next {
+                return invalid("database did not reach the expected schema version");
+            }
+        }
+        version = next;
     }
     Ok(())
 }
 
-#[cfg(test)]
-pub(super) fn apply_v6(connection: &mut Connection) -> AppResult<()> {
-    immediate(connection, apply_v6_steps)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV6 {
-        return invalid("database did not reach exact schema v6");
+/// Takes an empty database through the same versions, to compare a real one with.
+pub(super) fn replay(connection: &mut Connection, versions: RangeInclusive<u32>) -> AppResult<()> {
+    for version in versions {
+        if version < FIRST_CHANGE {
+            apply_early_version(connection, version)?;
+            continue;
+        }
+        connection.pragma_update(None, "foreign_keys", false).db()?;
+        let transaction = connection.transaction().db()?;
+        apply_change(&transaction, version)?;
+        transaction.commit().db()?;
     }
     Ok(())
 }
 
-pub(super) fn apply_v7(connection: &mut Connection) -> AppResult<()> {
-    with_foreign_keys_disabled(connection, |connection| {
-        immediate(connection, |transaction| {
-            apply_v7_steps(transaction)?;
-            verify_v7_foreign_keys(transaction)
-        })
-    })?;
-    verify_reached(connection, 7)
+fn apply_early_version(connection: &mut Connection, version: u32) -> AppResult<()> {
+    match PROJECTS_WITHOUT_LIFECYCLE.get(version as usize - 1) {
+        Some(sql) => connection.execute_batch(sql).db(),
+        None => {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .db()?;
+            project_migration::apply(&transaction)?;
+            verify_foreign_keys(&transaction)?;
+            transaction.commit().db()
+        }
+    }
 }
 
-pub(super) fn apply_v6_and_v7_atomically(connection: &mut Connection) -> AppResult<()> {
-    with_foreign_keys_disabled(connection, |connection| {
-        immediate(connection, |transaction| {
-            apply_v6_steps(transaction)?;
-            #[cfg(any(test, feature = "test-support"))]
-            super::test_failpoint::hit("v5-to-v7-after-v6")?;
-            apply_v7_steps(transaction)?;
-            verify_v7_foreign_keys(transaction)
-        })
-    })?;
-    verify_reached(connection, 7)
+fn apply_versions(connection: &mut Connection, versions: RangeInclusive<u32>) -> AppResult<()> {
+    let last = *versions.end();
+    let apply = |connection: &mut Connection| {
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .db()?;
+        for version in versions {
+            apply_change(&transaction, version)?;
+        }
+        fail_if_injected("checks", last)?;
+        if last <= LAST_REBUILD {
+            verify_foreign_keys(&transaction)?;
+        }
+        transaction.commit().db()
+    };
+    if matches!(last, 6..=12 | 17 | 18) {
+        with_foreign_keys_disabled(connection, apply)
+    } else {
+        apply(connection)
+    }
 }
 
-pub(super) fn apply_v8(connection: &mut Connection) -> AppResult<()> {
-    with_foreign_keys_disabled(connection, |connection| {
-        apply_step_with(connection, 8, V8, verify_v8_foreign_keys)
-    })?;
-    verify_reached(connection, 8)
-}
-
-pub(super) fn apply_v9(connection: &mut Connection) -> AppResult<()> {
-    with_foreign_keys_disabled(connection, |connection| {
-        apply_step_with(connection, 9, V9, |transaction| {
-            #[cfg(any(test, feature = "test-support"))]
-            super::test_failpoint::hit("v8-to-v9-after-schema")?;
-            verify_v8_foreign_keys(transaction)
-        })
-    })?;
-    verify_reached(connection, 9)
-}
-
-pub(super) fn apply_v10(connection: &mut Connection) -> AppResult<()> {
-    with_foreign_keys_disabled(connection, |connection| {
-        apply_step_with(connection, 10, V10, verify_v8_foreign_keys)
-    })?;
-    verify_reached(connection, 10)
-}
-
-pub(super) fn apply_v11(connection: &mut Connection) -> AppResult<()> {
-    with_foreign_keys_disabled(connection, |connection| {
-        apply_step_with(connection, 11, V11, |transaction| {
-            tool_result_fold::apply(transaction)?;
-            verify_v8_foreign_keys(transaction)
-        })
-    })?;
-    verify_reached(connection, 11)
-}
-
-pub(super) fn apply_v12(connection: &mut Connection) -> AppResult<()> {
-    with_foreign_keys_disabled(connection, |connection| {
-        apply_step_with(connection, 12, V12, verify_v8_foreign_keys)
-    })?;
-    verify_reached(connection, 12)
-}
-
-pub(super) fn apply_v13(connection: &mut Connection) -> AppResult<()> {
-    apply_step_with(connection, 13, V13, verify_v8_foreign_keys)?;
-    verify_reached(connection, 13)
-}
-
-pub(super) fn apply_v14(connection: &mut Connection) -> AppResult<()> {
-    apply_step_with(connection, 14, V14, |transaction| {
-        #[cfg(any(test, feature = "test-support"))]
-        super::test_failpoint::hit("v13-to-v14-after-schema")?;
-        verify_v8_foreign_keys(transaction)
-    })?;
-    verify_reached(connection, 14)
+fn apply_change(transaction: &Transaction<'_>, version: u32) -> AppResult<()> {
+    match &CHANGES[(version - FIRST_CHANGE) as usize] {
+        Sql(sql) => transaction.execute_batch(sql).db()?,
+        RenamingReferencedTables(sql) => {
+            let set = |on: bool| transaction.pragma_update(None, "legacy_alter_table", on);
+            set(true).db()?;
+            let renamed = transaction.execute_batch(sql).db();
+            let _ = set(false);
+            renamed?;
+        }
+        Rows(change) => change(transaction)?,
+    }
+    fail_if_injected("schema", version)?;
+    transaction
+        .execute(
+            "INSERT INTO schema_migrations(version,applied_at) VALUES (?1,?2)",
+            rusqlite::params![version, now_millis()],
+        )
+        .db()?;
+    transaction
+        .pragma_update(None, "user_version", version)
+        .db()
 }
 
 fn with_foreign_keys_disabled(
@@ -194,87 +188,32 @@ fn with_foreign_keys_disabled(
     let foreign_keys: bool = connection
         .pragma_query_value(None, "foreign_keys", |row| row.get(0))
         .db()?;
-    if foreign_keys {
-        connection.pragma_update(None, "foreign_keys", "OFF").db()?;
+    if !foreign_keys {
+        return migration(connection);
     }
+    connection.pragma_update(None, "foreign_keys", false).db()?;
     let result = migration(connection);
-    if foreign_keys {
-        connection.pragma_update(None, "foreign_keys", "ON").db()?;
-    }
+    connection.pragma_update(None, "foreign_keys", true).db()?;
     result
 }
 
-fn apply_v6_steps(transaction: &Transaction<'_>) -> AppResult<()> {
-    transaction.execute_batch(V6).db()?;
-    record_version(transaction, 6)
-}
-
-fn apply_v7_steps(transaction: &Transaction<'_>) -> AppResult<()> {
-    transaction.execute_batch(V7).db()?;
-    record_version(transaction, 7)
-}
-
-fn verify_reached(connection: &Connection, version: u32) -> AppResult<()> {
-    if Some(fingerprint::classify_connection(connection)?) != SchemaClass::at_version(version) {
-        return invalid("database did not reach the expected schema version");
-    }
-    Ok(())
-}
-
-fn verify_v8_foreign_keys(transaction: &Transaction<'_>) -> AppResult<()> {
-    verify_foreign_keys(
-        transaction,
-        "ACP permission-decision migration failed its foreign-key check",
-    )
-}
-
-fn verify_v7_foreign_keys(transaction: &Transaction<'_>) -> AppResult<()> {
-    verify_foreign_keys(
-        transaction,
-        "ACP activation-abort migration failed its foreign-key check",
-    )
-}
-
-fn verify_foreign_keys(connection: &Connection, failure: &str) -> AppResult<()> {
-    let foreign_key_error = connection
-        .query_row("PRAGMA foreign_key_check", [], |_| Ok(true))
+pub(super) fn verify_foreign_keys(connection: &Connection) -> AppResult<()> {
+    let broken = connection
+        .query_row("PRAGMA foreign_key_check", [], |_| Ok(()))
         .optional()
-        .db()?
-        .unwrap_or(false);
-    if foreign_key_error {
-        return invalid(failure);
+        .db()?;
+    if broken.is_some() {
+        return invalid("SQLite foreign_key_check failed");
     }
     Ok(())
 }
 
-pub(super) fn build_fresh_v11(connection: &mut Connection) -> AppResult<()> {
-    build_fresh_v10(connection)?;
-    apply_v11(connection)
-}
-
-pub(super) fn build_fresh_v12(connection: &mut Connection) -> AppResult<()> {
-    build_fresh_v11(connection)?;
-    apply_v12(connection)
-}
-
-pub(super) fn build_fresh_v13(connection: &mut Connection) -> AppResult<()> {
-    build_fresh_v12(connection)?;
-    apply_v13(connection)
-}
-
-pub(super) fn build_fresh_v14(connection: &mut Connection) -> AppResult<()> {
-    build_fresh_v13(connection)?;
-    apply_v14(connection)
-}
-
-pub(super) fn build_fresh_v10(connection: &mut Connection) -> AppResult<()> {
-    connection.execute_batch(INITIAL).db()?;
-    connection.execute_batch(V2).db()?;
-    connection.execute_batch(V3).db()?;
-    project_migration::migrate(connection)?;
-    apply_v5(connection)?;
-    apply_v6_and_v7_atomically(connection)?;
-    apply_v8(connection)?;
-    apply_v9(connection)?;
-    apply_v10(connection)
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unused_variables, reason = "only tests inject failures")
+)]
+fn fail_if_injected(step: &str, version: u32) -> AppResult<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    super::test_failpoint::hit(&format!("v{version}-{step}"))?;
+    Ok(())
 }

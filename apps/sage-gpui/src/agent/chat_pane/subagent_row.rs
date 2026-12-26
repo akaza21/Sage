@@ -5,22 +5,23 @@
 mod subagent_ctx;
 #[path = "subagent_parts.rs"]
 mod subagent_parts;
-pub(super) use subagent_ctx::{SubagentRenderCtx, SubagentToolRowInput, render_subagent_tool_item};
+pub(super) use subagent_ctx::{SubagentRenderCtx, render_subagent_tool_item};
 pub(super) use subagent_parts::{open_as_chat_button, render_mark_stack};
 
 use std::borrow::Cow;
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    div, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 use sage_ui_model::{SubagentIdentity, SubagentOrigin, SubagentUiState};
 
-use crate::state::{SubagentTranscriptRequest, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark};
+use super::turn_ctx::TurnRenderCtx;
+use crate::state::SubagentTranscriptRequest;
+use crate::theme::harness_mark;
 use crate::ui::{KeyboardStop as _, Status, status_mark, subagent_status_text};
 
 pub(crate) fn subagent_tooltip(
@@ -62,7 +63,38 @@ pub(super) fn is_follow_up(label: &str) -> bool {
 }
 
 impl<'a> SubagentRowProps<'a> {
-    pub(super) fn with_delegated(self, view: &'a sage_acp_service::SubthreadView) -> Self {
+    pub(super) fn new(
+        ctx: &TurnRenderCtx<'a>,
+        item_id: &'a str,
+        child_thread_id: Option<&'a str>,
+        label: &'a str,
+        identity: SubagentIdentity,
+        ui_state: SubagentUiState,
+    ) -> Self {
+        Self {
+            id: format!("sub-tool-{}-{item_id}", ctx.pane_ref.slot.tag()),
+            parent_chat_id: ctx.chat_id,
+            item_id,
+            child_thread_id,
+            role_label: label.into(),
+            summary: "",
+            identity,
+            ui_state,
+            state_reason: None,
+            stalled: false,
+            duration_tag: None,
+            is_followup: false,
+            workspace_mode: None,
+            access_mode: None,
+            has_stop_column: false,
+        }
+    }
+
+    /// With what Sage knows about the chat it started, if it did.
+    pub(super) fn with_delegated(self, known: &'a SubagentRenderCtx) -> Self {
+        let Some(view) = self.child_thread_id.and_then(|id| known.find_delegated(id)) else {
+            return self;
+        };
         let role_label = if self.is_followup {
             format!("Sent follow-up to {}", view.title).into()
         } else {
@@ -109,10 +141,10 @@ impl<'a> SubagentRowProps<'a> {
 /// Renders an inline clickable subagent delegation row (`PR-16b` R1) and F1 spawn approval card.
 pub(super) fn render_subagent_row(
     props: &SubagentRowProps<'_>,
-    known: &SubagentRenderCtx,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
+    ctx: &TurnRenderCtx<'_>,
 ) -> AnyElement {
+    let (known, palette) = (&ctx.pane_ref.subagent_ctx, ctx.palette);
+    let state = &ctx.pane_ref.state;
     let hover = palette.row_hover;
     let clickable = props.can_open();
     let needs_spawn_approval = props.needs_spawn_approval();

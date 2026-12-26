@@ -4,10 +4,13 @@ use crate::ProcessTreeControl;
 use crate::{CoordinatorZeroToken, HostError};
 
 use super::super::{
-    CompletedDriverParts, HarnessProcess, PreparedProcessWrite, ReusableCloseBeginState,
-    WorkerCommand, WorkerEnvelope, WorkerReply, WorkerZeroProof, worker_command::WorkerResponder,
+    CompletedDriverParts, HarnessProcess, PreparedProcessWrite, WorkerCommand, WorkerEnvelope,
+    WorkerReply, WorkerZeroProof, worker_command::WorkerResponder,
 };
-use super::{ClosingStage, FirstTurnWorkerContext, FirstTurnWorkerState};
+use super::{
+    FirstTurnWorkerContext, FirstTurnWorkerState,
+    closing::{self, EndingSession},
+};
 
 pub(super) async fn begin_reusable<H: HarnessProcess>(
     parts: Box<CompletedDriverParts<H>>,
@@ -17,12 +20,7 @@ pub(super) async fn begin_reusable<H: HarnessProcess>(
         responder.respond(Err(HostError::State));
         return FirstTurnWorkerState::Reusable(parts);
     }
-    super::closing::begun(
-        ReusableCloseBeginState::begin_park(*parts).await,
-        responder,
-        ClosingStage::ReusableDraining,
-        ClosingStage::ReusableBegin,
-    )
+    closing::begin(EndingSession::Reusable(parts), None, responder).await
 }
 
 pub(super) async fn accept_latest_completed<H: HarnessProcess, Auth>(
@@ -65,9 +63,7 @@ async fn converge_zero<H: HarnessProcess, Auth>(
     context: &FirstTurnWorkerContext<Auth>,
 ) -> Result<WorkerZeroProof, HostError> {
     let recovery = HostError::RecoveryRequired;
-    let token = context.next_zero_token().ok_or(recovery.clone())?;
-    let receipt =
-        WorkerZeroProof::new(context.owner.clone(), token).map_err(|_| recovery.clone())?;
+    let receipt = context.next_zero_proof().ok_or(recovery.clone())?;
     let driver = &mut active.turn.driver;
     let (_exit, native) = driver.control.wait_zero().map_err(|_| recovery.clone())?;
     let completed = driver
@@ -75,11 +71,11 @@ async fn converge_zero<H: HarnessProcess, Auth>(
         .is_some_and(|cursor| cursor.state() == TurnState::Completed);
     if completed {
         let proof = native
-            .try_into_coordinator_proof(context.owner.clone())
+            .coordinator_proof(context.owner.clone())
             .map_err(|_| recovery.clone())?;
         let lease = driver.lease.as_mut().ok_or(recovery.clone())?;
         lease
-            .park_after_shutdown(proof)
+            .park_after_shutdown(&proof)
             .await
             .map_err(|_| recovery)?;
     }

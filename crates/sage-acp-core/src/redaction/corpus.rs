@@ -224,8 +224,8 @@ fn check_summary(
     public: &[&str],
     failures: &mut Vec<String>,
 ) {
-    use crate::command_summary::{CommandSummaryError, sanitize_command_summary};
-    match sanitize_command_summary(source) {
+    use crate::command_summary::{CommandSummaryError, sanitize_command_summary_with_roots};
+    match sanitize_command_summary_with_roots(source, &[]) {
         Err(CommandSummaryError::TooLong)
             if permission == Permission::SummaryTooLong && source.len() > 65_536 => {}
         Err(CommandSummaryError::Hidden)

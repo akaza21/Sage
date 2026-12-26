@@ -1,4 +1,5 @@
 use super::{
+    rows::Rows,
     test_fixtures::{fixture, item, text},
     *,
 };
@@ -35,10 +36,9 @@ fn replayed_items_and_activities_are_no_ops_and_the_first_terminal_state_wins() 
         );
     }
     let stored: String = connection
-        .query_row(
+        .one(
             "SELECT lifecycle FROM items WHERE external_item_id='item'",
             [],
-            |row| row.get(0),
         )
         .unwrap();
     assert_eq!(stored, "completed");
@@ -89,10 +89,9 @@ fn an_item_encoded_by_the_runtime_is_stored_as_it_is_or_refused() {
     apply_item_ingress(&mut fixture.connection, command).unwrap();
     let stored: String = fixture
         .connection
-        .query_row(
+        .one(
             "SELECT payload_json FROM items WHERE external_item_id='item'",
             [],
-            |row| row.get(0),
         )
         .unwrap();
     assert_eq!(stored, encoded.json());

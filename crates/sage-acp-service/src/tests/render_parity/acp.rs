@@ -180,10 +180,9 @@ fn run_antigravity_runtime(scenario: Scenario) -> Vec<Fact> {
         RuntimeEpoch::new(1).unwrap(),
         SageAgentSessionId::parse("session-agy-parity").unwrap(),
     )
-    .expect("construct")
-    .into_lanes();
+    .expect("construct");
 
-    let deliver = |rt: &mut crate::bindings::runtime::NativeRuntime, egress: AdapterEgress| {
+    let deliver = |rt: &mut sage_acp_core::NativeRuntime, egress: AdapterEgress| {
         let req: Value = serde_json::from_slice(egress.frame().payload()).expect("wire");
         rt.resolve_egress(egress.into_token(), EgressResolution::Written)
             .expect("written");
@@ -249,19 +248,18 @@ fn run_antigravity_runtime(scenario: Scenario) -> Vec<Fact> {
     deliver(&mut runtime, prompt);
 
     let mut facts = Vec::new();
-    let ingest =
-        |rt: &mut crate::bindings::runtime::NativeRuntime, facts: &mut Vec<Fact>, value: Value| {
-            let batch = rt
-                .ingest(&frame(&value), &mapper)
-                .unwrap_or_else(|error| panic!("antigravity refused {value}: {error:?}"));
-            facts.extend(
-                batch
-                    .events()
-                    .iter()
-                    .cloned()
-                    .filter_map(super::adapter_fact),
-            );
-        };
+    let ingest = |rt: &mut sage_acp_core::NativeRuntime, facts: &mut Vec<Fact>, value: Value| {
+        let batch = rt
+            .ingest(&frame(&value), &mapper)
+            .unwrap_or_else(|error| panic!("antigravity refused {value}: {error:?}"));
+        facts.extend(
+            batch
+                .events()
+                .iter()
+                .cloned()
+                .filter_map(super::adapter_fact),
+        );
+    };
 
     let (frames, stop) = frames(scenario, &file_str);
     for value in frames {

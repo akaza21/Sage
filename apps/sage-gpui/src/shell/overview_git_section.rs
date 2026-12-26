@@ -45,7 +45,6 @@ fn render_pull_request(
     );
     let shown = pr.title.clone().unwrap_or_else(|| pr.repo.clone());
     link_row(format!("ov-pr-{idx}"), tip.clone(), 24.0, palette)
-        .debug_selector(move || format!("ov-pr-{idx}"))
         .labeled(tip)
         .px(px(4.0))
         .gap(px(6.0))

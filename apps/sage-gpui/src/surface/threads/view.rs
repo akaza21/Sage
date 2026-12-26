@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
     px,
 };
 use gpui_component::{IconName, h_flex, v_flex};
 
+use super::super::page::threads_error;
 use super::super::peek::width_beside_page;
 use super::super::row_details::RowDetails;
 use super::super::row_list::ListPage as _;
@@ -16,11 +17,11 @@ use super::filter::ProjectFilter;
 use super::layout::Layout;
 use super::subagent_row::render_subagent;
 use super::table::{Item, THREAD_ROW_PX};
-use crate::loading::{render_delayed_loading_box, render_load_error_box};
+use crate::loading::render_delayed_loading_box;
 use crate::popover::bounds_tracker;
 use crate::shell::MarkAllDone;
 use crate::theme::SagePalette;
-use crate::ui::action_button;
+use crate::ui::{action_button, words};
 
 impl ThreadsPage {
     fn page_width(&self, window: &Window, cx: &Context<Self>) -> f32 {
@@ -79,20 +80,8 @@ impl ThreadsPage {
             .flex_1()
             .items_start()
             .gap(px(12.0));
-        if let Some(error) = list.error() {
-            let state = self.state.clone();
-            let retry = move |cx: &mut App| {
-                state.update(cx, |state, cx| state.ensure_thread_list(cx));
-            };
-            let message = format!("Couldn't load your threads: {error}");
-            return empty
-                .child(render_load_error_box(
-                    "threads-error",
-                    message,
-                    palette,
-                    Some(Box::new(retry)),
-                ))
-                .into_any_element();
+        if let Some(error) = threads_error("threads-error", &self.state, palette, cx) {
+            return empty.child(error.pt_0()).into_any_element();
         }
         if !list.loaded() {
             return empty
@@ -105,14 +94,8 @@ impl ThreadsPage {
                 ))
                 .into_any_element();
         }
-        let line = |text: &'static str| {
-            div()
-                .text_size(px(13.0))
-                .text_color(palette.text_secondary)
-                .child(text)
-        };
+        let line = |text: &'static str| words(13.0, palette.text_secondary, text);
         if list.rows().is_empty() {
-            let state = self.state.clone();
             return empty
                 .debug_selector(|| "threads-none".to_owned())
                 .child(line("No threads yet. Start a chat and it shows up here."))
@@ -122,13 +105,12 @@ impl ThreadsPage {
                     IconName::Plus,
                     false,
                     palette,
-                    move |_, _, cx| {
-                        state.update(cx, |state, cx| state.create_new_chat(cx));
-                    },
+                    cx.listener(|this, _, _, cx| {
+                        this.state.update(cx, |state, cx| state.create_new_chat(cx));
+                    }),
                 ))
                 .into_any_element();
         }
-        let page = cx.weak_entity();
         empty
             .debug_selector(|| "threads-no-match".to_owned())
             .child(line("No threads match."))
@@ -138,11 +120,9 @@ impl ThreadsPage {
                 IconName::Undo2,
                 false,
                 palette,
-                move |_, window, cx| {
-                    let _ = page.update(cx, |page, cx| {
-                        page.show_all_in(ProjectFilter::All, window, cx)
-                    });
-                },
+                cx.listener(|this, _, window, cx| {
+                    this.show_all_in(ProjectFilter::All, window, cx);
+                }),
             ))
             .into_any_element()
     }

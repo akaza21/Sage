@@ -6,7 +6,7 @@ use std::path::Path;
 use gpui::{Context, Div, ParentElement, Styled, px};
 use gpui_component::{ActiveTheme as _, IconName, h_flex};
 use sage_core::error::AppResult;
-use sage_workbench_store::{CleanupScope, DataCleanupStore, StaleChatStore, stale_scope};
+use sage_workbench_store::{CleanupScope, clean_up, stale_chat_count, stale_projects, stale_scope};
 
 use super::SettingsView;
 use super::data_ops::render_archived_chats_card;
@@ -186,7 +186,7 @@ impl SettingsView {
         let days = self.stale_cutoff_days;
         self.stale_task = self.in_background(
             cx,
-            move |runtime| runtime.database().stale_chat_count(older_than(days)?),
+            move |runtime| stale_chat_count(runtime.database(), older_than(days)?),
             |this, count, cx| {
                 this.stale_busy = false;
                 match count {
@@ -210,8 +210,8 @@ impl SettingsView {
             move |runtime| {
                 let scope = older_than(days)?;
                 let mut deleted = Vec::new();
-                for project in runtime.database().stale_projects(scope)? {
-                    if let Ok(outcome) = runtime.database().clean_up(&project, scope) {
+                for project in stale_projects(runtime.database(), scope)? {
+                    if let Ok(outcome) = clean_up(runtime.database(), &project, scope) {
                         deleted.extend(outcome.deleted);
                     }
                 }

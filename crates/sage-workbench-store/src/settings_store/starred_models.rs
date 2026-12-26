@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppResult, refuse};
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
@@ -28,7 +28,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 fn validate_key(field: &str, value: &str, max_bytes: usize) -> AppResult<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed.len() > max_bytes || trimmed.chars().any(char::is_control) {
-        return Err(AppError::InvalidRequest(format!("invalid {field}")));
+        return refuse(format!("invalid {field}"));
     }
     Ok(trimmed.to_owned())
 }
@@ -94,12 +94,11 @@ impl SettingsStore {
 }
 
 fn query_binding_models(connection: &Connection, binding_id: &str) -> AppResult<Vec<String>> {
-    connection.rows(
+    connection.values::<String>(
         "SELECT model_id FROM starred_models
              WHERE binding_id = ?1
              ORDER BY starred_at DESC, model_id ASC
              LIMIT ?2",
         params![binding_id, MAX_STARRED_MODELS_PER_BINDING],
-        |row| row.get::<_, String>(0),
     )
 }

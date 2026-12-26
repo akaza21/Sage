@@ -1,6 +1,6 @@
 use rusqlite::{Connection, params};
 use sage_acp_store::MAX_RESTORED_TABS;
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_core::limits::LIMITS;
 use sage_db::query::Query;
 use sage_domain::chat::ArchivedChatSummary;
@@ -9,9 +9,7 @@ const MAX_CHAT_ID_BYTES: usize = 512;
 
 pub fn validate_chat_identifier(label: &str, value: &str) -> AppResult<()> {
     if value.is_empty() || value.len() > MAX_CHAT_ID_BYTES || value.chars().any(char::is_control) {
-        return Err(AppError::InvalidRequest(format!(
-            "{label} is not a valid bounded Chat identifier"
-        )));
+        return refuse(format!("{label} is not a valid bounded Chat identifier"));
     }
     Ok(())
 }
@@ -54,19 +52,17 @@ pub(crate) fn require_tab_room(open_tabs: usize) -> AppResult<()> {
 }
 
 pub(crate) fn require_stored_tab_room(connection: &Connection, project_id: &str) -> AppResult<()> {
-    let open_tabs: i64 = connection.one(
+    let open_tabs: i64 = connection.value(
         "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
         [project_id],
-        |row| row.get(0),
     )?;
     require_tab_room(open_tabs as usize)
 }
 
 pub(crate) fn next_tab_position(connection: &Connection, project_id: &str) -> AppResult<i64> {
-    connection.one(
+    connection.value(
         "SELECT COALESCE(MAX(position),-1)+1 FROM workbench_tabs WHERE project_id=?1",
         [project_id],
-        |row| row.get(0),
     )
 }
 
@@ -99,10 +95,9 @@ pub(crate) fn chat_is_attached(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<bool> {
-    connection.one(
+    connection.value(
         "SELECT EXISTS(SELECT 1 FROM chat_tabs WHERE project_id=?1 AND chat_id=?2)",
         [project_id, chat_id],
-        |row| row.get(0),
     )
 }
 
@@ -132,18 +127,15 @@ pub(crate) fn attach_chat_tab_in(
          VALUES (?1,?2,?2,?3)",
         params![project_id, chat_id, attached_at],
     )?;
-    let attached: bool = transaction.one(
+    let attached: bool = transaction.value(
         "SELECT EXISTS(
            SELECT 1 FROM chat_tabs
            WHERE project_id=?1 AND chat_id=?2 AND tab_id=?2
          )",
         params![project_id, chat_id],
-        |row| row.get(0),
     )?;
     if !attached {
-        return Err(AppError::InvalidRequest(
-            "Chat tab identity conflicts with another attachment".into(),
-        ));
+        return refuse("Chat tab identity conflicts with another attachment");
     }
     Ok(())
 }

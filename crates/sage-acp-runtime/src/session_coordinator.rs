@@ -3,7 +3,6 @@ use std::sync::Arc;
 use sage_acp_core::ProjectionChangedV1;
 use sage_acp_core::ZeroProcessToken;
 use sage_acp_protocol::{
-    contract::{SageChatId, SageProjectId},
     lifecycle::TurnTerminalOutcome,
     scheduler::{RuntimeOwner, Scheduler, SchedulerError, TreeLease},
 };
@@ -79,7 +78,6 @@ pub struct ActivationFailure {
 #[derive(Debug)]
 pub struct ActivationRecovery {
     coordinator: SessionCoordinator,
-    owner: RuntimeOwner,
     command: ActivateSessionCommand,
     tree: TreeLease,
     committed: Option<SessionMutation>,
@@ -97,108 +95,51 @@ impl std::fmt::Debug for ActivationFailure {
 
 impl ActivationRecovery {
     pub fn owner(&self) -> &RuntimeOwner {
-        &self.owner
+        &self.command.owner
     }
 
-    pub async fn retry(self) -> Result<SessionTreeLease, Box<ActivationFailure>> {
-        let Self {
-            coordinator,
-            owner,
-            command,
-            tree,
-            mut committed,
-        } = self;
-        if committed.is_none() {
-            let commit = match coordinator.journal.enqueue_one(
-                JournalLane::Data,
-                StoreMutation::ActivateSession(command.clone()),
-                deadline(JournalLane::Data),
-            ) {
-                Ok(ticket) => match ticket.committed().await {
-                    Ok(commit) => commit,
-                    Err(error) => {
-                        return Err(Box::new(ActivationFailure {
-                            error: error.into(),
-                            recovery: Some(Self {
-                                coordinator,
-                                owner,
-                                command,
-                                tree,
-                                committed: None,
-                            }),
-                        }));
-                    }
-                },
-                Err(error) => {
-                    return Err(Box::new(ActivationFailure {
-                        error: error.into(),
-                        recovery: Some(Self {
-                            coordinator,
-                            owner,
-                            command,
-                            tree,
-                            committed: None,
-                        }),
-                    }));
-                }
-            };
-            committed = match one_session(commit) {
-                Ok(mutation) => Some(mutation),
-                Err(error) => {
-                    return Err(Box::new(ActivationFailure {
-                        error,
-                        recovery: Some(Self {
-                            coordinator,
-                            owner,
-                            command,
-                            tree,
-                            committed: None,
-                        }),
-                    }));
-                }
-            };
-        }
-        let mutation = committed.as_ref().expect("activation commit retained");
-        if let Err(error) = validate_mutation(&owner, mutation)
-            .and_then(|()| coordinator.publish(&owner.project_id, &owner.chat_id, mutation))
-        {
-            return Err(Box::new(ActivationFailure {
+    pub async fn retry(mut self) -> Result<SessionTreeLease, Box<ActivationFailure>> {
+        match self.activate().await {
+            Ok(()) => Ok(SessionTreeLease {
+                coordinator: self.coordinator,
+                owner: self.command.owner,
+                tree: Some(self.tree),
+            }),
+            Err(error) => Err(Box::new(ActivationFailure {
                 error,
-                recovery: Some(Self {
-                    coordinator,
-                    owner,
-                    command,
-                    tree,
-                    committed,
-                }),
-            }));
+                recovery: Some(self),
+            })),
         }
-        Ok(SessionTreeLease {
-            coordinator,
-            owner,
-            tree: Some(tree),
-        })
+    }
+
+    async fn activate(&mut self) -> Result<(), SessionCoordinatorError> {
+        let mutation = match self.committed.clone() {
+            Some(mutation) => mutation,
+            None => {
+                let activate = StoreMutation::ActivateSession(self.command.clone());
+                let mutation = self.coordinator.commit(JournalLane::Data, activate).await?;
+                self.committed.insert(mutation).clone()
+            }
+        };
+        validate_mutation(self.owner(), &mutation)?;
+        self.coordinator.publish_for(self.owner(), &mutation)
     }
 
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub fn shutdown_before_process_launch(self) -> Result<(), Self> {
         let Self {
             coordinator,
-            owner,
             command,
             tree,
             committed,
         } = self;
-        match tree.zero_process_converged_retained() {
-            Ok(()) => Ok(()),
-            Err((tree, _)) => Err(Self {
+        tree.zero_process_converged_retained()
+            .map_err(|(tree, _)| Self {
                 coordinator,
-                owner,
                 command,
                 tree,
                 committed,
-            }),
-        }
+            })
     }
 }
 
@@ -225,22 +166,6 @@ fn validate_mutation(
     Ok(())
 }
 
-fn release_known_prelaunch(
-    tree: TreeLease,
-    error: JournalError,
-) -> Result<SessionTreeLease, Box<ActivationFailure>> {
-    match tree.zero_process_converged() {
-        Ok(()) => Err(Box::new(ActivationFailure {
-            error: error.into(),
-            recovery: None,
-        })),
-        Err(scheduler) => Err(Box::new(ActivationFailure {
-            error: scheduler.into(),
-            recovery: None,
-        })),
-    }
-}
-
 fn commit_unknown(error: &JournalError) -> bool {
     matches!(error, JournalError::Store(StoreError::CommitUnknown))
 }
@@ -260,7 +185,7 @@ mod tests {
     use sage_acp_protocol::{
         contract::{
             ClientIntentId, EntityRevision, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
-            SageTurnId,
+            SageChatId, SageProjectId, SageTurnId,
         },
         intent::ExternalId,
         lifecycle::{SessionState, TurnTerminalReason},
@@ -450,15 +375,15 @@ mod tests {
                     let result = if closes {
                         let finalize = FinalizeCloseCommand { request: close() };
                         lease
-                            .finalize_close_after_zero_process_retained(finalize, proof)
+                            .finalize_close_after_zero_process(finalize, &proof)
                             .await
                     } else {
-                        lease.park_after_shutdown(proof).await
+                        lease.park_after_shutdown(&proof).await
                     };
                     match result {
                         Ok(_) => assert!(converges),
-                        Err((SessionCoordinatorError::Intent, _)) => assert!(!converges),
-                        Err((error, _)) => panic!("{error}"),
+                        Err(SessionCoordinatorError::Intent) => assert!(!converges),
+                        Err(error) => panic!("{error}"),
                     }
                     assert_eq!(h.scheduler.active().is_none(), converges);
                 }
@@ -476,8 +401,8 @@ mod tests {
             ])
             .await;
             let proof = ZeroProcessProof::confirmed(owner("one"));
-            let (error, proof) = lease
-                .abort_activation_after_zero_process_retained(abort(), proof)
+            let error = lease
+                .abort_activation_after_zero_process(abort(), &proof)
                 .await
                 .unwrap_err();
             assert!(
@@ -487,7 +412,7 @@ mod tests {
             assert!(h.mailbox.take().is_none(), "published before the commit");
 
             lease
-                .abort_activation_after_zero_process_retained(abort(), proof)
+                .abort_activation_after_zero_process(abort(), &proof)
                 .await
                 .unwrap();
             assert!(h.scheduler.active().is_none());
@@ -509,28 +434,27 @@ mod tests {
             let turn_id = SageTurnId::parse("turn-live").unwrap();
             drop(tree.reserve_turn().unwrap().bind(turn_id).unwrap());
             drop(lease);
-            #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
             let recover = |proof| {
                 let lost = TurnTerminalReason::HarnessExited.into();
                 h.coordinator
-                    .recover_runtime_after_zero_process_retained(owner("one"), proof, lost)
+                    .recover_runtime_after_zero_process(&owner("one"), proof, lost)
             };
 
             let proof = ZeroProcessProof::confirmed(owner("one"));
-            let (error, proof) = recover(proof).unwrap_err();
+            let error = recover(&proof).unwrap_err();
             assert!(
                 matches!(error, SessionCoordinatorError::Journal(error) if commit_unknown(&error))
             );
             assert!(h.scheduler.active().unwrap().turn_reserved);
 
             h.hold_mailbox_for_another_chat();
-            let (error, proof) = recover(proof).unwrap_err();
+            let error = recover(&proof).unwrap_err();
             assert!(matches!(error, SessionCoordinatorError::BootstrapRequired));
             assert!(h.scheduler.active().is_some());
             h.mailbox.take();
 
-            for proof in [proof, ZeroProcessProof::confirmed(owner("one"))] {
-                recover(proof).unwrap();
+            for _ in 0..2 {
+                recover(&proof).unwrap();
                 assert!(h.scheduler.active().is_none());
                 h.published(4);
             }

@@ -3,7 +3,7 @@ use sage_acp_core::{QueueError, ReservedQueue};
 use super::{ControlMessage, MailboxError};
 
 #[derive(Clone, Copy)]
-pub(super) enum ReceiveMode {
+pub(in crate::process_driver) enum ReceiveMode {
     All,
     Control,
     WriteObservation,
@@ -106,8 +106,7 @@ pub(super) fn map_queue(error: QueueError) -> MailboxError {
         QueueError::CountCapacity
         | QueueError::ByteCapacity
         | QueueError::ControlItemTooLarge
-        | QueueError::ReplyItemTooLarge
-        | QueueError::SequenceCapacity => MailboxError::Full,
+        | QueueError::ReplyItemTooLarge => MailboxError::Full,
     }
 }
 

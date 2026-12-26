@@ -6,7 +6,6 @@ pub(crate) mod lanes;
 pub(crate) mod screenshot;
 pub(crate) mod snapshot;
 pub(crate) mod transport;
-pub(crate) mod wait;
 
 #[cfg(test)]
 mod tests;

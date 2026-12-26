@@ -72,3 +72,11 @@ pub(crate) fn ensure_one(changed: usize, resource: &'static str) -> Result<(), S
 pub(crate) fn require(met: bool, resource: &'static str) -> Result<(), StoreError> {
     met.then_some(()).ok_or(StoreError::Conflict(resource))
 }
+
+pub(crate) fn at_most_one<T>(
+    mut matches: Vec<T>,
+    resource: &'static str,
+) -> Result<Option<T>, StoreError> {
+    require(matches.len() < 2, resource)?;
+    Ok(matches.pop())
+}

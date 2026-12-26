@@ -63,6 +63,7 @@ pub(super) struct DownloadMeta {
     pub awaiting_dangerous: bool,
     pub awaiting_save_as: bool,
     pub save_prompted: bool,
+    pub asks_where: bool,
     pub publishing: bool,
     pub persisted_db_id: Option<i64>,
     pub retryable: bool,
@@ -129,6 +130,7 @@ pub(super) struct DownloadsInner {
     pub last_user_gestures: VecDeque<(String, Instant)>,
     pub frame_to_top: VecDeque<(String, String)>,
     pub recent_auto_starts: VecDeque<(String, Instant)>,
+    pub links_to_save_as: VecDeque<(String, Instant)>,
 }
 
 pub(super) fn push_bounded<T>(q: &mut VecDeque<T>, max: usize, item: T) {
@@ -162,6 +164,10 @@ impl DownloadsInner {
     pub(super) fn file_name(&self, id: u64) -> String {
         let entry = self.registry.entries.get(&id);
         entry.map_or_else(|| "download".to_owned(), |entry| entry.file_name.clone())
+    }
+
+    pub(super) fn asks_where(&self, id: u64) -> bool {
+        self.ask_download || self.meta.get(&id).is_some_and(|meta| meta.asks_where)
     }
 
     pub(super) fn protected_staging_paths(&self) -> HashSet<PathBuf> {

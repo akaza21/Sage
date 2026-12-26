@@ -5,63 +5,29 @@
 //!   spacer `[Mic (14px)]` `[Queue]` `[Send/Stop (16px in 28px circle)]`
 
 use gpui::{
-    Entity, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    Div, Entity, Focusable, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::input::{Textarea, TextareaState};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_domain::harness::HarnessBrand;
+use sage_ui_model::HarnessMark;
 
 use super::attachments::{render_attachments_row, render_chips_row};
 use super::carried_summary::render_carried_rows;
 use super::citation_chips::{CitationChipsRowProps, render_citation_chips_row};
 use super::context_popover::render_context_ring;
-use super::pill_tail::{PillTailProps, render_composer_pill_tail};
+use super::pill_props::PillProps;
+use super::pill_tail::{render_composer_pill_tail, round_tool};
 use super::popover_router::opens;
-use super::voice_bar::{
-    VoiceBarProps, render_voice_dictation_footer, render_voice_transcript_area,
-};
+use super::voice_bar::{render_voice_dictation_footer, render_voice_transcript_area};
 use super::{ComposerPopover, ComposerView};
-use crate::state::{
-    CarriedLoad, ClipboardPastePayload, ComposerAttachment, ComposerContextChip, VoiceLiveMetrics,
-    WorkbenchState, classify_clipboard_paste,
-};
+use crate::agent::{ChatSlot, brand_color};
+use crate::loading::{SpinnerSize, render_spinner};
+use crate::state::{ClipboardPastePayload, classify_clipboard_paste};
 use crate::theme::{SagePalette, harness_mark_tinted, shows_context_usage};
-use crate::ui::{KeyboardStop as _, Labeled as _};
-
-pub(super) struct PillProps<'a> {
-    pub slot_tag: &'a str,
-    pub chat_key: &'a str,
-    pub narrow: bool,
-    pub active_popover: Option<ComposerPopover>,
-    pub focused: bool,
-    pub plan_mode: bool,
-    pub active_turn: bool,
-    pub dictating: bool,
-    pub dictate_label: SharedString,
-    pub voice_metrics: VoiceLiveMetrics,
-    pub draft_text: &'a str,
-    pub voice_partial_text: &'a str,
-    pub voice_stable_partial_text: &'a str,
-    pub voice_unstable_tail_text: &'a str,
-    pub has_content: bool,
-    pub send_ok: bool,
-    pub disabled_reason: Option<String>,
-    pub harness_status: Option<String>,
-    pub harness_name: &'a str,
-    pub harness_id: Option<&'a str>,
-    pub harness_brand: Option<HarnessBrand>,
-    pub harness_dot: Hsla,
-    pub model_name: String,
-    pub effort_label: Option<String>,
-    pub context_pct: Option<u32>,
-    pub attachments: &'a [ComposerAttachment],
-    pub chips: &'a [ComposerContextChip],
-    pub workbench: &'a WorkbenchState,
-    pub carried_load: Option<&'a CarriedLoad>,
-}
+use crate::ui::{KeyboardStop as _, Labeled as _, Named as _, picks, tinted_icon, words};
 
 pub(super) fn access_mode_icon(mode: SessionAccessMode) -> AssetIcon {
     match mode {
@@ -76,99 +42,55 @@ pub(super) fn access_mode_icon(mode: SessionAccessMode) -> AssetIcon {
 
 pub(super) fn render_composer_pill(
     props: &PillProps<'_>,
-    textarea: &Entity<TextareaState>,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
     palette: &SagePalette,
 ) -> impl IntoElement + use<> {
-    let slot_tag = props.slot_tag;
-    let hover = palette.row_hover;
-    let pill_bg = palette.row_hover.opacity(0.6);
-    let (plan_c, paste_c) = (composer.clone(), composer.clone());
-    let (dictating, active_turn) = (props.dictating, props.active_turn);
-    let ctx_pct = props.context_pct.unwrap_or(0).min(100) as u8;
-    let effort = props.effort_label.as_deref().unwrap_or_default();
-    let model_label = format!(
-        "Model: {} {} {effort}",
-        props.harness_name, props.model_name
-    );
-    let tail = render_composer_pill_tail(
-        &PillTailProps {
-            slot_tag,
-            narrow: props.narrow,
-            active_turn,
-            has_content: props.has_content,
-            send_ok: props.send_ok,
-            disabled_reason: props.disabled_reason.clone(),
-            dictate_label: props.dictate_label.clone(),
-        },
-        state,
-        composer,
-        palette,
-    );
-
-    let card_border = if dictating {
-        palette.hairline_strong
-    } else if props.focused || props.active_popover.is_some() {
-        let strength = if palette.is_dark { 0.16 } else { 0.28 };
-        palette.text_primary.opacity(strength)
-    } else {
-        palette.hairline_strong
-    };
-
-    let ghost_active = |target: ComposerPopover| props.active_popover == Some(target);
-
-    let voice_body = dictating.then(|| {
-        let bar_props = VoiceBarProps {
-            slot_tag,
-            metrics: props.voice_metrics.clone(),
-            draft_text: props.draft_text,
-            partial_text: props.voice_partial_text,
-            stable_partial_text: props.voice_stable_partial_text,
-            unstable_tail_text: props.voice_unstable_tail_text,
-            has_content: props.has_content,
-        };
-        (
-            render_voice_transcript_area(&bar_props, palette),
-            render_voice_dictation_footer(&bar_props, composer, palette),
-        )
-    });
-
+    let slot_tag = props.view.slot.tag();
+    let state = &props.view.state;
+    let open = props.view.active_popover;
+    let is_lit = !props.dictating && (props.view.focused || open.is_some());
     let has_citation_chips = props.chips.iter().any(|c| c.citation.is_some());
     let has_other_chips = (props.chips.iter()).any(|c| c.citation.is_none() && !c.is_carried());
+    let load = props.workbench.carried_load();
+    let load = load.filter(|_| props.view.slot == ChatSlot::NewThread);
 
     v_flex()
         .w_full()
         .rounded(px(18.0))
         .bg(palette.composer)
         .border_1()
-        .border_color(card_border)
+        .border_color(if is_lit {
+            let strength = if palette.is_dark { 0.16 } else { 0.28 };
+            palette.text_primary.opacity(strength)
+        } else {
+            palette.hairline_strong
+        })
         .shadow_sm()
         .children(render_carried_rows(
             props.workbench,
             props.chat_key,
             props.chips,
-            props.carried_load,
+            load,
             state,
             composer,
             palette,
         ))
-        .when(has_citation_chips, |d| {
-            d.child(render_citation_chips_row(
+        .when(has_citation_chips, |card| {
+            card.child(render_citation_chips_row(
                 &CitationChipsRowProps {
                     chips: props.chips,
                     chat_key: props.chat_key,
                     slot_tag,
                     narrow: props.narrow,
-                    popover_open: ghost_active(ComposerPopover::Citations),
+                    popover_open: open == Some(ComposerPopover::Citations),
                 },
                 state,
                 composer,
                 palette,
             ))
         })
-        .when(!props.attachments.is_empty(), |d| {
-            d.child(render_attachments_row(
+        .when(!props.attachments.is_empty(), |card| {
+            card.child(render_attachments_row(
                 props.attachments,
                 props.chat_key,
                 slot_tag,
@@ -176,8 +98,8 @@ pub(super) fn render_composer_pill(
                 palette,
             ))
         })
-        .when(has_other_chips, |d| {
-            d.child(render_chips_row(
+        .when(has_other_chips, |card| {
+            card.child(render_chips_row(
                 props.chips,
                 props.chat_key,
                 slot_tag,
@@ -185,222 +107,196 @@ pub(super) fn render_composer_pill(
                 palette,
             ))
         })
-        .when_some(voice_body, |d, (transcript, bar)| {
-            d.child(transcript).child(bar)
+        .map(|card| {
+            if props.dictating {
+                let metrics = props.workbench.voice_live_metrics();
+                card.child(render_voice_transcript_area(props, &metrics, palette))
+                    .child(render_voice_dictation_footer(
+                        props, &metrics, composer, palette,
+                    ))
+            } else {
+                card.child(render_text(&props.view.textarea, composer))
+                    .child(render_tools(props, composer, palette))
+            }
         })
-        .when(!dictating, |d| {
-            let ta_focus = textarea.clone();
-            d.child(
-                div()
-                    .px(px(12.0))
-                    .pt(px(10.0))
-                    .pb(px(2.0))
-                    .min_h(px(50.0))
-                    .max_h(px(176.0))
-                    .overflow_hidden()
-                    .cursor_text()
-                    .on_mouse_down(MouseButton::Left, move |_, win, cx| {
-                        win.focus(&ta_focus.focus_handle(cx), cx);
-                        cx.stop_propagation();
-                    })
-                    .child(
-                        Textarea::new(textarea)
-                            .appearance(false)
-                            .bordered(false)
-                            .small()
-                            .on_paste(
-                                move |clipboard, _window, cx| match classify_clipboard_paste(
-                                    clipboard,
-                                ) {
-                                    ClipboardPastePayload::Image(img) => paste_c
-                                        .update(cx, |c, cx| c.attach_clipboard_image(img, cx)),
-                                    ClipboardPastePayload::Files(paths) => paste_c
-                                        .update(cx, |c, cx| c.attach_clipboard_files(paths, cx)),
-                                    ClipboardPastePayload::Text(_)
-                                    | ClipboardPastePayload::Empty => false,
-                                },
-                            ),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .h(px(44.0))
-                    .px(px(10.0))
-                    .gap(px(6.0))
-                    .items_center()
-                    .child(
-                        h_flex()
-                            .id(SharedString::from(format!("comp-plus-{slot_tag}")))
-                            .size(px(28.0))
-                            .rounded_full()
-                            .bg(if ghost_active(ComposerPopover::Plus) {
-                                palette.row_selected
-                            } else {
-                                pill_bg
-                            })
-                            .border_1()
-                            .border_color(palette.hairline)
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover))
-                            .labeled("Add to message")
-                            .keyboard_stop(palette)
-                            .on_click(opens(composer, ComposerPopover::Plus))
-                            .child(
-                                Icon::new(IconName::Plus)
-                                    .size(px(16.0))
-                                    .text_color(palette.text_secondary),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .id(SharedString::from(format!("comp-model-{slot_tag}")))
-                            .debug_selector(move || format!("comp-model-{slot_tag}"))
-                            .h(px(28.0))
-                            .min_w_0()
-                            .flex_shrink(1.0)
-                            .max_w(px(290.0))
-                            .px(px(9.0))
-                            .gap(px(6.0))
-                            .items_center()
-                            .rounded_full()
-                            .bg(if ghost_active(ComposerPopover::Model) {
-                                palette.row_selected
-                            } else {
-                                pill_bg
-                            })
-                            .border_1()
-                            .border_color(if ghost_active(ComposerPopover::Model) {
-                                palette.hairline_strong
-                            } else {
-                                palette.hairline
-                            })
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover))
-                            .button_stop(model_label, palette)
-                            .on_click(opens(composer, ComposerPopover::Model))
-                            .child(harness_mark_tinted(
-                                &sage_ui_model::HarnessMark::from_harness(
-                                    props.harness_brand,
-                                    props.harness_name,
-                                    props.harness_id,
-                                ),
-                                16.0,
-                                props.harness_dot,
-                                palette,
-                            ))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(palette.text_primary)
-                                    .child(props.model_name.clone()),
-                            )
-                            .when(!props.narrow, |row| {
-                                row.when_some(props.effort_label.clone(), |row, eff| {
-                                    row.child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_size(px(12.0))
-                                            .text_color(palette.text_muted)
-                                            .child(eff),
-                                    )
-                                })
-                            })
-                            .child(
-                                Icon::new(IconName::ChevronDown)
-                                    .size(px(11.0))
-                                    .text_color(palette.text_muted),
-                            ),
-                    )
-                    .when_some(props.harness_status.clone(), |row, status| {
-                        let checking = status == "Checking";
-                        row.child(
-                            h_flex()
-                                .id(SharedString::from(format!("comp-hstatus-{slot_tag}")))
-                                .h(px(22.0))
-                                .px(px(7.0))
-                                .gap(px(5.0))
-                                .items_center()
-                                .rounded_full()
-                                .bg(palette.row_selected)
-                                .text_size(px(11.0))
-                                .text_color(palette.text_muted)
-                                .when(checking, |pill| {
-                                    pill.child(crate::loading::render_spinner(
-                                        SharedString::from(format!("comp-hstatus-spin-{slot_tag}")),
-                                        crate::loading::SpinnerSize::Xs,
-                                        palette.text_muted,
-                                        true,
-                                    ))
-                                })
-                                .child(if checking {
-                                    "Checking…".to_owned()
-                                } else {
-                                    status
-                                }),
-                        )
-                    })
-                    .when(shows_context_usage(), |row| {
-                        let ctx_tip: SharedString = match props.context_pct {
-                            Some(pct) => format!("Context window usage ({pct}% used)").into(),
-                            None => "Context window usage".into(),
-                        };
-                        row.child(
-                            h_flex()
-                                .id(SharedString::from(format!("comp-ctx-{slot_tag}")))
-                                .debug_selector(move || format!("comp-ctx-{slot_tag}"))
-                                .size(px(26.0))
-                                .rounded_full()
-                                .when(ghost_active(ComposerPopover::Context), |d| {
-                                    d.bg(palette.row_selected)
-                                })
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(move |d| d.bg(hover))
-                                .labeled(ctx_tip)
-                                .keyboard_stop(palette)
-                                .on_click(opens(composer, ComposerPopover::Context))
-                                .child(render_context_ring(ctx_pct, *palette)),
-                        )
-                    })
-                    .when(props.plan_mode, |d| {
-                        d.child(
-                            h_flex()
-                                .id(SharedString::from(format!("comp-plan-chip-{slot_tag}")))
-                                .h(px(24.0))
-                                .px(px(8.0))
-                                .gap(px(4.0))
-                                .rounded_full()
-                                .bg(palette.accent_surface)
-                                .border_1()
-                                .border_color(palette.accent.opacity(0.35))
-                                .items_center()
-                                .cursor_pointer()
-                                .button_stop("Turn off plan mode", palette)
-                                .on_click(move |_, win, cx| {
-                                    plan_c.update(cx, |c, cx| c.toggle_plan_mode(win, cx));
-                                })
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(palette.accent_text)
-                                        .child("Plan mode"),
-                                )
-                                .child(
-                                    Icon::new(IconName::Close)
-                                        .size(px(10.0))
-                                        .text_color(palette.accent_text),
-                                ),
-                        )
-                    })
-                    .child(div().flex_1())
-                    .child(tail),
-            )
+}
+
+fn render_text(textarea: &Entity<TextareaState>, composer: &Entity<ComposerView>) -> Div {
+    let (text, composer) = (textarea.clone(), composer.clone());
+    div()
+        .px(px(12.0))
+        .pt(px(10.0))
+        .pb(px(2.0))
+        .min_h(px(50.0))
+        .max_h(px(176.0))
+        .overflow_hidden()
+        .cursor_text()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.focus(&text.focus_handle(cx), cx);
+            cx.stop_propagation();
         })
+        .child(
+            Textarea::new(textarea)
+                .appearance(false)
+                .bordered(false)
+                .small()
+                .on_paste(move |clipboard, _, cx| {
+                    composer.update(cx, |c, cx| match classify_clipboard_paste(clipboard) {
+                        ClipboardPastePayload::Image(image) => c.attach_clipboard_image(image, cx),
+                        ClipboardPastePayload::Files(paths) => c.attach_clipboard_files(paths, cx),
+                        ClipboardPastePayload::Text(_) | ClipboardPastePayload::Empty => false,
+                    })
+                }),
+        )
+}
+
+fn render_tools(
+    props: &PillProps<'_>,
+    composer: &Entity<ComposerView>,
+    palette: &SagePalette,
+) -> Div {
+    let slot_tag = props.view.slot.tag();
+    let hover = palette.row_hover;
+    let is_open = |menu| props.view.active_popover == Some(menu);
+    let fill = |menu| {
+        if is_open(menu) {
+            palette.row_selected
+        } else {
+            palette.row_hover.opacity(0.6)
+        }
+    };
+    let brand = props.harness.and_then(|h| h.brand);
+    let name = props.harness.map_or("Harness", |h| &h.name);
+    let binding = (props.harness).map(|h| h.binding_id.as_deref().unwrap_or(&h.id));
+    let effort = props.effort_label.as_deref().unwrap_or_default();
+    let model = h_flex()
+        .named(format!("comp-model-{slot_tag}"))
+        .h(px(28.0))
+        .min_w_0()
+        .flex_shrink(1.0)
+        .max_w(px(290.0))
+        .px(px(9.0))
+        .gap(px(6.0))
+        .items_center()
+        .rounded_full()
+        .bg(fill(ComposerPopover::Model))
+        .border_1()
+        .border_color(if is_open(ComposerPopover::Model) {
+            palette.hairline_strong
+        } else {
+            palette.hairline
+        })
+        .cursor_pointer()
+        .hover(move |tool| tool.bg(hover))
+        .button_stop(
+            format!("Model: {name} {} {effort}", props.model_name),
+            palette,
+        )
+        .on_click(opens(composer, ComposerPopover::Model))
+        .child(harness_mark_tinted(
+            &HarnessMark::from_harness(brand, name, binding),
+            16.0,
+            brand_color(brand, palette),
+            palette,
+        ))
+        .child(
+            words(12.5, palette.text_primary, props.model_name.clone())
+                .min_w_0()
+                .truncate()
+                .font_medium(),
+        )
+        .children(
+            (props.effort_label.clone())
+                .filter(|_| !props.narrow)
+                .map(|effort| words(12.0, palette.text_muted, effort).flex_shrink_0()),
+        )
+        .child(tinted_icon(IconName::ChevronDown, 11.0, palette.text_muted));
+    let status = props.harness_status.clone().map(|status| {
+        let checking = status == "Checking";
+        h_flex()
+            .h(px(22.0))
+            .px(px(7.0))
+            .gap(px(5.0))
+            .items_center()
+            .rounded_full()
+            .bg(palette.row_selected)
+            .text_size(px(11.0))
+            .text_color(palette.text_muted)
+            .when(checking, |pill| {
+                let id = SharedString::from(format!("comp-hstatus-spin-{slot_tag}"));
+                pill.child(render_spinner(
+                    id,
+                    SpinnerSize::Xs,
+                    palette.text_muted,
+                    true,
+                ))
+            })
+            .child(if checking {
+                "Checking…".to_owned()
+            } else {
+                status
+            })
+    });
+    let context = shows_context_usage().then(|| {
+        let used = props.context_pct;
+        let tip = used.map_or_else(
+            || "Context window usage".to_owned(),
+            |pct| format!("Context window usage ({pct}% used)"),
+        );
+        round_tool(format!("comp-ctx-{slot_tag}"))
+            .size(px(26.0))
+            .flex_shrink(1.0)
+            .when(is_open(ComposerPopover::Context), |tool| {
+                tool.bg(palette.row_selected)
+            })
+            .hover(move |tool| tool.bg(hover))
+            .labeled(tip)
+            .keyboard_stop(palette)
+            .on_click(opens(composer, ComposerPopover::Context))
+            .child(render_context_ring(
+                used.unwrap_or(0).min(100) as u8,
+                *palette,
+            ))
+    });
+    let plan = props.view.plan_mode.then(|| {
+        h_flex()
+            .named(format!("comp-plan-chip-{slot_tag}"))
+            .h(px(24.0))
+            .px(px(8.0))
+            .gap(px(4.0))
+            .rounded_full()
+            .bg(palette.accent_surface)
+            .border_1()
+            .border_color(palette.accent.opacity(0.35))
+            .items_center()
+            .cursor_pointer()
+            .button_stop("Turn off plan mode", palette)
+            .on_click(picks(composer, ComposerView::toggle_plan_mode))
+            .child(words(11.5, palette.accent_text, "Plan mode").font_medium())
+            .child(tinted_icon(IconName::Close, 10.0, palette.accent_text))
+    });
+
+    h_flex()
+        .h(px(44.0))
+        .px(px(10.0))
+        .gap(px(6.0))
+        .items_center()
+        .child(
+            round_tool(format!("comp-plus-{slot_tag}"))
+                .flex_shrink(1.0)
+                .bg(fill(ComposerPopover::Plus))
+                .border_1()
+                .border_color(palette.hairline)
+                .hover(move |tool| tool.bg(hover))
+                .labeled("Add to message")
+                .keyboard_stop(palette)
+                .on_click(opens(composer, ComposerPopover::Plus))
+                .child(tinted_icon(IconName::Plus, 16.0, palette.text_secondary)),
+        )
+        .child(model)
+        .children(status)
+        .children(context)
+        .children(plan)
+        .child(div().flex_1())
+        .child(render_composer_pill_tail(props, composer, palette))
 }

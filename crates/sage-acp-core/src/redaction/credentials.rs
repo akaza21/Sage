@@ -1,8 +1,13 @@
+use std::borrow::Cow;
+
 use super::Mode;
 pub(crate) use super::tokens::{
-    attached_short_value, contains_token, quoted_assignment_syntax, sensitive_header,
+    attached_short_value, contains_token, is_one_of, quoted_assignment_syntax, sensitive_header,
     sensitive_header_name,
 };
+
+pub(crate) const QUOTES: [char; 3] = ['"', '\'', '`'];
+const WRAPPERS: [char; 11] = ['"', '\'', '`', '(', ')', '[', ']', '{', '}', ',', ';'];
 
 const SECRET_PARTS: &[&str] = &[
     "password",
@@ -150,15 +155,10 @@ pub(crate) fn sensitive_assignment(key: &str, separator: char, value: &str) -> b
         if super::locations::file_reference(bare, value) {
             return false;
         }
-        if ["passwords", "credentials", "sig"]
-            .iter()
-            .any(|part| bare.eq_ignore_ascii_case(part))
-        {
+        if is_one_of(bare, &["passwords", "credentials", "sig"]) {
             return false;
         }
-        if ["key", "session"]
-            .iter()
-            .any(|part| bare.eq_ignore_ascii_case(part))
+        if is_one_of(bare, &["key", "session"])
             && (value.is_empty()
                 || (bare.eq_ignore_ascii_case("session") && value.parse::<f64>().is_ok()))
         {
@@ -183,11 +183,10 @@ pub(crate) fn is_non_secret_prose_session_id(key: &str, value: &str) -> bool {
         return false;
     }
     let trimmed = value.trim();
-    let Some((inner, after)) = trimmed
-        .strip_prefix('"')
-        .and_then(|s| s.split_once('"'))
-        .or_else(|| trimmed.strip_prefix('\'').and_then(|s| s.split_once('\'')))
-    else {
+    let quoted = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| trimmed.strip_prefix(quote)?.split_once(quote));
+    let Some((inner, after)) = quoted else {
         return false;
     };
     if !after.is_empty()
@@ -196,29 +195,26 @@ pub(crate) fn is_non_secret_prose_session_id(key: &str, value: &str) -> bool {
     {
         return false;
     }
-    !inner.is_empty()
-        && inner.len() <= 24
-        && (inner.starts_with("sess_")
-            || inner.starts_with("sess-")
-            || inner.starts_with("session_")
-            || inner.starts_with("session-"))
-        && inner
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    inner.len() <= 24
+        && ["sess_", "sess-", "session_", "session-"]
+            .iter()
+            .any(|prefix| inner.starts_with(prefix))
+        && inner.as_bytes().iter().all(super::tokens::is_base64url)
         && !contains_token(inner)
 }
 
 pub(crate) fn sensitive_flag(flag: &str) -> bool {
-    [
-        "-u",
-        "--user",
-        "--proxy-user",
-        "--userpwd",
-        "--username",
-        "--proxy-username",
-    ]
-    .iter()
-    .any(|candidate| flag.eq_ignore_ascii_case(candidate))
+    is_one_of(
+        flag,
+        &[
+            "-u",
+            "--user",
+            "--proxy-user",
+            "--userpwd",
+            "--username",
+            "--proxy-username",
+        ],
+    )
 }
 
 pub(crate) fn is_sensitive_prose_flag(input: &str) -> bool {
@@ -232,7 +228,7 @@ pub(crate) fn is_sensitive_prose_flag(input: &str) -> bool {
 }
 
 pub(crate) fn is_sensitive_prose_token(input: &str) -> bool {
-    let token = input.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';']);
+    let token = input.trim_matches(WRAPPERS);
     let assigned = token.split(['?', '&']).any(|part| {
         assigned_parts(part).any(|(key, separator, value)| {
             !value.is_empty() && sensitive_assignment(key, separator, value)
@@ -277,116 +273,85 @@ pub(crate) fn has_userinfo(token: &str) -> bool {
 }
 
 pub(crate) fn decode_key(key: &str, escaped: bool) -> String {
-    let decoded = if escaped {
-        key.replace("\\\\", "\\")
+    let key = if escaped {
+        Cow::Owned(key.replace("\\\\", "\\"))
     } else {
-        key.to_owned()
+        Cow::Borrowed(key)
     };
-    let mut characters = decoded.chars();
-    let mut output = String::with_capacity(decoded.len());
-    while let Some(character) = characters.next() {
-        if character == '\\' && characters.as_str().starts_with('u') {
-            let digits = characters.as_str().as_bytes();
-            if digits.len() >= 5 && digits[1..5].iter().all(u8::is_ascii_hexdigit) {
-                let code = u32::from_str_radix(&characters.as_str()[1..5], 16).unwrap();
-                if let Some(decoded) = char::from_u32(code) {
-                    output.push(decoded);
-                    for _ in 0..5 {
-                        characters.next();
-                    }
-                    continue;
-                }
-            }
-        }
-        if character == '\\'
-            && let Some(escaped) = characters.clone().next()
-        {
-            let decoded = match escaped {
-                '"' | '\\' | '/' => Some(escaped),
-                'n' => Some('\n'),
-                'r' => Some('\r'),
-                't' => Some('\t'),
-                'b' => Some('\u{0008}'),
-                'f' => Some('\u{000c}'),
-                _ => None,
-            };
-            if let Some(decoded) = decoded {
-                output.push(decoded);
-                characters.next();
-                continue;
-            }
-        }
+    let mut output = String::with_capacity(key.len());
+    let mut rest = &*key;
+    while let Some(at) = rest.find('\\') {
+        output.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let (character, length) = json_escape(rest).unwrap_or(('\\', 0));
         output.push(character);
+        rest = &rest[length..];
     }
+    output.push_str(rest);
     output
 }
 
+fn json_escape(escape: &str) -> Option<(char, usize)> {
+    let character = match escape.chars().next()? {
+        same @ ('"' | '\\' | '/') => same,
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        'u' => {
+            let digits = escape.get(1..5)?;
+            let is_hex = digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+            let code = u32::from_str_radix(digits, 16).ok().filter(|_| is_hex)?;
+            return Some((char::from_u32(code)?, 5));
+        }
+        _ => return None,
+    };
+    Some((character, 1))
+}
+
+pub(crate) fn encode_text(text: &str, escaped: bool) -> String {
+    let encoded = text.replace('\\', "\\\\").replace('"', "\\\"");
+    if escaped {
+        encoded.replace('\\', "\\\\")
+    } else {
+        encoded
+    }
+}
+
 pub(crate) fn auth_scheme(value: &str) -> bool {
-    classify_scheme(value).is_some()
+    scheme_name(value).is_some()
 }
 
-#[derive(Clone, Copy)]
-enum AuthScheme {
-    Bearer,
-    Basic,
-    Token,
-    Digest,
-    Negotiate,
-}
-
-fn classify_scheme(value: &str) -> Option<AuthScheme> {
-    [
-        ("bearer", AuthScheme::Bearer),
-        ("basic", AuthScheme::Basic),
-        ("token", AuthScheme::Token),
-        ("digest", AuthScheme::Digest),
-        ("negotiate", AuthScheme::Negotiate),
-    ]
-    .into_iter()
-    .find_map(|(name, scheme)| value.eq_ignore_ascii_case(name).then_some(scheme))
+fn scheme_name(value: &str) -> Option<&'static str> {
+    ["bearer", "basic", "token", "digest", "negotiate"]
+        .into_iter()
+        .find(|name| value.eq_ignore_ascii_case(name))
 }
 
 pub(crate) fn auth_marker(value: &str, mode: Mode) -> bool {
     if mode == Mode::Permission {
-        let scheme = classify_scheme(value.trim_end_matches(':'));
-        return matches!(scheme, Some(AuthScheme::Bearer | AuthScheme::Basic));
+        let scheme = scheme_name(value.trim_end_matches(':'));
+        return matches!(scheme, Some("bearer" | "basic"));
     }
-    if mode == Mode::CommandOutput {
-        let trimmed =
-            value.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';']);
-        return classify_scheme(trimmed.trim_end_matches(':')).is_some();
-    }
-    let full_trimmed =
-        value.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';']);
-    if matches!(
-        classify_scheme(full_trimmed.trim_end_matches(':')),
-        Some(AuthScheme::Bearer)
-    ) {
-        return true;
+    let scheme = scheme_name(value.trim_matches(WRAPPERS).trim_end_matches(':'));
+    if mode == Mode::CommandOutput || scheme == Some("bearer") {
+        return scheme.is_some();
     }
     let trimmed = value
-        .trim_start_matches(['"', '\'', '\x60', '(', '[', '{', ',', ';'])
-        .trim_end_matches(['"', '\'', '\x60']);
-    if trimmed.ends_with([',', ';', '.', '!', '?', ')', ']', '}']) {
-        return false;
-    }
-    let has_colon = trimmed.ends_with(':');
+        .trim_start_matches(['"', '\'', '`', '(', '[', '{', ',', ';'])
+        .trim_end_matches(QUOTES);
     let bare = trimmed.trim_end_matches(':');
-    let scheme = classify_scheme(bare);
-    (matches!(scheme, Some(AuthScheme::Basic))
-        && bare.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
-        || (has_colon && scheme.is_some())
+    match scheme_name(bare) {
+        Some("basic") if bare.starts_with('B') => true,
+        scheme => scheme.is_some() && trimmed.ends_with(':'),
+    }
 }
 
 pub(crate) fn auth_continuation(value: &str, mode: Mode) -> bool {
-    let scheme = classify_scheme(value);
-    if mode == Mode::Permission {
-        matches!(
-            scheme,
-            Some(AuthScheme::Bearer | AuthScheme::Basic | AuthScheme::Token)
-        )
-    } else {
-        scheme.is_some()
+    match scheme_name(value) {
+        Some("digest" | "negotiate") => mode != Mode::Permission,
+        scheme => scheme.is_some(),
     }
 }
 
@@ -398,7 +363,7 @@ pub(crate) fn assigned_auth_marker(value: &str, mode: Mode) -> bool {
     };
     assignment.is_some_and(|(_, scheme)| {
         if mode == Mode::Permission {
-            matches!(classify_scheme(scheme), Some(AuthScheme::Bearer))
+            scheme_name(scheme) == Some("bearer")
         } else {
             auth_marker(scheme, mode)
         }

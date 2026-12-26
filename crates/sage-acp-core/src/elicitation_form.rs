@@ -207,16 +207,12 @@ fn lexical_companion_of<'a>(
         return None;
     }
     let base_prop = properties.get(base)?.as_object()?;
+    let has_any = |of: Option<&Value>, keys: &[&str]| {
+        of.is_some_and(|of| keys.iter().any(|key| of.get(key).is_some()))
+    };
     let base_is_choice = match base_prop.get("type").and_then(Value::as_str) {
-        Some("string") => base_prop.contains_key("enum") || base_prop.contains_key("oneOf"),
-        Some("array") => base_prop
-            .get("items")
-            .and_then(Value::as_object)
-            .is_some_and(|items| {
-                items.contains_key("enum")
-                    || items.contains_key("oneOf")
-                    || items.contains_key("anyOf")
-            }),
+        Some("string") => has_any(properties.get(base), &["enum", "oneOf"]),
+        Some("array") => has_any(base_prop.get("items"), &["enum", "oneOf", "anyOf"]),
         Some("boolean") => true,
         _ => false,
     };
@@ -264,15 +260,8 @@ fn field(key: &str, property: &Map<String, Value>) -> Option<UserInputQuestion> 
             question.multi_select = true;
             question.limits.min_items = count(property, "minItems")?;
             question.limits.max_items = count(property, "maxItems")?;
-            let offered = question
-                .options
-                .as_ref()
-                .map_or(0, |options| options.as_slice().len());
-            if question
-                .limits
-                .min_items
-                .is_some_and(|min| min as usize > offered)
-            {
+            let offered = question.options.as_ref()?.as_slice().len();
+            if question.limits.min_items.unwrap_or_default() as usize > offered {
                 return None;
             }
         }
@@ -303,18 +292,16 @@ fn field(key: &str, property: &Map<String, Value>) -> Option<UserInputQuestion> 
 
 /// An optional count limit; `None` when it is present but not a count.
 fn count(property: &Map<String, Value>, key: &str) -> Option<Option<u32>> {
-    match property.get(key) {
-        None => Some(None),
-        Some(value) => u32::try_from(value.as_u64()?).ok().map(Some),
-    }
+    let number = |value: &Value| u32::try_from(value.as_u64()?).ok();
+    property
+        .get(key)
+        .map_or(Some(None), |value| number(value).map(Some))
 }
 
-/// An optional numeric bound; `None` when it is present but not a number.
 fn bound(property: &Map<String, Value>, key: &str) -> Option<Option<Number>> {
-    match property.get(key) {
-        None => Some(None),
-        Some(value) => Some(Some(value.as_number()?.clone())),
-    }
+    property
+        .get(key)
+        .map_or(Some(None), |value| value.as_number().cloned().map(Some))
 }
 
 fn titled_options(entries: &Value) -> Option<BoundedVec<UserInputOption, USER_INPUT_MAX_OPTIONS>> {
@@ -369,11 +356,10 @@ fn choice(label: &str, description: &str, value: &str) -> Option<UserInputOption
 fn distinct(
     options: Vec<UserInputOption>,
 ) -> Option<BoundedVec<UserInputOption, USER_INPUT_MAX_OPTIONS>> {
-    let repeats = options.iter().enumerate().any(|(index, option)| {
-        options[..index]
-            .iter()
-            .any(|earlier| earlier.label == option.label)
-    });
+    let mut labels = std::collections::HashSet::new();
+    let repeats = !options
+        .iter()
+        .all(|option| labels.insert(option.label.as_str()));
     if options.is_empty() || repeats {
         return None;
     }

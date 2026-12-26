@@ -24,10 +24,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             .provisional_turn_deadline_millis
             .is_some_and(|deadline| now_millis >= deadline)
         {
-            self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired(
-                TeardownReason::ProvisionalTurnExpired,
-            ));
+            return Err(self.tear_down(TeardownReason::ProvisionalTurnExpired));
         }
         Ok(())
     }

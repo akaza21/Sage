@@ -1,13 +1,13 @@
 //! A live session republishes the capabilities it derives from its command
 //! catalog. Only the running epoch of a ready or active session may do so.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_acp_protocol::{
     contract::ProjectionRevision, intent::CapabilitySnapshotV1, scheduler::RuntimeOwner,
 };
 use sage_db::database::Database;
 
-use super::{StoreError, facts::SessionWrite, owner::Owner};
+use super::{StoreError, facts::SessionWrite, owner::Owner, rows::Rows};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogRefresh {
@@ -41,14 +41,12 @@ pub fn refresh_catalog_capabilities(
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let (state, epoch, stored): (String, String, String) = transaction
-        .query_row(
+        .maybe(
             "SELECT s.state,e.state,s.capabilities_json FROM agent_sessions s
              JOIN session_runtime_epochs e ON e.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
             params![project, chat, session, owner.runtime_epoch.get() as i64],
-            |row| row.try_into(),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("catalogCapabilities"))?;
     match (state.as_str(), epoch.as_str()) {
         ("starting", "starting" | "running") => return Ok(CatalogRefresh::NotReady),

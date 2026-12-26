@@ -383,14 +383,4 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             exact_payload_bytes,
         }))
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn latch_frame<T>(
-        &mut self,
-        failure: sage_acp_core::FrameFailure,
-    ) -> Result<T, AdapterPumpError> {
-        self.pending.clear();
-        self.teardown = true;
-        Err(AdapterPumpError::Frame(failure))
-    }
 }

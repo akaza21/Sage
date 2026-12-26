@@ -1,4 +1,4 @@
-use sage_acp_core::{AdapterRuntimeError, FrameFailure, HarnessAdapter};
+use sage_acp_core::{AdapterRuntimeError, FrameFailure, FrameFailureKind, HarnessAdapter};
 
 use super::{
     CompletedActivationDriverParts, HarnessProcess, idle_diagnostic::log_idle_frame_rejection,
@@ -53,7 +53,8 @@ impl<H: HarnessProcess, J> CompletedActivationDriverParts<H, J> {
                         ) =>
                     {
                         adapter.receive_command_update(&frame).map_err(|_| {
-                            FrameFailure::from_command_update(
+                            FrameFailure::for_frame(
+                                FrameFailureKind::CommandUpdate,
                                 &frame,
                                 adapter.frame_rejection_note(),
                             )

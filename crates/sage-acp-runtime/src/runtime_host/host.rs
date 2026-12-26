@@ -214,13 +214,9 @@ impl RuntimeHost {
     }
 
     pub fn close(&self, intent: HostCloseIntent) -> Result<HostOutcome, HostError> {
-        let started = Instant::now();
-        let budget = sage_acp_core::close_budget();
-        self.outcome_with_timeout(HostCommand::BeginClose(intent.clone()), budget)?;
-        self.outcome_with_timeout(
-            HostCommand::FinishClose(intent),
-            budget.saturating_sub(started.elapsed()),
-        )
+        let deadline = Self::close_deadline();
+        self.outcome_until(HostCommand::BeginClose(intent.clone()), deadline)?;
+        self.outcome_until(HostCommand::FinishClose(intent), deadline)
     }
 
     pub fn shutdown_recovery_before(
@@ -241,7 +237,7 @@ impl RuntimeHost {
     pub fn abandon_startup(&self) -> Result<(), HostError> {
         self.mailbox.close();
         self.lifecycle.store(HOST_AWAITING_EXIT, Ordering::Release);
-        self.join_with_timeout(self.cleanup_timeout())
+        self.join_before(Self::close_deadline())
     }
 }
 
@@ -250,8 +246,7 @@ impl Drop for RuntimeHost {
         if self.thread.get_mut().is_ok_and(|thread| thread.is_none()) {
             return;
         }
-        let started = Instant::now();
-        let budget = self.cleanup_timeout();
+        let deadline = Self::close_deadline();
         if self.lifecycle.load(Ordering::Acquire) == HOST_RUNNING
             && self.outcome(HostCommand::Shutdown).is_ok()
         {
@@ -260,7 +255,7 @@ impl Drop for RuntimeHost {
         } else {
             self.mailbox.close();
         }
-        let _ = self.join_with_timeout(budget.saturating_sub(started.elapsed()));
+        let _ = self.join_before(deadline);
     }
 }
 

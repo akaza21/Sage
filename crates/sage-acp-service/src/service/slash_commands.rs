@@ -1,6 +1,6 @@
 use super::*;
 impl AcpService {
-    pub fn set_commands_notice_sink(&self, sink: sage_acp_core::CommandNoticeSink) {
+    pub fn set_commands_notice_sink(&self, sink: sage_acp_core::OwnerNoticeSink) {
         for lane in self.lanes() {
             lane.runtime.commands.set_sink(sink.clone());
         }

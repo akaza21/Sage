@@ -1,4 +1,4 @@
-use super::bounds::{admit_count, admit_screenshot, admit_text};
+use super::bounds::{admit_count, admit_screenshot, admit_text, web_address};
 use super::redact::redact_result;
 use sage_core::limits::BROWSER_LIMITS;
 use serde::{Deserialize, Serialize, Serializer};
@@ -279,14 +279,7 @@ pub(crate) fn validate_request(request: &BrowserRequest) -> Result<(), BrowserFa
     match &request.command {
         BrowserCommand::OpenTab { url } | BrowserCommand::Navigate { url } => {
             admit_text("url", url)?;
-            if url.chars().any(char::is_control) {
-                return Err(BrowserFailure::InvalidRequest);
-            }
-            let parsed = url::Url::parse(url).map_err(|_| BrowserFailure::InvalidRequest)?;
-            if !matches!(parsed.scheme(), "http" | "https")
-                || parsed.username() != ""
-                || parsed.password().is_some()
-            {
+            if url.chars().any(char::is_control) || web_address(url).is_none() {
                 return Err(BrowserFailure::InvalidRequest);
             }
         }

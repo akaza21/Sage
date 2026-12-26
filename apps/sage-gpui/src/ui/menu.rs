@@ -2,10 +2,11 @@ use gpui::{
     App, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
-    prelude::FluentBuilder as _, px, transparent_black,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
+use super::KeyboardStop as _;
 use super::tinted_icon;
 use super::words;
 use crate::popover::{popover_menu_row_shell, popover_surface};
@@ -129,12 +130,9 @@ impl MenuRow {
     }
 
     pub fn build_focusable(self, order: usize, palette: &SagePalette) -> CanDisable {
-        let accent = palette.accent;
         self.build(palette)
             .tab_index(order as isize)
-            .border_1()
-            .border_color(transparent_black())
-            .focus_visible(move |style| style.border_color(accent))
+            .keyboard_outline(palette)
     }
 
     pub fn build_compact(self, palette: &SagePalette) -> CanDisable {

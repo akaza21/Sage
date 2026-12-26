@@ -6,14 +6,17 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Sizable as _, StyledExt as _, h_flex, v_flex};
+use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
+use super::approval::resolve_permission;
 use super::finished_work::centered_turn_slot;
 use super::request_answers::Offer;
 use crate::loading::render_sending_pill;
 use crate::requests::{choice_surface, confirm_badge, offered, tick};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{Status, status_label};
+use crate::ui::{Named as _, Status, status_label, words};
 
 pub(super) struct RequestFrame<'a> {
     pub id: String,
@@ -79,17 +82,14 @@ impl RequestFrame<'_> {
                     }),
             )
             .child(
-                div()
+                words(15.0, palette.text_primary, question)
                     .id(SharedString::from(format!("{id}-text")))
                     .debug_selector(|| "request-question".into())
                     .flex_shrink_0()
                     .max_h(px(220.0))
                     .overflow_y_scroll()
-                    .text_size(px(15.0))
                     .line_height(px(22.0))
-                    .font_semibold()
-                    .text_color(palette.text_primary)
-                    .child(question),
+                    .font_semibold(),
             )
             .children(body);
         centered_turn_slot(card)
@@ -109,9 +109,7 @@ pub(super) fn answer_button(
     primary: bool,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let id = SharedString::from(id);
-    choice_surface(h_flex().id(id.clone()), label, primary, palette)
-        .debug_selector(move || id.to_string())
+    choice_surface(h_flex().named(id), label, primary, palette)
         .flex_shrink_0()
         .max_w_full()
         .min_h(px(32.0))
@@ -132,6 +130,20 @@ pub(super) fn answer_button(
         .when(!detail.is_empty(), |button| {
             button.w_full().aria_description(detail.to_owned())
         })
+}
+
+pub(super) fn deny_button(
+    id: String,
+    label: &str,
+    state: &Entity<WorkbenchState>,
+    offer: &Offer,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let (state, target) = (state.clone(), offer.target.clone());
+    answer_button(id, label, "", false, palette).on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        resolve_permission(&state, &target, PermissionDecision::DENY, cx);
+    })
 }
 
 pub(super) fn answer_row() -> Div {

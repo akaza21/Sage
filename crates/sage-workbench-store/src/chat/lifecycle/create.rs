@@ -10,11 +10,11 @@ use crate::{
 };
 use sage_acp_core::{SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     limits::LIMITS,
     time::now_millis,
 };
-use sage_db::{database::Database, error::SqliteResultExt, query::Query};
+use sage_db::{database::Database, query::Query};
 use sage_domain::chat::ProjectLayoutRequest;
 
 pub trait ChatCreateStore {
@@ -87,16 +87,13 @@ impl ChatCreateStore for Database {
             Uuid::parse_str(chat_id)
                 .map_err(|_| AppError::InvalidRequest("Chat creation ID must be a UUID".into()))?;
             if parent.is_some() {
-                return Err(AppError::InvalidRequest(
-                    "Side Chat identity is assigned natively".into(),
-                ));
+                return refuse("Side Chat identity is assigned natively");
             }
         }
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        let chat_id = create_chat_in(&transaction, project_id, current_layout, parent, chat_id)?;
-        transaction.commit().db()?;
-        Ok(chat_id)
+        self.change(|transaction| {
+            let chat_id = create_chat_in(transaction, project_id, current_layout, parent, chat_id)?;
+            Ok(chat_id)
+        })
     }
 
     fn create_side_thread(
@@ -107,16 +104,15 @@ impl ChatCreateStore for Database {
     ) -> AppResult<String> {
         validate_chat_identifier("Project ID", project_id)?;
         validate_chat_identifier("Main chat ID", main_chat_id)?;
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        crate::side_chat_storage::refuse_persistence(&transaction, main_chat_id)?;
-        let chat_id = create_chat_in(&transaction, project_id, current_layout, None, None)?;
-        require_one(
-            link_side_thread_in(&transaction, project_id, &chat_id, main_chat_id)?,
-            "The thread's main chat is no longer in this project",
-        )?;
-        transaction.commit().db()?;
-        Ok(chat_id)
+        self.change(|transaction| {
+            crate::side_chat_storage::refuse_persistence(transaction, main_chat_id)?;
+            let chat_id = create_chat_in(transaction, project_id, current_layout, None, None)?;
+            require_one(
+                link_side_thread_in(transaction, project_id, &chat_id, main_chat_id)?,
+                "The thread's main chat is no longer in this project",
+            )?;
+            Ok(chat_id)
+        })
     }
 }
 
@@ -134,16 +130,12 @@ fn create_chat_in(
     if source_is_active {
         require_tab_room(current_layout.tabs.len())?;
         if current_layout.project_id != project_id {
-            return Err(AppError::InvalidRequest(
-                "Chat layout does not belong to the requested Project".into(),
-            ));
+            return refuse("Chat layout does not belong to the requested Project");
         }
         persist_layout_in(transaction, current_layout)?;
     } else {
         if !project_exists(transaction, project_id)? {
-            return Err(AppError::InvalidRequest(
-                "Chat does not belong to that Project".into(),
-            ));
+            return refuse("Chat does not belong to that Project");
         }
         require_stored_tab_room(transaction, project_id)?;
     }

@@ -2,45 +2,25 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, MutexGuard};
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::load_chat_statuses;
 use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
 use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
-use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
+use sage_domain::project::BootstrapSnapshot;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
-    ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore, ChatMoveStore,
-    ChatPinStore, ChatRenameStore, EditorBufferStore, ProjectCreateStore, ProjectRegistryStore,
-    SavedEditorTabs, WorkbenchStore, is_archived_chat,
+    ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore,
+    EditorBufferStore, ProjectCreateStore, ProjectRegistryStore, SavedEditorTabs, WorkbenchStore,
+    is_archived_chat,
 };
 
+use super::BackendRuntime;
 use super::worktrees::folder_key;
-use super::{BackendRuntime, RuntimeInner};
-
-struct SwitchCoordinator {
-    latest_gen: AtomicU64,
-    in_flight: AtomicUsize,
-    mutex: Mutex<()>,
-}
-
-pub(crate) struct ProjectSwitchTicket {
-    coord: Arc<SwitchCoordinator>,
-    generation: u64,
-}
-
-impl Drop for ProjectSwitchTicket {
-    fn drop(&mut self) {
-        self.coord.in_flight.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-static SWITCH_COORDINATORS: Mutex<Vec<(Weak<RuntimeInner>, Arc<SwitchCoordinator>)>> =
-    Mutex::new(Vec::new());
 
 impl BackendRuntime {
     pub(crate) fn load_rail_statuses(
@@ -105,62 +85,6 @@ impl BackendRuntime {
             .project_of_folder_key(&self.inner.database, &key)
     }
 
-    fn switch_coordinator(&self) -> Arc<SwitchCoordinator> {
-        let ptr = Arc::as_ptr(&self.inner);
-        let mut list = lock(&SWITCH_COORDINATORS);
-        list.retain(|(weak, _)| weak.strong_count() > 0);
-        if let Some((_, existing)) = list.iter().find(|(weak, _)| Weak::as_ptr(weak) == ptr) {
-            return Arc::clone(existing);
-        }
-        let coord = Arc::new(SwitchCoordinator {
-            latest_gen: AtomicU64::new(0),
-            in_flight: AtomicUsize::new(0),
-            mutex: Mutex::new(()),
-        });
-        list.push((Arc::downgrade(&self.inner), Arc::clone(&coord)));
-        coord
-    }
-
-    pub(crate) fn begin_project_switch(&self) -> ProjectSwitchTicket {
-        let coord = self.switch_coordinator();
-        coord.in_flight.fetch_add(1, Ordering::AcqRel);
-        let generation = coord.latest_gen.fetch_add(1, Ordering::AcqRel) + 1;
-        ProjectSwitchTicket { coord, generation }
-    }
-
-    pub(crate) fn has_project_switch_in_flight(&self) -> bool {
-        self.switch_coordinator().in_flight.load(Ordering::Acquire) > 0
-    }
-
-    pub(crate) fn switch_project_if_current(
-        &self,
-        target_project_id: &str,
-        ticket: &ProjectSwitchTicket,
-    ) -> AppResult<Option<BootstrapSnapshot>> {
-        let _switch = lock(&ticket.coord.mutex);
-        if ticket.coord.latest_gen.load(Ordering::Acquire) != ticket.generation {
-            return Ok(None);
-        }
-        let saving = self.lock_layout();
-        self.inner.database.switch_project(&ProjectSwitchRequest {
-            target_project_id: target_project_id.to_owned(),
-            current_layout: None,
-        })?;
-        self.sync_active_project_to_acp();
-        drop(saving);
-        if ticket.coord.latest_gen.load(Ordering::Acquire) != ticket.generation {
-            return Ok(None);
-        }
-        self.bootstrap().map(Some)
-    }
-
-    pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
-        let ticket = self.begin_project_switch();
-        Ok(self
-            .switch_project_if_current(target_project_id, &ticket)?
-            .expect("fresh switch ticket cannot be superseded under switch lock"))
-    }
-
     pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
         let _saving = self.lock_layout();
         let layout = self.inner.database.project_layout(project_id)?;
@@ -217,26 +141,33 @@ impl BackendRuntime {
     pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
         let _saving = self.lock_layout();
         let layout = self.inner.database.project_layout(project_id)?;
-        self.inner.database.rename_chat(&RenameChatRequest {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            title: title.to_owned(),
-            current_layout: layout,
-        })
+        sage_workbench_store::rename_chat(
+            &self.inner.database,
+            &RenameChatRequest {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+                title: title.to_owned(),
+                current_layout: layout,
+            },
+        )
     }
 
     pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
         let _saving = self.lock_layout();
-        self.inner.database.pin_chat(&PinChatRequest {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-        })
+        sage_workbench_store::toggle_chat_pin(
+            &self.inner.database,
+            &PinChatRequest {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+            },
+        )
     }
 
     /// Idempotently pins `chat_id` in `project_id`; returns `Ok(true)` if the row changed.
     pub fn ensure_chat_pinned(&self, project_id: &str, chat_id: &str) -> AppResult<bool> {
         let _saving = self.lock_layout();
-        self.inner.database.set_chat_pinned(
+        sage_workbench_store::set_chat_pinned(
+            &self.inner.database,
             &PinChatRequest {
                 project_id: project_id.to_owned(),
                 chat_id: chat_id.to_owned(),
@@ -266,7 +197,14 @@ impl BackendRuntime {
         if let Err(error) = settings.remember_archived_thread(chat_id, &chats) {
             tracing::warn!(%error, "the chats of an archived thread are listed one by one");
         }
-        Ok(chats.into_iter().map(|chat| chat.chat_id).collect())
+        let chats: Vec<_> = chats.into_iter().map(|chat| chat.chat_id).collect();
+        let held: Vec<_> = chats.iter().map(|chat| self.hold_sends(chat)).collect();
+        let rt = self.clone();
+        self.inner.tokio.spawn_blocking(move || {
+            rt.acp().release_idle_runtimes(std::time::Instant::now());
+            drop(held);
+        });
+        Ok(chats)
     }
 
     pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
@@ -336,12 +274,15 @@ impl BackendRuntime {
     ) -> AppResult<()> {
         let saving = self.lock_layout();
         let layout = self.inner.database.project_layout(source_project_id)?;
-        self.inner.database.move_chat(&MoveChatRequest {
-            project_id: source_project_id.to_owned(),
-            target_project_id: target_project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            current_layout: layout,
-        })?;
+        sage_workbench_store::move_chat(
+            &self.inner.database,
+            &MoveChatRequest {
+                project_id: source_project_id.to_owned(),
+                target_project_id: target_project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+                current_layout: layout,
+            },
+        )?;
         sage_workbench_store::cleanup_empty_private_chats(&self.inner.database);
         drop(saving);
         self.sync_active_project_to_acp();

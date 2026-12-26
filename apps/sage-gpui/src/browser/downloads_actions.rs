@@ -200,8 +200,14 @@ pub fn clear_finished_downloads() -> usize {
 pub fn keep_dangerous_download(id: u64) -> Result<(), String> {
     let job = {
         let mut g = lock_downloads();
-        if !g.meta.get(&id).is_some_and(|m| m.awaiting_dangerous) {
-            return Err("Download is not awaiting confirmation.".to_owned());
+        let asks_where = g.asks_where(id);
+        let held = g.meta.get_mut(&id).filter(|m| m.awaiting_dangerous);
+        let held = held.ok_or("Download is not awaiting confirmation.")?;
+        if asks_where {
+            held.awaiting_dangerous = false;
+            held.awaiting_save_as = true;
+            bump_revision();
+            return Ok(());
         }
         prepare_default_publish_job(&mut g, id).ok_or("Download entry not found.")?
     };

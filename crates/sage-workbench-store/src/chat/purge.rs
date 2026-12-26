@@ -1,5 +1,5 @@
 use rusqlite::{Connection, Transaction, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
@@ -64,91 +64,60 @@ const SESSION_AND_CHAT_ROWS: [(&str, &str); 9] = [
     ),
     ("chats", "project_id=?1 AND id=?2"),
 ];
-const IMAGE_BATCH: usize = 500;
 
-struct SessionCharge {
-    sessions: i64,
-    turns: i64,
-    items: i64,
-    item_bytes: i64,
-    facts: i64,
-    fact_bytes: i64,
-    payload_bytes: i64,
-}
-
-pub(crate) trait ChatPurgeStore {
-    fn purge_chat(
-        &self,
-        project: &str,
-        chat: &str,
-        admit: impl Fn(&Connection) -> AppResult<()>,
-    ) -> AppResult<()> {
-        self.purge_chats(project, &[chat], admit)
-    }
-
-    fn purge_chats(
-        &self,
-        project: &str,
-        chats: &[&str],
-        admit: impl Fn(&Connection) -> AppResult<()>,
-    ) -> AppResult<()>;
-}
-
-impl ChatPurgeStore for Database {
-    fn purge_chats(
-        &self,
-        project: &str,
-        chats: &[&str],
-        admit: impl Fn(&Connection) -> AppResult<()>,
-    ) -> AppResult<()> {
-        admit(&self.connection())?;
-        history_guards(&self.connection())?;
-        let (images, deleted_chats) = {
-            let mut connection = self.write_connection()?;
-            let transaction = connection.transaction().db()?;
-            admit(&transaction)?;
-            transaction
-                .pragma_update(None, "defer_foreign_keys", true)
-                .db()?;
-            let guards = history_guards(&transaction)?;
-            for (name, _) in &guards {
-                transaction.script(&format!("DROP TRIGGER \"{name}\""))?;
-            }
-            let (mut images, mut deleted_chats) = (Vec::new(), Vec::new());
-            for chat in chats {
-                let descendants = delegated_descendants(&transaction, project, chat)?;
-                ensure_no_active_descendants(&transaction, project, chat)?;
-                for child in &descendants {
-                    transaction.run(
-                        "UPDATE delegated_subthreads
-                             SET lifecycle='orphaned', state_reason='parentDeleted',
-                                 wait_reason=NULL, offered_wake_id=NULL, initial_prompt=NULL
-                             WHERE project_id=?1 AND child_chat_id=?2",
-                        params![project, child],
-                    )?;
-                }
-                deleted_chats.extend(descendants);
-                deleted_chats.push((*chat).to_owned());
-            }
-            for chat in &deleted_chats {
-                images.extend(take_chat_images(&transaction, project, chat, IMAGE_BATCH)?);
-                delete_chat_rows(&transaction, project, chat)?;
-            }
-            for (_, sql) in guards {
-                transaction.script(&sql)?;
-            }
-
-            transaction.commit().db()?;
-            (images, deleted_chats)
-        };
-
-        remove_image_files(self, &images);
-        for chat in &deleted_chats {
-            let _ = self.chat_search_index().delete_chat(project, chat);
+pub(crate) fn purge_chats(
+    database: &Database,
+    project: &str,
+    chats: &[&str],
+    admit: impl Fn(&Connection) -> AppResult<()>,
+) -> AppResult<()> {
+    admit(&database.connection())?;
+    history_guards(&database.connection())?;
+    let (images, deleted_chats) = database.change(|transaction| {
+        admit(transaction)?;
+        transaction
+            .pragma_update(None, "defer_foreign_keys", true)
+            .db()?;
+        let guards = history_guards(transaction)?;
+        for (name, _) in &guards {
+            transaction.script(&format!("DROP TRIGGER \"{name}\""))?;
         }
-        crate::private_chat::cleanup_empty(self);
-        Ok(())
+        let (mut images, mut deleted_chats) = (Vec::new(), Vec::new());
+        for chat in chats {
+            let descendants = delegated_descendants(transaction, project, chat)?;
+            ensure_no_active_descendants(transaction, project, chat)?;
+            for child in &descendants {
+                transaction.run(
+                    "UPDATE delegated_subthreads
+                         SET lifecycle='orphaned', state_reason='parentDeleted',
+                             wait_reason=NULL, offered_wake_id=NULL, initial_prompt=NULL
+                         WHERE project_id=?1 AND child_chat_id=?2",
+                    params![project, child],
+                )?;
+            }
+            deleted_chats.extend(descendants);
+            deleted_chats.push((*chat).to_owned());
+        }
+        for chat in &deleted_chats {
+            images.extend(transaction.values::<String>(
+                "DELETE FROM chat_image_artifacts WHERE project_id=?1 AND chat_id=?2
+                 RETURNING id",
+                [project, chat],
+            )?);
+            delete_chat_rows(transaction, project, chat)?;
+        }
+        for (_, sql) in guards {
+            transaction.script(&sql)?;
+        }
+        AppResult::Ok((images, deleted_chats))
+    })?;
+
+    remove_image_files(database, &images);
+    for chat in &deleted_chats {
+        let _ = database.chat_search_index().delete_chat(project, chat);
     }
+    crate::private_chat::cleanup_empty(database);
+    Ok(())
 }
 
 fn remove_image_files(database: &Database, ids: &[String]) {
@@ -161,37 +130,6 @@ fn remove_image_files(database: &Database, ids: &[String]) {
                 let _ = sage_images::remove_image_file(&root.join(format!("{id}.{extension}")));
             }
         }
-    }
-}
-
-pub(crate) fn take_chat_images(
-    transaction: &Transaction<'_>,
-    project: &str,
-    chat: &str,
-    batch: usize,
-) -> AppResult<Vec<String>> {
-    let mut select = transaction
-        .prepare("SELECT id FROM chat_image_artifacts WHERE project_id=?1 AND chat_id=?2 LIMIT ?3")
-        .db()?;
-    let mut delete = transaction
-        .prepare("DELETE FROM chat_image_artifacts WHERE id=?1")
-        .db()?;
-    let mut taken = Vec::new();
-    loop {
-        let ids = select
-            .query_map(params![project, chat, batch as i64], |row| {
-                row.get::<_, String>(0)
-            })
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
-        if ids.is_empty() {
-            return Ok(taken);
-        }
-        for id in &ids {
-            delete.execute([id]).db()?;
-        }
-        taken.extend(ids);
     }
 }
 
@@ -212,9 +150,24 @@ fn delete_rows(
 
 fn delete_chat_rows(transaction: &Transaction<'_>, project: &str, chat: &str) -> AppResult<()> {
     delete_rows(transaction, project, chat, &CHAT_ROWS)?;
-    let charge = remaining_session_charge(transaction, project, chat)?;
+    let charge = transaction.one(
+        &format!(
+            "SELECT COUNT(*),COALESCE(SUM(turn_count),0),COALESCE(SUM(item_count),0),
+                    COALESCE(SUM(item_bytes),0),COALESCE(SUM(fact_count),0),
+                    COALESCE(SUM(fact_bytes),0),COALESCE(SUM(payload_bytes),0)
+             FROM acp_session_usage WHERE {BY_SESSION}"
+        ),
+        [project, chat],
+        |row| {
+            let mut charge = [0; 7];
+            for (index, sum) in charge.iter_mut().enumerate() {
+                *sum = row.get(index)?;
+            }
+            Ok(charge)
+        },
+    )?;
     delete_rows(transaction, project, chat, &SESSION_AND_CHAT_ROWS)?;
-    release_usage(transaction, project, &charge)?;
+    release_usage(transaction, project, charge)?;
     let fallback: Option<String> = transaction.maybe(
         "SELECT id FROM workbench_tabs
             WHERE project_id=?1 AND kind='chat' AND id NOT IN (SELECT id FROM workbench_tabs
@@ -230,51 +183,14 @@ fn delete_chat_rows(transaction: &Transaction<'_>, project: &str, chat: &str) ->
     Ok(())
 }
 
-fn remaining_session_charge(
-    transaction: &Transaction<'_>,
-    project: &str,
-    chat: &str,
-) -> AppResult<SessionCharge> {
-    transaction.one(
-        &format!(
-            "SELECT COUNT(*),COALESCE(SUM(turn_count),0),COALESCE(SUM(item_count),0),
-                    COALESCE(SUM(item_bytes),0),COALESCE(SUM(fact_count),0),
-                    COALESCE(SUM(fact_bytes),0),COALESCE(SUM(payload_bytes),0)
-             FROM acp_session_usage WHERE {BY_SESSION}"
-        ),
-        params![project, chat],
-        |row| {
-            Ok(SessionCharge {
-                sessions: row.get(0)?,
-                turns: row.get(1)?,
-                items: row.get(2)?,
-                item_bytes: row.get(3)?,
-                facts: row.get(4)?,
-                fact_bytes: row.get(5)?,
-                payload_bytes: row.get(6)?,
-            })
-        },
-    )
-}
-
-fn release_usage(
-    transaction: &Transaction<'_>,
-    project: &str,
-    charge: &SessionCharge,
-) -> AppResult<()> {
+fn release_usage(transaction: &Transaction<'_>, project: &str, charge: [i64; 7]) -> AppResult<()> {
+    let [sessions, turns, items, _, facts, _, payload_bytes] = charge;
     let project_rows = transaction.run(
         "UPDATE acp_project_usage SET chat_count=chat_count-1,session_count=session_count-?2,
            turn_count=turn_count-?3,item_count=item_count-?4,fact_count=fact_count-?5,
            payload_bytes=payload_bytes-?6,revision=revision+1
          WHERE project_id=?1",
-        params![
-            project,
-            charge.sessions,
-            charge.turns,
-            charge.items,
-            charge.facts,
-            charge.payload_bytes
-        ],
+        params![project, sessions, turns, items, facts, payload_bytes],
     )?;
     let store_rows = transaction.run(
         "UPDATE acp_store_usage SET chat_count=chat_count-1,session_count=session_count-?1,
@@ -282,20 +198,10 @@ fn release_usage(
            fact_count=fact_count-?5,fact_bytes=fact_bytes-?6,
            shared_payload_bytes=shared_payload_bytes-?7,revision=revision+1
          WHERE singleton=1",
-        params![
-            charge.sessions,
-            charge.turns,
-            charge.items,
-            charge.item_bytes,
-            charge.facts,
-            charge.fact_bytes,
-            charge.payload_bytes
-        ],
+        charge,
     )?;
     if project_rows != 1 || store_rows != 1 {
-        return Err(AppError::InvalidRequest(
-            "Chat usage ledger is missing; the Chat was not deleted".into(),
-        ));
+        return refuse("Chat usage ledger is missing; the Chat was not deleted");
     }
     Ok(())
 }
@@ -305,30 +211,26 @@ fn ensure_no_active_descendants(
     project: &str,
     chat: &str,
 ) -> AppResult<()> {
-    let has_active: bool = transaction
-        .one(
-            "SELECT EXISTS(
-               SELECT 1 FROM delegated_subthreads d
-               WHERE d.project_id=?1 AND (d.parent_chat_id=?2 OR d.root_chat_id=?2)
-                 AND (
-                   d.lifecycle IN ('queued','starting','running','waiting')
-                   OR (
-                     d.lifecycle <> 'orphaned'
-                     AND EXISTS(
-                       SELECT 1 FROM turns t
-                       WHERE t.project_id=d.project_id AND t.chat_id=d.child_chat_id
-                         AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
-                     )
-                   )
+    let has_active: bool = transaction.value(
+        "SELECT EXISTS(
+           SELECT 1 FROM delegated_subthreads d
+           WHERE d.project_id=?1 AND (d.parent_chat_id=?2 OR d.root_chat_id=?2)
+             AND (
+               d.lifecycle IN ('queued','starting','running','waiting')
+               OR (
+                 d.lifecycle <> 'orphaned'
+                 AND EXISTS(
+                   SELECT 1 FROM turns t
+                   WHERE t.project_id=d.project_id AND t.chat_id=d.child_chat_id
+                     AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
                  )
-             )",
-            params![project, chat],
-            |row| row.get(0),
-        )?;
+               )
+             )
+         )",
+        params![project, chat],
+    )?;
     if has_active {
-        return Err(AppError::InvalidRequest(
-            "Cancel active delegated sub-agents before deleting this Chat".into(),
-        ));
+        return refuse("Cancel active delegated sub-agents before deleting this Chat");
     }
     Ok(())
 }
@@ -338,12 +240,11 @@ fn delegated_descendants(
     project: &str,
     chat: &str,
 ) -> AppResult<Vec<String>> {
-    transaction.rows(
+    transaction.values::<String>(
         "SELECT child_chat_id FROM delegated_subthreads
              WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)
              ORDER BY depth DESC, created_at DESC",
         params![project, chat],
-        |row| row.get::<_, String>(0),
     )
 }
 

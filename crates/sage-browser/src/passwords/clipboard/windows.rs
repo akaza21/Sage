@@ -14,7 +14,7 @@ use windows::Win32::{
 use windows_core::PCWSTR;
 use zeroize::Zeroizing;
 
-use super::{CopiedText, PendingClear, random_salt, write_and_track};
+use super::{CopiedText, PendingClear};
 use crate::passwords::{VaultError, VaultResult, secret::Secret};
 
 const EXCLUSIONS: [&str; 3] = [
@@ -76,14 +76,14 @@ fn write_tracked(password: Secret, pending: &PendingClear) -> VaultResult<u64> {
     let text = Zeroizing::new(wide(password.expose()));
     let bytes: Zeroizing<Vec<u8>> =
         Zeroizing::new(text.iter().flat_map(|unit| unit.to_ne_bytes()).collect());
-    write_and_track(pending, &bytes, random_salt, |bytes| {
-        // SAFETY: the clipboard is open on this thread.
-        unsafe { EmptyClipboard() }.map_err(io_error)?;
-        write_concealed(bytes).inspect_err(|_| {
-            // SAFETY: still open; leaves nothing half-marked behind.
-            let _ = unsafe { EmptyClipboard() };
-        })
-    })
+    let copied = CopiedText::of(&bytes)?;
+    // SAFETY: the clipboard is open on this thread.
+    unsafe { EmptyClipboard() }.map_err(io_error)?;
+    write_concealed(&bytes).inspect_err(|_| {
+        // SAFETY: still open; leaves nothing half-marked behind.
+        let _ = unsafe { EmptyClipboard() };
+    })?;
+    Ok(pending.track(copied))
 }
 
 unsafe fn still_holds(copied: &CopiedText) -> VaultResult<bool> {
@@ -96,14 +96,14 @@ unsafe fn still_holds(copied: &CopiedText) -> VaultResult<bool> {
         }
         let handle = GetClipboardData(format).map_err(io_error)?;
         let memory = HGLOBAL(handle.0);
-        if GlobalSize(memory) < copied.len() {
+        if GlobalSize(memory) < copied.len {
             return Ok(false);
         }
         let source = GlobalLock(memory).cast::<u8>();
         if source.is_null() {
             return Err(VaultError::Io(std::io::Error::last_os_error()));
         }
-        let held = copied.matches(slice::from_raw_parts(source, copied.len()));
+        let held = copied.matches(slice::from_raw_parts(source, copied.len));
         let _ = GlobalUnlock(memory);
         Ok(held)
     }

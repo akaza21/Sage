@@ -378,9 +378,9 @@ pub(super) fn handshake_error(error: StandardAcpHandshakeError) -> AdapterRuntim
     match error {
         StandardAcpHandshakeError::SignInRequired => AdapterRuntimeError::SignInRequired,
         StandardAcpHandshakeError::SessionNotFound => AdapterRuntimeError::SessionNotFound,
-        StandardAcpHandshakeError::Frame | StandardAcpHandshakeError::Operation => {
-            AdapterRuntimeError::Frame
-        }
+        StandardAcpHandshakeError::Frame
+        | StandardAcpHandshakeError::Operation
+        | StandardAcpHandshakeError::SessionUnread => AdapterRuntimeError::Frame,
     }
 }
 

@@ -36,22 +36,17 @@ impl NavigationEvidence {
 
 impl TabNavigation {
     pub(crate) fn begin_evidence(&mut self, id: u64) {
-        let page_changed = if self.loading {
-            self.evidence.commit.or(self.evidence.page_changed)
+        let (page_changed, restore) = if self.loading {
+            let page_changed = self.evidence.commit.or(self.evidence.page_changed);
+            let restore = self.evidence.restore.take();
+            (page_changed, restore.filter(|_| page_changed.is_none()))
         } else {
-            None
-        };
-        let restore = if self.loading {
-            self.evidence
-                .restore
-                .take()
-                .filter(|_| page_changed.is_none())
-        } else {
-            Some(PageRestore {
+            let restore = PageRestore {
                 title: self.title.clone(),
                 favicon: self.favicon.clone(),
                 error: self.last_error,
-            })
+            };
+            (None, Some(restore))
         };
         self.evidence = NavigationEvidence {
             restore,
@@ -155,13 +150,11 @@ impl TabNavigation {
         reason: &'static str,
         browsing_history: &BrowsingHistory,
     ) -> bool {
-        if !self.finish(label, navigation_id, None, browsing_history) {
-            return false;
-        }
-        if !self.loading && self.last_error.is_none() {
+        let finished = self.finish(label, navigation_id, None, browsing_history);
+        if finished && self.last_error.is_none() {
             self.last_error = Some(reason);
         }
-        true
+        finished
     }
 
     fn abandon_navigation(
@@ -185,8 +178,7 @@ impl TabNavigation {
             record_same_document(browsing_history, label, self, source);
             self.committed_url = Some(source.to_owned());
         }
-        self.revision = self.revision.wrapping_add(1);
-        self.document_revision = self.document_revision.wrapping_add(1);
+        self.document_changed();
     }
 }
 

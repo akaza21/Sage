@@ -48,18 +48,13 @@ fn rail_chat_set() -> String {
 }
 
 pub(crate) fn rail_chat_ids(connection: &Connection) -> AppResult<Vec<String>> {
-    let ids = connection.rows(
-        &format!("SELECT tab_id FROM {}", rail_chat_set()),
-        [],
-        |row| row.get(0),
-    )?;
+    let ids = connection.values(&format!("SELECT tab_id FROM {}", rail_chat_set()), [])?;
     Ok(ids)
 }
 
 pub(super) fn load_project_list(connection: &Connection) -> AppResult<Vec<ProjectListItem>> {
-    let mut statement = connection
-        .prepare(
-            "SELECT p.id, p.name, COUNT(r.id), p.last_opened_at, (SELECT absolute_path
+    let mut projects = connection.rows(
+        "SELECT p.id, p.name, COUNT(r.id), p.last_opened_at, (SELECT absolute_path
                 FROM project_roots WHERE project_id=p.id ORDER BY ordinal LIMIT 1)
          FROM projects p
          LEFT JOIN project_roots r ON r.project_id = p.id
@@ -67,10 +62,8 @@ pub(super) fn load_project_list(connection: &Connection) -> AppResult<Vec<Projec
          GROUP BY p.id
          ORDER BY p.created_at DESC, p.id
          LIMIT ?1",
-        )
-        .db()?;
-    let mut projects = statement
-        .query_map([MAX_PROJECTS + 1], |row| {
+        [MAX_PROJECTS + 1],
+        |row| {
             Ok(ProjectListItem {
                 id: row.get(0)?,
                 name: row.get(1)?,
@@ -84,26 +77,43 @@ pub(super) fn load_project_list(connection: &Connection) -> AppResult<Vec<Projec
                 rail_chats: Vec::new(),
                 rail_archived: Vec::new(),
             })
-        })
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    attach_rail_chats(connection, &mut projects)?;
-    attach_rail_archived(connection, &mut projects)?;
+        },
+    )?;
+    let ordered = |order| {
+        connection
+            .prepare(&format!(
+                "{} ORDER BY {order} LIMIT ?2",
+                rail_chat_columns()
+            ))
+            .db()
+    };
+    let mut orders = [ordered(RAIL_RECENCY_ORDER)?, ordered(RAIL_POSITION_ORDER)?];
+    for project in &mut projects {
+        if project.id.is_empty() || project.id.len() > 512 {
+            continue;
+        }
+        for order in &mut orders {
+            let chats = order
+                .query_map(
+                    params![project.id, MAX_AGENT_RAIL_CHATS_PER_PROJECT],
+                    read_rail_chat,
+                )
+                .db()?;
+            for chat in chats {
+                let chat = chat.db()?;
+                if !chat.id.is_empty()
+                    && chat.id.len() <= 512
+                    && !chat.title.contains('\0')
+                    && !project.rail_chats.iter().any(|held| held.id == chat.id)
+                {
+                    project.rail_chats.push(chat);
+                }
+            }
+        }
+        project.rail_archived = crate::chat_rows::archived_chats_in(connection, &project.id)?;
+    }
     Ok(projects)
 }
-
-type RailChatRow = (
-    String,
-    String,
-    bool,
-    i64,
-    Option<String>,
-    Option<i64>,
-    Option<i64>,
-    Option<String>,
-    u32,
-);
 
 const RAIL_ACTIVE_SUBAGENT_COUNT: &str = "COALESCE((
     SELECT COUNT(*) FROM delegated_subthreads ds
@@ -123,108 +133,16 @@ fn rail_chat_columns() -> String {
     )
 }
 
-fn read_rail_chat_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RailChatRow> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get::<_, i64>(2)? != 0,
-        row.get(3)?,
-        row.get(4)?,
-        row.get(5)?,
-        row.get(6)?,
-        row.get(7)?,
-        row.get::<_, i64>(8)?.max(0) as u32,
-    ))
-}
-
-fn map_rail_chat_rows(rows: Vec<RailChatRow>) -> Vec<AgentRailChat> {
-    rows.into_iter()
-        .filter(|(id, title, ..)| !id.is_empty() && id.len() <= 512 && !title.contains('\0'))
-        .map(
-            |(
-                id,
-                title,
-                pinned,
-                position,
-                status,
-                updated_at,
-                finished_at,
-                last_binding_id,
-                active_subagent_count,
-            )| {
-                AgentRailChat {
-                    id,
-                    title,
-                    pinned,
-                    position,
-                    status,
-                    updated_at,
-                    finished_at,
-                    last_binding_id,
-                    active_subagent_count,
-                }
-            },
-        )
-        .collect()
-}
-
-/// The single rail query path: recency and pinned/position order are merged so
-/// position-ordered chats survive the per-project limit.
-fn attach_rail_chats(connection: &Connection, projects: &mut [ProjectListItem]) -> AppResult<()> {
-    let mut by_recency = connection
-        .prepare(&format!(
-            "{}
-         ORDER BY {RAIL_RECENCY_ORDER}
-         LIMIT ?2",
-            rail_chat_columns()
-        ))
-        .db()?;
-    let mut by_position = connection
-        .prepare(&format!(
-            "{}
-         ORDER BY {RAIL_POSITION_ORDER}
-         LIMIT ?2",
-            rail_chat_columns()
-        ))
-        .db()?;
-    for project in projects.iter_mut() {
-        if project.id.is_empty() || project.id.len() > 512 {
-            continue;
-        }
-        let mut rows = by_recency
-            .query_map(
-                params![project.id, MAX_AGENT_RAIL_CHATS_PER_PROJECT],
-                read_rail_chat_row,
-            )
-            .db()?
-            .collect::<Result<Vec<_>, _>>()
-            .db()?;
-        for row in by_position
-            .query_map(
-                params![project.id, MAX_AGENT_RAIL_CHATS_PER_PROJECT],
-                read_rail_chat_row,
-            )
-            .db()?
-        {
-            let row = row.db()?;
-            if !rows.iter().any(|held| held.0 == row.0) {
-                rows.push(row);
-            }
-        }
-        project.rail_chats = map_rail_chat_rows(rows);
-    }
-    Ok(())
-}
-
-fn attach_rail_archived(
-    connection: &Connection,
-    projects: &mut [ProjectListItem],
-) -> AppResult<()> {
-    for project in projects.iter_mut() {
-        if project.id.is_empty() || project.id.len() > 512 {
-            continue;
-        }
-        project.rail_archived = crate::chat_rows::archived_chats_in(connection, &project.id)?;
-    }
-    Ok(())
+fn read_rail_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRailChat> {
+    Ok(AgentRailChat {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        pinned: row.get::<_, i64>(2)? != 0,
+        position: row.get(3)?,
+        status: row.get(4)?,
+        updated_at: row.get(5)?,
+        finished_at: row.get(6)?,
+        last_binding_id: row.get(7)?,
+        active_subagent_count: row.get::<_, i64>(8)?.max(0) as u32,
+    })
 }

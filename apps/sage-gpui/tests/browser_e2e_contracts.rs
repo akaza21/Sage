@@ -296,6 +296,34 @@ fn only_a_small_png_becomes_a_site_icon(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_site_gets_its_icon_from_the_first_page_that_has_one(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let png = sage_workbench_store::encode_bgra_png(16, 16, &[200; 16 * 16 * 4]).unwrap();
+    let icon = STANDARD.encode(&png);
+    let port = serve(move |path, _| match path {
+        "/plain" => html("<title>Plain</title>"),
+        "/icon" => html(&format!(
+            "<title>Icon</title><link rel=icon href='data:image/png;base64,{icon}'>"
+        )),
+        _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+    });
+    let folder = TestTempDir::new("sage-site-icon");
+    let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
+    let history = runtime.browsing_history();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let site = format!("http://127.0.0.1:{port}");
+    for (path, title) in [("plain", "Plain"), ("icon", "Icon")] {
+        load(&mut vcx, &pane, &format!("{site}/{path}"));
+        wait_for_title(&mut vcx, &pane, title);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    wait_for(&mut vcx, "the icon", |_| {
+        history.load_favicons().unwrap() == [(site.clone(), png.clone())]
+    });
+}
+
+#[gpui::test]
 fn tabs_belong_to_their_project_and_come_back_asleep_after_a_restart(cx: &mut TestAppContext) {
     let _chromium = claim_shared_chromium(cx);
     let folder = TestTempDir::new("sage-browser-tabs");
@@ -733,6 +761,9 @@ fn the_address_follows_the_page_and_a_download_keeps_the_page(cx: &mut TestAppCo
         "/moving" => html(
             "<title>Moving</title><body onload=\"fetch('/leave').then(()=>history.pushState(0,'','#moved'))\">",
         ),
+        "/link" => {
+            html("<title>Link</title><a href='/dl' style='position:fixed;inset:0'>Notes</a>")
+        }
         path => html(&format!("<title>{path}</title>")),
     });
     let folder = TestTempDir::new("sage-real-downloads");
@@ -813,6 +844,26 @@ fn the_address_follows_the_page_and_a_download_keeps_the_page(cx: &mut TestAppCo
     clear_finished_downloads();
     draw(vcx);
     assert!(!shown(vcx, "browser-downloads-trigger"));
+
+    load(vcx, &pane, &url("link"));
+    wait_for_title(vcx, &pane, "Link");
+    let page = vcx.debug_bounds("browser-live-frame").unwrap().origin;
+    let at = page + point(px(40.), px(40.));
+    vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    wait_for(vcx, "the page menu", |vcx| {
+        shown(vcx, "browser-page-context-menu")
+    });
+    click(vcx, "browser-ctx-save-link");
+    wait_for(vcx, "Save link as asks", |vcx| {
+        vcx.did_prompt_for_new_path()
+    });
+    let chosen = downloads.join("chosen.txt");
+    vcx.simulate_new_path_selection(|_| Some(chosen.clone()));
+    wait_for(vcx, "the chosen file", |_| {
+        std::fs::read_to_string(&chosen).is_ok_and(|text| text == "hello")
+    });
+    wait_for_download(vcx, "chosen.txt", DownloadRowState::Completed);
+    clear_finished_downloads();
 }
 
 fn show_and_wake(vcx: &mut VisualTestContext, pane: &Entity<BrowserPane>, visible: bool) {

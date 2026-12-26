@@ -8,9 +8,7 @@ use sage_core::time::now_millis;
 use sage_db::database::{Database, DatabaseOptions};
 use sage_db::physical_storage::StorageLimits;
 use sage_domain::chat::{ProjectLayoutRequest, RenameChatRequest};
-use sage_workbench_store::{
-    ChatCreateStore, ChatRenameStore, ProjectCreateStore, READER_BUSY_TIMEOUT,
-};
+use sage_workbench_store::{ChatCreateStore, ProjectCreateStore, READER_BUSY_TIMEOUT, rename_chat};
 use serde_json::{Value, json};
 
 use crate::turn::LiveTurn;
@@ -193,11 +191,14 @@ fn add_thread(database: &Database, project: &str, title: &str) -> Outcome<String
         selected_resource: None,
     };
     let chat = database.create_chat_with_parent(project, &layout, None)?;
-    database.rename_chat(&RenameChatRequest {
-        project_id: project.to_owned(),
-        chat_id: chat.clone(),
-        title: title.to_owned(),
-        current_layout: layout,
-    })?;
+    rename_chat(
+        database,
+        &RenameChatRequest {
+            project_id: project.to_owned(),
+            chat_id: chat.clone(),
+            title: title.to_owned(),
+            current_layout: layout,
+        },
+    )?;
     Ok(chat)
 }

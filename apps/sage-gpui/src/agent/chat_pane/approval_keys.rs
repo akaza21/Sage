@@ -20,19 +20,18 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pending_approval_id = chat_id
-            .and_then(|id| self.state.read(cx).chat_pages.get(id))
+        let loaded = chat_id.and_then(|id| self.state.read(cx).chat_pages.get(id));
+        let pending_approval_id = loaded
             .and_then(latest_pending_permission_item)
             .map(|item| item.id.as_str().to_owned());
         if self.last_approval_request_id != pending_approval_id {
+            let still_unanswered = loaded
+                .zip(self.last_approval_request_id.as_deref())
+                .is_some_and(|(loaded, last)| request_still_unanswered(loaded, last));
             self.answering.picked = None;
             self.say_what_is_missing(None, cx);
             let has_new = pending_approval_id.is_some();
             self.approval_shown_at = cx.background_executor().now();
-            let still_unanswered = chat_id
-                .and_then(|id| self.state.read(cx).chat_pages.get(id))
-                .zip(self.last_approval_request_id.as_deref())
-                .is_some_and(|(loaded, last)| request_still_unanswered(loaded, last));
             if still_unanswered {
                 self.last_approval_request_id =
                     pending_approval_id.or(self.last_approval_request_id.take());
@@ -80,8 +79,7 @@ impl ChatPane {
 
     pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         let composer = self.composer_focus(cx);
-        let inputs = std::iter::once(&self.approval_input).chain(self.question_inputs.values());
-        inputs
+        self.answer_fields()
             .map(|input| input.focus_handle(cx))
             .chain([composer, self.approval_focus.clone()])
             .any(|focus| focus.contains_focused(window, cx))
@@ -89,11 +87,13 @@ impl ChatPane {
 
     fn own_field_is_empty(&self, window: &Window, cx: &App) -> bool {
         self.composer.read(cx).is_focused_and_empty(window, cx)
-            || std::iter::once(&self.approval_input)
-                .chain(self.question_inputs.values())
-                .any(|input| {
-                    input.focus_handle(cx).is_focused(window) && input.read(cx).value().is_empty()
-                })
+            || self.answer_fields().any(|input| {
+                input.focus_handle(cx).is_focused(window) && input.read(cx).value().is_empty()
+            })
+    }
+
+    fn answer_fields(&self) -> impl Iterator<Item = &Entity<InputState>> {
+        std::iter::once(&self.approval_input).chain(self.question_inputs.values())
     }
 
     pub(super) fn too_soon_to_answer(&mut self, cx: &App) -> bool {

@@ -2,7 +2,6 @@ mod chat_title;
 mod db;
 mod migration;
 mod persisted_limits;
-mod project_migration;
 mod project_seed;
 mod projection;
 mod recovery;
@@ -20,7 +19,6 @@ pub use db::{
 };
 pub use migration::open_or_migrate;
 pub use migration::opened::{LivePathAnchor, OpenedDatabase};
-pub use migration::schema_upgrade::item_kind::apply_through_v18;
 pub use persisted_limits::{
     MAX_DIRTY_BUFFERS, MAX_RESTORED_TABS, MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES,
 };
@@ -138,8 +136,8 @@ pub use store::sent_messages::{SentMessage, load_sent_messages};
 pub use store::service_queries::session::{
     ColdRewindPlan, DurableSessionRow, chat_intent_snapshot_row, chat_projection_revision,
     durable_session_row, external_session_capabilities_json, load_cold_rewind_plan,
-    pending_permission_payload_json, session_binding_and_external, session_capabilities_by_id,
-    session_max_runtime_epoch, session_runtime_has_completed_turn,
+    pending_permission_payload_json, session_binding_and_external, session_max_runtime_epoch,
+    session_runtime_has_completed_turn,
 };
 pub use store::service_queries::{
     browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,

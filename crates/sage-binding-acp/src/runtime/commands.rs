@@ -146,7 +146,7 @@ impl HarnessAdapter for StandardAcpRuntime {
     fn receive_command_update(&mut self, frame: &Frame) -> Result<(), AdapterRuntimeError> {
         let value = serde_json::from_slice(frame.as_bytes()).or_frame()?;
         let active = self.active.as_mut().or_frame()?;
-        sage_acp_core::update_commands(&value, active.external_id.as_str(), &mut active.commands)
+        sage_acp_core::update_commands(&value, active.external_id.as_str(), &active.commands)
             .map(|_| ())
     }
     fn available_commands(&self) -> std::sync::Arc<sage_acp_core::CommandState> {

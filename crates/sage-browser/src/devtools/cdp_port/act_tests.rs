@@ -87,12 +87,12 @@ impl CdpTransport for Page {
 }
 
 fn press(page: Page) -> (Result<bool, BrowserFailure>, CdpPort<Page>) {
-    let mut port = CdpPort::new(page);
+    let port = CdpPort::new(page);
     let key = BrowserAction::Key {
         handle: ElementHandle::from_token("h".into()),
         key: "a".into(),
     };
-    (perform(&mut port, STAMP, 9, &key), port)
+    (perform(&port, STAMP, 9, &key), port)
 }
 
 const MARK: [&str; 5] = [

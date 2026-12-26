@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, tinted_icon, words};
+use crate::ui::{KeyboardStop as _, Named as _, tinted_icon, words};
 
 pub(super) fn count_pill(text: impl Into<SharedString>, palette: SagePalette) -> Div {
     words(10.5, palette.text_muted, text.into())
@@ -63,7 +63,7 @@ pub(super) fn link_row(
     palette: SagePalette,
 ) -> Stateful<Div> {
     h_flex()
-        .id(id.into())
+        .named(id)
         .h(px(height))
         .px(px(8.0))
         .gap(px(8.0))
@@ -87,7 +87,7 @@ pub(super) fn small_button(
     palette: SagePalette,
 ) -> Stateful<Div> {
     div()
-        .id(id.into())
+        .named(id)
         .flex()
         .items_center()
         .flex_shrink_0()

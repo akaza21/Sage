@@ -8,6 +8,7 @@ use sage_acp_protocol::{
 use super::{
     EntityMutation, StoreError,
     facts::{SessionWrite, commit, turn_params},
+    rows::Rows,
     terminal::{applied, duplicate},
 };
 
@@ -52,10 +53,9 @@ pub(super) fn receive_permission_request_in(
     super::permission_item::ensure_absent(transaction, intent)?;
     let write = SessionWrite::begin(transaction, intent, now_millis)?;
     let item_id = SageItemId::new();
-    let ordinal: i64 = transaction.query_row(
+    let ordinal: i64 = transaction.one(
         "SELECT COALESCE(MAX(ordinal),-1)+1 FROM items WHERE turn_id=?1",
         [intent.turn_id.as_str()],
-        |row| row.get(0),
     )?;
     if ordinal < 0 {
         return Err(StoreError::CounterExhausted);

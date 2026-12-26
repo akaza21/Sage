@@ -9,7 +9,6 @@ use super::earlier_turns_ui::{
     TURN_GAP_PX, render_jump_to_latest_row, render_load_earlier_turns_row,
 };
 use super::finished_work::{centered_turn_slot, render_finished_work, render_session_notices};
-use super::image_cache::resolve_chronological_turn_media;
 use super::message_marks::MessageMarks;
 use super::pane_ops::slot_width;
 use super::pending_turn::{chat_has_live_work, render_pending_send_turn};
@@ -37,7 +36,6 @@ pub(super) struct RenderLifecycleSync<'a> {
     pub(super) chat_id: Option<&'a str>,
     pub(super) revision: u64,
     pub(super) show_find: bool,
-    pub(super) find_query: &'a str,
 }
 
 pub(super) fn sync_render_lifecycle(
@@ -72,15 +70,7 @@ pub(super) fn sync_render_lifecycle(
     pane_ref.subagent_ctx.is_narrow = pane_width < 560.0;
     pane_ref.dismiss_composer_if_scrolled_out(cx);
     pane_ref.sync_pending_approval_state(sync.chat_id, window, cx);
-    if sync.show_find {
-        pane_ref.sync_find_cache(sync.chat_id, sync.revision, sync.find_query, cx);
-        pane_ref.flush_pending_find_enter_jump(cx);
-    } else {
-        pane_ref.find_matches.clear();
-        pane_ref.find_match_items.clear();
-        pane_ref.find_cache_key = None;
-        pane_ref.find_parse_cache.clear();
-    }
+    pane_ref.sync_find(sync.show_find, sync.chat_id, sync.revision, cx);
 }
 
 pub(super) fn render_transcript(
@@ -121,7 +111,7 @@ pub(super) fn render_transcript(
         }
         newest
     };
-    let media = resolve_chronological_turn_media(pane_ref, chat_id, active_pid, cx);
+    let images = pane_ref.turn_images(chat_id, active_pid, cx);
     pane_ref.sync_artifact_card_cache(chat_id, active_pid, cx);
     pane_ref.sync_message_marks(chat_id, cx);
     let restored_scroll = pane_ref.sync_chat_scroll_memory(chat_id, window, cx);
@@ -182,7 +172,7 @@ pub(super) fn render_transcript(
                 chat,
                 chat_key,
                 state_snap,
-                media: &media,
+                images: &images,
                 props,
                 chat_running,
                 has_pending_send: pending_send.is_some(),
@@ -221,7 +211,6 @@ pub(super) fn render_transcript(
             pane_ref,
             pending,
             state_snap.harness_for_chat(chat_key),
-            chat_id,
             props.shimmer_phase,
             palette,
             pane,

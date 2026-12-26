@@ -47,6 +47,7 @@ impl ArchivePage {
             cx.observe(&state, |this, _, cx| this.sync(cx)),
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.deleting = None;
                     this.rebuild(cx);
                 }
             }),

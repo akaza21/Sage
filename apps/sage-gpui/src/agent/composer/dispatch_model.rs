@@ -59,14 +59,6 @@ fn is_effort_token(tok: &str) -> bool {
     )
 }
 
-fn strip_effort_parens(name: &str) -> &str {
-    let t = name.trim();
-    t.strip_suffix(')')
-        .and_then(|s| s.rsplit_once(" ("))
-        .filter(|(_, inside)| is_effort_token(inside))
-        .map_or(t, |(head, _)| head.trim_end())
-}
-
 fn resolve_model_from_catalog<'a>(
     models: &'a [ModelOption],
     slug: &str,
@@ -85,7 +77,7 @@ fn resolve_model_from_catalog<'a>(
             .iter()
             .find(|m| tail(m).eq_ignore_ascii_case(&format!("{bare}-{eff}")))
     {
-        return Some((strip_effort_parens(&m.name).to_owned(), m));
+        return Some((split_effort_parens(&m.name).0.to_owned(), m));
     }
     let prefix = format!("{bare}-");
     let m = models.iter().find(|m| {
@@ -94,7 +86,7 @@ fn resolve_model_from_catalog<'a>(
             && id[..prefix.len()].eq_ignore_ascii_case(&prefix)
             && is_effort_token(&id[prefix.len()..])
     })?;
-    Some((strip_effort_parens(&m.name).to_owned(), m))
+    Some((split_effort_parens(&m.name).0.to_owned(), m))
 }
 
 pub(super) fn humanize_model_slug(raw: &str) -> String {
@@ -153,10 +145,9 @@ fn fmt_tok(tok: &str) -> String {
         "xhigh" => "XHigh".into(),
         "ai" => "AI".into(),
         _ => {
-            let mut ch = tok.chars();
-            ch.next().map_or_else(String::new, |c| {
-                c.to_uppercase().collect::<String>() + ch.as_str()
-            })
+            let mut letters = tok.chars();
+            let first = letters.next().into_iter().flat_map(char::to_uppercase);
+            first.chain(letters).collect()
         }
     }
 }

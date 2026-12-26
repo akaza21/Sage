@@ -1,6 +1,7 @@
+use crate::store::rows::Rows;
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
 use sage_db::{database::Database, error::SqliteResultExt};
 
@@ -159,14 +160,11 @@ pub fn project_pause(
     connection: &rusqlite::Connection,
     project_id: &str,
 ) -> rusqlite::Result<Option<RepositoryPause>> {
-    let table: Option<i64> = connection
-        .query_row(
-            "SELECT 1 FROM temp.sqlite_master
+    let table: Option<i64> = connection.maybe(
+        "SELECT 1 FROM temp.sqlite_master
              WHERE type='table' AND name='repository_leases'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
+        [],
+    )?;
     if table.is_none() {
         return Ok(None);
     }

@@ -37,7 +37,5 @@ pub fn idle_intent_snapshot(
         session_id: Some(owner.session_id.clone()),
         runtime_epoch: Some(owner.runtime_epoch),
         turn_id: None,
-        turn_state: None,
-        turn_revision: None,
     }
 }

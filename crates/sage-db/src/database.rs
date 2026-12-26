@@ -4,8 +4,8 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::Connection;
-use sage_core::error::AppResult;
+use rusqlite::{Connection, Transaction};
+use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
 
 pub use crate::read_pool::PathAnchor;
@@ -264,18 +264,11 @@ impl Database {
         }))
     }
 
-    pub fn chat_search_reader(&self) -> AppResult<Option<SearchReaderGuard<'_>>> {
-        let Some(reader) = self.search_reader.as_ref() else {
-            return Ok(None);
-        };
-        let guard = reader.try_lock().map_err(|_| {
-            sage_core::error::AppError::ResourceLimit(
-                "Chat search is already reading a snapshot".into(),
-            )
-        })?;
-        Ok(guard
+    pub fn chat_search_reader(&self) -> Option<SearchReaderGuard<'_>> {
+        let connection = lock(self.search_reader.as_ref()?);
+        connection
             .is_some()
-            .then_some(SearchReaderGuard { connection: guard }))
+            .then_some(SearchReaderGuard { connection })
     }
 
     pub fn write_connection(&self) -> AppResult<WriteConnection<'_>> {
@@ -285,5 +278,16 @@ impl Database {
             connection,
             physical_storage: &self.physical_storage,
         })
+    }
+
+    pub fn change<T, E: From<AppError>>(
+        &self,
+        change: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut connection = self.write_connection()?;
+        let transaction = connection.transaction().db()?;
+        let changed = change(&transaction)?;
+        transaction.commit().db()?;
+        Ok(changed)
     }
 }

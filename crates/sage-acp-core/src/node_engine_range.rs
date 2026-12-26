@@ -284,35 +284,13 @@ fn comparator(text: &str) -> Option<Interval> {
         number(capture(&c, 5))?,
     );
     let prerelease = !capture(&c, 6).is_empty();
-    Some(match capture(&c, 1) {
-        ">=" => Interval {
-            low: Included(node),
-            high: Unbounded,
-        },
-        ">" => Interval {
-            low: if prerelease {
-                Included(node)
-            } else {
-                Excluded(node)
-            },
-            high: Unbounded,
-        },
-        "<" => Interval {
-            low: Unbounded,
-            high: Excluded(node),
-        },
-        "<=" => Interval {
-            low: Unbounded,
-            high: if prerelease {
-                Excluded(node)
-            } else {
-                Included(node)
-            },
-        },
-        _ if prerelease => Interval::NONE,
-        _ => Interval {
-            low: Included(node),
-            high: Included(node),
-        },
-    })
+    let (low, high) = match (capture(&c, 1), prerelease) {
+        (">", false) => (Excluded(node), Unbounded),
+        (">=" | ">", _) => (Included(node), Unbounded),
+        ("<=", false) => (Unbounded, Included(node)),
+        ("<" | "<=", _) => (Unbounded, Excluded(node)),
+        (_, true) => return Some(Interval::NONE),
+        _ => (Included(node), Included(node)),
+    };
+    Some(Interval { low, high })
 }

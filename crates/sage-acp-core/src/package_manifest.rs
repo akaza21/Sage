@@ -3,9 +3,7 @@ use std::{fs::File, path::Path};
 use serde_json::Value;
 
 use sage_acp_protocol::declared_test::DeclaredTestCommands;
-use sage_core::limits::PREVIEW_LIMITS;
-
-const MAX_MANIFEST_BYTES: u64 = PREVIEW_LIMITS.manifest_bytes;
+use sage_core::limits::PACKAGE_MANIFEST_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageManifestError {
@@ -23,10 +21,10 @@ pub fn read_bounded_package_manifest(path: &Path) -> Result<Option<Value>, Packa
     let metadata = file
         .metadata()
         .map_err(|_| PackageManifestError::Metadata)?;
-    if metadata.len() > MAX_MANIFEST_BYTES {
+    if metadata.len() > PACKAGE_MANIFEST_BYTES {
         return Ok(None);
     }
-    let Some(bytes) = sage_core::bounded_read::read_capped(file, MAX_MANIFEST_BYTES)
+    let Some(bytes) = sage_core::bounded_read::read_capped(file, PACKAGE_MANIFEST_BYTES)
         .map_err(|_| PackageManifestError::Read)?
     else {
         return Ok(None);

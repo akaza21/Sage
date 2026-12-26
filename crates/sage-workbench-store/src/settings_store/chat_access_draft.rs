@@ -1,7 +1,6 @@
 use rusqlite::params;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_core::error::{AppResult, refuse};
 use sage_db::query::Query;
 
 use super::SettingsStore;
@@ -21,14 +20,14 @@ pub struct ChatDraftAccessChoice {
 
 fn validate_chat(chat_id: &str) -> AppResult<()> {
     if chat_id.is_empty() || chat_id.len() > MAX_CHAT_ID_BYTES {
-        return Err(AppError::InvalidRequest("Chat ID is invalid.".into()));
+        return refuse("Chat ID is invalid.");
     }
     Ok(())
 }
 
 fn validate_binding(binding_id: &str) -> AppResult<()> {
     if binding_id.is_empty() || binding_id.len() > MAX_BINDING_ID_BYTES {
-        return Err(AppError::InvalidRequest("Binding ID is invalid.".into()));
+        return refuse("Binding ID is invalid.");
     }
     Ok(())
 }
@@ -47,10 +46,9 @@ impl SettingsStore {
     ) -> AppResult<()> {
         validate_chat(chat_id)?;
         validate_binding(binding_id)?;
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        transaction.run(
-            "INSERT INTO chat_draft_access_choices(chat_id,binding_id,mode,chosen_at,sequence)
+        self.change(|transaction| {
+            transaction.run(
+                "INSERT INTO chat_draft_access_choices(chat_id,binding_id,mode,chosen_at,sequence)
              VALUES (?1,?2,?3,?4,(SELECT COALESCE(MAX(sequence),0)+1
              FROM chat_draft_access_choices))
              ON CONFLICT(chat_id) DO UPDATE SET
@@ -58,14 +56,15 @@ impl SettingsStore {
                mode=excluded.mode,
                chosen_at=excluded.chosen_at,
                sequence=excluded.sequence",
-            params![chat_id, binding_id, mode_text(mode), now],
-        )?;
-        transaction.run(
-            "DELETE FROM chat_draft_access_choices WHERE chat_id NOT IN (
+                params![chat_id, binding_id, mode_text(mode), now],
+            )?;
+            transaction.run(
+                "DELETE FROM chat_draft_access_choices WHERE chat_id NOT IN (
                SELECT chat_id FROM chat_draft_access_choices ORDER BY sequence DESC LIMIT ?1)",
-            [MAX_CHAT_ACCESS_CHOICES as i64],
-        )?;
-        transaction.commit().db()
+                [MAX_CHAT_ACCESS_CHOICES as i64],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn chat_draft_access(&self, chat_id: &str) -> AppResult<Option<ChatDraftAccessChoice>> {
@@ -103,9 +102,7 @@ impl SettingsStore {
     ) -> AppResult<usize> {
         let chats: Vec<String> = {
             let connection = self.lock();
-            connection.rows("SELECT chat_id FROM chat_draft_access_choices", [], |row| {
-                row.get(0)
-            })?
+            connection.values("SELECT chat_id FROM chat_draft_access_choices", [])?
         };
         let mut forgotten = 0;
         for chat in chats {

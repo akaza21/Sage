@@ -58,12 +58,7 @@ pub(crate) fn quote_end(
         if escaped {
             escaped = false;
         } else if !escaped_quote && byte == quote {
-            if quote != b'\''
-                || !value[cursor..]
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_alphanumeric)
-            {
+            if quote != b'\'' || !value[cursor..].starts_with(char::is_alphanumeric) {
                 return Some(cursor);
             }
         } else if !escaped_quote && byte == b'\\' && quote != b'\'' {
@@ -80,37 +75,44 @@ pub(crate) fn container_end(value: &str, start: usize, mode: Mode) -> Option<usi
     let mut depth = 0usize;
     let mut newlines = 0;
     while cursor < limit {
-        newlines += usize::from(bytes[cursor] == b'\n');
-        if mode != Mode::Diagnostic && newlines >= MAX_VALUE_NEWLINES {
-            return None;
-        }
-        let span_start = cursor;
+        let mut end = cursor + 1;
         match bytes[cursor] {
-            b'"' | b'\'' => {
-                cursor = quote_end(value, cursor + 1, bytes[cursor], false, limit, mode)? - 1
-            }
-            b'\\' if bytes.get(cursor + 1) == Some(&b'"') => {
-                cursor = quote_end(value, cursor + 2, b'"', true, limit, mode)? - 1
+            quote @ (b'"' | b'\'') => end = quote_end(value, end, quote, false, limit, mode)?,
+            b'\\' if bytes.get(end) == Some(&b'"') => {
+                end = quote_end(value, end + 1, b'"', true, limit, mode)?;
             }
             b'{' | b'[' => depth += 1,
             b'}' | b']' => {
                 depth = depth.checked_sub(1)?;
                 if depth == 0 {
-                    return Some(cursor + 1);
+                    return Some(end);
                 }
             }
             _ => {}
         }
-        if cursor > span_start {
-            newlines += bytes[span_start..=cursor]
-                .iter()
-                .filter(|byte| **byte == b'\n')
-                .count();
-            if mode != Mode::Diagnostic && newlines >= MAX_VALUE_NEWLINES {
-                return None;
-            }
+        newlines += newline_count(&bytes[cursor..end]);
+        if mode != Mode::Diagnostic && newlines >= MAX_VALUE_NEWLINES {
+            return None;
         }
-        cursor += 1;
+        cursor = end;
     }
     None
+}
+
+pub(crate) fn newline_count(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|byte| **byte == b'\n').count()
+}
+
+pub(crate) fn skip_whitespace(value: &str, at: usize) -> usize {
+    value.len() - value[at..].trim_start().len()
+}
+
+/// The length of the JSON quote `value` starts with, which is escaped when the
+/// JSON is itself written inside a string.
+pub(crate) fn json_quote(value: &str) -> Option<usize> {
+    if value.starts_with("\\\"") {
+        Some(2)
+    } else {
+        value.starts_with('"').then_some(1)
+    }
 }

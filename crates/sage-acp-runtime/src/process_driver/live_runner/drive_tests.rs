@@ -16,7 +16,7 @@ use sage_acp_protocol::session_config::{ConfigId, ConfigIntent, ConfigMutation, 
 use super::*;
 use crate::{
     CompletedActivationDriverParts, DriverMailbox, HostOutcome, IdleActivationParts,
-    LiveRuntimeEngine, ProcessLivePort, ProcessOf, SystemDriverClock,
+    ProcessLivePort, ProcessOf, SystemDriverClock,
     process_driver::{
         WorkerReply,
         test_support::cancel_dispatch_observation::support::{
@@ -123,11 +123,11 @@ fn first_message_survives(
         })
         .unwrap();
     let host = Arc::new(
-        RuntimeHost::start(LiveRuntimeEngine::new(ProcessLivePort::new(
+        RuntimeHost::start(ProcessLivePort::new(
             owner.clone(),
             Arc::clone(&mailbox),
             Arc::new(|_| {}),
-        )))
+        ))
         .unwrap(),
     );
     host.activate(owner.clone()).unwrap();

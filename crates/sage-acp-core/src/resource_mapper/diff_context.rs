@@ -20,10 +20,7 @@ pub fn read_diff_text(root: &Path, identity: RootIdentity, relative_path: &str) 
 
 impl NativeResourceMapper {
     pub(super) fn bounded_diff_context(&self, resource: &SafeResourceRef) -> Option<String> {
-        let root = self
-            .roots
-            .iter()
-            .find(|root| root.root_id == resource.root_id)?;
+        let root = self.root(resource)?;
         read_diff_text(
             &root.native_root,
             root.identity,

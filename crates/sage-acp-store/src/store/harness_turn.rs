@@ -1,5 +1,4 @@
-use crate::store::store_error::require;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use sage_acp_protocol::{
     contract::EntityRevision,
@@ -9,7 +8,8 @@ use sage_acp_protocol::{
 use super::{
     MutationDisposition, StoreError, StoredName, TurnMutation, TurnMutationCommand,
     facts::{SessionWrite, commit, entity_revision_from_i64, projection_from_i64, turn_params},
-    store_error::ensure_one,
+    rows::Rows,
+    store_error::{ensure_one, require},
     turn_admission::{ensure_repository_unleased, require_current_runtime},
     usage::{self, Growth},
 };
@@ -96,14 +96,11 @@ fn existing_turn(
     transaction: &Transaction<'_>,
     command: &TurnMutationCommand,
 ) -> Result<Option<TurnMutation>, StoreError> {
-    let row: Option<(String, String, String, i64, i64)> = transaction
-        .query_row(
-            "SELECT t.session_id,t.state,t.delivery_state,t.revision,s.projection_revision
+    let row: Option<(String, String, String, i64, i64)> = transaction.maybe(
+        "SELECT t.session_id,t.state,t.delivery_state,t.revision,s.projection_revision
              FROM turns t JOIN agent_sessions s ON s.id=t.session_id WHERE t.id=?1",
-            [command.turn_id.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        [command.turn_id.as_str()],
+    )?;
     let Some((session, state, delivery, revision, projection)) = row else {
         return Ok(None);
     };

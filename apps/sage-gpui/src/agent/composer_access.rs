@@ -30,12 +30,8 @@ impl AgentView {
         &self,
         cx: &gpui::App,
     ) -> Entity<gpui_component::input::TextareaState> {
-        self.primary_chat
-            .read(cx)
-            .composer
-            .read(cx)
-            .textarea
-            .clone()
+        let pane = self.primary_chat.read(cx);
+        pane.composer.read(cx).textarea.clone()
     }
 
     pub(crate) fn active_composer_textarea(

@@ -9,6 +9,32 @@ impl WorkbenchState {
         self.queue_prompt_with_plan(chat_id, text, false, cx)
     }
 
+    pub fn queue_comment(
+        &mut self,
+        chat_id: &str,
+        text: String,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_read_at_once = self.is_read_at_once(chat_id, &text, false, None);
+        let declines = !text.starts_with('/') && self.open_targets(chat_id).next().is_some();
+        let queued = self.queue_prompt(chat_id, text, cx);
+        if queued {
+            let (sent, to) = if is_read_at_once {
+                ("Sent", "to")
+            } else {
+                ("Queued", "for active")
+            };
+            let declined = if declines {
+                " The open request is declined."
+            } else {
+                ""
+            };
+            self.push_toast(format!("{sent} {name} {to} chat.{declined}"), false);
+        }
+        queued
+    }
+
     pub fn queue_prompt_with_plan(
         &mut self,
         chat_id: &str,
@@ -27,12 +53,7 @@ impl WorkbenchState {
         images: Vec<(ImageMediaType, Vec<u8>)>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let place = self
-            .async_refresh
-            .unsent
-            .edited_places
-            .get(chat_id)
-            .copied();
+        let place = self.edited_place(chat_id);
         let queued = self.queue_in_place(chat_id, text, plan_mode, images, place, cx);
         if queued {
             self.async_refresh.unsent.edited_places.remove(chat_id);

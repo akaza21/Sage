@@ -26,6 +26,7 @@ pub(super) struct RightPaneFileTree {
     scrolls: [ScrollHandle; 2],
     pub(super) filter_input: Entity<InputState>,
     pub(super) tree: DirTreeCache,
+    git_revision: u64,
     pub(super) flat_index: Vec<WorkspaceEntry>,
     flat_index_project: Option<String>,
     pub(super) index_loading: bool,
@@ -56,6 +57,7 @@ impl RightPaneFileTree {
             scrolls: Default::default(),
             filter_input,
             tree: DirTreeCache::new(RootErrorPolicy::StickyUntilRootReload),
+            git_revision: 0,
             flat_index: Vec::new(),
             flat_index_project: None,
             index_loading: false,
@@ -163,7 +165,12 @@ impl RightPaneFileTree {
         cx: &mut Context<AgentRightPane>,
     ) {
         let next_pid = browsable_project(state.read(cx));
+        let revision = state.read(cx).git_revision;
+        let files_changed = std::mem::replace(&mut self.git_revision, revision) != revision;
         if self.tree.project_id() == next_pid.as_deref() {
+            if files_changed {
+                self.tree.load_roots(state, &[], pane_tree, cx);
+            }
             return;
         }
         self.tree.reset(next_pid);

@@ -14,7 +14,7 @@ impl CodexRuntime {
         let binding = self.launch_authority.binding()?;
         let entrypoint = binding.entrypoint();
         let mut environment = binding.launch_environment();
-        for (key, value) in self.mcp.codex_environment().or_launch_unavailable()? {
+        for (key, value) in self.mcp.stdio_environment().or_launch_unavailable()? {
             set_variable(&mut environment, &key, value);
         }
         let binding_id = digest_identity(binding.binding_digest());

@@ -54,47 +54,37 @@ impl KeepAliveState {
     ) -> HashSet<u64> {
         let mut claimed = HashSet::new();
         for rule in &mut self.rules {
-            let in_scope =
-                |pid: Option<&str>| rule.project_id.is_none() || rule.project_id.as_deref() == pid;
-            let by_app_id = tabs.iter().find_map(|&(id, pid, _, orig)| {
-                let bound_app = pinned_tab_apps
-                    .iter()
-                    .any(|&(tid, aid)| tid == id && aid == rule.app_id.as_str());
-                let origin_ok = orig.is_none() || orig == Some(rule.allowed_origin.as_str());
-                (!claimed.contains(&id) && in_scope(pid) && bound_app && origin_ok).then_some(id)
-            });
-            let exact = by_app_id.or_else(|| {
-                tabs.iter().find_map(|&(id, pid, url, _)| {
-                    (!claimed.contains(&id)
-                        && in_scope(pid)
-                        && url == Some(rule.normalized_url.as_str()))
-                    .then_some(id)
+            let open: Vec<_> = tabs
+                .iter()
+                .filter(|&&(id, pid, ..)| {
+                    !claimed.contains(&id)
+                        && (rule.project_id.is_none() || rule.project_id.as_deref() == pid)
                 })
-            });
-            let sticky = exact.or_else(|| {
-                let bound = rule.bound_tab_id?;
-                tabs.iter().find_map(|&(id, pid, _, orig)| {
-                    (id == bound
-                        && !claimed.contains(&id)
-                        && in_scope(pid)
-                        && orig == Some(rule.allowed_origin.as_str()))
-                    .then_some(id)
+                .collect();
+            let runs_app = |id| pinned_tab_apps.contains(&(id, rule.app_id.as_str()));
+            let at_origin = |origin| origin == Some(rule.allowed_origin.as_str());
+            let matched = open
+                .iter()
+                .find(|&&&(id, _, _, origin)| {
+                    runs_app(id) && (origin.is_none() || at_origin(origin))
                 })
-            });
-            let matched = sticky.or_else(|| {
-                tabs.iter()
-                    .filter(|&&(id, pid, _, orig)| {
-                        !claimed.contains(&id)
-                            && in_scope(pid)
-                            && orig == Some(rule.allowed_origin.as_str())
+                .or_else(|| {
+                    open.iter()
+                        .find(|&&&(_, _, url, _)| url == Some(rule.normalized_url.as_str()))
+                })
+                .or_else(|| {
+                    open.iter().find(|&&&(id, _, _, origin)| {
+                        rule.bound_tab_id == Some(id) && at_origin(origin)
                     })
-                    .max_by_key(|&&(id, _, _, _)| use_seqs.get(&id).copied().unwrap_or(0))
-                    .map(|&(id, _, _, _)| id)
-            });
+                })
+                .or_else(|| {
+                    open.iter()
+                        .filter(|&&&(_, _, _, origin)| at_origin(origin))
+                        .max_by_key(|&&&(id, ..)| use_seqs.get(&id).copied().unwrap_or(0))
+                })
+                .map(|&&(id, ..)| id);
             rule.bound_tab_id = matched;
-            if let Some(id) = matched {
-                claimed.insert(id);
-            }
+            claimed.extend(matched);
         }
         claimed
     }

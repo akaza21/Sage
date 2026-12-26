@@ -254,6 +254,19 @@ fn read_file_falls_back_to_raw_input_locations_and_sanitized_input_summary() {
 }
 
 #[test]
+fn a_tool_title_in_any_language_is_kept() {
+    for title in ["cat été.txt", "git add été.txt"] {
+        let shown = tool(send(
+            &mut antigravity_turn(),
+            &NoResources,
+            json!({"sessionUpdate": "tool_call", "toolCallId": "any", "kind": "other",
+                "title": title, "status": "in_progress"}),
+        ));
+        assert_eq!(shown.label, title);
+    }
+}
+
+#[test]
 fn an_antigravity_edit_that_did_not_succeed_is_stored_as_failed() {
     for (status, settled) in [
         ("completed", ItemLifecycle::Completed),

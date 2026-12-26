@@ -1,4 +1,5 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::store::rows::Rows;
+use rusqlite::{Connection, params};
 
 use sage_acp_protocol::contract::SageAgentSessionId;
 use sage_acp_protocol::session_config::{ConfigId, ConfigMutation};
@@ -71,13 +72,11 @@ pub fn load(
 ) -> AppResult<Option<SessionConfigNotice>> {
     let row = database
         .connection()
-        .query_row(
+        .maybe::<(String, String, String, String)>(
             "SELECT config_id,saved,current,reason FROM acp_session_config_notices
              WHERE session_id=?1",
             [session.as_str()],
-            |row| <(String, String, String, String)>::try_from(row),
         )
-        .optional()
         .db()?;
     Ok(row.and_then(|(config_id, saved, current, reason)| {
         Some(SessionConfigNotice {

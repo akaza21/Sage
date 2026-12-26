@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -9,6 +9,7 @@ use std::{
 };
 
 pub(crate) use crate::error::BrowsingHistoryError;
+use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::{
     Cursor, HistoryDb, HistoryHighlights, HistoryWrite as Write, HistoryWriter as Writer,
     PersistedDownload, VisitPage,
@@ -20,55 +21,11 @@ const MAX_BATCH: usize = 64;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-type Reply<T> = SyncSender<Result<T, BrowsingHistoryError>>;
+type Answer = Box<dyn FnOnce(Result<&mut HistoryDb, BrowsingHistoryError>) + Send>;
 
 enum Request {
     Write(Write),
-    Read(Read),
-}
-
-enum Read {
-    Page {
-        search: String,
-        before: Option<Cursor>,
-        limit: u32,
-        reply: Reply<VisitPage>,
-    },
-    Highlights {
-        frequent_limit: u32,
-        recent_limit: u32,
-        reply: Reply<HistoryHighlights>,
-    },
-    Remove {
-        ids: Vec<i64>,
-        reply: Reply<usize>,
-    },
-    RemoveRange {
-        from: i64,
-        to: i64,
-        reply: Reply<usize>,
-    },
-    Favicons {
-        reply: Reply<Vec<(String, Vec<u8>)>>,
-    },
-    RemoveFavicon {
-        origin: String,
-        reply: Reply<usize>,
-    },
-    RecordDownload {
-        row: PersistedDownload,
-        reply: Reply<i64>,
-    },
-    ListDownloads {
-        reply: Reply<Vec<PersistedDownload>>,
-    },
-    RemoveDownloadById {
-        id: i64,
-        reply: Reply<usize>,
-    },
-    ClearDownloads {
-        reply: Reply<usize>,
-    },
+    Read(Answer),
 }
 
 struct Shared {
@@ -133,31 +90,40 @@ impl BrowsingHistory {
     }
 
     pub fn load_favicons(&self) -> Result<Vec<(String, Vec<u8>)>, BrowsingHistoryError> {
-        self.ask(|reply| Read::Favicons { reply })
+        self.ask(|history| history.list_favicons())
     }
 
     pub fn remove_favicon(&self, origin: &str) -> Result<usize, BrowsingHistoryError> {
         let origin = origin.to_owned();
-        self.ask(|reply| Read::RemoveFavicon { origin, reply })
+        self.ask(move |history| history.remove_favicon(&origin))
     }
 
     pub fn record_download(&self, mut row: PersistedDownload) -> Result<i64, BrowsingHistoryError> {
         if row.completed_at <= 0 {
             row.completed_at = now_ms();
         }
-        self.ask(|reply| Read::RecordDownload { row, reply })
+        self.ask(move |history| {
+            history.record_download(
+                &row.file_name,
+                &row.source_origin,
+                &row.final_path,
+                row.total_bytes,
+                row.dangerous,
+                row.completed_at,
+            )
+        })
     }
 
     pub fn list_downloads(&self) -> Result<Vec<PersistedDownload>, BrowsingHistoryError> {
-        self.ask(|reply| Read::ListDownloads { reply })
+        self.ask(|history| history.list_downloads())
     }
 
     pub fn remove_download_by_id(&self, id: i64) -> Result<usize, BrowsingHistoryError> {
-        self.ask(|reply| Read::RemoveDownloadById { id, reply })
+        self.ask(move |history| history.remove_download_by_id(id))
     }
 
     pub fn clear_downloads(&self) -> Result<usize, BrowsingHistoryError> {
-        self.ask(|reply| Read::ClearDownloads { reply })
+        self.ask(|history| history.clear_downloads())
     }
 
     fn write(&self, write: Write) -> bool {
@@ -187,12 +153,7 @@ impl BrowsingHistory {
         before: Option<Cursor>,
         limit: u32,
     ) -> Result<VisitPage, BrowsingHistoryError> {
-        self.ask(|reply| Read::Page {
-            search,
-            before,
-            limit,
-            reply,
-        })
+        self.ask(move |history| history.page(&search, before, limit))
     }
 
     pub fn highlights(
@@ -200,31 +161,33 @@ impl BrowsingHistory {
         frequent_limit: u32,
         recent_limit: u32,
     ) -> Result<HistoryHighlights, BrowsingHistoryError> {
-        self.ask(|reply| Read::Highlights {
-            frequent_limit,
-            recent_limit,
-            reply,
-        })
+        self.ask(move |history| history.highlights(frequent_limit, recent_limit))
     }
 
     pub fn remove(&self, ids: Vec<i64>) -> Result<usize, BrowsingHistoryError> {
-        self.ask(|reply| Read::Remove { ids, reply })
+        self.ask(move |history| history.remove(&ids))
     }
 
     pub fn remove_range(&self, from: i64, to: i64) -> Result<usize, BrowsingHistoryError> {
-        self.ask(|reply| Read::RemoveRange { from, to, reply })
+        self.ask(move |history| history.remove_range(from, to))
     }
 
     pub fn clear(&self) -> Result<usize, BrowsingHistoryError> {
         self.remove_range(i64::MIN, i64::MAX)
     }
 
-    fn ask<T>(&self, request: impl FnOnce(Reply<T>) -> Read) -> Result<T, BrowsingHistoryError> {
+    fn ask<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&mut HistoryDb) -> AppResult<T> + Send + 'static,
+    ) -> Result<T, BrowsingHistoryError> {
         let shared = self.0.as_ref().ok_or(BrowsingHistoryError::Unavailable)?;
         let (reply, answer) = sync_channel(1);
+        let request = move |opened: Result<&mut HistoryDb, BrowsingHistoryError>| {
+            let _ = reply.send(opened.and_then(|history| read(history).map_err(database_error)));
+        };
         shared
             .queue()
-            .send(Request::Read(request(reply)))
+            .send(Request::Read(Box::new(request)))
             .map_err(|_| BrowsingHistoryError::Unavailable)?;
         answer
             .recv_timeout(REPLY_TIMEOUT)
@@ -242,7 +205,7 @@ impl Shared {
             let path = self.path.clone();
             if let Err(error) = std::thread::Builder::new()
                 .name("sage-browsing-history".into())
-                .spawn(move || run(&path, &receiver))
+                .spawn(move || Worker::new(path).run(&receiver))
             {
                 tracing::warn!("browsing history worker failed to start: {error}");
             }
@@ -255,155 +218,92 @@ fn now_ms() -> i64 {
     sage_core::time::now_millis()
 }
 
-fn run(path: &std::path::Path, receiver: &Receiver<Request>) {
-    let mut connection: Option<HistoryDb> = None;
-    let mut writer = Writer::default();
-    let mut writes = Vec::with_capacity(MAX_BATCH);
-    loop {
-        let received = if connection.is_some() {
-            receiver.recv_timeout(IDLE_TIMEOUT)
-        } else {
-            receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        };
-        let first = match received {
-            Ok(first) => first,
-            Err(RecvTimeoutError::Timeout) => {
-                connection = None;
-                writes = Vec::new();
-                continue;
-            }
-            Err(RecvTimeoutError::Disconnected) => break,
-        };
-        let mut next = Some(first);
-        while let Some(request) = next.take() {
-            match request {
-                Request::Write(write) => {
-                    writes.push(write);
-                    if writes.len() < MAX_BATCH {
-                        next = receiver.try_recv().ok();
+fn database_error(error: AppError) -> BrowsingHistoryError {
+    BrowsingHistoryError::Database(error.to_string())
+}
+
+struct Worker {
+    path: PathBuf,
+    connection: Option<HistoryDb>,
+    writer: Writer,
+    writes: Vec<Write>,
+}
+
+impl Worker {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            connection: None,
+            writer: Writer::default(),
+            writes: Vec::with_capacity(MAX_BATCH),
+        }
+    }
+
+    fn run(mut self, receiver: &Receiver<Request>) {
+        loop {
+            let received = if self.connection.is_some() {
+                receiver.recv_timeout(IDLE_TIMEOUT)
+            } else {
+                receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            };
+            let mut next = match received {
+                Ok(first) => Some(first),
+                Err(RecvTimeoutError::Timeout) => {
+                    self.connection = None;
+                    self.writes = Vec::new();
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            while let Some(request) = next.take() {
+                match request {
+                    Request::Write(write) => {
+                        self.writes.push(write);
+                        if self.writes.len() < MAX_BATCH {
+                            next = receiver.try_recv().ok();
+                        }
+                    }
+                    Request::Read(answer) => {
+                        self.flush();
+                        answer(connect(&self.path, &mut self.connection));
                     }
                 }
-                Request::Read(read) => {
-                    flush(path, &mut connection, &mut writer, &mut writes);
-                    answer(path, &mut connection, read);
-                }
             }
+            self.flush();
         }
-        flush(path, &mut connection, &mut writer, &mut writes);
+    }
+
+    fn flush(&mut self) {
+        if self.writes.is_empty() {
+            return;
+        }
+        let result = connect(&self.path, &mut self.connection).and_then(|connection| {
+            connection
+                .apply(&mut self.writer, &self.writes, now_ms())
+                .map_err(database_error)
+        });
+        if let Err(error) = result {
+            self.writer.invalidate_visits(&self.writes);
+            tracing::warn!("browsing history write failed: {error}");
+        }
+        self.writes.clear();
     }
 }
 
 fn connect<'a>(
-    path: &std::path::Path,
+    path: &Path,
     connection: &'a mut Option<HistoryDb>,
 ) -> Result<&'a mut HistoryDb, BrowsingHistoryError> {
-    if connection.is_none() {
-        let opened = path
-            .to_str()
-            .ok_or_else(|| "browsing history path is not UTF-8".to_owned())
-            .and_then(|path| HistoryDb::open(path).map_err(|error| error.to_string()));
-        match opened {
-            Ok(opened) => *connection = Some(opened),
-            Err(error) => {
-                tracing::warn!("browsing history could not open: {error}");
-                return Err(BrowsingHistoryError::Unavailable);
-            }
-        }
+    if let Some(open) = connection {
+        return Ok(open);
     }
-    connection.as_mut().ok_or(BrowsingHistoryError::Unavailable)
-}
-
-fn flush(
-    path: &std::path::Path,
-    connection: &mut Option<HistoryDb>,
-    writer: &mut Writer,
-    writes: &mut Vec<Write>,
-) {
-    if writes.is_empty() {
-        return;
-    }
-    let result = connect(path, connection).and_then(|connection| {
-        connection
-            .apply(writer, writes, now_ms())
-            .map_err(|error| BrowsingHistoryError::Database(error.to_string()))
-    });
-    if let Err(error) = result {
-        writer.invalidate_visits(writes);
-        tracing::warn!("browsing history write failed: {error}");
-    }
-    writes.clear();
-}
-
-fn answer(path: &std::path::Path, connection: &mut Option<HistoryDb>, read: Read) {
-    let opened = connect(path, connection);
-    let failed =
-        |error: sage_core::error::AppError| BrowsingHistoryError::Database(error.to_string());
-    match read {
-        Read::Page {
-            search,
-            before,
-            limit,
-            reply,
-        } => {
-            let _ = reply
-                .send(opened.and_then(|connection| {
-                    connection.page(&search, before, limit).map_err(failed)
-                }));
-        }
-        Read::Highlights {
-            frequent_limit,
-            recent_limit,
-            reply,
-        } => {
-            let _ = reply.send(opened.and_then(|connection| {
-                connection
-                    .highlights(frequent_limit, recent_limit)
-                    .map_err(failed)
-            }));
-        }
-        Read::Remove { ids, reply } => {
-            let _ =
-                reply.send(opened.and_then(|connection| connection.remove(&ids).map_err(failed)));
-        }
-        Read::RemoveRange { from, to, reply } => {
-            let _ = reply.send(
-                opened.and_then(|connection| connection.remove_range(from, to).map_err(failed)),
-            );
-        }
-        Read::Favicons { reply } => {
-            let _ = reply
-                .send(opened.and_then(|connection| connection.list_favicons().map_err(failed)));
-        }
-        Read::RemoveFavicon { origin, reply } => {
-            let _ = reply.send(
-                opened.and_then(|connection| connection.remove_favicon(&origin).map_err(failed)),
-            );
-        }
-        Read::RecordDownload { row, reply } => {
-            let _ = reply.send(opened.and_then(|c| {
-                c.record_download(
-                    &row.file_name,
-                    &row.source_origin,
-                    &row.final_path,
-                    row.total_bytes,
-                    row.dangerous,
-                    row.completed_at,
-                )
-                .map_err(failed)
-            }));
-        }
-        Read::ListDownloads { reply } => {
-            let _ = reply
-                .send(opened.and_then(|connection| connection.list_downloads().map_err(failed)));
-        }
-        Read::RemoveDownloadById { id, reply } => {
-            let _ = reply.send(
-                opened.and_then(|connection| connection.remove_download_by_id(id).map_err(failed)),
-            );
-        }
-        Read::ClearDownloads { reply } => {
-            let _ = reply
-                .send(opened.and_then(|connection| connection.clear_downloads().map_err(failed)));
-        }
-    }
+    let opened = path
+        .to_str()
+        .ok_or_else(|| "browsing history path is not UTF-8".to_owned())
+        .and_then(|path| HistoryDb::open(path).map_err(|error| error.to_string()))
+        .map_err(|error| {
+            tracing::warn!("browsing history could not open: {error}");
+            BrowsingHistoryError::Unavailable
+        })?;
+    Ok(connection.insert(opened))
 }

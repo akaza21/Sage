@@ -1,4 +1,4 @@
-use crate::{ProcessTreeControl, StdinTransport};
+use crate::ProcessTreeControl;
 use std::time::{Duration, Instant};
 
 use crate::AdapterBatchJournal;
@@ -12,38 +12,18 @@ use crate::process_driver::{
 
 impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapterDriver<H, J, L> {
     pub(super) fn record_exit(&mut self, exit: TreeExit, now_millis: i64) {
-        if let Some(pending) = self.pending_exit.as_mut() {
-            if pending.exit.is_some() {
-                return;
-            }
-            pending.exit = Some(exit);
-            pending.deadline_millis = now_millis;
-            self.transport.close();
-            pending.termination_requested = self.control.request_termination(exit).is_ok();
-            return;
-        }
-        let deadline_millis = i64::try_from(LIMITS.deadlines_ms.tree_termination)
-            .map_or(i64::MAX, |budget| now_millis.saturating_add(budget));
-        self.transport.close();
-        let termination_requested = self.control.request_termination(exit).is_ok();
-        self.pending_exit = Some(PendingExit {
-            exit: Some(exit),
-            deadline_millis,
-            termination_requested,
-        });
+        PendingExit::record_exit(
+            &mut self.pending_exit,
+            exit,
+            now_millis,
+            &mut self.transport,
+            &self.control,
+        );
     }
 
     pub(super) fn record_reader_eof(&mut self, now_millis: i64) {
-        if self.pending_exit.is_some() {
-            return;
-        }
-        let deadline_millis = i64::try_from(LIMITS.deadlines_ms.tree_termination)
-            .map_or(i64::MAX, |budget| now_millis.saturating_add(budget));
-        self.pending_exit = Some(PendingExit {
-            exit: None,
-            deadline_millis,
-            termination_requested: false,
-        });
+        self.pending_exit
+            .get_or_insert_with(|| PendingExit::after_reader_eof(now_millis));
     }
 
     pub(crate) fn pending_exit_deadline_millis(&self) -> Option<i64> {

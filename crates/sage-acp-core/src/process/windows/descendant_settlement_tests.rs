@@ -27,7 +27,19 @@ use sage_project::ProjectRootAuthority;
 const JOB_PROCESSES: u32 = 3;
 const HELPER: &str = "process::windows::descendant_settlement_tests::non_app_server_child";
 
-pub(super) fn membership_snapshot(job: HANDLE) -> (u32, u32) {
+fn job_holds(job: HANDLE, process: HANDLE) -> bool {
+    let mut member = 0;
+    assert_ne!(
+        // SAFETY: the test and the supervisor retain both handles.
+        unsafe {
+            windows_sys::Win32::System::JobObjects::IsProcessInJob(process, job, &mut member)
+        },
+        0
+    );
+    member != 0
+}
+
+fn membership_snapshot(job: HANDLE) -> (u32, u32) {
     use windows_sys::Win32::System::JobObjects::{
         JobObjectBasicProcessIdList, QueryInformationJobObject,
     };
@@ -192,7 +204,7 @@ fn a_tree_with_a_live_descendant_is_not_at_zero_until_its_job_is_empty() {
         "must match the creator's exact child identity"
     );
     assert!(
-        control.contains_exact_handle(descendant.raw()),
+        job_holds(control.0.root.job.raw(), descendant.raw()),
         "child must be in this exact Job"
     );
     assert_eq!(
@@ -200,8 +212,16 @@ fn a_tree_with_a_live_descendant_is_not_at_zero_until_its_job_is_empty() {
         unsafe { WaitForSingleObject(descendant.raw(), 0) },
         WAIT_TIMEOUT
     );
-    assert_eq!(control.active_processes().unwrap(), JOB_PROCESSES);
-    assert_eq!(control.total_processes().unwrap(), JOB_PROCESSES);
+    assert_eq!(
+        control
+            .0
+            .root
+            .job
+            .active_processes(JOB_PROCESSES + 32)
+            .unwrap(),
+        JOB_PROCESSES
+    );
+    assert_eq!(control.0.root.job.total_processes().unwrap(), JOB_PROCESSES);
     assert_eq!(
         control.wait_zero_before(Instant::now()).err(),
         Some(sage_process::error::LaunchError::Deadline)
@@ -214,9 +234,17 @@ fn a_tree_with_a_live_descendant_is_not_at_zero_until_its_job_is_empty() {
     );
     let (exit, token) = control.wait_zero().unwrap();
     assert_eq!(token.runtime_epoch(), spec.runtime_epoch);
-    let membership = control.settled_root_and_stderr_membership_snapshot();
-    let active = control.active_processes().unwrap();
-    let total = control.total_processes().unwrap();
+    assert!(control.root_has_exited());
+    assert_eq!(control.0.stderr.wait_until(Instant::now()), Ok(()));
+    let job = &control.0.root.job;
+    let membership = membership_snapshot(job.raw());
+    let active = control
+        .0
+        .root
+        .job
+        .active_processes(JOB_PROCESSES + 32)
+        .unwrap();
+    let total = control.0.root.job.total_processes().unwrap();
     let usage = pool.usage();
     // SAFETY: `descendant` owns a live handle opened with `PROCESS_SYNCHRONIZE`.
     let cleanup_wait = unsafe { WaitForSingleObject(descendant.raw(), INFINITE) };

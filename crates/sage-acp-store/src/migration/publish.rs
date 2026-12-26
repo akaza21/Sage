@@ -1,11 +1,14 @@
 use std::path::Path;
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
 use super::{
     backup::verify_sqlite,
-    fingerprint::{SchemaClass, database_fingerprint, file_fingerprint, open_read_only},
-    manifest::{ReplacementManifest, SourceSet, read},
+    fingerprint::{
+        FileFingerprint, SchemaClass, database_fingerprint, file_fingerprint, open_read_only,
+    },
+    invalid,
+    manifest::{ReplacementManifest, read},
     paths::MigrationPaths,
     platform::rename_synced,
 };
@@ -16,343 +19,158 @@ pub(super) fn recover_or_publish(paths: &MigrationPaths) -> AppResult<bool> {
         return Ok(false);
     }
     let manifest: ReplacementManifest = read(&paths.replacement_manifest)?;
-    manifest.validate_identity()?;
-    let live_class = super::probe::classify_live(paths)?;
-    match live_class {
-        SchemaClass::CurrentV5 => {
-            verify_replacement_for(&paths.live, &manifest, SchemaClass::CurrentV5)?;
-            finish_published(paths, &manifest, SchemaClass::CurrentV5)
-        }
-        class
-            if class.has_reached(SchemaClass::CurrentV6)
-                && class != SchemaClass::CurrentV10LegacySessionEvents =>
-        {
+    let source = &manifest.source_after_checkpoint;
+    match super::probe::classify_live(paths)? {
+        SchemaClass::Version(5..) => {
             verify_replacement(&paths.live, &manifest)?;
-            finish_published(paths, &manifest, class)
+            if paths.replacement_stage.exists() {
+                return invalid("the published database coexists with a replacement stage");
+            }
         }
-        class if class.is_legacy() => {
+        SchemaClass::Version(_) => {
             if !paths.replacement_stage.exists() && !paths.retired_live.exists() {
                 finish_restored_source(paths, &manifest)?;
                 return Ok(false);
             }
-            verify_legacy_prefix(paths, &manifest)?;
+            verify_moving(&paths.live, &paths.retired_live, &source.main, false)?;
+            verify_source_rows(paths, &manifest)?;
+            verify_moving(&paths.live_wal, &paths.retired_wal, &source.wal, true)?;
+            let wal_retired = !paths.live_wal.exists();
+            verify_moving(
+                &paths.live_shm,
+                &paths.retired_shm,
+                &source.shm,
+                wal_retired,
+            )?;
             verify_replacement(&paths.replacement_stage, &manifest)?;
-            retire_source(paths, &manifest)?;
+            move_verified(&paths.live_wal, &paths.retired_wal, &source.wal)?;
+            move_verified(&paths.live_shm, &paths.retired_shm, &source.shm)?;
+            move_verified(&paths.live, &paths.retired_live, &source.main)?;
             publish_stage(paths, &manifest)?;
-            cleanup_retired(paths, &manifest)?;
-            Ok(true)
         }
         SchemaClass::Fresh if !paths.live.exists() => {
-            if paths.replacement_stage.exists() {
-                verify_complete_retired(paths, &manifest)?;
-                verify_replacement(&paths.replacement_stage, &manifest)?;
-                publish_stage(paths, &manifest)?;
-                cleanup_retired(paths, &manifest)?;
-                Ok(true)
-            } else {
+            if !paths.replacement_stage.exists() {
                 restore_retired_source(paths, &manifest)?;
-                Ok(false)
+                return Ok(false);
             }
+            publish_stage(paths, &manifest)?;
         }
-        _ => invalid("unlisted replacement recovery state"),
+        _ => return invalid("unlisted replacement recovery state"),
     }
-}
-
-fn finish_published(
-    paths: &MigrationPaths,
-    manifest: &ReplacementManifest,
-    live_class: SchemaClass,
-) -> AppResult<bool> {
-    if paths.replacement_stage.exists() {
-        return invalid(match live_class {
-            SchemaClass::CurrentV5 | SchemaClass::CurrentV6 => {
-                "published v5 coexists with a replacement stage"
-            }
-            SchemaClass::CurrentV7 => "published v7 coexists with a replacement stage",
-            SchemaClass::CurrentV8 => "published v8 coexists with a replacement stage",
-            SchemaClass::CurrentV9 => "published v9 coexists with a replacement stage",
-            SchemaClass::CurrentV10 => "published v10 coexists with a replacement stage",
-            _ => "published current schema coexists with a replacement stage",
-        });
-    }
-    cleanup_retired(paths, manifest)?;
+    remove_retired(paths, &manifest)?;
     Ok(true)
 }
 
-fn verify_legacy_prefix(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {
-    verify_file(&paths.live, &manifest.source_after_checkpoint.main)?;
-    verify_database(&paths.live, &manifest.source_after_checkpoint)?;
-    verify_sidecar_prefix(
-        &paths.live_wal,
-        &paths.retired_wal,
-        &manifest.source_after_checkpoint.wal,
-        true,
-    )?;
-    let wal_retired = paths.retired_wal.exists() || !manifest.source_after_checkpoint.wal.present;
-    verify_sidecar_prefix(
-        &paths.live_shm,
-        &paths.retired_shm,
-        &manifest.source_after_checkpoint.shm,
-        wal_retired,
-    )?;
-    if paths.retired_live.exists() {
-        return invalid("legacy live database coexists with a retired main file");
-    }
-    Ok(())
-}
-
-fn verify_sidecar_prefix(
-    live: &Path,
-    retired: &Path,
-    expected: &super::fingerprint::FileFingerprint,
-    retirement_allowed: bool,
-) -> AppResult<()> {
-    match (expected.present, live.exists(), retired.exists()) {
-        (false, false, false) => Ok(()),
-        (true, true, false) => verify_file(live, expected),
-        (true, false, true) if retirement_allowed => verify_file(retired, expected),
-        _ => invalid("sidecar retirement state is not a valid manifested prefix"),
-    }
-}
-
-fn retire_source(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {
-    retire_one(
-        &paths.live_wal,
-        &paths.retired_wal,
-        &manifest.source_after_checkpoint.wal,
-    )?;
-    retire_one(
-        &paths.live_shm,
-        &paths.retired_shm,
-        &manifest.source_after_checkpoint.shm,
-    )?;
-    if !paths.retired_live.exists() {
-        verify_file(&paths.live, &manifest.source_after_checkpoint.main)?;
-        rename_synced(&paths.live, &paths.retired_live)?;
-    }
-    verify_complete_retired(paths, manifest)
-}
-
-fn retire_one(
-    live: &Path,
-    retired: &Path,
-    expected: &super::fingerprint::FileFingerprint,
-) -> AppResult<()> {
-    if !expected.present {
-        if live.exists() || retired.exists() {
-            return invalid("unexpected source sidecar blocks replacement");
-        }
-        return Ok(());
-    }
-    if retired.exists() {
-        if live.exists() {
-            return invalid("source and retired sidecar both exist");
-        }
-        return verify_file(retired, expected);
-    }
-    verify_file(live, expected)?;
-    rename_synced(live, retired)
-}
-
-fn verify_complete_retired(
-    paths: &MigrationPaths,
-    manifest: &ReplacementManifest,
-) -> AppResult<()> {
-    verify_file(&paths.retired_live, &manifest.source_after_checkpoint.main)?;
-    verify_retired_optional(&paths.retired_wal, &manifest.source_after_checkpoint.wal)?;
-    verify_retired_optional(&paths.retired_shm, &manifest.source_after_checkpoint.shm)
-}
-
-fn verify_retired_optional(
-    path: &Path,
-    expected: &super::fingerprint::FileFingerprint,
-) -> AppResult<()> {
-    if expected.present {
-        verify_file(path, expected)
-    } else if path.exists() {
-        invalid("unexpected retired sidecar blocks replacement")
-    } else {
-        Ok(())
-    }
-}
-
 fn publish_stage(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {
+    let source = &manifest.source_after_checkpoint;
+    verify_file(&paths.retired_live, &source.main)?;
+    verify_file(&paths.retired_wal, &source.wal)?;
+    verify_file(&paths.retired_shm, &source.shm)?;
     if paths.live_wal.exists() || paths.live_shm.exists() {
         return invalid("old SQLite sidecars remain at the live name");
     }
     verify_replacement(&paths.replacement_stage, manifest)?;
     rename_synced(&paths.replacement_stage, &paths.live)?;
-    verify_replacement(&paths.live, manifest)?;
-    Ok(())
+    verify_replacement(&paths.live, manifest)
 }
 
-fn cleanup_retired(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {
-    if (!manifest.source_after_checkpoint.shm.present && paths.retired_shm.exists())
-        || (!manifest.source_after_checkpoint.wal.present && paths.retired_wal.exists())
-    {
-        return invalid("unexpected retired sidecar blocks cleanup");
+fn remove_retired(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {
+    let source = &manifest.source_after_checkpoint;
+    let retired = [
+        (&paths.retired_shm, &source.shm),
+        (&paths.retired_wal, &source.wal),
+        (&paths.retired_live, &source.main),
+    ];
+    for (path, expected) in retired {
+        if path.exists() {
+            verify_file(path, expected)?;
+        }
     }
-    if manifest.source_after_checkpoint.shm.present && paths.retired_shm.exists() {
-        verify_file(&paths.retired_shm, &manifest.source_after_checkpoint.shm)?;
-        remove_synced(&paths.retired_shm)?;
+    for (path, _) in retired {
+        remove_synced(path)?;
     }
-    if manifest.source_after_checkpoint.wal.present && paths.retired_wal.exists() {
-        verify_file(&paths.retired_wal, &manifest.source_after_checkpoint.wal)?;
-        remove_synced(&paths.retired_wal)?;
-    }
-    if paths.retired_live.exists() {
-        verify_file(&paths.retired_live, &manifest.source_after_checkpoint.main)?;
-        remove_synced(&paths.retired_live)?;
-    }
-    remove_synced(&paths.replacement_manifest)?;
-    Ok(())
+    remove_synced(&paths.replacement_manifest)
 }
 
 fn restore_retired_source(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {
-    verify_restore_prefix(paths, manifest)?;
-    restore_optional(
-        &paths.retired_shm,
-        &paths.live_shm,
-        &manifest.source_after_checkpoint.shm,
-    )?;
-    restore_optional(
+    let source = &manifest.source_after_checkpoint;
+    verify_file(&paths.retired_live, &source.main)?;
+    verify_moving(&paths.retired_shm, &paths.live_shm, &source.shm, true)?;
+    let shm_restored = !paths.retired_shm.exists();
+    verify_moving(
         &paths.retired_wal,
         &paths.live_wal,
-        &manifest.source_after_checkpoint.wal,
+        &source.wal,
+        shm_restored,
     )?;
-    if paths.retired_live.exists() {
-        verify_file(&paths.retired_live, &manifest.source_after_checkpoint.main)?;
-        rename_synced(&paths.retired_live, &paths.live)?;
-    }
+    move_verified(&paths.retired_shm, &paths.live_shm, &source.shm)?;
+    move_verified(&paths.retired_wal, &paths.live_wal, &source.wal)?;
+    move_verified(&paths.retired_live, &paths.live, &source.main)?;
     finish_restored_source(paths, manifest)
 }
 
-fn restore_optional(
-    retired: &Path,
-    live: &Path,
-    expected: &super::fingerprint::FileFingerprint,
-) -> AppResult<()> {
-    if !expected.present {
-        return if retired.exists() || live.exists() {
-            invalid("unexpected sidecar blocks source restoration")
-        } else {
-            Ok(())
-        };
-    }
-    match (retired.exists(), live.exists()) {
-        (true, false) => {
-            verify_file(retired, expected)?;
-            rename_synced(retired, live)
-        }
-        (false, true) => verify_file(live, expected),
-        _ => invalid("sidecar restoration prefix is invalid"),
-    }
-}
-
-fn verify_restore_prefix(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {
-    if paths.live.exists() {
-        return invalid("restore prefix published main before all sidecars");
-    }
-    verify_file(&paths.retired_live, &manifest.source_after_checkpoint.main)?;
-    verify_restore_optional(
-        &paths.retired_shm,
-        &paths.live_shm,
-        &manifest.source_after_checkpoint.shm,
-        true,
-    )?;
-    let shm_done = !manifest.source_after_checkpoint.shm.present || paths.live_shm.exists();
-    verify_restore_optional(
-        &paths.retired_wal,
-        &paths.live_wal,
-        &manifest.source_after_checkpoint.wal,
-        shm_done,
-    )
-}
-
-fn verify_restore_optional(
-    retired: &Path,
-    live: &Path,
-    expected: &super::fingerprint::FileFingerprint,
-    live_allowed: bool,
-) -> AppResult<()> {
-    match (expected.present, retired.exists(), live.exists()) {
-        (false, false, false) => Ok(()),
-        (true, true, false) => verify_file(retired, expected),
-        (true, false, true) if live_allowed => verify_file(live, expected),
-        _ => invalid("sidecar restoration state is not a valid manifested prefix"),
-    }
-}
-
 fn finish_restored_source(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {
-    verify_file(&paths.live, &manifest.source_after_checkpoint.main)?;
-    verify_database(&paths.live, &manifest.source_after_checkpoint)?;
-    verify_restored_optional(&paths.live_shm, &manifest.source_after_checkpoint.shm)?;
-    verify_restored_optional(&paths.live_wal, &manifest.source_after_checkpoint.wal)?;
-    if paths.retired_live.exists() || paths.retired_shm.exists() || paths.retired_wal.exists() {
+    let source = &manifest.source_after_checkpoint;
+    verify_file(&paths.live, &source.main)?;
+    verify_source_rows(paths, manifest)?;
+    verify_file(&paths.live_shm, &source.shm)?;
+    verify_file(&paths.live_wal, &source.wal)?;
+    if paths.has_retired() {
         return invalid("restored source coexists with retired artifacts");
     }
     remove_synced(&paths.replacement_manifest)
 }
 
-fn verify_restored_optional(
-    path: &Path,
-    expected: &super::fingerprint::FileFingerprint,
+/// Checks a file that an interrupted run may already have moved, but only in its turn.
+fn verify_moving(
+    from: &Path,
+    to: &Path,
+    expected: &FileFingerprint,
+    may_have_moved: bool,
 ) -> AppResult<()> {
-    if expected.present {
-        verify_file(path, expected)
-    } else if path.exists() {
-        invalid("restored source has an unexpected sidecar")
-    } else {
-        Ok(())
+    match (from.exists(), to.exists()) {
+        (true, true) => invalid("a migration file exists under both of its names"),
+        (false, true) if !may_have_moved => invalid("a migration file moved before its turn"),
+        (false, true) => verify_file(to, expected),
+        _ => verify_file(from, expected),
     }
+}
+
+fn move_verified(from: &Path, to: &Path, expected: &FileFingerprint) -> AppResult<()> {
+    verify_moving(from, to, expected, true)?;
+    if from.exists() {
+        rename_synced(from, to)?;
+    }
+    Ok(())
 }
 
 fn verify_replacement(path: &Path, manifest: &ReplacementManifest) -> AppResult<()> {
-    // A replacement is always a whole current schema: never fresh, legacy or
-    // the v10 shape that still carries the legacy session events table.
-    let expected_schema = manifest.replacement_database.schema;
-    if expected_schema.is_legacy()
-        || matches!(
-            expected_schema,
-            SchemaClass::Fresh | SchemaClass::CurrentV10LegacySessionEvents
-        )
-    {
+    let expected = &manifest.replacement_database;
+    if !matches!(expected.schema, SchemaClass::Version(5..)) {
         return invalid("replacement manifest does not name a current schema");
     }
-    verify_replacement_for(path, manifest, expected_schema)
-}
-
-fn verify_replacement_for(
-    path: &Path,
-    manifest: &ReplacementManifest,
-    expected_schema: SchemaClass,
-) -> AppResult<()> {
     verify_file(path, &manifest.replacement)?;
     let connection = open_read_only(path)?;
     verify_sqlite(&connection)?;
-    let database = database_fingerprint(&connection)?;
-    if database != manifest.replacement_database || database.schema != expected_schema {
+    if database_fingerprint(&connection)? != *expected {
         return invalid("replacement database fingerprint mismatch");
     }
     Ok(())
 }
 
-fn verify_database(path: &Path, expected: &SourceSet) -> AppResult<()> {
-    let connection = open_read_only(path)?;
+fn verify_source_rows(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {
+    let connection = open_read_only(&paths.live)?;
     verify_sqlite(&connection)?;
-    if database_fingerprint(&connection)? != expected.database {
+    if database_fingerprint(&connection)? != manifest.source_after_checkpoint.database {
         return invalid("legacy live logical fingerprint changed during migration");
     }
     Ok(())
 }
 
-fn verify_file(path: &Path, expected: &super::fingerprint::FileFingerprint) -> AppResult<()> {
+/// A fingerprint also says that a file must not exist.
+fn verify_file(path: &Path, expected: &FileFingerprint) -> AppResult<()> {
     if file_fingerprint(path)? != *expected {
         return invalid("migration artifact bytes do not match the manifest");
     }
     Ok(())
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }

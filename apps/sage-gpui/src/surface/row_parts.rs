@@ -1,12 +1,11 @@
 use gpui::{
     Div, FocusHandle, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-    transparent_black,
 };
 use gpui_component::{Icon, h_flex};
 
 use crate::theme::SagePalette;
-use crate::ui::{icon_button, keyboard_ring};
+use crate::ui::{KeyboardStop as _, Named as _, icon_button, keyboard_ring};
 
 pub(super) fn selectable_list(
     focus: &FocusHandle,
@@ -33,10 +32,8 @@ pub(super) fn selectable_row(
     palette: SagePalette,
 ) -> Stateful<Div> {
     let id = id.into();
-    let selector = id.clone();
     h_flex()
-        .id(id.clone())
-        .debug_selector(move || selector.to_string())
+        .named(id.clone())
         .group(id)
         .role(Role::ListBoxOption)
         .aria_label(name)
@@ -64,14 +61,9 @@ pub(super) fn row_action(
     tab_stop: bool,
     palette: SagePalette,
 ) -> Stateful<Div> {
-    let id = SharedString::from(id);
-    let selector = id.clone();
-    icon_button(id, icon.into().size(px(15.0)), label)
+    icon_button(SharedString::from(id), icon.into().size(px(15.0)), label)
         .text_color(palette.text_secondary)
-        .debug_selector(move || selector.to_string())
-        .border_1()
-        .border_color(transparent_black())
+        .keyboard_outline(&palette)
         .hover(move |style| style.bg(palette.fill_soft))
         .when(tab_stop, |button| button.tab_index(0))
-        .focus_visible(move |style| style.border_color(palette.accent))
 }

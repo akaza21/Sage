@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use sage_acp_core::{
-    AdapterBatch, AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution,
-    HarnessAdapter, NativeRuntime, test_support::prompt_command,
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
+    EgressResolution, HarnessAdapter, NativeRuntime, test_support::prompt_command,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode::{Ask, ReadOnly, WorkspaceWrite},
     contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
+    intent::ExternalId,
     lifecycle::{ToolState, TurnState},
     permissions::PermissionDecision,
 };
@@ -179,6 +180,55 @@ fn new_session_auth_refusal_is_not_reported_as_a_protocol_error() {
         runtime.refusal_detail().is_none(),
         "OpenCode's refusal carries no generic sign-in notice"
     );
+}
+
+#[test]
+fn a_chat_resumes_its_conversation_unless_opencode_twice_fails_to_read_it() {
+    let resume = |answers: &[Value]| {
+        let root = opencode_root("resume");
+        let mut runtime = constructed_runtime(&root, 5, "opencode-resume", VERSION);
+        initialize_runtime(&mut runtime);
+        let mut initialized = inbound_smoke_frames().remove(0);
+        initialized["result"]["agentCapabilities"]["sessionCapabilities"] = json!({"resume": {}});
+        ingest(&mut runtime, initialized);
+        let resume = AdapterCommand::ResumeSession {
+            external_session_id: ExternalId::new("externalSessionId", SESSION_ID).unwrap(),
+            native_root: r"C:\fixture-workspace\opencode\resume".into(),
+            model: None,
+        };
+        let mut asked = vec![runtime.command(resume).unwrap()];
+        let mut outcome = Err(AdapterRuntimeError::Operation);
+        for answer in answers {
+            let request = written(&mut runtime, asked.pop().expect("a request"));
+            assert_eq!(request["method"], "session/resume");
+            assert_eq!(request["params"]["sessionId"], SESSION_ID);
+            let mut answer = answer.clone();
+            answer["jsonrpc"] = "2.0".into();
+            answer["id"] = request["id"].clone();
+            outcome = runtime.ingest(&frame(answer), &Mapper).map(|batch| {
+                let (events, egress) = batch.into_parts();
+                asked = egress;
+                events
+            });
+        }
+        outcome
+    };
+    let failed = |service: &str| {
+        let message = "Internal error: OpenCode service failure";
+        json!({"error": {"code": -32603, "message": message, "data": {"service": service}}})
+    };
+    let (read, unread) = (json!({"result": {"configOptions": []}}), failed("session"));
+    for answers in [vec![read.clone()], vec![unread.clone(), read]] {
+        let events = resume(&answers).unwrap();
+        assert!(matches!(
+            events[..],
+            [AdapterEvent::SessionReady { .. }, ..]
+        ));
+    }
+    let gone = resume(&[unread.clone(), unread]);
+    assert!(matches!(gone, Err(AdapterRuntimeError::SessionNotFound)));
+    let other = resume(&[failed("config")]);
+    assert!(matches!(other, Err(AdapterRuntimeError::Frame)));
 }
 
 #[test]

@@ -15,9 +15,7 @@ use sage_gpui::state::{
 };
 use sage_test_support::TestTempDir;
 use sage_ui_model::EditorChatPopoverMode;
-use sage_workbench_store::{
-    NotificationPreference, SavedThreadView, SideChatStore as _, WorkbenchStore as _,
-};
+use sage_workbench_store::{NotificationPreference, SavedThreadView, WorkbenchStore as _};
 
 struct Bench<'a> {
     rt: BackendRuntime,
@@ -896,7 +894,7 @@ fn new_side_threads_stay_in_their_thread_after_a_restart(cx: &mut TestAppContext
         .rt
         .rename_chat(&project_id, &opened[0], "Offline access");
     renamed.unwrap();
-    bench.rt.database().purge_side_chats().unwrap();
+    sage_workbench_store::purge_side_chats(bench.rt.database()).unwrap();
     bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
     bench.chat_changed(&project_id, "t-1");
     assert_eq!(side_threads(&mut bench), opened);
@@ -1149,6 +1147,11 @@ fn archive_undo_restore_and_delete_take_the_whole_thread(cx: &mut TestAppContext
     bench.press("enter");
     bench.click("surface-delete-t-1");
     assert!(left(&bench)[0], "it asks first");
+    bench.click("page-search");
+    bench.vcx.simulate_input("x");
+    bench.press("backspace");
+    assert!(!bench.shows("archive-delete-t-1-ok"), "it must ask again");
+    bench.click("surface-delete-t-1");
     bench.click("archive-delete-t-1-ok");
     assert_eq!(left(&bench), [false, false, false, true, true]);
     assert_eq!(bench.read(draft), None);

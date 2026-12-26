@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 pub(crate) mod tab_projection;
 mod tab_repository;
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppError, AppResult, refuse};
 
 use super::diff_ref::{refuse_snapshot_text, validate_diff_ref};
 use crate::project_registry::root_record;
@@ -183,10 +183,7 @@ fn restore_tab(
     metadata: &str,
 ) -> AppResult<WorkbenchTab> {
     if !ALLOWED_TAB_KINDS.contains(&tab.kind.as_str()) {
-        return Err(AppError::InvalidRequest(format!(
-            "persisted tab has unsupported kind {}",
-            tab.kind
-        )));
+        return refuse(format!("persisted tab has unsupported kind {}", tab.kind));
     }
     let metadata: Map<String, Value> = parsed(serde_json::from_str(metadata))?;
     refuse_snapshot_text(&metadata)?;
@@ -197,9 +194,7 @@ fn restore_tab(
     validate_diff_ref(project_id, &tab)?;
     validate_tab_repository(&tab.kind, tab.resource.as_ref(), tab.repository.as_ref())?;
     if tab.resource.is_some() != matches!(tab.kind.as_str(), "file" | "diff") {
-        return Err(AppError::InvalidRequest(
-            "persisted File and Diff tabs, and no others, carry a resource".into(),
-        ));
+        return refuse("persisted File and Diff tabs, and no others, carry a resource");
     }
     let root = |id: &str| {
         roots.get(id).copied().ok_or_else(|| {

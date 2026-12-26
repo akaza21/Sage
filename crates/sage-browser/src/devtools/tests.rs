@@ -224,7 +224,7 @@ fn every_admitted_command_goes_through_the_port_until_it_is_cancelled() {
             Ok(BrowserResult::WaitFor { matched })
         );
     }
-    let diagnostics = capability.diagnostics();
+    let diagnostics = capability.diagnostic_rings();
     diagnostics.lock().unwrap().push_console("log", "loaded");
     let read = request(BrowserCommand::ReadConsole {
         cursor: None,

@@ -15,6 +15,17 @@ pub enum StructuralError {
 }
 
 impl StructuralError {
+    pub(super) const RAISED_WHILE_DECODING: [Self; 8] = [
+        Self::Depth,
+        Self::Nodes,
+        Self::ObjectTooLarge,
+        Self::ArrayTooLarge,
+        Self::DecodedKeyTooLarge,
+        Self::DuplicateKey,
+        Self::MethodTooLarge,
+        Self::MethodType,
+    ];
+
     pub fn diagnostic_label(self) -> &'static str {
         match self {
             Self::ArrayTooLarge => "array entry count limit exceeded",

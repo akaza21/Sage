@@ -1,7 +1,7 @@
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 use sage_acp_store::{TurnStatus, TurnTerminalReasonProjection};
 use sage_gpui::agent::error_format::{
-    TurnErrorSeverity, format_turn_error, format_turn_error_for_turn_state,
+    TurnErrorSeverity, format_turn_error_for_harness, format_turn_error_for_turn_state,
 };
 use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 
@@ -73,7 +73,8 @@ fn a_turn_that_ended_early_says_why() {
             "Sign-in credentials are busy",
         ),
     ] {
-        let shown = format_turn_error(Some(&reason(kind, Some(message))), None, false, 0);
+        let shown =
+            format_turn_error_for_harness(Some(&reason(kind, Some(message))), None, false, 0, None);
         assert_eq!(
             (shown.severity, shown.title.as_ref()),
             (severity, title),
@@ -89,7 +90,7 @@ fn a_turn_that_ended_early_says_why() {
         resets_at_ms: Some(90 * 60 * 1_000),
         ..reason(Kind::UsageLimit, None)
     };
-    let shown = format_turn_error(Some(&limit), None, false, 0);
+    let shown = format_turn_error_for_harness(Some(&limit), None, false, 0, None);
     assert_eq!(shown.body.as_deref(), Some("Resets in 1h 30m."));
 }
 

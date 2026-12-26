@@ -141,32 +141,20 @@ fn is_windows_path_backslash(
 }
 
 fn token_has_posix_escaped_space(rest: &[u8]) -> bool {
-    let mut i = 0;
-    while i < rest.len() {
-        let b = rest[i];
-        if b == b'\\' {
-            if let Some(&next) = rest.get(i + 1) {
-                if next.is_ascii_whitespace() {
-                    return true;
-                }
-                i += 2;
-                continue;
-            }
+    let mut bytes = rest.iter();
+    while let Some(byte) = bytes.next() {
+        if byte.is_ascii_whitespace() {
             return false;
         }
-        if b.is_ascii_whitespace() {
-            return false;
+        if *byte == b'\\' && bytes.next().is_some_and(u8::is_ascii_whitespace) {
+            return true;
         }
-        i += 1;
     }
     false
 }
 
 fn is_windows_path_token(bytes: &[u8]) -> bool {
-    (bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/'))
+    super::paths::drive(bytes).is_some()
         || bytes.starts_with(b"\\\\")
         || bytes.starts_with(b".\\")
         || bytes.starts_with(b"..\\")

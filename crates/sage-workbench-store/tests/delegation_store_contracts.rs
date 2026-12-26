@@ -6,7 +6,8 @@ use sage_domain::chat::ChatDeleteRequest;
 use sage_workbench_store::{
     ArchivedChatDeleteStore, CreateSubthreadInput, CreateSubthreadOutcome, SubthreadState,
     SubthreadTransition, WakeMode, WorkspaceMode, cancel_descendants_in_store,
-    create_delegated_subthread, insert_new_chat, move_subthread, reconcile_delegation_on_startup,
+    create_delegated_subthread, insert_new_chat, is_in_archived_thread, move_subthread,
+    reconcile_delegation_on_startup,
 };
 
 fn add_child(store: &TestStore, parent: &str) -> String {
@@ -69,7 +70,11 @@ fn deleting_a_parent_waits_for_active_children_then_removes_all_of_them() {
     let active = add_child(&store, &parent);
     let settled = add_child(&store, &parent);
     complete(&store, &settled);
+    let is_archived =
+        || [&parent, &settled, &other].map(|chat| is_in_archived_thread(&store.db, chat).unwrap());
+    assert_eq!(is_archived(), [false; 3]);
     store.archive(&parent);
+    assert_eq!(is_archived(), [true, true, false]);
     let request = ChatDeleteRequest {
         project_id: store.project.clone(),
         chat_id: parent.clone(),

@@ -55,11 +55,7 @@ impl<P: BrowserCapabilityDispatch, D: BrowserPermissionDecider> BrowserPermissio
     ) -> Result<BrowserResult, BrowserFailure> {
         let developer = self.developer.clone().ok_or(BrowserFailure::Denied)?;
         let (origin, live) = {
-            let state = self
-                .authority
-                .0
-                .lock()
-                .map_err(|_| BrowserFailure::Unavailable)?;
+            let state = self.authority.state()?;
             (
                 state.origin.clone(),
                 state.active && state.scope == request.scope,

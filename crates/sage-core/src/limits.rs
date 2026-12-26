@@ -1,6 +1,6 @@
 use serde::Serialize;
 pub mod preview;
-pub use preview::PREVIEW_LIMITS;
+pub use preview::{PACKAGE_MANIFEST_BYTES, PACKAGE_SCRIPT_BYTES};
 mod browser;
 pub use browser::{BROWSER_LIMITS, BrowserLimits};
 mod egress;

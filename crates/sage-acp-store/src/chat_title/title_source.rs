@@ -1,4 +1,5 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use crate::store::rows::Rows;
+use rusqlite::{Transaction, params};
 use sage_acp_core::{ChatTitleSource, harness_title, placeholder_chat_title, prompt_title};
 
 pub fn apply_harness_title_in(
@@ -68,7 +69,7 @@ fn first_prompt_title(
     chat_id: &str,
 ) -> rusqlite::Result<Option<String>> {
     let payload: Option<String> = transaction
-        .query_row(
+        .maybe(
             concat!(
                 "SELECT i.payload_json FROM items i
                  WHERE i.project_id=?1 AND i.chat_id=?2 AND i.ordinal=0 AND i.origin='primary'
@@ -78,10 +79,7 @@ fn first_prompt_title(
                 crate::store::prompted_turn!("t.session_id", "t.id"),
                 " ORDER BY t.created_at,t.ordinal LIMIT 1)"
             ),
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()?;
+            params![project_id, chat_id])?;
     let Some(payload) = payload else {
         return Ok(None);
     };

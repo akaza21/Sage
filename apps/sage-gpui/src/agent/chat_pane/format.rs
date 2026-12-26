@@ -1,12 +1,14 @@
-//! Pure transcript formatting & grouping helpers: work durations, 6-line prompt clamping,
-//! relative timestamps, and adjacent tool-call family grouping.
+//! Times, changed files and shortened texts of a chat.
 
+use sage_acp_protocol::contract::SafeText;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{
     FileChangeProjection, FileOperation, ItemContent, ItemProjection, PlanEntry, PlanEntryState,
-    ToolPresentation, TurnProjection,
+    TurnProjection,
 };
+use sage_core::text::clip_chars;
+use sage_domain::resource::ResourceRef;
 
 const MAX_COLLAPSED_PROMPT_LINES: usize = 6;
 const MAX_COLLAPSED_PROMPT_CHARS: usize = 420;
@@ -15,18 +17,14 @@ const MAX_PROCEED_STEPS: usize = 16;
 const MAX_PROCEED_STEP_CHARS: usize = 180;
 const MAX_PROCEED_PROMPT_BYTES: usize = 2048;
 
-/// Canonical `(started_ms, ended_ms)` bounds for a completed or active turn's work duration.
-pub const fn turn_work_bounds(
-    created_at: i64,
-    terminal_at: Option<i64>,
-    fallback_end_ms: i64,
-) -> (i64, i64) {
-    let ended_at = match terminal_at {
-        Some(t) => t,
-        None if created_at == 0 => 0,
-        None => fallback_end_ms,
-    };
-    (created_at, ended_at)
+pub(super) fn opt_str<const N: usize>(value: &Option<SafeText<N>>) -> Option<&str> {
+    value.as_ref().map(SafeText::as_str)
+}
+
+/// How long something took. One that never ended counts up to `last_change`.
+pub fn work_time(created_at: i64, terminal_at: Option<i64>, last_change: i64) -> Option<String> {
+    let last_change = if created_at == 0 { 0 } else { last_change };
+    format_work_duration(created_at, terminal_at.unwrap_or(last_change))
 }
 
 /// Resolves `(started_ms, ended_ms)` for a turn using `terminal_at`, falling back for legacy
@@ -86,234 +84,45 @@ pub fn format_relative_clock(ts_ms: i64) -> String {
     }
 }
 
-/// Clamps long user prompts to at most 6 lines / 420 chars for collapsed bubble display.
-pub fn clamp_prompt_preview(text: &str) -> (String, bool) {
+/// What a long prompt shows until it is opened, and whether something was left out.
+pub(super) fn clamp_prompt_preview(text: &str) -> (String, bool) {
+    let mut left = MAX_COLLAPSED_PROMPT_CHARS;
     let mut lines = Vec::new();
-    let mut total_chars = 0usize;
-    let mut clamped = false;
-    for (idx, line) in text.lines().enumerate() {
-        if idx >= MAX_COLLAPSED_PROMPT_LINES {
-            clamped = true;
-            break;
+    for (nth, line) in text.lines().enumerate() {
+        if nth == MAX_COLLAPSED_PROMPT_LINES {
+            return (lines.join("\n"), true);
         }
-        let remaining = MAX_COLLAPSED_PROMPT_CHARS.saturating_sub(total_chars);
-        let line_chars = line.chars().count();
-        if line_chars > remaining {
-            let cut: String = line.chars().take(remaining).collect();
-            lines.push(format!("{}…", cut.trim_end()));
-            clamped = true;
-            break;
+        let length = line.chars().count();
+        if length > left {
+            lines.push(clip_chars(line, left, "…"));
+            return (lines.join("\n"), true);
         }
         lines.push(line.to_owned());
-        total_chars += line_chars + 1;
+        left = left.saturating_sub(length + 1);
     }
-    if clamped {
-        (lines.join("\n"), true)
-    } else {
-        (text.to_owned(), false)
-    }
+    (text.to_owned(), false)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolFamily {
-    Edited,
-    Explored,
-    Web,
-    Shell,
-    Subagents,
-    Artifact,
-    Mcp,
-    Other,
-}
-
-impl ToolFamily {
-    pub fn group_label(self, count: usize) -> String {
-        let plural = |one: &str, many: &str| {
-            if count == 1 {
-                one.to_owned()
-            } else {
-                format!("{many} ({count})")
-            }
-        };
-        let counted = |verb: &str, one: &str, many: &str| {
-            if count == 1 {
-                format!("{verb} 1 {one}")
-            } else {
-                format!("{verb} {count} {many}")
-            }
-        };
-        match self {
-            Self::Edited => counted("Edited", "file", "files"),
-            Self::Explored => counted("Explored", "file", "files"),
-            Self::Web => plural("Searched the web", "Searched the web"),
-            Self::Shell => counted("Ran", "command", "commands"),
-            Self::Subagents => counted("Ran", "subagent", "subagents"),
-            Self::Artifact => "Artifact".to_owned(),
-            Self::Mcp => counted("Called", "MCP tool", "MCP tools"),
-            Self::Other => counted("Ran", "tool", "tools"),
-        }
-    }
-}
-
-pub use super::super::composer::attachment_names::AttachmentNameCache;
 pub use super::super::composer::dispatch::{
     HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode,
 };
-pub use super::tool_detail::{extract_file_target_hint, format_file_tool_display};
-pub use super::tool_wording::file_tool_line;
-
-/// Returns `true` when a tool label denotes an MCP tool call (including legacy `Execute`
-/// projections whose title starts with `MCP Tool `, `mcp:`, or `mcp/`).
-pub fn is_mcp_tool_label(label: &str) -> bool {
-    let trimmed = label.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("mcp tool ")
-        || lower.starts_with("mcp:")
-        || lower.starts_with("mcp/")
-        || lower == "mcp tool"
-}
-
-/// Strips a redundant leading `"MCP Tool "` prefix (case-insensitive) from an MCP tool label.
-pub fn strip_mcp_prefix(label: &str) -> &str {
-    let trimmed = label.trim();
-    if trimmed.len() >= 9 && trimmed[..9].eq_ignore_ascii_case("mcp tool ") {
-        let rest = trimmed[9..].trim();
-        if !rest.is_empty() {
-            return rest;
-        }
-    }
-    trimmed
-}
-
-/// Strips redundant leading shell prompt markers (`$ `, `> `, `PS> `) so command rows showing a
-/// terminal glyph never render two prompt marks (`S-118`).
-pub fn strip_leading_shell_prompt(raw: &str) -> &str {
-    let mut cur = raw.trim();
-    loop {
-        if let Some(rest) = cur.strip_prefix("$ ") {
-            cur = rest.trim_start();
-        } else if let Some(rest) = cur.strip_prefix("> ") {
-            cur = rest.trim_start();
-        } else if cur.len() >= 4 && cur[..4].eq_ignore_ascii_case("ps> ") {
-            cur = cur[4..].trim_start();
-        } else {
-            break;
-        }
-    }
-    cur
-}
-
-/// Formats a single-line header for a shell or MCP-classified `Execute` tool call.
-/// Returns `(display_line, is_multiline)`. Never prepends `$ ` for MCP tools.
-pub fn format_shell_header_line(label: &str, is_mcp: bool) -> (String, bool) {
-    let mut lines = label.lines().map(str::trim).filter(|l| !l.is_empty());
-    if is_mcp {
-        match (lines.next(), lines.next()) {
-            (Some(first), Some(_)) => (format!("{} …", strip_mcp_prefix(first)), true),
-            (Some(first), None) => (strip_mcp_prefix(first).to_owned(), false),
-            (None, _) => ("MCP tool".to_owned(), false),
-        }
-    } else {
-        match (lines.next(), lines.next()) {
-            (Some(first), Some(_)) => {
-                let cmd = strip_leading_shell_prompt(first);
-                (format!("{cmd} …"), true)
-            }
-            (Some(first), None) => {
-                let cmd = strip_leading_shell_prompt(first);
-                (cmd.to_owned(), false)
-            }
-            (None, _) => ("(command)".to_owned(), false),
-        }
-    }
-}
-
-/// Detects a Sage artifact mutation tool (`sage_create_artifact`, `sage_update_artifact`, or
-/// `sage_patch_artifact`) across Claude, Codex, Antigravity/ACP, and Pi without harness branching.
-pub fn canonical_artifact_mutation_tool(p: &ToolPresentation) -> Option<&'static str> {
-    let check = |raw: &str| {
-        let stripped = strip_mcp_prefix(raw);
-        sage_acp_core::canonical_artifact_tool_name(stripped)
-            .or_else(|| sage_acp_core::canonical_artifact_tool_name(raw))
-    };
-    match p {
-        ToolPresentation::Mcp {
-            tool_label,
-            display_title,
-            label,
-            ..
-        } => check(tool_label.as_str())
-            .or_else(|| display_title.as_ref().and_then(|t| check(t.as_str())))
-            .or_else(|| check(label.as_str())),
-        ToolPresentation::Other { label, .. } => check(label.as_str()),
-        _ => None,
-    }
-}
-
-pub fn tool_family(p: &ToolPresentation) -> ToolFamily {
-    if canonical_artifact_mutation_tool(p).is_some() {
-        return ToolFamily::Artifact;
-    }
-    match p {
-        ToolPresentation::Edit { .. }
-        | ToolPresentation::Create { .. }
-        | ToolPresentation::Delete { .. }
-        | ToolPresentation::Move { .. } => ToolFamily::Edited,
-        ToolPresentation::Read { .. }
-        | ToolPresentation::List { .. }
-        | ToolPresentation::Search { .. }
-        | ToolPresentation::ImageView { .. } => ToolFamily::Explored,
-        ToolPresentation::WebSearch { .. } | ToolPresentation::Fetch { .. } => ToolFamily::Web,
-        ToolPresentation::Execute { label, .. } if is_mcp_tool_label(label.as_str()) => {
-            ToolFamily::Mcp
-        }
-        ToolPresentation::Execute { .. } => ToolFamily::Shell,
-        ToolPresentation::Subagent { .. } => ToolFamily::Subagents,
-        ToolPresentation::Mcp { .. } => ToolFamily::Mcp,
-        ToolPresentation::Other { label, .. } if is_mcp_tool_label(label.as_str()) => {
-            ToolFamily::Mcp
-        }
-        ToolPresentation::Think { .. }
-        | ToolPresentation::SwitchMode { .. }
-        | ToolPresentation::Other { .. } => ToolFamily::Other,
-    }
-}
-
-pub struct ToolRunGroup<'a> {
-    pub family: ToolFamily,
-    pub items: Vec<&'a ItemProjection>,
-}
-
-/// Groups consecutive tool-call items belonging to the same family while preserving order
-/// (including consecutive shell commands into `"Ran N commands"`). Artifact mutations always stay
-/// standalone so each renders its own clickable summary card.
-pub fn group_tool_runs<'a>(items: &[&'a ItemProjection]) -> Vec<ToolRunGroup<'a>> {
-    let mut groups: Vec<ToolRunGroup<'a>> = Vec::new();
-    for &item in items {
-        let ItemContent::ToolCall { presentation, .. } = &item.content else {
-            continue;
-        };
-        let fam = tool_family(presentation);
-        if fam != ToolFamily::Artifact
-            && let Some(last) = groups.last_mut()
-            && last.family == fam
-        {
-            last.items.push(item);
-            continue;
-        }
-        groups.push(ToolRunGroup {
-            family: fam,
-            items: vec![item],
-        });
-    }
-    groups
-}
 
 fn change_key(location: &SafeResourceLocation) -> (Option<&str>, &str) {
     (
         location.named().map(|file| file.root_id.as_str()),
         changed_file_name(location),
     )
+}
+
+/// The file at `location`, if Sage can open it.
+pub(super) fn file_to_open(location: &SafeResourceLocation) -> Option<ResourceRef> {
+    match location {
+        SafeResourceLocation::Resource { resource } => Some(ResourceRef {
+            root_id: resource.root_id.as_str().to_owned(),
+            relative_path: resource.relative_path.as_str().to_owned(),
+        }),
+        SafeResourceLocation::Unavailable { .. } => None,
+    }
 }
 
 pub fn changed_file_name(location: &SafeResourceLocation) -> &str {
@@ -402,51 +211,39 @@ pub fn should_show_plan_proceed(gate: PlanProceedGate) -> bool {
 
 /// Builds a concise, bounded prompt carrying the plan's remaining step titles when clicking `Proceed`.
 pub fn build_plan_proceed_prompt(entries: &[PlanEntry]) -> String {
-    let mut labels: Vec<String> = entries
-        .iter()
-        .filter(|e| !matches!(e.state, PlanEntryState::Completed | PlanEntryState::Skipped))
-        .map(|e| normalize_plan_step_label(e.label.as_str()))
-        .filter(|s| !s.is_empty())
-        .collect();
+    let is_open = |entry: &&PlanEntry| {
+        let state = entry.state;
+        !matches!(state, PlanEntryState::Completed | PlanEntryState::Skipped)
+    };
+    let mut labels = step_labels(entries.iter().filter(is_open));
     if labels.is_empty() {
-        labels = entries
-            .iter()
-            .map(|e| normalize_plan_step_label(e.label.as_str()))
-            .filter(|s| !s.is_empty())
-            .collect();
+        labels = step_labels(entries.iter());
     }
     if labels.is_empty() {
         return "Proceed with this plan.".to_owned();
     }
     let mut out = String::from("Proceed with this plan:");
-    let mut included = 0usize;
-    for label in &labels {
-        if included >= MAX_PROCEED_STEPS {
+    let mut included = 0;
+    for label in labels.iter().take(MAX_PROCEED_STEPS) {
+        if out.len() + label.len() + "\n- ".len() > MAX_PROCEED_PROMPT_BYTES - 32 {
             break;
         }
-        let line = format!("\n- {label}");
-        if out.len() + line.len() > MAX_PROCEED_PROMPT_BYTES.saturating_sub(32) {
-            break;
-        }
-        out.push_str(&line);
+        out.push_str("\n- ");
+        out.push_str(label);
         included += 1;
     }
-    let omitted = labels.len().saturating_sub(included);
-    if omitted > 0 {
-        out.push_str(&format!(
-            "\n- … (+{omitted} more {})",
-            if omitted == 1 { "step" } else { "steps" }
-        ));
+    match labels.len() - included {
+        0 => {}
+        1 => out.push_str("\n- … (+1 more step)"),
+        omitted => out.push_str(&format!("\n- … (+{omitted} more steps)")),
     }
     out
 }
 
-fn normalize_plan_step_label(raw: &str) -> String {
-    let compact: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if compact.chars().count() <= MAX_PROCEED_STEP_CHARS {
-        compact
-    } else {
-        let cut: String = compact.chars().take(MAX_PROCEED_STEP_CHARS).collect();
-        format!("{}…", cut.trim_end())
-    }
+fn step_labels<'a>(entries: impl Iterator<Item = &'a PlanEntry>) -> Vec<String> {
+    let labels = entries.map(|entry| {
+        let words: Vec<_> = entry.label.as_str().split_whitespace().collect();
+        clip_chars(&words.join(" "), MAX_PROCEED_STEP_CHARS, "…")
+    });
+    labels.filter(|label| !label.is_empty()).collect()
 }

@@ -1,286 +1,175 @@
-//! Bounded (32-file) `42px` Changed-Files Summary card with `Review` CTA & file-edit rows.
+//! The card of the files a turn changed, with a button to review them.
 
 use gpui::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_store::{FileChangeProjection, FileOperation};
-use sage_domain::resource::ResourceRef;
+use sage_core::text::counted;
 
-use super::ChatPane;
 use super::finished_work::TurnReview;
-use super::format::changed_file_name;
+use super::folds::{folds, is_open};
+use super::format::{changed_file_name, collect_turn_file_changes, file_to_open};
 use super::items::subcard_box;
-use crate::agent::widgets::file_badges;
+use super::turn_ctx::TurnRenderCtx;
+use crate::agent::widgets::{file_badges, open_review_in_editor_button_for_turn};
 use crate::file_icons::render_file_icon;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-use crate::ui::{change_counts, fold_icon};
+use crate::ui::{change_counts, fold_icon, words};
 
-pub(super) const FILES_SHOWN_AT_FIRST: usize = 3;
-const MAX_CHANGED_FILES: usize = 32;
+const FILES_SHOWN_AT_FIRST: usize = 3;
 
-pub(super) struct FileEditsProps<'a> {
-    pub changes: &'a [FileChangeProjection],
-    pub truncated: bool,
-    pub expanded: bool,
-    pub slot_tag: &'a str,
-    pub item_id: &'a str,
-    pub chat_id: Option<&'a str>,
-    pub turn_id: &'a str,
-}
-
-/// Renders the bounded (32-file) `42px` Changed-Files Summary card with `Review` CTA.
-pub(super) fn render_file_edits_card(
-    props: &FileEditsProps<'_>,
-    pane: &Entity<ChatPane>,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let FileEditsProps {
-        changes,
-        truncated,
-        expanded,
-        slot_tag,
-        item_id,
-        chat_id,
-        turn_id,
-    } = *props;
-    let bounded: Vec<&FileChangeProjection> = changes.iter().take(MAX_CHANGED_FILES).collect();
-    let count = bounded.len();
-    let total_add: u32 = bounded.iter().filter_map(|c| c.additions).sum();
-    let total_del: u32 = bounded.iter().filter_map(|c| c.deletions).sum();
-    let count_label = if count == 1 {
-        "1 file changed".to_owned()
-    } else {
-        format!("{count} files changed")
-    };
-    let toggle_pane = pane.clone();
-    let toggle_key = format!("{slot_tag}-diff-{item_id}");
-    let review_st = state.clone();
-    let review = TurnReview::new(chat_id, turn_id, changes);
-    let hover = palette.row_hover;
-
-    let mut card = subcard_box(palette).child(
-        h_flex()
-            .id(SharedString::from(format!("diff-hdr-{slot_tag}-{item_id}")))
-            .h(px(42.0))
-            .px(px(12.0))
-            .gap(px(8.0))
-            .items_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .when(expanded, |d| d.border_b_1().border_color(palette.hairline))
-            .on_click(move |_, _, cx| {
-                toggle_pane.update(cx, |this, cx| {
-                    this.diff_overrides.insert(toggle_key.clone(), !expanded);
-                    cx.notify();
-                });
-            })
-            .child(
-                Icon::new(AssetIcon::FileDiff)
-                    .size(px(14.0))
-                    .text_color(palette.text_secondary),
-            )
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text_primary)
-                    .child(count_label),
-            )
-            .child(
-                fold_icon(expanded)
-                    .size(px(12.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(div().flex_1())
-            .when(total_add > 0 || total_del > 0, |d| {
-                d.child(change_counts(total_add, total_del, palette))
-            })
-            .child(
-                div()
-                    .id(SharedString::from(format!("diff-rev-{slot_tag}-{item_id}")))
-                    .h(px(26.0))
-                    .px(px(10.0))
-                    .rounded(px(7.0))
-                    .bg(palette.fill_soft)
-                    .border_1()
-                    .border_color(palette.hairline_strong)
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text_primary)
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        review.open(&review_st, cx);
-                    })
-                    .child("Review"),
-            ),
-    );
-
-    if expanded {
-        for (idx, ch) in bounded.into_iter().enumerate() {
-            card = card.child(render_file_edit_row(
-                ch,
-                chat_id,
-                turn_id,
-                format!("fedit-{slot_tag}-{item_id}-{idx}"),
-                format!("fedit-open-{slot_tag}-{item_id}-{idx}"),
-                state,
-                palette,
-            ));
-        }
-        if truncated || changes.len() > MAX_CHANGED_FILES {
-            card = card.child(
-                div()
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .text_size(px(11.0))
-                    .text_color(palette.text_muted)
-                    .child("Additional edits truncated (32 file limit)."),
-            );
-        }
+pub(super) fn render_file_edits_card(ctx: &TurnRenderCtx<'_>) -> Option<AnyElement> {
+    let (changes, truncated) = collect_turn_file_changes(ctx.turn.items.as_slice());
+    if changes.is_empty() {
+        return None;
     }
-    card.into_any_element()
+    let (pane_ref, palette) = (ctx.pane_ref, ctx.palette);
+    let turn_id = ctx.turn.id.as_str();
+    let place = format!("{}-{turn_id}", pane_ref.slot.tag());
+    let key = format!("{}-diff-{turn_id}", pane_ref.slot.tag());
+    let few = changes.len() <= FILES_SHOWN_AT_FIRST;
+    let open = is_open(&pane_ref.diff_overrides, &key, few);
+    let added: u32 = changes.iter().filter_map(|change| change.additions).sum();
+    let removed: u32 = changes.iter().filter_map(|change| change.deletions).sum();
+    let count = format!("{} changed", counted(changes.len(), "file"));
+    let review = TurnReview::new(ctx.chat_id, turn_id, &changes);
+    let state = pane_ref.state.clone();
+    let review_button = h_flex()
+        .id(SharedString::from(format!("diff-rev-{place}")))
+        .h(px(26.0))
+        .px(px(10.0))
+        .rounded(px(7.0))
+        .bg(palette.fill_soft)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .cursor_pointer()
+        .text_size(px(12.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.text_primary)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            review.open(&state, cx);
+        })
+        .child("Review");
+    let icon = Icon::new(AssetIcon::FileDiff).size(px(14.0));
+    let header = h_flex()
+        .id(SharedString::from(format!("diff-hdr-{place}")))
+        .h(px(42.0))
+        .px(px(12.0))
+        .gap(px(8.0))
+        .when(open, |header| {
+            header.border_b_1().border_color(palette.hairline)
+        })
+        .child(icon.text_color(palette.text_secondary))
+        .child(words(13.0, palette.text_primary, count).font_weight(FontWeight::MEDIUM))
+        .child(
+            fold_icon(open)
+                .size(px(12.0))
+                .text_color(palette.text_muted),
+        )
+        .child(div().flex_1())
+        .when(added > 0 || removed > 0, |header| {
+            header.child(change_counts(added, removed, palette))
+        })
+        .child(review_button);
+    let header = folds(header, key, ctx.pane, palette, move |pane, key| {
+        pane.diff_overrides.insert(key.to_owned(), !open);
+    });
+    let rows = open.then_some(changes).into_iter().flatten().enumerate();
+    let rows = rows.map(|(at, change)| FileEditRow {
+        change,
+        place: format!("{place}-{at}"),
+        chat_id: ctx.chat_id.map(str::to_owned),
+        turn_id: turn_id.to_owned(),
+        state: pane_ref.state.clone(),
+        palette: *palette,
+    });
+    let cut = (open && truncated).then(|| {
+        let text = "Additional edits truncated (32 file limit).";
+        words(11.0, palette.text_muted, text)
+            .px(px(12.0))
+            .py(px(6.0))
+    });
+    let card = subcard_box(palette)
+        .child(header)
+        .children(rows)
+        .children(cut);
+    Some(card.into_any_element())
 }
 
 #[derive(IntoElement)]
 struct FileEditRow {
-    path_text: String,
-    clickable: Option<ResourceRef>,
-    op_tag: &'static str,
-    op_color: gpui::Hsla,
-    by_command: bool,
-    additions: Option<u32>,
-    deletions: Option<u32>,
+    change: FileChangeProjection,
+    place: String,
     chat_id: Option<String>,
     turn_id: String,
-    row_id: String,
-    open_editor_id: String,
     state: Entity<WorkbenchState>,
     palette: SagePalette,
 }
 
 impl RenderOnce for FileEditRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let root_badge = self.clickable.as_ref().and_then(|res| {
-            let st = self.state.read(cx);
-            st.has_multiple_roots()
-                .then(|| st.root_display_name(&res.root_id).map(str::to_owned))
-                .flatten()
-        });
-        let review_st = self.state.clone();
-        let review_res = self.clickable.clone();
-        let row_chat_id = self.chat_id.clone();
-        let row_turn_id = self.turn_id.clone();
-        let hover_bg = self.palette.row_hover;
-
-        h_flex()
-            .id(SharedString::from(self.row_id))
+        let (change, palette, place) = (self.change, self.palette, self.place);
+        let path = changed_file_name(&change.resource).to_owned();
+        let file = file_to_open(&change.resource);
+        let state = self.state.read(cx);
+        let root = file.as_ref().filter(|_| state.has_multiple_roots());
+        let root = root.and_then(|file| state.root_display_name(&file.root_id));
+        let root = root.map(str::to_owned);
+        let (letter, color) = match change.operation {
+            FileOperation::Created => ("A", palette.success),
+            FileOperation::Updated => ("M", palette.accent),
+            FileOperation::Deleted => ("D", palette.danger),
+        };
+        let row = h_flex()
+            .id(SharedString::from(format!("fedit-{place}")))
             .h(px(30.0))
             .px(px(12.0))
             .gap(px(8.0))
-            .items_center()
-            .when(review_res.is_some(), |d| {
-                d.cursor_pointer().hover(move |s| s.bg(hover_bg))
-            })
-            .on_click(move |_, _, cx| {
-                if let Some(res) = review_res.clone() {
-                    let (cid, tid) = (row_chat_id.clone(), row_turn_id.clone());
-                    review_st.update(cx, |s, cx| {
-                        s.open_diff_in_right_pane_for_chat(cid, Some(tid), res, cx);
-                    });
-                }
-            })
-            .child(render_file_icon(&self.path_text, 13.0, &self.palette))
+            .child(render_file_icon(&path, 13.0, &palette))
+            .child(words(11.0, color, letter).font_weight(FontWeight::BOLD))
+            .children(file_badges(root, change.by_command, &palette))
             .child(
-                div()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(self.op_color)
-                    .child(self.op_tag),
-            )
-            .children(file_badges(root_badge, self.by_command, &self.palette))
-            .child(
-                div()
+                words(12.0, palette.text_secondary, path)
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .font_family(MONO_FONT_FAMILY)
-                    .text_size(px(12.0))
-                    .text_color(self.palette.text_secondary)
-                    .child(self.path_text),
+                    .font_family(MONO_FONT_FAMILY),
             )
-            .when_some(self.additions, |d, a| {
-                d.child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(self.palette.success)
-                        .child(format!("+{a}")),
-                )
+            .children(
+                change
+                    .additions
+                    .map(|n| words(11.5, palette.success, format!("+{n}"))),
+            )
+            .children(
+                change
+                    .deletions
+                    .map(|n| words(11.5, palette.danger, format!("−{n}"))),
+            );
+        let Some(file) = file else {
+            return row;
+        };
+        let button = open_review_in_editor_button_for_turn(
+            format!("fedit-open-{place}"),
+            file.clone(),
+            self.chat_id.clone(),
+            self.turn_id.clone(),
+            self.state.clone(),
+        );
+        row.cursor_pointer()
+            .hover(move |row| row.bg(palette.row_hover))
+            .on_click(move |_, _, cx| {
+                let (chat, turn) = (self.chat_id.clone(), Some(self.turn_id.clone()));
+                let file = file.clone();
+                self.state.update(cx, |s, cx| {
+                    s.open_diff_in_right_pane_for_chat(chat, turn, file, cx);
+                });
             })
-            .when_some(self.deletions, |d, del| {
-                d.child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(self.palette.danger)
-                        .child(format!("−{del}")),
-                )
-            })
-            .when_some(self.clickable, |d, res| {
-                d.child(
-                    crate::agent::widgets::open_review_in_editor_button_for_turn(
-                        self.open_editor_id,
-                        res,
-                        self.chat_id,
-                        self.turn_id,
-                        self.state,
-                    ),
-                )
-            })
-    }
-}
-
-fn render_file_edit_row(
-    ch: &FileChangeProjection,
-    chat_id: Option<&str>,
-    turn_id: &str,
-    row_id: String,
-    open_editor_id: String,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> FileEditRow {
-    let clickable = match &ch.resource {
-        SafeResourceLocation::Resource { resource } => Some(ResourceRef {
-            root_id: resource.root_id.as_str().to_owned(),
-            relative_path: resource.relative_path.as_str().to_owned(),
-        }),
-        SafeResourceLocation::Unavailable { .. } => None,
-    };
-    let (op_tag, op_color) = match ch.operation {
-        FileOperation::Created => ("A", palette.success),
-        FileOperation::Updated => ("M", palette.accent),
-        FileOperation::Deleted => ("D", palette.danger),
-    };
-    FileEditRow {
-        path_text: changed_file_name(&ch.resource).to_owned(),
-        clickable,
-        op_tag,
-        op_color,
-        by_command: ch.by_command,
-        additions: ch.additions,
-        deletions: ch.deletions,
-        chat_id: chat_id.map(str::to_owned),
-        turn_id: turn_id.to_owned(),
-        row_id,
-        open_editor_id,
-        state: state.clone(),
-        palette: *palette,
+            .child(button)
     }
 }

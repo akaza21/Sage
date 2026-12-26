@@ -179,23 +179,22 @@ impl SettingsStore {
         &self,
         valid_project_ids: &[String],
     ) -> AppResult<usize> {
-        let mut connection = self.lock();
-        let tx = connection.transaction().db()?;
-        let stored: Vec<(i64, String)> = {
-            tx.rows(
-                "SELECT id, project_id FROM browser_tabs WHERE project_id != ''",
-                [],
-                |r| <(i64, String)>::try_from(r),
-            )?
-        };
-        let mut removed = 0usize;
-        for (id, pid) in stored {
-            if !valid_project_ids.iter().any(|v| v == &pid) {
-                tx.run("DELETE FROM browser_tabs WHERE id = ?1", params![id])?;
-                removed += 1;
+        self.change(|tx| {
+            let stored: Vec<(i64, String)> = {
+                tx.rows(
+                    "SELECT id, project_id FROM browser_tabs WHERE project_id != ''",
+                    [],
+                    |r| <(i64, String)>::try_from(r),
+                )?
+            };
+            let mut removed = 0usize;
+            for (id, pid) in stored {
+                if !valid_project_ids.iter().any(|v| v == &pid) {
+                    tx.run("DELETE FROM browser_tabs WHERE id = ?1", params![id])?;
+                    removed += 1;
+                }
             }
-        }
-        tx.commit().db()?;
-        Ok(removed)
+            Ok(removed)
+        })
     }
 }

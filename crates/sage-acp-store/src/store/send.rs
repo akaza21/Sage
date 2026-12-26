@@ -1,5 +1,4 @@
-use crate::store::store_error::require;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use sage_acp_protocol::{
     contract::RuntimeEpoch,
@@ -11,7 +10,8 @@ use super::{
     TurnMutationCommand,
     facts::{SessionWrite, commit, entity_revision_from_i64, session_projection},
     owner::Owner,
-    store_error::ensure_one,
+    rows::Rows,
+    store_error::{ensure_one, require},
     terminal_reason,
 };
 
@@ -268,7 +268,7 @@ impl StoredTurn {
     ) -> Result<Self, StoreError> {
         let owner = owner.into();
         let (state, delivery, revision): (String, String, i64) = connection
-            .query_row(
+            .maybe(
                 "SELECT state,delivery_state,revision FROM turns
                  WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND id=?4
                    AND runtime_epoch=?5",
@@ -279,9 +279,7 @@ impl StoredTurn {
                     owner.turn,
                     epoch.get() as i64
                 ],
-                |row| row.try_into(),
-            )
-            .optional()?
+            )?
             .ok_or(StoreError::Conflict("turn"))?;
         Ok(Self {
             state: TurnState::stored(&state)?,

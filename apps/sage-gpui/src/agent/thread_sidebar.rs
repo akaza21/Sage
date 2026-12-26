@@ -1,9 +1,10 @@
 //! The open thread's place in Agent: its heading, which opens its own chat, and its side threads.
 
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -19,7 +20,7 @@ use crate::loading::{
 use crate::popover::PopoverAnchor;
 use crate::state::{SideChat, WorkbenchState, resolve_harness_id_for_binding};
 use crate::theme::{DarkThemePreset, SagePalette};
-use crate::ui::{Status, quiet_button, unread_dot};
+use crate::ui::{KeyboardStop as _, Named as _, Status, fold_icon, quiet_button, unread_dot};
 
 mod heading;
 mod hover_overview;
@@ -182,12 +183,11 @@ impl ThreadSidebar {
         selector: String,
         palette: &SagePalette,
         cx: &Context<Self>,
-    ) -> Stateful<gpui::Div> {
+    ) -> Stateful<Div> {
         let selected = self.shown.active_chat_id == chat.chat_id;
         let (project_id, chat_id) = (chat.project_id.clone(), chat.chat_id.clone());
         let group = SharedString::from(format!("row-{selector}"));
-        focusable_row(SharedString::from(selector.clone()), palette)
-            .debug_selector(move || selector)
+        focusable_row(selector, palette)
             .group(group)
             .px(px(10.0))
             .rounded(px(8.0))
@@ -221,21 +221,13 @@ impl ThreadSidebar {
             self.render_more_button(id, &thread.thread_id, group, palette, cx)
         });
         let selected = self.shown.active_chat_id == chat.chat_id;
-        self.chat_row(chat, selector, palette, cx)
-            .h(px(36.0))
-            .gap(px(10.0))
-            .text_size(px(13.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(if selected {
-                palette.text_primary
-            } else {
-                palette.text_secondary
-            })
-            .child(
-                Icon::new(AssetIcon::CornerDownRight)
-                    .size(px(15.0))
-                    .flex_shrink_0(),
-            )
+        let color = if selected {
+            palette.text_primary
+        } else {
+            palette.text_secondary
+        };
+        let row = self.chat_row(chat, selector, palette, cx);
+        side_row(row, AssetIcon::CornerDownRight, color)
             .child(div().min_w_0().truncate().child(chat.title.clone()))
             .children(unread_dot(chat_id, chat.unread, palette))
             .child(div().flex_1())
@@ -251,37 +243,16 @@ impl ThreadSidebar {
         });
         if self.shown.side_chats.is_empty() {
             let row = focusable_row("new-side-thread", palette)
-                .debug_selector(|| "new-side-thread".to_owned())
-                .h(px(36.0))
                 .mt(px(4.0))
-                .px(px(10.0))
-                .gap(px(10.0))
-                .rounded(px(8.0))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_muted)
                 .role(Role::Button)
                 .aria_label("New side thread")
-                .on_click(new_side_thread)
-                .child(Icon::new(IconName::Plus).size(px(15.0)).flex_shrink_0())
-                .child("New side thread");
-            return self
-                .shown
-                .main_chat
-                .thread
-                .is_some()
-                .then(|| row.into_any_element())
-                .into_iter()
-                .collect();
+                .on_click(new_side_thread);
+            let row = side_row(row, IconName::Plus, palette.text_muted).child("New side thread");
+            let has_thread = self.shown.main_chat.thread.is_some();
+            return Vec::from_iter(has_thread.then(|| row.into_any_element()));
         }
         let folded = self.side_threads_folded;
-        let chevron = if folded {
-            AssetIcon::ChevronRight
-        } else {
-            AssetIcon::ChevronDown
-        };
         let caption = focusable_row("thread-side-threads", palette)
-            .debug_selector(|| "thread-side-threads".to_owned())
             .flex_1()
             .min_w_0()
             .h(px(28.0))
@@ -298,7 +269,7 @@ impl ThreadSidebar {
                 this.side_threads_folded = !this.side_threads_folded;
                 cx.notify();
             }))
-            .child(Icon::new(chevron).size(px(12.0)).flex_shrink_0())
+            .child(fold_icon(!folded).size(px(12.0)).flex_shrink_0())
             .child(div().flex_1().child("Side threads"))
             .child(self.shown.side_chats.len().to_string());
         let caption = h_flex().mt(px(14.0)).flex_shrink_0().child(caption).child(
@@ -308,11 +279,8 @@ impl ThreadSidebar {
                 "New side thread",
                 palette,
             )
-            .debug_selector(|| "new-side-thread".to_owned())
             .tab_index(0)
-            .border_1()
-            .border_color(transparent_black())
-            .focus_visible(|button| button.border_color(palette.accent))
+            .keyboard_outline(palette)
             .on_click(new_side_thread),
         );
         let rows = self.shown.side_chats.iter().filter(|_| !folded);
@@ -322,22 +290,28 @@ impl ThreadSidebar {
     }
 }
 
-pub(crate) fn focusable_row(
-    id: impl Into<SharedString>,
-    palette: &SagePalette,
-) -> Stateful<gpui::Div> {
-    let (hover, focus) = (palette.row_hover, palette.accent);
+fn side_row(row: Stateful<Div>, icon: impl Into<Icon>, color: Hsla) -> Stateful<Div> {
+    row.h(px(36.0))
+        .px(px(10.0))
+        .gap(px(10.0))
+        .rounded(px(8.0))
+        .text_size(px(13.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
+        .child(icon.into().size(px(15.0)).flex_shrink_0())
+}
+
+pub(crate) fn focusable_row(id: impl Into<SharedString>, palette: &SagePalette) -> Stateful<Div> {
+    let hover = palette.row_hover;
     h_flex()
-        .id(id.into())
+        .named(id)
         .w_full()
         .flex_shrink_0()
         .items_center()
         .cursor_pointer()
         .tab_index(0)
-        .border_1()
-        .border_color(transparent_black())
+        .keyboard_outline(palette)
         .hover(move |row| row.bg(hover))
-        .focus_visible(move |row| row.border_color(focus))
 }
 
 fn retry_with(

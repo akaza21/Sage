@@ -1,55 +1,55 @@
 use std::{sync::mpsc::RecvTimeoutError, time::Instant};
 
 use crate::{
-    ConfigCompletionSink, HostCancelIntent, HostError, HostPromptIntent, HostSteerIntent,
-    LiveRuntimePort, LiveWrite, NativeRpcCompletionSink, SteerCompletionSink,
+    ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
+    HostSteerIntent, NativeRpcCompletionSink, PromptWrite, RuntimeEngine, SteerCompletionSink,
+    prompt_diagnostics::failed,
 };
 use sage_acp_protocol::{
     contract::{SageServerRequestId, SageTurnId},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
+use sage_acp_store::{AdapterTurnCursor, SendObservation};
 
-use super::{ProcessLivePort, WorkerCommand, WorkerReply};
+use super::{ProcessLivePort, WorkerCommand, WorkerReply, map_mailbox};
 
-impl LiveRuntimePort for ProcessLivePort {
-    type ZeroProof = super::WorkerZeroProof;
+impl RuntimeEngine for ProcessLivePort {
     fn begin_native_rpc(
         &mut self,
         intent: &sage_acp_core::NativeRpcIntent,
         deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {
-        self.begin(
-            WorkerCommand::NativeRpc {
-                intent: intent.clone(),
-                completion,
-            },
-            deadline,
-        )
+        self.ensure_open(&intent.owner)?;
+        let intent = intent.clone();
+        self.begin(WorkerCommand::NativeRpc { intent, completion }, deadline)
     }
+
     fn begin_configure_session(
         &mut self,
         intent: &sage_acp_protocol::session_config::ConfigIntent,
         deadline: Instant,
         completion: ConfigCompletionSink,
     ) -> Result<(), HostError> {
+        self.ensure_open(&intent.owner)?;
+        let intent = intent.clone();
         self.begin(
-            WorkerCommand::ConfigureSession {
-                intent: intent.clone(),
-                completion,
-            },
+            WorkerCommand::ConfigureSession { intent, completion },
             deadline,
         )
     }
 
     fn abandon_configuration(&mut self, deadline: Instant) {
-        ProcessLivePort::abandon_configuration(self, deadline);
-    }
-
-    fn owner(&self) -> &RuntimeOwner {
-        &self.owner
+        let owner = self.owner.clone();
+        let command = WorkerCommand::AbandonConfiguration { owner };
+        if deadline > Instant::now() {
+            if let Ok(response) = self.mailbox.submit_worker_until(command, deadline) {
+                let _ = response.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+            }
+        } else {
+            let _ = self.mailbox.submit_worker(command);
+        }
     }
 
     fn resolve_permission(
@@ -58,12 +58,16 @@ impl LiveRuntimePort for ProcessLivePort {
         request_id: &SageServerRequestId,
         decision: PermissionDecision,
     ) -> Result<(), HostError> {
-        self.call(WorkerCommand::ResolvePermission {
+        self.ensure_open(owner)?;
+        self.tell(WorkerCommand::ResolvePermission {
             owner: owner.clone(),
             request_id: request_id.clone(),
             decision,
-        })?
-        .unit()
+        })
+    }
+
+    fn activate(&mut self, owner: &RuntimeOwner) -> Result<(), HostError> {
+        self.ensure_owner(owner)
     }
 
     fn prepare_prompt(&mut self, intent: &HostPromptIntent) -> Result<SageTurnId, HostError> {
@@ -77,47 +81,28 @@ impl LiveRuntimePort for ProcessLivePort {
         &mut self,
         owner: &RuntimeOwner,
         turn_id: &SageTurnId,
-    ) -> Result<LiveWrite, HostError> {
-        match self.call(WorkerCommand::DispatchPrompt {
+    ) -> Result<PromptWrite, HostError> {
+        let started = Instant::now();
+        let log =
+            |stage| move |error: &HostError| failed(stage, started, error, owner.runtime_epoch);
+        let command = WorkerCommand::DispatchPrompt {
             owner: owner.clone(),
             turn_id: turn_id.clone(),
-        })? {
-            WorkerReply::Write(write) => Ok(write),
-            _ => Err(HostError::State),
+        };
+        let reply = self.call(command).inspect_err(log("engine.write"))?;
+        let WorkerReply::Write(write) = reply else {
+            return Err(HostError::State).inspect_err(log("engine.write"));
+        };
+        match write {
+            PromptWrite::Complete => self
+                .observe_send(owner, turn_id, SendObservation::CompleteBytes)
+                .inspect_err(log("engine.observe_complete"))?,
+            PromptWrite::ZeroBytes => self
+                .observe_send(owner, turn_id, SendObservation::ZeroBytes)
+                .inspect_err(log("engine.observe_zero"))?,
+            PromptWrite::PossibleBytes => {}
         }
-    }
-
-    fn dispatch_steer(&mut self, intent: &HostSteerIntent) -> Result<(), HostError> {
-        let (sender, response) = std::sync::mpsc::sync_channel(1);
-        let deadline = Instant::now() + std::time::Duration::from_secs(10);
-        self.begin_steer(
-            intent,
-            deadline,
-            SteerCompletionSink::new(move |result| {
-                let _ = sender.send(result);
-            }),
-        )?;
-        response
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| HostError::SteerOutcomeUnknown)?
-    }
-
-    fn begin_steer(
-        &mut self,
-        intent: &HostSteerIntent,
-        deadline: Instant,
-        completion: SteerCompletionSink,
-    ) -> Result<(), HostError> {
-        self.mailbox
-            .submit_worker_until(
-                WorkerCommand::Steer {
-                    intent: intent.clone(),
-                    completion,
-                },
-                deadline,
-            )
-            .map_err(super::support::map_mailbox)?;
-        Ok(())
+        Ok(write)
     }
 
     fn observe_send(
@@ -126,150 +111,140 @@ impl LiveRuntimePort for ProcessLivePort {
         turn_id: &SageTurnId,
         observation: SendObservation,
     ) -> Result<(), HostError> {
-        self.call(WorkerCommand::ObserveSend {
+        self.tell(WorkerCommand::ObserveSend {
             owner: owner.clone(),
             turn_id: turn_id.clone(),
             observation,
-        })?
-        .unit()
+        })
+    }
+
+    fn begin_steer(
+        &mut self,
+        intent: &HostSteerIntent,
+        deadline: Instant,
+        completion: SteerCompletionSink,
+    ) -> Result<(), HostError> {
+        self.ensure_open(&intent.owner)?;
+        let intent = intent.clone();
+        self.mailbox
+            .submit_worker_until(WorkerCommand::Steer { intent, completion }, deadline)
+            .map_err(map_mailbox)?;
+        Ok(())
     }
 
     fn begin_cancel(&mut self, intent: &HostCancelIntent) -> Result<(), HostError> {
-        self.call(WorkerCommand::BeginCancel(intent.clone()))?
-            .unit()
+        self.tell(WorkerCommand::BeginCancel(intent.clone()))
     }
 
     fn dispatch_cancel(&mut self, intent: &HostCancelIntent) -> Result<(), HostError> {
-        self.call(WorkerCommand::DispatchCancel(intent.clone()))?
-            .unit()
+        self.tell(WorkerCommand::DispatchCancel(intent.clone()))
     }
 
     fn accept_terminal(&mut self, cursor: &AdapterTurnCursor) -> Result<(), HostError> {
-        self.call(WorkerCommand::AcceptTerminal {
+        self.tell(WorkerCommand::AcceptTerminal {
             owner: self.owner.clone(),
             cursor: cursor.clone(),
-        })?
-        .unit()
+        })
     }
 
     fn accept_latest_completed(&mut self) -> Result<(), HostError> {
-        self.call(WorkerCommand::AcceptLatestCompleted)?.unit()
+        self.tell(WorkerCommand::AcceptLatestCompleted)
     }
 
-    fn begin_close(&mut self, command: &CloseSessionCommand) -> Result<(), HostError> {
-        self.call(WorkerCommand::BeginClose(command.clone()))?
-            .unit()
+    fn begin_close(&mut self, intent: &HostCloseIntent) -> Result<(), HostError> {
+        self.ensure_open(&intent.command.owner)?;
+        self.tell(WorkerCommand::BeginClose(intent.command.clone()))
     }
 
-    fn wait_zero(&mut self, owner: &RuntimeOwner) -> Result<Self::ZeroProof, HostError> {
-        match self.call(WorkerCommand::WaitZero {
-            owner: owner.clone(),
-        })? {
-            WorkerReply::Zero(proof) => Ok(proof),
-            _ => Err(HostError::State),
+    fn converge_zero(&mut self, intent: &HostCloseIntent) -> Result<(), HostError> {
+        self.ensure_owner(&intent.command.owner)?;
+        if self.zero_proof.is_none() {
+            let owner = self.owner.clone();
+            let WorkerReply::Zero(proof) = self.call(WorkerCommand::WaitZero { owner })? else {
+                return Err(HostError::State);
+            };
+            self.zero_proof = Some(proof);
         }
+        Ok(())
     }
 
-    fn finalize_close(
-        &mut self,
-        command: &CloseSessionCommand,
-        proof: Self::ZeroProof,
-    ) -> Result<(), (HostError, Self::ZeroProof)> {
-        let retained = proof.clone();
-        self.call(WorkerCommand::FinalizeClose {
-            command: command.clone(),
-            proof,
-        })
-        .and_then(WorkerReply::unit)
-        .map_err(|error| (error, retained))
+    fn finalize_close(&mut self, intent: &HostCloseIntent) -> Result<(), HostError> {
+        let proof = self.zero_proof.clone();
+        self.tell(WorkerCommand::FinalizeClose {
+            command: intent.command.clone(),
+            proof: proof.ok_or(HostError::RecoveryRequired)?,
+        })?;
+        self.zero_proof = None;
+        Ok(())
     }
 
     fn begin_park(&mut self) -> Result<(), HostError> {
-        self.call(WorkerCommand::BeginPark)?.unit()
+        unless_ended(self.tell(WorkerCommand::BeginPark))
     }
 
     fn park_zero(&mut self, deadline: Instant) -> Result<(), HostError> {
-        match self.call_until(
-            WorkerCommand::WaitZero {
-                owner: self.owner.clone(),
-            },
-            deadline,
-        ) {
-            Ok(WorkerReply::Zero(_)) => {
-                #[cfg(any(test, feature = "test-support"))]
-                if std::mem::take(&mut self.finish_park_failure) {
-                    return Err(HostError::Deadline);
-                }
-                match self.call_until(
-                    WorkerCommand::ParkAfterZero {
-                        owner: self.owner.clone(),
-                    },
-                    deadline,
-                ) {
-                    Ok(WorkerReply::Unit) | Err(HostError::Closed | HostError::State) => Ok(()),
-                    Ok(_) => Err(HostError::State),
-                    Err(error) => Err(error),
-                }
-            }
-            Err(HostError::Closed | HostError::State) => Ok(()),
-            Ok(_) => Err(HostError::State),
-            Err(error) => Err(error),
+        let owner = self.owner.clone();
+        match self.call_until(WorkerCommand::WaitZero { owner }, deadline) {
+            Ok(WorkerReply::Zero(_)) => {}
+            reply => return unless_ended(reply.and(Err(HostError::State))),
         }
+        #[cfg(any(test, feature = "test-support"))]
+        if std::mem::take(&mut self.finish_park_failure) {
+            return Err(HostError::Deadline);
+        }
+        let owner = self.owner.clone();
+        let parked = self.call_until(WorkerCommand::ParkAfterZero { owner }, deadline);
+        unless_ended(parked.and_then(WorkerReply::unit))
     }
 
     fn shutdown(&mut self, deadline: Instant) -> Result<(), HostError> {
-        match self.call_until(WorkerCommand::Shutdown, deadline) {
-            Ok(WorkerReply::Unit) | Err(HostError::Closed) => self.join_if_managed(deadline),
-            Err(error) => self.finish_shutdown_join(error, deadline),
-            Ok(_) => Err(HostError::State),
+        let stopped = self.call_until(WorkerCommand::Shutdown, deadline);
+        match (stopped.and_then(WorkerReply::unit), &self.managed_runner) {
+            (Ok(()) | Err(HostError::Closed | HostError::Deadline), Some(runner)) => {
+                runner.join_before(deadline)
+            }
+            (Ok(()) | Err(HostError::Closed), None) => Ok(()),
+            (Err(error), _) => Err(error),
         }
     }
 }
 
+/// A worker that already ended has nothing left to park.
+fn unless_ended(result: Result<(), HostError>) -> Result<(), HostError> {
+    match result {
+        Err(HostError::Closed | HostError::State) => Ok(()),
+        result => result,
+    }
+}
+
 impl ProcessLivePort {
+    fn ensure_owner(&self, owner: &RuntimeOwner) -> Result<(), HostError> {
+        (&self.owner == owner)
+            .then_some(())
+            .ok_or(HostError::Intent)
+    }
+
+    fn ensure_open(&self, owner: &RuntimeOwner) -> Result<(), HostError> {
+        self.ensure_owner(owner)?;
+        self.zero_proof
+            .is_none()
+            .then_some(())
+            .ok_or(HostError::Intent)
+    }
+
+    fn tell(&self, command: WorkerCommand) -> Result<(), HostError> {
+        self.call(command)?.unit()
+    }
+
     fn begin(&self, command: WorkerCommand, deadline: Instant) -> Result<(), HostError> {
         self.mailbox
             .submit_worker_until(command, deadline)
-            .map_err(super::support::map_mailbox)?
+            .map_err(map_mailbox)?
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .map_err(|error| match error {
                 RecvTimeoutError::Timeout => HostError::Deadline,
                 RecvTimeoutError::Disconnected => HostError::Closed,
             })??
             .unit()
-    }
-
-    pub(crate) fn abandon_configuration(&self, deadline: Instant) {
-        let command = WorkerCommand::AbandonConfiguration {
-            owner: self.owner.clone(),
-        };
-        if deadline > Instant::now() {
-            if let Ok(response) = self.mailbox.submit_worker_until(command, deadline) {
-                let _ = response.recv_timeout(deadline.saturating_duration_since(Instant::now()));
-            }
-        } else {
-            let _ = self.mailbox.submit_worker(command);
-        }
-    }
-
-    fn finish_shutdown_join(
-        &mut self,
-        error: HostError,
-        deadline: Instant,
-    ) -> Result<(), HostError> {
-        match error {
-            HostError::Deadline | HostError::Closed => match self.managed_runner.as_ref() {
-                Some(runner) => runner.join_before(deadline),
-                None => Err(error),
-            },
-            error => Err(error),
-        }
-    }
-
-    fn join_if_managed(&mut self, deadline: Instant) -> Result<(), HostError> {
-        match self.managed_runner.as_ref() {
-            Some(runner) => runner.join_before(deadline),
-            None => Ok(()),
-        }
     }
 }

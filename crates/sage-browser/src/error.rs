@@ -53,11 +53,3 @@ pub enum ElementError {
     #[error("browser element {0} rejected")]
     FieldRejected(&'static str),
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum NavigationError {
-    #[error("browser navigation is busy")]
-    Busy,
-    #[error("{0}")]
-    Unavailable(&'static str),
-}

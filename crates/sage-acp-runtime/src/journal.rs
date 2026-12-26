@@ -1,13 +1,14 @@
 use std::{
     collections::VecDeque,
-    sync::{Arc, Condvar, Mutex, OnceLock},
-    time::{Duration, Instant},
+    sync::{Arc, Condvar, Mutex},
+    time::Duration,
 };
 
 use sage_acp_store::{AcpStore, StoreError, StoreMutation};
 use sage_core::limits::LIMITS;
 use sage_core::sync::lock;
 
+use super::deadline::monotonic_deadline_millis;
 use super::journal_support::{
     control_byte_limit, control_count_limit, data_byte_limit, data_count_limit, lane_name,
     mutation_retained_bytes,
@@ -293,14 +294,6 @@ impl Drop for Envelope {
 
 pub(super) fn now_millis() -> u64 {
     u64::try_from(sage_core::time::now_millis()).unwrap_or(0)
-}
-
-fn monotonic_deadline_millis(after: Duration) -> u64 {
-    static ORIGIN: OnceLock<Instant> = OnceLock::new();
-    let elapsed = ORIGIN.get_or_init(Instant::now).elapsed().as_millis();
-    elapsed
-        .saturating_add(after.as_millis())
-        .min(u128::from(u64::MAX)) as u64
 }
 
 impl Reservation {

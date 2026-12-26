@@ -23,6 +23,7 @@ pub use egress_token::{EgressToken, HarnessReplyKind};
 mod invalid_response;
 pub use invalid_response::{catalog_response_id, response_id_for_discard};
 mod model;
+pub(crate) use model::AdapterResult;
 pub use model::{
     AdapterIdentity, AdapterModel, AdapterOptionalEgress, AdapterRuntimeError, HarnessAdapter,
     HarnessTurnAuthority, OversizedResponseOutcome,

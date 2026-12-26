@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use rusqlite::params;
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     time::now_millis,
 };
 use sage_db::query::Query;
@@ -103,11 +103,10 @@ pub(crate) fn persist_layout_in(
         }
     }
     let retained: HashSet<_> = request.tabs.iter().map(|tab| tab.id.as_str()).collect();
-    let existing = transaction.rows(
+    let existing = transaction.values::<String>(
         "SELECT id FROM workbench_tabs WHERE project_id = ?1
              ORDER BY id LIMIT ?2",
         params![request.project_id, MAX_RESTORED_TABS as i64 + 1],
-        |row| row.get::<_, String>(0),
     )?;
     if existing.len() > MAX_RESTORED_TABS {
         return Err(AppError::ResourceLimit(format!(
@@ -162,13 +161,9 @@ pub(crate) fn validate_layout(
         )));
     }
     validate_tab_projection(&request.tabs)?;
-    let mut ids = HashSet::new();
-    let mut positions = HashSet::new();
     for tab in &request.tabs {
-        if tab.position < 0 || !ids.insert(tab.id.as_str()) || !positions.insert(tab.position) {
-            return Err(AppError::InvalidRequest(
-                "project layout contains duplicate tab identity or position".into(),
-            ));
+        if tab.position < 0 {
+            return refuse("project layout contains duplicate tab identity or position");
         }
         let existing_owner = transaction.maybe(
             "SELECT project_id FROM workbench_tabs WHERE id = ?1",
@@ -179,36 +174,25 @@ pub(crate) fn validate_layout(
             .as_deref()
             .is_some_and(|owner| owner != request.project_id)
         {
-            return Err(AppError::InvalidRequest(
-                "tab identity already belongs to another project".into(),
-            ));
+            return refuse("tab identity already belongs to another project");
         }
         if !ALLOWED_TAB_KINDS.contains(&tab.kind.as_str()) {
-            return Err(AppError::InvalidRequest(
-                "project layout contains an unsupported tab kind".into(),
-            ));
+            return refuse("project layout contains an unsupported tab kind");
         }
         if tab.kind != "browser" && (tab.browser_url.is_some() || tab.owner_chat_id.is_some()) {
-            return Err(AppError::InvalidRequest(
-                "only Browser tabs may carry a persisted browser URL or owner chat.".into(),
-            ));
+            return refuse("only Browser tabs may carry a persisted browser URL or owner chat.");
         }
-        if let Some(resource) = &tab.resource {
-            if tab.kind != "file" && tab.kind != "diff" {
-                return Err(AppError::InvalidRequest(
-                    "only File and Diff tabs may carry a resource".into(),
-                ));
-            }
-            validate_resource_for_project(
+        let shows_file = matches!(tab.kind.as_str(), "file" | "diff");
+        match &tab.resource {
+            Some(resource) if shows_file => validate_resource_for_project(
                 transaction,
                 &request.project_id,
                 &resource.root_id,
                 &resource.relative_path,
-            )?;
-        } else if tab.kind == "file" || tab.kind == "diff" {
-            return Err(AppError::InvalidRequest(
-                "File and Diff tabs require a resource identity".into(),
-            ));
+            )?,
+            Some(_) => return refuse("only File and Diff tabs may carry a resource"),
+            None if shows_file => return refuse("File and Diff tabs require a resource identity"),
+            None => {}
         }
         validate_layout_tab_repository(
             transaction,
@@ -219,14 +203,10 @@ pub(crate) fn validate_layout(
         )?;
         crate::workbench::diff_ref::validate_diff_ref(&request.project_id, tab)?;
     }
-    if request
-        .active_tab_id
-        .as_ref()
-        .is_some_and(|id| !ids.contains(id.as_str()))
+    if let Some(active) = &request.active_tab_id
+        && !request.tabs.iter().any(|tab| &tab.id == active)
     {
-        return Err(AppError::InvalidRequest(
-            "active tab is absent from the persisted layout".into(),
-        ));
+        return refuse("active tab is absent from the persisted layout");
     }
     if let Some(root_id) = &request.selected_root_id {
         validate_root_membership(transaction, &request.project_id, root_id)?;
@@ -239,9 +219,7 @@ pub(crate) fn validate_layout(
             &resource.relative_path,
         )?;
         if request.selected_root_id.as_deref() != Some(resource.root_id.as_str()) {
-            return Err(AppError::InvalidRequest(
-                "selected resource and selected root do not match".into(),
-            ));
+            return refuse("selected resource and selected root do not match");
         }
     }
     Ok(())

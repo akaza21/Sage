@@ -13,12 +13,9 @@ use super::{
     configuration::{PendingConfig, settle_refusal},
     failed,
 };
-use crate::{
-    PrepareRecovery,
-    process_driver::{
-        CompletedDriverParts, PrepareTurnError, PrepareTurnFailure, TurnStart,
-        live_worker::{RetainedRecoveryGuard, boxed},
-    },
+use crate::process_driver::{
+    CompletedDriverParts, PrepareTurnError, PrepareTurnFailure, TurnStart,
+    live_worker::{RetainedRecoveryGuard, boxed, halted},
 };
 
 pub(super) async fn open_started<H: HarnessProcess, Auth: ProjectIntentAuthority>(
@@ -90,18 +87,10 @@ async fn open<H: HarnessProcess, Auth: ProjectIntentAuthority>(
             return Ok((FirstTurnWorkerState::Reusable(parts), None));
         }
         Err(failure) => {
-            tracing::warn!(
-                activation_checkpoint = "live_runner.harness_turn.open",
-                error = %failure.error,
-                recovery_kind = failure.recovery.as_ref().map(PrepareRecovery::kind),
-                "ACP live runner could not open a harness-started Turn"
-            );
-            return Err(failed(FirstTurnWorkerState::Recovery(
-                FirstTurnWorkerRecovery::Halted(Box::new(RetainedRecoveryGuard::from_driver(
-                    "harness-turn-next",
-                    failure.parts,
-                    failure.recovery,
-                ))),
+            return Err(failed(halted(
+                "harness-turn-next",
+                *failure,
+                RetainedRecoveryGuard::from_driver,
             )));
         }
     };
@@ -141,18 +130,10 @@ async fn open_first<H: HarnessProcess, Auth: ProjectIntentAuthority>(
                 }
                 return Ok((FirstTurnWorkerState::Idle(parts), None));
             }
-            tracing::warn!(
-                activation_checkpoint = "live_runner.harness_turn.open_first",
-                error = %failure.error,
-                recovery_kind = failure.recovery.as_ref().map(PrepareRecovery::kind),
-                "ACP live runner could not open initial harness-started Turn"
-            );
-            return Err(failed(FirstTurnWorkerState::Recovery(
-                FirstTurnWorkerRecovery::Halted(Box::new(RetainedRecoveryGuard::from_activation(
-                    "harness-turn-first",
-                    failure.parts,
-                    failure.recovery,
-                ))),
+            return Err(failed(halted(
+                "harness-turn-first",
+                *failure,
+                RetainedRecoveryGuard::from_activation,
             )));
         }
     };

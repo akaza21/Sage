@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gpui::{Context, ListAlignment, ListOffset, ListState, Pixels, SharedString, point, px};
 use gpui_component::VirtualListScrollHandle;
+use sage_core::text_enum;
 
 use super::ThreadsPage;
 use super::filter::{ProjectFilter, ThreadFilter};
@@ -19,25 +20,12 @@ const CARDS_LOADED_ABOVE: isize = 4;
 const CARDS_LOADED_BELOW: isize = 16;
 const USUAL_CARD_PX: f32 = 169.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum Grouping {
-    #[default]
-    Status,
-    Project,
-}
-
-impl Grouping {
-    pub(super) const EACH: [Self; 2] = [Self::Status, Self::Project];
-
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::Status => "By status",
-            Self::Project => "By project",
-        }
-    }
-
-    pub(super) fn from_label(label: &str) -> Option<Self> {
-        Self::EACH.into_iter().find(|each| each.label() == label)
+text_enum! {
+    #[derive(Default)]
+    pub(super) enum Grouping {
+        #[default]
+        Status => "By status",
+        Project => "By project",
     }
 }
 
@@ -143,14 +131,14 @@ impl Board {
 
     pub(super) const fn layout(&self) -> &'static str {
         if self.shown {
-            self.grouping.label()
+            self.grouping.as_str()
         } else {
             "List"
         }
     }
 
     pub(super) fn show_layout(&mut self, layout: &str) {
-        let grouping = Grouping::from_label(layout);
+        let grouping = Grouping::parse(layout);
         self.shown = grouping.is_some();
         self.grouping = grouping.unwrap_or(self.grouping);
     }
@@ -243,7 +231,7 @@ impl ThreadsPage {
                 (cards, px(0.0))
             };
             let title = match &key {
-                LaneKey::Status(filter) => filter.label().into(),
+                LaneKey::Status(filter) => filter.as_str().into(),
                 LaneKey::NotStarted => "Not started".into(),
                 LaneKey::Project(project) => self.table.project_name(project),
             };

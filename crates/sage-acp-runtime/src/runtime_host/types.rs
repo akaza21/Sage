@@ -4,7 +4,7 @@ use sage_acp_protocol::{
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, PrepareTurnCommand};
+use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, PrepareTurnCommand, SendObservation};
 use std::{sync::mpsc, time::Instant};
 
 mod command;
@@ -14,7 +14,6 @@ pub(crate) use notification::{StartNotification, TerminalNotification};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostState {
     Cold,
-    Activating,
     Idle,
     Running,
     Draining,
@@ -22,11 +21,11 @@ pub enum HostState {
     Closed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptWrite {
-    Complete(SageTurnId),
-    ZeroBytes(SageTurnId),
-    PossibleBytes(SageTurnId),
+    Complete,
+    ZeroBytes,
+    PossibleBytes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +102,17 @@ impl HostPromptIntent {
     pub fn owner(&self) -> RuntimeOwner {
         self.command.owner.clone()
     }
+
+    pub(crate) fn actual_bytes(&self) -> usize {
+        owner_bytes(&self.command.owner)
+            + self.command.client_intent_id.as_str().len()
+            + self.command.prompt.retained_bytes()
+            + size_of::<u64>() * 2
+    }
+}
+
+pub(crate) fn owner_bytes(owner: &RuntimeOwner) -> usize {
+    owner.id_bytes() + size_of::<u64>()
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -113,12 +123,37 @@ pub struct HostCancelIntent {
     pub now_millis: i64,
 }
 
+impl HostCancelIntent {
+    pub(crate) fn actual_bytes(&self) -> usize {
+        owner_bytes(&self.owner)
+            + self.turn_id.as_str().len()
+            + self.client_intent_id.as_str().len()
+            + size_of::<i64>()
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct HostSteerIntent {
     pub owner: RuntimeOwner,
     pub turn_id: SageTurnId,
     pub prompt: Prompt,
     pub client_message_id: RequiredText<512>,
+}
+
+impl HostSteerIntent {
+    pub(crate) fn actual_bytes(&self) -> usize {
+        owner_bytes(&self.owner)
+            + self.turn_id.as_str().len()
+            + self.prompt.retained_bytes()
+            + self.client_message_id.as_str().len()
+    }
+}
+
+pub(crate) fn close_bytes(command: &CloseSessionCommand) -> usize {
+    owner_bytes(&command.owner)
+        + command.client_intent_id.as_str().len()
+        + size_of::<u64>()
+        + size_of::<i64>()
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -159,65 +194,39 @@ impl<T> Drop for OperationCompletionSink<T> {
     }
 }
 
-pub(super) struct ConfigCompletion {
-    pub(super) operation_id: u64,
-    pub(super) owner: RuntimeOwner,
-    pub(super) result: Result<(), HostError>,
+pub(super) struct Completion {
+    pub(super) id: u64,
+    pub(super) result: Result<HostReply, HostError>,
 }
 
-pub(super) struct NativeRpcCompletion {
-    pub(super) operation_id: u64,
-    pub(super) owner: RuntimeOwner,
-    pub(super) result: Result<sage_acp_core::NativeRpcReply, HostError>,
+impl Completion {
+    pub(super) fn answers(&self, pending: &Option<PendingOperation>) -> bool {
+        pending
+            .as_ref()
+            .is_some_and(|pending| pending.id == self.id)
+    }
 }
 
-pub(super) struct SteerCompletion {
-    pub(super) operation_id: u64,
-    pub(super) owner: RuntimeOwner,
-    pub(super) result: Result<(), HostError>,
-}
-
-pub(super) struct PendingHostSteer {
-    pub(super) operation_id: u64,
-    pub(super) owner: RuntimeOwner,
+pub(super) struct PendingOperation {
+    pub(super) id: u64,
     pub(super) reply: mpsc::SyncSender<Result<HostReply, HostError>>,
     pub(super) deadline: Instant,
-}
-
-pub(super) struct PendingHostConfig {
-    pub(super) operation_id: u64,
-    pub(super) owner: RuntimeOwner,
-    pub(super) reply: mpsc::SyncSender<Result<HostReply, HostError>>,
-    pub(super) deadline: Instant,
-    pub(super) native_rpc: bool,
+    /// The agent's state stays known when this one runs out of time.
     pub(super) passive: bool,
 }
 
-pub(super) struct PendingTerminal {
-    pub(super) owner: RuntimeOwner,
-    pub(super) cursor: AdapterTurnCursor,
+pub(super) struct Pending<T> {
+    pub(super) intent: T,
+    pub(super) begun: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CancelPhase {
-    Begin,
-    Dispatch,
-}
-
-pub(super) struct PendingCancel {
-    pub(super) intent: HostCancelIntent,
-    pub(super) phase: CancelPhase,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ClosePhase {
-    Begin,
-    Finish,
-}
-
-pub(super) struct PendingClose {
-    pub(super) intent: HostCloseIntent,
-    pub(super) phase: ClosePhase,
+impl<T: Clone> Pending<T> {
+    pub(super) fn new(intent: &T, begun: bool) -> Self {
+        Self {
+            intent: intent.clone(),
+            begun,
+        }
+    }
 }
 
 pub trait RuntimeEngine: Send + 'static {
@@ -255,32 +264,27 @@ pub trait RuntimeEngine: Send + 'static {
         owner: &RuntimeOwner,
         turn_id: &SageTurnId,
     ) -> Result<PromptWrite, HostError>;
-    fn dispatch_steer(&mut self, _intent: &HostSteerIntent) -> Result<(), HostError> {
-        Err(HostError::State)
-    }
     fn begin_steer(
         &mut self,
-        intent: &HostSteerIntent,
+        _intent: &HostSteerIntent,
         _deadline: Instant,
         completion: SteerCompletionSink,
     ) -> Result<(), HostError> {
-        completion.complete(self.dispatch_steer(intent));
+        completion.complete(Err(HostError::State));
         Ok(())
     }
     fn retry_prompt(
         &mut self,
         owner: &RuntimeOwner,
         turn_id: &SageTurnId,
-    ) -> Result<PromptWrite, HostError>;
-    fn record_delivery_unknown(
+    ) -> Result<PromptWrite, HostError> {
+        self.dispatch_prompt(owner, turn_id)
+    }
+    fn observe_send(
         &mut self,
         owner: &RuntimeOwner,
         turn_id: &SageTurnId,
-    ) -> Result<(), HostError>;
-    fn record_retry_exhausted(
-        &mut self,
-        owner: &RuntimeOwner,
-        turn_id: &SageTurnId,
+        observation: SendObservation,
     ) -> Result<(), HostError>;
     fn begin_cancel(&mut self, intent: &HostCancelIntent) -> Result<(), HostError>;
     fn dispatch_cancel(&mut self, intent: &HostCancelIntent) -> Result<(), HostError>;

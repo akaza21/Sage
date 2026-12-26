@@ -1,11 +1,19 @@
 use std::time::{Duration, Instant};
 
-use super::*;
-use crate::process::{TreeCapacityPool, TreeExit};
-use sage_process::error::LaunchError;
+use sage_process::{error::LaunchError, process_group::ProcessGroup};
 
-fn shell_spec(script: &str) -> crate::process::LaunchSpec {
-    shell_spec_for_test(7, script)
+use super::create;
+use crate::process::{
+    LaunchFailure, LaunchSpec, PlatformSupervisor, RunningTree, TreeCapacityLease,
+    TreeCapacityPool, TreeExit, test_launch::script_spec,
+};
+
+fn shell_spec(script: &str) -> LaunchSpec {
+    script_spec(7, script)
+}
+
+fn launch(spec: &LaunchSpec, lease: TreeCapacityLease) -> Result<RunningTree, LaunchFailure> {
+    PlatformSupervisor::launch(spec, lease)
 }
 
 #[test]
@@ -20,8 +28,8 @@ fn cooperative_supervisor_streams_one_frame_and_releases_its_lease_at_root_exit(
     );
     assert!(stdout.read_frame().unwrap().is_none());
     assert!(matches!(
-        control.wait_before(Instant::now() + Duration::from_secs(1)),
-        Ok(TreeExit::Exited { code: Some(0) })
+        control.wait_zero_before(Instant::now() + Duration::from_secs(1)),
+        Ok((TreeExit::Exited { code: Some(0) }, _))
     ));
     assert_eq!(pool.usage(), (0, 0));
 }
@@ -66,12 +74,29 @@ fn a_process_that_keeps_the_agents_output_open_does_not_keep_the_agent_from_clos
     let tree = launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap();
     let (_, mut stdout, control) = tree.into_parts();
     stdout.read_frame().unwrap();
-    control.0.child.lock().unwrap().kill().unwrap();
+    control.0.root.child.lock().unwrap().kill().unwrap();
     assert!(
         control
             .wait_zero_before(Instant::now() + Duration::from_secs(2))
             .is_ok()
     );
+    assert_eq!(pool.usage(), (0, 0));
+}
+
+#[test]
+fn a_started_program_is_ended_before_its_failed_launch_counts_as_zero() {
+    let _serial = sage_test_support::test_wait::serial_process_guard();
+    let spec = shell_spec("exec sleep 60");
+    let pool = TreeCapacityPool::live();
+    let mut lease = pool.try_acquire(spec.limits.descendants).unwrap();
+    let created = create(&spec, &lease).unwrap();
+    let leader = created.root.child.lock().unwrap().id();
+    lease.activate();
+    let failure = LaunchFailure::after_spawn(LaunchError::Io, lease, &spec, created.root, None);
+    assert_eq!(failure.error(), LaunchError::Io);
+    assert_eq!(failure.into_zero_process().unwrap().runtime_epoch(), 7);
+    let group = ProcessGroup::led_by(leader).unwrap();
+    assert!(group.is_empty());
     assert_eq!(pool.usage(), (0, 0));
 }
 

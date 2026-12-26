@@ -77,70 +77,53 @@ impl Cancellation for std::sync::atomic::AtomicBool {
 /// Minimal typed Bitwarden `bw list items` record (skips passwords, TOTP, and notes).
 #[derive(serde::Deserialize)]
 pub struct BwListItem {
-    #[serde(default)]
     pub id: Option<String>,
-    #[serde(default)]
     pub login: Option<BwLogin>,
 }
 
 #[derive(serde::Deserialize)]
 pub struct BwLogin {
-    #[serde(default)]
     pub username: Option<String>,
-    #[serde(default)]
     pub uris: Option<Vec<BwUri>>,
 }
 
 #[derive(serde::Deserialize)]
 pub struct BwUri {
-    #[serde(default)]
     pub uri: Option<String>,
 }
 
 /// Minimal typed 1Password `op item list` record.
 #[derive(serde::Deserialize)]
 pub struct OpListItem {
-    #[serde(default)]
     pub id: Option<String>,
-    #[serde(default)]
     pub title: Option<String>,
-    #[serde(default)]
     pub additional_information: Option<String>,
-    #[serde(default)]
     pub urls: Option<Vec<OpUrl>>,
 }
 
 #[derive(serde::Deserialize)]
 pub struct OpUrl {
-    #[serde(default)]
     pub href: Option<String>,
 }
 
 /// Minimal typed 1Password `op item get --fields label=password --reveal --format json` field.
 #[derive(serde::Deserialize)]
 pub struct OpFieldValue {
-    #[serde(default)]
     pub value: Option<secret::Secret>,
 }
 
 /// Minimal typed `rbw get --raw` record (skips TOTP, notes, and custom fields).
 #[derive(serde::Deserialize)]
 pub struct RbwRawItem {
-    #[serde(default)]
     pub password: Option<secret::Secret>,
-    #[serde(default)]
     pub uris: Option<Vec<RbwUriEntry>>,
-    #[serde(default)]
     pub data: Option<RbwRawData>,
 }
 
 #[derive(serde::Deserialize)]
 pub struct RbwRawData {
-    #[serde(default)]
     pub username: Option<String>,
-    #[serde(default)]
     pub password: Option<secret::Secret>,
-    #[serde(default)]
     pub uris: Option<Vec<RbwUriEntry>>,
 }
 

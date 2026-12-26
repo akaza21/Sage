@@ -40,23 +40,15 @@ impl TreeCapacityPool {
         self: &Arc<Self>,
         descendants: u32,
     ) -> Result<TreeCapacityLease, LaunchError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| LaunchError::ContainmentFailure)?;
-        let next_trees = state
-            .live_trees
-            .checked_add(1)
-            .ok_or(LaunchError::CapacityUnavailable)?;
-        let next_descendants = state
-            .descendants
-            .checked_add(descendants)
-            .ok_or(LaunchError::CapacityUnavailable)?;
-        if next_trees > self.live_tree_limit || next_descendants > self.descendant_limit {
+        let mut state = self.state.lock()?;
+        let next = CapacityState {
+            live_trees: state.live_trees.saturating_add(1),
+            descendants: state.descendants.saturating_add(descendants),
+        };
+        if next.live_trees > self.live_tree_limit || next.descendants > self.descendant_limit {
             return Err(LaunchError::CapacityUnavailable);
         }
-        state.live_trees = next_trees;
-        state.descendants = next_descendants;
+        *state = next;
         Ok(TreeCapacityLease {
             pool: Arc::clone(self),
             descendants,
@@ -65,26 +57,19 @@ impl TreeCapacityPool {
     }
 
     fn release(&self, descendants: u32) -> Result<(), LaunchError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| LaunchError::ContainmentFailure)?;
+        let mut state = self.state.lock()?;
         if state.live_trees == 0 || state.descendants < descendants {
             return Err(LaunchError::ContainmentFailure);
         }
-        state.live_trees = state.live_trees.saturating_sub(1);
-        state.descendants = state.descendants.saturating_sub(descendants);
+        state.live_trees -= 1;
+        state.descendants -= descendants;
         Ok(())
-    }
-
-    pub fn observation_usage(&self) -> (u32, u32) {
-        let state = self.state.lock().unwrap();
-        (state.live_trees, state.descendants)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn usage(&self) -> (u32, u32) {
-        self.observation_usage()
+        let state = self.state.lock().unwrap();
+        (state.live_trees, state.descendants)
     }
 }
 
@@ -113,33 +98,26 @@ impl TreeCapacityLease {
     }
 
     pub(super) fn release_prelaunch_after_zero(&mut self) -> Result<(), LaunchError> {
-        if self.state != LeaseState::Prelaunch {
-            return Err(LaunchError::ContainmentFailure);
-        }
-        self.pool.release(self.descendants)?;
-        self.state = LeaseState::Released;
-        Ok(())
+        self.release_from(LeaseState::Prelaunch)
     }
 
     pub(super) fn release_active_after_zero(&mut self) -> Result<(), LaunchError> {
-        if self.state != LeaseState::Active {
+        self.release_from(LeaseState::Active)
+    }
+
+    fn release_from(&mut self, state: LeaseState) -> Result<(), LaunchError> {
+        if self.state != state {
             return Err(LaunchError::ContainmentFailure);
         }
         self.pool.release(self.descendants)?;
         self.state = LeaseState::Released;
         Ok(())
-    }
-
-    pub(super) fn release_after_zero(mut self) -> Result<(), LaunchError> {
-        self.release_active_after_zero()
     }
 }
 
 impl Drop for TreeCapacityLease {
     fn drop(&mut self) {
-        if self.state == LeaseState::Prelaunch && self.pool.release(self.descendants).is_ok() {
-            self.state = LeaseState::Released;
-        }
+        let _ = self.release_prelaunch_after_zero();
         // An active lease intentionally fails closed if zero-process
         // convergence was not proven: capacity remains unavailable.
     }

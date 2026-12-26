@@ -149,22 +149,19 @@ impl ProcessTreeControl for SharedCodexControl {
         self.host.begin_lease_teardown(self.slot, reason, None)
     }
 
-    fn request_graceful_termination(&self, reason: TreeExit) -> Result<(), LaunchError> {
+    fn request_graceful_termination(
+        &self,
+        reason: TreeExit,
+        grace: Duration,
+    ) -> Result<(), LaunchError> {
         self.host
-            .begin_lease_teardown(self.slot, reason, Some(sage_acp_core::EXIT_GRACE))
-    }
-
-    fn wait_root_exit(&self) -> Result<TreeExit, LaunchError> {
-        self.host.wait_lease_exit(self.slot)
-    }
-
-    fn log_wait_handle_observation(&self, checkpoint: &'static str) {
-        self.host
-            .os_control()
-            .log_wait_handle_observation(checkpoint);
+            .begin_lease_teardown(self.slot, reason, Some(grace))
     }
 
     fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
+        self.host
+            .os_control()
+            .log_wait_handle_observation(sage_acp_runtime::EXIT_OBSERVED);
         self.host.wait_lease_exit(self.slot)
     }
 
@@ -219,15 +216,6 @@ impl RunnerProcessControl for SharedCodexControl {
 
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError> {
         self.host.os_control().exit_before_termination()
-    }
-
-    fn request_graceful_termination_with_grace(
-        &self,
-        reason: TreeExit,
-        grace: Duration,
-    ) -> Result<(), LaunchError> {
-        self.host
-            .begin_lease_teardown(self.slot, reason, Some(grace))
     }
 
     #[cfg(any(debug_assertions, feature = "diagnostics"))]

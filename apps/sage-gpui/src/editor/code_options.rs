@@ -1,7 +1,7 @@
 //! What the saved editor options mean for the code on screen.
 
 use std::cell::RefCell;
-use std::hash::{Hash as _, Hasher as _};
+use std::hash::{Hash as _, Hasher};
 use std::ops::Range;
 use std::sync::OnceLock;
 

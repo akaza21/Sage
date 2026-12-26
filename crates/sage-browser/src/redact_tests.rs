@@ -111,6 +111,22 @@ fn redact_url_is_idempotent() {
 }
 
 #[test]
+fn quoted_page_text_with_an_address_keeps_its_closing_quote() {
+    for text in [
+        "https://example.com/",
+        "see \"https://example.com/a\" there",
+        "C:\\",
+    ] {
+        let quoted = serde_json::to_string(text).unwrap();
+        assert_eq!(redact_console(&quoted), quoted);
+    }
+    assert_eq!(
+        redact_console(r#""https://example.com/?token=abc""#),
+        r#""https://example.com/?token=[redacted]""#
+    );
+}
+
+#[test]
 fn page_text_filter_removes_controls_and_bounds_multibyte_text() {
     assert_eq!(safe_page_text("A\u{202e}B\nC", 16, true), "AB\nC");
     assert_eq!(safe_page_text("A\u{2066}B\nC\t", 16, false), "ABC");

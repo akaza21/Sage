@@ -360,8 +360,7 @@ fn run_worker(
                 ctx.out.push(|b| b.main_frame_loading = Some(loading));
             }
             if let Some(fav_url) = session.audio.favicon_pending_url.take()
-                && let Some((bus, sid, origin, in_flight)) =
-                    session.prepare_favicon_capture(&fav_url)
+                && let Some(capture) = session.prepare_favicon_capture(&fav_url)
             {
                 let out = ctx.out.clone();
                 let _ = thread::Builder::new()
@@ -371,20 +370,25 @@ fn run_worker(
                             "expression": super::favicons::FAVICON_CAPTURE_JS,
                             "awaitPromise": true, "returnByValue": true,
                         });
-                        let res = bus.send_command_timeout(
-                            Some(&sid),
+                        let res = capture.bus.send_command_timeout(
+                            Some(&capture.session_id),
                             "Runtime.evaluate",
                             params,
                             Duration::from_secs(3),
                         );
-                        in_flight.store(false, std::sync::atomic::Ordering::Release);
+                        capture
+                            .in_flight
+                            .store(false, std::sync::atomic::Ordering::Release);
                         if let Ok(val) = res
                             && let Some(u) = val
                                 .pointer("/result/value")
                                 .and_then(serde_json::Value::as_str)
                             && let Some(png) = super::favicons::decode_admitted_favicon_data_url(u)
                         {
-                            out.push(|b| b.favicon = Some((origin, png)));
+                            capture
+                                .found
+                                .store(true, std::sync::atomic::Ordering::Release);
+                            out.push(|b| b.favicon = Some((capture.origin, png)));
                         }
                     });
             }

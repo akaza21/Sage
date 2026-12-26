@@ -1,132 +1,18 @@
-//! Main-thread attachment file picker (`cx.prompt_for_paths`), bounded reader, and chip rows.
+//! Rows of attached files, pictures and context above the message box.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    Context, Entity, Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement, SharedString, StatefulInteractiveElement as _, Styled,
-    StyledImage as _, Window, div, img, px,
+    App, ClickEvent, Context, Div, Entity, ImageSource, InteractiveElement as _, IntoElement,
+    ObjectFit, ParentElement, StatefulInteractiveElement as _, Styled, StyledImage as _, Window,
+    div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::intent::ImageMediaType;
-use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
-use super::ComposerView;
-use super::attachment_io::read_bounded_attachment;
-use crate::native_dialog::{FileFilter, pick_single_file};
-use crate::runtime::BackendRuntime;
 use crate::state::{ComposerAttachment, ComposerContextChip, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::ghost_icon_button;
-
-pub(super) fn prompt_and_load_attachment(
-    state: Entity<WorkbenchState>,
-    chat_key: String,
-    attach_id: String,
-    initial_dir: Option<PathBuf>,
-    window: &Window,
-    cx: &mut Context<ComposerView>,
-) {
-    let filters = vec![
-        FileFilter {
-            label: "All files (*.*)",
-            pattern: "*.*",
-        },
-        FileFilter {
-            label: "Images (*.png, *.jpg, *.jpeg, *.webp, *.bmp)",
-            pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp",
-        },
-    ];
-    pick_single_file(
-        window,
-        "Attach file",
-        initial_dir,
-        filters,
-        move |path, cx| {
-            let runtime = state.read(cx).runtime.clone();
-            cx.spawn(async move |cx| {
-                let loaded = cx
-                    .background_executor()
-                    .spawn(async move { read_bounded_attachment(attach_id, path, &runtime) })
-                    .await;
-                cx.update(|cx| {
-                    state.update(cx, |s, cx| match loaded {
-                        Ok(att) => {
-                            s.push_attachment(&chat_key, att, cx);
-                        }
-                        Err(err) => {
-                            s.push_toast(err, true);
-                            cx.notify();
-                        }
-                    });
-                });
-            })
-            .detach();
-        },
-        cx,
-    );
-}
-
-pub(super) fn attachment_from_clipboard_image(
-    attach_id: String,
-    clip_img: &Image,
-    runtime: &BackendRuntime,
-) -> Result<ComposerAttachment, String> {
-    let bytes = clip_img.bytes();
-    if bytes.is_empty() {
-        return Err("Clipboard image is empty.".into());
-    }
-    let (media_type, ext, raw) = match clip_img.format() {
-        ImageFormat::Png => {
-            if bytes.len() > IMAGE_UPLOAD_BYTES {
-                return Err(format!(
-                    "Clipboard image exceeds the {} MB limit.",
-                    IMAGE_UPLOAD_BYTES / (1024 * 1024)
-                ));
-            }
-            (ImageMediaType::Png, "png", bytes.to_vec())
-        }
-        ImageFormat::Jpeg => {
-            if bytes.len() > IMAGE_UPLOAD_BYTES {
-                return Err(format!(
-                    "Clipboard image exceeds the {} MB limit.",
-                    IMAGE_UPLOAD_BYTES / (1024 * 1024)
-                ));
-            }
-            (ImageMediaType::Jpeg, "jpg", bytes.to_vec())
-        }
-        ImageFormat::Webp => {
-            if bytes.len() > IMAGE_UPLOAD_BYTES {
-                return Err(format!(
-                    "Clipboard image exceeds the {} MB limit.",
-                    IMAGE_UPLOAD_BYTES / (1024 * 1024)
-                ));
-            }
-            (ImageMediaType::Webp, "webp", bytes.to_vec())
-        }
-        ImageFormat::Bmp => {
-            let png = sage_acp_service::transcode_clipboard_bmp_to_png(bytes)
-                .map_err(|err| format!("Could not decode clipboard BMP image: {err}"))?;
-            if png.is_empty() || png.len() > IMAGE_UPLOAD_BYTES {
-                return Err(format!(
-                    "Clipboard image exceeds the {} MB limit.",
-                    IMAGE_UPLOAD_BYTES / (1024 * 1024)
-                ));
-            }
-            (ImageMediaType::Png, "png", png)
-        }
-        other => {
-            return Err(format!(
-                "Unsupported clipboard image format ({other:?}). Copy as PNG, JPEG, WebP, or BMP."
-            ));
-        }
-    };
-    let label = format!("pasted-image.{ext}");
-    runtime.remember_attached_image_name(&raw, &label);
-    Ok(ComposerAttachment::image(attach_id, label, media_type, raw))
-}
+use crate::ui::{Named as _, ghost_icon_button, tinted_icon, words};
 
 fn format_byte_size(bytes: usize) -> String {
     if bytes >= 1024 * 1024 {
@@ -138,76 +24,63 @@ fn format_byte_size(bytes: usize) -> String {
     }
 }
 
+fn thumbnail(source: ImageSource, radius: f32, palette: &SagePalette) -> Div {
+    div()
+        .size(px(24.0))
+        .rounded(px(radius))
+        .overflow_hidden()
+        .border_1()
+        .border_color(palette.hairline)
+        .child(img(source).size(px(24.0)).object_fit(ObjectFit::Cover))
+}
+
 pub(super) fn render_attachments_row(
     items: &[ComposerAttachment],
     chat_key: &str,
     slot_tag: &str,
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
-) -> impl IntoElement {
-    let mut row = h_flex().flex_wrap().gap(px(8.0)).px(px(12.0)).pt(px(12.0));
-    for att in items {
-        let st = state.clone();
-        let lb_st = state.clone();
-        let key = chat_key.to_owned();
-        let aid = att.id.clone();
-        let icon = if att.kind == "code" {
-            IconName::FileText
-        } else {
-            IconName::File
-        };
-        let preview = att.image_preview.clone();
-        let size_lbl = (att.byte_len > 0).then(|| format_byte_size(att.byte_len));
-        let lead = if let Some(img_arc) = preview.clone() {
-            let thumb_img = img_arc.clone();
-            let lb_label = att.label.clone();
-            let lb_cap = size_lbl
-                .as_deref()
-                .map(|s| format!("Attached image · {s}"))
-                .unwrap_or_else(|| "Attached image".to_owned());
-            div()
-                .id(SharedString::from(format!("att-img-{slot_tag}-{}", att.id)))
-                .size(px(24.0))
-                .rounded(px(5.0))
-                .overflow_hidden()
+) -> impl IntoElement + use<> {
+    let chips = items.iter().map(|att| {
+        let size = (att.byte_len > 0).then(|| format_byte_size(att.byte_len));
+        let (pad, lead) = if let Some(image) = att.image_preview.clone() {
+            let caption = std::iter::once("Attached image")
+                .chain(size.as_deref())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let shown = LightboxImageItem {
+                label: att.label.clone(),
+                caption,
+                data_url: None,
+                resource: None,
+                decoded: Some(image.clone()),
+                render_image: None,
+                diagram_source: None,
+                text_overlay: None,
+                hit_index: None,
+            };
+            let state = state.clone();
+            let lead = thumbnail(ImageSource::Image(image), 5.0, palette)
+                .named(format!("att-img-{slot_tag}-{}", att.id))
                 .flex_shrink_0()
                 .cursor_pointer()
-                .border_1()
-                .border_color(palette.hairline)
                 .on_click(move |_, _, cx| {
-                    lb_st.update(cx, |s, cx| {
-                        s.open_lightbox(
-                            vec![LightboxImageItem {
-                                label: lb_label.clone(),
-                                caption: lb_cap.clone(),
-                                data_url: None,
-                                resource: None,
-                                decoded: Some(img_arc.clone()),
-                                render_image: None,
-                                diagram_source: None,
-                                text_overlay: None,
-                                hit_index: None,
-                            }],
-                            0,
-                            cx,
-                        );
-                    });
-                })
-                .child(
-                    img(ImageSource::Image(thumb_img))
-                        .size(px(24.0))
-                        .object_fit(ObjectFit::Cover),
-                )
-                .into_any_element()
+                    state.update(cx, |s, cx| s.open_lightbox(vec![shown.clone()], 0, cx));
+                });
+            (6.0, lead.into_any_element())
         } else {
-            Icon::new(icon)
-                .size(px(14.0))
-                .text_color(palette.text_secondary)
-                .into_any_element()
+            let icon = if att.kind == "code" {
+                IconName::FileText
+            } else {
+                IconName::File
+            };
+            let icon = tinted_icon(icon, 14.0, palette.text_secondary);
+            (10.0, icon.into_any_element())
         };
-        let mut chip = h_flex()
+        let (state, key, id) = (state.clone(), chat_key.to_owned(), att.id.clone());
+        h_flex()
             .h(px(36.0))
-            .pl(px(if preview.is_some() { 6.0 } else { 10.0 }))
+            .pl(px(pad))
             .pr(px(6.0))
             .gap(px(6.0))
             .items_center()
@@ -217,36 +90,28 @@ pub(super) fn render_attachments_row(
             .border_color(palette.hairline_strong)
             .child(lead)
             .child(
-                div()
+                words(12.0, palette.text_body, att.label.clone())
                     .max_w(px(140.0))
-                    .truncate()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child(att.label.clone()),
-            );
-        if let Some(sz) = size_lbl {
-            chip = chip.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(10.5))
-                    .text_color(palette.text_dim)
-                    .child(sz),
-            );
-        }
-        row = row.child(
-            chip.child(
+                    .truncate(),
+            )
+            .children(size.map(|size| words(10.5, palette.text_dim, size).flex_shrink_0()))
+            .child(
                 ghost_icon_button(
                     format!("rm-att-{slot_tag}-{}", att.id),
                     IconName::Close,
                     "Remove attachment",
                 )
                 .on_click(move |_, _, cx| {
-                    st.update(cx, |s, cx| s.remove_attachment(&key, &aid, cx));
+                    state.update(cx, |s, cx| s.remove_attachment(&key, &id, cx));
                 }),
-            ),
-        );
-    }
-    row
+            )
+    });
+    h_flex()
+        .flex_wrap()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .pt(px(12.0))
+        .children(chips)
 }
 
 pub(super) fn render_chips_row(
@@ -255,122 +120,81 @@ pub(super) fn render_chips_row(
     slot_tag: &str,
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
-) -> impl IntoElement {
-    let mut wrap = v_flex().gap(px(6.0)).px(px(14.0)).pt(px(10.0));
-    let mut row = h_flex().flex_wrap().gap(px(6.0));
-    let mut expanded_lists = Vec::new();
-    for chip in chips
-        .iter()
-        .filter(|c| c.citation.is_none() && !c.is_carried())
-    {
-        let st = state.clone();
-        let key = chat_key.to_owned();
-        let cid = chip.id.clone();
+) -> impl IntoElement + use<> {
+    let shown = || (chips.iter()).filter(|c| c.citation.is_none() && !c.is_carried());
+    let act =
+        |chip: &ComposerContextChip,
+         act: fn(&mut WorkbenchState, &str, &str, &mut Context<WorkbenchState>)| {
+            let (state, key, id) = (state.clone(), chat_key.to_owned(), chip.id.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                state.update(cx, |s, cx| act(s, &key, &id, cx));
+            }
+        };
+    let pills = shown().map(|chip| {
         let has_details = !chip.details.is_empty();
-        let st_exp = state.clone();
-        let key_exp = chat_key.to_owned();
-        let cid_exp = chip.id.clone();
-        let pill_id = SharedString::from(format!("chip-{slot_tag}-{}", chip.id));
-        let dbg_pill = pill_id.to_string();
-        let mut pill = h_flex()
-            .id(pill_id)
-            .debug_selector(move || dbg_pill.clone())
+        let (icon, remove) = if has_details {
+            (
+                Icon::new(AssetIcon::MessageSquare),
+                "Remove annotations attachment",
+            )
+        } else {
+            (Icon::new(IconName::FileText), "Remove context")
+        };
+        h_flex()
+            .named(format!("chip-{slot_tag}-{}", chip.id))
             .h(px(26.0))
             .pl(px(9.0))
             .pr(px(4.0))
             .gap(px(5.0))
             .items_center()
             .rounded_full()
-            .bg(palette.fill_soft);
-        if has_details {
-            pill = pill
-                .cursor_pointer()
-                .hover(|h| h.bg(palette.row_hover))
-                .on_click(move |_, _, cx| {
-                    st_exp.update(cx, |s, cx| {
-                        s.toggle_context_chip_expanded(&key_exp, &cid_exp, cx);
-                    });
-                });
-        }
-        let icon_el: gpui::AnyElement = if has_details {
-            Icon::new(AssetIcon::MessageSquare)
-                .size(px(12.0))
-                .text_color(palette.text_muted)
-                .into_any_element()
-        } else {
-            Icon::new(IconName::FileText)
-                .size(px(12.0))
-                .text_color(palette.text_muted)
-                .into_any_element()
-        };
-        row = row.child(
-            pill.child(icon_el)
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_body)
-                        .child(chip.label.clone()),
+            .bg(palette.fill_soft)
+            .when(has_details, |pill| {
+                pill.cursor_pointer()
+                    .hover(|pill| pill.bg(palette.row_hover))
+                    .on_click(act(chip, WorkbenchState::toggle_context_chip_expanded))
+            })
+            .child(tinted_icon(icon, 12.0, palette.text_muted))
+            .child(words(12.0, palette.text_body, chip.label.clone()))
+            .child(
+                ghost_icon_button(
+                    format!("rm-chip-{slot_tag}-{}", chip.id),
+                    IconName::Close,
+                    remove,
                 )
-                .child(
-                    ghost_icon_button(
-                        format!("rm-chip-{slot_tag}-{}", chip.id),
-                        IconName::Close,
-                        if has_details {
-                            "Remove annotations attachment"
-                        } else {
-                            "Remove context"
-                        },
-                    )
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        st.update(cx, |s, cx| s.remove_context_chip(&key, &cid, cx));
-                    }),
-                ),
-        );
-        if has_details && chip.expanded {
-            let mut details_box = v_flex()
-                .debug_selector(|| "composer-annotations-expanded".into())
-                .px(px(10.0))
-                .py(px(6.0))
-                .gap(px(3.0))
-                .rounded(px(8.0))
-                .bg(palette.subcard)
-                .border_1()
-                .border_color(palette.hairline);
-            for line in &chip.details {
-                details_box = details_box.child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_secondary)
-                        .truncate()
-                        .child(line.clone()),
-                );
-            }
-            if !chip.thumbnails.is_empty() {
-                let mut thumbs = h_flex().flex_wrap().gap(px(4.0)).pt(px(2.0));
-                for thumb in chip.thumbnails.iter().take(8) {
-                    thumbs = thumbs.child(
-                        div()
-                            .size(px(24.0))
-                            .rounded(px(4.0))
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(palette.hairline)
-                            .child(
-                                img(ImageSource::Render(Arc::clone(thumb)))
-                                    .size(px(24.0))
-                                    .object_fit(ObjectFit::Cover),
-                            ),
-                    );
-                }
-                details_box = details_box.child(thumbs);
-            }
-            expanded_lists.push(details_box);
-        }
-    }
-    wrap = wrap.child(row);
-    for list in expanded_lists {
-        wrap = wrap.child(list);
-    }
-    wrap
+                .on_click(act(chip, WorkbenchState::remove_context_chip)),
+            )
+    });
+    let opened = shown().filter(|chip| chip.expanded && !chip.details.is_empty());
+    let details = opened.map(|chip| {
+        let lines = chip.details.iter();
+        let pictures = chip
+            .thumbnails
+            .iter()
+            .take(8)
+            .map(|picture| thumbnail(ImageSource::Render(Arc::clone(picture)), 4.0, palette));
+        v_flex()
+            .debug_selector(|| "composer-annotations-expanded".into())
+            .px(px(10.0))
+            .py(px(6.0))
+            .gap(px(3.0))
+            .rounded(px(8.0))
+            .bg(palette.subcard)
+            .border_1()
+            .border_color(palette.hairline)
+            .children(
+                lines.map(|line| words(11.5, palette.text_secondary, line.clone()).truncate()),
+            )
+            .when(!chip.thumbnails.is_empty(), |details| {
+                let row = h_flex().flex_wrap().gap(px(4.0)).pt(px(2.0));
+                details.child(row.children(pictures))
+            })
+    });
+    v_flex()
+        .gap(px(6.0))
+        .px(px(14.0))
+        .pt(px(10.0))
+        .child(h_flex().flex_wrap().gap(px(6.0)).children(pills))
+        .children(details)
 }

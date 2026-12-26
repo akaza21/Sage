@@ -11,18 +11,15 @@ impl SettingsStore {
     pub fn keep_saved_codex_chats_read_only(&self, database: &Database, now: i64) -> AppResult<()> {
         let (sessions, drafts) = {
             let connection = self.lock();
-            let settled: bool = connection.one(
+            let settled: bool = connection.value(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_schema
                         WHERE name='codex_asking_modes_settled')",
                 [],
-                |row| row.get(0),
             )?;
             if settled {
                 return Ok(());
             }
-            let ids = |sql: &str| -> AppResult<Vec<String>> {
-                connection.rows(sql, [], |row| row.get(0))
-            };
+            let ids = |sql: &str| -> AppResult<Vec<String>> { connection.values(sql, []) };
             (
                 ids("SELECT session_id FROM chat_access_choices")?,
                 ids("SELECT chat_id FROM chat_draft_access_choices")?,

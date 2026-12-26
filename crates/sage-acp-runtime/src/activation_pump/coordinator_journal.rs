@@ -43,6 +43,10 @@ impl CoordinatorActivationJournal {
         &self.lease
     }
 
+    pub(crate) fn ready_lease(&mut self) -> Option<&mut SessionTreeLease> {
+        (self.state == State::Ready).then_some(&mut self.lease)
+    }
+
     pub fn into_lease(self) -> SessionTreeLease {
         self.lease
     }

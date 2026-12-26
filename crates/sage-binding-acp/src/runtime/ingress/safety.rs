@@ -54,8 +54,7 @@ impl StandardAcpRuntime {
             if value["params"]["sessionId"].as_str() != Some(expected_id.as_str()) {
                 return Err(AdapterRuntimeError::Frame);
             }
-            let _ =
-                sage_acp_core::update_commands(&value, &expected_id, &mut self.loading_commands)?;
+            let _ = sage_acp_core::update_commands(&value, &expected_id, &self.loading_commands)?;
             return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
         }
         let update_kind = value["params"]["update"]["sessionUpdate"].as_str();
@@ -116,7 +115,7 @@ impl StandardAcpRuntime {
             && sage_acp_core::update_commands(
                 &value,
                 active.external_id.as_str(),
-                &mut active.commands,
+                &active.commands,
             )?
         {
             return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());

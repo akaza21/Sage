@@ -59,15 +59,7 @@ impl RuntimeHost {
         self.submit(command)?.outcome()
     }
 
-    pub(in crate::runtime_host) fn outcome_with_timeout(
-        &self,
-        command: HostCommand,
-        timeout: Duration,
-    ) -> Result<HostOutcome, HostError> {
-        self.submit_with_timeout(command, timeout)?.outcome()
-    }
-
-    pub(super) fn outcome_until(
+    pub(in crate::runtime_host) fn outcome_until(
         &self,
         command: HostCommand,
         deadline: Instant,
@@ -77,18 +69,7 @@ impl RuntimeHost {
 
     pub(super) fn submit(&self, command: HostCommand) -> Result<HostReply, HostError> {
         let timeout = self.response_timeout(&command);
-        self.submit_with_timeout(command, timeout)
-    }
-
-    pub(in crate::runtime_host) fn submit_with_timeout(
-        &self,
-        command: HostCommand,
-        timeout: Duration,
-    ) -> Result<HostReply, HostError> {
-        let deadline = Instant::now()
-            .checked_add(timeout)
-            .ok_or(HostError::Deadline)?;
-        self.submit_until(command, deadline)
+        self.submit_until(command, Instant::now() + timeout)
     }
 
     pub(in crate::runtime_host) fn submit_until(
@@ -145,40 +126,26 @@ impl RuntimeHost {
 
     pub(super) fn response_timeout(&self, command: &HostCommand) -> Duration {
         #[cfg(any(test, feature = "test-support"))]
-        if self.timeout_override_suspended.load(Ordering::Acquire) {
-            return Duration::from_millis(command.deadline_millis());
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(timeout) = self.timeout_override {
+        if let Some(timeout) = self.timeout_override
+            && !self.timeout_override_suspended.load(Ordering::Acquire)
+        {
             return timeout;
         }
         Duration::from_millis(command.deadline_millis())
     }
 
-    pub(super) fn cleanup_timeout(&self) -> Duration {
-        sage_acp_core::close_budget()
-    }
-
-    pub(in crate::runtime_host) fn join_with_timeout(
-        &self,
-        timeout: Duration,
-    ) -> Result<(), HostError> {
+    pub(in crate::runtime_host) fn join_before(&self, deadline: Instant) -> Result<(), HostError> {
         let mut thread = lock(&self.thread);
         let Some(worker) = thread.as_mut() else {
             return Ok(());
         };
-        match worker.wait(timeout) {
-            Ok(()) => {
-                *thread = None;
-                self.lifecycle.store(HOST_JOINED, Ordering::Release);
-                Ok(())
-            }
-            Err(ThreadWaitError::Timeout) => Err(HostError::Deadline),
-            Err(ThreadWaitError::Panicked) => {
-                *thread = None;
-                self.lifecycle.store(HOST_JOINED, Ordering::Release);
-                Err(HostError::Unavailable)
-            }
-        }
+        let result = match worker.wait(deadline.saturating_duration_since(Instant::now())) {
+            Ok(()) => Ok(()),
+            Err(ThreadWaitError::Timeout) => return Err(HostError::Deadline),
+            Err(ThreadWaitError::Panicked) => Err(HostError::Unavailable),
+        };
+        *thread = None;
+        self.lifecycle.store(HOST_JOINED, Ordering::Release);
+        result
     }
 }

@@ -1,6 +1,5 @@
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_db::query::Query;
 
 use super::SettingsStore;
@@ -26,9 +25,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 fn admitted(harness_id: &str, project_id: &str) -> AppResult<()> {
     if harness_id.is_empty() || harness_id.len() > MAX_KEY_BYTES || project_id.len() > MAX_KEY_BYTES
     {
-        return Err(AppError::InvalidRequest(
-            "draft command catalog key is invalid".into(),
-        ));
+        return refuse("draft command catalog key is invalid");
     }
     Ok(())
 }
@@ -46,15 +43,14 @@ impl SettingsStore {
                 "draft command catalog exceeds its bound".into(),
             ));
         }
-        let mut connection = self.lock();
-        let transaction = connection.transaction().db()?;
-        let stored: Option<String> = transaction.maybe(
-            "SELECT commands_json FROM draft_command_catalogs
+        self.change(|transaction| {
+            let stored: Option<String> = transaction.maybe(
+                "SELECT commands_json FROM draft_command_catalogs
              WHERE harness_id = ?1 AND project_id = ?2",
-            params![harness_id, project_id],
-            |row| row.get(0),
-        )?;
-        transaction.run(
+                params![harness_id, project_id],
+                |row| row.get(0),
+            )?;
+            transaction.run(
             "INSERT INTO draft_command_catalogs(harness_id, project_id, commands_json, sequence)
              VALUES (?1, ?2, ?3,
                (SELECT COALESCE(MAX(sequence), 0) + 1 FROM draft_command_catalogs))
@@ -62,14 +58,14 @@ impl SettingsStore {
                commands_json = excluded.commands_json, sequence = excluded.sequence",
             params![harness_id, project_id, commands_json],
         )?;
-        transaction.run(
-            "DELETE FROM draft_command_catalogs WHERE rowid IN (
+            transaction.run(
+                "DELETE FROM draft_command_catalogs WHERE rowid IN (
                SELECT rowid FROM draft_command_catalogs ORDER BY sequence DESC
                LIMIT -1 OFFSET ?1)",
-            [MAX_DRAFT_CATALOGS as i64],
-        )?;
-        transaction.commit().db()?;
-        Ok(stored.as_deref() != Some(commands_json))
+                [MAX_DRAFT_CATALOGS as i64],
+            )?;
+            Ok(stored.as_deref() != Some(commands_json))
+        })
     }
 
     pub fn draft_commands(&self, harness_id: &str, project_id: &str) -> AppResult<Option<String>> {

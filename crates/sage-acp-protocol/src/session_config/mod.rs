@@ -14,9 +14,7 @@ pub mod reported;
 pub use error::SessionConfigError;
 pub use kind::ConfigKind;
 pub use mode_select::ModeSelection;
-pub use overlay::{
-    ConfigIntent, ConfigMutation, ConfigRevision, SessionConfigChangedV1, SessionConfigOverlay,
-};
+pub use overlay::{ConfigIntent, ConfigMutation, ConfigRevision, SessionConfigOverlay};
 
 pub type ConfigId = RequiredText<1024>;
 pub type Label = RequiredText<4096>;

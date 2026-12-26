@@ -2,7 +2,7 @@
 //! `SwitchMode`), and `CompactionNotice`/`Unsupported` pills.
 
 use gpui::{
-    AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -10,9 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_domain::resource::ResourceRef;
 
-use super::display_prefs::ToolRowEnv;
-use super::tool_detail::{filled, tool_row_shell};
-use crate::state::WorkbenchState;
+use super::tool_detail::{ToolRow, filled};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 const MAX_EXTRA_RESOURCE_CHIPS: usize = 8;
@@ -43,9 +41,9 @@ pub(super) fn extract_resources(resources: &[SafeResourceLocation]) -> Vec<Resou
 pub(super) fn render_extra_resources(
     id_prefix: &str,
     extras: &[ResourceRef],
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
+    row: &ToolRow<'_>,
 ) -> AnyElement {
+    let (state, palette) = (&row.ctx.pane_ref.state, row.palette);
     let hover = palette.row_hover;
     let mut row = h_flex()
         .pl(px(22.0))
@@ -135,12 +133,8 @@ pub(super) fn render_tool_output_summary(
         .into_any_element()
 }
 
-pub(super) fn render_think_row(
-    label: &str,
-    summary: Option<&str>,
-    env: &ToolRowEnv<'_>,
-) -> AnyElement {
-    let (live, palette) = (env.is_live(), env.palette);
+pub(super) fn render_think_row(label: &str, row: &ToolRow<'_>) -> AnyElement {
+    let (live, palette) = (row.is_live(), row.palette);
     let heading = match filled(Some(label)) {
         Some(label) => label,
         None if live => "Thinking…",
@@ -154,21 +148,17 @@ pub(super) fn render_think_row(
     let icon = Icon::new(AssetIcon::Brain)
         .size(px(12.5))
         .text_color(icon_color);
-    let id = SharedString::from(format!("think-{}-{}", env.slot_tag, env.item_id));
+    let heading = row
+        .moving_text(heading, palette.text_muted)
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_size(px(12.0));
+    let summary = filled(row.output.or(row.input));
     v_flex()
         .gap(px(3.0))
-        .child(
-            tool_row_shell(id, icon).child(
-                env.moving_text(heading, palette.text_muted)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.0)),
-            ),
-        )
-        .children(
-            filled(summary).map(|text| render_tool_output_summary(text, env.has_failed(), palette)),
-        )
+        .child(row.line("think", icon).child(heading))
+        .children(summary.map(|text| render_tool_output_summary(text, row.has_failed(), palette)))
         .into_any_element()
 }
 

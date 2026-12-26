@@ -8,7 +8,7 @@ use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::Residency;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_core::error::AppResult;
-use sage_workbench_store::{ChatForkStore, ForkChatError, WorkbenchStore};
+use sage_workbench_store::{ForkChatError, WorkbenchStore, create_fork_chat};
 
 use super::session_lifecycle::{
     ColdActivateError, ColdActivateRequest, session_control_err as control_err,
@@ -256,7 +256,7 @@ impl BackendRuntime {
             database
                 .project_layout(project_id)
                 .map_err(ForkChatError::Refused)
-                .and_then(|layout| database.create_fork_chat(&layout, &source, &external))
+                .and_then(|layout| create_fork_chat(database, &layout, &source, &external))
         };
         match created {
             Ok(child_id) => {

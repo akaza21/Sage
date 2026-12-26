@@ -183,20 +183,11 @@ fn disk_file_name(app_id: &str) -> String {
     format!("{}.jpg", content_sha256_hex(app_id.as_bytes()))
 }
 
-#[derive(Clone)]
 struct DiskEntry {
     app_id: String,
     file: String,
-    url: String,
-    origin: String,
-    dark_mode: bool,
-    vw: u32,
-    vh: u32,
-    dw: f32,
-    dh: f32,
-    edge_bg: Option<[f32; 4]>,
     bytes: usize,
-    updated_at_ms: i64,
+    snapshot: SnapshotRecord,
 }
 
 fn read_disk_index(dir: &Path) -> Vec<DiskEntry> {
@@ -211,23 +202,33 @@ fn read_disk_index(dir: &Path) -> Vec<DiskEntry> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|v| {
-            let f = |a: &[Value], i: usize, d: f64| a[i].as_f64().unwrap_or(d) as f32;
-            let edge = v.get("edgeBg").and_then(Value::as_array).and_then(|a| {
-                (a.len() == 4).then(|| [f(a, 0, 0.0), f(a, 1, 0.0), f(a, 2, 0.0), f(a, 3, 1.0)])
+            let text = |key: &str| v[key].as_str().map(str::to_owned);
+            let number = |key: &str| v[key].as_f64().map(|n| n as f32);
+            let edge_bg = v["edgeBg"].as_array().filter(|a| a.len() == 4).map(|a| {
+                let channel = |i: usize, missing: f64| a[i].as_f64().unwrap_or(missing) as f32;
+                gpui::Rgba {
+                    r: channel(0, 0.0),
+                    g: channel(1, 0.0),
+                    b: channel(2, 0.0),
+                    a: channel(3, 1.0),
+                }
             });
             Some(DiskEntry {
-                app_id: v.get("appId")?.as_str()?.to_owned(),
-                file: v.get("file")?.as_str()?.to_owned(),
-                url: v.get("url")?.as_str()?.to_owned(),
-                origin: v.get("origin")?.as_str()?.to_owned(),
-                dark_mode: v.get("darkMode")?.as_bool()?,
-                vw: v.get("vw")?.as_u64()? as u32,
-                vh: v.get("vh")?.as_u64()? as u32,
-                dw: v.get("dw")?.as_f64()? as f32,
-                dh: v.get("dh")?.as_f64()? as f32,
-                edge_bg: edge,
-                bytes: v.get("bytes")?.as_u64()? as usize,
-                updated_at_ms: v.get("updatedAtMs")?.as_i64()?,
+                app_id: text("appId")?,
+                file: text("file")?,
+                bytes: v["bytes"].as_u64()? as usize,
+                snapshot: SnapshotRecord {
+                    jpeg: Arc::default(),
+                    url: text("url")?,
+                    origin: text("origin")?,
+                    dark_mode: v["darkMode"].as_bool()?,
+                    viewport_width: v["vw"].as_u64()? as u32,
+                    viewport_height: v["vh"].as_u64()? as u32,
+                    draw_width: number("dw")?,
+                    draw_height: number("dh")?,
+                    edge_bg,
+                    updated_at_ms: v["updatedAtMs"].as_i64()?,
+                },
             })
         })
         .collect()
@@ -237,10 +238,13 @@ fn write_disk_index(dir: &Path, entries: &[DiskEntry]) -> bool {
     let arr: Vec<Value> = entries
         .iter()
         .map(|e| {
+            let s = &e.snapshot;
             json!({
-                "appId": e.app_id, "file": e.file, "url": e.url, "origin": e.origin,
-                "darkMode": e.dark_mode, "vw": e.vw, "vh": e.vh, "dw": e.dw, "dh": e.dh,
-                "edgeBg": e.edge_bg, "bytes": e.bytes, "updatedAtMs": e.updated_at_ms,
+                "appId": e.app_id, "file": e.file, "url": s.url, "origin": s.origin,
+                "darkMode": s.dark_mode, "vw": s.viewport_width, "vh": s.viewport_height,
+                "dw": s.draw_width, "dh": s.draw_height,
+                "edgeBg": s.edge_bg.map(|c| [c.r, c.g, c.b, c.a]),
+                "bytes": e.bytes, "updatedAtMs": s.updated_at_ms,
             })
         })
         .collect();
@@ -281,18 +285,10 @@ pub fn write_pinned_to_disk_checked(
     entries.push(DiskEntry {
         app_id: app_id.to_owned(),
         file,
-        url: rec.url.clone(),
-        origin: rec.origin.clone(),
-        dark_mode: rec.dark_mode,
-        vw: rec.viewport_width,
-        vh: rec.viewport_height,
-        dw: rec.draw_width,
-        dh: rec.draw_height,
-        edge_bg: rec.edge_bg.map(|c| [c.r, c.g, c.b, c.a]),
         bytes: rec.jpeg.len(),
-        updated_at_ms: rec.updated_at_ms,
+        snapshot: rec.clone(),
     });
-    entries.sort_by_key(|e| e.updated_at_ms);
+    entries.sort_by_key(|e| e.snapshot.updated_at_ms);
     let mut total: usize = entries.iter().map(|e| e.bytes).sum();
     while entries.len() > MAX_DISK_FILES || total > MAX_DISK_BYTES {
         let old = entries.remove(0);
@@ -326,15 +322,7 @@ pub(super) fn load_pinned_from_disk_in(
     let bytes = fs::read(&path).ok()?;
     let rec = SnapshotRecord {
         jpeg: Arc::from(bytes),
-        url: entry.url,
-        origin: entry.origin,
-        dark_mode: entry.dark_mode,
-        viewport_width: entry.vw,
-        viewport_height: entry.vh,
-        draw_width: entry.dw,
-        draw_height: entry.dh,
-        edge_bg: entry.edge_bg.map(|[r, g, b, a]| gpui::Rgba { r, g, b, a }),
-        updated_at_ms: entry.updated_at_ms,
+        ..entry.snapshot
     };
     record_matches(
         &SnapshotKey::PinnedApp(app_id.to_owned()),
@@ -365,7 +353,7 @@ pub(super) fn remove_pinned_disk_entry(dir: &Path, app_id: &str) {
 }
 
 pub(super) fn remove_origin_disk_entries(dir: &Path, origin: &str) {
-    remove_disk_entries(dir, |e| e.origin == origin, None);
+    remove_disk_entries(dir, |e| e.snapshot.origin == origin, None);
 }
 
 pub(super) fn clear_disk_dir(dir: &Path) {

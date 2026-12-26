@@ -35,23 +35,6 @@ impl ManifestExpectation {
         )
     }
 
-    #[cfg_attr(
-        not(windows),
-        expect(
-            dead_code,
-            reason = "only the Windows supervisor pins launch manifests"
-        )
-    )]
-    pub(super) fn open_for_launch(
-        spec: &super::supervisor::LaunchSpec,
-    ) -> Result<Option<ManifestGuard>, LaunchError> {
-        spec.artifact
-            .manifest
-            .as_ref()
-            .map(Self::open_guard)
-            .transpose()
-    }
-
     pub fn new(
         canonical_absolute_path: PathBuf,
         sha256: [u8; 32],
@@ -98,7 +81,7 @@ pub struct ManifestGuard {
 
 #[cfg(windows)]
 fn open_denying_writers(path: &Path) -> Result<File, LaunchError> {
-    super::windows::artifact::open_pinned_regular_file(path)
+    super::windows::open_pinned_regular_file(path)
 }
 
 #[cfg(not(windows))]

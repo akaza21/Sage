@@ -1,11 +1,10 @@
 use rusqlite::params;
-use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 pub(crate) mod create;
 pub(crate) use create::insert_new_chat;
 use sage_acp_core::{ChatTitleSource, canonical_chat_title};
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppResult, refuse},
     time::now_millis,
 };
 
@@ -17,23 +16,15 @@ use sage_domain::chat::RenameChatRequest;
 
 use crate::chat_rows::validate_chat_identifier;
 
-pub trait ChatRenameStore {
-    fn rename_chat(&self, request: &RenameChatRequest) -> AppResult<()>;
-}
-
-impl ChatRenameStore for Database {
-    fn rename_chat(&self, request: &RenameChatRequest) -> AppResult<()> {
-        crate::side_chat_storage::refuse_persistence(&self.connection(), &request.chat_id)?;
-        validate_chat_identifier("Project ID", &request.project_id)?;
-        validate_chat_identifier("Chat ID", &request.chat_id)?;
-        let title = canonical_chat_title(&request.title)?;
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        if crate::project_registry::is_active_project(&transaction, &request.project_id)? {
+pub fn rename_chat(database: &Database, request: &RenameChatRequest) -> AppResult<()> {
+    crate::side_chat_storage::refuse_persistence(&database.connection(), &request.chat_id)?;
+    validate_chat_identifier("Project ID", &request.project_id)?;
+    validate_chat_identifier("Chat ID", &request.chat_id)?;
+    let title = canonical_chat_title(&request.title)?;
+    database.change(|transaction| {
+        if crate::project_registry::is_active_project(transaction, &request.project_id)? {
             if request.current_layout.project_id != request.project_id {
-                return Err(AppError::InvalidRequest(
-                    "Chat rename layout does not belong to the requested Project".into(),
-                ));
+                return refuse("Chat rename layout does not belong to the requested Project");
             }
             validate_tab_projection(&request.current_layout.tabs)?;
             if !request
@@ -42,15 +33,12 @@ impl ChatRenameStore for Database {
                 .iter()
                 .any(|tab| tab.id == request.chat_id && tab.kind == "chat")
             {
-                return Err(AppError::InvalidRequest(
-                    "Chat rename target is not attached to the current layout".into(),
-                ));
+                return refuse("Chat rename target is not attached to the current layout");
             }
-            persist_layout_in(&transaction, &request.current_layout)?;
+            persist_layout_in(transaction, &request.current_layout)?;
         }
-        apply_chat_title(&transaction, request, &title)?;
-        transaction.commit().db()
-    }
+        apply_chat_title(transaction, request, &title)
+    })
 }
 
 fn apply_chat_title(
@@ -58,22 +46,18 @@ fn apply_chat_title(
     request: &RenameChatRequest,
     title: &str,
 ) -> AppResult<()> {
-    let chat_exists: bool = transaction.one(
+    let chat_exists: bool = transaction.value(
         "SELECT EXISTS(
            SELECT 1 FROM chats WHERE project_id=?1 AND id=?2
          )",
         params![request.project_id, request.chat_id],
-        |row| row.get(0),
     )?;
     if !chat_exists {
-        return Err(AppError::InvalidRequest(
-            "Chat does not belong to that Project".into(),
-        ));
+        return refuse("Chat does not belong to that Project");
     }
-    let attached_tab_id = transaction.one(
+    let attached_tab_id = transaction.value::<String>(
         "SELECT tab_id FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
         params![request.project_id, request.chat_id],
-        |row| row.get::<_, String>(0),
     )?;
     let now = now_millis();
     require_one(
@@ -112,7 +96,7 @@ fn apply_chat_title(
 
 fn require_one(changed: usize, message: &str) -> AppResult<()> {
     if changed != 1 {
-        return Err(AppError::InvalidRequest(message.into()));
+        return refuse(message);
     }
     Ok(())
 }
