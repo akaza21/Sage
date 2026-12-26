@@ -268,9 +268,6 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 native_root: native_root.clone(),
                 model: model.clone(),
             },
-            ActivationMode::Resume { .. } if self.cannot_resume() => {
-                return Err(AdapterRuntimeError::SessionNotFound.into());
-            }
             ActivationMode::Resume {
                 external_session_id,
                 native_root,
@@ -291,11 +288,6 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         self.enqueue(value)?;
         self.phase = Phase::SessionQueued;
         Ok(())
-    }
-
-    fn cannot_resume(&self) -> bool {
-        let agreed = self.capabilities.as_ref();
-        agreed.is_some_and(|agreed| !agreed.resume_session)
     }
 
     fn closing_on_error<T>(
