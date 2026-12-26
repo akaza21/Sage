@@ -15,7 +15,8 @@ use sage_gpui::runtime::BackendEvent;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
     ComposerAttachment, ComposerContextChip, DRAFT_CHAT_KEY, LoadedChat, PendingSendSnapshot,
-    RightPaneLens, SentPrompt, SettingsSection, WorkbenchState, compose_prompt,
+    RightPaneLens, SentPrompt, SettingsSection, SubagentTranscriptRequest, WorkbenchState,
+    compose_prompt,
 };
 
 mod chat_turns;
@@ -371,9 +372,29 @@ fn a_failed_message_is_told_once_where_its_chat_is_shown(cx: &mut TestAppContext
         s.handle_backend_event(send_failed(&at.chat, "Start"), cx);
         assert_eq!(s.last_send_errors[&at.chat], "Send failed: offline");
         assert!(s.toasts.is_empty(), "{:?}", s.toasts);
-        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
-        s.handle_backend_event(send_failed(&at.chat, "Start"), cx);
-        assert_eq!(s.toasts.len(), 1, "nothing else tells it here");
+        let worker = SubagentTranscriptRequest {
+            parent_chat_id: at.chat.clone(),
+            item_id: "item".into(),
+            child_thread_id: "child".into(),
+            role_label: "Worker".into(),
+            identity: sage_ui_model::resolve_native_identity(None, None, None, &[]),
+            ui_state: sage_ui_model::SubagentUiState::Completed,
+            state_reason: None,
+            stalled: false,
+        };
+        for hidden_by in ["Surface", "a wide right pane", "a subagent's work"] {
+            s.window_mode = WorkbenchWindowMode::Agent;
+            s.right_pane_open = hidden_by == "a wide right pane";
+            s.right_pane_expanded = s.right_pane_open;
+            match hidden_by {
+                "Surface" => s.window_mode = WorkbenchWindowMode::Surface,
+                "a subagent's work" => s.open_subagent_transcript(worker.clone(), cx),
+                _ => {}
+            }
+            s.toasts.clear();
+            s.handle_backend_event(send_failed(&at.chat, "Start"), cx);
+            assert_eq!(s.toasts.len(), 1, "hidden by {hidden_by}");
+        }
     });
 }
 

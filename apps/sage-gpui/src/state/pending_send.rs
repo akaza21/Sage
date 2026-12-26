@@ -405,6 +405,7 @@ impl WorkbenchState {
                             .or_insert(req.selection);
                         let error = format!("Could not create chat. {}", err.public_message());
                         let box_is_shown = state.shows_composer()
+                            && !state.message_box_is_covered()
                             && match state.window_mode {
                                 WorkbenchWindowMode::Surface => draft_key == NEW_THREAD_KEY,
                                 _ => draft_key == DRAFT_CHAT_KEY && state.active_chat_id.is_none(),

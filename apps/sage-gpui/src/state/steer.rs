@@ -372,9 +372,9 @@ impl WorkbenchState {
     }
 
     fn shows_message_box_of(&self, chat_id: &str) -> bool {
-        self.window_mode != WorkbenchWindowMode::Surface
-            && self.shows_composer()
-            && self.visible_chat_ids().iter().any(|id| id == chat_id)
+        !self.message_box_is_covered()
+            && self.chats_on_screen().iter().any(|id| id == chat_id)
+            && self.subagent_stack_for_chat(chat_id).is_empty()
     }
 
     pub(super) fn named_unless_shown(&self, chat_id: &str, message: &str) -> String {
