@@ -1,16 +1,14 @@
 //! Per-chat draft & plan-mode isolation (shared in `WorkbenchState` across panes),
 //! cached slash-command catalog, and keyboard navigation (`Up`/`Down`/`Tab`) for `/` and `@`.
 
-use gpui::{Context, Keystroke, Window};
+use gpui::{AppContext as _, Context, Keystroke, Window};
 use sage_acp_core::NativeControl;
 use sage_core::error::AppResult;
 
-use super::dispatch::{
-    extract_mention_at_cursor, resolve_composer_slash_commands, slash_scroll_child_index,
-};
+use super::dispatch::{resolve_composer_slash_commands, slash_scroll_child_index};
 use super::inline_popovers::{
-    SlashAction, filtered_mention_files, parse_sage_builtin_slash, ranked_slash_entries,
-    spawn_mention_walk,
+    SlashAction, extract_mention_at_cursor, filtered_mention_files, parse_sage_builtin_slash,
+    ranked_slash_entries,
 };
 use super::queued::{
     replace_mention_at_cursor, set_textarea_value_at_cursor, set_textarea_value_at_end,
@@ -19,7 +17,11 @@ use super::target::slot_project;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::{resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
-use crate::ui::toast;
+use crate::state::{append_voice_transcript, composer::mention_path};
+
+fn mention_query(draft: &str, cursor: usize) -> &str {
+    extract_mention_at_cursor(draft, cursor).map_or("", |(_, _, query)| query)
+}
 
 impl ComposerView {
     /// Persists the live textarea text for `self.active_chat_key` into shared `WorkbenchState`
@@ -38,61 +40,44 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (shared_plan, shared_draft) = {
-            let s = self.state.read(cx);
-            (
-                s.composer_plan_modes
-                    .get(chat_key)
-                    .copied()
-                    .unwrap_or(false),
-                s.composer_drafts.get(chat_key).cloned().unwrap_or_default(),
-            )
-        };
-        self.plan_mode = shared_plan;
+        let s = self.state.read(cx);
+        self.plan_mode = s.composer_plan_modes.get(chat_key) == Some(&true);
+        let shared_draft = s.composer_drafts.get(chat_key).cloned().unwrap_or_default();
         if self.active_chat_key != chat_key {
             self.active_chat_key = chat_key.to_owned();
-            self.last_synced_draft = shared_draft.clone();
-            self.active_popover = None;
-            self.browsing_harness_id = None;
-            self.project_anchor_hero = false;
+            self.reset_menus();
             self.access_change_notice = None;
-            self.model_flyout = ModelFlyout::None;
-            self.flyout_from_hover = false;
-            self.confirm_full_access = false;
             self.creating_branch = false;
-            self.inline_selected_idx = 0;
-            self.inline_navigated = false;
-            set_textarea_value_at_end(&self.textarea, shared_draft, window, cx);
-        } else if shared_draft != self.last_synced_draft {
-            self.last_synced_draft = shared_draft.clone();
-            set_textarea_value_at_end(&self.textarea, shared_draft, window, cx);
+        } else if shared_draft == self.last_synced_draft {
+            return self.insert_waiting_text(chat_key, window, cx);
         }
-        let (restored, voice_text) = self.state.update(cx, |s, _| {
-            let restored = s.restored_drafts.remove(chat_key);
-            let voice = s
-                .voice_dictation_insert
-                .as_ref()
-                .is_some_and(|(cid, _)| cid == chat_key)
-                .then(|| s.voice_dictation_insert.take().map(|(_, text)| text))
-                .flatten();
-            (restored, voice)
+        self.last_synced_draft.clone_from(&shared_draft);
+        set_textarea_value_at_end(&self.textarea, shared_draft, window, cx);
+        self.insert_waiting_text(chat_key, window, cx);
+    }
+
+    fn insert_waiting_text(&mut self, chat_key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (restored, spoken) = self.state.update(cx, |s, _| {
+            let insert = &mut s.voice_dictation_insert;
+            let spoken = insert.take_if(|(chat, _)| chat == chat_key);
+            (s.restored_drafts.remove(chat_key), spoken)
         });
+        if restored.is_none() && spoken.is_none() {
+            return;
+        }
+        let mut text = self.textarea.read(cx).value().to_string();
         if let Some(prompt) = restored {
-            let cur = self.textarea.read(cx).value().to_string();
-            let next = if cur.trim().is_empty() {
+            text = if text.trim().is_empty() {
                 prompt
             } else {
-                format!("{prompt}\n\n{cur}")
+                format!("{prompt}\n\n{text}")
             };
-            set_textarea_value_at_end(&self.textarea, next, window, cx);
-            self.persist_current_draft(cx);
         }
-        if let Some(spoken) = voice_text {
-            let cur = self.textarea.read(cx).value().to_string();
-            let next = crate::state::append_voice_transcript(&cur, &spoken);
-            set_textarea_value_at_end(&self.textarea, next, window, cx);
-            self.persist_current_draft(cx);
+        if let Some((_, spoken)) = spoken {
+            text = append_voice_transcript(&text, &spoken);
         }
+        set_textarea_value_at_end(&self.textarea, text, window, cx);
+        self.persist_current_draft(cx);
     }
 
     pub(super) fn refresh_slash_cache_if_needed(&mut self, cx: &Context<Self>) {
@@ -112,19 +97,11 @@ impl ComposerView {
             .unwrap_or_default();
         let (sid, live_rev) = loaded.map_or((None, 0), |l| {
             let sid = l.page.current_session_id.as_ref();
-            let epoch = sid.and_then(|cur| {
-                l.page
-                    .sessions
-                    .as_slice()
-                    .iter()
-                    .find(|se| &se.id == cur)
-                    .and_then(|se| se.runtime_epoch)
-            });
             let rev = s.runtime.live_commands_revision(
                 Some(l.view.project_id.as_str()),
                 Some(l.view.chat_id.as_str()),
                 sid.map(|id| id.as_str()),
-                epoch,
+                (l.page.current_session()).and_then(|session| session.runtime_epoch),
             );
             (sid.map(|id| id.as_str().to_owned()), rev)
         });
@@ -186,18 +163,19 @@ impl ComposerView {
         }
     }
 
+    fn text_and_cursor(&self, cx: &Context<Self>) -> (String, usize) {
+        let text = self.textarea.read(cx);
+        (text.value().to_string(), text.selected_range().end)
+    }
+
     fn inline_item_count(&self, cx: &Context<Self>) -> usize {
-        let ta = self.textarea.read(cx);
-        let draft = ta.value().to_string();
-        let cursor = ta.selected_range().end;
+        let (draft, cursor) = self.text_and_cursor(cx);
         match self.active_popover {
             Some(ComposerPopover::Slash) => {
                 ranked_slash_entries(&draft, &self.cached_slash_commands).len()
             }
             Some(ComposerPopover::Mention) => {
-                let q = extract_mention_at_cursor(&draft, cursor)
-                    .map(|(_, _, q)| q)
-                    .unwrap_or("");
+                let q = mention_query(&draft, cursor);
                 filtered_mention_files(q, &self.mention_files).len()
             }
             _ => 0,
@@ -210,10 +188,7 @@ impl ComposerView {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (draft, cursor) = {
-            let ta = self.textarea.read(cx);
-            (ta.value().to_string(), ta.selected_range().end)
-        };
+        let (draft, cursor) = self.text_and_cursor(cx);
         match self.active_popover {
             Some(ComposerPopover::Slash) => {
                 let picked = ranked_slash_entries(&draft, &self.cached_slash_commands)
@@ -232,9 +207,7 @@ impl ComposerView {
                 }
             }
             Some(ComposerPopover::Mention) => {
-                let q = extract_mention_at_cursor(&draft, cursor)
-                    .map(|(_, _, q)| q)
-                    .unwrap_or("");
+                let q = mention_query(&draft, cursor);
                 let picked = filtered_mention_files(q, &self.mention_files)
                     .get(self.inline_selected_idx)
                     .map(ToString::to_string);
@@ -254,10 +227,7 @@ impl ComposerView {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (cur, cursor) = {
-            let ta = self.textarea.read(cx);
-            (ta.value().to_string(), ta.selected_range().end)
-        };
+        let (cur, cursor) = self.text_and_cursor(cx);
         if cursor >= cur.len() {
             self.insert_mention(rel_path, win, cx);
             return;
@@ -298,18 +268,8 @@ impl ComposerView {
                     return;
                 }
                 NativeControl::AccessMenu => {
-                    let busy = {
-                        let s = self.state.read(cx);
-                        resolve_slot_chat_id(s, self.slot).is_some_and(|cid| s.is_chat_busy(&cid))
-                    };
                     self.replace_draft("", win, cx);
-                    if busy {
-                        toast(
-                            &self.state,
-                            "Wait for the current turn to finish before changing access mode.",
-                            false,
-                            cx,
-                        );
+                    if self.refuses_access_change(cx) {
                         self.close_popover(win, cx);
                     } else {
                         self.active_popover = Some(ComposerPopover::Access);
@@ -331,10 +291,7 @@ impl ComposerView {
     }
 
     pub(super) fn sync_inline_popovers(&mut self, cx: &mut Context<Self>) {
-        let (text, cursor) = {
-            let ta = self.textarea.read(cx);
-            (ta.value().to_string(), ta.selected_range().end)
-        };
+        let (text, cursor) = self.text_and_cursor(cx);
         self.inline_selected_idx = 0;
         self.inline_navigated = false;
         if text.starts_with('/') && !text.contains(char::is_whitespace) {
@@ -353,19 +310,42 @@ impl ComposerView {
     }
 
     fn read_mention_files(&mut self, cx: &mut Context<Self>) {
-        self.mention_task = spawn_mention_walk(
-            &self.state,
-            self.slot,
-            &mut self.mention_project_id,
-            &mut self.mention_walked_project_id,
-            &mut self.mention_loading,
-            &mut self.mention_files,
-            cx,
-        )
-        .or(self.mention_task.take());
+        let s = self.state.read(cx);
+        let Some(project) = slot_project(s, self.slot) else {
+            return;
+        };
+        let runtime = s.runtime.clone();
+        if self.mention_project_id.as_ref() != Some(&project.id) {
+            self.mention_files.clear();
+            self.mention_walked_project_id = None;
+        } else if self.mention_loading
+            || self.mention_walked_project_id.as_ref() == Some(&project.id)
+            || !self.mention_files.is_empty()
+        {
+            return;
+        }
+        self.mention_project_id = Some(project.id.clone());
+        self.mention_loading = true;
+        let id = project.id.clone();
+        let paths = cx.background_spawn(async move {
+            let project = runtime.project_summary(&id)?;
+            let Some((files, _)) = runtime.list_workspace_files_bounded(&id)? else {
+                return Ok(None);
+            };
+            let paths = files
+                .iter()
+                .map(|file| mention_path(Some(&project), &file.resource));
+            Ok(Some(paths.collect()))
+        });
+        self.mention_task = Some(cx.spawn(async move |this, cx| {
+            let paths = paths.await;
+            let _ = this.update(cx, |c, cx| {
+                c.finish_mention_walk(&project.id, paths, cx);
+            });
+        }));
     }
 
-    pub(super) fn finish_mention_walk(
+    fn finish_mention_walk(
         &mut self,
         req_pid: &str,
         paths: AppResult<Option<Vec<String>>>,

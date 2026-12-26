@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, transparent_black,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex};
 
@@ -11,7 +11,7 @@ use crate::popover::{
 };
 use crate::surface::{MENU_W, PageMenu, thread_menu};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{quiet_button, status_label, unread_dot};
+use crate::ui::{KeyboardStop as _, quiet_button, status_label, unread_dot, words};
 
 fn menu_id(chat_id: &str) -> String {
     format!("thread-sidebar-menu-{chat_id}")
@@ -104,15 +104,13 @@ impl ThreadSidebar {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let accent = palette.accent;
-        quiet_button(id.clone(), IconName::Ellipsis, "More", palette)
-            .debug_selector(move || id.to_string())
+        quiet_button(id, IconName::Ellipsis, "More", palette)
             .size(px(21.0))
             .tab_index(0)
             .when(self.menu_chat_id == chat_id, |button| {
                 button.track_focus(&self.more_focus)
             })
-            .border_1()
-            .border_color(transparent_black())
+            .keyboard_outline(palette)
             .when(!self.has_menu(chat_id), |button| {
                 button
                     .opacity(0.0)
@@ -151,14 +149,11 @@ impl ThreadSidebar {
                 h_flex()
                     .gap(px(6.0))
                     .child(
-                        div()
+                        words(14.0, palette.text_primary, chat.title.clone())
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.0))
                             .line_height(px(21.0))
-                            .font_semibold()
-                            .text_color(palette.text_primary)
-                            .child(chat.title.clone()),
+                            .font_semibold(),
                     )
                     .children(unread_dot(chat_id, chat.unread, palette))
                     .child(div().flex_1())

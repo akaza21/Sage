@@ -1,22 +1,103 @@
 //! Bounded background file & image attachment reader (PNG/JPEG/WebP/BMP transcode + text cap).
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::Path;
 
+use gpui::{App, Entity, Image, ImageFormat};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
 use crate::runtime::BackendRuntime;
-use crate::state::{ComposerAttachment, composer::SECRET_KIND};
+use crate::state::{ComposerAttachment, WorkbenchState, composer::SECRET_KIND};
+use crate::ui::toast;
 
-pub(super) const MAX_ATTACHMENT_BYTES: usize = 32 * 1024;
+const MAX_ATTACHMENT_BYTES: usize = 32 * 1024;
+const IMAGE_UPLOAD_MB: usize = IMAGE_UPLOAD_BYTES / (1024 * 1024);
 
-pub(super) fn read_bounded_attachment(
-    attach_id: String,
-    path: PathBuf,
+type Loaded = Result<ComposerAttachment, String>;
+
+pub(super) fn attach_in_background(
+    state: &Entity<WorkbenchState>,
+    chat_key: String,
+    load: impl FnOnce(&BackendRuntime) -> Vec<Loaded> + Send + 'static,
+    cx: &App,
+) {
+    let (state, runtime) = (state.clone(), state.read(cx).runtime.clone());
+    cx.spawn(async move |cx| {
+        let loaded = cx
+            .background_executor()
+            .spawn(async move { load(&runtime) });
+        for attachment in loaded.await {
+            let has_room = cx.update(|cx| match attachment {
+                Ok(attachment) => {
+                    state.update(cx, |s, cx| s.push_attachment(&chat_key, attachment, cx))
+                }
+                Err(error) => {
+                    toast(&state, error, true, cx);
+                    true
+                }
+            });
+            if !has_room {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+fn image_attachment(
+    id: String,
+    label: String,
+    media_type: ImageMediaType,
+    bytes: Vec<u8>,
     runtime: &BackendRuntime,
-) -> Result<ComposerAttachment, String> {
+) -> ComposerAttachment {
+    runtime.remember_attached_image_name(&bytes, &label);
+    ComposerAttachment::image(id, label, media_type, bytes)
+}
+
+pub(super) fn attachment_from_clipboard_image(
+    id: String,
+    image: &Image,
+    runtime: &BackendRuntime,
+) -> Loaded {
+    let bytes = image.bytes();
+    if bytes.is_empty() {
+        return Err("Clipboard image is empty.".into());
+    }
+    let (media_type, ext, bytes) = match image.format() {
+        ImageFormat::Png => (ImageMediaType::Png, "png", Cow::Borrowed(bytes)),
+        ImageFormat::Jpeg => (ImageMediaType::Jpeg, "jpg", Cow::Borrowed(bytes)),
+        ImageFormat::Webp => (ImageMediaType::Webp, "webp", Cow::Borrowed(bytes)),
+        ImageFormat::Bmp => {
+            let png = sage_acp_service::transcode_clipboard_bmp_to_png(bytes)
+                .map_err(|err| format!("Could not decode clipboard BMP image: {err}"))?;
+            (ImageMediaType::Png, "png", Cow::Owned(png))
+        }
+        other => {
+            return Err(format!(
+                "Unsupported clipboard image format ({other:?}). Copy as PNG, JPEG, WebP, or BMP."
+            ));
+        }
+    };
+    if bytes.is_empty() || bytes.len() > IMAGE_UPLOAD_BYTES {
+        return Err(format!(
+            "Clipboard image exceeds the {IMAGE_UPLOAD_MB} MB limit."
+        ));
+    }
+    let label = format!("pasted-image.{ext}");
+    Ok(image_attachment(
+        id,
+        label,
+        media_type,
+        bytes.into_owned(),
+        runtime,
+    ))
+}
+
+pub(super) fn read_bounded_attachment(id: String, path: &Path, runtime: &BackendRuntime) -> Loaded {
     let label = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -26,59 +107,40 @@ pub(super) fn read_bounded_attachment(
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if matches!(
-        ext.as_str(),
-        "gif" | "tif" | "tiff" | "ico" | "heic" | "heif" | "avif"
-    ) {
-        return Err(format!(
-            "Unsupported image format (.{ext}) for {label}. Convert to PNG, JPEG, WebP, or BMP."
-        ));
-    }
-    if ext == "bmp" {
-        let file = File::open(&path).map_err(|err| format!("Could not read {label}: {err}"))?;
-        let mut raw_bmp = Vec::new();
-        file.take((IMAGE_UPLOAD_BYTES * 4 + 1) as u64)
-            .read_to_end(&mut raw_bmp)
+    let read = |limit: usize| {
+        let mut bytes = Vec::new();
+        File::open(path)
+            .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes))
             .map_err(|err| format!("Could not read {label}: {err}"))?;
-        let png = sage_acp_service::transcode_clipboard_bmp_to_png(&raw_bmp)
-            .map_err(|err| format!("Could not decode BMP {label}: {err}"))?;
-        if png.is_empty() || png.len() > IMAGE_UPLOAD_BYTES {
+        Ok::<_, String>(bytes)
+    };
+    let image = match ext.as_str() {
+        "gif" | "tif" | "tiff" | "ico" | "heic" | "heif" | "avif" => {
             return Err(format!(
-                "Image {label} exceeds the {} MB attachment limit.",
-                IMAGE_UPLOAD_BYTES / (1024 * 1024)
+                "Unsupported image format (.{ext}) for {label}. Convert to PNG, JPEG, WebP, or BMP."
             ));
         }
-        runtime.remember_attached_image_name(&png, &label);
-        return Ok(ComposerAttachment::image(
-            attach_id,
-            label,
-            ImageMediaType::Png,
-            png,
-        ));
-    }
-    let raster = match ext.as_str() {
-        "png" => Some(ImageMediaType::Png),
-        "jpg" | "jpeg" => Some(ImageMediaType::Jpeg),
-        "webp" => Some(ImageMediaType::Webp),
+        "bmp" => {
+            let png =
+                sage_acp_service::transcode_clipboard_bmp_to_png(&read(IMAGE_UPLOAD_BYTES * 4)?)
+                    .map_err(|err| format!("Could not decode BMP {label}: {err}"))?;
+            Some((ImageMediaType::Png, png))
+        }
+        "png" => Some((ImageMediaType::Png, read(IMAGE_UPLOAD_BYTES)?)),
+        "jpg" | "jpeg" => Some((ImageMediaType::Jpeg, read(IMAGE_UPLOAD_BYTES)?)),
+        "webp" => Some((ImageMediaType::Webp, read(IMAGE_UPLOAD_BYTES)?)),
         _ => None,
     };
-    if let Some(media_type) = raster {
-        let file = File::open(&path).map_err(|err| format!("Could not read {label}: {err}"))?;
-        let mut buf = Vec::new();
-        file.take((IMAGE_UPLOAD_BYTES + 1) as u64)
-            .read_to_end(&mut buf)
-            .map_err(|err| format!("Could not read {label}: {err}"))?;
-        if buf.is_empty() {
+    if let Some((media_type, bytes)) = image {
+        if bytes.is_empty() {
             return Err(format!("Image {label} is empty."));
         }
-        if buf.len() > IMAGE_UPLOAD_BYTES {
+        if bytes.len() > IMAGE_UPLOAD_BYTES {
             return Err(format!(
-                "Image {label} exceeds the {} MB attachment limit.",
-                IMAGE_UPLOAD_BYTES / (1024 * 1024)
+                "Image {label} exceeds the {IMAGE_UPLOAD_MB} MB attachment limit."
             ));
         }
-        runtime.remember_attached_image_name(&buf, &label);
-        return Ok(ComposerAttachment::image(attach_id, label, media_type, buf));
+        return Ok(image_attachment(id, label, media_type, bytes, runtime));
     }
 
     let kind = match ext.as_str() {
@@ -86,23 +148,15 @@ pub(super) fn read_bounded_attachment(
         "rs" | "ts" | "tsx" | "js" | "py" | "go" | "json" | "toml" | "md" => "code",
         _ => "file",
     };
-    let file = File::open(&path).map_err(|err| format!("Could not read {label}: {err}"))?;
-    let mut buf = Vec::with_capacity(MAX_ATTACHMENT_BYTES.min(4096));
-    file.take((MAX_ATTACHMENT_BYTES + 1) as u64)
-        .read_to_end(&mut buf)
-        .map_err(|err| format!("Could not read {label}: {err}"))?;
-    let truncated = buf.len() > MAX_ATTACHMENT_BYTES;
-    let slice = &buf[..buf.len().min(MAX_ATTACHMENT_BYTES)];
-    let content = decode_bounded_content(slice, truncated, kind, &label);
+    let bytes = read(MAX_ATTACHMENT_BYTES)?;
+    let truncated = bytes.len() > MAX_ATTACHMENT_BYTES;
+    let slice = &bytes[..bytes.len().min(MAX_ATTACHMENT_BYTES)];
+    let is_secret = sage_acp_core::path_is_secret(path, false);
     Ok(ComposerAttachment {
-        id: attach_id,
+        id,
+        content: decode_bounded_content(slice, truncated, kind, &label),
         label,
-        kind: if sage_acp_core::path_is_secret(&path, false) {
-            SECRET_KIND.into()
-        } else {
-            kind.into()
-        },
-        content,
+        kind: if is_secret { SECRET_KIND } else { kind }.into(),
         byte_len: slice.len(),
         image_media_type: None,
         image_bytes: None,

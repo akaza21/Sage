@@ -130,7 +130,7 @@ fn build_observation(
     entrypoint: AdmittedEntrypointInput<'_>,
     root: &ProcessIdentityReceipt,
 ) -> Result<CodexRuntimeIdentityDiagnostics, RuntimeIdentityError> {
-    if root.runtime_epoch() != owner.runtime_epoch.get() || root.process_id() == 0 {
+    if root.runtime_epoch != owner.runtime_epoch.get() || root.process_id == 0 {
         return Err(RuntimeIdentityError::InvalidField);
     }
     Ok(CodexRuntimeIdentityDiagnostics {
@@ -147,11 +147,11 @@ fn build_observation(
             },
         },
         retained_root_process: RetainedRootProcessIdentity {
-            process_id: root.process_id(),
-            creation_time_filetime_100ns: canonical_decimal(root.creation_time_filetime_100ns())?,
-            canonical_image_path: bounded_path(root.canonical_image_path())?,
-            sha256: hex(root.executable_sha256()),
-            bytes: root.executable_bytes(),
+            process_id: root.process_id,
+            creation_time_filetime_100ns: canonical_decimal(root.creation_time_filetime_100ns)?,
+            canonical_image_path: bounded_path(&root.canonical_image_path)?,
+            sha256: hex(root.executable_sha256),
+            bytes: root.executable_bytes,
         },
     })
 }

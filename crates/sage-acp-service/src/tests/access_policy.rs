@@ -3,7 +3,7 @@ use crate::service::registry::access::{
     access_modes, bound_access_modes, effective_mode, governs_session_modes, lists_mode,
     starting_access_modes, turn_mode,
 };
-use sage_acp_core::{Unavailable, admitted_modes, session_mode, turn_among};
+use sage_acp_core::{Unavailable, admitted_modes, resolve_turn_among, session_mode};
 use sage_acp_protocol::access_mode::{
     AccessModeCapability,
     SessionAccessMode::{self, AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite},
@@ -253,9 +253,12 @@ fn the_harness_settings_start_mode_is_the_default_where_the_binding_lists_it() {
     }
     let admitted =
         starting_access_modes("claude-code-sdk", PINNED_CODEX_VERSION, true, Some("plan"));
-    assert_eq!(turn_among(&admitted, None, None), Some(Plan));
     assert_eq!(
-        turn_among(&admitted, None, Some(AcceptEdits)),
+        resolve_turn_among(&admitted, None, None).map(|turn| turn.applied),
+        Some(Plan)
+    );
+    assert_eq!(
+        resolve_turn_among(&admitted, None, Some(AcceptEdits)).map(|turn| turn.applied),
         Some(AcceptEdits)
     );
 }

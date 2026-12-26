@@ -1,6 +1,6 @@
 //! Curated placement decorates reported commands; it never invents a catalog or a route.
 use crate::{
-    command_list::{AvailableCommand, CommandSource},
+    command_list::entry::{AvailableCommand, CommandSource, NAME_BYTES, is_command_name},
     release_version::ReleaseVersion,
 };
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,24 @@ struct KnownCommand {
     terminal_only: Option<bool>,
 }
 
+impl KnownCommand {
+    fn names(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.name)
+            .chain(&self.aliases)
+            .map(String::as_str)
+    }
+}
+
+fn admits(
+    bound: Option<&str>,
+    running: Option<&ReleaseVersion>,
+    admits: fn(&ReleaseVersion, &ReleaseVersion) -> bool,
+) -> bool {
+    bound
+        .and_then(ReleaseVersion::parse)
+        .is_none_or(|bound| running.is_some_and(|running| admits(running, &bound)))
+}
+
 /// Installation metadata only, loaded once per curated harness. Invalid data fails closed.
 pub struct KnownCommandTable(Vec<KnownCommand>);
 
@@ -83,13 +101,6 @@ impl KnownCommandTable {
         if entries.len() > MAX_ENTRIES {
             return Err("command metadata exceeds entry cap");
         }
-        let valid_name = |name: &str| {
-            !name.is_empty()
-                && name.len() <= 128
-                && !name
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control() || c == '/' || c == '\u{feff}')
-        };
         let mut names = std::collections::HashSet::new();
         for entry in &entries {
             if entry.aliases.len() > 8
@@ -102,9 +113,9 @@ impl KnownCommandTable {
                             || version.split_ascii_whitespace().count() != 1
                             || ReleaseVersion::parse(version).is_none()
                     })
-                || std::iter::once(&entry.name)
-                    .chain(&entry.aliases)
-                    .any(|name| !valid_name(name) || !names.insert(name.as_str()))
+                || entry.names().any(|name| {
+                    name.len() > NAME_BYTES || !is_command_name(name) || !names.insert(name)
+                })
             {
                 return Err("invalid or ambiguous command metadata");
             }
@@ -140,16 +151,8 @@ impl KnownCommandTable {
             .filter(move |entry| {
                 entry.terminal_only.is_none()
                     && entry.control.is_none()
-                    && entry.since.as_deref().is_none_or(|since| {
-                        ReleaseVersion::parse(since)
-                            .zip(installed)
-                            .is_some_and(|(since, installed)| installed >= &since)
-                    })
-                    && entry.removed.as_deref().is_none_or(|removed| {
-                        ReleaseVersion::parse(removed)
-                            .zip(installed)
-                            .is_some_and(|(removed, installed)| installed < &removed)
-                    })
+                    && admits(entry.since.as_deref(), installed, PartialOrd::ge)
+                    && admits(entry.removed.as_deref(), installed, PartialOrd::lt)
             })
             .map(|entry| entry.name.as_str())
             .take(MAX_DRAFT_BUILTINS)
@@ -159,7 +162,7 @@ impl KnownCommandTable {
     /// or terminal-only: it needs a started chat, so a draft leaves it out.
     pub fn needs_session(&self, name: &str) -> bool {
         self.0.iter().any(|entry| {
-            (entry.name == name || entry.aliases.iter().any(|alias| alias == name))
+            entry.names().any(|known| known == name)
                 && (entry.control.is_some() || entry.terminal_only.is_some())
         })
     }
@@ -195,20 +198,16 @@ pub(crate) fn placement(
     )
     .then(|| {
         table.0.iter().find(|entry| {
-            std::iter::once(&entry.name)
-                .chain(&entry.aliases)
-                .any(|name| name == &command.name || command.aliases.contains(name))
+            entry
+                .names()
+                .any(|name| name == command.name || command.aliases.iter().any(|a| a == name))
         })
     })
     .flatten();
     let Some(known) = known else {
         return CommandPlacement::default();
     };
-    let version_supported = known
-        .since
-        .as_deref()
-        .and_then(ReleaseVersion::parse)
-        .is_none_or(|minimum| running.is_some_and(|running| running >= &minimum));
+    let version_supported = admits(known.since.as_deref(), running, PartialOrd::ge);
     CommandPlacement {
         section: known.section,
         control: known

@@ -315,39 +315,20 @@ pub fn resolve_turn_among(
     chat: Option<SessionAccessMode>,
     default: Option<SessionAccessMode>,
 ) -> Option<ResolvedTurnAccess> {
-    if let Some(chosen) = chat
-        && effective_among(admitted, Some(chosen)) == Some(chosen)
-    {
-        return Some(ResolvedTurnAccess {
-            applied: chosen,
-            downgrade: None,
+    let applied = chat
+        .filter(|chosen| effective_among(admitted, Some(*chosen)) == Some(*chosen))
+        .or_else(|| effective_among(admitted, default))?;
+    let downgrade = chat
+        .map(|chosen| (chosen, AccessDowngradeReason::NotAdmittedByHarness))
+        .or(default.map(|chosen| (chosen, AccessDowngradeReason::FallbackToDefault)))
+        .filter(|(chosen, _)| *chosen != applied)
+        .map(|(chosen, reason)| AccessDowngrade {
+            chosen,
+            applied,
+            reason,
         });
-    }
-    let applied = effective_among(admitted, default)?;
-    let downgrade = match (chat, default) {
-        (Some(chosen), _) if chosen != applied => Some(AccessDowngrade {
-            chosen,
-            applied,
-            reason: AccessDowngradeReason::NotAdmittedByHarness,
-        }),
-        (None, Some(chosen)) if chosen != applied => Some(AccessDowngrade {
-            chosen,
-            applied,
-            reason: AccessDowngradeReason::FallbackToDefault,
-        }),
-        _ => None,
-    };
     Some(ResolvedTurnAccess { applied, downgrade })
 }
 
-pub fn turn_among(
-    admitted: &[AccessModeCapability],
-    chat: Option<SessionAccessMode>,
-    default: Option<SessionAccessMode>,
-) -> Option<SessionAccessMode> {
-    resolve_turn_among(admitted, chat, default).map(|resolved| resolved.applied)
-}
-
-#[path = "access_policy/turn_grant.rs"]
 mod turn_grant;
 pub use turn_grant::HarnessTurnAccessRegistry;

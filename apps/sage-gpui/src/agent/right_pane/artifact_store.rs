@@ -66,6 +66,7 @@ impl AgentRightPane {
                 && (self.selected_artifact_id.is_none()
                     || !self.db_artifacts.known_ids.contains(newest))
             {
+                self.reading.saved_as(newest);
                 self.selected_artifact_id = Some(newest.clone());
                 self.artifact_editor.selected_version = None;
             }
@@ -73,7 +74,7 @@ impl AgentRightPane {
             self.db_artifacts.synced_revision = Some(revision);
         }
         let newest = self.state.read(cx).unsaved_artifacts().last();
-        if let Some(id) = self.writing.follow(newest.map(unsaved_id))
+        if let Some(id) = self.reading.follow(newest.map(unsaved_id))
             && !self.db_artifacts.known_ids.contains(&id)
         {
             self.selected_artifact_id = Some(id);

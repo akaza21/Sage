@@ -67,7 +67,7 @@ fn quitting_tells_a_working_agent_to_stop_so_it_leaves_before_the_grace_ends() {
         &format!("set {AGENT}=1&& {agent}"),
     );
     #[cfg(not(windows))]
-    let agent = sage_acp_core::launch_shell_for_test(
+    let agent = sage_acp_core::launch_script_for_test(
         owner.runtime_epoch.get(),
         &format!("{AGENT}=1 exec {agent}"),
     );

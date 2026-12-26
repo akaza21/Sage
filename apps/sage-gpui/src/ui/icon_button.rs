@@ -39,7 +39,10 @@ pub fn icon_button(
     icon: impl Into<Icon>,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    let id = id.into();
+    let selector = id.clone();
     div()
+        .debug_selector(move || selector.to_string())
         .id(id)
         .size(px(28.0))
         .flex_shrink_0()

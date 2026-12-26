@@ -165,8 +165,6 @@ fn an_intent_for_another_or_a_changed_chat_is_refused() {
         session_id: None,
         runtime_epoch: None,
         turn_id: None,
-        turn_state: None,
-        turn_revision: None,
     };
     let validate = |now: IntentSnapshot| {
         validate_base_intent(

@@ -63,9 +63,7 @@ type Tasks = VecDeque<(String, OutputSource)>;
 static REGISTRY: Mutex<VecDeque<(String, Tasks)>> = Mutex::new(VecDeque::new());
 
 fn registry() -> std::sync::MutexGuard<'static, VecDeque<(String, Tasks)>> {
-    REGISTRY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    sage_core::sync::lock(&REGISTRY)
 }
 
 /// Remembers where `task` of the native `session` keeps its output; the
@@ -145,9 +143,8 @@ fn span(size: u64, cursor: u64) -> (u64, u64) {
 /// left for the next read.
 fn chunk(bytes: &[u8], start: u64, cursor: u64, size: u64, at_end: bool) -> OutputChunk {
     let keep = match std::str::from_utf8(bytes) {
-        Ok(_) => bytes.len(),
         Err(error) if error.error_len().is_none() && !at_end => error.valid_up_to(),
-        Err(_) => bytes.len(),
+        _ => bytes.len(),
     };
     OutputChunk {
         text: String::from_utf8_lossy(&bytes[..keep]).into_owned(),
@@ -169,16 +166,16 @@ pub fn read_file(
     if !named.holds(now) {
         return Err(OutputReadError::Changed);
     }
-    let mut file = std::fs::File::open(path).map_err(|_| OutputReadError::Changed)?;
-    let size = file.metadata().map_err(|_| OutputReadError::Changed)?.len();
-    let (start, end) = span(size, cursor);
-    file.seek(SeekFrom::Start(start))
-        .map_err(|_| OutputReadError::Changed)?;
-    let mut bytes = Vec::with_capacity((end - start) as usize);
-    file.take(end - start)
-        .read_to_end(&mut bytes)
-        .map_err(|_| OutputReadError::Changed)?;
-    Ok(chunk(&bytes, start, cursor, size, end == size))
+    let read = || {
+        let mut file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        let (start, end) = span(size, cursor);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::with_capacity((end - start) as usize);
+        file.take(end - start).read_to_end(&mut bytes)?;
+        std::io::Result::Ok(chunk(&bytes, start, cursor, size, end == size))
+    };
+    read().map_err(|_| OutputReadError::Changed)
 }
 
 /// Reads from output Sage holds in full, such as a stored command row.

@@ -1,6 +1,6 @@
 use super::{
     paths::{PathContext, PathMode},
-    secrets::{REDACTED, SecretContext, append},
+    secrets::{Bounded, REDACTED, SecretContext},
 };
 use sage_acp_protocol::contract::ContractError;
 use std::borrow::Cow;
@@ -14,15 +14,6 @@ pub(super) enum ProsePaths {
     Redacted,
 }
 
-pub(super) fn redact_prose(
-    field: &'static str,
-    input: &str,
-    maximum_output: usize,
-    path_display: ProsePaths,
-) -> Result<String, ContractError> {
-    Ok(redact_prose_settling(field, input, maximum_output, path_display)?.text)
-}
-
 pub(crate) struct RedactedProse {
     pub text: String,
     /// A bounded scan omitted a suffix, rather than just replacing secrets.
@@ -32,10 +23,10 @@ pub(crate) struct RedactedProse {
     pub settled: bool,
 }
 
-pub(super) fn redact_prose_settling(
+pub(super) fn redact_prose(
     field: &'static str,
     input: &str,
-    maximum_output: usize,
+    maximum: usize,
     path_display: ProsePaths,
 ) -> Result<RedactedProse, ContractError> {
     let input = if path_display == ProsePaths::Redacted {
@@ -43,8 +34,7 @@ pub(super) fn redact_prose_settling(
     } else {
         Cow::Borrowed(input)
     };
-    let (text, settled, truncated) =
-        redact_secrets(field, input.as_ref(), maximum_output, path_display)?;
+    let (text, settled, truncated) = redact_secrets(field, input.as_ref(), maximum, path_display)?;
     let shortened = super::home::HomePrefix::current()
         .filter(|_| path_display == ProsePaths::Shown)
         .and_then(|home| match home.shorten(&text) {
@@ -112,14 +102,14 @@ fn is_sensitive_home_path(token: &str) -> bool {
 fn redact_secrets(
     field: &'static str,
     input: &str,
-    maximum_output: usize,
+    maximum: usize,
     path_display: ProsePaths,
 ) -> Result<(String, bool, bool), ContractError> {
     let pem = super::pem::redact_pem_with_status(input);
     let input = pem.text.as_ref();
-    let scanned = super::values::redact_values(field, input, maximum_output, PathMode::Prose)?;
+    let scanned = super::values::redact_values(field, input, maximum, PathMode::Prose)?;
     let input = &scanned.text;
-    let mut output = String::new();
+    let mut output = Bounded::new(field, maximum);
     let mut secrets = SecretContext::default();
     let mut value = QuotedValue::default();
     let mut budget = super::values::ValueBudget::default();
@@ -141,14 +131,9 @@ fn redact_secrets(
                 .filter(|_| !secrets.protects_value() && value.quote.is_none())
             {
                 secrets.finish_value();
-                append(&mut output, REDACTED, maximum_output, field)?;
+                output.push(REDACTED)?;
                 body = suffix.trim_start_matches([',', ';']);
-                append(
-                    &mut output,
-                    &suffix[..suffix.len() - body.len()],
-                    maximum_output,
-                    field,
-                )?;
+                output.push(&suffix[..suffix.len() - body.len()])?;
                 continue;
             }
             let continued = value.quote.is_some();
@@ -180,18 +165,13 @@ fn redact_secrets(
                 } else {
                     prefix
                 };
-                append(&mut output, replacement, maximum_output, field)?;
+                output.push(replacement)?;
             }
             if quoted && value.quote.is_none() {
                 secrets.finish_value();
             }
             body = suffix.trim_start_matches([',', ';']);
-            append(
-                &mut output,
-                &suffix[..suffix.len() - body.len()],
-                maximum_output,
-                field,
-            )?;
+            output.push(&suffix[..suffix.len() - body.len()])?;
         }
         secrets.redact("", whitespace, false, PathMode::Prose);
         paths.end_span(token);
@@ -199,30 +179,20 @@ fn redact_secrets(
             value.escaped = false;
         }
         if (value.quote.is_some() || quoted_token) && budget.exhausted(token_body, whitespace) {
-            append(
-                &mut output,
-                super::values::SECRET_LIMIT,
-                maximum_output,
-                field,
-            )?;
-            return Ok((output, false, true));
+            output.push(super::values::SECRET_LIMIT)?;
+            return Ok((output.text, false, true));
         }
         if value.quote.is_none() {
             budget = super::values::ValueBudget::default();
-            append(&mut output, whitespace, maximum_output, field)?;
+            output.push(whitespace)?;
         }
     }
     if scanned.exhausted {
-        append(
-            &mut output,
-            super::values::SECRET_LIMIT,
-            maximum_output,
-            field,
-        )?;
+        output.push(super::values::SECRET_LIMIT)?;
     }
     let settled =
         !scanned.exhausted && secrets.settled() && value.quote.is_none() && paths.settled();
-    Ok((output, settled, scanned.exhausted || pem.truncated))
+    Ok((output.text, settled, scanned.exhausted || pem.truncated))
 }
 
 #[derive(Default)]
@@ -263,14 +233,9 @@ pub(super) fn is_non_secret_prose_literal(value: &str) -> bool {
     ) {
         return true;
     }
-    let unquoted = trimmed
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| {
-            trimmed
-                .strip_prefix('\'')
-                .and_then(|s| s.strip_suffix('\''))
-        });
+    let unquoted = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| trimmed.strip_prefix(quote)?.strip_suffix(quote));
     let Some(inner) = unquoted else {
         return false;
     };

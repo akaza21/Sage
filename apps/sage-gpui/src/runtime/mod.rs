@@ -336,14 +336,14 @@ impl BackendRuntime {
             }
         }));
         let goal_events = inner.events.clone();
-        inner.acp.set_goal_notice_sink(Arc::new(move |ev| {
+        inner.acp.set_goal_notice_sink(Arc::new(move |owner| {
             let _ = goal_events.send(BackendEvent::ProjectionChanged {
-                project_id: ev.sage_project_id.as_str().to_owned(),
-                chat_id: ev.sage_chat_id.as_str().to_owned(),
+                project_id: owner.project_id.as_str().to_owned(),
+                chat_id: owner.chat_id.as_str().to_owned(),
             });
         }));
         let cmd_events = inner.events.clone();
-        inner.acp.set_commands_notice_sink(Arc::new(move |_ev| {
+        inner.acp.set_commands_notice_sink(Arc::new(move |_owner| {
             let _ = cmd_events.send(BackendEvent::CommandsChanged);
         }));
         turn_access::install_harness_turn_access(&inner);

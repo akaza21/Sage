@@ -1,19 +1,19 @@
-use gpui::Context;
+use gpui::{App, Context};
+use sage_acp_protocol::intent::user_input::UserInputAnswers;
 use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
 use super::approval::build_user_input_answers;
 use super::approval_ui::pending_question;
+use crate::state::PermissionTarget;
 
 impl ChatPane {
-    pub(in crate::agent) fn answer_question_with(
-        &mut self,
+    pub(in crate::agent) fn answers_with(
+        &self,
         message: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some((request, target)) = self.drawn_request(cx).and_then(pending_question) else {
-            return false;
-        };
+        cx: &App,
+    ) -> Option<(PermissionTarget, UserInputAnswers)> {
+        let (request, target) = self.drawn_request(cx).and_then(pending_question)?;
         let mut texts = self.question_texts(cx);
         let questions = request.questions.as_slice();
         let unanswered = questions.iter().find(|question| {
@@ -25,22 +25,26 @@ impl ChatPane {
             [only] => Some(only),
             _ => unanswered,
         };
-        let Some(asked) = asked.filter(|question| !question.secret) else {
+        let asked = asked.filter(|question| !question.secret)?;
+        texts.insert(asked.id.as_str().to_owned(), message.to_owned());
+        let answers = build_user_input_answers(&request, &self.question_choices, &texts).ok()?;
+        let mut given = answers.as_slice().iter();
+        given
+            .any(|answer| answer.question_id == asked.id && answer.text.is_some())
+            .then_some((target, answers))
+    }
+
+    pub(in crate::agent) fn answer_question_with(
+        &mut self,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((target, answers)) = self.answers_with(message, cx) else {
             return false;
         };
         if self.too_soon_to_answer(cx) {
             return false;
         }
-        texts.insert(asked.id.as_str().to_owned(), message.to_owned());
-        let Some(answers) = build_user_input_answers(&request, &self.question_choices, &texts)
-            .ok()
-            .filter(|answers| {
-                (answers.as_slice().iter())
-                    .any(|answer| answer.question_id == asked.id && answer.text.is_some())
-            })
-        else {
-            return false;
-        };
         let Some(accepted) = self.state.update(cx, |state, cx| {
             state.answer_request(&target, PermissionDecision::Answer(answers), None, cx)
         }) else {

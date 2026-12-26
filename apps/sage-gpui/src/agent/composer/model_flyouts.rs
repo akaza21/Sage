@@ -1,22 +1,22 @@
 //! Cascading flyout cards (`More models`, `Older models`, `Effort`) for `model_menu.rs`.
 
 use gpui::{
-    Div, Entity, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Toggled, div,
+    Div, Entity, InteractiveElement as _, MouseButton, ParentElement as _, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Toggled, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
 use super::model_menu::{MORE_ORDER, OLDER_ORDER};
 use super::model_menu_parts::{
-    RowMark, chosen_row, menu_row_hover, model_menu_row, on_enter, opens_more,
+    RowMark, chosen_row, menu_row_hover, model_menu_row, on_enter, opens_more, text_when,
 };
 use super::popovers::ActivePopoverCtx;
 use super::{ComposerView, ModelFlyout};
 use crate::agent::brand_color;
 use crate::theme::{SagePalette, harness_mark_tinted};
-use crate::ui::{KeyboardStop as _, MenuScroll, picks};
+use crate::ui::{KeyboardStop as _, MenuScroll, Named as _, picks, words};
 
 pub fn composer_bar_harnesses<'a>(
     harnesses: &'a [HarnessDefinition],
@@ -26,14 +26,11 @@ pub fn composer_bar_harnesses<'a>(
     let mut ordered: Vec<&HarnessDefinition> = harnesses
         .iter()
         .filter(|h| {
-            if disabled_harnesses.iter().any(|id| id == &h.id) {
-                return false;
-            }
-            matches!(
-                h.id.as_str(),
-                "claude-code" | "codex" | "antigravity" | "pi"
-            ) || h.install_state == "available"
-                || selected_harness_id == Some(h.id.as_str())
+            let id = h.id.as_str();
+            !disabled_harnesses.contains(&h.id)
+                && (matches!(id, "claude-code" | "codex" | "antigravity" | "pi")
+                    || h.install_state == "available"
+                    || selected_harness_id == Some(id))
         })
         .collect();
     ordered.sort_by_key(|h| match h.brand {
@@ -52,9 +49,9 @@ pub(super) fn render_harness_bar(
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> Stateful<Div> {
-    let (slot_tag, selected) = (ctx.slot_tag, ctx.selected_harness_id);
+    let (s, slot_tag, selected) = (ctx.state, ctx.slot_tag, ctx.shown_harness_id);
     let hover = menu_row_hover(palette);
-    let ordered = composer_bar_harnesses(ctx.harnesses, ctx.disabled_harnesses, selected);
+    let ordered = composer_bar_harnesses(&s.harnesses, &s.disabled_harnesses, selected);
     let scrollable = ordered.len() > 5;
 
     let mut bar = h_flex()
@@ -85,10 +82,14 @@ pub(super) fn render_harness_bar(
         } else {
             palette.text_dim
         };
+        let color = if is_sel {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        };
         bar = bar.child(
             v_flex()
-                .id(SharedString::from(format!("h-tab-{slot_tag}-{}", h.id)))
-                .debug_selector(|| format!("h-tab-{slot_tag}-{}", h.id))
+                .named(format!("h-tab-{slot_tag}-{}", h.id))
                 .when(!scrollable, |d| d.flex_1().min_w(px(64.0)))
                 .when(scrollable, |d| d.flex_shrink_0().min_w(px(68.0)))
                 .h(px(46.0))
@@ -119,16 +120,9 @@ pub(super) fn render_harness_bar(
                     palette,
                 ))
                 .child(
-                    div()
+                    words(10.5, color, short.to_owned())
                         .whitespace_nowrap()
-                        .text_size(px(10.5))
-                        .when(is_sel, |d| d.font_weight(FontWeight::MEDIUM))
-                        .text_color(if is_sel {
-                            palette.text_primary
-                        } else {
-                            palette.text_muted
-                        })
-                        .child(short.to_owned()),
+                        .when(is_sel, |tab| tab.font_medium()),
                 ),
         );
     }
@@ -187,11 +181,7 @@ impl ShownModels<'_> {
         rows.map(|(at, model)| {
             let id = format!("{prefix}-{slot_tag}-{at}");
             let is_selected = self.has_selected(&[model]);
-            let color = if is_selected {
-                palette.text_primary
-            } else {
-                palette.text_body
-            };
+            let color = text_when(is_selected, palette);
             let check = format!("{id}-check");
             let (chat_key, model_id) = (self.ctx.chat_key.to_owned(), model.id.clone());
             model_menu_row(
@@ -209,12 +199,9 @@ impl ShownModels<'_> {
             }))
             .when_some(model.context_window, |row, tokens| {
                 row.child(
-                    div()
+                    words(10.5, palette.text_dim, fmt_window_hint(tokens))
                         .flex_shrink_0()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(palette.text_dim)
-                        .child(fmt_window_hint(tokens)),
+                        .font_normal(),
                 )
             })
             .when(is_selected, |row| chosen_row(row, check, palette))
@@ -223,11 +210,7 @@ impl ShownModels<'_> {
     }
 
     pub(super) fn older_entry(&self, is_open: bool, palette: &SagePalette) -> Stateful<Div> {
-        let color = if is_open {
-            palette.text_primary
-        } else {
-            palette.text_body
-        };
+        let color = text_when(is_open, palette);
         let id = format!("m-older-btn-{}", self.ctx.slot_tag);
         let mark = RowMark::Dot.when(self.has_selected(self.older));
         model_menu_row(id, mark, "Older models", color, MORE_ORDER, palette)

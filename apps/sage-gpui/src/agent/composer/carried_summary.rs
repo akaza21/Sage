@@ -6,7 +6,7 @@ use gpui::{
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::queued::set_textarea_value_at_cursor;
@@ -14,7 +14,9 @@ use super::{ComposerPopover, ComposerView};
 use crate::popover::{PopoverDismissRegistry, popover_surface};
 use crate::state::{CarriedLoad, ComposerContextChip, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, ghost_icon_button};
+use crate::ui::{
+    KeyboardStop as _, Labeled as _, Named as _, ghost_icon_button, picks, tinted_icon, words,
+};
 
 pub(super) struct CarriedEditor {
     state: Entity<WorkbenchState>,
@@ -63,22 +65,15 @@ impl Render for CarriedEditor {
             .w_full()
             .p(px(12.0))
             .gap(px(8.0))
+            .child(words(12.5, p.text_primary, "Summary sent with your message").font_medium())
             .child(
-                div()
-                    .text_size(px(12.5))
-                    .font_medium()
-                    .text_color(p.text_primary)
-                    .child("Summary sent with your message"),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .line_height(px(17.0))
-                    .text_color(p.text_secondary)
-                    .child(
-                        "Taken from the old thread: its first and latest request, last answer and \
-                         changed files. Edit it freely. The old thread stays as it is.",
-                    ),
+                words(
+                    12.0,
+                    p.text_secondary,
+                    "Taken from the old thread: its first and latest request, last answer and \
+                     changed files. Edit it freely. The old thread stays as it is.",
+                )
+                .line_height(px(17.0)),
             )
             .child(
                 div()
@@ -139,11 +134,7 @@ fn carried_row(id: String, label: &str, detail: &str, p: &SagePalette) -> Statef
         .bg(p.row_selected)
         .text_size(px(12.0))
         .text_color(p.text_body)
-        .child(
-            Icon::new(AssetIcon::GitBranch)
-                .size(px(13.0))
-                .text_color(p.text_muted),
-        )
+        .child(tinted_icon(AssetIcon::GitBranch, 13.0, p.text_muted))
         .child(
             h_flex()
                 .flex_1()
@@ -160,21 +151,15 @@ fn carried_row(id: String, label: &str, detail: &str, p: &SagePalette) -> Statef
 }
 
 fn row_action(id: &'static str, label: &'static str, p: &SagePalette) -> Stateful<Div> {
-    let accent = p.accent;
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
+    words(12.0, p.accent_text, label)
+        .named(id)
         .flex_shrink_0()
         .px(px(6.0))
         .rounded(px(5.0))
-        .border_1()
-        .border_color(gpui::transparent_black())
         .cursor_pointer()
         .tab_index(0)
-        .focus_visible(move |s| s.border_color(accent))
-        .text_color(p.accent_text)
+        .keyboard_outline(p)
         .labeled(label)
-        .child(label)
 }
 
 pub(super) fn render_carried_rows(
@@ -190,9 +175,9 @@ pub(super) fn render_carried_rows(
         .iter()
         .filter(|chip| chip.is_carried())
         .map(|chip| {
-            let (editor, id) = (composer.clone(), chip.id.clone());
+            let id = chip.id.clone();
             let (state, key, removed) = (state.clone(), chat_key.to_owned(), id.clone());
-            let (hover, accent) = (p.row_hover, p.accent);
+            let hover = p.row_hover;
             let (title, detail) = chip.label.rsplit_once(" · ").unwrap_or((&chip.label, ""));
             let detail = format!(" · {detail}");
             let goes_to = (workbench.new_agent_for_carried(chat_key, chip))
@@ -203,22 +188,18 @@ pub(super) fn render_carried_rows(
             }
             carried_row(format!("carried-{id}"), title, &detail, p)
                 .debug_selector(|| "carried-summary".to_owned())
-                .border_1()
-                .border_color(gpui::transparent_black())
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .tab_index(0)
-                .focus_visible(move |s| s.border_color(accent))
+                .keyboard_outline(p)
                 .labeled(spoken)
-                .on_click(move |_, window, cx| {
-                    editor.update(cx, |c, cx| c.edit_carried(&id, window, cx));
-                })
+                .on_click(picks(composer, move |c, window, cx| {
+                    c.edit_carried(&id, window, cx);
+                }))
                 .children(goes_to.map(|goes_to| {
-                    div()
+                    words(12.0, p.text_muted, goes_to)
                         .debug_selector(|| "carried-goes-to".to_owned())
                         .flex_shrink_0()
-                        .text_color(p.text_muted)
-                        .child(goes_to)
                 }))
                 .child(
                     ghost_icon_button(
@@ -238,35 +219,28 @@ pub(super) fn render_carried_rows(
             None => format!("Putting together a summary of {}…", load.title),
             Some(error) => format!("No summary: {error} · {}", load.title),
         };
-        let (retry, by_hand, stop) = (state.clone(), composer.clone(), state.clone());
+        let retry = row_action("carried-retry", "Try again", p)
+            .on_click(picks(state, |s, _, cx| s.retry_carried_summary(cx)));
+        let by_hand = row_action("carried-by-hand", "Write it yourself", p).on_click(picks(
+            composer,
+            |c, window, cx| {
+                let write = WorkbenchState::write_carried_summary_by_hand;
+                if let Some(id) = c.state.update(cx, write) {
+                    c.edit_carried(&id, window, cx);
+                }
+            },
+        ));
+        let stop = ghost_icon_button(
+            "carried-stop",
+            IconName::Close,
+            "Continue without a summary",
+        )
+        .on_click(picks(state, |s, _, cx| s.drop_carried_load(cx)));
         rows.push(
             carried_row("carried-load".to_owned(), &label, "", p)
                 .debug_selector(|| "carried-load".to_owned())
-                .when(!load.is_loading(), |row| {
-                    row.child(row_action("carried-retry", "Try again", p).on_click(
-                        move |_, _, cx| retry.update(cx, |s, cx| s.retry_carried_summary(cx)),
-                    ))
-                    .child(
-                        row_action("carried-by-hand", "Write it yourself", p).on_click(
-                            move |_, window, cx| {
-                                by_hand.update(cx, |c, cx| {
-                                    let write = WorkbenchState::write_carried_summary_by_hand;
-                                    if let Some(id) = c.state.update(cx, write) {
-                                        c.edit_carried(&id, window, cx);
-                                    }
-                                });
-                            },
-                        ),
-                    )
-                })
-                .child(
-                    ghost_icon_button(
-                        "carried-stop",
-                        IconName::Close,
-                        "Continue without a summary",
-                    )
-                    .on_click(move |_, _, cx| stop.update(cx, |s, cx| s.drop_carried_load(cx))),
-                ),
+                .when(!load.is_loading(), |row| row.child(retry).child(by_hand))
+                .child(stop),
         );
     }
     rows

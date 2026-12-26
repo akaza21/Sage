@@ -1,9 +1,7 @@
 //! Source locations such as `src/token.rs:42`, which read like `key:value`
 //! assignments but cite a line of a file.
 
-use std::iter::Peekable;
-
-use super::tokens::work;
+use std::{iter::Peekable, str::Bytes};
 
 /// Whether `key:value` is a source location such as `src/token.rs:42`,
 /// `token.rs:42:7` or `token.rs:42-50` rather than a secret: the key ends in a
@@ -132,10 +130,7 @@ pub(super) const SOURCE_EXTENSIONS: &[&str] = &[
 /// Parsing stops at the first byte that does not fit, so the work is bounded
 /// by the reference rather than by the text that follows it.
 fn line_reference(value: &str) -> bool {
-    let mut bytes = value
-        .bytes()
-        .inspect(|_| work::record(|work| work.reference_bytes += 1))
-        .peekable();
+    let mut bytes = value.bytes().peekable();
     if !line_number(&mut bytes) {
         return false;
     }
@@ -147,7 +142,7 @@ fn line_reference(value: &str) -> bool {
     bytes.all(|byte| matches!(byte, b'.' | b',' | b';' | b')' | b']' | b'!' | b'?'))
 }
 
-fn line_number(bytes: &mut Peekable<impl Iterator<Item = u8>>) -> bool {
+fn line_number(bytes: &mut Peekable<Bytes<'_>>) -> bool {
     let mut digits = 0usize;
     let mut number = Some(0u32);
     while let Some(digit) = bytes.next_if(u8::is_ascii_digit) {

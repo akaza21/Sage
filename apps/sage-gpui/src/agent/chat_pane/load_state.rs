@@ -25,9 +25,8 @@ pub(super) fn render_unloaded_chat_body(
     palette: SagePalette,
     cx: &mut Context<ChatPane>,
 ) -> AnyElement {
-    maybe_render_chat_load_state(pane, chat_id, active_pid, palette, cx).unwrap_or_else(|| {
-        super::draft::render_draft_view(draft, &pane.state, &pane.composer, &palette, cx)
-    })
+    maybe_render_chat_load_state(pane, chat_id, active_pid, palette, cx)
+        .unwrap_or_else(|| super::draft::render_draft_view(draft, &pane.composer, &palette, cx))
 }
 
 fn maybe_render_chat_load_state(

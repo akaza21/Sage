@@ -1,7 +1,7 @@
 use gpui::{
     App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, px,
+    ParentElement as _, Render, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -15,7 +15,7 @@ use super::row_parts::row_action;
 use crate::browser::{BrowserPane, format_display_url};
 use crate::state::{HoveredRailPinnedApp, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{Labeled as _, action_button, section_heading, words};
+use crate::ui::{Labeled as _, Named as _, action_button, section_heading, words};
 
 const THREE_COLUMNS_FROM_PX: f32 = 620.0;
 
@@ -75,12 +75,9 @@ impl AppsPage {
     fn render_tile(&self, app: &PinnedAppRecord, palette: SagePalette) -> Stateful<Div> {
         let (open_state, unpin_state) = (self.state.clone(), self.state.clone());
         let (open_app, unpin_id) = (app.clone(), app.id.clone());
-        let id = SharedString::from(format!("surface-app-{}", app.id));
-        let selector = id.clone();
         let icon = |icon: AssetIcon, size: f32| Icon::new(icon).size(px(size));
         v_flex()
-            .id(id)
-            .debug_selector(move || selector.to_string())
+            .named(format!("surface-app-{}", app.id))
             .h(px(122.0))
             .min_w_0()
             .pt(px(12.0))
@@ -198,7 +195,7 @@ impl Render for AppsPage {
         let width =
             f32::from(window.viewport_size().width) - rail_width(state.surface_prefs.show_labels);
         let columns = if width >= THREE_COLUMNS_FROM_PX { 3 } else { 2 };
-        let (browser_state, retry) = (self.state.clone(), cx.weak_entity());
+        let retry = cx.weak_entity();
         let content = if let Some(error) = &self.error {
             let message = format!("Couldn't load your apps: {error}");
             page_error("surface-apps-error", message, palette, move |cx| {
@@ -214,12 +211,12 @@ impl Render for AppsPage {
                 IconName::Globe,
                 false,
                 palette,
-                move |_, _, cx| {
-                    browser_state.update(cx, |state, cx| {
+                cx.listener(|this, _, _, cx| {
+                    this.state.update(cx, |state, cx| {
                         state.set_window_mode(WorkbenchWindowMode::Agent, cx);
                         state.open_right_pane_lens(RightPaneLens::NewTab, cx);
                     });
-                },
+                }),
             );
             v_flex()
                 .items_start()

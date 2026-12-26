@@ -49,27 +49,23 @@ fn is_bare_verb(tok: &str) -> bool {
 /// backslash UNC sequences (`//`, `\\`) anywhere in a token (including after `=`/`:`/short flags),
 /// and admits a single backslash ONLY on Windows-path verbs between safe path bytes.
 fn args_chars_allowed(rest: &[&str], allow_win_paths: bool) -> bool {
+    let part = |byte: u8| byte.is_ascii_alphanumeric() || b"._-".contains(&byte);
     rest.iter().all(|tok| {
-        if tok.contains("//") || tok.contains("\\\\") {
-            return false;
-        }
-        let bytes = tok.as_bytes();
-        for (idx, &b) in bytes.iter().enumerate() {
-            if b == b'\\' {
-                if !allow_win_paths || idx == 0 || idx + 1 == bytes.len() {
-                    return false;
-                }
-                let prev = bytes[idx - 1];
-                let next = bytes[idx + 1];
-                let prev_ok =
-                    prev.is_ascii_alphanumeric() || matches!(prev, b'.' | b'_' | b'-' | b':');
-                let next_ok = next.is_ascii_alphanumeric() || matches!(next, b'.' | b'_' | b'-');
-                if !prev_ok || !next_ok {
-                    return false;
-                }
+        let mut names = tok.split('\\').peekable();
+        let mut inside = false;
+        while let Some(name) = names.next() {
+            let starts = name.bytes().next().is_some_and(part);
+            let ends = name
+                .bytes()
+                .last()
+                .is_some_and(|byte| part(byte) || byte == b':');
+            let more = names.peek().is_some();
+            if (inside && !starts) || (more && !(allow_win_paths && ends)) {
+                return false;
             }
+            inside = more;
         }
-        true
+        !tok.contains("//")
     })
 }
 

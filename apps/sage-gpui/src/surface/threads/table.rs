@@ -67,7 +67,7 @@ impl TableThread {
     pub(in crate::surface) fn latest_update(
         &self,
         state: &WorkbenchState,
-        details: Option<&ThreadDetails>,
+        details: Option<&Rc<ThreadDetails>>,
     ) -> SharedString {
         let result = || details?.result.clone();
         if let Some(question) = &self.question {

@@ -10,7 +10,7 @@ use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_acp_store::ItemContent;
 
 use super::choice_row::{choice_row, key_badge, reply_pill, tick};
-use super::{InboxCard, form, question};
+use super::{InboxCard, form, question, reply_placeholder};
 use crate::agent::{Summary, render_question_url_row};
 use crate::requests::{ChoiceMark, confirm_badge};
 use crate::surface::now::model::InboxItem;
@@ -258,6 +258,7 @@ impl InboxCard {
 
     fn render_reply(&self, palette: &SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
         let hover = palette.fill_active;
+        let name = reply_placeholder(self.state.read(cx), &self.item, self.reply_goes_to());
         reply_pill(palette)
             .debug_selector(|| "now-reply".to_owned())
             .mt(px(10.0))
@@ -265,6 +266,7 @@ impl InboxCard {
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(&self.reply)
+                        .aria_label(name)
                         .appearance(false)
                         .bordered(false)
                         .small(),

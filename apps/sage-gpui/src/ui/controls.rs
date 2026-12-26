@@ -9,7 +9,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use super::can_disable::{CanDisable, ReadAsDisabled as _};
-use super::keyboard_stop::KeyboardStop as _;
+use super::keyboard_stop::{KeyboardStop as _, Named as _};
 use super::motion::SETTLE;
 use crate::theme::SagePalette;
 
@@ -176,11 +176,8 @@ pub fn action_button(
     } else {
         palette.text_primary
     };
-    let id = id.into();
-    let selector = id.clone();
     h_flex()
-        .id(id)
-        .debug_selector(move || selector.to_string())
+        .named(id)
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(28.0))
@@ -362,11 +359,9 @@ pub fn outlined_button(
     palette: &SagePalette,
 ) -> Stateful<Div> {
     let hover = palette.fill_soft;
-    let (id, label) = (id.into(), label.into());
-    let selector = id.to_string();
+    let label = label.into();
     h_flex()
-        .id(id)
-        .debug_selector(move || selector)
+        .named(id)
         .flex_shrink_0()
         .h(px(32.0))
         .px(px(13.0))

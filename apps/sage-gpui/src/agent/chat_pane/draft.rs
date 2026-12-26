@@ -214,7 +214,6 @@ impl ChatPane {
 
 pub(super) fn render_draft_view(
     props: &DraftViewProps<'_>,
-    state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
     palette: &SagePalette,
     cx: &mut App,
@@ -285,7 +284,7 @@ pub(super) fn render_draft_view(
     };
     let is_in_editor = slot_tag == ChatSlot::Editor.tag();
 
-    let hero_project_pop = render_hero_project_popover(slot_tag, state, composer, palette, cx);
+    let hero_project_pop = render_hero_project_popover(composer, palette, cx);
     let harness_subtitle = if props.harness_label.eq_ignore_ascii_case("no harness") {
         "No harness selected".to_owned()
     } else {

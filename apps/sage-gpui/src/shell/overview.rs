@@ -61,7 +61,6 @@ pub(crate) struct OverviewPanel {
     shown: Shown,
     open_usage: Option<HarnessBrand>,
     thread_chats: Vec<String>,
-    artifacts_of: Option<String>,
     focus: FocusHandle,
     card_focus: FocusHandle,
     focus_before_card: Option<FocusHandle>,
@@ -76,7 +75,6 @@ impl OverviewPanel {
             shown: Shown::new(state.read(cx)),
             open_usage: None,
             thread_chats: Vec::new(),
-            artifacts_of: None,
             focus: cx.focus_handle(),
             card_focus: cx.focus_handle(),
             focus_before_card: None,
@@ -132,15 +130,10 @@ impl OverviewPanel {
 
     fn load_artifacts(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        let chat = (state.active_chat_id.as_ref())
-            .filter(|chat| state.overview_visible() && state.chat_pages.contains_key(*chat));
-        if chat != self.artifacts_of.as_ref() {
-            let is_loaded = chat.is_some();
-            self.artifacts_of = chat.cloned();
-            if is_loaded {
-                self.state
-                    .update(cx, WorkbenchState::sync_overview_db_artifacts_async);
-            }
+        let is_loaded =
+            (state.active_chat_id.as_ref()).is_some_and(|chat| state.chat_pages.contains_key(chat));
+        if is_loaded && state.overview_visible() {
+            (self.state).update(cx, WorkbenchState::sync_overview_db_artifacts_async);
         }
     }
 
@@ -166,7 +159,6 @@ impl OverviewPanel {
                     .truncate(),
             );
         focusable_row("overview-heading", &palette)
-            .debug_selector(|| "overview-heading".into())
             .h(px(OVERVIEW_HEADING_H))
             .px(px(8.0))
             .gap(px(7.0))

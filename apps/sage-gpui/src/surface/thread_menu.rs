@@ -285,6 +285,20 @@ fn set_step(step: &Entity<Step>, next: Step, cx: &mut App) {
     });
 }
 
+pub(super) fn input_to_rename(
+    name: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<InputState> {
+    let whole = 0..name.len();
+    cx.new(|cx| {
+        let mut input = InputState::new(window, cx).default_value(name);
+        input.focus(window, cx);
+        input.set_selected_range(whole, cx);
+        input
+    })
+}
+
 fn rename_step(
     state: &Entity<WorkbenchState>,
     thread: &ListedThread,
@@ -292,13 +306,7 @@ fn rename_step(
     window: &mut Window,
     cx: &mut App,
 ) -> Step {
-    let title = display_chat_title(&thread.title);
-    let whole = 0..title.len();
-    let name = cx.new(|cx| InputState::new(window, cx).default_value(title));
-    name.update(cx, |name, cx| {
-        name.focus(window, cx);
-        name.set_selected_range(whole, cx);
-    });
+    let name = input_to_rename(display_chat_title(&thread.title), window, cx);
     let (state, thread, close) = (state.clone(), thread.clone(), close.clone());
     let _saved = cx.subscribe(&name, move |name, event: &InputEvent, cx| {
         if let InputEvent::PressEnter { .. } = event {
