@@ -30,8 +30,10 @@ impl<'a> AdmittedBindingRecord<'a> {
         Ok(Self { record, agent })
     }
 
-    pub fn binding_id(&self) -> &'static str {
-        self.record.binding_id()
+    pub fn binding_id(&self) -> &str {
+        self.agent
+            .standard_acp()
+            .map_or_else(|| self.record.binding_id(), |binding| binding.binding_id())
     }
 
     pub fn identity(&self) -> BindingIdentity<'_> {

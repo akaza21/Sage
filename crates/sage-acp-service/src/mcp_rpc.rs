@@ -11,9 +11,9 @@ pub(crate) fn decode_tool<Args: DeserializeOwned, Answer: Serialize, Refusal>(
     invalid: impl Fn(String) -> Refusal,
     run: impl FnOnce(Args) -> Result<Answer, Refusal>,
 ) -> Result<Value, Refusal> {
-    let refused = |error| invalid(format!("Invalid arguments: {error}"));
-    let args = serde_json::from_value(args).map_err(refused)?;
-    serde_json::to_value(run(args)?).map_err(refused)
+    let args = serde_json::from_value(args)
+        .map_err(|error| invalid(format!("Invalid arguments: {error}")))?;
+    serde_json::to_value(run(args)?).map_err(|error| invalid(error.to_string()))
 }
 
 /// What one of Sage's local tool servers tells an agent about itself.
