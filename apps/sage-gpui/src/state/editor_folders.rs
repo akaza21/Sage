@@ -10,6 +10,7 @@ mod saving;
 mod side_commands;
 mod sides;
 mod unsaved;
+mod visibility;
 
 pub use self::side_commands::SideCommand;
 use self::sides::EVEN_SHARE;
@@ -17,8 +18,6 @@ pub use self::sides::{EditorSideAt, ShownEditorSide, TabLanding};
 pub use self::unsaved::UnsavedFiles;
 use super::editor_resource_ops::editor_tab_id;
 use super::{Comparison, EditorTab, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
-
-const FOLDERS_WITH_LIVE_VIEWS: usize = 3;
 
 #[derive(Debug, Clone, Default)]
 pub struct EditorSide {
@@ -130,6 +129,7 @@ impl WorkbenchState {
         let previous = std::mem::replace(&mut folders.shown, next);
         if previous.is_some() || outgoing.tabs().next().is_some() {
             folders.parked.push((previous, outgoing));
+            folders.cap_parked();
         }
     }
 
@@ -147,6 +147,7 @@ impl WorkbenchState {
                 self.editor_folders.parked.insert(0, (Some(id), tabs));
             }
         }
+        self.editor_folders.cap_parked();
     }
 
     fn needs_unsaved_park(&self, id: &str) -> bool {
@@ -191,6 +192,7 @@ impl WorkbenchState {
                     }
                 }
                 if added {
+                    state.editor_folders.cap_parked();
                     cx.notify();
                 }
             });
@@ -320,19 +322,9 @@ impl WorkbenchState {
 
     pub(crate) fn editor_tabs_with_live_views(
         &self,
-        unfinished: &HashSet<String>,
+        _unfinished: &HashSet<String>,
     ) -> HashSet<(EditorSideAt, String)> {
-        let parked = &self.editor_folders.parked;
-        let first_recent = parked.len().saturating_sub(FOLDERS_WITH_LIVE_VIEWS);
-        let asleep: HashSet<&str> = parked[..first_recent]
-            .iter()
-            .flat_map(|(_, tabs)| tabs.tabs())
-            .filter(|tab| !tab.is_unsaved() && !matches!(tab.kind, EditorTabKind::Settings))
-            .map(|tab| tab.id.as_str())
-            .filter(|tab_id| !unfinished.contains(*tab_id))
-            .collect();
         self.every_editor_tab_by_side()
-            .filter(|(_, tab)| !asleep.contains(tab.id.as_str()))
             .map(|(at, tab)| (at, tab.id.clone()))
             .collect()
     }
