@@ -1,6 +1,7 @@
 use sage_acp_core::MessageFields;
 use serde_json::Value;
 
+use super::THINKING_LEVELS;
 use crate::{
     decode::{
         MODEL_BYTES, MODEL_ENTRIES, MODEL_NAME_BYTES, bounded_string, first_field, opaque_id,
@@ -15,15 +16,11 @@ pub(crate) fn parse_models(value: &Value) -> Result<Vec<ModelSummary>, AdapterEr
     let mut total = 0_usize;
     for model in models.iter().take(MODEL_ENTRIES) {
         let parsed = parse_model(model)?;
-        let entry_bytes = parsed
-            .provider
-            .len()
-            .saturating_add(parsed.id.len())
-            .saturating_add(parsed.name.len());
-        if total.saturating_add(entry_bytes) > MODEL_BYTES {
+        let entry_bytes = parsed.provider.len() + parsed.id.len() + parsed.name.len();
+        total += entry_bytes;
+        if total > MODEL_BYTES {
             break;
         }
-        total = total.saturating_add(entry_bytes);
         admitted.push(parsed);
     }
     Ok(admitted)
@@ -58,19 +55,11 @@ fn supported_thinking_levels(reasoning: bool, map: Option<&Value>) -> Option<Vec
     if !reasoning {
         return None;
     }
-    const EXTENDED: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-    let map_obj = map.and_then(Value::as_object);
-    let levels: Vec<String> = EXTENDED
+    let levels: Vec<String> = THINKING_LEVELS
         .into_iter()
-        .filter(|level| {
-            let mapped = map_obj.and_then(|m| m.get(*level));
-            if matches!(mapped, Some(Value::Null)) {
-                return false;
-            }
-            if matches!(*level, "xhigh" | "max") {
-                return mapped.is_some();
-            }
-            true
+        .filter(|level| match map.and_then(|map| map.get(*level)) {
+            Some(mapped) => !mapped.is_null(),
+            None => !matches!(*level, "xhigh" | "max"),
         })
         .map(str::to_owned)
         .collect();

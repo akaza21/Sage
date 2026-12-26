@@ -89,12 +89,11 @@ fn with_builtins(value: &Value) -> Result<Vec<AvailableCommand>, AdapterRuntimeE
         )?,
     ];
     let listed = value.as_array().or_frame()?;
-    let commands = builtins
+    builtins
         .into_iter()
         .map(Ok)
         .chain(listed.iter().map(command))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(commands)
+        .collect()
 }
 
 impl PiRuntime {
@@ -154,13 +153,11 @@ impl PiRuntime {
             (Some(SessionAction::Review { .. }), _) => {
                 return Err(AdapterRuntimeError::UnsupportedCommand);
             }
-            (None, Some((CommandDispatch::Builtin, COMPACT, ""))) => {
-                (Request::Compact, Value::Null)
+            (None, Some((CommandDispatch::Builtin, COMPACT, instructions))) => {
+                let given = !instructions.is_empty();
+                let fields = given.then(|| json!({"customInstructions": instructions}));
+                (Request::Compact, fields.unwrap_or_default())
             }
-            (None, Some((CommandDispatch::Builtin, COMPACT, instructions))) => (
-                Request::Compact,
-                json!({"customInstructions": instructions}),
-            ),
             (None, _) => (Request::Prompt, prompt_fields(prompt)?),
         };
         let command = command_turn || request == Request::Compact;

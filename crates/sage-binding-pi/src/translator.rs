@@ -231,9 +231,8 @@ fn validate_id(field: &'static str, value: &str) -> Result<(), AdapterError> {
     validate_opaque_text(value, EXTERNAL_ID_BYTES).map_err(|_| AdapterError::Limit(field))
 }
 
+const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 pub(crate) fn valid_thinking_level(level: &str) -> bool {
-    matches!(
-        level,
-        "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-    )
+    THINKING_LEVELS.contains(&level)
 }

@@ -1,6 +1,8 @@
 use super::PiRuntime;
 use crate::AdapterError;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, OrAdapterError};
+use sage_acp_core::{
+    AdapterEvent, AdapterRuntimeError, FormattedError, OrAdapterError, format_provider_error,
+};
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{ErrorKind, NormalizedPayload},
@@ -14,15 +16,13 @@ impl PiRuntime {
         &self,
         message: Option<String>,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        let formatted = message.as_deref().map(sage_acp_core::format_provider_error);
-        let (reason, headline, remediation) = match (message, formatted) {
-            (Some(raw), Some(fmt)) => {
-                let structured = fmt.had_raw_json || fmt.http_status.is_some();
-                let headline = if structured { fmt.headline } else { raw };
-                let remediation = structured.then_some(fmt.remediation).flatten();
-                (fmt.reason, Some(headline), remediation)
+        let (reason, headline, remediation) = match message {
+            Some(raw) => {
+                let (headline, error) = explained(raw);
+                let remediation = structured(&error).then_some(error.remediation).flatten();
+                (error.reason, Some(headline), remediation)
             }
-            (raw, _) => (TurnTerminalReason::Other, raw, None),
+            None => (TurnTerminalReason::Other, None, None),
         };
         Ok(AdapterEvent::TerminalReason {
             id: self.turn_identity()?,
@@ -46,12 +46,7 @@ impl PiRuntime {
         let text = if message.trim().is_empty() {
             String::new()
         } else {
-            let formatted = sage_acp_core::format_provider_error(&message);
-            if formatted.had_raw_json || formatted.http_status.is_some() {
-                formatted.headline
-            } else {
-                message
-            }
+            explained(message).0
         };
         let code = match max_attempts {
             Some(maximum) => format!("{ATTEMPT_FAILURE_CODE} (attempt {attempt}/{maximum})"),
@@ -77,7 +72,7 @@ impl PiRuntime {
         message: Option<String>,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
         let raw = message.unwrap_or_else(|| "Pi RPC command failed".into());
-        let formatted = sage_acp_core::format_provider_error(&raw);
+        let formatted = format_provider_error(&raw);
         Ok(AdapterEvent::Error(NormalizedPayload::Error {
             kind: None,
             code: SafeText::new("errorCode", code).or_frame()?,
@@ -86,6 +81,20 @@ impl PiRuntime {
             reason: None,
         }))
     }
+}
+
+fn structured(error: &FormattedError) -> bool {
+    error.had_raw_json || error.http_status.is_some()
+}
+
+fn explained(raw: String) -> (String, FormattedError) {
+    let error = format_provider_error(&raw);
+    let headline = if structured(&error) {
+        error.headline.clone()
+    } else {
+        raw
+    };
+    (headline, error)
 }
 
 impl From<AdapterError> for AdapterRuntimeError {

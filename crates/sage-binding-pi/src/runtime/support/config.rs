@@ -1,12 +1,14 @@
 use super::super::{PiRuntime, ThinkingRequest};
-use super::identity::model_key;
 use crate::Request;
 use sage_acp_core::{AdapterEgress, AdapterRuntimeError, HarnessAdapter, OrAdapterError};
-use sage_acp_protocol::session_config::{ConfigIntent, ConfigMutation, ConfigValue};
-use serde_json::json;
+use sage_acp_protocol::{
+    contract::BoundedVec,
+    session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigValue, SessionConfig},
+};
+use serde_json::{Value, json};
 
 const MODEL: &str = "pi.model";
-const THINKING: &str = "pi.thinking";
+pub(crate) const THINKING: &str = "pi.thinking";
 const AUTO_COMPACTION: &str = "pi.autoCompaction";
 
 impl PiRuntime {
@@ -55,19 +57,13 @@ impl PiRuntime {
             .or_operation()?;
         match (config_id.as_str(), value) {
             (MODEL, ConfigValue::Select { value }) => {
-                let model = self
-                    .available_models
-                    .iter()
-                    .find(|model| model_key(model).ok().as_deref() == Some(value.as_str()))
-                    .or_operation()?;
+                let model = self.listed_model(value.as_str()).or_operation()?;
                 let asked = (model.provider.clone(), model.id.clone());
                 if asked.0.is_empty() {
                     return Err(AdapterRuntimeError::Frame);
                 }
-                let egress = self.send(
-                    Request::SetModel,
-                    json!({"provider": asked.0, "modelId": asked.1}),
-                )?;
+                let fields = json!({"provider": asked.0, "modelId": asked.1});
+                let egress = self.send(Request::SetModel, fields)?;
                 self.model_request = Some(asked);
                 self.model_disagreed = false;
                 Ok(egress)
@@ -84,88 +80,58 @@ impl PiRuntime {
         }
     }
 
-    pub(in crate::runtime) fn model_session_config(
-        &self,
-    ) -> Option<sage_acp_protocol::session_config::SessionConfig> {
+    pub(in crate::runtime) fn model_session_config(&self) -> Option<SessionConfig> {
         if !self.initialized || self.available_models.is_empty() {
             return None;
         }
         let current = self.current_model.as_ref()?;
-        let options = self
-            .available_models
-            .iter()
-            .map(|model| {
-                let value = model_key(model).ok()?;
-                let name = if model.name.len() <= 4096 {
-                    &model.name
-                } else {
-                    &model.id
-                };
-                Some(json!({"value":value,"name":name}))
-            })
+        let models = self.available_models.iter();
+        let models = models
+            .map(|model| Some(json!({"value": model.key()?, "name": model.label(4096)})))
             .collect::<Option<Vec<_>>>()?;
-        let mut config_options = vec![json!({
-            "id":MODEL,
-            "name":"Model",
-            "category":"model",
-            "type":"select",
-            "currentValue":current,
-            "options":options
-        })];
-        let mut thinking_reported = false;
-        if let Some(thinking) = self.current_thinking.as_ref().filter(|thinking| {
-            self.available_thinking
-                .iter()
-                .any(|level| level == *thinking)
-        }) {
-            let options = self
-                .available_thinking
-                .iter()
-                .map(|level| json!({"value":level,"name":level}))
-                .collect::<Vec<_>>();
-            config_options.push(json!({
-                "id":THINKING,
-                "name":"Thinking",
-                "category":"effort",
-                "type":"select",
-                "currentValue":thinking,
-                "options":options
-            }));
-            thinking_reported = true;
-        }
-
-        if let Some(enabled) = self.auto_compaction {
-            config_options.push(json!({
-                "id":AUTO_COMPACTION,
-                "name":"Auto-compact",
-                "description":"Summarize older context when it is nearly full",
-                "type":"boolean",
-                "currentValue":enabled
-            }));
-        }
-        let mut config = sage_acp_protocol::session_config::SessionConfig::from_wire(
-            &json!({"configOptions":config_options}),
-            true,
-        )
-        .ok()?;
-        let current_supports_thinking = self.available_models.iter().any(|model| {
-            model_key(model).ok().as_deref() == Some(current.as_str())
-                && model.effort_levels.is_some()
-        });
-        if !thinking_reported
-            && !self.thinking_hydration_failed
-            && (self.refresh_thinking_after_model
-                || self.thinking_request.is_some()
-                || current_supports_thinking)
-            && let (Ok(id), Ok(cat)) = (
-                sage_acp_protocol::session_config::ConfigId::new("configId", THINKING),
-                sage_acp_protocol::session_config::ConfigId::new("configId", "effort"),
-            )
-        {
+        let thinking = self
+            .current_thinking
+            .as_ref()
+            .filter(|level| self.available_thinking.contains(level))
+            .map(|level| thinking_select(&self.available_thinking, level));
+        let hydrating = self.refresh_thinking_after_model
+            || self.thinking_request.is_some()
+            || (self.current_model()).is_some_and(|model| model.effort_levels.is_some());
+        let unreported = thinking.is_none() && !self.thinking_hydration_failed && hydrating;
+        let mut options = vec![select(MODEL, "Model", "model", current, models)];
+        options.extend(thinking);
+        options.extend(self.auto_compaction.map(|enabled| {
+            json!({
+                "id": AUTO_COMPACTION,
+                "name": "Auto-compact",
+                "description": "Summarize older context when it is nearly full",
+                "type": "boolean",
+                "currentValue": enabled
+            })
+        }));
+        let mut config = SessionConfig::from_wire(&json!({"configOptions": options}), true).ok()?;
+        if unreported {
+            let ids = [THINKING, "effort"].map(|id| ConfigId::new("configId", id).ok());
             config.unreported =
-                sage_acp_protocol::contract::BoundedVec::new("unreported", vec![id, cat])
-                    .unwrap_or_default();
+                BoundedVec::new("unreported", ids.into_iter().flatten().collect()).ok()?;
         }
         Some(config)
     }
+}
+
+fn select(id: &str, name: &str, category: &str, current: &str, options: Vec<Value>) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "category": category,
+        "type": "select",
+        "currentValue": current,
+        "options": options
+    })
+}
+
+pub(crate) fn thinking_select(levels: &[String], current: &str) -> Value {
+    let options = levels.iter();
+    let options = options.map(|level| json!({"value": level, "name": level}));
+    select(THINKING, "Thinking", "effort", current, options.collect())
 }

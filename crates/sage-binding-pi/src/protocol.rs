@@ -110,6 +110,29 @@ pub(crate) struct ModelSummary {
     pub effort_levels: Option<Vec<String>>,
 }
 
+impl ModelSummary {
+    pub(crate) fn key(&self) -> Option<String> {
+        let key = if self.provider.is_empty() {
+            self.id.clone()
+        } else {
+            format!("{}:{}", self.provider, self.id)
+        };
+        (!key.is_empty() && key.len() <= 512).then_some(key)
+    }
+
+    pub(crate) fn is(&self, key: &str) -> bool {
+        self.key().as_deref() == Some(key)
+    }
+
+    pub(crate) fn label(&self, limit: usize) -> &str {
+        if self.name.len() <= limit {
+            &self.name
+        } else {
+            &self.id
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StateSnapshot {
     pub model: Option<ModelSummary>,

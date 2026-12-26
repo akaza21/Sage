@@ -20,7 +20,7 @@ mod support;
 
 pub(crate) use launch::PiLaunch;
 use request_types::{DenyIntent, DenyStage, Reservation, ThinkingRequest};
-pub(crate) use support::ui_response;
+pub(crate) use support::{thinking_select, ui_response};
 
 pub(super) struct TurnIntent {
     external_id: ExternalId,

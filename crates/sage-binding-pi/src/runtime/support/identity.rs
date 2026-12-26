@@ -38,12 +38,12 @@ impl PiRuntime {
         }
     }
 
-    pub(super) fn current_context_window(&self) -> Option<u32> {
-        let current = self.current_model.as_deref()?;
-        self.available_models
-            .iter()
-            .find(|model| model_key(model).is_ok_and(|key| key == current))?
-            .context_window
+    pub(super) fn listed_model(&self, key: &str) -> Option<&ModelSummary> {
+        self.available_models.iter().find(|model| model.is(key))
+    }
+
+    pub(super) fn current_model(&self) -> Option<&ModelSummary> {
+        self.listed_model(self.current_model.as_deref()?)
     }
 
     pub(super) fn turn_identity(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
@@ -125,18 +125,14 @@ impl PiRuntime {
     }
 
     pub(super) fn is_edit_tool(&self, external_id: &str) -> bool {
-        self.active_turn
-            .as_ref()
-            .and_then(|turn| turn.tools.get(external_id))
-            .is_some_and(|payload| {
-                matches!(
-                    payload,
-                    NormalizedPayload::ToolCall {
-                        category: ToolCategory::Edit,
-                        ..
-                    }
-                )
+        let turn = self.active_turn.as_ref();
+        matches!(
+            turn.and_then(|turn| turn.tools.get(external_id)),
+            Some(NormalizedPayload::ToolCall {
+                category: ToolCategory::Edit,
+                ..
             })
+        )
     }
 
     pub(super) fn update_tool(
@@ -145,14 +141,8 @@ impl PiRuntime {
         output: Option<String>,
         terminal: bool,
     ) -> Result<NormalizedPayload, AdapterRuntimeError> {
-        let mut payload = self
-            .active_turn
-            .as_ref()
-            .or_operation()?
-            .tools
-            .get(external_id)
-            .cloned()
-            .or_operation()?;
+        let turn = self.active_turn.as_ref().or_operation()?;
+        let mut payload = turn.tools.get(external_id).cloned().or_operation()?;
         if let NormalizedPayload::ToolCall { output_summary, .. } = &mut payload {
             *output_summary = output
                 .map(|output| {
@@ -167,46 +157,27 @@ impl PiRuntime {
 }
 
 pub(super) fn model_event(
-    models: Vec<ModelSummary>,
+    models: &[ModelSummary],
     current: Option<&str>,
 ) -> Result<AdapterEvent, AdapterRuntimeError> {
     if models.len() > LIMITS.wire.models_or_config_entries as usize {
         return Err(AdapterRuntimeError::BatchCount);
     }
-    let mut bytes = 0_usize;
-    for (index, model) in models.iter().enumerate() {
-        let id = model_key(model)?;
-        let name = if model.name.len() <= 512 {
-            &model.name
-        } else {
-            &model.id
-        };
-        bytes = bytes
-            .checked_add(id.len())
-            .and_then(|value| value.checked_add(name.len()))
-            .or_batch_bytes()?;
+    let mut bytes = 0;
+    let mut output: Vec<AdapterModel> = Vec::with_capacity(models.len());
+    for model in models {
+        let id = model.key().or_frame()?;
+        let name = model.label(512);
+        bytes += id.len() + name.len();
         if bytes > LIMITS.wire.models_or_config_bytes as usize
-            || models[..index]
-                .iter()
-                .any(|other| model_key(other).ok().as_deref() == Some(&id))
+            || output.iter().any(|other| other.id.as_str() == id)
         {
             return Err(AdapterRuntimeError::BatchBytes);
         }
-    }
-    let mut output = Vec::new();
-    output.try_reserve_exact(models.len()).or_batch_bytes()?;
-    for model in models {
-        let id = model_key(&model)?;
-        let is_default = current == Some(id.as_str());
-        let name = if model.name.len() <= 512 {
-            model.name
-        } else {
-            model.id.clone()
-        };
         output.push(AdapterModel {
+            is_default: current == Some(id.as_str()),
             id: RequiredText::new("modelId", id).or_frame()?,
             name: RequiredText::new("modelName", name).or_frame()?,
-            is_default,
         });
     }
     Ok(AdapterEvent::Models {
@@ -243,16 +214,4 @@ pub(super) fn parse_mcp_tool(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix("mcp__")?;
     let (server, tool) = rest.split_once("__")?;
     (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
-}
-
-pub(super) fn model_key(model: &ModelSummary) -> Result<String, AdapterRuntimeError> {
-    let key = if model.provider.is_empty() {
-        model.id.clone()
-    } else {
-        format!("{}:{}", model.provider, model.id)
-    };
-    if key.is_empty() || key.len() > 512 {
-        return Err(AdapterRuntimeError::Frame);
-    }
-    Ok(key)
 }

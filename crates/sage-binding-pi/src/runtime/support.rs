@@ -21,6 +21,7 @@ mod capabilities;
 mod chrome;
 mod commands;
 mod config;
+pub(crate) use config::{THINKING, thinking_select};
 mod config_reply;
 mod delivery;
 mod dialog;
@@ -203,7 +204,7 @@ impl PiRuntime {
                 payload: NormalizedPayload::Usage {
                     input_tokens,
                     output_tokens,
-                    context_window: self.current_context_window(),
+                    context_window: self.current_model().and_then(|model| model.context_window),
                 },
             },
             AdapterOutput::Spend(spend) => AdapterEvent::TurnSpend {

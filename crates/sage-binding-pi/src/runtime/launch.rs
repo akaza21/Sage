@@ -31,11 +31,11 @@ impl PiRuntime {
 impl LaunchableRuntime for PiRuntime {
     fn bind_activation(&mut self, mode: &ActivationMode) {
         let model = match mode {
-            ActivationMode::New { model, .. } => model.as_ref().map(|id| id.as_str()),
+            ActivationMode::New { model, .. } => model.as_ref(),
             _ => None,
         };
         if let Some(launch) = self.launch.as_mut() {
-            launch.bind_launch_model(model);
+            launch.bind_launch_model(model.map(|id| id.as_str()));
         }
     }
 
@@ -44,7 +44,7 @@ impl LaunchableRuntime for PiRuntime {
             ConfigMutation::Option {
                 config_id,
                 value: ConfigValue::Select { value },
-            } if config_id.as_str() == "pi.thinking"
+            } if config_id.as_str() == super::support::THINKING
                 && crate::translator::valid_thinking_level(value.as_str()) =>
             {
                 Some(value.as_str())

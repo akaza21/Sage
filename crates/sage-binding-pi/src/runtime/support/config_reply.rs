@@ -1,7 +1,8 @@
-use super::{
-    AdapterEgress, AdapterEvent, AdapterRuntimeError, PiRuntime, Step, identity::model_key,
-};
+use super::{AdapterEgress, AdapterEvent, AdapterRuntimeError, PiRuntime, Step};
 use crate::{ModelSummary, Request, StateSnapshot};
+use sage_acp_core::OrAdapterError;
+use sage_acp_protocol::contract::RequiredText;
+use std::path::Path;
 
 impl PiRuntime {
     pub(in crate::runtime) fn hydrate_thinking_config(&mut self) -> Option<AdapterEgress> {
@@ -33,18 +34,16 @@ impl PiRuntime {
         &mut self,
         state: StateSnapshot,
     ) -> Result<Step, AdapterRuntimeError> {
-        self.current_model = state.model.as_ref().map(model_key).transpose()?;
+        self.current_model = state
+            .model
+            .map(|model| model.key().or_frame())
+            .transpose()?;
         self.current_thinking = state.thinking_level;
         self.auto_compaction = state.auto_compaction;
 
-        self.session_file = state.session_file.as_deref().and_then(|file| {
-            sage_acp_protocol::contract::RequiredText::new("sessionFile", file).ok()
-        });
-        self.session_dir = state
-            .session_file
-            .as_deref()
-            .and_then(|file| std::path::Path::new(file).parent())
-            .map(std::path::Path::to_path_buf);
+        let file = state.session_file.as_deref();
+        self.session_file = file.and_then(|file| RequiredText::new("sessionFile", file).ok());
+        self.session_dir = file.and_then(|file| Some(Path::new(file).parent()?.to_path_buf()));
         Ok((
             self.initialized.then_some(AdapterEvent::IgnoredDuplicate),
             self.begin_thinking_discovery()?,
@@ -67,14 +66,8 @@ impl PiRuntime {
         &mut self,
         model: ModelSummary,
     ) -> Result<Step, AdapterRuntimeError> {
-        let selected = model_key(&model)?;
-        if !self
-            .available_models
-            .iter()
-            .any(|candidate| model_key(candidate).ok().as_deref() == Some(selected.as_str()))
-        {
-            return Err(AdapterRuntimeError::Frame);
-        }
+        let selected = model.key().or_frame()?;
+        self.listed_model(&selected).or_frame()?;
         self.current_model = Some(selected);
         self.current_thinking = None;
         self.available_thinking.clear();
@@ -106,11 +99,7 @@ impl PiRuntime {
         &mut self,
         level: String,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        if !self
-            .available_thinking
-            .iter()
-            .any(|available| available == &level)
-        {
+        if !self.available_thinking.contains(&level) {
             return Err(AdapterRuntimeError::Frame);
         }
         self.current_thinking = Some(level);

@@ -1,6 +1,7 @@
 use super::super::PiRuntime;
 use crate::bridge::install;
-use sage_acp_core::{AdapterBatch, AdapterRuntimeError, MessageFields};
+
+use sage_acp_core::{AdapterBatch, AdapterRuntimeError, MessageFields, OrAdapterError};
 use serde::Deserialize;
 
 const STATUS_BYTES: usize = 1024;
@@ -99,7 +100,7 @@ impl PiRuntime {
             self.configuration_dirty = true;
             return Ok(None);
         };
-        if self.current_model.as_deref() != Some(super::identity::model_key(&model)?.as_str()) {
+        if self.current_model != Some(model.key().or_frame()?) {
             let (_, egress) = self.model_selected(model)?;
             return Ok(egress);
         }
