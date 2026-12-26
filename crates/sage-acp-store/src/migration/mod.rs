@@ -1,51 +1,25 @@
-pub(crate) mod agent_file_writes;
 pub(crate) mod backup;
 pub(crate) mod build_intent;
-pub(crate) mod catalog_capabilities;
-pub(crate) mod chat_project_move_guard;
-pub(crate) mod child_thread_states;
-pub(crate) mod config_choices;
-pub(crate) mod delegation_and_limits;
-pub(crate) mod delegation_delivery;
 pub(crate) mod file_artifact;
 pub(crate) mod fingerprint;
-pub(crate) mod fork_rebind_identity_guard;
 pub(crate) mod identity;
-pub(crate) mod imported_history;
-pub(crate) mod item_updated_index;
 pub(crate) mod legacy;
 pub(crate) mod legacy_events;
 pub(crate) mod legacy_project;
 pub(crate) mod limits;
 pub(crate) mod manifest;
-pub(crate) mod notifications;
 pub(crate) mod opened;
-pub(crate) mod operation_terminal_index;
 pub(crate) mod paths;
 pub(crate) mod platform;
 pub(crate) mod platform_anchor;
-pub(crate) mod post_v18;
-pub(crate) mod private_projects;
 pub(crate) mod probe;
 pub(crate) mod publish;
 pub(crate) mod schema_upgrade;
-pub(crate) mod session_capabilities;
-pub(crate) mod session_facts_turn_index;
-pub(crate) mod session_resume_link;
-pub(crate) mod session_scope;
-pub(crate) mod sign_in_evidence_indexes;
 pub(crate) mod stage_owner;
-pub(crate) mod step;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod test_failpoint;
-pub(crate) mod title_provenance;
-pub(crate) mod title_source;
 pub(crate) mod tool_result_fold;
-pub(crate) mod turn_app_closed_reason;
-pub(crate) mod turn_undo_intent_indexes;
-pub(crate) mod turn_usage_limit_reset;
 pub(crate) mod v18_backup;
-pub(crate) mod workspace_changes;
 
 use sage_core::files::sync_parent;
 use sage_db::error::SqliteResultExt;
@@ -65,23 +39,8 @@ use self::{
     paths::MigrationPaths,
     platform::{MigrationLock, sync_file},
     publish::recover_or_publish,
-    schema_upgrade::{apply_through_v18, build_fresh_v18, upgrade_current_through_v9},
+    schema_upgrade::{LATEST_VERSION, upgrade},
 };
-
-const INITIAL: &str = include_str!("../../migrations/001_initial.sql");
-const V2: &str = include_str!("../../migrations/002_diff_tabs.sql");
-const V3: &str = include_str!("../../migrations/003_editor_buffers.sql");
-const V6: &str = include_str!("../../migrations/006_resource_trash_intents.sql");
-const V7: &str = include_str!("../../migrations/007_acp_activation_abort.sql");
-const V8: &str = include_str!("../../migrations/008_permission_decisions.sql");
-const V9: &str = include_str!("../../migrations/009_cancelled_permissions.sql");
-const V10: &str = include_str!("../../migrations/010_acp_file_change_snapshots.sql");
-const V11: &str = include_str!("../../migrations/011_turn_usage_snapshots.sql");
-const V12: &str = include_str!("../../migrations/012_browser_tabs.sql");
-const V13: &str = include_str!("../../migrations/013_chat_queued_prompts.sql");
-const V14: &str = include_str!("../../migrations/014_chat_image_artifacts.sql");
-const V15: &str = include_str!("../../migrations/015_acp_child_thread_bindings.sql");
-const V16: &str = include_str!("../../migrations/016_acp_child_thread_transcripts.sql");
 
 pub fn open_or_migrate(path: &Path) -> AppResult<OpenedDatabase> {
     let mut opened = open_through_v18(path)?;
@@ -92,14 +51,14 @@ pub fn open_or_migrate(path: &Path) -> AppResult<OpenedDatabase> {
         .as_ref()
         .map(|paths| MigrationLock::acquire(paths.parent()))
         .transpose()?;
-    post_v18::apply(&mut opened.connection)?;
+    upgrade(&mut opened.connection, LATEST_VERSION)?;
     Ok(opened)
 }
 
 fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
     if path == Path::new(":memory:") {
         let mut connection = Connection::open_in_memory().db()?;
-        build_fresh_v18(&mut connection)?;
+        upgrade(&mut connection, 18)?;
         return Ok(OpenedDatabase {
             connection,
             live_path_anchor: LivePathAnchor { _anchor: None },
@@ -148,7 +107,7 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
                 platform::create_sqlite_stage(path)?
             };
             let mut connection = Connection::open(path).db()?;
-            build_fresh_v18(&mut connection)?;
+            upgrade(&mut connection, 18)?;
             verify_current(&connection)?;
             anchor.verify_path(path)?;
             Ok(opened_database(connection, anchor))
@@ -163,19 +122,13 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
             if fingerprint::classify_connection(&connection)? != source_schema {
                 return invalid("current SQLite path changed before its anchored open");
             }
-            let needs_full_integrity =
-                had_wal || source_schema != fingerprint::CURRENT_SCHEMA_CLASS;
+            let needs_full_integrity = had_wal || source_schema != SchemaClass::CURRENT;
             verify_current_with_integrity(&connection, needs_full_integrity)?;
             anchor.verify_path(path)?;
             Ok(opened_database(connection, anchor))
         }
-        class if class.has_reached(SchemaClass::CurrentV5) => {
-            upgrade_current_through_v9(&paths, class)
-        }
         class if class.is_legacy() => migrate_replacement(&paths),
-        _ => Err(AppError::InvalidRequest(
-            "database schema is not admitted for migration".into(),
-        )),
+        class => upgrade_in_place(&paths, class),
     }
 }
 
@@ -191,6 +144,28 @@ fn migrate_replacement(paths: &MigrationPaths) -> AppResult<OpenedDatabase> {
     let anchor = platform::anchor_existing_sqlite(&paths.live, true)?;
     let connection = Connection::open(&paths.live).db()?;
     verify_current(&connection)?;
+    anchor.verify_path(&paths.live)?;
+    Ok(opened_database(connection, anchor))
+}
+
+fn upgrade_in_place(
+    paths: &MigrationPaths,
+    source_schema: SchemaClass,
+) -> AppResult<OpenedDatabase> {
+    let verified_backup = if source_schema.version() >= 16 {
+        v18_backup::ensure_for_v18_source(paths, source_schema)?
+    } else {
+        ensure(paths)?
+    };
+    let anchor = platform::anchor_existing_sqlite(&paths.live, true)?;
+    if probe::classify_live(paths)? != source_schema {
+        return invalid("current SQLite path changed before its anchored upgrade");
+    }
+    let mut connection = Connection::open(&paths.live).db()?;
+    if database_fingerprint(&connection)? != verified_backup.source.database {
+        return invalid("current source changed after original-schema backup publication");
+    }
+    upgrade(&mut connection, 18)?;
     anchor.verify_path(&paths.live)?;
     Ok(opened_database(connection, anchor))
 }
@@ -245,7 +220,7 @@ fn build_replacement(
         .run_to_completion(256, Duration::ZERO, None)
         .db()?;
     drop(source);
-    apply_through_v18(&mut destination)?;
+    upgrade(&mut destination, 18)?;
     verify_current(&destination)?;
     destination.close().map_err(|(_, error)| error).db()?;
     anchor.verify_path(&paths.replacement_stage)?;
@@ -369,7 +344,7 @@ fn reject_partial_backup_publication(paths: &MigrationPaths) -> AppResult<Option
     Ok(None)
 }
 
-fn invalid<T>(message: &str) -> AppResult<T> {
+pub(crate) fn invalid<T>(message: &str) -> AppResult<T> {
     Err(AppError::InvalidRequest(message.into()))
 }
 

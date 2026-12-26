@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use rusqlite::{Transaction, params};
 use sage_db::error::SqliteResultExt;
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
 use super::{
     identity::legacy_binding_digest,
+    invalid,
     legacy_events::{LegacySession, convert_session_events},
     limits::{BYTES_PER_PAGE, ROWS_PER_PAGE},
 };
@@ -24,7 +25,7 @@ struct LegacyTab {
     updated_at: i64,
 }
 
-pub(super) fn convert(transaction: &Transaction<'_>, applied_at: i64) -> AppResult<()> {
+pub(super) fn convert(transaction: &Transaction<'_>) -> AppResult<()> {
     transaction
         .execute_batch(
             "ALTER TABLE session_events RENAME TO legacy_session_events_v4;
@@ -40,15 +41,7 @@ pub(super) fn convert(transaction: &Transaction<'_>, applied_at: i64) -> AppResu
             "DROP TABLE legacy_session_events_v4;
          DROP TABLE legacy_agent_sessions_v4;",
         )
-        .db()?;
-    transaction
-        .execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (5, ?1)",
-            [applied_at],
-        )
-        .db()?;
-    transaction.pragma_update(None, "user_version", 5).db()?;
-    Ok(())
+        .db()
 }
 
 fn convert_tabs(transaction: &Transaction<'_>) -> AppResult<HashMap<String, String>> {
@@ -333,8 +326,4 @@ fn session_metadata_bytes(session: &LegacySession) -> usize {
         + session.harness_version.as_ref().map_or(0, String::len)
         + session.model_id.as_ref().map_or(0, String::len)
         + session.external_session_id.as_ref().map_or(0, String::len)
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }

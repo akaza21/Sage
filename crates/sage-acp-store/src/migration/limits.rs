@@ -87,7 +87,7 @@ pub(super) fn preflight_original_schema(
 ) -> AppResult<()> {
     if schema.is_legacy() {
         preflight(connection, live)?;
-    } else if schema == SchemaClass::CurrentV10LegacySessionEvents {
+    } else if schema == SchemaClass::V10LegacySessionEvents {
         verify_file_envelope(live)?;
         let has_events: bool = connection
             .query_row(
@@ -101,7 +101,7 @@ pub(super) fn preflight_original_schema(
                 "historical v10 session events must be empty before migration".into(),
             ));
         }
-    } else if schema.has_reached(SchemaClass::CurrentV5) && !schema.is_v18_or_later() {
+    } else if schema.requires_retained_backup() {
         verify_file_envelope(live)?;
     } else {
         return Err(AppError::InvalidRequest(

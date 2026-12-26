@@ -3,6 +3,7 @@ use std::path::Path;
 use sage_core::error::{AppError, AppResult};
 
 use super::{
+    invalid,
     manifest::{StageOwner, read, write_stage},
     platform::{
         SqlitePathAnchor, anchor_existing_sqlite, create_sqlite_stage, delete_file_with_identity,
@@ -159,8 +160,4 @@ fn file_name(path: &Path) -> AppResult<&str> {
     path.file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| AppError::InvalidRequest("stage filename is not UTF-8".into()))
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }

@@ -5,6 +5,7 @@ use sage_core::error::{AppError, AppResult};
 use super::{
     backup::{VerifiedBackup, load_retained_pair},
     fingerprint::{database_fingerprint, file_fingerprint, open_read_only},
+    invalid,
     manifest::{ReplacementBuildIntent, ReplacementManifest, read, write_stage},
     paths::MigrationPaths,
     stage_owner,
@@ -145,8 +146,4 @@ fn file_name(path: &Path) -> AppResult<&str> {
     path.file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| AppError::InvalidRequest("migration artifact filename is not UTF-8".into()))
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }

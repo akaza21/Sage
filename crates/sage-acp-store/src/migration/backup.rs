@@ -13,6 +13,7 @@ use super::{
         DatabaseFingerprint, classify_connection, database_fingerprint, file_fingerprint,
         open_read_only,
     },
+    invalid,
     limits::{MIGRATION_FREE_BYTES, TEMP_SQLITE_BYTES, preflight_original_schema},
     manifest::{BackupBuildIntent, BackupManifest, BackupSource, read, write_stage},
     paths::MigrationPaths,
@@ -403,10 +404,6 @@ pub(super) fn verify_sqlite(connection: &Connection) -> AppResult<()> {
         return invalid("SQLite foreign_key_check failed");
     }
     Ok(())
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }
 
 use rusqlite::OptionalExtension;

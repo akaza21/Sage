@@ -11,6 +11,8 @@ use crate::persisted_limits::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BY
 use sage_project::{RootRecord, conservative_overlap_key};
 use sage_workspace::validate_contract_path;
 
+use super::invalid;
+
 const PROJECT_BYTES: i64 = 2 * 1024 * 1024;
 const ROOT_BYTES: i64 = 16 * 1024 * 1024;
 const TAB_BYTES: i64 = 64 * 1024 * 1024;
@@ -88,7 +90,7 @@ pub(super) fn preflight(connection: &Connection) -> AppResult<()> {
 }
 
 fn validate_v4_ownership(connection: &Connection) -> AppResult<()> {
-    let invalid: bool = connection
+    let corrupt: bool = connection
         .query_row(
             "SELECT EXISTS(
            SELECT 1 FROM project_roots r LEFT JOIN projects p ON p.id=r.project_id
@@ -108,8 +110,8 @@ fn validate_v4_ownership(connection: &Connection) -> AppResult<()> {
             |row| row.get(0),
         )
         .db()?;
-    if invalid {
-        return invalid_request("legacy project/resource ownership metadata is corrupt");
+    if corrupt {
+        return invalid("legacy project/resource ownership metadata is corrupt");
     }
 
     let mut projects = connection
@@ -134,13 +136,13 @@ fn validate_v4_ownership(connection: &Connection) -> AppResult<()> {
 fn validate_root_keys(connection: &Connection, roots: &[RootRecord]) -> AppResult<()> {
     for root in roots {
         if !root.absolute_path.is_absolute() {
-            return invalid_request("legacy project root is not absolute");
+            return invalid("legacy project root is not absolute");
         }
         match root.absolute_path.canonicalize() {
             Ok(canonical)
                 if authority_path_key(&canonical) != authority_path_key(&root.absolute_path) =>
             {
-                return invalid_request("legacy project root spelling is not canonical");
+                return invalid("legacy project root spelling is not canonical");
             }
             Ok(_) => {}
             Err(_) => {
@@ -150,7 +152,7 @@ fn validate_root_keys(connection: &Connection, roots: &[RootRecord]) -> AppResul
                     .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
                     || root.absolute_path.components().collect::<PathBuf>() != root.absolute_path
                 {
-                    return invalid_request("missing legacy project root is not normalized");
+                    return invalid("missing legacy project root is not normalized");
                 }
             }
         }
@@ -165,7 +167,7 @@ fn validate_root_keys(connection: &Connection, roots: &[RootRecord]) -> AppResul
         if conservative_overlap_key(Path::new(&stored))
             != conservative_overlap_key(&root.absolute_path)
         {
-            return invalid_request("legacy project root canonical identity is corrupt");
+            return invalid("legacy project root canonical identity is corrupt");
         }
     }
     Ok(())
@@ -248,10 +250,6 @@ fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppRe
             |row| row.get(0),
         )
         .db()
-}
-
-fn invalid_request<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }
 
 fn limit<T>(message: &str) -> AppResult<T> {

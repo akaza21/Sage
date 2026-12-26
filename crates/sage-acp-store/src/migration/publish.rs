@@ -1,10 +1,11 @@
 use std::path::Path;
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
 use super::{
     backup::verify_sqlite,
     fingerprint::{SchemaClass, database_fingerprint, file_fingerprint, open_read_only},
+    invalid,
     manifest::{ReplacementManifest, SourceSet, read},
     paths::MigrationPaths,
     platform::rename_synced,
@@ -19,16 +20,9 @@ pub(super) fn recover_or_publish(paths: &MigrationPaths) -> AppResult<bool> {
     manifest.validate_identity()?;
     let live_class = super::probe::classify_live(paths)?;
     match live_class {
-        SchemaClass::CurrentV5 => {
-            verify_replacement_for(&paths.live, &manifest, SchemaClass::CurrentV5)?;
-            finish_published(paths, &manifest, SchemaClass::CurrentV5)
-        }
-        class
-            if class.has_reached(SchemaClass::CurrentV6)
-                && class != SchemaClass::CurrentV10LegacySessionEvents =>
-        {
+        SchemaClass::Version(5..) => {
             verify_replacement(&paths.live, &manifest)?;
-            finish_published(paths, &manifest, class)
+            finish_published(paths, &manifest)
         }
         class if class.is_legacy() => {
             if !paths.replacement_stage.exists() && !paths.retired_live.exists() {
@@ -58,22 +52,9 @@ pub(super) fn recover_or_publish(paths: &MigrationPaths) -> AppResult<bool> {
     }
 }
 
-fn finish_published(
-    paths: &MigrationPaths,
-    manifest: &ReplacementManifest,
-    live_class: SchemaClass,
-) -> AppResult<bool> {
+fn finish_published(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<bool> {
     if paths.replacement_stage.exists() {
-        return invalid(match live_class {
-            SchemaClass::CurrentV5 | SchemaClass::CurrentV6 => {
-                "published v5 coexists with a replacement stage"
-            }
-            SchemaClass::CurrentV7 => "published v7 coexists with a replacement stage",
-            SchemaClass::CurrentV8 => "published v8 coexists with a replacement stage",
-            SchemaClass::CurrentV9 => "published v9 coexists with a replacement stage",
-            SchemaClass::CurrentV10 => "published v10 coexists with a replacement stage",
-            _ => "published current schema coexists with a replacement stage",
-        });
+        return invalid("the published database coexists with a replacement stage");
     }
     cleanup_retired(paths, manifest)?;
     Ok(true)
@@ -308,30 +289,14 @@ fn verify_restored_optional(
 }
 
 fn verify_replacement(path: &Path, manifest: &ReplacementManifest) -> AppResult<()> {
-    // A replacement is always a whole current schema: never fresh, legacy or
-    // the v10 shape that still carries the legacy session events table.
-    let expected_schema = manifest.replacement_database.schema;
-    if expected_schema.is_legacy()
-        || matches!(
-            expected_schema,
-            SchemaClass::Fresh | SchemaClass::CurrentV10LegacySessionEvents
-        )
-    {
+    let expected = &manifest.replacement_database;
+    if !matches!(expected.schema, SchemaClass::Version(5..)) {
         return invalid("replacement manifest does not name a current schema");
     }
-    verify_replacement_for(path, manifest, expected_schema)
-}
-
-fn verify_replacement_for(
-    path: &Path,
-    manifest: &ReplacementManifest,
-    expected_schema: SchemaClass,
-) -> AppResult<()> {
     verify_file(path, &manifest.replacement)?;
     let connection = open_read_only(path)?;
     verify_sqlite(&connection)?;
-    let database = database_fingerprint(&connection)?;
-    if database != manifest.replacement_database || database.schema != expected_schema {
+    if database_fingerprint(&connection)? != *expected {
         return invalid("replacement database fingerprint mismatch");
     }
     Ok(())
@@ -351,8 +316,4 @@ fn verify_file(path: &Path, expected: &super::fingerprint::FileFingerprint) -> A
         return invalid("migration artifact bytes do not match the manifest");
     }
     Ok(())
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }

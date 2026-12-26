@@ -8,6 +8,7 @@ use sage_core::error::{AppError, AppResult};
 
 use super::{
     identity::{hex_digest, legacy_turn_id},
+    invalid,
     limits::{BYTES_PER_PAGE, BYTES_PER_TURN, ITEM_BYTES, ITEMS_PER_TURN, ROWS_PER_PAGE},
 };
 
@@ -230,8 +231,4 @@ fn write_turn(
         )
         .db()?;
     Ok(())
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }

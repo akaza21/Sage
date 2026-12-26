@@ -9,6 +9,8 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 use sha2::{Digest, Sha256};
 
+use super::invalid;
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct FileFingerprint {
@@ -202,10 +204,6 @@ fn artifact_cap(path: &Path) -> AppResult<u64> {
     } else {
         invalid("unrecognized migration artifact filename")
     }
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }
 
 fn limit<T>(message: &str) -> AppResult<T> {

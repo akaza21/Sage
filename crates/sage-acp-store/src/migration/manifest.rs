@@ -6,6 +6,7 @@ use sage_core::error::{AppError, AppResult};
 
 use super::{
     fingerprint::{DatabaseFingerprint, FileFingerprint},
+    invalid,
     limits::MANIFEST_BYTES,
     platform::{NativeFileIdentity, write_bounded_create_new},
 };
@@ -253,8 +254,4 @@ pub(super) fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> AppResult<T> {
     let bytes = sage_core::bounded_read::read_capped(file, MANIFEST_BYTES)?
         .ok_or_else(|| AppError::ResourceLimit("migration manifest exceeds 64 KiB".into()))?;
     serde_json::from_slice(&bytes).map_err(|error| AppError::InvalidRequest(error.to_string()))
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }

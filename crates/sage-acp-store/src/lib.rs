@@ -20,7 +20,6 @@ pub use db::{
 };
 pub use migration::open_or_migrate;
 pub use migration::opened::{LivePathAnchor, OpenedDatabase};
-pub use migration::schema_upgrade::item_kind::apply_through_v18;
 pub use persisted_limits::{
     MAX_DIRTY_BUFFERS, MAX_RESTORED_TABS, MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES,
 };

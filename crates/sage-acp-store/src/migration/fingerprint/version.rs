@@ -2,7 +2,8 @@ use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
-use super::{MAX_COLUMNS, MAX_SCHEMA_OBJECTS, MAX_SCHEMA_VERSION, SchemaClass, invalid, limit};
+use super::super::schema_upgrade::LATEST_VERSION;
+use super::{MAX_COLUMNS, MAX_SCHEMA_OBJECTS, limit};
 
 /// Admit Sage's INTEGER rowid alias before MAX or the classifier's ordered
 /// LIMIT. Other primary keys can have an ordering that does not match the
@@ -83,93 +84,11 @@ fn admit_history_index(connection: &Connection) -> AppResult<()> {
 }
 
 pub(super) fn reject_version(stored_version: i64) -> AppResult<()> {
-    if stored_version > MAX_SCHEMA_VERSION as i64 {
+    if stored_version > i64::from(LATEST_VERSION) {
         return Err(AppError::NewerProfile {
             stored_version,
-            supported_version: MAX_SCHEMA_VERSION as u32,
+            supported_version: LATEST_VERSION,
         });
     }
     Ok(())
-}
-
-const FIRST_RANKED_VERSION: u32 = 5;
-
-const RANKED_CHAIN: [SchemaClass; 38] = [
-    SchemaClass::CurrentV5,
-    SchemaClass::CurrentV6,
-    SchemaClass::CurrentV7,
-    SchemaClass::CurrentV8,
-    SchemaClass::CurrentV9,
-    SchemaClass::CurrentV10,
-    SchemaClass::CurrentV11,
-    SchemaClass::CurrentV12,
-    SchemaClass::CurrentV13,
-    SchemaClass::CurrentV14,
-    SchemaClass::CurrentV15,
-    SchemaClass::CurrentV16,
-    SchemaClass::CurrentV17,
-    SchemaClass::CurrentV18,
-    SchemaClass::CurrentV19,
-    SchemaClass::CurrentV20,
-    SchemaClass::CurrentV21,
-    SchemaClass::CurrentV22,
-    SchemaClass::CurrentV23,
-    SchemaClass::CurrentResumeLink,
-    SchemaClass::CurrentTitleSource,
-    SchemaClass::CurrentSessionFactsTurnIndex,
-    SchemaClass::CurrentOperationTerminalIndex,
-    SchemaClass::CurrentTurnUndoIntentIndexes,
-    SchemaClass::CurrentImportedHistory,
-    SchemaClass::CurrentSessionCapabilities,
-    SchemaClass::CurrentChildThreadStates,
-    SchemaClass::CurrentPrivateProjects,
-    SchemaClass::CurrentSignInEvidenceIndexes,
-    SchemaClass::CurrentAgentFileWrites,
-    SchemaClass::CurrentCatalogCapabilities,
-    SchemaClass::CurrentTurnUsageLimitReset,
-    SchemaClass::CurrentDelegationAndLimits,
-    SchemaClass::CurrentItemUpdatedIndex,
-    SchemaClass::CurrentTurnAppClosedReason,
-    SchemaClass::CurrentChatProjectMoveGuard,
-    SchemaClass::CurrentForkRebindIdentityGuard,
-    SchemaClass::CurrentDelegationDelivery,
-];
-
-impl SchemaClass {
-    pub(in crate::migration) fn at_version(version: u32) -> Option<Self> {
-        let index = version.checked_sub(FIRST_RANKED_VERSION)?;
-        RANKED_CHAIN.get(usize::try_from(index).ok()?).copied()
-    }
-
-    fn rank(self) -> Option<usize> {
-        let rung = match self {
-            Self::CurrentV10LegacySessionEvents => Self::CurrentV10,
-            class => class,
-        };
-        RANKED_CHAIN.iter().position(|class| *class == rung)
-    }
-
-    pub(in crate::migration) fn predecessor(self) -> Option<Self> {
-        RANKED_CHAIN.get(self.rank()?.checked_sub(1)?).copied()
-    }
-
-    pub(in crate::migration) fn has_reached(self, target: SchemaClass) -> bool {
-        match (self.rank(), target.rank()) {
-            (Some(current), Some(target)) => current >= target,
-            _ => false,
-        }
-    }
-}
-
-pub(super) fn class_for_version(version: u32) -> AppResult<SchemaClass> {
-    Ok(match version {
-        1 => SchemaClass::LegacyV1,
-        2 => SchemaClass::LegacyV2,
-        3 => SchemaClass::LegacyV3,
-        4 => SchemaClass::LegacyV4,
-        version => match SchemaClass::at_version(version) {
-            Some(class) => class,
-            None => return invalid("Sage schema version is above the supported maximum"),
-        },
-    })
 }

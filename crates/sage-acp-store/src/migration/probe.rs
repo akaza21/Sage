@@ -12,6 +12,7 @@ use super::{
         DatabaseFingerprint, FileFingerprint, SchemaClass, database_fingerprint, file_fingerprint,
         open_read_only,
     },
+    invalid,
     limits::{LIVE_SQLITE_BYTES, SIDE_FILES_BYTES, WAL_HARD_BYTES},
     manifest::{read, write_stage},
     paths::MigrationPaths,
@@ -74,7 +75,7 @@ pub(super) fn classify_live_fast(paths: &MigrationPaths) -> AppResult<(SchemaCla
     }
     let connection = open_read_only(&paths.live)?;
     let schema = super::fingerprint::classify_connection(&connection)?;
-    if schema != super::fingerprint::CURRENT_SCHEMA_CLASS {
+    if schema != SchemaClass::CURRENT {
         verify_sqlite(&connection)?;
     }
     Ok((schema, false))
@@ -313,8 +314,4 @@ fn file_name(path: &std::path::Path) -> AppResult<&str> {
     path.file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| AppError::InvalidRequest("probe filename is not UTF-8".into()))
-}
-
-fn invalid<T>(message: &str) -> AppResult<T> {
-    Err(AppError::InvalidRequest(message.into()))
 }

@@ -8,8 +8,8 @@ use sha2::{Digest, Sha256};
 
 #[cfg(windows)]
 use super::manifest::{ReplacementManifest, write_stage};
-use super::{delegation_delivery::VERSION as CURRENT_SCHEMA_VERSION, *};
-use crate::{project_migration, store::load_chat_page};
+use super::*;
+use crate::store::load_chat_page;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
 struct TestDir(
@@ -45,55 +45,9 @@ impl TestDir {
     }
 }
 
-type Step = fn(&mut Connection) -> AppResult<()>;
-
-const STEPS_FROM_V5: [Step; 38] = [
-    schema_upgrade::apply_v5,
-    schema_upgrade::apply_v6,
-    schema_upgrade::apply_v7,
-    schema_upgrade::apply_v8,
-    schema_upgrade::apply_v9,
-    schema_upgrade::apply_v10,
-    schema_upgrade::apply_v11,
-    schema_upgrade::apply_v12,
-    schema_upgrade::apply_v13,
-    schema_upgrade::apply_v14,
-    schema_upgrade::child_thread::apply_v15,
-    schema_upgrade::child_thread::apply_v16,
-    schema_upgrade::item_kind::apply_v17,
-    schema_upgrade::item_kind::apply_v18,
-    workspace_changes::apply,
-    title_provenance::apply,
-    session_scope::apply,
-    notifications::apply,
-    config_choices::apply,
-    session_resume_link::apply,
-    title_source::apply,
-    session_facts_turn_index::apply,
-    operation_terminal_index::apply,
-    turn_undo_intent_indexes::apply,
-    imported_history::apply,
-    session_capabilities::apply,
-    child_thread_states::apply,
-    private_projects::apply,
-    sign_in_evidence_indexes::apply,
-    agent_file_writes::apply,
-    catalog_capabilities::apply,
-    turn_usage_limit_reset::apply,
-    delegation_and_limits::apply,
-    item_updated_index::apply,
-    turn_app_closed_reason::apply,
-    chat_project_move_guard::apply,
-    fork_rebind_identity_guard::apply,
-    delegation_delivery::apply,
-];
-
 fn create_at_version(path: &Path, version: u32) {
     let mut connection = Connection::open(path).unwrap();
-    for sql in [INITIAL, V2, V3] {
-        connection.execute_batch(sql).unwrap();
-    }
-    project_migration::migrate(&mut connection).unwrap();
+    upgrade(&mut connection, 4).unwrap();
     let root = path.parent().unwrap().join("root");
     fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
@@ -119,9 +73,7 @@ fn create_at_version(path: &Path, version: u32) {
             ],
         )
         .unwrap();
-    for step in &STEPS_FROM_V5[..version as usize - 4] {
-        step(&mut connection).unwrap();
-    }
+    upgrade(&mut connection, version).unwrap();
     connection.close().unwrap();
 }
 
@@ -141,7 +93,7 @@ fn user_rows(connection: &Connection) -> String {
 fn assert_current(connection: &Connection, case: &str) {
     assert_eq!(
         fingerprint::classify_connection(connection).unwrap(),
-        fingerprint::CURRENT_SCHEMA_CLASS,
+        SchemaClass::CURRENT,
         "{case}"
     );
 }
@@ -172,7 +124,7 @@ fn seed_backup_where_creation_is_unavailable(paths: &MigrationPaths) {
 
 #[test]
 fn every_schema_upgrades_with_its_rows_and_a_verified_backup() {
-    for version in 5..CURRENT_SCHEMA_VERSION {
+    for version in 5..LATEST_VERSION {
         let case = format!("source v{version}");
         let directory = TestDir::at_version(version);
         let rows = user_rows(&open_read_only(&directory.database()).unwrap());
@@ -188,7 +140,7 @@ fn every_schema_upgrades_with_its_rows_and_a_verified_backup() {
             let original = open_read_only(&backup.backup_final).unwrap();
             assert_eq!(
                 fingerprint::classify_connection(&original).ok(),
-                SchemaClass::at_version(version)
+                Some(SchemaClass::Version(version))
             );
             assert_eq!(user_rows(&original), rows, "{case}");
         }
@@ -198,12 +150,12 @@ fn every_schema_upgrades_with_its_rows_and_a_verified_backup() {
 #[test]
 fn a_failed_upgrade_rolls_back_and_the_retry_succeeds() {
     for (version, failpoint) in [
-        (5, "v5-to-v7-after-v6"),
-        (8, "v8-to-v9-after-schema"),
-        (13, "v13-to-v14-after-schema"),
-        (14, "v14-to-v15-after-schema"),
-        (16, "v17-to-v18-after-markers"),
-        (17, "v17-to-v18-after-schema"),
+        (5, "v6-schema"),
+        (8, "v9-schema"),
+        (13, "v14-schema"),
+        (14, "v15-schema"),
+        (16, "v18-checks"),
+        (17, "v18-schema"),
     ] {
         let directory = TestDir::at_version(version);
         let path = directory.database();
@@ -215,7 +167,7 @@ fn a_failed_upgrade_rolls_back_and_the_retry_succeeds() {
         let source = open_read_only(&path).unwrap();
         assert_eq!(
             fingerprint::classify_connection(&source).ok(),
-            SchemaClass::at_version(version),
+            Some(SchemaClass::Version(version)),
             "{failpoint}"
         );
         assert_eq!(user_rows(&source), rows, "{failpoint}");
@@ -230,6 +182,22 @@ fn a_failed_upgrade_rolls_back_and_the_retry_succeeds() {
             "{failpoint}"
         );
     }
+}
+
+#[test]
+fn backup_manifests_of_older_versions_keep_their_schema_names() {
+    for (class, name) in [
+        (SchemaClass::Version(4), "\"legacyV4\""),
+        (SchemaClass::Version(17), "\"currentV17\""),
+        (
+            SchemaClass::V10LegacySessionEvents,
+            "\"currentV10LegacySessionEvents\"",
+        ),
+    ] {
+        assert_eq!(serde_json::to_string(&class).unwrap(), name);
+        assert_eq!(serde_json::from_str::<SchemaClass>(name).unwrap(), class);
+    }
+    assert!(serde_json::from_str::<SchemaClass>("\"currentV4\"").is_err());
 }
 
 fn add_live_session(connection: &Connection) {
@@ -400,7 +368,7 @@ fn a_schema_that_does_not_match_its_version_is_rejected_unchanged() {
         (4, 5),
         (6, 7),
         (18, 17),
-        (CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION + 1),
+        (LATEST_VERSION, LATEST_VERSION + 1),
     ] {
         let directory = TestDir::at_version(schema);
         let path = directory.database();
@@ -439,7 +407,7 @@ const RENAME_PROJECT: &str = "UPDATE projects SET name='committed-in-wal'";
 #[test]
 fn the_probe_reads_committed_wal_frames_without_touching_the_source() {
     for (sql, expected) in [
-        (RENAME_PROJECT, Some(SchemaClass::LegacyV4)),
+        (RENAME_PROJECT, Some(SchemaClass::Version(4))),
         ("CREATE TABLE injected(value TEXT)", None),
     ] {
         let directory = TestDir::at_version(4);
@@ -475,7 +443,7 @@ fn a_probe_interrupted_at_any_point_starts_over() {
         }
         assert_eq!(
             probe::classify_live(&paths).ok(),
-            Some(SchemaClass::LegacyV4),
+            Some(SchemaClass::Version(4)),
             "{prefix}"
         );
         for artifact in [
@@ -558,7 +526,7 @@ fn a_source_that_cannot_be_backed_up_is_left_alone() {
         assert!(!paths.has_backup_artifact(), "{case}");
         assert_eq!(
             classify_path(&paths.live).unwrap(),
-            SchemaClass::LegacyV4,
+            SchemaClass::Version(4),
             "{case}"
         );
     }
@@ -643,7 +611,7 @@ fn unix_refuses_to_create_a_backup_and_preserves_the_source() {
 fn a_symlinked_database_is_rejected() {
     let directory = TestDir::new();
     let target = directory.0.join("outside.db");
-    create_at_version(&target, CURRENT_SCHEMA_VERSION);
+    create_at_version(&target, LATEST_VERSION);
     let before = fs::read(&target).unwrap();
     std::os::unix::fs::symlink(&target, directory.database()).unwrap();
     assert!(open_or_migrate(&directory.database()).is_err());
@@ -661,10 +629,8 @@ fn ensure_backup(paths: &MigrationPaths) {
 fn v1_to_v4_sources_are_replaced_and_keep_a_verified_backup() {
     for version in 1..=3 {
         let directory = TestDir::new();
-        let connection = Connection::open(directory.database()).unwrap();
-        for sql in &[INITIAL, V2, V3][..version] {
-            connection.execute_batch(sql).unwrap();
-        }
+        let mut connection = Connection::open(directory.database()).unwrap();
+        upgrade(&mut connection, version).unwrap();
         if version == 2 {
             connection.pragma_update(None, "user_version", 2).unwrap();
         }
@@ -696,7 +662,7 @@ fn append(path: &Path, bytes: &[u8]) {
 #[cfg(windows)]
 #[test]
 fn a_retry_after_a_checkpoint_reuses_the_backup_with_its_wal_rows() {
-    for (version, failpoint) in [(4, "replacement-build"), (5, "v5-to-v7-after-v6")] {
+    for (version, failpoint) in [(4, "replacement-build"), (5, "v6-schema")] {
         let directory = TestDir::at_version(version);
         let paths = directory.paths();
         let writer = write_in_wal(&paths.live, RENAME_PROJECT);
@@ -748,7 +714,7 @@ fn an_upgrade_without_its_own_backup_is_rejected_unchanged() {
             _ => {
                 let mut live = Connection::open(&paths.live).unwrap();
                 if case == "changed-since-the-backup" {
-                    schema_upgrade::apply_v6(&mut live).unwrap();
+                    upgrade(&mut live, 6).unwrap();
                 }
                 live.execute_batch("UPDATE projects SET name='other'")
                     .unwrap();
@@ -838,7 +804,7 @@ fn foreign_replacement_files_block_and_are_preserved() {
         let stage = &paths.replacement_stage;
         let intent = &paths.replacement_build_intent;
         let (artifact, contents) = if case == "stage-without-intent" {
-            let foreign = TestDir::at_version(CURRENT_SCHEMA_VERSION);
+            let foreign = TestDir::at_version(LATEST_VERSION);
             (stage, fs::read(foreign.database()).unwrap())
         } else {
             let _lock = MigrationLock::acquire(paths.parent()).unwrap();
