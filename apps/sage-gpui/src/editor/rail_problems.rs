@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, Role, UniformListScrollHandle, Window, div,
+    AnyElement, Context, Entity, EventEmitter, Role, Task, UniformListScrollHandle, Window, div,
     prelude::*, px, uniform_list,
 };
 use gpui_component::scroll::Scrollbar;
@@ -47,19 +47,17 @@ struct ProblemRow {
 }
 
 pub(in crate::editor) fn workspace_diagnostic_counts(state: &WorkbenchState) -> DiagnosticCounts {
-    let diag_store = state.runtime.lsp().diagnostics();
-    let mut total = DiagnosticCounts {
-        revision: diag_store.revision(),
-        ..Default::default()
+    let Some(pid) = state.active_project.as_ref().map(|p| p.id.as_str()) else {
+        return DiagnosticCounts {
+            revision: state.runtime.lsp().diagnostics().revision(),
+            ..Default::default()
+        };
     };
-    if let Some(pid) = state.active_project.as_ref().map(|p| p.id.as_str()) {
-        for (_, root_path) in workspace_roots_for_state(state, pid) {
-            let c = diag_store.counts(&root_path);
-            total.errors = total.errors.saturating_add(c.errors);
-            total.warnings = total.warnings.saturating_add(c.warnings);
-        }
-    }
-    total
+    let roots: Vec<_> = workspace_roots_for_state(state, pid)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect();
+    state.runtime.lsp().cached_workspace_counts(&roots)
 }
 
 pub(super) fn problem_badge_count(st: &WorkbenchState) -> usize {
@@ -106,6 +104,7 @@ pub(in crate::editor) struct ProblemsPanel {
     rows: Vec<ProblemRow>,
     scroll: UniformListScrollHandle,
     last_sig: ProblemsSig,
+    _lsp_watcher: Task<()>,
 }
 
 impl EventEmitter<ProblemsEvent> for ProblemsPanel {}
@@ -117,7 +116,7 @@ impl ProblemsPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let rt = state.read(cx).runtime.clone();
-        spawn_lsp_watcher(rt, cx, |p, _, cx| {
+        let lsp_watcher = spawn_lsp_watcher(rt, cx, |p, _, _, cx| {
             p.refresh(cx);
             cx.notify();
         });
@@ -136,6 +135,7 @@ impl ProblemsPanel {
                 ProblemSeverityFilter::All,
                 ProblemScopeFilter::Workspace,
             ),
+            _lsp_watcher: lsp_watcher,
         };
         panel.refresh(cx);
         panel

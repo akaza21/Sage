@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -63,6 +63,7 @@ pub struct LspManagerConfig {
     pub editor_leave_sleep_ttl: Duration,
     pub last_tab_idle_ttl: Duration,
     pub overrides: HashMap<ServerId, ServerOverride>,
+    pub disabled_servers: HashSet<ServerId>,
 }
 
 impl Default for LspManagerConfig {
@@ -73,6 +74,7 @@ impl Default for LspManagerConfig {
             editor_leave_sleep_ttl: EDITOR_LEAVE_SLEEP_TTL,
             last_tab_idle_ttl: LAST_TAB_IDLE_TTL,
             overrides: HashMap::new(),
+            disabled_servers: HashSet::new(),
         }
     }
 }

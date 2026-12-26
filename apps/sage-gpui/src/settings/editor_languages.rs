@@ -1,28 +1,29 @@
 //! Settings -> Editor -> Languages catalog: Wave 1 curated tools
-//! (status, custom path override, SHA-256 download, remove).
+//! (status, custom path override, 1-click curated install, SHA-256 download, remove).
+
+mod drawer;
 
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, ParentElement, Render, Styled, Window,
+    AnyElement, AppContext as _, Context, Entity, ParentElement, Render, Styled, Task, Window,
     prelude::*, px,
 };
-use gpui_component::input::{Input, InputState};
-use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
+use gpui_component::input::InputState;
+use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use sage_lsp::catalog::{archive_format_for_url, curated_release_asset};
 use sage_lsp::{
     ArchiveFormat, InstallMethod, LspActivationMode, LspDownloadSpec, ServerId, ServerSpec,
     ToolKind, catalog, spec_for,
 };
 
-use super::editor_choices::{lsp_badge_meta, lsp_install_cmd};
+use super::editor_choices::lsp_badge_meta;
 use super::render_lsp_dl_progress;
-use super::rows::input_well;
-use super::sections::render_lsp_cmd_row;
 use super::ui::{
-    action_button, card_row, card_section, chevron_button, divider, linear_card, muted_text,
-    row_title, status_badge, subtle_action_button, switch_control,
+    card_row, card_section, chevron_button, divider, linear_card, muted_text, row_title,
+    status_badge, subtle_action_button, switch_control,
 };
-use crate::runtime::{LspCatalogEntry, LspRuntimeEvent, classify_lsp_event};
+use crate::runtime::{LspCatalogEntry, LspRuntime, LspRuntimeEvent, classify_lsp_event};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::toast;
@@ -30,9 +31,10 @@ use crate::ui::toast;
 pub(super) struct EditorLanguagesView {
     pub(super) state: Entity<WorkbenchState>,
     expanded: Option<ServerId>,
-    path_input: Entity<InputState>,
-    url_input: Entity<InputState>,
-    sha_input: Entity<InputState>,
+    pub(super) path_input: Entity<InputState>,
+    pub(super) url_input: Entity<InputState>,
+    pub(super) sha_input: Entity<InputState>,
+    _lsp_watcher: Task<()>,
 }
 
 impl EditorLanguagesView {
@@ -42,7 +44,7 @@ impl EditorLanguagesView {
         cx: &mut Context<Self>,
     ) -> Self {
         let rt = state.read(cx).runtime.clone();
-        cx.spawn(async move |this, cx| {
+        let watcher = cx.spawn(async move |this, cx| {
             let mut rx = rt.lsp().subscribe();
             while let Ok(ev) = rx.recv().await {
                 let hit = classify_lsp_event(&ev).0
@@ -52,21 +54,25 @@ impl EditorLanguagesView {
                             | LspRuntimeEvent::DownloadProgress { .. }
                             | LspRuntimeEvent::DownloadFinished { .. }
                             | LspRuntimeEvent::OverridesChanged
+                            | LspRuntimeEvent::StatsUpdated
                     );
                 if hit && this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
             }
-        })
-        .detach();
+        });
         let mut inp =
             |h, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).placeholder(h));
         Self {
             state,
             expanded: None,
             path_input: inp("Absolute binary path override", cx),
-            url_input: inp("https://github.com/<owner>/<repo>/releases/...", cx),
+            url_input: inp(
+                "https://github.com/<owner>/<repo>/releases/download/...",
+                cx,
+            ),
             sha_input: inp("Expected SHA-256 hex digest", cx),
+            _lsp_watcher: watcher,
         }
     }
 
@@ -77,12 +83,17 @@ impl EditorLanguagesView {
         }
         self.expanded = Some(id);
         let (custom, _) = self.state.read(cx).runtime.lsp().server_override(id);
-        let url = match spec_for(id).install {
-            InstallMethod::GithubReleaseArchive { repo, .. } => {
-                format!("https://github.com/{repo}/releases/latest")
-            }
-            _ => String::new(),
-        };
+        let url = curated_release_asset(id)
+            .map(|(repo, asset, _)| {
+                format!("https://github.com/{repo}/releases/latest/download/{asset}")
+            })
+            .or_else(|| match spec_for(id).install {
+                InstallMethod::GithubReleaseArchive { repo, .. } => {
+                    Some(format!("https://github.com/{repo}/releases/latest"))
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
         self.path_input
             .update(cx, |i, cx| i.set_value(custom.unwrap_or_default(), w, cx));
         self.url_input.update(cx, |i, cx| i.set_value(url, w, cx));
@@ -90,11 +101,14 @@ impl EditorLanguagesView {
         cx.notify();
     }
 
-    fn start_download(&mut self, spec: &'static ServerSpec, cx: &mut Context<Self>) {
-        let archive = match spec.install {
-            InstallMethod::GithubReleaseArchive { archive, .. } => archive,
-            _ => ArchiveFormat::Raw,
-        };
+    pub(super) fn start_curated_install(&mut self, id: ServerId, cx: &mut Context<Self>) {
+        match self.state.read(cx).runtime.lsp().start_curated_install(id) {
+            Ok(()) => cx.notify(),
+            Err(e) => toast(&self.state, e, true, cx),
+        }
+    }
+
+    pub(super) fn start_download(&mut self, spec: &'static ServerSpec, cx: &mut Context<Self>) {
         let (url, sha) = (
             self.url_input.read(cx).value().trim().to_owned(),
             self.sha_input.read(cx).value().trim().to_owned(),
@@ -107,6 +121,23 @@ impl EditorLanguagesView {
                 cx,
             );
         }
+        let fallback = match spec.install {
+            InstallMethod::GithubReleaseArchive { archive, .. } => archive,
+            _ => ArchiveFormat::Raw,
+        };
+        let archive = match archive_format_for_url(&url) {
+            ArchiveFormat::Raw
+                if !url
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or(&url)
+                    .to_ascii_lowercase()
+                    .ends_with(".exe") =>
+            {
+                fallback
+            }
+            detected => detected,
+        };
         let dl = LspDownloadSpec {
             server_id: spec.id,
             url,
@@ -121,7 +152,12 @@ impl EditorLanguagesView {
         }
     }
 
-    fn save_path(&mut self, spec: &'static ServerSpec, enabled: bool, cx: &mut Context<Self>) {
+    pub(super) fn save_path(
+        &mut self,
+        spec: &'static ServerSpec,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
         let raw = self.path_input.read(cx).value().trim().to_owned();
         let p = (!raw.is_empty()).then_some(raw.as_str());
         if p.is_some_and(|check| !Path::new(check).is_file()) {
@@ -198,9 +234,23 @@ impl EditorLanguagesView {
                 subtle_action_button(format!("lsp-act-{}", id.id()), lbl, pal, on_act)
                     .into_any_element()
             });
+        let quick_install = (e.installed_path.is_none()
+            && matches!(spec.install, InstallMethod::GithubReleaseArchive { .. })
+            && !e.download.as_ref().is_some_and(|d| d.downloading))
+        .then(|| {
+            subtle_action_button(
+                format!("lsp-install-{}", id.id()),
+                "Install",
+                pal,
+                cx.listener(move |t, _, _, cx| t.start_curated_install(id, cx)),
+            )
+            .into_any_element()
+        });
         let cfg_btn = chevron_button(
             format!("lsp-cfg-{}", id.id()),
-            if e.installed_path.is_some() {
+            if e.installed_path.is_some()
+                || matches!(spec.install, InstallMethod::GithubReleaseArchive { .. })
+            {
                 "Configure"
             } else {
                 "Install"
@@ -244,6 +294,7 @@ impl EditorLanguagesView {
             .gap(px(8.0))
             .flex_shrink_0()
             .children(start_stop)
+            .children(quick_install)
             .child(cfg_btn)
             .child(sw_btn);
         let header = card_row().gap(px(6.0)).child(
@@ -260,110 +311,12 @@ impl EditorLanguagesView {
             .as_ref()
             .filter(|d| d.downloading || d.error.is_some())
             .map(|dl| render_lsp_dl_progress(id, dl, pal, cx.entity().downgrade()));
-        let drawer = (self.expanded == Some(id)).then(|| self.render_drawer(e, pal, mono, cx));
+        let drawer =
+            (self.expanded == Some(id)).then(|| drawer::render_drawer(self, e, pal, mono, cx));
         v_flex()
             .child(header)
             .when_some(dl, |c, p| c.child(card_row().pt_0().child(p)))
             .when_some(drawer, |c, d| c.child(d))
-            .into_any_element()
-    }
-
-    fn render_drawer(
-        &self,
-        e: LspCatalogEntry,
-        pal: SagePalette,
-        mono: &gpui::SharedString,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (spec, id, en) = (e.spec, e.spec.id, e.enabled);
-        let save_btn = action_button(
-            format!("lsp-save-path-{}", id.id()),
-            "Save Path",
-            IconName::Check,
-            false,
-            pal,
-            cx.listener(move |t, _, _, cx| t.save_path(spec, en, cx)),
-        );
-        let clr_btn = e.custom_path.is_some().then(|| {
-            subtle_action_button(
-                format!("lsp-clr-{}", id.id()),
-                "Clear",
-                pal,
-                cx.listener(move |t, _, w, cx| {
-                    let _ = t
-                        .state
-                        .read(cx)
-                        .runtime
-                        .lsp()
-                        .set_server_override(id, None, en);
-                    t.path_input.update(cx, |i, cx| i.set_value("", w, cx));
-                    cx.notify();
-                }),
-            )
-        });
-        let rm_btn = e.managed_installed.then(|| {
-            action_button(
-                format!("lsp-rm-{}", id.id()),
-                "Remove",
-                IconName::Delete,
-                false,
-                pal,
-                cx.listener(move |t, _, _, cx| {
-                    match t.state.read(cx).runtime.lsp().remove_managed_install(id) {
-                        Ok(()) => toast(
-                            &t.state,
-                            format!("Removed managed {}.", spec.display_name),
-                            false,
-                            cx,
-                        ),
-                        Err(err) => toast(&t.state, err, true, cx),
-                    }
-                    cx.notify();
-                }),
-            )
-        });
-        let path_well = input_well(Input::new(&self.path_input), pal.well(), pal)
-            .flex_1()
-            .min_w(px(220.0));
-        let path_row = h_flex()
-            .gap(px(6.0))
-            .flex_wrap()
-            .child(path_well)
-            .child(save_btn)
-            .children(clr_btn)
-            .children(rm_btn);
-        let install = if let Some(cmd) = lsp_install_cmd(&spec.install) {
-            render_lsp_cmd_row(cmd, pal, mono, &self.state)
-        } else {
-            let dl_btn = action_button(
-                format!("lsp-dl-{}", id.id()),
-                "Download & Verify",
-                IconName::ArrowDown,
-                false,
-                pal,
-                cx.listener(move |t, _, _, cx| t.start_download(spec, cx)),
-            );
-            v_flex()
-                .gap(px(6.0))
-                .child(muted_text(
-                    px(11.5),
-                    "Verified SHA-256 HTTPS download (github.com / objects.githubusercontent.com):",
-                    pal,
-                ))
-                .child(input_well(Input::new(&self.url_input), pal.well(), pal).w_full())
-                .child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .child(input_well(Input::new(&self.sha_input), pal.well(), pal).flex_1())
-                        .child(dl_btn),
-                )
-                .into_any_element()
-        };
-        card_row()
-            .bg(pal.subcard)
-            .gap(px(10.0))
-            .child(path_row)
-            .child(install)
             .into_any_element()
     }
 }
@@ -386,7 +339,7 @@ impl Render for EditorLanguagesView {
             (
                 ws,
                 st.runtime.clone(),
-                st.runtime.lsp().mode_for_project(pid),
+                LspRuntime::mode_from_editor_settings(&st.editor_settings),
             )
         };
         let mut card = linear_card(pal);

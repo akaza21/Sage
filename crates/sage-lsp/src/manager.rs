@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use lsp_types::{TextDocumentSyncKind, Uri};
@@ -16,7 +16,7 @@ use crate::error::{LspError, Result};
 use crate::lint::LintRunner;
 use crate::manager_types::{
     LSP_MAX_FILE_BYTES, LSP_MAX_LINE_BYTES, LiveServerInfo, LspEvent, LspManagerConfig, ServerKey,
-    rss_bytes_for_pid,
+    ServerOverride, rss_bytes_for_pid,
 };
 use crate::uri::normalize_uri;
 
@@ -45,6 +45,8 @@ pub(crate) struct ManagerState {
 
 pub struct LspManager {
     config: LspManagerConfig,
+    overrides: RwLock<HashMap<ServerId, ServerOverride>>,
+    disabled_servers: RwLock<HashSet<ServerId>>,
     pub(crate) state: AsyncMutex<ManagerState>,
     spawn_gate: AsyncMutex<()>,
     seq: AtomicU64,
@@ -54,10 +56,14 @@ pub struct LspManager {
 }
 
 impl LspManager {
-    pub fn new(config: LspManagerConfig) -> Self {
+    pub fn new(mut config: LspManagerConfig) -> Self {
         let (events_tx, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
+        let overrides = std::mem::take(&mut config.overrides);
+        let disabled_servers = std::mem::take(&mut config.disabled_servers);
         Self {
             config,
+            overrides: RwLock::new(overrides),
+            disabled_servers: RwLock::new(disabled_servers),
             state: AsyncMutex::new(ManagerState {
                 servers: HashMap::new(),
                 editor_active: true,
@@ -69,6 +75,39 @@ impl LspManager {
             lint_runner: Arc::new(LintRunner::new()),
             events_tx,
         }
+    }
+
+    pub fn set_server_override(
+        &self,
+        server_id: ServerId,
+        override_cfg: Option<ServerOverride>,
+        enabled: bool,
+    ) {
+        let mut overrides = self.overrides.write().unwrap_or_else(|e| e.into_inner());
+        match override_cfg {
+            Some(ov) => drop(overrides.insert(server_id, ov)),
+            None => drop(overrides.remove(&server_id)),
+        }
+        let mut disabled = self
+            .disabled_servers
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if enabled {
+            disabled.remove(&server_id);
+        } else {
+            disabled.insert(server_id);
+        }
+    }
+
+    pub fn clear_server_override(&self, server_id: ServerId) {
+        self.set_server_override(server_id, None, true);
+    }
+
+    fn is_server_disabled(&self, server_id: ServerId) -> bool {
+        self.disabled_servers
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&server_id)
     }
 
     pub fn diagnostics(&self) -> &Arc<DiagnosticsStore> {
@@ -128,11 +167,15 @@ impl LspManager {
         let key = ServerKey::new(workspace_root, server_id);
         let entry = self.state.lock().await.servers.remove(&key);
         if let Some(entry) = entry {
-            entry.client.shutdown().await;
-            entry.diag_forwarder.abort();
-            let _ = self.events_tx.send(LspEvent::ServerStopped { key });
+            self.stop_entry(key, entry).await;
         }
         Ok(())
+    }
+
+    async fn stop_entry(&self, key: ServerKey, entry: ServerEntry) {
+        entry.client.shutdown().await;
+        entry.diag_forwarder.abort();
+        let _ = self.events_tx.send(LspEvent::ServerStopped { key });
     }
 
     pub async fn reap_idle_servers(&self) -> usize {
@@ -169,9 +212,7 @@ impl LspManager {
 
         let count = to_stop.len();
         for (key, entry) in to_stop {
-            entry.client.shutdown().await;
-            entry.diag_forwarder.abort();
-            let _ = self.events_tx.send(LspEvent::ServerStopped { key });
+            self.stop_entry(key, entry).await;
         }
         count
     }
@@ -182,9 +223,7 @@ impl LspManager {
             st.servers.drain().collect()
         };
         for (key, entry) in entries {
-            entry.client.shutdown().await;
-            entry.diag_forwarder.abort();
-            let _ = self.events_tx.send(LspEvent::ServerStopped { key });
+            self.stop_entry(key, entry).await;
         }
     }
 
@@ -262,7 +301,7 @@ impl LspManager {
                 entry.last_used_seq = seq;
                 return Ok(Arc::clone(&entry.client));
             }
-            if !mode.allows_on_demand() {
+            if self.is_server_disabled(key.server_id) || !mode.allows_on_demand() {
                 return Err(LspError::ServerDisabled {
                     server: key.server_id.id(),
                 });
@@ -303,11 +342,7 @@ impl LspManager {
             let Some((evicted_key, evicted_entry)) = evicted else {
                 break;
             };
-            evicted_entry.client.shutdown().await;
-            evicted_entry.diag_forwarder.abort();
-            let _ = self
-                .events_tx
-                .send(LspEvent::ServerStopped { key: evicted_key });
+            self.stop_entry(evicted_key, evicted_entry).await;
         }
 
         let (diag_tx, mut diag_rx) =
@@ -367,8 +402,19 @@ impl LspManager {
         &self,
         server_id: ServerId,
     ) -> Result<(PathBuf, Vec<OsString>, Option<Value>)> {
-        if let Some(ov) = self.config.overrides.get(&server_id) {
-            return Ok((ov.program.clone(), ov.args.clone(), ov.init_options.clone()));
+        if self.is_server_disabled(server_id) {
+            return Err(LspError::ServerDisabled {
+                server: server_id.id(),
+            });
+        }
+        if let Some(ov) = self
+            .overrides
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&server_id)
+            .cloned()
+        {
+            return Ok((ov.program, ov.args, ov.init_options));
         }
         let Some(program) = resolve_binary(server_id, self.config.paths.as_ref(), None) else {
             return Err(LspError::BinaryNotFound {

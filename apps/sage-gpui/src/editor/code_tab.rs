@@ -17,7 +17,6 @@ use gpui_component::input::{
 };
 use gpui_component::v_flex;
 use sage_domain::resource::ResourceRef;
-use sage_editor::ABSENT_FINGERPRINT;
 
 use crate::popover::bounds_tracker;
 use crate::state::{ActiveOverlay, EditorSideAt, WorkbenchState};
@@ -25,12 +24,10 @@ use crate::state::{ActiveOverlay, EditorSideAt, WorkbenchState};
 use super::change_marks::MarkedChange;
 use super::change_peek::ChangePeek;
 use super::code_document::{CodeDocument, DocumentEvent};
-use super::code_options::{
-    CodeOptions, LargeFileProfile, MarksLaneCache, render_large_file_banner,
-};
+use super::code_options::{CodeOptions, LargeFileProfile, MarksLaneCache};
 use super::code_tab_bar::{
-    infer_language, render_code_body, render_conflict_banner, render_deleted_banner,
-    render_revert_confirm_banner, sync_editor_settings_and_line,
+    follow_moved_file_view, render_banners, render_code_body, sync_editor_settings_and_line,
+    sync_readonly,
 };
 use super::code_tab_find::FindWidget;
 use super::code_tab_keys::{
@@ -82,7 +79,9 @@ pub(super) struct CodeTabView {
     pub(super) place: PlaceMemory,
     pub(super) focus_editor_pending: bool,
     lsp: LspTabState,
+    pub(super) applied_readonly: Option<(bool, u64, u64)>,
     observed_state_sig: CodeTabStateSig,
+    _lsp_watcher: Task<()>,
     _subs: Vec<Subscription>,
 }
 
@@ -100,13 +99,13 @@ impl CodeTabView {
             let d = document.read(cx);
             (d.tab_id.clone(), d.project_id.clone(), d.resource.clone())
         };
-        let language = infer_language(&resource.relative_path);
+        let language = super::code_tab_bar::infer_language(&resource.relative_path);
         let (options, settings_rev, observed_state_sig, rt_lsp) = {
             let s = state.read(cx);
             (
                 CodeOptions::read(&s.editor_settings, cx),
                 s.editor_settings_revision,
-                tab_state_sig(s),
+                tab_state_sig(s, &tab_id),
                 s.runtime.clone(),
             )
         };
@@ -128,16 +127,7 @@ impl CodeTabView {
                 )
             });
         let find = cx.new(|cx| FindWidget::new(state.clone(), editor.clone(), window, cx));
-        spawn_lsp_watcher(rt_lsp, cx, |v, syms, cx| {
-            if syms {
-                v.in_document(cx, |d, cx| {
-                    d.lsp.activate_if_needed(&d.text.0, d.large_file.plain_text);
-                    d.read_symbols(cx);
-                });
-            }
-            v.sync_lsp_and_diagnostics(cx);
-            cx.notify();
-        });
+        let lsp_watcher = spawn_lsp_watcher(rt_lsp, cx, Self::on_lsp_watcher_event);
         let focus_handle = editor.read(cx).focus_handle(cx);
         let subs = vec![
             cx.subscribe(&editor, |this, ed, ev: &InputEvent, cx| {
@@ -178,7 +168,7 @@ impl CodeTabView {
             }),
             cx.observe(&editor, Self::sync_cursor_position),
             cx.observe(&state, |this, st, cx| {
-                let sig = tab_state_sig(st.read(cx));
+                let sig = tab_state_sig(st.read(cx), &this.document.read(cx).tab_id);
                 if std::mem::replace(&mut this.observed_state_sig, sig) != sig {
                     cx.notify();
                 }
@@ -214,12 +204,37 @@ impl CodeTabView {
             place: PlaceMemory::of_tab(side, &tab_id, state.read(cx)),
             focus_editor_pending: false,
             lsp,
+            applied_readonly: None,
             observed_state_sig,
+            _lsp_watcher: lsp_watcher,
             _subs: subs,
         };
         view.show_symbol(cx);
         view.sync_lsp_and_diagnostics(cx);
         view
+    }
+
+    fn on_lsp_watcher_event(
+        &mut self,
+        syms: bool,
+        stopped: &[sage_lsp::ServerKey],
+        cx: &mut Context<Self>,
+    ) {
+        self.in_document(cx, |d, cx| {
+            for key in stopped {
+                d.lsp.on_server_stopped(key);
+            }
+            if syms {
+                let mode = crate::runtime::LspRuntime::mode_from_editor_settings(
+                    &d.state.read(cx).editor_settings,
+                );
+                d.lsp
+                    .activate_if_needed(&d.text.0, d.large_file.plain_text, mode);
+                d.read_symbols(cx);
+            }
+        });
+        self.sync_lsp_and_diagnostics(cx);
+        cx.notify();
     }
 
     pub(super) fn sync_lsp_and_diagnostics(&mut self, cx: &mut Context<Self>) {
@@ -236,16 +251,7 @@ impl CodeTabView {
         to: &ResourceRef,
         cx: &mut Context<Self>,
     ) {
-        self.language = if !self.large_file.plain_text {
-            self.document.read(cx).language()
-        } else {
-            "text"
-        };
-        self.editor
-            .update(cx, |ed, cx| ed.set_highlighter(self.language, cx));
-        self.path_bar = cx.new(|_| PathBar::new(self.state.clone(), pid.to_owned(), to.clone()));
-        self.show_symbol(cx);
-        cx.notify();
+        follow_moved_file_view(self, pid, to, cx);
     }
 
     pub(super) fn text_len(&self, cx: &App) -> usize {
@@ -309,6 +315,7 @@ impl Render for CodeTabView {
         self.document
             .update(cx, |d, cx| d.sync_from_disk_on_git_change(cx));
         self.show_loaded_text(window, cx);
+        sync_readonly(self, cx);
         let ready = {
             let d = self.document.read(cx);
             !d.loading && d.load_error.is_none()
@@ -319,18 +326,14 @@ impl Render for CodeTabView {
         }
 
         let palette = self.state.read(cx).palette();
-        let doc = self.document.read(cx);
-        let has_changes = doc.last_diff.as_ref().is_some_and(|d| !d.hunks.is_empty());
+        let has_changes = self
+            .document
+            .read(cx)
+            .last_diff
+            .as_ref()
+            .is_some_and(|d| !d.hunks.is_empty());
         let (line, column) = self.last_cursor;
-        let banners = [
-            doc.conflict.as_ref().map(|d| {
-                render_conflict_banner(d.fingerprint == ABSENT_FINGERPRINT, doc.saving, palette, cx)
-            }),
-            (doc.is_deleted && doc.conflict.is_none()).then(|| render_deleted_banner(palette, cx)),
-            doc.confirm_revert
-                .then(|| render_revert_confirm_banner(palette, cx)),
-            render_large_file_banner(self.large_file, palette),
-        ];
+        let banners = render_banners(self, palette, cx);
         let body = render_code_body(self, palette, cx);
         let (marks, peek, orig) = (
             self.render_change_marks(cx),
@@ -389,7 +392,7 @@ impl Render for CodeTabView {
                     .debug_selector(move || format!("code-tab-cursor-{line}-{column}"))
                     .child(self.path_bar.clone()),
             )
-            .children(banners.into_iter().flatten())
+            .children(banners)
             .child(
                 div()
                     .flex_1()

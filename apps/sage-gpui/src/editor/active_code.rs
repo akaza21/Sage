@@ -26,7 +26,10 @@ use sage_lsp::{
 
 use super::EditorView;
 use super::symbols::DocumentSymbol;
-use crate::runtime::{BackendRuntime, resolve_problem_resource};
+use super::symbols::lsp_bridge::definitions::{
+    is_external_definition_resource, open_definition_target,
+};
+use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
 pub(crate) struct ActiveCode {
@@ -78,6 +81,19 @@ pub(crate) fn workspace_root_for_resource(
     pid: &str,
     res: &ResourceRef,
 ) -> Option<(PathBuf, PathBuf)> {
+    if is_external_definition_resource(res) {
+        let root = st
+            .repositories
+            .roots
+            .first()
+            .and_then(|r| st.runtime.project_root_path(pid, &r.root_id))?;
+        let file = st
+            .runtime
+            .lsp()
+            .external_definition_path(pid, res)
+            .unwrap_or_else(|| PathBuf::from(&res.relative_path));
+        return Some((root, file));
+    }
     let root = (!res.is_untitled())
         .then(|| st.runtime.project_root_path(pid, &res.root_id))
         .flatten()?;
@@ -316,38 +332,11 @@ fn handle_show_document(
     p: &ShowDocumentParams,
     cx: &mut App,
 ) -> bool {
-    if p.external == Some(true)
-        || matches!(p.uri.scheme().map(|s| s.as_str()), Some("http" | "https"))
-        || canonical_uri_key(&p.uri) == cur_key
-    {
-        return false;
-    }
-    let (Some(state), Ok(path)) = (weak.upgrade(), uri_to_path(&p.uri)) else {
+    let Some(state) = weak.upgrade() else {
         return !p.uri.scheme().is_some_and(|s| s.as_str() == "http")
             && uri_to_path(&p.uri).is_ok();
     };
-    let line = p.selection.map(|r| r.start.line as usize + 1);
-    state.update(cx, |st, cx| {
-        let Some(pid) = st.active_project.as_ref().map(|pr| pr.id.clone()) else {
-            return;
-        };
-        let roots = workspace_roots_for_state(st, &pid);
-        if let Some(res) = resolve_problem_resource(&roots, &p.uri) {
-            if st.open_file_tab_for_project(pid, res.clone(), cx) {
-                st.editor_pending_line = Some((res, line));
-            }
-        } else {
-            let msg = if std::fs::metadata(&path).is_ok_and(|m| m.len() > LSP_MAX_FILE_BYTES as u64)
-            {
-                "Definition target exceeds 2 MiB limit"
-            } else {
-                "Definition is outside workspace"
-            };
-            st.push_toast(format!("{msg}: {}", path.display()), false);
-            cx.notify();
-        }
-    });
-    true
+    open_definition_target(&state, cur_key, p, cx)
 }
 
 pub(crate) fn format_hover_markdown(mut hover: Hover) -> Hover {

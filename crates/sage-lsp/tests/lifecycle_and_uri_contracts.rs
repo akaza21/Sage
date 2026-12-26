@@ -4,12 +4,20 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
+use sage_lsp::catalog::{archive_format_for_url, curated_release_asset_for};
+use sage_lsp::download::parse_sha256_for_asset;
 use sage_lsp::{
-    CancelHandle, DocumentChange, LspActivationMode, LspError, LspManager, LspManagerConfig,
-    MAX_LIVE_LSP_SERVERS, ServerId, ServerOverride, canonical_uri_str_key, path_to_uri,
-    uri_to_path,
+    ArchiveFormat, CancelHandle, DocumentChange, LspActivationMode, LspError, LspManager,
+    LspManagerConfig, MAX_LIVE_LSP_SERVERS, ServerId, ServerOverride, canonical_uri_str_key,
+    path_to_uri, uri_to_path,
 };
 use serde_json::Value;
+
+fn report_line(line: &str) {
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
 
 fn main() {
     if std::env::args().any(|arg| arg == "--fixture-lsp") {
@@ -22,10 +30,30 @@ fn main() {
         .build()
         .expect("tokio runtime");
     rt.block_on(async {
+        let mut passed = 0usize;
         contract_lifecycle_hover_definition_cancel_and_bounds().await;
+        report_line("test contract_lifecycle_hover_definition_cancel_and_bounds ... ok");
+        passed += 1;
+
         contract_lru_eviction_and_drop_reaps_children().await;
+        report_line("test contract_lru_eviction_and_drop_reaps_children ... ok");
+        passed += 1;
+
         contract_idle_ttl_and_editor_leave_shutdown().await;
+        report_line("test contract_idle_ttl_and_editor_leave_shutdown ... ok");
+        passed += 1;
+
         contract_windows_drive_uri_normalization().await;
+        report_line("test contract_windows_drive_uri_normalization ... ok");
+        passed += 1;
+
+        contract_live_server_overrides_and_download_resolution().await;
+        report_line("test contract_live_server_overrides_and_download_resolution ... ok");
+        passed += 1;
+
+        report_line(&format!(
+            "\ntest result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+        ));
     });
 }
 
@@ -352,6 +380,132 @@ async fn contract_windows_drive_uri_normalization() {
         let u = path_to_uri(&p).expect("uri");
         assert_eq!(uri_to_path(&u).expect("roundtrip"), p);
     }
+}
+
+async fn contract_live_server_overrides_and_download_resolution() {
+    let dir = temp_dir("live_overrides");
+    let exe = std::env::current_exe().expect("current_exe");
+    let mgr = LspManager::new(LspManagerConfig::default());
+
+    // Disabling live blocks launch immediately without restarting LspManager.
+    mgr.set_server_override(ServerId::RustAnalyzer, None, false);
+    assert!(matches!(
+        mgr.ensure_server(
+            &dir,
+            ServerId::RustAnalyzer,
+            LspActivationMode::OnDemand,
+            true
+        )
+        .await,
+        Err(LspError::ServerDisabled { .. })
+    ));
+
+    // Setting an invalid custom path fails launch on next Start; valid custom path succeeds live.
+    mgr.set_server_override(
+        ServerId::RustAnalyzer,
+        Some(ServerOverride {
+            program: dir.join("missing-ra"),
+            args: Vec::new(),
+            init_options: None,
+        }),
+        true,
+    );
+    assert!(
+        mgr.ensure_server(
+            &dir,
+            ServerId::RustAnalyzer,
+            LspActivationMode::OnDemand,
+            true
+        )
+        .await
+        .is_err()
+    );
+
+    mgr.set_server_override(
+        ServerId::RustAnalyzer,
+        Some(ServerOverride {
+            program: exe,
+            args: vec!["--fixture-lsp".into()],
+            init_options: None,
+        }),
+        true,
+    );
+    mgr.ensure_server(
+        &dir,
+        ServerId::RustAnalyzer,
+        LspActivationMode::OnDemand,
+        true,
+    )
+    .await
+    .expect("live custom override starts immediately");
+    assert_eq!(mgr.live_server_count().await, 1);
+    mgr.stop_server(&dir, ServerId::RustAnalyzer)
+        .await
+        .expect("stop");
+
+    // Re-disabling blocks restart; clearing removes both override and disabled flag.
+    mgr.set_server_override(ServerId::RustAnalyzer, None, false);
+    assert!(matches!(
+        mgr.ensure_server(
+            &dir,
+            ServerId::RustAnalyzer,
+            LspActivationMode::OnDemand,
+            true
+        )
+        .await,
+        Err(LspError::ServerDisabled { .. })
+    ));
+    mgr.clear_server_override(ServerId::RustAnalyzer);
+
+    assert_eq!(
+        archive_format_for_url(
+            "https://github.com/astral-sh/ruff/releases/download/0.9.0/ruff-x86_64-pc-windows-msvc.zip?dl=1"
+        ),
+        ArchiveFormat::Zip
+    );
+    assert_eq!(
+        archive_format_for_url(
+            "https://github.com/astral-sh/ruff/releases/download/0.9.0/ruff.tar.gz"
+        ),
+        ArchiveFormat::TarGz
+    );
+    assert_eq!(
+        archive_format_for_url(
+            "https://github.com/rust-lang/rust-analyzer/releases/download/2025-01-01/ra.gz"
+        ),
+        ArchiveFormat::Gz
+    );
+    assert_eq!(
+        archive_format_for_url(
+            "https://github.com/biomejs/biome/releases/download/v1/biome-win32-x64.exe"
+        ),
+        ArchiveFormat::Raw
+    );
+    assert_eq!(
+        curated_release_asset_for(ServerId::Ruff, "windows", "x86_64").map(|(_, a, f)| (a, f)),
+        Some((
+            "ruff-x86_64-pc-windows-msvc.zip".to_owned(),
+            ArchiveFormat::Zip
+        ))
+    );
+    let sha = "a".repeat(64);
+    assert_eq!(
+        parse_sha256_for_asset(
+            &format!("{sha}  ruff-x86_64-pc-windows-msvc.zip"),
+            "ruff-x86_64-pc-windows-msvc.zip"
+        ),
+        Some(sha.clone())
+    );
+    assert_eq!(
+        parse_sha256_for_asset(
+            &format!("<a href=\"ruff.zip\">ruff.zip</a><span>sha256:{sha}</span>"),
+            "ruff.zip"
+        ),
+        Some(sha)
+    );
+
+    mgr.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn temp_dir(tag: &str) -> PathBuf {

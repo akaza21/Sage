@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::catalog::{ArchiveFormat, LspPaths, ServerId, is_allowed_download_host};
+use crate::catalog::{
+    ArchiveFormat, LspPaths, ServerId, archive_format_for_url, curated_release_asset,
+    is_allowed_download_host, spec_for,
+};
 use crate::download_archive::extract_binary;
 use crate::error::{LspError, Result};
 
@@ -16,6 +19,13 @@ const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
 const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_CHECKSUM_BYTES: usize = 512 * 1024;
+
+fn dl_err(detail: impl Into<String>) -> LspError {
+    LspError::DownloadFailed {
+        detail: detail.into(),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LspDownloadSpec {
@@ -37,8 +47,8 @@ pub struct LspDownloadProgress {
 }
 
 pub fn validate_download_url(raw: &str) -> Result<url::Url> {
-    let parsed = url::Url::parse(raw).map_err(|err| LspError::DisallowedUrl {
-        reason: format!("invalid URL: {err}"),
+    let parsed = url::Url::parse(raw).map_err(|e| LspError::DisallowedUrl {
+        reason: format!("invalid URL: {e}"),
     })?;
     if parsed.scheme() != "https" {
         return Err(LspError::DisallowedUrl {
@@ -79,6 +89,94 @@ pub fn verify_sha256(
     Ok(())
 }
 
+pub fn parse_sha256_for_asset(text: &str, asset_name: &str) -> Option<String> {
+    let is_hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if is_hex64(trimmed) {
+            return Some(trimmed.to_ascii_lowercase());
+        }
+        let mut parts = trimmed.split_whitespace();
+        if let (Some(hash), Some(file)) = (parts.next(), parts.next())
+            && is_hex64(hash)
+            && file.trim_start_matches('*').ends_with(asset_name)
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    if let Some(pos) = text.find(asset_name)
+        && let Some(idx) = text[pos..text.len().min(pos + 2048)].find("sha256:")
+        && let Some(cand) = text[pos + idx + 7..].get(..64)
+        && is_hex64(cand)
+    {
+        return Some(cand.to_ascii_lowercase());
+    }
+    None
+}
+
+pub fn resolve_latest_github_release(
+    server_id: ServerId,
+    cancel: &Arc<AtomicBool>,
+) -> Result<LspDownloadSpec> {
+    let (repo, asset_name, _) = curated_release_asset(server_id)
+        .ok_or_else(|| dl_err(format!("{} has no GitHub archive", server_id.id())))?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(LspError::DownloadCancelled);
+    }
+    let (_, final_url) =
+        open_allowlisted_stream(&format!("https://github.com/{repo}/releases/latest"))?;
+    let tag = final_url
+        .split("/releases/tag/")
+        .nth(1)
+        .map(|s| s.trim_end_matches('/'))
+        .filter(|s| !s.is_empty());
+    let base = match tag {
+        Some(t) => format!("https://github.com/{repo}/releases/download/{t}"),
+        None => format!("https://github.com/{repo}/releases/latest/download"),
+    };
+    let asset_url = format!("{base}/{asset_name}");
+    let mut candidates = vec![format!("{asset_url}.sha256")];
+    if let Some(t) = tag {
+        candidates.extend([
+            format!("https://github.com/{repo}/releases/expanded_assets/{t}"),
+            format!("{base}/sha256sums.txt"),
+            format!("{base}/SHA256SUMS"),
+        ]);
+    }
+    for cand in candidates {
+        if let Ok(body) = read_allowlisted_text(&cand, cancel)
+            && let Some(sha) = parse_sha256_for_asset(&body, &asset_name)
+        {
+            return Ok(LspDownloadSpec {
+                server_id,
+                binary_name: spec_for(server_id).binary_name.to_owned(),
+                expected_sha256: sha,
+                expected_bytes: None,
+                archive: archive_format_for_url(&asset_url),
+                url: asset_url,
+            });
+        }
+    }
+    Err(dl_err(format!(
+        "No SHA-256 found for {asset_name}; enter URL and SHA-256 manually."
+    )))
+}
+
+fn stage_progress(stage: &str, spec: &LspDownloadSpec, msg: Option<String>) -> LspDownloadProgress {
+    LspDownloadProgress {
+        stage: stage.to_owned(),
+        bytes_downloaded: spec.expected_bytes.unwrap_or(0),
+        total_bytes: spec.expected_bytes,
+        message: msg,
+    }
+}
+
+fn prepare_dirs(paths: &LspPaths, id: ServerId) -> Result<()> {
+    ensure_plain_directory(paths.root())?;
+    ensure_plain_directory(&paths.server_dir(id))?;
+    ensure_plain_directory(&paths.temp_dir())
+}
+
 pub fn download_and_install(
     spec: &LspDownloadSpec,
     paths: &LspPaths,
@@ -86,9 +184,7 @@ pub fn download_and_install(
     mut on_progress: impl FnMut(LspDownloadProgress),
 ) -> Result<PathBuf> {
     validate_download_url(&spec.url)?;
-    ensure_plain_directory(paths.root())?;
-    ensure_plain_directory(&paths.server_dir(spec.server_id))?;
-    ensure_plain_directory(&paths.temp_dir())?;
+    prepare_dirs(paths, spec.server_id)?;
 
     let download_part = paths
         .temp_dir()
@@ -117,17 +213,12 @@ pub fn verify_and_install_archive(
     if cancel.load(Ordering::Acquire) {
         return Err(LspError::DownloadCancelled);
     }
-    ensure_plain_directory(paths.root())?;
-    ensure_plain_directory(&paths.server_dir(spec.server_id))?;
-    ensure_plain_directory(&paths.temp_dir())?;
-
-    on_progress(LspDownloadProgress {
-        stage: "verifying".to_owned(),
-        bytes_downloaded: spec.expected_bytes.unwrap_or(0),
-        total_bytes: spec.expected_bytes,
-        message: Some(format!("Verifying {} SHA-256...", spec.binary_name)),
-    });
-
+    prepare_dirs(paths, spec.server_id)?;
+    on_progress(stage_progress(
+        "verifying",
+        spec,
+        Some(format!("Verifying {} SHA-256...", spec.binary_name)),
+    ));
     verify_sha256(archive_path, spec.expected_bytes, &spec.expected_sha256)?;
 
     let bin_part = paths
@@ -135,13 +226,11 @@ pub fn verify_and_install_archive(
         .join(format!("{}.bin.part", spec.server_id.id()));
     let _ = fs::remove_file(&bin_part);
 
-    on_progress(LspDownloadProgress {
-        stage: "extracting".to_owned(),
-        bytes_downloaded: spec.expected_bytes.unwrap_or(0),
-        total_bytes: spec.expected_bytes,
-        message: Some(format!("Installing {}...", spec.binary_name)),
-    });
-
+    on_progress(stage_progress(
+        "extracting",
+        spec,
+        Some(format!("Installing {}...", spec.binary_name)),
+    ));
     extract_binary(
         archive_path,
         &bin_part,
@@ -161,12 +250,7 @@ pub fn verify_and_install_archive(
         .join(final_bin_name(&spec.binary_name));
     atomic_replace(&bin_part, &final_path)?;
 
-    on_progress(LspDownloadProgress {
-        stage: "ready".to_owned(),
-        bytes_downloaded: spec.expected_bytes.unwrap_or(0),
-        total_bytes: spec.expected_bytes,
-        message: None,
-    });
+    on_progress(stage_progress("ready", spec, None));
     Ok(final_path)
 }
 
@@ -176,12 +260,13 @@ fn stream_allowlisted_download(
     cancel: &Arc<AtomicBool>,
     on_progress: &mut impl FnMut(LspDownloadProgress),
 ) -> Result<()> {
-    let response = open_allowlisted_stream(&spec.url)?;
+    let (response, _) = open_allowlisted_stream(&spec.url)?;
     let status = response.status().as_u16();
     if status != 200 {
-        return Err(LspError::DownloadFailed {
-            detail: format!("HTTP {status} downloading {}", spec.server_id.id()),
-        });
+        return Err(dl_err(format!(
+            "HTTP {status} downloading {}",
+            spec.server_id.id()
+        )));
     }
     let content_len = response
         .headers()
@@ -202,9 +287,7 @@ fn stream_allowlisted_download(
         }
         let n = reader
             .read(&mut buf)
-            .map_err(|err| LspError::DownloadFailed {
-                detail: format!("network read error: {err}"),
-            })?;
+            .map_err(|e| dl_err(format!("network read error: {e}")))?;
         if n == 0 {
             break;
         }
@@ -212,9 +295,7 @@ fn stream_allowlisted_download(
         if downloaded > MAX_DOWNLOAD_BYTES
             || spec.expected_bytes.is_some_and(|exp| downloaded > exp)
         {
-            return Err(LspError::DownloadFailed {
-                detail: "download exceeded expected size limit".to_owned(),
-            });
+            return Err(dl_err("download exceeded expected size limit"));
         }
         file.write_all(&buf[..n])?;
         if last_emit.elapsed() >= PROGRESS_INTERVAL {
@@ -231,7 +312,9 @@ fn stream_allowlisted_download(
     Ok(())
 }
 
-fn open_allowlisted_stream(initial_url: &str) -> Result<ureq::http::Response<ureq::Body>> {
+fn open_allowlisted_stream(
+    initial_url: &str,
+) -> Result<(ureq::http::Response<ureq::Body>, String)> {
     let agent = ureq::Agent::config_builder()
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .max_redirects(0)
@@ -246,31 +329,41 @@ fn open_allowlisted_stream(initial_url: &str) -> Result<ureq::http::Response<ure
             .get(&current)
             .header("User-Agent", "Sage-LSP/1.0")
             .call()
-            .map_err(|err| LspError::DownloadFailed {
-                detail: format!("request failed: {err}"),
-            })?;
-        let status = resp.status().as_u16();
-        if matches!(status, 301 | 302 | 303 | 307 | 308) {
-            let location = resp
+            .map_err(|e| dl_err(format!("request failed: {e}")))?;
+        if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            let loc = resp
                 .headers()
                 .get("location")
                 .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| LspError::DownloadFailed {
-                    detail: "redirect missing Location header".to_owned(),
-                })?;
-            let resolved = base
-                .join(location)
-                .map_err(|err| LspError::DownloadFailed {
-                    detail: format!("invalid redirect URL: {err}"),
-                })?;
-            current = resolved.to_string();
+                .ok_or_else(|| dl_err("redirect missing Location header"))?;
+            current = base
+                .join(loc)
+                .map_err(|e| dl_err(format!("invalid redirect URL: {e}")))?
+                .to_string();
             continue;
         }
-        return Ok(resp);
+        return Ok((resp, current));
     }
-    Err(LspError::DownloadFailed {
-        detail: "too many redirects during LSP download".to_owned(),
-    })
+    Err(dl_err("too many redirects during LSP download"))
+}
+
+fn read_allowlisted_text(url: &str, cancel: &Arc<AtomicBool>) -> Result<String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(LspError::DownloadCancelled);
+    }
+    let (resp, _) = open_allowlisted_stream(url)?;
+    if resp.status().as_u16() != 200 {
+        return Err(dl_err(format!(
+            "HTTP {} fetching {url}",
+            resp.status().as_u16()
+        )));
+    }
+    let mut buf = Vec::new();
+    resp.into_body()
+        .into_reader()
+        .take(MAX_CHECKSUM_BYTES as u64)
+        .read_to_end(&mut buf)?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
 fn ensure_plain_directory(path: &Path) -> Result<()> {
@@ -315,13 +408,12 @@ fn sha256_file(path: &Path) -> Result<(u64, String)> {
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, &b| {
+            let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
+            out
+        })
 }
 
 fn final_bin_name(binary_name: &str) -> String {

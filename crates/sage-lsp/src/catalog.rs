@@ -94,6 +94,30 @@ pub enum ArchiveFormat {
     Zip,
 }
 
+pub fn archive_format_for_url(url: &str) -> ArchiveFormat {
+    let trimmed = url.split(['?', '#']).next().unwrap_or(url);
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with(".zip") {
+        ArchiveFormat::Zip
+    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        ArchiveFormat::TarGz
+    } else if lower.ends_with(".gz") {
+        ArchiveFormat::Gz
+    } else {
+        ArchiveFormat::Raw
+    }
+}
+
+#[cfg(windows)]
+const DEFAULT_ARCHIVE_COMPRESSED: ArchiveFormat = ArchiveFormat::Zip;
+#[cfg(not(windows))]
+const DEFAULT_ARCHIVE_COMPRESSED: ArchiveFormat = ArchiveFormat::TarGz;
+
+#[cfg(windows)]
+const DEFAULT_RA_ARCHIVE: ArchiveFormat = ArchiveFormat::Zip;
+#[cfg(not(windows))]
+const DEFAULT_RA_ARCHIVE: ArchiveFormat = ArchiveFormat::Gz;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallMethod {
     GithubReleaseArchive {
@@ -140,135 +164,97 @@ pub fn is_allowed_download_host(host: &str) -> bool {
         .any(|allowed| lower == *allowed)
 }
 
-static CATALOG: &[ServerSpec] = &[
-    ServerSpec {
-        id: ServerId::Vtsls,
-        display_name: "vtsls",
-        kind: ToolKind::Lsp,
-        languages: &[
-            "typescript",
-            "typescriptreact",
-            "javascript",
-            "javascriptreact",
-        ],
-        extensions: &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"],
-        binary_name: "vtsls",
-        lsp_args: &["--stdio"],
-        lint_args: &[],
-        install: InstallMethod::NpmPackage {
-            package: "@vtsls/language-server",
-            bin_name: "vtsls",
-        },
-    },
-    ServerSpec {
-        id: ServerId::Oxlint,
-        display_name: "oxlint",
-        kind: ToolKind::Linter,
-        languages: &[
-            "typescript",
-            "typescriptreact",
-            "javascript",
-            "javascriptreact",
-        ],
-        extensions: &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"],
-        binary_name: "oxlint",
-        lsp_args: &[],
-        lint_args: &["--format=json"],
-        install: InstallMethod::GithubReleaseArchive {
-            repo: "oxc-project/oxc",
-            archive: ArchiveFormat::TarGz,
-        },
-    },
-    ServerSpec {
-        id: ServerId::Biome,
-        display_name: "Biome",
-        kind: ToolKind::Linter,
-        languages: &[
-            "typescript",
-            "typescriptreact",
-            "javascript",
-            "javascriptreact",
-            "json",
-            "jsonc",
-            "css",
-        ],
-        extensions: &[
-            "ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json", "jsonc", "css",
-        ],
-        binary_name: "biome",
-        lsp_args: &[],
-        lint_args: &["lint", "--reporter=json"],
-        install: InstallMethod::GithubReleaseArchive {
-            repo: "biomejs/biome",
-            archive: ArchiveFormat::Raw,
-        },
-    },
-    ServerSpec {
-        id: ServerId::RustAnalyzer,
-        display_name: "rust-analyzer",
-        kind: ToolKind::Lsp,
-        languages: &["rust"],
-        extensions: &["rs"],
-        binary_name: "rust-analyzer",
-        lsp_args: &[],
-        lint_args: &[],
-        install: InstallMethod::GithubReleaseArchive {
-            repo: "rust-lang/rust-analyzer",
-            archive: ArchiveFormat::Gz,
-        },
-    },
-    ServerSpec {
-        id: ServerId::CargoClippy,
-        display_name: "cargo clippy",
-        kind: ToolKind::Linter,
-        languages: &["rust"],
-        extensions: &["rs"],
-        binary_name: "cargo",
-        lsp_args: &[],
-        lint_args: &["clippy", "--message-format=json", "--quiet"],
-        install: InstallMethod::CargoBuiltin,
-    },
-    ServerSpec {
-        id: ServerId::Ruff,
-        display_name: "Ruff",
-        kind: ToolKind::Both,
-        languages: &["python"],
-        extensions: &["py", "pyi"],
-        binary_name: "ruff",
-        lsp_args: &["server"],
-        lint_args: &["check", "--output-format=json", "--quiet"],
-        install: InstallMethod::GithubReleaseArchive {
-            repo: "astral-sh/ruff",
-            archive: ArchiveFormat::TarGz,
-        },
-    },
-    ServerSpec {
-        id: ServerId::Basedpyright,
-        display_name: "basedpyright",
-        kind: ToolKind::Lsp,
-        languages: &["python"],
-        extensions: &["py", "pyi"],
-        binary_name: "basedpyright-langserver",
-        lsp_args: &["--stdio"],
-        lint_args: &[],
-        install: InstallMethod::PipPackage {
-            package: "basedpyright",
-        },
-    },
-    ServerSpec {
-        id: ServerId::Gopls,
-        display_name: "gopls",
-        kind: ToolKind::Lsp,
-        languages: &["go"],
-        extensions: &["go"],
-        binary_name: "gopls",
-        lsp_args: &["serve"],
-        lint_args: &[],
-        install: InstallMethod::GoInstall {
-            module: "golang.org/x/tools/gopls@latest",
-        },
-    },
+const TS_LANGS: &[&str] = &[
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact",
 ];
+const TS_EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
+const BIOME_LANGS: &[&str] = &[
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact",
+    "json",
+    "jsonc",
+    "css",
+];
+const BIOME_EXTS: &[&str] = &[
+    "ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json", "jsonc", "css",
+];
+
+macro_rules! define_catalog {
+    ($($id:ident: $name:expr, $kind:ident, $langs:expr, $exts:expr, $bin:expr, $lsp:expr, $lint:expr, $inst:expr;)*) => {
+        static CATALOG: &[ServerSpec] = &[$(ServerSpec {
+            id: ServerId::$id,
+            display_name: $name,
+            kind: ToolKind::$kind,
+            languages: $langs,
+            extensions: $exts,
+            binary_name: $bin,
+            lsp_args: $lsp,
+            lint_args: $lint,
+            install: $inst,
+        }),*];
+    };
+}
+
+define_catalog! {
+    Vtsls: "vtsls", Lsp, TS_LANGS, TS_EXTS, "vtsls", &["--stdio"], &[], InstallMethod::NpmPackage { package: "@vtsls/language-server", bin_name: "vtsls" };
+    Oxlint: "oxlint", Linter, TS_LANGS, TS_EXTS, "oxlint", &[], &["--format=json"], InstallMethod::GithubReleaseArchive { repo: "oxc-project/oxc", archive: DEFAULT_ARCHIVE_COMPRESSED };
+    Biome: "Biome", Linter, BIOME_LANGS, BIOME_EXTS, "biome", &[], &["lint", "--reporter=json"], InstallMethod::GithubReleaseArchive { repo: "biomejs/biome", archive: ArchiveFormat::Raw };
+    RustAnalyzer: "rust-analyzer", Lsp, &["rust"], &["rs"], "rust-analyzer", &[], &[], InstallMethod::GithubReleaseArchive { repo: "rust-lang/rust-analyzer", archive: DEFAULT_RA_ARCHIVE };
+    CargoClippy: "cargo clippy", Linter, &["rust"], &["rs"], "cargo", &[], &["clippy", "--message-format=json", "--quiet"], InstallMethod::CargoBuiltin;
+    Ruff: "Ruff", Both, &["python"], &["py", "pyi"], "ruff", &["server"], &["check", "--output-format=json", "--quiet"], InstallMethod::GithubReleaseArchive { repo: "astral-sh/ruff", archive: DEFAULT_ARCHIVE_COMPRESSED };
+    Basedpyright: "basedpyright", Lsp, &["python"], &["py", "pyi"], "basedpyright-langserver", &["--stdio"], &[], InstallMethod::PipPackage { package: "basedpyright" };
+    Gopls: "gopls", Lsp, &["go"], &["go"], "gopls", &["serve"], &[], InstallMethod::GoInstall { module: "golang.org/x/tools/gopls@latest" };
+}
+
+pub fn curated_release_asset(id: ServerId) -> Option<(&'static str, String, ArchiveFormat)> {
+    curated_release_asset_for(id, std::env::consts::OS, std::env::consts::ARCH)
+}
+
+pub fn curated_release_asset_for(
+    id: ServerId,
+    os: &str,
+    arch: &str,
+) -> Option<(&'static str, String, ArchiveFormat)> {
+    let spec = spec_for(id);
+    let InstallMethod::GithubReleaseArchive { repo, .. } = spec.install else {
+        return None;
+    };
+    let asset = if id == ServerId::Biome {
+        let plat = match (os, arch) {
+            ("windows", "x86_64") => "win32-x64.exe",
+            ("windows", "aarch64") => "win32-arm64.exe",
+            ("macos", "aarch64") => "darwin-arm64",
+            ("macos", "x86_64") => "darwin-x64",
+            ("linux", "x86_64") => "linux-x64",
+            ("linux", "aarch64") => "linux-arm64",
+            _ => return None,
+        };
+        format!("biome-{plat}")
+    } else {
+        let triple = match (os, arch) {
+            ("windows", "x86_64") => "x86_64-pc-windows-msvc",
+            ("windows", "aarch64") => "aarch64-pc-windows-msvc",
+            ("macos", "aarch64") => "aarch64-apple-darwin",
+            ("macos", "x86_64") => "x86_64-apple-darwin",
+            ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
+            ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
+            _ => return None,
+        };
+        let ext = match (id, os) {
+            (_, "windows") => "zip",
+            (ServerId::RustAnalyzer, _) => "gz",
+            _ => "tar.gz",
+        };
+        format!("{}-{triple}.{ext}", spec.binary_name)
+    };
+    let format = archive_format_for_url(&asset);
+    Some((repo, asset, format))
+}
 
 pub fn catalog() -> &'static [ServerSpec] {
     CATALOG

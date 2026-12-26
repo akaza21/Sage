@@ -1,77 +1,37 @@
-use std::fmt;
-use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, EntityId, EventEmitter, SharedString, Subscription, Task,
-    WeakEntity,
+    AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity,
 };
 use gpui_component::Rope;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::editor::{DocumentVersion, FileDiff, TextEncoding};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{DiskFileStat, LargeFileProfile};
 
+use crate::runtime::LspRuntime;
 use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::active_code::resolve_doc_target;
 use super::code_options::{
-    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_rope_large_file, rope_eq_str,
+    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_and_chunk_display, inspect_rope_large_file,
+    rope_eq_str,
 };
 use super::code_tab::CodeTabView;
 use super::symbols::DocumentSymbol;
+pub(crate) use super::symbols::lsp_bridge::definitions::FileChange;
+pub(super) use super::symbols::lsp_bridge::definitions::{
+    ChosenForFile, DocumentEvent, DocumentRope, MovedFile, SaveReason, UnsavedCopy,
+};
+use super::symbols::lsp_bridge::definitions::{
+    is_external_definition_resource, read_external_definition_text,
+};
 use super::symbols::lsp_bridge::{LspDocStream, lsp_doc_symbols};
 
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
-
-/// Zero-copy `Rope` backing for `CodeDocument`, keeping `contains(char)` and `Display`
-/// compatible with sibling modules without allocating full-file `String`s on keystrokes.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(super) struct DocumentRope(pub(super) Rope);
-
-impl DocumentRope {
-    pub(super) fn contains(&self, ch: char) -> bool {
-        self.0.chunks().any(|chunk| chunk.contains(ch))
-    }
-}
-
-impl Deref for DocumentRope {
-    type Target = Rope;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for DocumentRope {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl fmt::Display for DocumentRope {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for chunk in self.0.chunks() {
-            f.write_str(chunk)?;
-        }
-        Ok(())
-    }
-}
-
-pub(super) struct MovedFile {
-    pub(super) project_id: String,
-    pub(super) from: ResourceRef,
-    pub(super) to: ResourceRef,
-}
-
-pub(super) enum DocumentEvent {
-    Edited {
-        source_view: EntityId,
-        revision: u64,
-    },
-    GutterChanged,
-    SavedAs(MovedFile),
-}
 
 pub(super) struct CodeDocument {
     pub(super) state: Entity<WorkbenchState>,
@@ -123,52 +83,10 @@ pub(super) struct CodeDocument {
     pub(super) failure_messages: Vec<u64>,
     pub(super) copy: UnsavedCopy,
     pub(super) asked_to_close: bool,
+    pub(super) read_only: bool,
     auto_save_rules: (u64, bool),
+    lsp_sync_sig: (u64, bool),
     _subscriptions: [Subscription; 2],
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum FileChange {
-    Indent { size: usize, spaces: bool },
-    LineEnding(&'static str),
-    Encoding(TextEncoding),
-    Language(&'static str),
-}
-
-#[derive(Default)]
-pub(super) struct ChosenForFile {
-    pub(super) indent: Option<(usize, bool)>,
-    pub(super) language: Option<&'static str>,
-    pub(super) revision: u64,
-}
-
-#[derive(Default)]
-pub(super) struct UnsavedCopy {
-    pub(super) latest_revision: Arc<AtomicU64>,
-    pub(super) waiting_since: Option<Instant>,
-    pub(super) task: Option<Task<()>>,
-    pub(super) exists: bool,
-    pub(super) told_failure: Option<String>,
-}
-
-impl UnsavedCopy {
-    pub(super) fn loaded(&mut self, revision: u64, exists: bool) {
-        self.latest_revision.fetch_max(revision, Ordering::AcqRel);
-        self.exists = exists;
-    }
-
-    pub(super) fn next_revision(&mut self) -> u64 {
-        self.task = None;
-        self.waiting_since = None;
-        self.latest_revision.fetch_add(1, Ordering::AcqRel) + 1
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum SaveReason {
-    Auto,
-    Asked,
-    Closing,
 }
 
 impl EventEmitter<DocumentEvent> for CodeDocument {}
@@ -181,7 +99,7 @@ impl CodeDocument {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (last_git_rev, last_save_rev, seen_rules) = {
+        let (last_git_rev, last_save_rev, seen_rules, seen_lsp, rt) = {
             let st = state.read(cx);
             (
                 st.git_revision,
@@ -190,33 +108,27 @@ impl CodeDocument {
                     st.editor_settings_revision,
                     st.overlay == Some(ActiveOverlay::ConfirmQuit),
                 ),
-            )
-        };
-        let state_sub = cx.observe(&state, |doc, state, cx| {
-            let rules = {
-                let st = state.read(cx);
                 (
                     st.editor_settings_revision,
-                    st.overlay == Some(ActiveOverlay::ConfirmQuit),
-                )
-            };
-            if std::mem::replace(&mut doc.auto_save_rules, rules) != rules {
-                doc.auto_save_soon(cx);
-            }
-            let st = state.read(cx);
-            doc.lsp
-                .check_saved(st, &doc.resource, &doc.text.0, doc.saving, doc.dirty);
+                    st.window_mode == WorkbenchWindowMode::Editor,
+                ),
+                st.runtime.clone(),
+            )
+        };
+        let ext_path = is_external_definition_resource(&resource).then(|| {
+            rt.lsp()
+                .external_definition_path(&project_id, &resource)
+                .unwrap_or_else(|| PathBuf::from(&resource.relative_path))
         });
+        let read_only =
+            ext_path.is_some() || rt.lsp().is_read_only_resource(&project_id, &resource);
+        let state_sub = cx.observe(&state, |doc, state, cx| doc.on_state_changed(state, cx));
         let quit_sub = cx.on_app_quit(|doc, cx| {
             doc.keep_untitled_at_quit(cx);
             doc.lsp.close();
             async {}
         });
-        let lsp = LspDocStream::new(
-            state.read(cx).runtime.clone(),
-            project_id.clone(),
-            last_save_rev,
-        );
+        let lsp = LspDocStream::new(rt, project_id.clone(), last_save_rev);
         let mut document = Self {
             state,
             tab_id,
@@ -267,12 +179,72 @@ impl CodeDocument {
             failure_messages: Vec::new(),
             copy: UnsavedCopy::default(),
             asked_to_close: false,
+            read_only,
             auto_save_rules: seen_rules,
+            lsp_sync_sig: seen_lsp,
             _subscriptions: [state_sub, quit_sub],
         };
-        document.spawn_load_document(cx);
-        document.refresh_git_gutter(cx);
+        if let Some(path) = ext_path {
+            document.spawn_load_external(path, cx);
+        } else {
+            document.spawn_load_document(cx);
+            document.refresh_git_gutter(cx);
+        }
         document
+    }
+
+    fn on_state_changed(&mut self, state: Entity<WorkbenchState>, cx: &mut Context<Self>) {
+        let (rules, lsp_sig, reopened) = {
+            let st = state.read(cx);
+            (
+                (
+                    st.editor_settings_revision,
+                    st.overlay == Some(ActiveOverlay::ConfirmQuit),
+                ),
+                (
+                    st.editor_settings_revision,
+                    st.window_mode == WorkbenchWindowMode::Editor,
+                ),
+                st.is_tab_opened_again(&self.tab_id),
+            )
+        };
+        if std::mem::replace(&mut self.auto_save_rules, rules) != rules {
+            self.auto_save_soon(cx);
+        }
+        if std::mem::replace(&mut self.lsp_sync_sig, lsp_sig) != lsp_sig {
+            self.sync_lsp_loaded(false, cx);
+        }
+        if self.load_error.is_some() && reopened {
+            self.sync_from_disk_on_git_change(cx);
+        }
+        let st = state.read(cx);
+        self.lsp
+            .check_saved(st, &self.resource, &self.text.0, self.saving, self.dirty);
+    }
+
+    fn spawn_load_external(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.loading = true;
+        self.load_task = Some(self.file_work(
+            move |_, _, _| {
+                let text = read_external_definition_text(&path)?;
+                let (lf, disp) = inspect_and_chunk_display(&text);
+                Ok((text, lf, disp))
+            },
+            |view, res: Result<_, String>, cx| {
+                (view.loading, view.load_task) = (false, None);
+                match res {
+                    Ok((text, lf, disp)) => {
+                        let shared = SharedString::from(text);
+                        (view.load_error, view.large_file, view.display_override) =
+                            (None, lf, disp);
+                        view.saved_content = shared.clone();
+                        view.replace_text(shared, cx);
+                    }
+                    Err(err) => view.load_error = Some(err),
+                }
+            },
+            cx,
+        ));
     }
 
     pub(super) fn replace_text(&mut self, text: SharedString, cx: &mut Context<Self>) {
@@ -285,7 +257,9 @@ impl CodeDocument {
     }
 
     pub(super) fn sync_lsp_loaded(&mut self, user_initiated: bool, cx: &mut Context<Self>) {
-        let target = resolve_doc_target(self.state.read(cx), &self.project_id, &self.resource);
+        let st = self.state.read(cx);
+        let mode = LspRuntime::mode_from_editor_settings(&st.editor_settings);
+        let target = resolve_doc_target(st, &self.project_id, &self.resource);
         if target != self.lsp.target() || self.large_file.plain_text {
             self.lsp_gen.fetch_add(1, Ordering::AcqRel);
         }
@@ -293,6 +267,7 @@ impl CodeDocument {
             target,
             &self.text.0,
             self.large_file.plain_text,
+            mode,
             user_initiated,
         );
     }
@@ -332,7 +307,7 @@ impl CodeDocument {
         edited_in: WeakEntity<CodeTabView>,
         cx: &mut Context<Self>,
     ) {
-        if self.loading {
+        if self.loading || self.read_only {
             return;
         }
         self.text = DocumentRope(text);
@@ -405,16 +380,22 @@ impl CodeDocument {
     }
 
     pub(super) const fn can_save(&self) -> bool {
-        self.dirty && !self.saving && self.load_error.is_none()
+        !self.read_only && self.dirty && !self.saving && self.load_error.is_none()
     }
 
     pub(super) fn save_now(&mut self, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         self.lsp.mark_awaiting_save();
         self.disk_sync_task = None;
         self.save(SaveReason::Asked, cx);
     }
 
     pub(super) fn save_and_close(&mut self, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         self.lsp.mark_awaiting_save();
         self.disk_sync_task = None;
         self.save(SaveReason::Closing, cx);
