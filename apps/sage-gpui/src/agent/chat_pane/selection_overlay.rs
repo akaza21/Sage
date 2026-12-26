@@ -15,9 +15,7 @@ use super::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, ScopedAnnotationMarks, SelectionSource,
     TextSelectionAnchor, comment_card, pane_size, point_in_pane, render_selection_popover,
 };
-use super::selectable_md::{
-    ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope, scope_container,
-};
+use super::selectable_md::{ActiveSelectionScope, SelectionCapture, pane_scope_container};
 use crate::state::{
     CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, PendingArtifactFocus, WorkbenchState,
 };
@@ -29,7 +27,7 @@ type CloseCard = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(super) struct ChatSelectionState {
     pub(super) active_selection: Option<SelectionCapture>,
     body_bounds: Rc<Cell<Bounds<Pixels>>>,
-    transcript_focus: gpui::FocusHandle,
+    pub(super) transcript_focus: gpui::FocusHandle,
     pub(super) composer: Option<Entity<AnnotationComposerView>>,
     pub(super) pending: Option<ComposerCitationMeta>,
     opened_scroll_y: Option<f32>,
@@ -118,10 +116,6 @@ impl ChatPane {
         f32::from(self.scroll_handle.offset().y)
     }
 
-    fn selection_scope(&self) -> SelectionScope {
-        SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()))
-    }
-
     fn citation_chat(&self, cx: &App) -> String {
         resolve_slot_chat_id(self.state.read(cx), self.slot)
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned())
@@ -146,7 +140,7 @@ impl ChatPane {
 
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selection.active_selection = None;
-        ActiveSelectionScope::clear_scope(self.selection_scope(), cx);
+        ActiveSelectionScope::clear_scope(self.scope(), cx);
         cx.notify();
     }
 
@@ -313,7 +307,7 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
     p: &SagePalette,
     cx: &Context<ChatPane>,
 ) -> AnyElement {
-    let (slot, scope, selection) = (pane.slot.tag(), pane.selection_scope(), &pane.selection);
+    let (slot, scope, selection) = (pane.slot.tag(), pane.scope(), &pane.selection);
     let capture = selection.active_selection.as_ref().filter(|capture| {
         selection.composer.is_none() && capture.scope == scope && !capture.selected_text.is_empty()
     });
@@ -328,7 +322,7 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
         ))
     });
     let focus = selection.transcript_focus.clone();
-    let transcript = scope_container(
+    let transcript = pane_scope_container(
         SharedString::from(format!("chat-scope-{slot}")),
         scope,
         None,
