@@ -11,6 +11,7 @@ use sage_domain::editor::FileDiff;
 
 use crate::theme::SagePalette;
 
+use super::comment_box::{comment_gutter_btn, render_inline_comment_box};
 use super::diff_blocks::{
     CHANGE_BUTTONS_GROUP, CHANGE_BUTTONS_SPACE_PX, render_change_mark, render_fold_row,
 };
@@ -22,7 +23,7 @@ use super::diff_layout::{line_num, section_row};
 use super::diff_model::{
     DiffLineKind, MAX_DIFF_RENDER_LINE_CHARS, PreparedDiffRow, PreparedSplitCell,
 };
-use super::diff_surface::{DiffHost, DiffSurface, render_inline_comment_box};
+use super::diff_surface::{DiffHost, DiffSurface};
 use super::diff_syntax::DiffSyntax;
 
 pub(super) const MONO_CHAR_WIDTH: f32 = 0.617;
@@ -89,7 +90,7 @@ pub(crate) fn render_diff_body_with_line_height<V: DiffHost>(
     })
 }
 
-const GUTTER_PX: f32 = 18.0;
+pub(super) const GUTTER_PX: f32 = 18.0;
 
 pub(crate) fn render_diff_list(
     surface: &DiffSurface,
@@ -208,7 +209,8 @@ pub(crate) fn render_diff_row_with_line_height<V: DiffHost>(
         }
     };
     let selected = surface.selected_row == Some(row_idx);
-    let commented = anchor == Some(row_idx);
+    let comment = surface.comment.as_ref();
+    let commented = anchor == Some(row_idx) || comment.is_some_and(|it| it.is_about(row));
     let row_grp = SharedString::from(format!("diff-row-grp-{row_idx}"));
     let (id_tag, body): (&'static str, Vec<AnyElement>) = match row {
         PreparedDiffRow::Split { left, right, .. } => (
@@ -369,43 +371,5 @@ fn render_split_cell(
             cell.kind.is_added(),
             palette,
         ))
-        .into_any_element()
-}
-
-fn comment_gutter_btn<V: DiffHost>(
-    row_key: usize,
-    row_idx: usize,
-    commented: bool,
-    row_grp: SharedString,
-    ent: &Entity<V>,
-    p: SagePalette,
-) -> AnyElement {
-    let ent = ent.clone();
-    // S-026: keep the comment `+` gutter affordance hover-only unless commented so context and
-    // removed lines never look like added lines.
-    h_flex()
-        .id(("diff-cmt", row_key))
-        .debug_selector(move || format!("diff-cmt-{row_key}"))
-        .w(px(GUTTER_PX))
-        .h_full()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .text_size(px(10.5))
-        .text_color(if commented { p.accent } else { p.text_dim })
-        .when(commented, |d| d.bg(p.accent_surface))
-        .when(!commented, |d| {
-            d.opacity(0.0).group_hover(row_grp, |s| s.opacity(1.0))
-        })
-        .hover(move |s| s.text_color(p.accent))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            ent.update(cx, |v, cx| {
-                v.diff_surface_mut().toggle_comment(row_idx, cx);
-                cx.notify();
-            });
-        })
-        .child("+")
         .into_any_element()
 }

@@ -15,19 +15,22 @@ use sage_core::error::AppResult;
 use sage_domain::editor::FileDiff;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
-use sage_workbench_store::UiTheme;
+use sage_workbench_store::{CommittedChange, UiTheme};
 
 use crate::runtime::BackendRuntime;
-use crate::state::{EditorSideAt, EditorTab, WorkbenchState, short_oid};
+use crate::state::{Comparison, EditorSideAt, EditorTab, EditorTabKind, WorkbenchState, short_oid};
 
 use super::code_options::{CodeOptions, shows_side_by_side};
+use super::comment_box::comment_enter_subscription;
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
 use super::diff_model::{MAX_DIFF_LINES, PreparedDiff};
 use super::diff_render::{DiffListChrome, render_diff_body_with_line_height};
-use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, comment_enter_subscription};
+use super::diff_surface::{DiffHost, DiffSurface, NoteReader};
+use super::line_comment::LineComment;
 use super::path_bar::PathBar;
 use super::rail_git_graph_rows::ref_name;
+use super::rail_pull_request::thread_of_pull_request;
 use super::review_bar::{ReviewedChat, reviewed_chat};
 use crate::shell::DismissOverlay;
 use crate::theme::{DarkThemePreset, SagePalette};
@@ -68,6 +71,7 @@ pub(super) struct DiffTabView {
     pub(super) last_palette_sig: (UiTheme, DarkThemePreset),
     pub(super) cached_options: CodeOptions,
     pub(super) reviewed: Option<ReviewedChat>,
+    note_reader: Option<NoteReader>,
     pub(super) shows_saved_edits: bool,
     pub(super) code_theme: Arc<HighlightTheme>,
     pub(super) reload_count: u64,
@@ -157,6 +161,7 @@ impl DiffTabView {
             last_palette_sig,
             cached_options,
             reviewed,
+            note_reader: None,
             shows_saved_edits: false,
             code_theme: cx.theme().highlight_theme.clone(),
             reload_count: 0,
@@ -263,7 +268,7 @@ impl DiffTabView {
     ) {
         let other = &other.read(cx).surface;
         let text = other.comment_input.read(cx).value();
-        let line = other.comment.as_ref().map(|comment| comment.line);
+        let line = other.comment.as_ref().map(LineComment::lines);
         self.surface.comment_input.update(cx, |input, cx| {
             let text = match line {
                 Some(line) => format!("{} Line {line}: {text}", input.value()),
@@ -271,6 +276,18 @@ impl DiffTabView {
             };
             input.set_value(text, window, cx);
         });
+    }
+
+    fn pull_request<'a>(&self, state: &'a WorkbenchState) -> Option<(u64, &'a str)> {
+        let tab = state.editor_tabs.iter().find(|tab| tab.id == self.tab_id)?;
+        match &tab.kind {
+            EditorTabKind::Diff {
+                compared:
+                    Some(Comparison::Committed(CommittedChange::PullRequest { number, head, .. })),
+                ..
+            } => Some((*number, ref_name(head))),
+            _ => None,
+        }
     }
 
     pub(super) fn is_review(&self) -> bool {
@@ -286,6 +303,8 @@ impl DiffTabView {
 }
 
 impl DiffHost for DiffTabView {
+    const IS_REVIEWED: bool = true;
+
     fn diff_surface(&self) -> &DiffSurface {
         &self.surface
     }
@@ -298,8 +317,8 @@ impl DiffHost for DiffTabView {
         &self.state
     }
 
-    fn comment_destination(&self) -> CommentDestination {
-        CommentDestination::ReviewChat
+    fn note_reader(&self) -> Option<&NoteReader> {
+        self.note_reader.as_ref()
     }
 
     fn open_fold(&mut self, first_line: u32, window: &mut Window, cx: &mut Context<Self>) {
@@ -320,14 +339,15 @@ impl DiffHost for DiffTabView {
     }
 
     fn comment_path(&self, cx: &App) -> String {
-        let path = self
-            .state
-            .read(cx)
-            .agent_comment_path(&self.project_id, &self.resource);
+        let state = self.state.read(cx);
+        let path = state.agent_comment_path(&self.project_id, &self.resource);
         match &self.scope {
             Some(GitDiffScope::Commit(oid)) => format!("{path} (commit {})", short_oid(oid)),
             Some(GitDiffScope::SinceBase { base, .. }) => {
-                format!("{path} (compared with {})", ref_name(base))
+                let of = self.pull_request(state);
+                let of = of.map(|(number, _)| format!("pull request #{number}, "));
+                let of = of.unwrap_or_default();
+                format!("{path} ({of}compared with {})", ref_name(base))
             }
             _ => path,
         }
@@ -347,6 +367,11 @@ impl Render for DiffTabView {
         }
         self.follow_layout(cx);
         self.surface.focus_pending_comment(window, cx);
+        self.note_reader = self.surface.comment.as_ref().and_then(|_| {
+            let state = self.state.read(cx);
+            let (number, branch) = self.pull_request(state)?;
+            thread_of_pull_request(state, &self.project_id, number, branch)
+        });
         let palette = self.state.read(cx).palette();
         let options = self.cached_options.clone();
         let load_more_bar = self.render_load_more_bar(palette, cx);

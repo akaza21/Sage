@@ -11,8 +11,9 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::code_options::{CodeOptions, shows_side_by_side};
+use super::comment_box::with_open_comment;
 use super::diff_model::{DIFF_CHUNK_STEP, PreparedDiff};
-use super::diff_surface::{DiffHost, with_open_comment};
+use super::diff_surface::DiffHost;
 use super::diff_syntax::{LoadedDiff, load_diff};
 use super::diff_tab::{DiffTabView, revisions};
 use super::git_rules::is_safe_discard;

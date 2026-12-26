@@ -11,6 +11,7 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{ghost_icon_button, tinted_icon, words};
 
+use super::diff_surface::NoteReader;
 use super::rail_git_agent_marks::agent_look;
 use super::rail_pull_request_files::{PullRequestFiles, pull_request_of_branch};
 use super::rail_rows::{notice_text, side_bar_title};
@@ -186,10 +187,46 @@ fn describe_checks(
 }
 
 fn written_by(record: &PullRequestRecord, state: &WorkbenchState) -> Option<SharedString> {
-    let mut linked = state.chat_pull_requests.iter();
-    let chat = linked.find(|(_, records)| records.iter().any(|it| it.url == record.url));
-    let thread = chat.and_then(|(chat_id, _)| state.thread_of_chat(chat_id));
-    let binding = thread.and_then(|row| row.thread.binding_id.as_deref());
-    let agent = binding.map(|binding| agent_look(binding, state).1);
+    let agent = thread_that_wrote(record, state).map(|reader| reader.agent);
     agent.or_else(|| record.author.clone().map(Into::into))
+}
+
+/// The newest thread that names the pull request, and in it the chat that does.
+fn thread_that_wrote(record: &PullRequestRecord, state: &WorkbenchState) -> Option<NoteReader> {
+    let names_it = |chat_id: &String| {
+        let linked = state.chat_pull_requests.get(chat_id);
+        linked.is_some_and(|records| records.iter().any(|it| it.url == record.url))
+    };
+    let mut rows = state.thread_list().rows().iter();
+    let row = rows.find(|row| row.chat_ids.iter().any(names_it))?;
+    let thread = &row.thread;
+    let side_chats = row.side_chats.iter().map(|side| &side.chat_id);
+    let mut chats = std::iter::once(&thread.thread_id).chain(side_chats);
+    let chat_id = chats.find(|it| names_it(it)).unwrap_or(&thread.thread_id);
+    let (mark, agent) = agent_look(thread.binding_id.as_deref()?, state);
+    Some(NoteReader {
+        project_id: thread.project_id.clone(),
+        chat_id: chat_id.clone(),
+        title: state.shown_chat_title(chat_id),
+        agent,
+        mark,
+    })
+}
+
+pub(super) fn thread_of_pull_request(
+    state: &WorkbenchState,
+    project_id: &str,
+    number: u64,
+    branch: &str,
+) -> Option<NoteReader> {
+    let of_open_branch = state.runtime.repo_state().branch_pull_requests(project_id);
+    let rows = state.thread_list().rows().iter();
+    let here = rows.filter(|row| row.thread.project_id == project_id);
+    let known = here.flat_map(|row| state.thread_pull_requests(&row.chat_ids));
+    let mut records = pull_request_of_branch(&of_open_branch)
+        .into_iter()
+        .chain(known);
+    let record = records
+        .find(|record| record.number == number && record.head_ref.as_deref() == Some(branch))?;
+    thread_that_wrote(record, state)
 }

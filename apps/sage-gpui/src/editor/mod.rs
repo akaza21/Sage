@@ -21,6 +21,7 @@ mod code_tab_keys;
 mod code_tab_place;
 mod code_tab_state;
 mod code_tab_sync;
+pub(crate) mod comment_box;
 pub mod cursor_highlights;
 mod diff_blocks;
 pub(crate) mod diff_inline;
