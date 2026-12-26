@@ -1,185 +1,149 @@
-use crate::decode::redact_structured_text;
-use sage_acp_core::{clip_display, neutralized};
-use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
-use serde_json::Value;
+use serde_json::{Value, json};
+
+use super::{
+    super::PiTranslator,
+    Outputs, assistant_message, clean, message_id, only,
+    turn::{failure_detail, reply_outcome},
+};
+use crate::{
+    decode::{ITEM_BYTES, bounded_text, first_field},
+    protocol::{AdapterError, AdapterOutput},
+};
+use sage_acp_core::MessageFields;
+use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::TurnState};
 
 const EXTENSION_MESSAGES_PER_TURN: u8 = 64;
 
-use super::super::PiTranslator;
-use super::{assistant_message, message_id, turn::failure_detail};
-use crate::{
-    decode::{ITEM_BYTES, bounded_text},
-    protocol::{AdapterError, AdapterOutput, TerminalOutcome},
-};
+fn extension_message(label: &str, text: &str, details: Option<&Value>) -> Outputs {
+    let label = SafeText::new("extensionLabel", clean(label, 128));
+    let text = SafeText::new("extensionText", clean(text, 16384));
+    let details = details
+        .map(|details| SafeText::new("extensionDetails", clean(&details.to_string(), 16384)))
+        .transpose();
+    let (Ok(label), Ok(text), Ok(details)) = (label, text, details) else {
+        return Err(AdapterError::Malformed);
+    };
+    only(AdapterOutput::Message(
+        NormalizedPayload::ExtensionMessage {
+            label,
+            text,
+            details,
+        },
+    ))
+}
 
 impl PiTranslator {
-    pub(super) fn message_end(
-        &mut self,
-        value: &Value,
-    ) -> Result<Vec<AdapterOutput>, AdapterError> {
-        self.live_turn_any_phase()?;
+    pub(super) fn message_end(&mut self, value: &Value) -> Outputs {
+        let message = &value["message"];
         if !assistant_message(value) {
-            return self.other_message(&value["message"]);
+            return self.other_message(message);
         }
-        let message = value.get("message");
-        let kept = |key| message.and_then(|message| message.get(key)).cloned();
-        self.live_turn()?.reply_open = false;
-        self.live_turn()?.last_reply = Some(Box::new(serde_json::json!({
+        let outcome = reply_outcome(message);
+        let turn = self.live_turn()?;
+        turn.reply_open = false;
+        turn.last_reply = Some(Box::new(json!({
             "role": "assistant",
-            "stopReason": kept("stopReason"),
-            "errorMessage": kept("errorMessage"),
-            "usage": kept("usage"),
+            "stopReason": message.get("stopReason"),
+            "errorMessage": message.get("errorMessage"),
+            "usage": message.get("usage"),
         })));
-        let outcome = match message
-            .and_then(|message| message.get("stopReason"))
-            .and_then(Value::as_str)
-        {
-            Some("aborted") => TerminalOutcome::Interrupted,
-            Some("error") => TerminalOutcome::Failed,
-            _ => TerminalOutcome::Completed,
-        };
-        self.live_turn()?.settlement_message = if outcome == TerminalOutcome::Failed {
-            failure_detail(message.and_then(|message| message.get("errorMessage")))
-        } else {
-            None
-        };
-        let mut output = self.complete_thought(outcome);
-        output.push(AdapterOutput::TextCompleted {
-            external_id: message_id(value)?,
+        turn.settlement_message = (outcome == TurnState::Failed)
+            .then(|| failure_detail(message.get("errorMessage")))
+            .flatten();
+        let thought = self.complete_thought(outcome);
+        let external_id = message_id(value)?;
+        let text = AdapterOutput::TextCompleted {
+            external_id,
             outcome,
-        });
-        Ok(output)
+        };
+        Ok(thought.into_iter().chain([text]).collect())
     }
 
-    fn other_message(&mut self, message: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let role = message["role"].as_str().unwrap_or("");
-        if role == "custom" {
-            match message["display"].as_bool() {
-                Some(false) => return Ok(vec![AdapterOutput::Absorbed]),
-                Some(true) => {}
-                None => return self.unknown_event("custom_message_without_display"),
+    fn other_message(&mut self, message: &Value) -> Outputs {
+        match message["role"].as_str().unwrap_or("") {
+            "toolResult" | "system" | "bashExecution" | "branchSummary" | "compactionSummary" => {
+                return only(AdapterOutput::Absorbed);
             }
+            "user" => return self.user_echo(message),
+            "custom" => {}
+            _ => return self.unknown_event("message_role"),
         }
-
-        if matches!(
-            role,
-            "toolResult" | "system" | "bashExecution" | "branchSummary" | "compactionSummary"
-        ) {
-            return Ok(vec![AdapterOutput::Absorbed]);
-        }
-        if role == "user" {
-            return self.user_echo(message);
-        }
-        if role != "custom" {
-            return self.unknown_event("message_role");
+        match message["display"].as_bool() {
+            Some(false) => return only(AdapterOutput::Absorbed),
+            Some(true) => {}
+            None => return self.unknown_event("custom_message_without_display"),
         }
         let Some(label) = message["customType"].as_str() else {
             return self.unknown_event("custom_message_without_type");
         };
         let turn = self.live_turn_any_phase()?;
         if turn.extension_messages > EXTENSION_MESSAGES_PER_TURN {
-            return Ok(vec![AdapterOutput::Absorbed]);
+            return only(AdapterOutput::Absorbed);
         }
         turn.extension_messages += 1;
         if turn.extension_messages > EXTENSION_MESSAGES_PER_TURN {
-            return Ok(vec![AdapterOutput::Message(
-                NormalizedPayload::ExtensionMessage {
-                    label: SafeText::new("extensionLabel", "Extension messages".to_owned())
-                        .map_err(|_| AdapterError::Malformed)?,
-                    text: SafeText::new(
-                        "extensionText",
-                        "Further extension messages in this turn are hidden.".to_owned(),
-                    )
-                    .map_err(|_| AdapterError::Malformed)?,
-                    details: None,
-                },
-            )]);
+            return extension_message(
+                "Extension messages",
+                "Further extension messages in this turn are hidden.",
+                None,
+            );
         }
-        let mut unsupported = false;
-        let text = match &message["content"] {
-            Value::String(text) => text.clone(),
-            Value::Array(parts) => {
-                let mut text = String::new();
-                for part in parts {
-                    if part["type"] == "text"
-                        && let Some(value) = part["text"].as_str()
-                    {
-                        text.push_str(value);
-                    } else {
-                        unsupported = true;
-                    }
-                }
-                text
-            }
-            _ => {
-                unsupported = true;
-                String::new()
-            }
-        };
-        let clean =
-            |text: &str, cap| clip_display(&redact_structured_text(&neutralized(text, true)), cap);
-        let payload = NormalizedPayload::ExtensionMessage {
-            label: SafeText::new("extensionLabel", clean(label, 128))
-                .map_err(|_| AdapterError::Malformed)?,
-            text: SafeText::new("extensionText", clean(&text, 16384))
-                .map_err(|_| AdapterError::Malformed)?,
-            details: message
-                .get("details")
-                .map(|details| {
-                    SafeText::new("extensionDetails", clean(&details.to_string(), 16384))
-                })
-                .transpose()
-                .map_err(|_| AdapterError::Malformed)?,
-        };
-        let mut output = vec![AdapterOutput::Message(payload)];
+        let content = &message["content"];
+        let parts = content.as_array().map(Vec::as_slice).unwrap_or_default();
+        let shown: Vec<&str> = parts
+            .iter()
+            .filter(|part| part["type"] == "text")
+            .filter_map(|part| part["text"].as_str())
+            .collect();
+        let unsupported =
+            !content.is_string() && (!content.is_array() || shown.len() < parts.len());
+        let text = content
+            .as_str()
+            .map_or_else(|| shown.concat(), str::to_owned);
+        let mut output = extension_message(label, &text, message.get("details"))?;
         if unsupported {
             output.extend(self.unknown_event("message_content")?);
         }
         Ok(output)
     }
 
-    pub(super) fn message_update(
-        &mut self,
-        value: &Value,
-    ) -> Result<Vec<AdapterOutput>, AdapterError> {
-        self.live_turn_any_phase()?;
-        let event = value
-            .get("assistantMessageEvent")
-            .or_else(|| value.get("assistant_message_event"));
-        match event
-            .and_then(|event| event.get("type"))
-            .and_then(Value::as_str)
-        {
-            Some(
-                "start" | "done" | "error" | "text_start" | "text_end" | "toolcall_start"
-                | "toolcall_delta" | "toolcall_end",
-            ) => {
-                return Ok(vec![AdapterOutput::Absorbed]);
-            }
-            Some("thinking_start") => {
-                self.live_turn()?.thought_active = true;
-                return Ok(vec![AdapterOutput::ThoughtStarted]);
-            }
-            Some("thinking_end") => {
-                self.live_turn()?;
-                return Ok(self.complete_thought(TerminalOutcome::Completed));
-            }
-            _ => {}
+    pub(super) fn message_update(&mut self, value: &Value) -> Outputs {
+        let names = ["assistantMessageEvent", "assistant_message_event"];
+        let event = first_field(value, &names).unwrap_or(&Value::Null);
+        let kind = event.text("type").unwrap_or_default();
+        if matches!(
+            kind,
+            "start"
+                | "done"
+                | "error"
+                | "text_start"
+                | "text_end"
+                | "toolcall_start"
+                | "toolcall_delta"
+                | "toolcall_end"
+        ) {
+            return only(AdapterOutput::Absorbed);
         }
-        self.live_turn()?;
-        let delta = event.and_then(|event| event.get("delta"));
-        let Some(text) = bounded_text(delta, ITEM_BYTES)? else {
+        let turn = self.live_turn()?;
+        if kind == "thinking_start" {
+            turn.thought_active = true;
+            return only(AdapterOutput::ThoughtStarted);
+        }
+        if kind == "thinking_end" {
+            return Ok(self
+                .complete_thought(TurnState::Completed)
+                .into_iter()
+                .collect());
+        }
+        let Some(text) = bounded_text(event.get("delta"), ITEM_BYTES)? else {
             return self.unknown_event("message_update_without_text_delta");
         };
-        match event
-            .and_then(|event| event.get("type"))
-            .and_then(Value::as_str)
-        {
-            Some("thinking_delta") => {
+        match kind {
+            "thinking_delta" => {
                 self.live_turn()?.thought_active = true;
-                Ok(vec![AdapterOutput::ThoughtDelta { text }])
+                only(AdapterOutput::ThoughtDelta { text })
             }
-            Some("text_delta") => Ok(vec![AdapterOutput::TextDelta { text }]),
+            "text_delta" => only(AdapterOutput::TextDelta { text }),
             _ => self.unknown_event("message_update_non_text_delta"),
         }
     }

@@ -2,6 +2,7 @@ use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
 use sha2::{Digest, Sha256};
 
+use crate::translator::valid_thinking_level;
 use sage_acp_core::{
     AdapterRuntimeError, Admission, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs,
     LaunchSpec, OrAdapterError, ReleaseVersion, characterise_against, contained_launch_spec,
@@ -140,13 +141,18 @@ impl AdmittedPiBinding {
         fixed_args.extend(pi_launch_args(
             super::bridge::install::installed(self.harness_version()).or_launch_unavailable()?,
         ));
-        if let Some(model) = launch_model {
-            append_model_args(&mut fixed_args, model);
+        fixed_args.extend(launch_model.map(model_args).unwrap_or_default());
+        if let Some(thinking) = launch_thinking.filter(|level| valid_thinking_level(level)) {
+            fixed_args.extend(["--thinking", thinking].map(OsString::from));
         }
-        if let Some(thinking) = launch_thinking
-            && crate::translator::valid_thinking_level(thinking)
-        {
-            fixed_args.extend([OsString::from("--thinking"), OsString::from(thinking)]);
+        let mut environment = inherited_environment();
+        for (admitted, name) in [
+            (artifact_tools, "SAGE_ARTIFACT_TOOLS"),
+            (agents_tools, "SAGE_AGENTS_TOOLS"),
+        ] {
+            if admitted {
+                set_variable(&mut environment, name, "1");
+            }
         }
         Ok(contained_launch_spec(
             identity,
@@ -159,41 +165,25 @@ impl AdmittedPiBinding {
             )
             .or_launch_unavailable()?,
             BoundedOsArgs::new(fixed_args).or_launch_unavailable()?,
-            BoundedEnvironment::new({
-                let mut env = inherited_environment();
-                if artifact_tools {
-                    set_variable(&mut env, "SAGE_ARTIFACT_TOOLS", "1");
-                }
-                if agents_tools {
-                    set_variable(&mut env, "SAGE_AGENTS_TOOLS", "1");
-                }
-                env
-            })
-            .or_launch_unavailable()?,
+            BoundedEnvironment::new(environment).or_launch_unavailable()?,
             root,
         ))
     }
 }
 
-fn append_model_args(args: &mut Vec<OsString>, model: &str) {
-    if model.is_empty() || model.starts_with('-') || model.contains('\0') {
-        return;
+fn model_args(model: &str) -> Vec<OsString> {
+    let plain = |part: &str| !part.is_empty() && !part.starts_with('-');
+    if !plain(model) || model.contains('\0') {
+        return Vec::new();
     }
-    if let Some((provider, id)) = model.split_once(':')
-        && !provider.is_empty()
-        && !id.is_empty()
-        && !provider.starts_with('-')
-        && !id.starts_with('-')
-    {
-        args.extend([
-            OsString::from("--provider"),
-            OsString::from(provider),
-            OsString::from("--model"),
-            OsString::from(id),
-        ]);
-        return;
+    match model.split_once(':') {
+        Some((provider, id)) if plain(provider) && plain(id) => {
+            ["--provider", provider, "--model", id]
+                .map(OsString::from)
+                .into()
+        }
+        _ => ["--model", model].map(OsString::from).into(),
     }
-    args.extend([OsString::from("--model"), OsString::from(model)]);
 }
 
 #[derive(Debug)]

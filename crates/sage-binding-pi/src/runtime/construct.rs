@@ -1,42 +1,23 @@
-use super::{PiRuntime, RequestKind, support};
-use crate::{Operation, PiTranslator};
+use super::{PiRuntime, support};
+use crate::{PiTranslator, Request};
 use sage_acp_core::{AdapterEgress, AdapterRuntimeError};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use std::collections::{BTreeMap, VecDeque};
 
 impl PiRuntime {
-    pub fn from_native_binding(
-        binding_digest: [u8; 32],
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-    ) -> Self {
-        Self::new(
-            PiTranslator::native_admitted(runtime_epoch.get()),
-            binding_digest,
-            runtime_epoch,
-            session_id,
-        )
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture(runtime_epoch: RuntimeEpoch, session_id: SageAgentSessionId) -> Self {
-        Self::new(
-            PiTranslator::fixture_admitted(runtime_epoch.get()),
-            [7; 32],
-            runtime_epoch,
-            session_id,
-        )
+        Self::from_native_binding([7; 32], runtime_epoch, session_id)
     }
 
-    fn new(
-        translator: PiTranslator,
+    pub fn from_native_binding(
         binding_digest: [u8; 32],
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Self {
         Self {
             bridge: None,
-            translator,
+            translator: PiTranslator::admitted(runtime_epoch.get()),
             binding_digest,
             runtime_epoch,
             session_id,
@@ -53,7 +34,6 @@ impl PiRuntime {
             reservations: BTreeMap::new(),
             next_egress: 0,
             next_item: 0,
-            model_count: 0,
             current_model: None,
             available_models: Vec::new(),
             current_thinking: None,
@@ -66,9 +46,7 @@ impl PiRuntime {
             model_request: None,
             model_disagreed: false,
             configuration_models_pending: false,
-            thinking_request_session: None,
-            thinking_request_owner: None,
-            thinking_request_command: None,
+            thinking_request: None,
             refresh_thinking_after_model: false,
             thinking_hydration_failed: false,
             initialized: false,
@@ -119,7 +97,7 @@ impl PiRuntime {
         {
             return Ok(None);
         }
-        let egress = self.begin_one(Operation::GetCommands, RequestKind::Commands)?;
+        let egress = self.ask(Request::Commands)?;
         self.commands_pending = true;
         self.commands_discovered = true;
         Ok(Some(egress))

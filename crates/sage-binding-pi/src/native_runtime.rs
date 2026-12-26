@@ -28,18 +28,11 @@ impl RuntimeFactory for PiNativeRuntimeFactory {
         super::bridge::install::installed(self.binding.harness_version())
             .or_launch_unavailable()?;
         adapter.enable_bridge_for_root(&self.root)?;
-        let artifact_tools = if let Some(capability) = self.mcp.artifact_capability() {
-            adapter.set_artifact_capability(Arc::clone(capability));
-            true
-        } else {
-            false
-        };
-        let agents_tools = if let Some(capability) = self.mcp.agents_capability() {
-            adapter.set_agents_capability(Arc::clone(capability));
-            true
-        } else {
-            false
-        };
+        let artifacts = self.mcp.artifact_capability();
+        let agents = self.mcp.agents_capability();
+        artifacts.inspect(|capability| adapter.set_artifact_capability(Arc::clone(capability)));
+        agents.inspect(|capability| adapter.set_agents_capability(Arc::clone(capability)));
+        let (artifact_tools, agents_tools) = (artifacts.is_some(), agents.is_some());
         Ok(NativeRuntime::new(adapter.with_launch(InstalledPi {
             binding: self.binding,
             root: Some(self.root),

@@ -47,13 +47,8 @@ pub(super) fn decode_record_with_optional_request<'a>(
     if bytes.len() > FRAME_BYTES + 2 {
         return Err(AdapterError::Limit("frame bytes"));
     }
-    let mut record = bytes;
-    if record.last() == Some(&b'\n') {
-        record = &record[..record.len() - 1];
-        if record.last() == Some(&b'\r') {
-            record = &record[..record.len() - 1];
-        }
-    }
+    let record =
+        (bytes.strip_suffix(b"\n")).map_or(bytes, |line| line.strip_suffix(b"\r").unwrap_or(line));
     if record.len() > FRAME_BYTES {
         return Err(AdapterError::Limit("frame bytes"));
     }
@@ -103,6 +98,10 @@ pub(crate) fn decode_value_with_optional_request<'a>(
         return Err(AdapterError::Limit("event type"));
     }
     Ok(Record::Event { kind, value })
+}
+
+pub(super) fn first_field<'a>(value: &'a Value, names: &[&str]) -> Option<&'a Value> {
+    names.iter().find_map(|name| value.get(*name))
 }
 
 pub(super) fn bounded_string(

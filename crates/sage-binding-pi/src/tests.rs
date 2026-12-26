@@ -1,7 +1,8 @@
+use sage_acp_protocol::lifecycle::{ToolState, TurnState};
 use serde_json::{Value, json};
 
 use super::decode::FRAME_BYTES;
-use super::{AdapterError, AdapterOutput, Operation, PiTranslator, TerminalOutcome, ToolOutcome};
+use super::{AdapterError, AdapterOutput, PiTranslator, Request};
 
 fn response(id: &str, command: &str, data: Value) -> Vec<u8> {
     serde_json::to_vec(&json!({
@@ -26,14 +27,10 @@ fn failed_response(id: &str, command: &str, error: &str) -> Vec<u8> {
 }
 
 fn begin_prompt(translator: &mut PiTranslator, turn: &str) -> String {
+    let fields = json!({"message": "Inspect without writing."});
     translator
-        .begin(Operation::Prompt {
-            turn_key: turn.into(),
-            message: "Inspect without writing.".into(),
-            images: Vec::new(),
-        })
+        .begin_turn(turn.into(), Request::Prompt, fields, false)
         .unwrap()
-        .remove(0)
         .command_id
 }
 
@@ -46,15 +43,15 @@ fn accept_prompt(translator: &mut PiTranslator, turn: &str) {
 }
 
 fn admitted_translator(epoch: u64) -> PiTranslator {
-    PiTranslator::fixture_admitted(epoch)
+    PiTranslator::admitted(epoch)
 }
 
 #[test]
 fn initialization_correlates_state_and_models_in_either_order() {
-    let mut translator = PiTranslator::unavailable(7);
-    let outbound = translator.begin(Operation::Initialize).unwrap();
+    let mut translator = PiTranslator::default();
+    let outbound = translator.begin_initialize().unwrap();
     assert_eq!(
-        translator.begin(Operation::Initialize),
+        translator.begin_initialize(),
         Err(AdapterError::InitializationAlreadyActive)
     );
     assert_eq!(outbound.len(), 2);
@@ -64,13 +61,7 @@ fn initialization_correlates_state_and_models_in_either_order() {
         json!({"models":[{"provider":"openai","id":"gpt","name":"GPT"}]}),
     );
     let first = translator.ingest(&models).unwrap();
-    assert!(matches!(
-        first.as_slice(),
-        [
-            AdapterOutput::Models(_),
-            AdapterOutput::InitializationProgress
-        ]
-    ));
+    assert!(matches!(first.as_slice(), [AdapterOutput::Models(_)]));
     let state = response(
         &outbound[0].command_id,
         "get_state",
@@ -83,7 +74,7 @@ fn initialization_correlates_state_and_models_in_either_order() {
     ));
     let serialized = format!("{second:?}");
     assert!(!serialized.contains("C:\\private"));
-    assert_eq!(translator.begin(Operation::Initialize).unwrap().len(), 2);
+    assert_eq!(translator.begin_initialize().map(|sent| sent.len()), Ok(2));
 }
 
 #[test]
@@ -112,14 +103,14 @@ fn captured_pi_1_5_turn_projects_thinking_text_and_tool_without_unknown_events()
     assert!(outputs.iter().any(|output| matches!(
         output,
         AdapterOutput::ToolTerminal {
-            outcome: ToolOutcome::Completed,
+            outcome: ToolState::Completed,
             ..
         }
     )));
     assert!(matches!(
         outputs.last(),
         Some(AdapterOutput::TurnTerminal {
-            outcome: TerminalOutcome::Completed,
+            outcome: TurnState::Completed,
             ..
         })
     ));
@@ -157,7 +148,7 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
     accept_prompt(&mut translator, "turn-denied-full");
     translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
     for _ in 0..16 {
-        translator.begin(Operation::GetState).unwrap();
+        translator.begin(Request::State, Value::Null).unwrap();
     }
     let denied = translator
         .ingest(br#"{"type":"tool_execution_start","toolCallId":"tool-write","toolName":"write"}"#)
@@ -167,7 +158,7 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
         [AdapterOutput::AuthorityBlocked { .. }]
     ));
     assert_eq!(
-        translator.begin(Operation::Abort),
+        translator.begin(Request::Abort, Value::Null),
         Err(AdapterError::CommandCapacity)
     );
     assert_eq!(
@@ -183,7 +174,7 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
             .unwrap()
             .as_slice(),
         [AdapterOutput::TurnTerminal {
-            outcome: TerminalOutcome::Interrupted,
+            outcome: TurnState::Interrupted,
             ..
         }]
     ));
@@ -194,7 +185,7 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
     translator
         .ingest(br#"{"type":"extension_ui_request","id":"gate-1","method":"confirm","title":"Allow tool?","message":"Allow write?"}"#)
         .unwrap();
-    let abort = translator.begin(Operation::Abort).unwrap().remove(0);
+    let abort = translator.begin(Request::Abort, Value::Null).unwrap();
     translator.latch_authority_denial();
     assert_eq!(
         translator
@@ -260,7 +251,7 @@ fn a_refused_prompt_keeps_pis_sign_in_command_and_hides_secrets_and_paths() {
             message: Some(detail),
         },
         AdapterOutput::TurnTerminal {
-            outcome: TerminalOutcome::Failed,
+            outcome: TurnState::Failed,
             ..
         },
     ] = output.as_slice()
@@ -281,7 +272,7 @@ fn a_refused_prompt_keeps_pis_sign_in_command_and_hides_secrets_and_paths() {
 
 #[test]
 fn malformed_unknown_foreign_and_unsupported_inputs_are_deterministic() {
-    let mut translator = PiTranslator::unavailable(6);
+    let mut translator = PiTranslator::default();
     assert_eq!(
         translator.ingest(b"not-json\n"),
         Err(AdapterError::Malformed)
@@ -304,11 +295,12 @@ fn malformed_unknown_foreign_and_unsupported_inputs_are_deterministic() {
         Ok(vec![AdapterOutput::LateIgnored])
     );
     assert!(matches!(
-        translator.begin(Operation::Prompt {
-            turn_key: "turn".into(),
-            message: "hello".into(),
-            images: Vec::new(),
-        }),
+        translator.begin_turn(
+            "turn".into(),
+            Request::Prompt,
+            json!({"message": "hello"}),
+            false
+        ),
         Err(AdapterError::LaunchNotAdmitted)
     ));
 }

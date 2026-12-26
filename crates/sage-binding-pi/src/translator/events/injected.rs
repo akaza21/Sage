@@ -1,12 +1,8 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::super::PiTranslator;
-use crate::{
-    decode::redact_structured_text,
-    protocol::{AdapterError, AdapterOutput},
-};
-use sage_acp_core::{clip_display, neutralized};
+use super::{super::PiTranslator, Outputs, clean, only};
+use crate::protocol::{AdapterError, AdapterOutput};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
 
 const INJECTED_USER_MESSAGES_PER_TURN: usize = 8;
@@ -44,10 +40,7 @@ impl PiTranslator {
         }
     }
 
-    pub(super) fn user_echo(
-        &mut self,
-        message: &Value,
-    ) -> Result<Vec<AdapterOutput>, AdapterError> {
+    pub(super) fn user_echo(&mut self, message: &Value) -> Outputs {
         let text = match &message["content"] {
             Value::String(text) => text.clone(),
             Value::Array(parts) => parts
@@ -56,24 +49,16 @@ impl PiTranslator {
                 .filter_map(|part| part["text"].as_str())
                 .collect::<Vec<_>>()
                 .join("\n"),
-            _ => return Ok(vec![AdapterOutput::Absorbed]),
+            _ => return only(AdapterOutput::Absorbed),
         };
-        let digest = injected_digest(&text);
-        let pending = &mut self.live_turn_any_phase()?.injected_user_messages;
-        let Some(index) = pending.iter().position(|marked| *marked == digest) else {
-            return Ok(vec![AdapterOutput::Absorbed]);
-        };
-        pending.remove(index);
-        let shown = clip_display(
-            &redact_structured_text(&neutralized(&text, true)),
-            INJECTED_TEXT_BYTES,
-        );
-        Ok(vec![AdapterOutput::Message(
-            NormalizedPayload::UserPrompt {
-                text: SafeText::new("injectedUserMessage", shown)
-                    .map_err(|_| AdapterError::Malformed)?,
-            },
-        )])
+        if self.claim_injected(injected_digest(&text)).is_none() {
+            return only(AdapterOutput::Absorbed);
+        }
+        let shown = clean(&text, INJECTED_TEXT_BYTES);
+        only(AdapterOutput::Message(NormalizedPayload::UserPrompt {
+            text: SafeText::new("injectedUserMessage", shown)
+                .map_err(|_| AdapterError::Malformed)?,
+        }))
     }
 }
 

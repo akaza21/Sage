@@ -34,12 +34,11 @@ impl PiRuntime {
         request_id: &SageServerRequestId,
         decision: &PermissionDecision,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        let Some(pending) = self
-            .bridge
-            .as_mut()
-            .and_then(|b| b.pending.as_mut())
-            .filter(|p| p.request_id == request_id.as_str())
-        else {
+        let Some(bridge) = self.bridge.as_mut() else {
+            return Ok(None);
+        };
+        let pending = bridge.pending.as_mut();
+        let Some(pending) = pending.filter(|p| p.request_id == request_id.as_str()) else {
             return Ok(None);
         };
         if pending.approved || !self.translator.permission_waiting_for(request_id.as_str()) {
@@ -60,19 +59,14 @@ impl PiRuntime {
         let allowed = decision.resolves_allowed();
         pending.approved = allowed;
         let tool_id = pending.prepared.tool_id().to_owned();
-        if let Some(bridge) = self.bridge.as_mut() {
-            bridge.standing.extend(standing);
-            if !allowed {
-                bridge.declined.insert(tool_id);
+        bridge.standing.extend(standing);
+        if !allowed {
+            bridge.declined.insert(tool_id);
+            let deny = self.deny.as_mut();
+            if let Some(deny) = deny.filter(|deny| deny.request_id.as_str() == request_id.as_str())
+            {
+                deny.releases = true;
             }
-        }
-        if !allowed
-            && let Some(deny) = self
-                .deny
-                .as_mut()
-                .filter(|deny| deny.request_id.as_str() == request_id.as_str())
-        {
-            deny.releases = true;
         }
         self.translator.take_pending_ui();
         let refusal = decision.deny_reason().map_or_else(

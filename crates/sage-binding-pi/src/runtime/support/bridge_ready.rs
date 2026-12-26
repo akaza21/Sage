@@ -1,13 +1,14 @@
 use super::super::PiRuntime;
 use crate::bridge::install;
-use sage_acp_core::{AdapterBatch, AdapterRuntimeError, MessageFields};
+
+use sage_acp_core::{AdapterBatch, AdapterRuntimeError, MessageFields, OrAdapterError};
 use serde::Deserialize;
 
 const STATUS_BYTES: usize = 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Ready {
+struct Digest {
     version: u8,
     digest: String,
 }
@@ -18,13 +19,6 @@ struct ModelSelected {
     version: u8,
     provider: String,
     id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UserMessage {
-    version: u8,
-    digest: String,
 }
 
 fn body<'a, T: Deserialize<'a>>(value: &'a serde_json::Value) -> Option<T> {
@@ -59,7 +53,7 @@ impl PiRuntime {
                 }
             }
             "sage.pi.user.v1" => {
-                let digest = body::<UserMessage>(value)
+                let digest = body::<Digest>(value)
                     .filter(|marker| marker.version == 1)
                     .and_then(|marker| sage_acp_core::digest_from_hex(&marker.digest));
                 if let Some(digest) = digest {
@@ -106,7 +100,7 @@ impl PiRuntime {
             self.configuration_dirty = true;
             return Ok(None);
         };
-        if self.current_model.as_deref() != Some(super::identity::model_key(&model)?.as_str()) {
+        if self.current_model != Some(model.key().or_frame()?) {
             let (_, egress) = self.model_selected(model)?;
             return Ok(egress);
         }
@@ -126,10 +120,7 @@ impl PiRuntime {
             }
             return AdapterBatch::new(Vec::new(), Vec::new());
         }
-        let valid = value
-            .text("statusText")
-            .filter(|body| body.len() <= 128)
-            .and_then(|body| serde_json::from_str::<Ready>(body).ok())
+        let valid = body::<Digest>(value)
             .is_some_and(|ready| ready.version == 1 && ready.digest == install::digest());
         if !valid {
             self.poisoned = true;

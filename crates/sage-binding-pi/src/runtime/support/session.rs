@@ -3,10 +3,8 @@ use std::path::{Path, PathBuf};
 use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError};
 use sage_acp_protocol::intent::ExternalId;
 
-use super::super::{PiRuntime, RequestKind};
-use crate::Operation;
-
-type Reply = (Option<AdapterEvent>, Option<AdapterEgress>);
+use super::super::PiRuntime;
+use crate::Request;
 
 pub(super) const SESSION_DIR_SCAN_LIMIT: usize = 20_000;
 
@@ -27,16 +25,13 @@ impl PiRuntime {
             .into_os_string()
             .into_string()
             .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
-        self.begin_one(
-            Operation::Resume {
-                session_id: id.as_str().to_owned(),
-                path,
-            },
-            RequestKind::ResumeSession,
+        self.send(
+            Request::Resume(id.as_str().to_owned()),
+            serde_json::json!({"sessionPath": path}),
         )
     }
 
-    pub(super) fn open_session(&mut self, id: String) -> Result<Reply, AdapterRuntimeError> {
+    pub(super) fn open_session(&mut self, id: String) -> Result<AdapterEvent, AdapterRuntimeError> {
         let external = ExternalId::new("piSessionId", id).or_frame()?;
         self.commands = std::sync::Arc::default();
         self.commands_pending = false;
@@ -47,13 +42,10 @@ impl PiRuntime {
         self.available_thinking.clear();
         self.refresh_thinking_after_model = true;
         self.thinking_hydration_failed = false;
-        Ok((
-            Some(AdapterEvent::SessionReady {
-                id: self.identity(external, None, None),
-                loaded: false,
-            }),
-            None,
-        ))
+        Ok(AdapterEvent::SessionReady {
+            id: self.identity(external, None, None),
+            loaded: false,
+        })
     }
 }
 
