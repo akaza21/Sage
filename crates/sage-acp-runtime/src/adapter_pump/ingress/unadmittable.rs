@@ -134,7 +134,6 @@ pub(crate) enum IngestFailure {
     Adapter(AdapterRuntimeError),
 }
 
-/// Reads one frame into a batch, or `None` when nothing follows from it.
 pub(crate) fn ingest_frame<A: HarnessAdapter, R: ResourceMapper>(
     adapter: &mut A,
     frame: &Frame,

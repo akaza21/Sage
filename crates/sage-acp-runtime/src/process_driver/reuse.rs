@@ -20,7 +20,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         mailbox: &DriverMailbox,
     ) -> CompleteTurnResult<H, J, L> {
         if !matches!(self.state, DriverState::Running)
-            || self.first_delivery_unknown.is_some()
+            || self.delivery_unknown
             || self.pending_exit.is_some()
             || !mailbox.queued_handoff_stdout().is_some_and(|stdout| {
                 self.pump.next_turn_started() || self.pump.queued_stdout_repeats_terminal(&stdout)
@@ -124,7 +124,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> CompletedDriv
                 owner: self.owner,
                 clock: self.clock,
                 state: DriverState::Running,
-                first_delivery_unknown: None,
+                delivery_unknown: false,
                 durable_mutation_unknown: false,
                 teardown_detail: None,
                 harness_error: None,

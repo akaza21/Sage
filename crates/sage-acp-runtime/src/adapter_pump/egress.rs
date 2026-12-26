@@ -46,8 +46,6 @@ pub(crate) enum ReplyRefused {
     Unresolved,
 }
 
-/// Queues an answer to the harness. One that does not fit is sent as a short
-/// error instead, so the harness is not left waiting.
 pub(crate) fn queue_reply(
     adapter: &mut impl HarnessAdapter,
     queue: &mut ReservedQueue<AdapterEgress>,

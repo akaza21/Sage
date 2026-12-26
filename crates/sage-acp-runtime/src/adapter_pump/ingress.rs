@@ -25,7 +25,6 @@ use unadmittable::{
     DecodedStep, IngestFailure, StdoutRead, ingest_frame, route_unadmittable_envelope,
 };
 
-/// What a refused setting or sign-in means for the frame that carries it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OnRefusal {
     Report,

@@ -144,7 +144,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         Ok(true)
     }
 
-    /// A refusal the harness must receive is recorded before it is queued.
     pub(super) fn commit_mandatory(
         &mut self,
         egress: &AdapterEgress,

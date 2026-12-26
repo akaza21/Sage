@@ -1,7 +1,6 @@
 use crate::{ProcessTreeControl, SessionTreeLease, SqliteAdapterBatchJournal, StdinTransport};
 use std::sync::Arc;
 
-mod auto_resolution;
 mod exit;
 mod handoff_stdout;
 mod harness_turn;
@@ -12,12 +11,16 @@ use crate::{
     AdapterBatchJournal, AdapterPump, AdapterPumpError, FlushDisposition, HostError,
     QueueDisposition,
 };
-use sage_acp_protocol::{contract::RuntimeEpoch, scheduler::RuntimeOwner};
+use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
+    contract::{RequiredText, RuntimeEpoch},
+    scheduler::RuntimeOwner,
+};
 
 use super::worker_command::{WorkerCommand, WorkerReply, WorkerResponder};
 use super::{
-    CancelIntent, DispatchSource, DriverClock, DriverError, DriverProgress, FirstDeliveryUnknown,
-    HarnessProcess, PendingExit, TeardownCause, TreeLeaseOwner, WorkerEnvelope,
+    CancelIntent, DriverClock, DriverError, DriverProgress, HarnessProcess, PendingExit,
+    TeardownCause, TreeLeaseOwner, WorkerEnvelope,
 };
 
 use super::TeardownDetail;
@@ -40,7 +43,7 @@ pub struct ProcessAdapterDriver<
     pub(super) owner: RuntimeOwner,
     pub(super) clock: Arc<dyn DriverClock>,
     pub(super) state: DriverState,
-    pub(super) first_delivery_unknown: Option<FirstDeliveryUnknown>,
+    pub(super) delivery_unknown: bool,
     pub(super) durable_mutation_unknown: bool,
     pub(super) teardown_detail: Option<TeardownDetail>,
     pub(super) harness_error: Option<String>,
@@ -123,7 +126,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
             owner,
             clock,
             state: DriverState::Running,
-            first_delivery_unknown: None,
+            delivery_unknown: false,
             durable_mutation_unknown: false,
             teardown_detail: None,
             harness_error: None,
@@ -144,8 +147,8 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         &self.owner
     }
 
-    pub(crate) fn first_delivery_unknown(&self) -> Option<FirstDeliveryUnknown> {
-        self.first_delivery_unknown
+    pub(crate) fn delivery_unknown(&self) -> bool {
+        self.delivery_unknown
     }
 
     pub(crate) fn take_durable_mutation_unknown(&mut self) -> bool {
@@ -155,39 +158,27 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
     pub fn dispatch_prompt(
         &mut self,
         prompt: sage_acp_core::Prompt,
-        client_message_id: sage_acp_protocol::contract::RequiredText<512>,
+        client_message_id: RequiredText<512>,
     ) -> Result<DriverProgress, DriverError> {
         self.dispatch_prompt_with_access_mode(
             prompt,
             client_message_id,
-            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            SessionAccessMode::ReadOnly,
         )
     }
 
     pub(crate) fn dispatch_prompt_with_access_mode(
         &mut self,
         prompt: sage_acp_core::Prompt,
-        client_message_id: sage_acp_protocol::contract::RequiredText<512>,
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+        client_message_id: RequiredText<512>,
+        access_mode: SessionAccessMode,
     ) -> Result<DriverProgress, DriverError> {
-        self.ensure_running()?;
-        if let Some(error) = self.latch_pending_exit() {
-            return Err(error);
-        }
-        match self
-            .pump
+        self.ensure_writable()?;
+        self.pump
             .queue_prompt(prompt, &client_message_id, access_mode)
-        {
-            Ok(_) => {}
-            Err(AdapterPumpError::NoActiveTurn | AdapterPumpError::Intent) => {
-                return Err(DriverError::RejectedIntent);
-            }
-            Err(error) => return Err(self.pump_error(error)),
-        }
+            .map_err(|error| self.command_error(error))?;
         self.stderr_watermark = self.control.stderr_watermark();
-        let mut progress = DriverProgress::default();
-        self.flush_all(DispatchSource::Prompt, &mut progress)?;
-        Ok(progress)
+        self.flush_commands()
     }
 
     pub(crate) async fn dispatch_cancel(
@@ -198,7 +189,37 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
         if self.pending_exit.is_some() {
             return Err(self.settle_exit(self.clock.now_millis()).await);
         }
-        self.cancel(intent, DispatchSource::Cancel).await
+        if intent.owner != self.owner {
+            return Err(DriverError::IdentityMismatch);
+        }
+        let cancelled_permission_frames = self
+            .pump
+            .queue_cancelled_permissions(
+                &intent.owner.session_id,
+                intent.owner.runtime_epoch,
+                &intent.turn_id,
+                &intent.client_message_id,
+                self.clock.now_millis(),
+            )
+            .await
+            .map_err(|error| self.command_error(error))?;
+        let mut progress = DriverProgress {
+            cancelled_permission_frames,
+            ..DriverProgress::default()
+        };
+        self.flush_all(&mut progress)?;
+        let queued = self
+            .pump
+            .queue_cancel_notification(
+                &intent.owner.session_id,
+                intent.owner.runtime_epoch,
+                &intent.turn_id,
+                &intent.client_message_id,
+            )
+            .map_err(|error| self.command_error(error))?;
+        progress.cancel_deferred = queued == QueueDisposition::Deferred;
+        self.flush_all(&mut progress)?;
+        Ok(progress)
     }
 
     pub(crate) fn cancel_unfinished(&self) -> bool {
@@ -208,22 +229,14 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
     pub(crate) fn dispatch_steer(
         &mut self,
         prompt: sage_acp_core::Prompt,
-        client_message_id: sage_acp_protocol::contract::RequiredText<512>,
+        client_message_id: RequiredText<512>,
     ) -> Result<(DriverProgress, u64), DriverError> {
-        self.ensure_running()?;
-        if let Some(error) = self.latch_pending_exit() {
-            return Err(error);
-        }
-        let request_id = match self.pump.queue_steer(prompt, client_message_id) {
-            Ok((_, request_id)) => request_id,
-            Err(AdapterPumpError::NoActiveTurn | AdapterPumpError::Intent) => {
-                return Err(DriverError::RejectedIntent);
-            }
-            Err(error) => return Err(self.pump_error(error)),
-        };
-        let mut progress = DriverProgress::default();
-        self.flush_all(DispatchSource::Prompt, &mut progress)?;
-        Ok((progress, request_id))
+        self.ensure_writable()?;
+        let (_, request_id) = self
+            .pump
+            .queue_steer(prompt, client_message_id)
+            .map_err(|error| self.command_error(error))?;
+        Ok((self.flush_commands()?, request_id))
     }
 
     pub(crate) fn take_steer_response(&mut self, request_id: u64) -> Option<bool> {
@@ -235,23 +248,11 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
     }
 
     pub(crate) fn dispatch_close_session(&mut self) -> Result<DriverProgress, DriverError> {
-        self.ensure_running()?;
-        if let Some(error) = self.latch_pending_exit() {
-            return Err(error);
-        }
-        match self
-            .pump
+        self.ensure_writable()?;
+        self.pump
             .queue_command(sage_acp_core::AdapterCommand::CloseSession)
-        {
-            Ok(_) => {}
-            Err(AdapterPumpError::NoActiveTurn | AdapterPumpError::Intent) => {
-                return Err(DriverError::RejectedIntent);
-            }
-            Err(error) => return Err(self.pump_error(error)),
-        }
-        let mut progress = DriverProgress::default();
-        self.flush_all(DispatchSource::Cancel, &mut progress)?;
-        Ok(progress)
+            .map_err(|error| self.command_error(error))?;
+        self.flush_commands()
     }
 
     pub async fn resolve_permission(
@@ -270,13 +271,16 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
                 AdapterPumpError::PermissionWithdrawn => DriverError::PermissionWithdrawn,
                 error => self.pump_error(error),
             })?;
-        let mut progress = DriverProgress::default();
-        self.flush_all_ingress(
-            DispatchSource::Ingress,
-            self.clock.now_millis(),
-            &mut progress,
-        )
-        .await?;
+        self.flush_decisions(self.clock.now_millis(), &mut DriverProgress::default())
+            .await
+    }
+
+    pub(super) async fn flush_decisions(
+        &mut self,
+        now_millis: i64,
+        progress: &mut DriverProgress,
+    ) -> Result<(), DriverError> {
+        self.flush_all_ingress(now_millis, progress).await?;
         if progress.zero_byte_failures != 0 {
             return Err(self.latch(TeardownCause::MandatoryDenyFailure));
         }
@@ -285,110 +289,81 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
 
     pub(crate) async fn commit_unfinished_replies(&mut self) -> Result<(), DriverError> {
         let now_millis = self.clock.now_millis();
-        if let Err(error) = self.pump.commit_unfinished_replies(now_millis).await {
-            return Err(self.pump_error(error));
-        }
-        let mut progress = DriverProgress::default();
-        self.flush_all_ingress(DispatchSource::Ingress, now_millis, &mut progress)
+        self.pump
+            .commit_unfinished_replies(now_millis)
+            .await
+            .map_err(|error| self.pump_error(error))?;
+        self.flush_all_ingress(now_millis, &mut DriverProgress::default())
             .await
     }
 
-    async fn cancel(
-        &mut self,
-        intent: CancelIntent,
-        source: DispatchSource,
-    ) -> Result<DriverProgress, DriverError> {
-        if intent.owner != self.owner {
-            return Err(DriverError::IdentityMismatch);
-        }
-        let cancelled_permission_frames = match self
-            .pump
-            .queue_cancelled_permissions(
-                &intent.owner.session_id,
-                intent.owner.runtime_epoch,
-                &intent.turn_id,
-                &intent.client_message_id,
-                self.clock.now_millis(),
-            )
-            .await
-        {
-            Ok(count) => count,
-            Err(AdapterPumpError::NoActiveTurn | AdapterPumpError::Intent) => {
-                return Err(DriverError::RejectedIntent);
+    fn ensure_writable(&mut self) -> Result<(), DriverError> {
+        self.ensure_running()?;
+        self.latch_pending_exit().map_or(Ok(()), Err)
+    }
+
+    fn command_error(&mut self, error: AdapterPumpError) -> DriverError {
+        match error {
+            AdapterPumpError::NoActiveTurn | AdapterPumpError::Intent => {
+                DriverError::RejectedIntent
             }
-            Err(error) => return Err(self.pump_error(error)),
-        };
-        let mut progress = DriverProgress {
-            cancelled_permission_frames,
-            ..DriverProgress::default()
-        };
-        self.flush_all(source, &mut progress)?;
-        match self.pump.queue_cancel_notification(
-            &intent.owner.session_id,
-            intent.owner.runtime_epoch,
-            &intent.turn_id,
-            &intent.client_message_id,
-        ) {
-            Ok(disposition) => progress.cancel_deferred = disposition == QueueDisposition::Deferred,
-            Err(AdapterPumpError::NoActiveTurn | AdapterPumpError::Intent) => {
-                return Err(DriverError::RejectedIntent);
-            }
-            Err(error) => return Err(self.pump_error(error)),
+            error => self.pump_error(error),
         }
-        self.flush_all(source, &mut progress)?;
+    }
+
+    fn flush_commands(&mut self) -> Result<DriverProgress, DriverError> {
+        let mut progress = DriverProgress::default();
+        self.flush_all(&mut progress)?;
         Ok(progress)
     }
 
-    fn flush_all(
-        &mut self,
-        source: DispatchSource,
-        progress: &mut DriverProgress,
-    ) -> Result<(), DriverError> {
-        loop {
-            match self.pump.flush_one(&mut self.transport) {
-                Ok(FlushDisposition::Idle) => return Ok(()),
-                Ok(FlushDisposition::Written) => progress.written_frames += 1,
-                Ok(FlushDisposition::ZeroBytes) => progress.zero_byte_failures += 1,
-                Ok(FlushDisposition::DeliveryUnknown) => {
-                    self.first_delivery_unknown
-                        .get_or_insert(FirstDeliveryUnknown { source });
-                    return Err(self
-                        .latch_pending_exit()
-                        .unwrap_or_else(|| self.latch(TeardownCause::DeliveryUnknown)));
-                }
-                Err(error) => return Err(self.pump_error(error)),
-            }
-        }
+    fn flush_all(&mut self, progress: &mut DriverProgress) -> Result<(), DriverError> {
+        while self.flush_one(progress)? != FlushDisposition::Idle {}
+        Ok(())
     }
 
     pub(super) async fn flush_all_ingress(
         &mut self,
-        source: DispatchSource,
         now_millis: i64,
         progress: &mut DriverProgress,
     ) -> Result<(), DriverError> {
         loop {
-            match self.pump.flush_one(&mut self.transport) {
-                Ok(FlushDisposition::Idle) => return Ok(()),
-                Ok(FlushDisposition::Written) => {
-                    progress.written_frames += 1;
-                    if let Err(error) = self.pump.settle_written_permission(now_millis).await {
-                        return Err(self.pump_error(error));
-                    }
-                    if let Err(error) = self.pump.accept_delivered_answers(now_millis).await {
-                        return Err(self.pump_error(error));
-                    }
+            match self.flush_one(progress)? {
+                FlushDisposition::Idle => return Ok(()),
+                FlushDisposition::Written => {
+                    self.pump
+                        .settle_written_permission(now_millis)
+                        .await
+                        .map_err(|error| self.pump_error(error))?;
+                    self.pump
+                        .accept_delivered_answers(now_millis)
+                        .await
+                        .map_err(|error| self.pump_error(error))?;
                 }
-                Ok(FlushDisposition::ZeroBytes) => progress.zero_byte_failures += 1,
-                Ok(FlushDisposition::DeliveryUnknown) => {
-                    self.first_delivery_unknown
-                        .get_or_insert(FirstDeliveryUnknown { source });
-                    return Err(self
-                        .latch_pending_exit()
-                        .unwrap_or_else(|| self.latch(TeardownCause::DeliveryUnknown)));
-                }
-                Err(error) => return Err(self.pump_error(error)),
+                FlushDisposition::ZeroBytes | FlushDisposition::DeliveryUnknown => {}
             }
         }
+    }
+
+    fn flush_one(
+        &mut self,
+        progress: &mut DriverProgress,
+    ) -> Result<FlushDisposition, DriverError> {
+        let flushed = self
+            .pump
+            .flush_one(&mut self.transport)
+            .map_err(|error| self.pump_error(error))?;
+        match flushed {
+            FlushDisposition::Idle => {}
+            FlushDisposition::Written => progress.written_frames += 1,
+            FlushDisposition::ZeroBytes => progress.zero_byte_failures += 1,
+            FlushDisposition::DeliveryUnknown => {
+                self.delivery_unknown = true;
+                return Err(self
+                    .latch_pending_exit()
+                    .unwrap_or_else(|| self.latch(TeardownCause::DeliveryUnknown)));
+            }
+        }
+        Ok(flushed)
     }
 }

@@ -32,7 +32,7 @@ impl<H: HarnessProcess, J: AdapterBatchJournal> PreparedProcessWrite<H, J> {
                 (0, 1) => Ok(PromptWrite::ZeroBytes),
                 _ => Err(PreparedWriteError::Intent),
             },
-            Err(DriverError::TeardownRequired(_)) if driver.first_delivery_unknown().is_some() => {
+            Err(DriverError::TeardownRequired(_)) if driver.delivery_unknown() => {
                 Ok(PromptWrite::PossibleBytes)
             }
             Err(refused @ DriverError::Refused(NonfatalRefusal::SignIn)) => {

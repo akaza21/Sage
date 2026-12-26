@@ -465,7 +465,7 @@ fn a_refused_change_or_sign_in_keeps_the_frames_around_it_and_the_session() {
             (AdapterRuntimeError::SignInRequired, NonfatalRefusal::SignIn),
         ] {
             let (mut driver, shared, _, control) =
-                build_driver([text("after"), text("before"), text("later")], []);
+                build_driver(["after", "before", "behind", "later"].map(text), []);
             shared.lock().ingest_outcomes =
                 [Err(error), Err(error), Ok(()), Ok(()), Err(error)].into();
             let mailbox = mailbox(b"{}\n{}\n{}\n");
@@ -473,15 +473,15 @@ fn a_refused_change_or_sign_in_keeps_the_frames_around_it_and_the_session() {
                 driver.run_next(&mailbox).await,
                 Err(DriverError::Refused(refusal))
             );
-            assert_eq!(shared.lock().batches.len(), 2, "after {refusal:?}");
+            assert_eq!(shared.lock().batches.len(), 3, "after {refusal:?}");
             mailbox
-                .try_push_chunk(b"{}\n{}\n".to_vec())
-                .expect("before");
+                .try_push_chunk(b"{}\n{}\n{}\n".to_vec())
+                .expect("around");
             assert_eq!(
                 driver.run_next(&mailbox).await,
                 Err(DriverError::Refused(refusal))
             );
-            assert_eq!(shared.lock().batches.len(), 1, "before {refusal:?}");
+            assert_eq!(shared.lock().batches.len(), 1, "around {refusal:?}");
             mailbox.try_push_chunk(b"{}\n".to_vec()).expect("later");
             let progress = driver.run_next(&mailbox).await.expect("still usable");
             assert_eq!(progress.accepted_frames, 1, "{refusal:?}");
@@ -576,7 +576,7 @@ fn a_cancel_written_not_at_all_can_be_retried_but_a_partly_written_one_ends_the_
         let intent = cancel("one", "message-one");
         let first = driver.dispatch_cancel(intent.clone()).await;
         assert_eq!(first.expect("known zero").zero_byte_failures, 1);
-        assert_eq!(driver.first_delivery_unknown(), None);
+        assert!(!driver.delivery_unknown());
 
         for _ in ["partly written", "never replayed"] {
             assert_eq!(
@@ -584,12 +584,7 @@ fn a_cancel_written_not_at_all_can_be_retried_but_a_partly_written_one_ends_the_
                 Err(TeardownRequired(TeardownCause::DeliveryUnknown))
             );
         }
-        assert_eq!(
-            driver.first_delivery_unknown(),
-            Some(FirstDeliveryUnknown {
-                source: DispatchSource::Cancel
-            })
-        );
+        assert!(driver.delivery_unknown());
         assert_eq!(driver.transport.writes, 2);
         assert_eq!(control.lock().expect("control").requested.len(), 1);
     });

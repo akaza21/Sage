@@ -39,9 +39,7 @@ pub use types::{
     ProcessOf, ProcessTreeControl, StdinTransport, SystemDriverClock, TeardownCause,
     TreeLeaseOwner,
 };
-pub(crate) use types::{
-    DispatchSource, FirstDeliveryUnknown, PendingExit, TeardownDetail, ZeroProofOf,
-};
+pub(crate) use types::{PendingExit, TeardownDetail, ZeroProofOf};
 pub use worker_command::ProcessLivePort;
 pub(crate) use worker_command::{WorkerCommand, WorkerEnvelope, WorkerReply, WorkerZeroProof};
 use write_fence::WriteFence;

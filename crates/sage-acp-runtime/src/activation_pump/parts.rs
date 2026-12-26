@@ -13,7 +13,6 @@ pub struct IdleActivationParts<A, J, R> {
     turn_started: bool,
 }
 
-/// What is left of an activation that ended before the chat was ready.
 pub struct StoppedActivationParts<A, J, R> {
     pub adapter: A,
     pub journal: J,

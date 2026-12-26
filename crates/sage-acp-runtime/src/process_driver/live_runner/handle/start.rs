@@ -68,7 +68,6 @@ pub enum ActivationStartFailure<H: HarnessProcess<Tree: RunnerProcessControl>> {
 }
 
 impl<H: HarnessProcess<Tree: RunnerProcessControl>> ActivationStartFailure<H> {
-    /// Stops the agent process and hands back whatever is left of it.
     pub(crate) fn stopping(
         mut driver: ActivationProcessDriver<H>,
         substep: RunnerStartSubstep,

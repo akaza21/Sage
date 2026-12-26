@@ -48,8 +48,6 @@ enum ClosingStep {
     },
 }
 
-/// A session on its way to being closed, or put aside when it has no command.
-/// A step that failed can be asked for again.
 pub(crate) struct ClosingSession<H: HarnessProcess> {
     session: EndingSession<H>,
     command: Option<CloseSessionCommand>,

@@ -63,7 +63,7 @@ impl RuntimeEngine for IdleEngine {
         _: &SageTurnId,
     ) -> Result<PromptWrite, HostError> {
         self.process_gone
-            .then(|| PromptWrite::ZeroBytes)
+            .then_some(PromptWrite::ZeroBytes)
             .ok_or(HostError::RecoveryRequired)
     }
     fn observe_send(

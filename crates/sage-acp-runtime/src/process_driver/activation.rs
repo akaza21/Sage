@@ -15,8 +15,8 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::types::tree_exit;
 use super::{
-    ControlMessage, DispatchSource, DriverClock, DriverMailbox, DriverProgress,
-    FirstDeliveryUnknown, HarnessProcess, PendingExit, ReaderTerminal, TeardownCause,
+    ControlMessage, DriverClock, DriverMailbox, DriverProgress, HarnessProcess, PendingExit,
+    ReaderTerminal, TeardownCause,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +52,6 @@ pub struct ActivationProcessDriver<
     owner: RuntimeOwner,
     clock: Arc<dyn DriverClock>,
     state: State,
-    first_delivery_unknown: Option<FirstDeliveryUnknown>,
     pending_exit: Option<PendingExit>,
 }
 
@@ -82,7 +81,6 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
             owner,
             clock,
             state: State::Running,
-            first_delivery_unknown: None,
             pending_exit: None,
         })
     }
@@ -277,9 +275,6 @@ impl<H: HarnessProcess, J: ActivationJournal> ActivationProcessDriver<H, J> {
                 Ok(ActivationFlush::Written) => progress.written_frames += 1,
                 Ok(ActivationFlush::RetriedZeroBytes) => progress.zero_byte_failures += 1,
                 Ok(ActivationFlush::DeliveryUnknown) => {
-                    self.first_delivery_unknown = Some(FirstDeliveryUnknown {
-                        source: DispatchSource::Activation,
-                    });
                     return Err(self
                         .latch_pending_exit()
                         .unwrap_or_else(|| self.latch(TeardownCause::DeliveryUnknown)));

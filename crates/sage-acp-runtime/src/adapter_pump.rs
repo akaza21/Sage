@@ -292,8 +292,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         Ok(())
     }
 
-    /// Stops the pump for good: what is still unsaved is dropped and every
-    /// later call is refused.
     fn fail(&mut self, error: impl Into<AdapterPumpError>) -> AdapterPumpError {
         self.pending.clear();
         self.teardown = true;

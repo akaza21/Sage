@@ -119,7 +119,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         Ok(())
     }
 
-    /// Saves what was read before the fault, then stops the pump.
     pub(super) async fn fail_deferred(
         &mut self,
         error: impl Into<AdapterPumpError>,

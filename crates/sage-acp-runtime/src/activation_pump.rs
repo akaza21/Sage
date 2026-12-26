@@ -143,7 +143,6 @@ pub struct ActivationPump<A, J, R> {
 }
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
-    /// Gives the journal back when the intent cannot be run.
     pub fn new_retained(
         adapter: A,
         journal: J,

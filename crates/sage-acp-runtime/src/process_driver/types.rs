@@ -13,19 +13,6 @@ use sage_process::error::LaunchError;
 
 use super::MailboxError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DispatchSource {
-    Activation,
-    Ingress,
-    Prompt,
-    Cancel,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FirstDeliveryUnknown {
-    pub source: DispatchSource,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TeardownCause {
     ReaderEof,
@@ -48,7 +35,6 @@ pub(crate) struct StructuredTeardown {
     pub class: &'static str,
     pub resource: Option<&'static str>,
     pub limit: Option<u64>,
-    pub item_kind: Option<&'static str>,
     pub summary: &'static str,
 }
 
@@ -64,9 +50,6 @@ impl StructuredTeardown {
         }
         if let Some(limit) = self.limit {
             parts.push(format!("limit: {limit}"));
-        }
-        if let Some(item_kind) = self.item_kind {
-            parts.push(format!("itemKind: {item_kind}"));
         }
         format!("{} ({})", self.summary, parts.join(", "))
     }
@@ -101,6 +84,41 @@ pub(crate) struct PendingExit {
     pub exit: Option<TreeExit>,
     pub deadline_millis: i64,
     pub termination_requested: bool,
+}
+
+impl PendingExit {
+    pub(super) fn record_exit(
+        pending: &mut Option<Self>,
+        exit: TreeExit,
+        now_millis: i64,
+        stdin: &mut impl StdinTransport,
+        control: &impl ProcessTreeControl,
+    ) {
+        let deadline_millis = match pending {
+            Some(Self { exit: Some(_), .. }) => return,
+            Some(_) => now_millis,
+            None => cleanup_deadline(now_millis),
+        };
+        stdin.close();
+        *pending = Some(Self {
+            exit: Some(exit),
+            deadline_millis,
+            termination_requested: control.request_termination(exit).is_ok(),
+        });
+    }
+
+    pub(super) fn after_reader_eof(now_millis: i64) -> Self {
+        Self {
+            exit: None,
+            deadline_millis: cleanup_deadline(now_millis),
+            termination_requested: false,
+        }
+    }
+}
+
+fn cleanup_deadline(now_millis: i64) -> i64 {
+    i64::try_from(sage_core::limits::LIMITS.deadlines_ms.tree_termination)
+        .map_or(i64::MAX, |budget| now_millis.saturating_add(budget))
 }
 
 impl From<TeardownCause> for sage_acp_protocol::lifecycle::TurnTerminalReason {
