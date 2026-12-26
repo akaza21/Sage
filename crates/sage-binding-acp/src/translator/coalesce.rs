@@ -7,8 +7,8 @@ use sage_acp_protocol::{intent::NormalizedPayload, lifecycle::ItemLifecycle};
 
 use super::AdapterEvent;
 
-pub(crate) const STREAM_COALESCE_MS: u64 = 50;
-pub(crate) const STREAM_COALESCE_MAX_DELTA_BYTES: usize = 16 * 1024;
+const STREAM_COALESCE: Duration = Duration::from_millis(50);
+const STREAM_COALESCE_MAX_DELTA_BYTES: usize = 16 * 1024;
 const MAX_TRACKED_KEYS: usize = 512;
 
 struct BufferedSnapshot {
@@ -29,10 +29,7 @@ pub(crate) struct StreamCoalescer {
 
 impl StreamCoalescer {
     pub(crate) fn clear(&mut self) {
-        self.emitted_keys.clear();
-        self.last_emitted_bytes = 0;
-        self.last_emitted_key = None;
-        self.pending = None;
+        *self = Self::default();
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
@@ -42,56 +39,39 @@ impl StreamCoalescer {
     pub(crate) fn push(&mut self, events: Vec<AdapterEvent>, now: Instant) -> Vec<AdapterEvent> {
         let mut out = Vec::with_capacity(events.len() + 1);
         for event in events {
-            if let Some((key, byte_len)) = streaming_text_key_and_len(&event) {
-                let is_first_for_key = !self.emitted_keys.contains(key);
-                if is_first_for_key {
-                    self.flush_into(&mut out, Some(key));
-                    if self.emitted_keys.len() < MAX_TRACKED_KEYS {
-                        self.emitted_keys.insert(key.to_owned());
-                    }
-                    self.last_emitted_key = Some(key.to_owned());
-                    self.last_emitted_bytes = byte_len;
-                    out.push(event);
-                    continue;
-                }
-                if let Some(pending) = &mut self.pending {
-                    if pending.key == key {
-                        pending.event = event;
-                        pending.current_bytes = byte_len;
-                        let growth = pending.current_bytes.saturating_sub(pending.base_bytes);
-                        if now >= pending.deadline || growth > STREAM_COALESCE_MAX_DELTA_BYTES {
-                            let flushed = self.pending.take().expect("pending");
-                            self.last_emitted_key = Some(flushed.key);
-                            self.last_emitted_bytes = flushed.current_bytes;
-                            out.push(flushed.event);
-                        }
-                        continue;
-                    }
-                    self.flush_into(&mut out, Some(key));
-                }
-                let base_bytes = if self.last_emitted_key.as_deref() == Some(key) {
-                    self.last_emitted_bytes
-                } else {
-                    0
-                };
-                if byte_len.saturating_sub(base_bytes) > STREAM_COALESCE_MAX_DELTA_BYTES {
-                    self.last_emitted_key = Some(key.to_owned());
-                    self.last_emitted_bytes = byte_len;
-                    out.push(event);
-                } else {
-                    self.pending = Some(BufferedSnapshot {
-                        key: key.to_owned(),
-                        event,
-                        deadline: now + Duration::from_millis(STREAM_COALESCE_MS),
-                        base_bytes,
-                        current_bytes: byte_len,
-                    });
-                }
+            let Some((key, byte_len)) = streaming_text_key_and_len(&event) else {
+                self.flush_into(&mut out, item_key(&event));
+                out.push(event);
                 continue;
+            };
+            let first = !self.emitted_keys.contains(key);
+            if first && self.emitted_keys.len() < MAX_TRACKED_KEYS {
+                self.emitted_keys.insert(key.to_owned());
             }
-            let incoming_key = item_key(&event);
-            self.flush_into(&mut out, incoming_key);
-            out.push(event);
+            let held = self.pending.take_if(|pending| !first && pending.key == key);
+            if held.is_none() {
+                self.flush_into(&mut out, Some(key));
+            }
+            let (base_bytes, deadline) = match &held {
+                Some(held) => (held.base_bytes, held.deadline),
+                None if self.last_emitted_key.as_deref() == Some(key) => {
+                    (self.last_emitted_bytes, now + STREAM_COALESCE)
+                }
+                None => (0, now + STREAM_COALESCE),
+            };
+            let entry = BufferedSnapshot {
+                key: key.to_owned(),
+                event,
+                deadline,
+                base_bytes,
+                current_bytes: byte_len,
+            };
+            let growth = byte_len.saturating_sub(base_bytes);
+            if first || now >= deadline || growth > STREAM_COALESCE_MAX_DELTA_BYTES {
+                out.push(self.emitted(entry));
+            } else {
+                self.pending = Some(entry);
+            }
         }
         if out.is_empty() {
             out.push(AdapterEvent::Absorbed);
@@ -107,49 +87,45 @@ impl StreamCoalescer {
         if !due {
             return None;
         }
-        let flushed = self.pending.take()?;
-        self.last_emitted_key = Some(flushed.key);
-        self.last_emitted_bytes = flushed.current_bytes;
-        Some(vec![flushed.event])
+        Some(self.drain())
     }
 
     pub(crate) fn drain(&mut self) -> Vec<AdapterEvent> {
-        let Some(flushed) = self.pending.take() else {
-            return Vec::new();
-        };
-        self.last_emitted_key = Some(flushed.key);
-        self.last_emitted_bytes = flushed.current_bytes;
-        vec![flushed.event]
+        let mut out = Vec::new();
+        self.flush_into(&mut out, None);
+        out
+    }
+
+    fn emitted(&mut self, entry: BufferedSnapshot) -> AdapterEvent {
+        self.last_emitted_key = Some(entry.key);
+        self.last_emitted_bytes = entry.current_bytes;
+        entry.event
     }
 
     fn flush_into(&mut self, out: &mut Vec<AdapterEvent>, skip_key: Option<&str>) {
-        if let Some(flushed) = self.pending.take() {
-            let superseded = skip_key.is_some_and(|key| key == flushed.key);
-            self.last_emitted_key = Some(flushed.key);
-            self.last_emitted_bytes = flushed.current_bytes;
+        if let Some(entry) = self.pending.take() {
+            let superseded = skip_key == Some(entry.key.as_str());
+            let event = self.emitted(entry);
             if !superseded {
-                out.push(flushed.event);
+                out.push(event);
             }
         }
     }
 }
 
 fn streaming_text_key_and_len(event: &AdapterEvent) -> Option<(&str, usize)> {
-    match event {
-        AdapterEvent::Item {
-            external_key,
-            lifecycle: ItemLifecycle::Streaming,
-            payload: NormalizedPayload::Text { text, .. },
-            ..
-        } => Some((external_key.as_str(), text.as_str().len())),
-        AdapterEvent::Item {
-            external_key,
-            lifecycle: ItemLifecycle::Streaming,
-            payload: NormalizedPayload::ThoughtSummary { summary, .. },
-            ..
-        } => Some((external_key.as_str(), summary.as_str().len())),
-        _ => None,
-    }
+    let AdapterEvent::Item {
+        external_key,
+        lifecycle: ItemLifecycle::Streaming,
+        payload:
+            NormalizedPayload::Text { text, .. }
+            | NormalizedPayload::ThoughtSummary { summary: text, .. },
+        ..
+    } = event
+    else {
+        return None;
+    };
+    Some((external_key.as_str(), text.as_str().len()))
 }
 
 fn item_key(event: &AdapterEvent) -> Option<&str> {

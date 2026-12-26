@@ -1,14 +1,14 @@
-use serde_json::{Map, Value};
-
 use sage_acp_core::{MessageFields, normalized_label_text};
 use sage_acp_protocol::{
-    contract::{BoundedVec, RequiredText, SafeText},
+    contract::{BoundedVec, SafeText},
     intent::{ExternalId, NormalizedPayload},
     lifecycle::{ItemLifecycle, ToolState},
 };
+use sage_core::text::clip_utf8;
 
-use super::decode::lifecycle_for_tool;
-use super::{AdapterEvent, TranslationError};
+use super::decode::{filled, first_string, lifecycle_for_tool};
+use super::events::item_key;
+use super::{AdapterEvent, Fields, TranslationError};
 
 #[derive(Debug, Clone)]
 pub(super) struct CollaborationTrack {
@@ -25,63 +25,55 @@ pub(super) struct CollaborationInput {
     pub(super) model: Option<SafeText<256>>,
 }
 
-pub(super) fn has_structural_subagent_shape(update: &Map<String, Value>) -> bool {
-    if update
-        .text("name")
-        .is_some_and(|name| matches!(name, "invoke_subagent" | "Task" | "Agent" | "task"))
-    {
-        return true;
-    }
-    if matches!(
+fn may_be_subagent(update: &Fields) -> bool {
+    matches!(
         update.text("kind"),
-        None | Some("other") | Some("subagent") | Some("think")
-    ) && update
-        .text("title")
-        .is_some_and(|t| t.trim().eq_ignore_ascii_case("task"))
-    {
-        return true;
-    }
-    let Some(input) = update.object("rawInput") else {
-        return false;
-    };
-    let has = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|k| input.get(*k).and_then(Value::as_str))
-            .is_some_and(|v| !v.trim().is_empty())
-    };
-    has(&["Prompt", "prompt"]) && has(&["Role", "role", "TypeName", "subagent_type", "description"])
+        None | Some("other" | "subagent" | "think")
+    )
 }
 
-pub(super) fn output_model_id(update: &Map<String, Value>) -> Option<&str> {
-    let raw_output = update.get("rawOutput")?.as_object()?;
-    let meta = raw_output.get("metadata")?.as_object()?;
-    let model = meta.get("model")?;
-    model
-        .as_str()
-        .or_else(|| model.text("modelID"))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+pub(super) fn has_structural_subagent_shape(update: &Fields) -> bool {
+    let named = matches!(
+        update.text("name"),
+        Some("invoke_subagent" | "Task" | "Agent" | "task")
+    );
+    let titled = update
+        .text("title")
+        .is_some_and(|title| title.trim().eq_ignore_ascii_case("task"));
+    if named || (titled && may_be_subagent(update)) {
+        return true;
+    }
+    let states = |keys: &[&str]| {
+        let input = update.object("rawInput");
+        input.and_then(|input| filled(first_string(input, keys)?))
+    };
+    states(&["Prompt", "prompt"]).is_some()
+        && states(&["Role", "role", "TypeName", "subagent_type", "description"]).is_some()
+}
+
+pub(super) fn output_model_id(update: &Fields) -> Option<&str> {
+    let model = update.get("rawOutput")?.object("metadata")?.get("model")?;
+    filled(model.as_str().or_else(|| model.text("modelID"))?)
+}
+
+fn label<const N: usize>(
+    field: &'static str,
+    raw: Option<&str>,
+) -> Result<Option<SafeText<N>>, TranslationError> {
+    Ok(raw
+        .map(|text| normalized_label_text(field, &text.replace('\0', "")))
+        .transpose()?)
 }
 
 pub(super) fn parse_collaboration_input(
-    update: &Map<String, Value>,
+    update: &Fields,
 ) -> Result<Option<CollaborationInput>, TranslationError> {
-    if !matches!(
-        update.text("kind"),
-        None | Some("other") | Some("subagent") | Some("think")
-    ) || !has_structural_subagent_shape(update)
-    {
+    if !may_be_subagent(update) || !has_structural_subagent_shape(update) {
         return Ok(None);
     }
     let input = update.object("rawInput");
-    let pick = |keys: &[&str]| -> Option<&str> {
-        let map = input?;
-        keys.iter()
-            .find_map(|k| map.get(*k).and_then(Value::as_str))
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-    };
-    let raw_label = pick(&[
+    let pick = |keys: &[&str]| filled(first_string(input?, keys)?);
+    let role = pick(&[
         "Role",
         "role",
         "description",
@@ -90,57 +82,41 @@ pub(super) fn parse_collaboration_input(
         "subagent_type",
     ])
     .or_else(|| {
-        update.text("title").map(str::trim).filter(|t| {
-            !t.is_empty()
-                && !matches!(
-                    *t,
-                    "Run invoke_subagent"
-                        | "Run Task"
-                        | "Run Agent"
-                        | "invoke_subagent"
-                        | "task"
-                        | "Task"
-                )
+        filled(update.text("title")?).filter(|title| {
+            !matches!(
+                *title,
+                "Run invoke_subagent"
+                    | "Run Task"
+                    | "Run Agent"
+                    | "invoke_subagent"
+                    | "task"
+                    | "Task"
+            )
         })
     });
-    let raw_prompt = pick(&["Prompt", "prompt"]);
-    let raw_model = pick(&["Model", "model"]).or_else(|| output_model_id(update));
+    let model = pick(&["Model", "model"]).or_else(|| output_model_id(update));
     Ok(Some(CollaborationInput {
-        label: raw_label
-            .map(|text| normalized_label_text::<512>("label", &text.replace('\0', "")))
-            .transpose()?,
-        message: raw_prompt
-            .map(|text| normalized_label_text::<16384>("message", &text.replace('\0', "")))
-            .transpose()?,
-        model: raw_model
-            .map(|text| normalized_label_text::<256>("model", &text.replace('\0', "")))
-            .transpose()?,
+        label: label("label", role)?,
+        message: label("message", pick(&["Prompt", "prompt"]))?,
+        model: label("model", model)?,
     }))
 }
 
 pub(super) fn child_key(id: &ExternalId, suffix: &str) -> Result<ExternalId, TranslationError> {
-    let base = id.as_str();
-    let max_base = 512 - suffix.len() - 1;
-    let prefix = &base[..base.len().min(max_base)];
-    Ok(RequiredText::new(
-        "externalItemId",
-        format!("{prefix}:{suffix}"),
-    )?)
+    let base = clip_utf8(id.as_str(), 512 - suffix.len() - 1);
+    item_key(format!("{base}:{suffix}"))
 }
 
 pub(super) fn collaboration_event(
     id: &ExternalId,
     track: &CollaborationTrack,
 ) -> Result<AdapterEvent, TranslationError> {
-    let agent_state = if track.async_launched {
-        "running"
-    } else {
-        match track.state {
-            ToolState::Pending | ToolState::InProgress | ToolState::WaitingForApproval => "running",
-            ToolState::Completed => "completed",
-            ToolState::Failed => "errored",
-            ToolState::Cancelled | ToolState::Declined => "interrupted",
-        }
+    let agent_state = match track.state {
+        _ if track.async_launched => "running",
+        ToolState::Pending | ToolState::InProgress | ToolState::WaitingForApproval => "running",
+        ToolState::Completed => "completed",
+        ToolState::Failed => "errored",
+        ToolState::Cancelled | ToolState::Declined => "interrupted",
     };
     let agent = SafeText::new("agentKey", id.as_str())?;
     Ok(AdapterEvent::ChildThreadItem {

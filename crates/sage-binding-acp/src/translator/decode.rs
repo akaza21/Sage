@@ -1,45 +1,38 @@
-use serde_json::{Map, Value};
+use serde_json::Value;
 
+use sage_acp_core::{MessageFields, normalized_label_text, normalized_text};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{
         ExternalId, MAX_PLAN_ENTRIES, NormalizedPayload, NormalizedPlanEntry, NormalizedPlanState,
-        PermissionOptionKind, ToolCategory,
+        PermissionOptionKind, SafeResourceLocation, ToolCategory,
     },
     lifecycle::{ItemLifecycle, ToolState},
 };
-use sage_core::limits::LIMITS;
+use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
 
-use super::super::profile::StandardAcpProfile;
-use super::{AdapterEvent, TranslationError};
-use sage_acp_core::{MessageFields, normalized_label_text, normalized_text};
+use super::events::item_key;
+use super::{AdapterEvent, Fields, TranslationError};
+use crate::profile::StandardAcpProfile;
 
 const PERMISSION_ENVELOPE_BYTES: usize = 512;
 
-pub(super) fn structural_subagent(update: &Map<String, Value>) -> bool {
-    if super::collaboration::has_structural_subagent_shape(update) {
-        return true;
-    }
-    let Some(meta) = update.object("_meta") else {
-        return false;
-    };
-    [
-        meta.get("toolName"),
-        meta.get("claudeCode").and_then(|v| v.get("toolName")),
-        meta.get("opencode").and_then(|v| v.get("toolName")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(Value::as_str)
-    .any(|name| name.eq_ignore_ascii_case("task") || name.eq_ignore_ascii_case("agent"))
+pub(super) type Locations = BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>;
+
+pub(super) fn first_field<'a>(map: &'a Fields, keys: &[&str]) -> Option<&'a Value> {
+    keys.iter().find_map(|key| map.get(*key))
 }
 
-pub(super) fn chunk_complete(update: &Map<String, Value>) -> bool {
-    update
-        .get("_meta")
-        .and_then(|meta| meta.get("complete"))
-        .and_then(Value::as_bool)
-        == Some(true)
+pub(super) fn first_string<'a>(map: &'a Fields, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| map.text(key))
+}
+
+pub(super) fn first_text<'a>(map: &'a Fields, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| filled(map.text(key)?))
+}
+
+pub(super) fn filled(text: &str) -> Option<&str> {
+    Some(text.trim()).filter(|text| !text.is_empty())
 }
 
 pub(super) fn fits_permission_payload(summary: &str) -> bool {
@@ -62,18 +55,17 @@ fn escaped_bytes(value: &str) -> Option<usize> {
 
 pub(super) fn always_allow_warning(
     profile: &StandardAcpProfile,
-    params: &Map<String, Value>,
+    params: &Fields,
 ) -> Option<SafeText<2048>> {
     let key = profile.always_allow_warning_key?;
     let warning = params
-        .get("options")?
-        .as_array()?
+        .list("options")?
         .iter()
         .filter(|option| option["kind"] == "allow_always")
         .find_map(|option| option.get("_meta")?.get(key))?;
     let text = ["message", "title"]
         .into_iter()
-        .filter_map(|field| warning.get(field)?.as_str())
+        .filter_map(|field| warning.text(field))
         .find(|text| !text.trim().is_empty())?;
     normalized_label_text(
         "alwaysAllowWarning",
@@ -83,49 +75,40 @@ pub(super) fn always_allow_warning(
 }
 
 pub(super) fn offered_option_kinds(
-    params: &Map<String, Value>,
+    params: &Fields,
 ) -> Result<Option<BoundedVec<PermissionOptionKind, 8>>, TranslationError> {
-    params
-        .list("options")
-        .map(|options| {
-            if options.len() > 8 {
-                return Err(TranslationError::PermissionLimit);
-            }
-            let kinds = options
-                .iter()
-                .filter(|option| {
-                    option
-                        .text("optionId")
-                        .is_some_and(|id| !id.is_empty() && id.len() <= 64)
-                })
-                .filter_map(|option| {
-                    match option
-                        .text("kind")
-                        .filter(|kind| !kind.is_empty())
-                        .or_else(|| option.text("name"))
-                        .filter(|text| text.len() <= 64)?
-                        .to_ascii_lowercase()
-                        .as_str()
-                    {
-                        "allow_once" => Some(PermissionOptionKind::AllowOnce),
-                        "allow_always" => Some(PermissionOptionKind::AllowAlways),
-                        "reject_once" => Some(PermissionOptionKind::RejectOnce),
-                        "reject_always" => Some(PermissionOptionKind::RejectAlways),
-                        "allow" | "allow once" => Some(PermissionOptionKind::AllowOnce),
-                        "allow always" => Some(PermissionOptionKind::AllowAlways),
-                        "deny" | "reject" | "reject once" => Some(PermissionOptionKind::RejectOnce),
-                        "deny always" | "reject always" => Some(PermissionOptionKind::RejectAlways),
-                        _ => None,
-                    }
-                })
-                .collect();
-            BoundedVec::new("permissionOptionKinds", kinds).map_err(Into::into)
-        })
-        .transpose()
+    let Some(options) = params.list("options") else {
+        return Ok(None);
+    };
+    if options.len() > 8 {
+        return Err(TranslationError::PermissionLimit);
+    }
+    let kinds = options.iter().filter_map(option_kind).collect();
+    Ok(Some(BoundedVec::new("permissionOptionKinds", kinds)?))
+}
+
+fn option_kind(option: &Value) -> Option<PermissionOptionKind> {
+    option
+        .text("optionId")
+        .filter(|id| !id.is_empty() && id.len() <= 64)?;
+    let stated = option
+        .text("kind")
+        .filter(|kind| !kind.is_empty())
+        .or_else(|| option.text("name"))
+        .filter(|text| text.len() <= 64)?;
+    match stated.to_ascii_lowercase().as_str() {
+        "allow_once" | "allow" | "allow once" => Some(PermissionOptionKind::AllowOnce),
+        "allow_always" | "allow always" => Some(PermissionOptionKind::AllowAlways),
+        "reject_once" | "deny" | "reject" | "reject once" => Some(PermissionOptionKind::RejectOnce),
+        "reject_always" | "deny always" | "reject always" => {
+            Some(PermissionOptionKind::RejectAlways)
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn plan_event(
-    update: &Map<String, Value>,
+    update: &Fields,
     external_key: ExternalId,
 ) -> Result<AdapterEvent, TranslationError> {
     let entries = update
@@ -134,44 +117,40 @@ pub(super) fn plan_event(
     if entries.len() > MAX_PLAN_ENTRIES {
         return Err(TranslationError::PlanLimit);
     }
-    let mut normalized = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let content = entry
-            .text("content")
+    let steps = entries.iter().map(|entry| {
+        let content = string(entry, "content")?;
+        let state = plan_state(entry.text("status").unwrap_or("pending"))
             .ok_or(TranslationError::MalformedFrame)?;
-        let state = match entry.text("status").unwrap_or("pending") {
-            "pending" => NormalizedPlanState::Pending,
-            "in_progress" | "inProgress" => NormalizedPlanState::InProgress,
-            "completed" => NormalizedPlanState::Completed,
-            "failed" => NormalizedPlanState::Failed,
-            "cancelled" | "skipped" => NormalizedPlanState::Skipped,
-            _ => return Err(TranslationError::MalformedFrame),
-        };
-        normalized.push(NormalizedPlanEntry {
-            label: normalized_text::<512>("planEntry", content)?,
+        Ok(NormalizedPlanEntry {
+            label: normalized_text("planEntry", content)?,
             state,
-        });
-    }
-    Ok(AdapterEvent::Item {
+        })
+    });
+    let payload = plan_entries(steps.collect::<Result<_, TranslationError>>()?)?;
+    Ok(AdapterEvent::item(
         external_key,
-        lifecycle: ItemLifecycle::Streaming,
-        tool_state: None,
-        payload: NormalizedPayload::PlanEntries {
-            entries: BoundedVec::new("planEntries", normalized)?,
-        },
+        ItemLifecycle::Streaming,
+        payload,
+    ))
+}
+
+pub(super) fn plan_entries(
+    entries: Vec<NormalizedPlanEntry>,
+) -> Result<NormalizedPayload, TranslationError> {
+    Ok(NormalizedPayload::PlanEntries {
+        entries: BoundedVec::new("planEntries", entries)?,
     })
 }
 
-pub(super) fn usage_object(parent: &Map<String, Value>) -> &Map<String, Value> {
-    parent.object("usage").unwrap_or(parent)
-}
-
-pub(super) fn stated_context_window(usage: &Map<String, Value>) -> Option<u32> {
-    usage
-        .get("contextWindow")
-        .or_else(|| usage.get("size"))
-        .and_then(Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
+pub(super) fn plan_state(status: &str) -> Option<NormalizedPlanState> {
+    match status {
+        "pending" => Some(NormalizedPlanState::Pending),
+        "in_progress" | "inProgress" => Some(NormalizedPlanState::InProgress),
+        "completed" => Some(NormalizedPlanState::Completed),
+        "failed" => Some(NormalizedPlanState::Failed),
+        "cancelled" | "skipped" => Some(NormalizedPlanState::Skipped),
+        _ => None,
+    }
 }
 
 pub(super) fn unsupported_event(
@@ -179,26 +158,14 @@ pub(super) fn unsupported_event(
     summary: &str,
     turn_scope: Option<&str>,
 ) -> Result<AdapterEvent, TranslationError> {
-    Ok(AdapterEvent::Item {
-        external_key: turn_scoped_key(&format!("unsupported:{kind}"), turn_scope)?,
-        lifecycle: ItemLifecycle::Unsupported,
-        tool_state: None,
-        payload: NormalizedPayload::Unsupported {
+    Ok(AdapterEvent::item(
+        turn_scoped_key(&format!("unsupported:{kind}"), turn_scope)?,
+        ItemLifecycle::Unsupported,
+        NormalizedPayload::Unsupported {
             external_kind: SafeText::new("externalKind", kind)?,
             summary: SafeText::new("unsupportedSummary", summary)?,
         },
-    })
-}
-
-pub(super) fn optional_external_key(
-    object: &Map<String, Value>,
-    fallback: &str,
-    turn_scope: Option<&str>,
-) -> Result<ExternalId, TranslationError> {
-    match object.text("itemId") {
-        Some(stated) => RequiredText::new("externalItemId", stated).map_err(Into::into),
-        None => turn_scoped_key(fallback, turn_scope),
-    }
+    ))
 }
 
 pub(super) fn turn_scoped_key(
@@ -206,10 +173,9 @@ pub(super) fn turn_scoped_key(
     turn_scope: Option<&str>,
 ) -> Result<ExternalId, TranslationError> {
     match turn_scope {
-        Some(scope) => RequiredText::new("externalItemId", format!("{base}:{scope}")),
-        None => RequiredText::new("externalItemId", base),
+        Some(scope) => item_key(format!("{base}:{scope}")),
+        None => item_key(base),
     }
-    .map_err(Into::into)
 }
 
 pub(super) fn category_label(
@@ -253,12 +219,10 @@ pub(super) fn parse_tool_state(
 }
 
 pub(super) fn transition_tool(current: ToolState, next: ToolState) -> Result<(), TranslationError> {
-    if current.can_transition_to(next) {
-        Ok(())
-    } else if current.is_terminal() {
-        Err(TranslationError::TerminalConflict)
-    } else {
-        Err(TranslationError::InvalidToolTransition)
+    match (current.can_transition_to(next), current.is_terminal()) {
+        (true, _) => Ok(()),
+        (false, true) => Err(TranslationError::TerminalConflict),
+        (false, false) => Err(TranslationError::InvalidToolTransition),
     }
 }
 
@@ -281,21 +245,12 @@ pub(super) fn rpc_id(value: Option<&Value>) -> Result<ExternalId, TranslationErr
     RequiredText::new("requestId", value).map_err(Into::into)
 }
 
-pub(super) fn object<'a>(
-    parent: &'a Value,
-    key: &str,
-) -> Result<&'a Map<String, Value>, TranslationError> {
+pub(super) fn object<'a>(parent: &'a Value, key: &str) -> Result<&'a Fields, TranslationError> {
     parent.object(key).ok_or(TranslationError::MalformedFrame)
 }
 
-pub(super) fn object_value(value: Option<&Value>) -> Result<&Map<String, Value>, TranslationError> {
-    value
-        .and_then(Value::as_object)
-        .ok_or(TranslationError::MalformedFrame)
-}
-
 pub(super) fn string<'a>(
-    object: &'a Map<String, Value>,
+    object: &'a impl MessageFields,
     key: &str,
 ) -> Result<&'a str, TranslationError> {
     object.text(key).ok_or(TranslationError::MalformedFrame)

@@ -1,91 +1,85 @@
 use sage_acp_core::MessageFields;
-use serde_json::{Map, Value};
-
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{MAX_WEB_SOURCES, ToolDetail, WebSource},
 };
 use sage_core::text::clip_utf8;
 
+use super::Fields;
+use super::decode::{filled, first_string};
 use super::tool_input::{extract_raw_output_text, web_search_query};
 use super::tool_snapshots::content_block_text;
 
 pub(super) fn build_web_search_detail(
-    update: &Map<String, Value>,
+    update: &Fields,
     input_summary: Option<&str>,
     previous: Option<&ToolDetail>,
 ) -> Option<ToolDetail> {
-    let prev = match previous {
+    let earlier = match previous {
         Some(ToolDetail::WebSearch { query, sources }) => Some((query, sources)),
         _ => None,
     };
     let query = web_search_query(update)
         .or(input_summary)
-        .and_then(|q| bounded_text::<512>("webQuery", q))
-        .or_else(|| prev.map(|(q, _)| q.clone()))
-        .or_else(|| SafeText::new("webQuery", "").ok())?;
-    let mut parsed_sources = parse_web_sources_from_update(update);
-    if parsed_sources.is_empty()
-        && let Some((_, prev_sources)) = prev
+        .and_then(|query| bounded_text("webQuery", query))
+        .or_else(|| earlier.map(|(query, _)| query.clone()));
+    let mut sources = parse_web_sources(update);
+    if let Some((_, known)) = earlier
+        && sources.is_empty()
     {
-        parsed_sources = prev_sources.as_slice().to_vec();
+        sources = known.as_slice().to_vec();
     }
-    if query.as_str().is_empty() && parsed_sources.is_empty() {
+    if query.as_ref().is_none_or(|query| query.as_str().is_empty()) && sources.is_empty() {
         return None;
     }
     Some(ToolDetail::WebSearch {
-        query,
-        sources: BoundedVec::new("webSources", parsed_sources).ok()?,
+        query: query.or_else(|| SafeText::new("webQuery", "").ok())?,
+        sources: BoundedVec::new("webSources", sources).ok()?,
     })
 }
 
+fn is_web_address(text: &str) -> bool {
+    text.starts_with("http://") || text.starts_with("https://")
+}
+
 pub(super) fn build_web_fetch_detail(
-    update: &Map<String, Value>,
+    update: &Fields,
     previous: Option<&ToolDetail>,
 ) -> Option<ToolDetail> {
-    let prev = match previous {
+    let (earlier_url, earlier_title, earlier_type) = match previous {
         Some(ToolDetail::WebFetch {
             url,
             title,
             content_type,
-        }) => Some((url, title, content_type)),
-        _ => None,
+        }) => (Some(url), title.clone(), content_type.clone()),
+        _ => (None, None, None),
     };
-    let raw_input = update.object("rawInput");
-    let raw_title = update
-        .text("title")
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let title_url = raw_title
-        .filter(|t| t.starts_with("http://") || t.starts_with("https://"))
-        .and_then(|t| t.split_whitespace().next());
-    let url = raw_input
-        .and_then(|m| {
-            ["url", "Url", "uri", "href"]
-                .iter()
-                .find_map(|k| m.get(*k).and_then(Value::as_str))
-        })
-        .or(title_url)
-        .and_then(|u| bounded_required::<2048>("fetchUrl", u))
-        .or_else(|| prev.map(|(u, _, _)| u.clone()))?;
-    let content_type = raw_title
-        .and_then(parse_parenthesized_mime)
-        .and_then(|ct| bounded_text::<128>("contentType", ct))
-        .or_else(|| prev.and_then(|(_, _, ct)| ct.clone()));
-    let title = raw_title
-        .filter(|t| {
-            !t.eq_ignore_ascii_case("webfetch")
-                && !t.eq_ignore_ascii_case("fetch_url")
-                && !t.eq_ignore_ascii_case("read_url_content")
-                && !t.starts_with("http://")
-                && !t.starts_with("https://")
-        })
-        .and_then(|t| bounded_text::<256>("fetchTitle", t))
-        .or_else(|| prev.and_then(|(_, t, _)| t.clone()));
+    let stated_title = update.text("title").and_then(filled);
+    let (address, name) = match stated_title {
+        Some(title) if is_web_address(title) => (title.split_whitespace().next(), None),
+        title => (None, title),
+    };
+    let url = update
+        .object("rawInput")
+        .and_then(|input| first_string(input, &["url", "Url", "uri", "href"]))
+        .or(address)
+        .and_then(|url| RequiredText::new("fetchUrl", clip_clean(url, 2048)?).ok())
+        .or_else(|| earlier_url.cloned())?;
+    let is_tool_name = |title: &&str| {
+        ["webfetch", "fetch_url", "read_url_content"]
+            .iter()
+            .any(|name| title.eq_ignore_ascii_case(name))
+    };
     Some(ToolDetail::WebFetch {
         url,
-        title,
-        content_type,
+        title: name
+            .filter(|title| !is_tool_name(title))
+            .and_then(|title| bounded_text("fetchTitle", title))
+            .or(earlier_title),
+        content_type: stated_title
+            .and_then(parse_parenthesized_mime)
+            .and_then(|kind| bounded_text("contentType", kind))
+            .or(earlier_type),
     })
 }
 
@@ -95,14 +89,11 @@ fn parse_parenthesized_mime(title: &str) -> Option<&str> {
     (rest.contains('/') && !rest.is_empty()).then_some(rest)
 }
 
-fn parse_web_sources_from_update(update: &Map<String, Value>) -> Vec<WebSource> {
+fn parse_web_sources(update: &Fields) -> Vec<WebSource> {
     let mut sources = Vec::new();
-    if let Some(arr) = update.list("content") {
-        for block in arr {
-            if let Some(text) = content_block_text(block) {
-                parse_title_url_pairs(text, &mut sources);
-            }
-        }
+    let content = update.list("content").into_iter().flatten();
+    for text in content.filter_map(content_block_text) {
+        parse_title_url_pairs(text, &mut sources);
     }
     if sources.is_empty()
         && let Some(raw) = update.get("rawOutput").and_then(extract_raw_output_text)
@@ -113,40 +104,26 @@ fn parse_web_sources_from_update(update: &Map<String, Value>) -> Vec<WebSource> 
 }
 
 fn parse_title_url_pairs(text: &str, out: &mut Vec<WebSource>) {
-    let mut pending_title: Option<&str> = None;
+    let mut pending_title = None;
     for line in text.lines() {
         if out.len() >= MAX_WEB_SOURCES {
             break;
         }
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("Title:") {
-            let t = rest.trim();
-            if !t.is_empty() {
-                pending_title = Some(t);
-            }
+            pending_title = filled(rest).or(pending_title);
         } else if let Some(rest) = trimmed.strip_prefix("URL:") {
             WebSource::push_unique(out, pending_title.take(), rest);
         }
     }
 }
 
-pub(super) fn clip_clean(raw: &str, limit: usize) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let clean = trimmed.replace('\0', "");
+fn clip_clean(raw: &str, limit: usize) -> Option<String> {
+    let clean = filled(raw)?.replace('\0', "");
     let clean = clip_utf8(&clean, limit);
     (!clean.is_empty()).then(|| clean.to_owned())
 }
 
 pub(super) fn bounded_text<const N: usize>(field: &'static str, raw: &str) -> Option<SafeText<N>> {
     SafeText::new(field, clip_clean(raw, N)?).ok()
-}
-
-pub(super) fn bounded_required<const N: usize>(
-    field: &'static str,
-    raw: &str,
-) -> Option<RequiredText<N>> {
-    RequiredText::new(field, clip_clean(raw, N)?).ok()
 }

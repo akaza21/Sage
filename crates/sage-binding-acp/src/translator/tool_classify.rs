@@ -1,17 +1,30 @@
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use sage_acp_core::{
     MessageFields, compact_json, sanitize_command_summary_with_roots, sanitized_content_output,
 };
 use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
-use super::ResourceMapper;
-use super::decode::structural_subagent;
+use super::collaboration_parse::has_structural_subagent_shape;
+use super::decode::{filled, first_field};
 use super::structural_tools::verified_write_file;
 use super::tool_input::web_search_query;
 use super::tool_mcp::{
-    McpToolInfo, first_non_empty, mcp_title_tool_name, mcp_tool_info, tool_name_candidates,
+    McpToolInfo, first_non_empty, mcp_title_tool_name, mcp_tool_info, meta_tool_names,
+    tool_name_candidates,
 };
+use super::{Fields, ResourceMapper};
+
+fn structural_subagent(update: &Fields) -> bool {
+    has_structural_subagent_shape(update)
+        || meta_tool_names(update)
+            .any(|name| name.eq_ignore_ascii_case("task") || name.eq_ignore_ascii_case("agent"))
+}
+
+fn is_powershell_title(update: &Fields) -> bool {
+    let title = update.text("title");
+    title.is_some_and(|title| title.eq_ignore_ascii_case("PowerShell"))
+}
 
 pub(super) fn is_side_effect_other_tool_name(name: &str) -> bool {
     matches!(name.trim(), "schedule" | "manage_task")
@@ -19,7 +32,7 @@ pub(super) fn is_side_effect_other_tool_name(name: &str) -> bool {
 
 pub(super) fn refine_category(
     base: ToolCategory,
-    update: &Map<String, Value>,
+    update: &Fields,
     mcp: Option<&McpToolInfo>,
     resources: &impl ResourceMapper,
 ) -> ToolCategory {
@@ -53,22 +66,18 @@ pub(super) fn refine_category(
     if verified_write_file(update, resources) {
         return ToolCategory::Edit;
     }
-    if let Some(inferred) = classify_by_tool_name(update) {
-        return inferred;
-    }
-    if update
-        .text("title")
-        .is_some_and(|title| title.eq_ignore_ascii_case("PowerShell"))
-    {
-        return ToolCategory::Execute;
-    }
-    ToolCategory::Other
+    let fallback = if is_powershell_title(update) {
+        ToolCategory::Execute
+    } else {
+        ToolCategory::Other
+    };
+    classify_by_tool_name(update).unwrap_or(fallback)
 }
 
 pub(super) fn refine_permission_category(
     requested: Option<ToolCategory>,
     existing: Option<ToolCategory>,
-    tool: &Map<String, Value>,
+    tool: &Fields,
 ) -> ToolCategory {
     let is_mcp = mcp_tool_info(tool, requested == Some(ToolCategory::Mcp)).is_some()
         || mcp_title_tool_name(tool).is_some();
@@ -78,12 +87,7 @@ pub(super) fn refine_permission_category(
         }
         Some(cat) => cat,
         None if is_mcp => ToolCategory::Mcp,
-        None if tool
-            .text("title")
-            .is_some_and(|title| title.eq_ignore_ascii_case("PowerShell")) =>
-        {
-            ToolCategory::Execute
-        }
+        None if is_powershell_title(tool) => ToolCategory::Execute,
         None => existing.unwrap_or(ToolCategory::Other),
     }
 }
@@ -132,93 +136,65 @@ fn classify_tool_name(name: &str) -> Option<ToolCategory> {
     }
 }
 
-fn classify_by_tool_name(update: &Map<String, Value>) -> Option<ToolCategory> {
-    for raw in tool_name_candidates(update) {
-        if let Some(cat) = classify_tool_name(raw.trim()) {
-            return Some(cat);
-        }
+fn classify_by_tool_name(update: &Fields) -> Option<ToolCategory> {
+    tool_name_candidates(update)
+        .chain(update.text("title"))
+        .find_map(|name| classify_tool_name(name.trim()))
+}
+
+fn mcp_arguments(input: &Fields) -> Option<String> {
+    let stated = first_field(input, &["Arguments", "arguments"]).filter(|args| !args.is_null());
+    if let Some(args) = stated {
+        return compact_json(args);
     }
-    update
-        .text("title")
-        .map(str::trim)
-        .and_then(classify_tool_name)
+    let mut rest = input.clone();
+    rest.retain(|key, _| {
+        !matches!(
+            key.as_str(),
+            "toolSummary"
+                | "ServerName"
+                | "server_name"
+                | "server"
+                | "ToolName"
+                | "tool_name"
+                | "tool"
+        )
+    });
+    compact_json(&Value::Object(rest))
 }
 
 pub(super) fn structured_input_summary(
     category: ToolCategory,
-    update: &Map<String, Value>,
+    update: &Fields,
     resources: &impl ResourceMapper,
 ) -> Option<SafeText<65536>> {
     let input = update.object("rawInput")?;
+    let stated = |keys: &[&str]| first_non_empty(input, keys).map(str::to_owned);
     let raw = match category {
-        ToolCategory::Fetch => {
-            first_non_empty(input, &["Url", "url", "uri", "href"]).map(str::to_owned)
+        ToolCategory::Fetch => stated(&["Url", "url", "uri", "href"]),
+        ToolCategory::Search => {
+            stated(&["Query", "query", "Pattern", "pattern", "SearchPath", "path"])
         }
-        ToolCategory::Search => first_non_empty(
-            input,
-            &["Query", "query", "Pattern", "pattern", "SearchPath", "path"],
-        )
-        .map(str::to_owned),
-        ToolCategory::Mcp => {
-            let args = input
-                .get("Arguments")
-                .or_else(|| input.get("arguments"))
-                .filter(|v| !v.is_null());
-            if let Some(args) = args {
-                compact_json(args)
-            } else {
-                let filtered: Map<String, Value> = input
-                    .iter()
-                    .filter(|(k, _)| {
-                        !matches!(
-                            k.as_str(),
-                            "toolSummary"
-                                | "ServerName"
-                                | "server_name"
-                                | "server"
-                                | "ToolName"
-                                | "tool_name"
-                                | "tool"
-                        )
-                    })
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                (!filtered.is_empty())
-                    .then(|| Value::Object(filtered))
-                    .and_then(|v| compact_json(&v))
-            }
+        ToolCategory::Mcp => mcp_arguments(input),
+        ToolCategory::Think => {
+            stated(&["question", "thought", "summary", "plan", "Prompt", "prompt"]).or_else(|| {
+                let question = input.list("questions")?.first()?.text("question")?;
+                filled(question).map(str::to_owned)
+            })
         }
-        ToolCategory::Think => first_non_empty(
-            input,
-            &["question", "thought", "summary", "plan", "Prompt", "prompt"],
-        )
-        .map(str::to_owned)
-        .or_else(|| {
-            input
-                .list("questions")
-                .and_then(|arr| arr.first())
-                .and_then(|q| q.text("question"))
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        }),
-        ToolCategory::Subagent => first_non_empty(
-            input,
-            &[
-                "name",
-                "Name",
-                "action",
-                "Action",
-                "Role",
-                "role",
-                "text",
-                "message",
-                "Description",
-                "description",
-                "TaskName",
-            ],
-        )
-        .map(str::to_owned),
+        ToolCategory::Subagent => stated(&[
+            "name",
+            "Name",
+            "action",
+            "Action",
+            "Role",
+            "role",
+            "text",
+            "message",
+            "Description",
+            "description",
+            "TaskName",
+        ]),
         ToolCategory::Read
         | ToolCategory::List
         | ToolCategory::Edit
@@ -231,67 +207,53 @@ pub(super) fn structured_input_summary(
             {
                 return None;
             }
-            Some(
-                path.strip_prefix(r"\\?\")
-                    .or_else(|| path.strip_prefix("//?/"))
-                    .unwrap_or(path)
-                    .to_owned(),
-            )
+            let plain = path
+                .strip_prefix(r"\\?\")
+                .or_else(|| path.strip_prefix("//?/"));
+            Some(plain.unwrap_or(path).to_owned())
         }
-        ToolCategory::Execute => first_non_empty(
-            input,
-            &[
-                "toolSummary",
-                "Action",
-                "action",
-                "CronExpression",
-                "Prompt",
-            ],
-        )
-        .map(str::to_owned),
-        ToolCategory::Other | ToolCategory::Extension => first_non_empty(
-            input,
-            &[
-                "command",
-                "CommandLine",
-                "cmd",
-                "Path",
-                "path",
-                "file_path",
-                "Url",
-                "url",
-                "Query",
-                "query",
-                "toolSummary",
-                "Action",
-                "action",
-                "CronExpression",
-                "Prompt",
-            ],
-        )
-        .map(str::to_owned)
+        ToolCategory::Execute => stated(&[
+            "toolSummary",
+            "Action",
+            "action",
+            "CronExpression",
+            "Prompt",
+        ]),
+        ToolCategory::Other | ToolCategory::Extension => stated(&[
+            "command",
+            "CommandLine",
+            "cmd",
+            "Path",
+            "path",
+            "file_path",
+            "Url",
+            "url",
+            "Query",
+            "query",
+            "toolSummary",
+            "Action",
+            "action",
+            "CronExpression",
+            "Prompt",
+        ])
         .or_else(|| compact_json(&Value::Object(input.clone()))),
         _ => None,
     }?;
     let roots = resources.lexical_roots();
-    if let Ok(shown) = sanitize_command_summary_with_roots(&raw, &roots) {
-        let trimmed = shown.as_str().trim();
-        return (!trimmed.is_empty())
-            .then(|| SafeText::new("toolInput", trimmed).ok())
-            .flatten();
-    }
-    if matches!(
+    let open_ended = matches!(
         category,
         ToolCategory::Mcp | ToolCategory::Other | ToolCategory::Extension
-    ) && let Ok(sanitized) = sanitized_content_output(&raw)
-    {
-        let single = sanitized.replace(['\n', '\r'], " ");
-        let trimmed = single.trim();
-        return (!trimmed.is_empty())
-            .then(|| SafeText::new("toolInput", trimmed).ok())
-            .flatten();
+    );
+    match sanitize_command_summary_with_roots(&raw, &roots) {
+        Ok(shown) => SafeText::new("toolInput", filled(shown.as_str())?).ok(),
+        Err(_) if open_ended => {
+            let single = sanitized_content_output(&raw)
+                .ok()?
+                .replace(['\n', '\r'], " ");
+            SafeText::new("toolInput", filled(&single)?).ok()
+        }
+        Err(_) => None,
     }
-    None
 }
 
 pub(crate) const PATH_KEYS: [&str; 11] = [
@@ -308,7 +270,7 @@ pub(crate) const PATH_KEYS: [&str; 11] = [
     "filepath",
 ];
 
-pub(super) fn raw_input_path(update: &Map<String, Value>) -> Option<&str> {
+pub(super) fn raw_input_path(update: &Fields) -> Option<&str> {
     let input = update.object("rawInput")?;
     first_non_empty(input, &PATH_KEYS)
 }

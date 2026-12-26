@@ -2,19 +2,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
+use sage_acp_core::{MessageFields, OpenReplies, ToolLedger};
 use sage_acp_protocol::{
-    contract::{BoundedVec, RequiredText, SafeText},
-    intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory},
+    contract::{RequiredText, SafeText},
+    intent::{ExternalId, NormalizedPayload},
     lifecycle::{ItemLifecycle, ToolState},
 };
-use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
-
-use sage_acp_core::{MessageFields, OpenReplies, ToolLedger};
 
 use super::{
     profile::StandardAcpProfile,
-    surface::{SessionUpdateKind, UNKNOWN_NOTIFICATION_REASON, UnmappedUpdate, unmapped_update},
+    surface::{UNKNOWN_NOTIFICATION_REASON, UnmappedUpdate, unmapped_update},
 };
 
 mod async_activity;
@@ -28,6 +26,7 @@ mod error;
 mod focus;
 mod images;
 mod open_items;
+mod ordered;
 mod permission_text;
 mod permissions;
 mod structural_tools;
@@ -44,10 +43,7 @@ mod tools;
 pub(crate) mod usage;
 
 pub(crate) use coalesce::StreamCoalescer;
-use decode::{
-    object, optional_external_key, plan_event, stated_context_window, string, unsupported_event,
-    usage_object,
-};
+use decode::{object, plan_event, string, turn_scoped_key, unsupported_event};
 pub(crate) use focus::focus_activity_event;
 mod events;
 pub use error::TranslationError;
@@ -59,57 +55,46 @@ pub(super) const MAX_EVENTS_PER_FRAME: usize = 16;
 const MAX_TRACKED_TOOLS: usize = 512;
 pub(super) const TEXT_BYTES: usize = 262_144;
 
+type Fields = Map<String, Value>;
+type Translated = Result<Vec<AdapterEvent>, TranslationError>;
+
 pub(crate) use sage_acp_core::ResourceMapper;
 
 pub struct StandardAcpTranslator {
     profile: &'static StandardAcpProfile,
     external_session_id: ExternalId,
     tools: ToolLedger<ToolState>,
-    structural: structural_tools::StructuralToolState,
+    turn: TurnItems,
     async_activity: async_activity::AsyncActivityState,
-    tool_categories: BTreeMap<String, ToolCategory>,
-    tool_labels: BTreeMap<String, SafeText<512>>,
-    tool_inputs: BTreeMap<String, SafeText<65536>>,
-    command_outcomes: BTreeMap<String, tool_execution::CommandOutcome>,
-    command_tail_bytes: usize,
-    pending_write_bytes: usize,
-    diff_records: BTreeMap<String, diff_records::DiffRecord>,
-    command_snapshots: BTreeMap<
-        String,
-        (
-            Option<SafeText<65536>>,
-            BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
-        ),
-    >,
-    command_snapshot_bytes: usize,
-    replies: OpenReplies,
-    image_keys: BTreeSet<String>,
-    permissions: BTreeMap<String, String>,
     resolved_permissions: BTreeMap<String, String>,
     allowed_tools: Vec<String>,
-    settled_reports: BTreeMap<String, ToolState>,
-    carry: Vec<AdapterEvent>,
     pending_prompt: Option<String>,
     running_emitted: bool,
     context_window: Option<u32>,
+    terminal_ledger: BTreeMap<String, PromptTerminal>,
+    terminal: Option<(String, PromptTerminal)>,
+}
+
+#[derive(Default)]
+struct TurnItems {
+    records: BTreeMap<String, tool_execution::ToolRecord>,
+    diffs: BTreeMap<String, diff_records::DiffRecord>,
+    plan_tools: BTreeSet<String>,
+    last_plan: Option<NormalizedPayload>,
+    collaborations: collaboration::Collaborations,
+    focus_tools: ordered::Ordered<String>,
+    replies: OpenReplies,
+    image_keys: BTreeSet<String>,
+    permissions: BTreeMap<String, String>,
+    carry: Vec<AdapterEvent>,
     thought_block: u32,
     message_block: u32,
-    terminal_request_id: Option<String>,
-    terminal_ledger: BTreeMap<String, PromptTerminal>,
-    terminal: Option<PromptTerminal>,
 }
 
 impl StandardAcpTranslator {
     pub(crate) fn is_sole_pending_tool(&self, tool_id: &str) -> bool {
-        self.tools
-            .iter()
-            .filter(|(_, state)| !state.is_terminal())
-            .count()
-            == 1
-            && self
-                .tools
-                .get(tool_id)
-                .is_some_and(|state| !state.is_terminal())
+        let mut pending = self.tools.iter().filter(|(_, state)| !state.is_terminal());
+        pending.next().is_some_and(|(id, _)| id == tool_id) && pending.next().is_none()
     }
 
     pub fn new(
@@ -120,30 +105,13 @@ impl StandardAcpTranslator {
             profile,
             external_session_id: RequiredText::new("externalSessionId", external_session_id)?,
             tools: ToolLedger::new(MAX_TRACKED_TOOLS),
-            structural: structural_tools::StructuralToolState::default(),
-            async_activity: async_activity::AsyncActivityState::default(),
-            tool_categories: BTreeMap::new(),
-            tool_labels: BTreeMap::new(),
-            tool_inputs: BTreeMap::new(),
-            command_outcomes: BTreeMap::new(),
-            command_tail_bytes: 0,
-            pending_write_bytes: 0,
-            diff_records: BTreeMap::new(),
-            command_snapshots: BTreeMap::new(),
-            command_snapshot_bytes: 0,
-            replies: OpenReplies::default(),
-            image_keys: BTreeSet::new(),
-            permissions: BTreeMap::new(),
+            turn: TurnItems::default(),
+            async_activity: Default::default(),
             resolved_permissions: BTreeMap::new(),
             allowed_tools: Vec::new(),
-            settled_reports: BTreeMap::new(),
-            carry: Vec::new(),
             pending_prompt: None,
             running_emitted: false,
             context_window: None,
-            thought_block: 0,
-            message_block: 0,
-            terminal_request_id: None,
             terminal_ledger: BTreeMap::new(),
             terminal: None,
         })
@@ -155,7 +123,6 @@ impl StandardAcpTranslator {
             return Err(TranslationError::PromptAlreadyActive);
         }
         self.terminal = None;
-        self.terminal_request_id = None;
         self.running_emitted = false;
         self.clear_turn_items();
         self.pending_prompt = Some(request_id.as_str().to_owned());
@@ -166,7 +133,7 @@ impl StandardAcpTranslator {
         &mut self,
         frame: Value,
         resources: &impl ResourceMapper,
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
+    ) -> Translated {
         if self.terminal.is_some() && !focus::is_async_update(&frame) {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
@@ -185,40 +152,31 @@ impl StandardAcpTranslator {
             .object("update")
             .ok_or(TranslationError::MalformedFrame)?;
         let kind = string(update, "sessionUpdate")?;
-        let mut events = match SessionUpdateKind::parse(kind) {
-            Some(SessionUpdateKind::AgentMessageChunk) => {
+        let mut events = match kind {
+            "agent_message_chunk" => {
                 let answer = self.content_event(update, false)?;
-                let mut events = self.close_thought_block()?;
-                events.push(answer);
-                events
+                with_last(self.close_thought_block()?, answer)
             }
-            Some(SessionUpdateKind::AgentThoughtChunk) => {
-                let mut events = self.advance_message_block()?;
-                events.push(self.content_event(update, true)?);
-                events
+            "agent_thought_chunk" => {
+                let closed = self.advance_message_block()?;
+                with_last(closed, self.content_event(update, true)?)
             }
-            Some(SessionUpdateKind::Plan) => {
+            "plan" => {
                 let external_key = self.external_key(update, "plan")?;
-                self.admit_open_item(external_key.as_str())?;
+                self.admit_item(self.turn.replies.is_open(external_key.as_str()))?;
                 vec![plan_event(update, external_key)?]
             }
-            Some(SessionUpdateKind::ToolCall) => {
+            "tool_call" => {
                 let mut events = self.close_thought_block()?;
                 events.extend(self.advance_message_block()?);
                 let tool = self.tool_call(update, resources)?;
-                events.extend(self.replies.held_back().into_iter().map(Into::into));
+                events.extend(self.turn.replies.held_back().into_iter().map(Into::into));
                 events.extend(tool);
                 events
             }
-            Some(SessionUpdateKind::ToolCallUpdate) => self.tool_update(update, resources)?,
-            Some(SessionUpdateKind::UsageUpdate) => vec![self.usage_update(update)],
-            Some(
-                update_kind @ (SessionUpdateKind::AsyncTaskSpawned
-                | SessionUpdateKind::AsyncTaskProgress
-                | SessionUpdateKind::AsyncTaskStateUpdate
-                | SessionUpdateKind::SubagentSpawned
-                | SessionUpdateKind::SubagentStateUpdate),
-            ) => self.translate_async_update(update_kind, update)?,
+            "tool_call_update" => self.tool_update(update, resources)?,
+            "usage_update" => vec![self.usage_update(update)],
+            _ if focus::is_async_kind(kind) => self.translate_async_update(kind, update)?,
             _ => match unmapped_update(self.profile, kind) {
                 UnmappedUpdate::Absorbed => vec![AdapterEvent::Absorbed],
                 UnmappedUpdate::Surfaced(reason) => vec![self.unsupported(kind, reason)?],
@@ -231,21 +189,21 @@ impl StandardAcpTranslator {
         Ok(events)
     }
 
-    fn usage_update(&mut self, update: &Map<String, Value>) -> AdapterEvent {
-        let usage = usage_object(update);
-        if let Some(window) = stated_context_window(usage) {
-            self.context_window = Some(window);
-        }
-        match usage
-            .number("used")
-            .filter(|_| self.pending_prompt.is_some())
-        {
-            Some(used) => AdapterEvent::Usage(NormalizedPayload::Usage {
-                input_tokens: used,
-                output_tokens: 0,
-                context_window: self.context_window,
-            }),
-            None => AdapterEvent::Absorbed,
+    fn usage_update(&mut self, update: &Fields) -> AdapterEvent {
+        let usage = update.object("usage").unwrap_or(update);
+        let window = usage.get("contextWindow").or_else(|| usage.get("size"));
+        self.context_window = window
+            .and_then(|window| window.as_u64()?.try_into().ok())
+            .or(self.context_window);
+        match usage.number("used") {
+            Some(used) if self.pending_prompt.is_some() => {
+                AdapterEvent::Usage(NormalizedPayload::Usage {
+                    input_tokens: used,
+                    output_tokens: 0,
+                    context_window: self.context_window,
+                })
+            }
+            _ => AdapterEvent::Absorbed,
         }
     }
 
@@ -263,10 +221,13 @@ impl StandardAcpTranslator {
 
     pub(super) fn external_key(
         &self,
-        update: &Map<String, Value>,
+        update: &Fields,
         fallback: &str,
     ) -> Result<ExternalId, TranslationError> {
-        optional_external_key(update, fallback, self.turn_scope())
+        match update.text("itemId") {
+            Some(stated) => Ok(RequiredText::new("externalItemId", stated)?),
+            None => turn_scoped_key(fallback, self.turn_scope()),
+        }
     }
 
     pub(super) fn unsupported(
@@ -281,16 +242,16 @@ impl StandardAcpTranslator {
         let incoming = value
             .and_then(Value::as_str)
             .ok_or(TranslationError::MalformedFrame)?;
-        let incoming = RequiredText::<512>::new("externalSessionId", incoming)?;
-        if incoming != self.external_session_id {
-            return Err(TranslationError::ForeignId);
+        if RequiredText::new("externalSessionId", incoming)? == self.external_session_id {
+            Ok(())
+        } else {
+            Err(TranslationError::ForeignId)
         }
-        Ok(())
     }
 
     fn content_event(
         &mut self,
-        update: &Map<String, Value>,
+        update: &Fields,
         thought: bool,
     ) -> Result<AdapterEvent, TranslationError> {
         let content = update
@@ -305,75 +266,64 @@ impl StandardAcpTranslator {
 
     fn text_event(
         &mut self,
-        update: &Map<String, Value>,
-        content: &Map<String, Value>,
+        update: &Fields,
+        content: &Fields,
         thought: bool,
     ) -> Result<AdapterEvent, TranslationError> {
-        let external_key = self.external_key(
-            update,
-            &if thought {
-                self.thought_base()
-            } else {
-                self.message_base()
-            },
-        )?;
+        let base = if thought {
+            self.thought_base()
+        } else {
+            self.message_base()
+        };
+        let external_key = self.external_key(update, &base)?;
         let chunk = string(content, "text")?;
         let key = external_key.as_str();
-        if !self.replies.has_stream(key)
-            && self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
-        {
-            return Err(TranslationError::ItemLimit);
-        }
-        self.replies.append(key, chunk);
-        let shown = self.replies.text(key, decode::chunk_complete(update));
-        let safe_snapshot = SafeText::<TEXT_BYTES>::new("text", shown)?;
+        self.admit_item(self.turn.replies.has_stream(key))?;
+        self.turn.replies.append(key, chunk);
+        let complete = update
+            .object("_meta")
+            .and_then(|meta| meta.flag("complete"));
+        let shown = self.turn.replies.text(key, complete == Some(true));
+        let text = SafeText::<TEXT_BYTES>::new("text", shown)?;
         let payload = if thought {
             NormalizedPayload::ThoughtSummary {
-                summary: safe_snapshot,
+                summary: text,
                 duration_ms: None,
                 estimated_tokens: None,
             }
         } else {
-            NormalizedPayload::Text {
-                text: safe_snapshot,
-                phase: None,
-            }
+            NormalizedPayload::Text { text, phase: None }
         };
-        Ok(AdapterEvent::Item {
+        Ok(AdapterEvent::item(
             external_key,
-            lifecycle: ItemLifecycle::Streaming,
-            tool_state: None,
+            ItemLifecycle::Streaming,
             payload,
-        })
+        ))
     }
 
-    pub(super) fn tracked_item_count(&self) -> usize {
-        self.replies
-            .tracked()
-            .saturating_add(self.tools.len())
-            .saturating_add(self.structural.collaboration_count())
-            .saturating_add(self.image_keys.len())
+    pub(super) fn has_item_room(&self) -> bool {
+        let tracked = self.turn.replies.tracked()
+            + self.tools.len()
+            + self.turn.collaborations.tracks.len()
+            + self.turn.image_keys.len();
+        tracked < LIMITS.wire.items_per_turn as usize
+    }
+
+    pub(super) fn admit_item(&self, known: bool) -> Result<(), TranslationError> {
+        if known || self.has_item_room() {
+            Ok(())
+        } else {
+            Err(TranslationError::ItemLimit)
+        }
     }
 
     fn clear_turn_items(&mut self) {
         self.tools.clear();
-        self.structural.clear();
-        self.async_activity.clear_turn();
-        self.tool_categories.clear();
-        self.tool_labels.clear();
-        self.tool_inputs.clear();
-        self.command_outcomes.clear();
-        self.command_tail_bytes = 0;
-        self.pending_write_bytes = 0;
-        self.diff_records.clear();
-        self.settled_reports.clear();
-        self.carry.clear();
-        self.command_snapshots.clear();
-        self.command_snapshot_bytes = 0;
-        self.replies = OpenReplies::default();
-        self.image_keys.clear();
-        self.permissions.clear();
-        self.thought_block = 0;
-        self.message_block = 0;
+        self.turn = TurnItems::default();
     }
+}
+
+fn with_last(mut events: Vec<AdapterEvent>, last: AdapterEvent) -> Vec<AdapterEvent> {
+    events.push(last);
+    events
 }

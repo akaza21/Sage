@@ -1,7 +1,8 @@
-use serde_json::{Map, Value};
-
 use sage_acp_core::{MessageFields, normalized_label_text};
 use sage_acp_protocol::contract::SafeText;
+
+use super::Fields;
+use super::decode::{filled, first_field, first_text};
 
 pub(super) struct McpToolInfo {
     pub(super) server: SafeText<128>,
@@ -10,161 +11,106 @@ pub(super) struct McpToolInfo {
     pub(super) display_title: Option<SafeText<256>>,
 }
 
-pub(crate) fn tool_name_candidates(update: &Map<String, Value>) -> impl Iterator<Item = &str> {
-    let meta = update.object("_meta");
-    [
-        update.get("name"),
-        meta.and_then(|m| m.get("toolName")),
-        meta.and_then(|m| m.get("claudeCode"))
-            .and_then(|v| v.get("toolName")),
-        meta.and_then(|m| m.get("opencode"))
-            .and_then(|v| v.get("toolName")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(Value::as_str)
+impl McpToolInfo {
+    fn new(server: &str, tool: &str, label: &str, summary: Option<&str>) -> Option<Self> {
+        Some(Self {
+            server: normalized_label_text("mcpServer", server).ok()?,
+            tool_name: normalized_label_text("mcpTool", tool).ok()?,
+            tool_label: normalized_label_text("toolLabel", label).ok()?,
+            display_title: summary
+                .and_then(|summary| normalized_label_text("mcpTitle", summary).ok()),
+        })
+    }
 }
 
-pub(super) fn mcp_title_tool_name(update: &Map<String, Value>) -> Option<&str> {
+pub(super) fn meta_tool_names(update: &Fields) -> impl Iterator<Item = &str> {
+    let meta = update.object("_meta");
+    let nested = move |agent| meta?.get(agent)?.text("toolName");
+    let names = [
+        meta.and_then(|meta| meta.text("toolName")),
+        nested("claudeCode"),
+        nested("opencode"),
+    ];
+    names.into_iter().flatten()
+}
+
+pub(crate) fn tool_name_candidates(update: &Fields) -> impl Iterator<Item = &str> {
+    update
+        .text("name")
+        .into_iter()
+        .chain(meta_tool_names(update))
+}
+
+pub(super) fn mcp_title_tool_name(update: &Fields) -> Option<&str> {
     let title = update.text("title")?.trim();
-    if title.len() >= 9 && title[..9].eq_ignore_ascii_case("mcp tool ") {
-        let rest = title[9..].trim();
-        return (!rest.is_empty()).then_some(rest);
+    for prefix in ["mcp tool ", "mcp: "] {
+        let stated = title.get(..prefix.len());
+        if stated.is_some_and(|stated| stated.eq_ignore_ascii_case(prefix)) {
+            return filled(&title[prefix.len()..]);
+        }
     }
-    if title.len() >= 5 && title[..5].eq_ignore_ascii_case("mcp: ") {
-        let rest = title[5..].trim();
-        return (!rest.is_empty()).then_some(rest);
-    }
-    if title.eq_ignore_ascii_case("mcp tool") {
-        return Some("MCP tool");
-    }
-    None
+    title.eq_ignore_ascii_case("mcp tool").then_some("MCP tool")
+}
+
+pub(super) fn bare_tool_title(title: &str) -> &str {
+    let title = title.trim();
+    title
+        .strip_prefix("Run ")
+        .or_else(|| title.strip_prefix("run "))
+        .unwrap_or(title)
 }
 
 pub(super) fn is_raw_mcp_title(title: &str) -> bool {
-    let trimmed = title.trim();
-    let body = trimmed
-        .strip_prefix("Run ")
-        .or_else(|| trimmed.strip_prefix("run "))
-        .unwrap_or(trimmed);
-    body.starts_with("mcp_")
+    bare_tool_title(title).starts_with("mcp_")
 }
 
 pub(crate) fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
-    if let Some(rest) = raw.strip_prefix("mcp__") {
-        let (server, tool) = rest.split_once("__")?;
-        return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
-    }
-    if let Some(rest) = raw.strip_prefix("mcp_") {
-        let (server, tool) = rest.split_once('_')?;
-        return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
-    }
-    None
+    let parts = match raw.strip_prefix("mcp__") {
+        Some(rest) => rest.split_once("__"),
+        None => raw.strip_prefix("mcp_")?.split_once('_'),
+    };
+    parts.filter(|(server, tool)| !server.is_empty() && !tool.is_empty())
 }
 
-pub(super) fn first_non_empty<'a>(map: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|k| {
-        map.get(*k)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|v| !v.is_empty() && !v.contains('\0'))
-    })
+pub(super) fn first_non_empty<'a>(map: &'a Fields, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|key| filled(map.text(key)?).filter(|text| !text.contains('\0')))
 }
 
-fn call_mcp_tool_info(update: &Map<String, Value>) -> Option<McpToolInfo> {
-    let is_call_mcp = tool_name_candidates(update).any(|n| n.trim() == "call_mcp_tool");
-    if !is_call_mcp {
+const SERVER_KEYS: [&str; 3] = ["ServerName", "server_name", "server"];
+
+fn call_mcp_tool_info(update: &Fields) -> Option<McpToolInfo> {
+    if !tool_name_candidates(update).any(|name| name.trim() == "call_mcp_tool") {
         return None;
     }
     let input = update.object("rawInput")?;
-    let raw_server = first_non_empty(input, &["ServerName", "server_name", "server"])?;
-    let raw_summary = first_non_empty(input, &["toolSummary"]);
-    let raw_tool = first_non_empty(input, &["ToolName", "tool_name", "tool"]);
-    let canonical_tool = raw_tool.unwrap_or("MCP tool");
-    let display_label = raw_tool.or(raw_summary).unwrap_or("MCP tool");
-    let server = normalized_label_text::<128>("mcpServer", raw_server).ok()?;
-    let tool_name = normalized_label_text::<128>("mcpTool", canonical_tool).ok()?;
-    let tool_label = normalized_label_text::<512>("toolLabel", display_label).ok()?;
-    let display_title = raw_summary.and_then(|s| normalized_label_text::<256>("mcpTitle", s).ok());
-    Some(McpToolInfo {
-        server,
-        tool_name,
-        tool_label,
-        display_title,
-    })
+    let server = first_non_empty(input, &SERVER_KEYS)?;
+    let summary = first_non_empty(input, &["toolSummary"]);
+    let tool = first_non_empty(input, &["ToolName", "tool_name", "tool"]);
+    let label = tool.or(summary).unwrap_or("MCP tool");
+    McpToolInfo::new(server, tool.unwrap_or("MCP tool"), label, summary)
 }
 
-pub(super) fn mcp_tool_info(
-    update: &Map<String, Value>,
-    explicit_mcp: bool,
-) -> Option<McpToolInfo> {
+pub(super) fn mcp_tool_info(update: &Fields, explicit_mcp: bool) -> Option<McpToolInfo> {
     if let Some(info) = call_mcp_tool_info(update) {
         return Some(info);
     }
-    let summary = update
-        .object("rawInput")
-        .and_then(|input| input.get("toolSummary"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty());
-
-    for candidate in tool_name_candidates(update) {
-        if let Some((raw_server, raw_tool)) = parse_mcp_tool_name(candidate) {
-            let server = normalized_label_text::<128>("mcpServer", raw_server).ok()?;
-            let tool_name = normalized_label_text::<128>("mcpTool", raw_tool).ok()?;
-            let tool_label = summary
-                .and_then(|text| normalized_label_text::<512>("toolLabel", text).ok())
-                .or_else(|| normalized_label_text::<512>("toolLabel", raw_tool).ok())?;
-            let display_title =
-                summary.and_then(|text| normalized_label_text::<256>("mcpTitle", text).ok());
-            return Some(McpToolInfo {
-                server,
-                tool_name,
-                tool_label,
-                display_title,
-            });
-        }
+    let input = update.object("rawInput");
+    let summary = input.and_then(|input| first_text(input, &["toolSummary"]));
+    if let Some((server, tool)) = tool_name_candidates(update).find_map(parse_mcp_tool_name) {
+        return McpToolInfo::new(server, tool, summary.unwrap_or(tool), summary);
     }
-
-    let title_mcp_tool = mcp_title_tool_name(update);
-    if !explicit_mcp && title_mcp_tool.is_none() {
+    let titled = mcp_title_tool_name(update);
+    if !explicit_mcp && titled.is_none() {
         return None;
     }
-    let raw_server = update
+    let server = update
         .object("_meta")
-        .and_then(|meta| meta.get("mcpServer"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            update
-                .object("rawInput")
-                .and_then(|input| {
-                    input
-                        .get("ServerName")
-                        .or_else(|| input.get("server_name"))
-                        .or_else(|| input.get("server"))
-                })
-                .and_then(Value::as_str)
-        })
-        .map(str::trim)
-        .filter(|text| !text.is_empty())?;
-    let server = normalized_label_text::<128>("mcpServer", raw_server).ok()?;
-    let raw_tool = title_mcp_tool
-        .or_else(|| {
-            update
-                .text("title")
-                .map(str::trim)
-                .filter(|title| !title.is_empty() && !is_raw_mcp_title(title))
-        })
+        .and_then(|meta| meta.text("mcpServer"))
+        .or_else(|| first_field(input?, &SERVER_KEYS)?.as_str())
+        .and_then(filled)?;
+    let tool = titled
+        .or_else(|| filled(update.text("title")?).filter(|title| !is_raw_mcp_title(title)))
         .unwrap_or("MCP tool");
-    let tool_name = normalized_label_text::<128>("mcpTool", raw_tool).ok()?;
-    let raw_label = summary.unwrap_or(raw_tool);
-    let tool_label = normalized_label_text::<512>("toolLabel", raw_label).ok()?;
-    let display_title =
-        summary.and_then(|text| normalized_label_text::<256>("mcpTitle", text).ok());
-    Some(McpToolInfo {
-        server,
-        tool_name,
-        tool_label,
-        display_title,
-    })
+    McpToolInfo::new(server, tool, summary.unwrap_or(tool), summary)
 }
