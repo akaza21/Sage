@@ -169,7 +169,7 @@ impl RightPaneFileTree {
         let files_changed = std::mem::replace(&mut self.git_revision, revision) != revision;
         if self.tree.project_id() == next_pid.as_deref() {
             if files_changed {
-                self.refresh(state, cx);
+                self.tree.load_roots(state, &[], pane_tree, cx);
             }
             return;
         }
@@ -204,13 +204,13 @@ impl RightPaneFileTree {
         cx: &mut Context<AgentRightPane>,
     ) {
         self.index_error = None;
-        self.index_task = None;
-        self.index_loading = false;
+        self.flat_index.clear();
         self.flat_index_project = None;
         self.tree.load_roots(state, &[], pane_tree, cx);
         if !self.query(cx).is_empty() {
             self.ensure_flat_index(state, cx);
         }
+        cx.notify();
     }
 
     pub(super) fn ensure_flat_index(
