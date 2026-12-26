@@ -2,12 +2,13 @@ use sage_acp_protocol::{
     contract::ContractError,
     scheduler::RuntimeOwner,
     session_config::{
-        ConfigIntent, ConfigMutation, ConfigRevision, SessionConfig, SessionConfigChangedV1,
-        SessionConfigError, SessionConfigOverlay,
+        ConfigIntent, ConfigMutation, ConfigRevision, SessionConfig, SessionConfigError,
+        SessionConfigOverlay,
+        reported::{changes, same_target},
     },
 };
 use sage_core::sync::lock;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use thiserror::Error;
 
 mod restore_gate;
@@ -28,34 +29,41 @@ struct Entry {
     owner: RuntimeOwner,
     live: bool,
     overlay: Option<SessionConfigOverlay>,
-    tombstone: Option<SessionConfigOverlay>,
     restore_pending: bool,
     new_session: bool,
     restoring: bool,
     hydration: restore_gate::Hydration,
     held: Vec<ConfigMutation>,
 }
-#[derive(Default)]
-struct State {
-    entry: Option<Entry>,
-    pending: Option<SessionConfigChangedV1>,
+
+impl Entry {
+    fn set_overlay(&mut self, config_revision: ConfigRevision, config: Option<SessionConfig>) {
+        self.overlay = Some(SessionConfigOverlay {
+            sage_agent_session_id: self.owner.session_id.clone(),
+            runtime_epoch: self.owner.runtime_epoch,
+            config_revision,
+            removed: config.is_none(),
+            config: config.unwrap_or_default(),
+        });
+    }
+
+    fn current(&self) -> Option<&SessionConfigOverlay> {
+        self.overlay.as_ref().filter(|overlay| !overlay.removed)
+    }
 }
-pub type NoticeSink = Arc<dyn Fn(SessionConfigChangedV1) + Send + Sync>;
+
 pub type ChoiceRecorder = Arc<dyn Fn(&RuntimeOwner, &[ConfigMutation]) + Send + Sync>;
 pub type SnapshotRecorder = Arc<dyn Fn(&RuntimeOwner, &SessionConfig) + Send + Sync>;
+
 #[derive(Default)]
 pub struct ConfigChannel {
-    state: Arc<Mutex<State>>,
-    sink: Mutex<Option<NoticeSink>>,
+    entry: Mutex<Option<Entry>>,
     recorder: Mutex<Option<ChoiceRecorder>>,
     snapshot: Mutex<Option<SnapshotRecorder>>,
-    notice_scheduled: Arc<std::sync::atomic::AtomicBool>,
-    changed: std::sync::Condvar,
+    changed: Condvar,
 }
+
 impl ConfigChannel {
-    pub fn set_sink(&self, sink: NoticeSink) {
-        *lock(&self.sink) = Some(sink);
-    }
     pub fn set_recorder(&self, recorder: ChoiceRecorder) {
         *lock(&self.recorder) = Some(recorder);
     }
@@ -68,35 +76,29 @@ impl ConfigChannel {
             recorder(owner, &config);
         }
     }
+    fn with<R>(&self, owner: &RuntimeOwner, act: impl FnOnce(&mut Entry) -> R) -> Option<R> {
+        let mut entry = lock(&self.entry);
+        entry.as_mut().filter(|e| &e.owner == owner).map(act)
+    }
     pub fn reserve(&self, owner: RuntimeOwner) {
-        let mut state = self.lock();
-        state.entry = Some(Entry {
+        *lock(&self.entry) = Some(Entry {
             owner,
             live: false,
             overlay: None,
-            tombstone: None,
             restore_pending: true,
             new_session: false,
             restoring: false,
             hydration: restore_gate::Hydration::Done,
             held: Vec::new(),
         });
-        state.pending = None;
         self.changed.notify_all();
     }
     pub fn publish(&self, owner: &RuntimeOwner) {
-        let mut state = self.lock();
-        let mut snapshot = None;
-        if let Some(entry) = &mut state.entry
-            && &entry.owner == owner
-        {
+        let snapshot = self.with(owner, |entry| {
             entry.live = true;
-            snapshot = entry.overlay.as_ref().map(|overlay| overlay.config.clone());
-        }
-        Self::queue_notice(&mut state);
-        drop(state);
-        self.flush_notice();
-        self.keep_snapshot(owner, snapshot);
+            entry.current().map(|overlay| overlay.config.clone())
+        });
+        self.keep_snapshot(owner, snapshot.flatten());
     }
     pub fn update(
         &self,
@@ -104,127 +106,65 @@ impl ConfigChannel {
         config: SessionConfig,
     ) -> Result<(), ConfigChannelError> {
         config.validate()?;
-        let mut state = self.lock();
-        let Some(entry) = &mut state.entry else {
-            return Ok(());
-        };
-        if &entry.owner != owner || entry.tombstone.is_some() {
-            return Ok(());
-        }
-        if entry
-            .overlay
-            .as_ref()
-            .is_some_and(|old| old.config == config)
-        {
-            return Ok(());
-        }
-        let revision = entry
-            .overlay
-            .as_ref()
-            .map_or(Ok(ConfigRevision::first()), |old| {
-                old.config_revision.next()
-            })?;
-        let mut reported = entry
-            .overlay
-            .as_ref()
-            .filter(|_| entry.live && entry.restoring)
-            .map(|old| sage_acp_protocol::session_config::reported::changes(&old.config, &config))
-            .unwrap_or_default();
-        let snapshot = entry.live.then(|| config.clone());
-        reported.retain(|value| {
-            !entry
-                .held
-                .iter()
-                .any(|held| sage_acp_protocol::session_config::reported::same_target(held, value))
+        let changed = self.with(owner, |entry| {
+            let mut reported = Vec::new();
+            let revision = match &entry.overlay {
+                None => ConfigRevision::first(),
+                Some(old) if old.removed || old.config == config => return Ok(None),
+                Some(old) => {
+                    if entry.live && entry.restoring {
+                        reported = changes(&old.config, &config);
+                        reported.retain(|value| !entry.held.iter().any(|h| same_target(h, value)));
+                    }
+                    old.config_revision.next()?
+                }
+            };
+            let snapshot = entry.live.then(|| config.clone());
+            entry.set_overlay(revision, Some(config));
+            Ok::<_, ConfigChannelError>(Some((reported, snapshot)))
         });
-        entry.overlay = Some(SessionConfigOverlay {
-            sage_agent_session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
-            config_revision: revision,
-            removed: false,
-            config,
-        });
-        entry.tombstone = None;
-        Self::queue_notice(&mut state);
-        drop(state);
-        self.flush_notice();
-        self.record(owner, &reported);
-        self.keep_snapshot(owner, snapshot);
+        if let Some((reported, snapshot)) = changed.transpose()?.flatten() {
+            let recorder = lock(&self.recorder).clone();
+            if let Some(recorder) = recorder.filter(|_| !reported.is_empty()) {
+                recorder(owner, &reported);
+            }
+            self.keep_snapshot(owner, snapshot);
+        }
         Ok(())
-    }
-    fn record(&self, owner: &RuntimeOwner, choices: &[ConfigMutation]) {
-        if choices.is_empty() {
-            return;
-        }
-        let recorder = lock(&self.recorder).clone();
-        if let Some(recorder) = recorder {
-            recorder(owner, choices);
-        }
     }
     pub fn mark_new_session(&self, owner: &RuntimeOwner) {
-        if let Some(entry) = self.lock().entry.as_mut().filter(|e| &e.owner == owner) {
-            entry.new_session = true;
-        }
+        self.with(owner, |entry| entry.new_session = true);
     }
     pub fn release(&self, owner: &RuntimeOwner, choice: &ConfigMutation) {
-        if let Some(entry) = self.lock().entry.as_mut().filter(|e| &e.owner == owner) {
-            entry.held.retain(|held| {
-                !sage_acp_protocol::session_config::reported::same_target(held, choice)
-            });
-        }
+        self.with(owner, |entry| {
+            entry.held.retain(|held| !same_target(held, choice));
+        });
     }
     pub fn rearm_restore(&self, owner: &RuntimeOwner, hold: &[ConfigMutation]) {
-        if let Some(entry) = self.lock().entry.as_mut().filter(|e| &e.owner == owner) {
+        self.with(owner, |entry| {
             entry.restore_pending = true;
             for choice in hold {
-                let same = |held: &ConfigMutation| {
-                    sage_acp_protocol::session_config::reported::same_target(held, choice)
-                };
-                entry.held.retain(|held| !same(held));
+                entry.held.retain(|held| !same_target(held, choice));
                 entry.held.push(choice.clone());
             }
-        }
+        });
     }
     pub fn snapshot(&self, owner: &RuntimeOwner) -> Option<SessionConfigOverlay> {
-        self.lock()
-            .entry
-            .as_ref()
-            .filter(|e| e.live && &e.owner == owner)
-            .and_then(|e| e.overlay.clone().or_else(|| e.tombstone.clone()))
+        self.with(owner, |entry| entry.overlay.clone().filter(|_| entry.live))
+            .flatten()
     }
     pub fn live_snapshot(&self, owner: &RuntimeOwner) -> Option<SessionConfigOverlay> {
-        self.lock()
-            .entry
-            .as_ref()
-            .filter(|e| e.live && &e.owner == owner)
-            .and_then(|e| e.overlay.clone())
+        self.snapshot(owner).filter(|overlay| !overlay.removed)
     }
     pub fn remove(&self, owner: &RuntimeOwner) -> Result<(), ConfigChannelError> {
-        let mut state = self.lock();
-        let Some(entry) = &mut state.entry else {
-            return Ok(());
-        };
-        if &entry.owner != owner || entry.overlay.is_none() {
-            return Ok(());
-        }
-        let revision = entry
-            .overlay
-            .as_ref()
-            .expect("checked overlay")
-            .config_revision
-            .next()?;
-        entry.overlay = None;
-        entry.tombstone = Some(SessionConfigOverlay {
-            sage_agent_session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
-            config_revision: revision,
-            removed: true,
-            config: SessionConfig::default(),
+        let removed = self.with(owner, |entry| {
+            if let Some(overlay) = entry.current() {
+                let revision = overlay.config_revision.next()?;
+                entry.set_overlay(revision, None);
+            }
+            Ok(())
         });
-        Self::queue_notice(&mut state);
-        drop(state);
-        self.flush_notice();
-        Ok(())
+        removed.unwrap_or(Ok(()))
     }
     pub fn validate(&self, intent: &ConfigIntent) -> Result<(), ConfigChannelError> {
         let overlay = self
@@ -242,63 +182,11 @@ impl ConfigChannel {
         Ok(())
     }
     pub fn clear(&self, owner: &RuntimeOwner) {
-        let mut state = self.lock();
-        if state.entry.as_ref().is_some_and(|e| &e.owner == owner) {
-            state.entry = None;
-            state.pending = None;
-        }
+        lock(&self.entry).take_if(|entry| &entry.owner == owner);
         self.changed.notify_all();
     }
     pub fn clear_all(&self) {
-        *self.lock() = State::default();
+        *lock(&self.entry) = None;
         self.changed.notify_all();
-    }
-    fn queue_notice(state: &mut State) {
-        if let Some(entry) = &state.entry
-            && entry.live
-            && let Some(overlay) = entry.overlay.as_ref().or(entry.tombstone.as_ref())
-        {
-            state.pending = Some(SessionConfigChangedV1 {
-                schema_version: 1,
-                sage_project_id: entry.owner.project_id.clone(),
-                sage_chat_id: entry.owner.chat_id.clone(),
-                sage_agent_session_id: entry.owner.session_id.clone(),
-                runtime_epoch: entry.owner.runtime_epoch,
-                config_revision: overlay.config_revision,
-            });
-        }
-    }
-    fn flush_notice(&self) {
-        let sink = lock(&self.sink).clone();
-        let Some(sink) = sink else {
-            return;
-        };
-        if self
-            .notice_scheduled
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            return;
-        }
-        let state = Arc::clone(&self.state);
-        let scheduled = Arc::clone(&self.notice_scheduled);
-        sage_core::rt::spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                let notice = {
-                    let mut state = lock(&state);
-                    match state.pending.take() {
-                        Some(notice) => notice,
-                        None => {
-                            scheduled.store(false, std::sync::atomic::Ordering::Release);
-                            return;
-                        }
-                    }
-                };
-                sink(notice);
-            }
-        });
-    }
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        lock(&self.state)
     }
 }

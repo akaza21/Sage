@@ -1,7 +1,7 @@
 use sage_core::text::after_prefix;
 
+use super::HarnessExecutable;
 use super::version_probe::StreamOutput;
-use super::{HarnessExecutable, HarnessVersion};
 
 const MAX_VERSION_SCAN_LINES: usize = 16;
 const MAX_VERSION_LINE_BYTES: usize = 256;
@@ -34,11 +34,14 @@ fn parse_harness_version_line(harness: HarnessExecutable, line: &str) -> Option<
     }
     .trim();
     if harness == HarnessExecutable::CursorAgent
-        && let Some(date_build) = parse_date_build(version)
+        && let Some((date, build)) = version.split_once('-')
+        && let Some([year, month, day]) = version_numbers::<u32>(date)
+        && (1..=64).contains(&build.len())
+        && build.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return Some(date_build.to_string());
+        return Some(format!("{year}.{month}.{day}"));
     }
-    parse_semver_with_optional_prerelease(version)
+    is_semver_with_optional_prerelease(version).then(|| version.to_owned())
 }
 
 fn strip_suffix_ascii_ci<'a>(value: &'a str, suffix: &str) -> Option<&'a str> {
@@ -47,60 +50,23 @@ fn strip_suffix_ascii_ci<'a>(value: &'a str, suffix: &str) -> Option<&'a str> {
     tail.eq_ignore_ascii_case(suffix).then(|| &value[..split])
 }
 
-fn parse_semver_with_optional_prerelease(value: &str) -> Option<String> {
-    if let Some((base, suffix)) = value.split_once('-') {
-        let parsed = parse_version(base)?;
-        if !suffix.is_empty()
-            && suffix.len() <= 64
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
-        {
-            return Some(format!("{parsed}-{suffix}"));
-        }
-        return None;
-    }
-    parse_version(value).map(|version| version.to_string())
+fn is_semver_with_optional_prerelease(value: &str) -> bool {
+    let (base, suffix) = value.split_once('-').unwrap_or((value, "0"));
+    (1..=64).contains(&suffix.len())
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        && version_numbers::<u32>(base).is_some()
+        && !base
+            .split('.')
+            .any(|part| part.len() > 1 && part.starts_with('0'))
 }
 
-fn parse_date_build(value: &str) -> Option<HarnessVersion> {
-    let (date, build) = value.split_once('-')?;
-    if build.is_empty() || build.len() > 64 || !build.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut components = date.split('.');
-    let major = parse_numeric(components.next()?)?;
-    let minor = parse_numeric(components.next()?)?;
-    let patch = parse_numeric(components.next()?)?;
-    components.next().is_none().then_some(HarnessVersion {
-        major,
-        minor,
-        patch,
-    })
-}
-
-fn parse_version(value: &str) -> Option<HarnessVersion> {
-    let mut components = value.split('.');
-    let major = parse_component(components.next()?)?;
-    let minor = parse_component(components.next()?)?;
-    let patch = parse_component(components.next()?)?;
-    components.next().is_none().then_some(HarnessVersion {
-        major,
-        minor,
-        patch,
-    })
-}
-
-fn parse_component(component: &str) -> Option<u32> {
-    (component == "0" || !component.starts_with('0'))
-        .then(|| parse_numeric(component))
-        .flatten()
-}
-
-fn parse_numeric(component: &str) -> Option<u32> {
-    (!component.is_empty()
-        && component.len() <= 10
-        && component.bytes().all(|byte| byte.is_ascii_digit()))
-    .then(|| component.parse().ok())
-    .flatten()
+pub(crate) fn version_numbers<T: std::str::FromStr>(value: &str) -> Option<[T; 3]> {
+    let mut parts = value.split('.').map(|part| {
+        let plain = part.len() <= 10 && part.bytes().all(|byte| byte.is_ascii_digit());
+        plain.then(|| part.parse().ok()).flatten()
+    });
+    let numbers = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(numbers)
 }

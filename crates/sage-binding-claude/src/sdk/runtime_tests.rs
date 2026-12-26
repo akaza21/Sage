@@ -124,8 +124,8 @@ fn a_long_command_catalog_is_listed_up_to_the_limit_and_a_changed_one_replaces_i
     let list = runtime.available_commands().snapshot();
     assert_eq!((list.commands.len(), list.omitted), (512, 90));
     assert_eq!(list.commands.last().unwrap().name, "cmd509");
-    assert!(list.validate(list.revision, "/cmd509").is_ok());
-    assert!(list.validate(list.revision, "/cmd510").is_err());
+    assert!(list.find(list.revision, "/cmd509").is_some());
+    assert!(list.find(list.revision, "/cmd510").is_none());
 
     let reversed: Vec<_> = commands.into_iter().rev().collect();
     feed(

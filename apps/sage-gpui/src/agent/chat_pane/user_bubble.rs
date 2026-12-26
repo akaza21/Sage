@@ -138,6 +138,9 @@ impl UserBubble<'_> {
             .children(chips)
             .children(toggle);
         let buttons = button_row("prompt-actions")
+            .max_w_full()
+            .flex_wrap()
+            .justify_end()
             .children(message_time(self.sent_at, palette))
             .child(copy)
             .children(self.buttons);

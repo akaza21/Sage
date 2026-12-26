@@ -1,30 +1,27 @@
 //! Composer popovers (`+` menu and Access mode with FullAccess confirmation)
 //! plus shared popover shell helpers.
 
-use std::collections::HashSet;
-
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, Hsla, IntoElement, ParentElement, Role,
-    ScrollHandle, SharedString, Stateful, Styled, Toggled, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Role,
+    SharedString, Stateful, Styled, Toggled, Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
-use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
-use sage_domain::project::{ProjectListItem, ProjectSummary};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_domain::harness::HarnessDefinition;
 use sage_domain::repository::ProjectRepositoryStatus;
-use sage_git::LocalBranchList;
 use sage_ui_model::HarnessMark;
-use sage_workbench_store::{DevicePreferences, PullRequestRecord};
 
-use super::carried_summary::CarriedEditor;
+use super::ComposerView;
 use super::context_popover::ContextUsage;
+use super::model_menu_parts::text_when;
 use super::pill::access_mode_icon;
-use super::{ComposerPopover, ComposerView, ModelFlyout};
+use super::queued::render_full_access_confirm;
+use super::target::SlotProject;
+use crate::agent::brand_color;
 use crate::popover::{popover_menu_row_shell, popover_surface};
-use crate::runtime::SlashCommandEntry;
-use crate::state::{ComposerContextChip, RightPaneLens, SettingsSection};
+use crate::state::{ComposerContextChip, RightPaneLens, SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark_tinted};
-use crate::ui::{KeyboardStop as _, picks, switch_track};
+use crate::ui::{KeyboardStop as _, menu_separator, picks, switch_track, tinted_icon, words};
 
 impl ComposerView {
     pub(super) fn open_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
@@ -53,64 +50,35 @@ impl ComposerView {
 }
 
 pub(super) fn section_head(label: &'static str, palette: &SagePalette) -> impl IntoElement {
-    div()
+    words(11.0, palette.text_muted, label)
         .h(px(24.0))
         .px(px(10.0))
         .flex()
         .items_end()
         .pb(px(3.0))
-        .text_size(px(11.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(palette.text_muted)
-        .child(label)
+        .font_semibold()
 }
 
 pub(super) struct ActivePopoverCtx<'a> {
-    pub kind: ComposerPopover,
+    pub view: &'a ComposerView,
+    pub state: &'a WorkbenchState,
+    pub app: &'a App,
     pub draft: &'a str,
     pub chat_key: &'a str,
-    pub slot_tag: &'a str,
+    pub slot_tag: &'static str,
     pub narrow: bool,
+    pub harness: Option<&'a HarnessDefinition>,
     pub harness_name: &'a str,
-    pub harness_brand: Option<HarnessBrand>,
-    pub harness_dot: Hsla,
     pub access_mode: SessionAccessMode,
     pub access_label: &'a str,
-    pub access_modes: &'a [AccessModeCapability],
-    pub confirm_full_access: bool,
-    pub plan_mode: bool,
-    pub harnesses: &'a [HarnessDefinition],
-    pub disabled_harnesses: &'a [String],
-    pub selected_harness_id: Option<&'a str>,
-    pub models: &'a [ModelOption],
-    pub most_model_rows: usize,
+    pub shown_harness_id: Option<&'a str>,
     pub is_chosen_harness: bool,
-    pub models_loading: bool,
     pub selected_model_id: Option<&'a str>,
     pub selected_effort: Option<&'a str>,
-    pub starred_models: &'a HashSet<String>,
-    pub model_flyout: ModelFlyout,
-    pub flyout_from_hover: bool,
-    pub slash_commands: &'a [SlashCommandEntry],
-    pub slash_scroll: &'a ScrollHandle,
-    pub mention_files: &'a [String],
-    pub mention_loading: bool,
-    pub inline_selected_idx: usize,
     pub usage: &'a ContextUsage,
-    pub device_prefs: &'a DevicePreferences,
-    pub projects: &'a [ProjectListItem],
-    pub active_project: Option<&'a ProjectSummary>,
-    pub active_project_id: Option<&'a str>,
-    pub is_projectless: bool,
-    pub project_filter: &'a str,
-    pub branch_filter: &'a str,
-    pub branch_list: Option<&'a LocalBranchList>,
-    pub branch_loading: bool,
-    pub creating_branch: bool,
+    pub project: Option<&'a SlotProject>,
     pub repositories: &'a ProjectRepositoryStatus,
-    pub chat_prs: &'a [PullRequestRecord],
     pub chips: &'a [ComposerContextChip],
-    pub carried_editor: Option<&'a Entity<CarriedEditor>>,
 }
 
 pub(super) fn picker_row(id: String, palette: &SagePalette) -> Stateful<Div> {
@@ -134,29 +102,14 @@ pub(super) fn name_and_detail(
     is_picked: bool,
     palette: &SagePalette,
 ) -> Div {
-    let color = if is_picked {
-        palette.text_primary
-    } else {
-        palette.text_body
-    };
-    let name = div()
-        .truncate()
-        .text_size(px(12.5))
-        .when(is_picked, |name| name.font_weight(FontWeight::MEDIUM))
-        .text_color(color)
-        .child(name);
-    let detail = detail.map(|detail| {
-        div()
-            .truncate()
-            .text_size(px(10.5))
-            .text_color(palette.text_dim)
-            .child(detail)
-    });
+    let color = text_when(is_picked, palette);
+    let name = words(12.5, color, name).truncate();
+    let detail = detail.map(|detail| words(10.5, palette.text_dim, detail).truncate());
     v_flex()
         .flex_1()
         .min_w_0()
         .gap(px(1.0))
-        .child(name)
+        .child(name.when(is_picked, |name| name.font_weight(FontWeight::MEDIUM)))
         .children(detail)
 }
 
@@ -172,37 +125,20 @@ pub(super) fn render_plus_popover(
             .h_auto()
             .py(px(6.0))
             .gap(px(10.0))
-            .child(
-                Icon::new(icon)
-                    .size(px(14.0))
-                    .text_color(palette.text_secondary),
-            )
+            .child(tinted_icon(icon, 14.0, palette.text_secondary))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap(px(1.0))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.text_primary)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(palette.text_muted)
-                            .child(desc),
-                    ),
+                    .child(words(13.0, palette.text_primary, title).font_medium())
+                    .child(words(11.5, palette.text_muted, desc)),
             )
     };
-    let leads_on = || {
-        Icon::new(IconName::ChevronRight)
-            .size(px(11.0))
-            .text_color(palette.text_muted)
-    };
-    let mark = HarnessMark::from_harness(ctx.harness_brand, ctx.harness_name, None);
+    let leads_on = || tinted_icon(IconName::ChevronRight, 11.0, palette.text_muted);
+    let brand = ctx.harness.and_then(|h| h.brand);
+    let mark = HarnessMark::from_harness(brand, ctx.harness_name, None);
+    let plan_mode = ctx.view.plan_mode;
 
     popover_surface(palette)
         .w(px(280.0))
@@ -225,10 +161,10 @@ pub(super) fn render_plus_popover(
                 "Plan first, ask before editing",
             )
             .role(Role::MenuItemCheckBox)
-            .aria_toggled(Toggled::from(ctx.plan_mode))
+            .aria_toggled(Toggled::from(plan_mode))
             .child(switch_track(
                 format!("plus-plan-switch-{slot_tag}"),
-                ctx.plan_mode,
+                plan_mode,
                 *palette,
             ))
             .on_click(picks(composer, ComposerView::toggle_plan_mode)),
@@ -254,20 +190,24 @@ pub(super) fn render_plus_popover(
             .child(leads_on())
             .on_click(picks(composer, ComposerView::manage_harnesses)),
         )
-        .child(crate::ui::menu_separator(palette))
+        .child(menu_separator(palette))
         .child(
             h_flex()
                 .h(px(26.0))
                 .px(px(10.0))
                 .gap(px(6.0))
                 .items_center()
-                .child(harness_mark_tinted(&mark, 12.0, ctx.harness_dot, palette))
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_muted)
-                        .child(format!("{} · {}", ctx.harness_name, ctx.access_label)),
-                ),
+                .child(harness_mark_tinted(
+                    &mark,
+                    12.0,
+                    brand_color(brand, palette),
+                    palette,
+                ))
+                .child(words(
+                    11.5,
+                    palette.text_muted,
+                    format!("{} · {}", ctx.harness_name, ctx.access_label),
+                )),
         )
         .into_any_element()
 }
@@ -278,31 +218,27 @@ pub(super) fn render_access_popover(
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let (harness_name, slot_tag) = (ctx.harness_name, ctx.slot_tag);
-    if ctx.confirm_full_access {
-        return super::queued::render_full_access_confirm(
-            harness_name,
-            ctx.chat_key,
-            slot_tag,
-            palette,
-            composer,
-        );
+    if ctx.view.confirm_full_access {
+        return render_full_access_confirm(harness_name, ctx.chat_key, slot_tag, palette, composer);
     }
 
     let pop = popover_surface(palette).w(px(360.0)).max_w_full().child(
-        div()
-            .px(px(10.0))
-            .py(px(6.0))
-            .whitespace_normal()
-            .text_size(px(12.0))
-            .text_color(palette.text_muted)
-            .child(format!("How should {harness_name} actions be approved?")),
+        words(
+            12.0,
+            palette.text_muted,
+            format!("How should {harness_name} actions be approved?"),
+        )
+        .px(px(10.0))
+        .py(px(6.0))
+        .whitespace_normal(),
     );
-    if ctx.access_modes.is_empty() {
+    let modes = ctx.harness.map_or(&[][..], |h| h.access_modes.as_slice());
+    if modes.is_empty() {
         let managed = empty_hint("Access mode is managed by this harness.", palette);
         return pop.child(managed).into_any_element();
     }
 
-    let rows = ctx.access_modes.iter().enumerate().map(|(idx, cap)| {
+    let rows = modes.iter().enumerate().map(|(idx, cap)| {
         let mode = cap.id;
         let is_sel = mode == ctx.access_mode;
         let is_full = mode == SessionAccessMode::FullAccess;
@@ -312,11 +248,15 @@ pub(super) fn render_access_popover(
             palette.accent
         };
         let chat_key = ctx.chat_key.to_owned();
-        let mark = |icon: Icon, size: f32, color| {
-            let icon = icon.size(px(size)).text_color(color);
+        let mark = |icon: Icon, size, color| {
+            let icon = tinted_icon(icon, size, color);
             div().flex_shrink_0().pt(px(2.0)).child(icon)
         };
-        let text = || div().w_full().min_w_0().whitespace_normal();
+        let title_color = if is_full {
+            palette.warning
+        } else {
+            palette.text_primary
+        };
         let row = picker_row(format!("acc-{slot_tag}-{}", mode.as_str()), palette)
             .h_auto()
             .py(px(8.0))
@@ -355,28 +295,20 @@ pub(super) fn render_access_popover(
                     .min_w_0()
                     .gap(px(2.0))
                     .child(
-                        text()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if is_full {
-                                palette.warning
-                            } else {
-                                palette.text_primary
-                            })
-                            .child(cap.label.clone()),
+                        words(13.0, title_color, cap.label.clone())
+                            .whitespace_normal()
+                            .font_medium(),
                     )
                     .child(
-                        text()
-                            .text_size(px(11.5))
-                            .line_height(px(16.0))
-                            .text_color(palette.text_muted)
-                            .child(cap.description.clone()),
+                        words(11.5, palette.text_muted, cap.description.clone())
+                            .whitespace_normal()
+                            .line_height(px(16.0)),
                     ),
             )
             .when(is_sel, |row| {
                 row.child(mark(Icon::new(IconName::Check), 12.0, mark_color))
             });
-        let separator = (is_full && idx > 0).then(|| crate::ui::menu_separator(palette));
+        let separator = (is_full && idx > 0).then(|| menu_separator(palette));
         v_flex().children(separator).child(row)
     });
     pop.children(rows).into_any_element()

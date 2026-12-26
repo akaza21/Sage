@@ -40,6 +40,15 @@ pub struct ProjectChatSearchResult {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchedTexts {
+    #[default]
+    All,
+    Failed,
+    OutOfTime,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectChatSearchResponse {
@@ -49,6 +58,7 @@ pub struct ProjectChatSearchResponse {
     pub query: String,
     pub results: Vec<ProjectChatSearchResult>,
     pub has_more: bool,
+    pub searched: SearchedTexts,
     pub elapsed_ms: u64,
 }
 
@@ -141,27 +151,32 @@ pub fn search_project_chats(
     request: &ProjectChatSearchRequest,
 ) -> AppResult<ProjectChatSearchResponse> {
     let query = validate_chat_search_request(request)?;
-    let started = Instant::now();
-    let deadline = Deadline(started + MAX_CHAT_SEARCH_DURATION);
-    reader::with_snapshot(database, deadline.0, |connection| {
-        deadline.check()?;
+    reader::with_snapshot(database, MAX_CHAT_SEARCH_DURATION, |connection, started| {
+        let deadline = Deadline(started + MAX_CHAT_SEARCH_DURATION);
+        let mut searched = SearchedTexts::All;
         let mut found = title_matches(connection, &request.project_id, &query.to_lowercase())?;
         if !query.is_empty() {
-            fts::add_text_matches(
+            let texts = fts::add_text_matches(
                 database,
                 connection,
                 &request.project_id,
                 &query,
                 &mut found,
                 deadline,
-            )?;
+            );
+            if let Err(error) = texts {
+                tracing::warn!(%error, "chat texts could not be searched");
+                searched = match deadline.check() {
+                    Ok(()) => SearchedTexts::Failed,
+                    Err(_) => SearchedTexts::OutOfTime,
+                };
+            }
             found.sort_by(|left, right| {
                 (right.chat.updated_at, right.ordinal)
                     .cmp(&(left.chat.updated_at, left.ordinal))
                     .then_with(|| left.chat.chat_id.cmp(&right.chat.chat_id))
             });
         }
-        deadline.check()?;
 
         let mut response = ProjectChatSearchResponse {
             project_id: request.project_id.clone(),
@@ -170,10 +185,12 @@ pub fn search_project_chats(
             query,
             results: Vec::new(),
             has_more: true,
+            searched: SearchedTexts::OutOfTime,
             elapsed_ms: u64::MAX,
         };
         let mut bytes = encoded_bytes(&response)?;
         response.has_more = false;
+        response.searched = searched;
         for FoundChat { chat, .. } in found {
             let more = encoded_bytes(&chat)? + usize::from(!response.results.is_empty());
             if response.results.len() == MAX_CHAT_SEARCH_RESULTS

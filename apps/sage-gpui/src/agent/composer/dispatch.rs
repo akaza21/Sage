@@ -1,6 +1,7 @@
 //! Composer availability gating, prompt composition, and slash/send dispatch.
 
 use gpui::{App, Entity};
+use sage_acp_protocol::contract::RuntimeEpoch;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessTransport;
 use sage_ui_model::{
@@ -38,33 +39,24 @@ pub fn resolve_composer_slash_commands(
         .iter()
         .find(|h| h.id == harness_id)
         .and_then(|h| h.binding_id.as_deref());
-    let (pid, cid, sid, epoch) = match loaded {
-        Some(l) => {
-            let sid = l.page.current_session_id.as_ref();
-            let session =
-                sid.and_then(|cur| l.page.sessions.as_slice().iter().find(|se| &se.id == cur));
-            let same_harness = session.is_some_and(|se| {
-                selected_binding.is_none_or(|b| se.binding_id.as_str() == b)
-                    || se.binding_id.as_str() == harness_id
-            });
-            if same_harness {
-                let epoch = session
-                    .and_then(|se| se.runtime_epoch)
-                    .or_else(|| sage_acp_protocol::contract::RuntimeEpoch::new(1).ok());
-                (
-                    Some(l.view.project_id.as_str()),
-                    Some(l.view.chat_id.as_str()),
-                    sid.map(|s| s.as_str()),
-                    epoch,
-                )
-            } else {
-                (None, None, None, None)
-            }
-        }
-        None => (None, None, None, None),
-    };
-    s.runtime
-        .slash_commands_for_composer(pid, cid, sid, epoch, harness_id)
+    let live = loaded.and_then(|loaded| {
+        let session = loaded.page.current_session()?;
+        let binding = session.binding_id.as_str();
+        let same_harness =
+            selected_binding.is_none_or(|selected| selected == binding) || binding == harness_id;
+        same_harness.then_some((&loaded.view, session))
+    });
+    let epoch = live.and_then(|(_, session)| {
+        let first = || RuntimeEpoch::new(1).ok();
+        session.runtime_epoch.or_else(first)
+    });
+    s.runtime.slash_commands_for_composer(
+        live.map(|(view, _)| view.project_id.as_str()),
+        live.map(|(view, _)| view.chat_id.as_str()),
+        live.map(|(_, session)| session.id.as_str()),
+        epoch,
+        harness_id,
+    )
 }
 
 pub(super) fn compute_composer_view_model(
@@ -78,15 +70,7 @@ pub(super) fn compute_composer_view_model(
     let cur_h = s
         .harness_for_chat(chat_key)
         .or_else(|| s.selected_harness());
-    let session_state = loaded.and_then(|l| {
-        let sid = l.page.current_session_id.as_ref()?;
-        l.page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|se| se.id == *sid)
-            .map(|se| se.state)
-    });
+    let session = loaded.and_then(|loaded| loaded.page.current_session());
     let discovery_phase =
         if cur_h.is_some_and(|h| h.install_state == "detecting" || h.version_checking) {
             ComposerHarnessDiscoveryPhase::Checking
@@ -104,7 +88,7 @@ pub(super) fn compute_composer_view_model(
         harness_discovery_phase: discovery_phase,
         selected_harness_name: cur_h.map(|h| h.name.clone()),
         use_native_acp: cur_h.is_some_and(|h| h.transport == HarnessTransport::Acp),
-        session_state,
+        session_state: session.map(|session| session.state),
         session_can_prompt: true,
         effective_prompt_bytes: composed.len(),
         has_prompt_content: !composed.trim().is_empty() || has_images,
@@ -122,30 +106,6 @@ pub(super) fn can_dispatch_composer(
     let vm = compute_composer_view_model(s, chat_key, loaded, composed, has_images);
     let allowed = vm.can_send || vm.can_queue;
     (vm, allowed)
-}
-
-pub(super) fn extract_mention_at_cursor(
-    text: &str,
-    cursor_byte: usize,
-) -> Option<(usize, usize, &str)> {
-    let mut cursor = cursor_byte.min(text.len());
-    while cursor > 0 && !text.is_char_boundary(cursor) {
-        cursor -= 1;
-    }
-    let before = &text[..cursor];
-    let start = before
-        .rfind(char::is_whitespace)
-        .map(|idx| idx + before[idx..].chars().next().map_or(1, char::len_utf8))
-        .unwrap_or(0);
-    let prefix = &text[start..cursor];
-    let query = prefix.strip_prefix('@')?;
-    let after = &text[cursor..];
-    let end = cursor + after.find(char::is_whitespace).unwrap_or(after.len());
-    Some((start, end, query))
-}
-
-pub(super) fn extract_mention_query(text: &str) -> Option<&str> {
-    extract_mention_at_cursor(text, text.len()).map(|(_, _, query)| query)
 }
 
 /// Maps a logical `selected_idx` in `ranked_slash_entries(query, commands)` to the child index
@@ -178,18 +138,6 @@ pub(super) fn execute_slash_action(
     action: SlashAction,
     cx: &mut App,
 ) {
-    if matches!(action, SlashAction::Plan) {
-        *plan_mode = !*plan_mode;
-        let on = *plan_mode;
-        state.update(cx, |s, cx| {
-            let key = slot_chat_key(s, slot);
-            s.set_plan_mode(&key, on);
-            let now = if on { "enabled" } else { "disabled" };
-            s.push_toast(format!("Plan mode {now}"), false);
-            cx.notify();
-        });
-        return;
-    }
     if matches!(slot, ChatSlot::NewThread | ChatSlot::Editor)
         && matches!(action, SlashAction::Changes | SlashAction::Overview)
     {
@@ -211,7 +159,14 @@ pub(super) fn execute_slash_action(
         SlashAction::Editor => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
         SlashAction::Settings => s.open_settings(cx),
         SlashAction::New => s.create_new_chat(cx),
-        SlashAction::Plan => {}
+        SlashAction::Plan => {
+            *plan_mode = !*plan_mode;
+            let key = slot_chat_key(s, slot);
+            s.set_plan_mode(&key, *plan_mode);
+            let now = if *plan_mode { "enabled" } else { "disabled" };
+            s.push_toast(format!("Plan mode {now}"), false);
+            cx.notify();
+        }
     });
 }
 
@@ -250,7 +205,7 @@ pub(super) fn execute_send_or_queue(
         if composed.trim().is_empty() && !has_images {
             return false;
         }
-        if composed.trim().is_empty() && has_images {
+        if composed.trim().is_empty() {
             composed = "Inspect the attached image.".to_owned();
         }
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
@@ -297,21 +252,4 @@ pub(super) fn execute_send_or_queue(
         }
         ok
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::extract_mention_at_cursor;
-    use crate::agent::composer::queued::replace_mention_at_cursor;
-
-    #[test]
-    fn a_picked_file_replaces_only_the_mention_at_the_cursor() {
-        let text = "fix @src/ma please";
-        assert_eq!(extract_mention_at_cursor(text, 11), Some((4, 11, "src/ma")));
-        assert_eq!(extract_mention_at_cursor(text, 18), None);
-        assert_eq!(extract_mention_at_cursor("mail a@b.com now", 12), None);
-        let (replaced, caret) = replace_mention_at_cursor(text, 11, "src/main.rs");
-        assert_eq!(replaced, "fix @src/main.rs please");
-        assert_eq!(caret, "fix @src/main.rs ".len());
-    }
 }

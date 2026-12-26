@@ -178,6 +178,12 @@ fn both_file_trees_forget_deleted_folders_and_the_project_before(cx: &mut TestAp
                 && vcx.debug_bounds(sel("src/nested")).is_none(),
             "{mode:?}: re-expanding must prune a folder deleted on disk"
         );
+        fs::write(fx.repo_a.join("src/plan.md"), "Plan").unwrap();
+        refresh_repo(&fx, vcx);
+        assert!(
+            vcx.debug_bounds(sel("src/plan.md")).is_some(),
+            "{mode:?}: a new file must show without a press on Refresh"
+        );
 
         let proj_b = fx.proj_b.clone();
         fx.state.update(vcx, |s, cx| {

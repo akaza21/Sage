@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 
 use super::{Frame, StructuralError};
+use crate::wire::{scalar_end, string_end};
 
 const DOMAIN: &[u8] = b"sage-acp-request-v1\0";
 
@@ -43,38 +44,34 @@ fn request_parts(bytes: &[u8]) -> Result<(Option<String>, Option<&[u8]>), Struct
     if bytes.get(cursor) != Some(&b'{') {
         return Err(StructuralError::RootType);
     }
-    cursor += 1;
     let mut method = None;
     let mut params = None;
     loop {
-        cursor = skip_whitespace(bytes, cursor);
-        if bytes.get(cursor) == Some(&b'}') {
+        let key_start = skip_whitespace(bytes, cursor + 1);
+        if bytes.get(key_start) == Some(&b'}') {
             return Ok((method, params));
         }
-        let key_start = cursor;
-        let key_end = string_end(bytes, key_start)?;
+        let key_end = quoted_end(bytes, key_start)?;
         let key: String = serde_json::from_slice(&bytes[key_start..key_end])
             .map_err(|_| StructuralError::Syntax)?;
         cursor = skip_whitespace(bytes, key_end);
         if bytes.get(cursor) != Some(&b':') {
             return Err(StructuralError::Syntax);
         }
-        cursor = skip_whitespace(bytes, cursor + 1);
-        let value_start = cursor;
+        let value_start = skip_whitespace(bytes, cursor + 1);
         let value_end = value_end(bytes, value_start)?;
+        let value = &bytes[value_start..value_end];
         match key.as_str() {
             "method" => {
-                method = Some(
-                    serde_json::from_slice(&bytes[value_start..value_end])
-                        .map_err(|_| StructuralError::MethodType)?,
-                );
+                method =
+                    Some(serde_json::from_slice(value).map_err(|_| StructuralError::MethodType)?);
             }
-            "params" => params = Some(&bytes[value_start..value_end]),
+            "params" => params = Some(value),
             _ => {}
         }
         cursor = skip_whitespace(bytes, value_end);
         match bytes.get(cursor) {
-            Some(b',') => cursor += 1,
+            Some(b',') => {}
             Some(b'}') => return Ok((method, params)),
             _ => return Err(StructuralError::Syntax),
         }
@@ -83,84 +80,44 @@ fn request_parts(bytes: &[u8]) -> Result<(Option<String>, Option<&[u8]>), Struct
 
 fn value_end(bytes: &[u8], start: usize) -> Result<usize, StructuralError> {
     match bytes.get(start) {
-        Some(b'"') => string_end(bytes, start),
-        Some(b'{') | Some(b'[') => composite_end(bytes, start),
-        Some(_) => {
-            let mut cursor = start;
-            while cursor < bytes.len()
-                && !matches!(
-                    bytes[cursor],
-                    b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n'
-                )
-            {
-                cursor += 1;
-            }
-            (cursor > start)
-                .then_some(cursor)
-                .ok_or(StructuralError::Syntax)
-        }
-        None => Err(StructuralError::Syntax),
+        Some(b'"') => quoted_end(bytes, start),
+        Some(b'{' | b'[') => composite_end(bytes, start),
+        Some(b',' | b'}' | b']') | None => Err(StructuralError::Syntax),
+        Some(_) => Ok(scalar_end(bytes, start)),
     }
 }
 
-fn string_end(bytes: &[u8], start: usize) -> Result<usize, StructuralError> {
+fn quoted_end(bytes: &[u8], start: usize) -> Result<usize, StructuralError> {
     if bytes.get(start) != Some(&b'"') {
         return Err(StructuralError::Syntax);
     }
-    let mut cursor = start + 1;
-    let mut escaped = false;
-    while let Some(byte) = bytes.get(cursor) {
-        cursor += 1;
-        if escaped {
-            escaped = false;
-        } else if *byte == b'\\' {
-            escaped = true;
-        } else if *byte == b'"' {
-            return Ok(cursor);
-        }
-    }
-    Err(StructuralError::Syntax)
+    string_end(bytes, start).ok_or(StructuralError::Syntax)
 }
 
 fn composite_end(bytes: &[u8], start: usize) -> Result<usize, StructuralError> {
     let mut cursor = start;
-    let mut stack = Vec::with_capacity(32);
-    let mut quoted = false;
-    let mut escaped = false;
-    while let Some(byte) = bytes.get(cursor).copied() {
+    let mut closers = Vec::with_capacity(32);
+    while let Some(&byte) = bytes.get(cursor) {
         cursor += 1;
-        if quoted {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                quoted = false;
-            }
-            continue;
-        }
         match byte {
-            b'"' => quoted = true,
-            b'{' => stack.push(b'}'),
-            b'[' => stack.push(b']'),
-            b'}' | b']' if stack.pop() == Some(byte) => {
-                if stack.is_empty() {
+            b'"' => cursor = quoted_end(bytes, cursor - 1)?,
+            b'{' => closers.push(b'}'),
+            b'[' => closers.push(b']'),
+            b'}' | b']' => {
+                if closers.pop() != Some(byte) {
+                    return Err(StructuralError::Syntax);
+                }
+                if closers.is_empty() {
                     return Ok(cursor);
                 }
             }
-            b'}' | b']' => return Err(StructuralError::Syntax),
             _ => {}
         }
     }
     Err(StructuralError::Syntax)
 }
 
-fn skip_whitespace(bytes: &[u8], mut cursor: usize) -> usize {
-    while bytes
-        .get(cursor)
-        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-    {
-        cursor += 1;
-    }
-    cursor
+fn skip_whitespace(bytes: &[u8], start: usize) -> usize {
+    let blank = |byte: &&u8| matches!(byte, b' ' | b'\t' | b'\r' | b'\n');
+    start + bytes.iter().skip(start).take_while(blank).count()
 }

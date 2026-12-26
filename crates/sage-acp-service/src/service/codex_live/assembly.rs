@@ -102,11 +102,14 @@ impl Lane<'_> {
             }
         };
         let (runtime, slot) = (&mut prepared.runtime, &self.runtime);
-        runtime.attach_commands(abort.owner.clone(), Arc::clone(&slot.commands));
-        runtime.attach_mcp(abort.owner.clone(), Arc::clone(&slot.mcp));
-        runtime.attach_config(abort.owner.clone(), Arc::clone(&slot.config));
-        runtime.attach_goal(abort.owner.clone(), Arc::clone(&slot.goal));
-        runtime.attach_usage(abort.owner.clone(), Arc::clone(&slot.usage));
+        let channels = sage_acp_core::RuntimeChannels {
+            commands: Arc::clone(&slot.commands),
+            mcp: Arc::clone(&slot.mcp),
+            config: Arc::clone(&slot.config),
+            goal: Arc::clone(&slot.goal),
+            usage: Arc::clone(&slot.usage),
+        };
+        runtime.attach_channels(abort.owner.clone(), channels);
         runtime.observe_usage(crate::service::usage::quota_observer(
             self.database.clone(),
             binding_id.clone(),

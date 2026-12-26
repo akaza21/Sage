@@ -1,17 +1,19 @@
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, Pixels,
+    StatefulInteractiveElement as _, Styled as _, Window, prelude::FluentBuilder as _, px,
 };
-use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
-use super::approval::{deny_and_send_alternative, is_plan_approval_card, resolve_permission};
+use super::approval::{deny_and_send_alternative, is_plan_approval_card};
 use super::question_card::render_question_card;
 use super::request_answers::Offer;
-use super::request_frame::{RequestFrame, action_row, answer_button, offered_answers, text_field};
+use super::request_frame::{
+    RequestFrame, action_row, answer_button, deny_button, offered_answers, text_field,
+};
 use super::summary_box::Summary;
 use crate::theme::SagePalette;
+use crate::ui::{Named as _, words};
 
 const OPENED_SUMMARY_HEIGHT: Pixels = px(360.0);
 
@@ -53,15 +55,11 @@ pub(super) fn render_request_card(
         pane_ref,
     };
     let reason = reason.as_ref().map(|reason| {
-        div()
-            .id("perm-reason")
-            .debug_selector(|| "perm-reason".into())
+        words(12.0, palette.text_secondary, reason.as_str().to_owned())
+            .named("perm-reason")
             .min_h(px(18.0))
             .max_h(px(72.0))
             .overflow_y_scroll()
-            .text_size(px(12.0))
-            .text_color(palette.text_secondary)
-            .child(reason.as_str().to_owned())
             .into_any_element()
     });
 
@@ -75,20 +73,14 @@ pub(super) fn render_request_card(
     }
 
     let is_plan = is_plan_approval_card(*is_plan_approval, summary);
+    let (selector, question) = match label {
+        _ if is_plan => ("perm-card-plan", "Review plan"),
+        "" => ("perm-card-generic", "Allow this action?"),
+        label => ("perm-card-generic", label),
+    };
     let frame = RequestFrame {
-        selector: if is_plan {
-            "perm-card-plan"
-        } else {
-            "perm-card-generic"
-        },
-        question: if is_plan {
-            "Review plan"
-        } else if label.is_empty() {
-            "Allow this action?"
-        } else {
-            label
-        }
-        .to_owned(),
+        selector,
+        question: question.to_owned(),
         ..frame
     };
     let summary = (!summary.is_empty()).then(|| {
@@ -111,22 +103,20 @@ pub(super) fn render_request_card(
     });
     let reply = &pane_ref.approval_input;
     let replying = !reply.read(cx).value().trim().is_empty();
+    let selector = if replying {
+        "perm-writein-selected"
+    } else {
+        "perm-writein-idle"
+    };
     let field = text_field(reply, false, palette)
-        .debug_selector(move || {
-            if replying {
-                "perm-writein-selected"
-            } else {
-                "perm-writein-idle"
-            }
-            .into()
-        })
+        .debug_selector(|| selector.into())
         .when(replying, |field| field.border_color(palette.accent));
-    let (skip_state, skip_target) = (state.clone(), offer.target.clone());
-    let skip = answer_button(format!("perm-skip-{slot_tag}"), "Skip", "", false, palette).on_click(
-        move |_, _, cx| {
-            cx.stop_propagation();
-            resolve_permission(&skip_state, &skip_target, PermissionDecision::DENY, cx);
-        },
+    let skip = deny_button(
+        format!("perm-skip-{slot_tag}"),
+        "Skip",
+        state,
+        &offer,
+        palette,
     );
     let send = replying.then(|| {
         let (state, target, reply) = (state.clone(), offer.target.clone(), reply.clone());

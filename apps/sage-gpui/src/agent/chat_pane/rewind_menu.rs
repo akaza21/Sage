@@ -142,6 +142,9 @@ impl TurnRenderCtx<'_> {
         h_flex()
             .id(SharedString::from(format!("{id}-menu")))
             .debug_selector(|| format!("rewind-menu-{place}"))
+            .min_w_0()
+            .max_w_full()
+            .flex_wrap()
             .gap(px(4.0))
             .px(px(6.0))
             .py(px(1.5))
@@ -153,7 +156,7 @@ impl TurnRenderCtx<'_> {
             .on_mouse_down_out(|ev, _, cx| {
                 PopoverDismissRegistry::dismiss_outside(MENU, ev.position, cx);
             })
-            .children(warning.map(|warning| words(11.0, palette.text_muted, warning)))
+            .children(warning.map(|warning| words(11.0, palette.text_muted, warning).min_w_0()))
             .child(keep)
             .children(restore)
             .child(cancel.on_click(move |_, _, cx| close_menu(cx)))

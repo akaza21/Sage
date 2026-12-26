@@ -1,19 +1,21 @@
 //! Render implementation for `ComposerView` (kept separate from stateful handlers to stay <400 lines).
 
 use gpui::{
-    App, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Context, Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
+
+use gpui_component::input::InputState;
 
 use super::context_popover::chat_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
 use super::footer::{FooterProps, render_composer_footer};
-use super::model_menu::most_model_rows;
 use super::outdated_banner::{
     outdated_harness_prompt_for, render_access_notice_banner, render_notice,
     render_outdated_harness_banner, render_send_error_banner,
 };
-use super::pill::{PillProps, render_composer_pill};
+use super::pill::render_composer_pill;
+use super::pill_props::PillProps;
 use super::popover_router::render_active_popover;
 use super::popovers::ActivePopoverCtx;
 use super::queued::{above_message, footer_menu_edge, opens_from_footer, render_popover_anchor};
@@ -22,8 +24,9 @@ use super::voice_bar::redraw_while_dictating;
 use super::waiting_messages::render_waiting_messages;
 use super::{ComposerPopover, ComposerView};
 use crate::agent::widgets::conversation_column;
-use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, brand_color, resolve_slot_chat_id, slot_chat_key};
+use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, resolve_slot_chat_id};
 use crate::shell::{ToggleDictation, with_keys};
+use crate::state::AgentRightPaneMode;
 use crate::ui::with_menu_keys;
 
 const SURFACE_RAIL_MAX_PX: f32 = 228.0;
@@ -32,58 +35,39 @@ impl Render for ComposerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this_ent = cx.entity();
         let slot_tag = self.slot.tag();
-        let chat_key_now = slot_chat_key(self.state.read(cx), self.slot);
-        let dictating_now = self.state.read(cx).voice_state.dictating_chat_id.as_deref()
-            == Some(chat_key_now.as_str());
-        if dictating_now
-            && !self
-                .state
-                .read(cx)
-                .has_voice_pre_dictation_draft(&chat_key_now)
-        {
-            let pre = if self.active_chat_key == chat_key_now {
+        let chat_key = self.chat_key(cx);
+        let dictating = self.is_dictating_slot(cx);
+        let s = self.state.read(cx);
+        if dictating && !s.has_voice_pre_dictation_draft(&chat_key) {
+            let draft = if self.active_chat_key == chat_key {
                 self.textarea.read(cx).value().to_string()
             } else {
-                self.state
-                    .read(cx)
-                    .composer_drafts
-                    .get(&chat_key_now)
+                s.composer_drafts
+                    .get(&chat_key)
                     .cloned()
                     .unwrap_or_default()
             };
-            self.state
-                .read(cx)
-                .capture_voice_pre_dictation_draft(&chat_key_now, pre);
+            s.capture_voice_pre_dictation_draft(&chat_key, draft);
         }
-        self.sync_chat_draft_state(&chat_key_now, window, cx);
+        self.sync_chat_draft_state(&chat_key, window, cx);
         self.refresh_slash_cache_if_needed(cx);
-        let is_dictating = |this: &Self, cx: &App| {
-            let s = this.state.read(cx);
-            let key = slot_chat_key(s, this.slot);
-            s.voice_state.dictating_chat_id.as_ref() == Some(&key)
+        redraw_while_dictating(
+            &mut self.voice_meter_task,
+            dictating,
+            Self::is_dictating_slot,
+            cx,
+        );
+        let is_focused = |menu, input: &Entity<InputState>| {
+            self.active_popover != Some(menu) && input.focus_handle(cx).is_focused(window)
         };
-        redraw_while_dictating(&mut self.voice_meter_task, dictating_now, is_dictating, cx);
-        let hidden_filter_focused = (self.active_popover != Some(ComposerPopover::Project)
-            && self
-                .project_filter_input
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window))
-            || (self.active_popover != Some(ComposerPopover::Branch)
-                && (self
-                    .branch_filter_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window)
-                    || self
-                        .new_branch_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .is_focused(window)))
-            || (self.active_popover != Some(ComposerPopover::Carried)
-                && self.is_carried_editor_focused(window, cx));
+        let hidden_filter_focused =
+            is_focused(ComposerPopover::Project, &self.project_filter_input)
+                || is_focused(ComposerPopover::Branch, &self.branch_filter_input)
+                || is_focused(ComposerPopover::Branch, &self.new_branch_input)
+                || (self.active_popover != Some(ComposerPopover::Carried)
+                    && self.is_carried_editor_focused(window, cx));
         let is_left_without_field =
-            !dictating_now && self.active_popover.is_none() && self.focus_handle.is_focused(window);
+            !dictating && self.active_popover.is_none() && self.focus_handle.is_focused(window);
         if hidden_filter_focused || is_left_without_field {
             let ta = self.textarea.clone();
             window.defer(cx, move |window, cx| {
@@ -92,8 +76,6 @@ impl Render for ComposerView {
         }
 
         let draft = self.textarea.read(cx).value().to_string();
-        let project_filter = self.project_filter_input.read(cx).value().to_string();
-        let branch_filter = self.branch_filter_input.read(cx).value().to_string();
         let s = self.state.read(cx);
         let vp_w = f32::from(window.viewport_size().width);
         let (sidebar_w, layout_plan) = s.resolve_agent_layout_with_overrides(vp_w, None, None);
@@ -105,17 +87,14 @@ impl Render for ComposerView {
             .filter(|_| layout_plan.show_split && !starts_thread && !beside_code);
         let split_active = effective_split.is_some();
         let right_w = match layout_plan.right_mode {
-            crate::state::AgentRightPaneMode::Inline { width } => width,
+            AgentRightPaneMode::Inline { width } => width,
             _ => 0.0,
         };
         let center_w = (vp_w - sidebar_w - right_w).max(320.0);
         let pane_w = if let Some(split) = effective_split {
-            let pct = f32::from(split.split_percent).clamp(25.0, 75.0) / 100.0;
-            if self.slot == ChatSlot::Primary {
-                center_w * pct
-            } else {
-                center_w * (1.0 - pct)
-            }
+            let first = f32::from(split.split_percent).clamp(25.0, 75.0) / 100.0;
+            let is_first = self.slot == ChatSlot::Primary;
+            center_w * if is_first { first } else { 1.0 - first }
         } else if beside_code {
             EDITOR_CHAT_WIDTH
         } else if starts_thread {
@@ -127,7 +106,6 @@ impl Render for ComposerView {
 
         let palette = s.palette();
         let chat_id = resolve_slot_chat_id(s, self.slot);
-        let chat_key = slot_chat_key(s, self.slot);
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
         let active_turn = s.is_chat_busy(&chat_key);
         let attachments = s.attachments_for(&chat_key).to_vec();
@@ -145,140 +123,66 @@ impl Render for ComposerView {
             .harness_id
             .as_deref()
             .and_then(|hid| s.harnesses.iter().find(|h| h.id == hid))
-            .or_else(|| s.selected_harness())
-            .cloned();
-        let models = cur_h
-            .as_ref()
-            .map_or(&[][..], |h| s.cached_models_for_harness(&h.id));
+            .or_else(|| s.selected_harness());
+        let models = cur_h.map_or(&[][..], |h| s.cached_models_for_harness(&h.id));
         let (sel_model, sel_effort) = (sel.model_id.clone(), sel.effort.as_deref());
         let access_mode = s.effective_access_mode_for(&chat_key, false);
         let access_label = s.effective_access_label_for(&chat_key, self.plan_mode);
-        let access_modes = cur_h
-            .as_ref()
-            .map_or(&[][..], |h| h.access_modes.as_slice());
         let project = slot_project(s, self.slot);
         let repositories = slot_repositories(s, self.slot);
         let branch_name = project
             .as_ref()
             .and_then(|_| repositories.roots.first()?.branch.clone());
-        let device_name = s.local_device_name().to_owned();
-        let chat_prs = chat_id
-            .as_deref()
-            .and_then(|cid| s.chat_pull_requests.get(cid))
-            .map_or(&[][..], Vec::as_slice);
         let usage = chat_context_usage(s, &chat_key);
         let has_images = attachments.iter().any(|a| a.image_bytes.is_some());
         let composed = compose_prompt(draft.trim(), &attachments, &chips);
         let (vm, send_ok) = can_dispatch_composer(s, &chat_key, loaded, &composed, has_images);
-        let h_name = cur_h.as_ref().map_or("Harness", |h| h.name.as_str());
-        let h_brand = cur_h.as_ref().and_then(|h| h.brand);
-        let h_dot = brand_color(h_brand, &palette);
+        let has_content = !composed.trim().is_empty() || has_images;
+        let busy_send_name = (active_turn && has_content)
+            .then(|| self.busy_send_name(s, &chat_key, draft.trim(), &composed, cx));
+        let h_name = cur_h.map_or("Harness", |h| h.name.as_str());
         let (model_name, effort_label) =
             format_model_parts(models, sel_model.as_deref(), sel_effort);
-        let dictating = s.voice_state.dictating_chat_id.as_deref() == Some(chat_key.as_str());
-        let voice_metrics = if dictating {
-            s.voice_live_metrics()
-        } else {
-            Default::default()
+        let chosen_hid = cur_h.map(|h| h.id.as_str());
+        let shown_hid = self.browsing_harness_id.as_deref().or(chosen_hid);
+        let is_chosen = shown_hid == chosen_hid;
+        let ctx = ActivePopoverCtx {
+            view: self,
+            state: s,
+            app: cx,
+            draft: &draft,
+            chat_key: &chat_key,
+            slot_tag,
+            narrow,
+            harness: cur_h,
+            harness_name: h_name,
+            access_mode,
+            access_label: &access_label,
+            shown_harness_id: shown_hid,
+            is_chosen_harness: is_chosen,
+            selected_model_id: sel_model.as_deref().filter(|_| is_chosen),
+            selected_effort: sel_effort.filter(|_| is_chosen),
+            usage: &usage,
+            project: project.as_ref(),
+            repositories: &repositories,
+            chips: &chips,
         };
-        let (voice_partial, voice_stable_partial, voice_unstable_tail) = if dictating {
-            (
-                s.voice_state.partial_text.as_str(),
-                s.voice_state.stable_partial_text.as_str(),
-                s.voice_state.unstable_tail_text.as_str(),
-            )
-        } else {
-            ("", "", "")
-        };
-
-        let popover_el = self.active_popover.map(|kind| {
-            let browse_hid = self
-                .browsing_harness_id
-                .as_deref()
-                .or_else(|| cur_h.as_ref().map(|h| h.id.as_str()));
-            let browse_models = browse_hid.map_or(&[][..], |id| s.cached_models_for_harness(id));
-            let browsing_other = browse_hid != cur_h.as_ref().map(|h| h.id.as_str());
-            render_active_popover(
-                &ActivePopoverCtx {
-                    kind,
-                    draft: &draft,
-                    chat_key: &chat_key,
-                    slot_tag,
-                    narrow,
-                    harness_name: h_name,
-                    harness_brand: h_brand,
-                    harness_dot: h_dot,
-                    access_mode,
-                    access_label: &access_label,
-                    access_modes,
-                    confirm_full_access: self.confirm_full_access,
-                    plan_mode: self.plan_mode,
-                    harnesses: &s.harnesses,
-                    disabled_harnesses: &s.disabled_harnesses,
-                    selected_harness_id: browse_hid,
-                    models: browse_models,
-                    most_model_rows: most_model_rows(s, browse_hid),
-                    is_chosen_harness: !browsing_other,
-                    models_loading: browse_hid
-                        .is_some_and(|id| s.models_fetch_tasks.contains_key(id)),
-                    selected_model_id: if browsing_other {
-                        None
-                    } else {
-                        sel_model.as_deref()
-                    },
-                    selected_effort: if browsing_other { None } else { sel_effort },
-                    starred_models: &s.starred_models,
-                    model_flyout: self.model_flyout,
-                    flyout_from_hover: self.flyout_from_hover,
-                    slash_commands: &self.cached_slash_commands,
-                    slash_scroll: &self.slash_scroll,
-                    mention_files: &self.mention_files,
-                    mention_loading: self.mention_loading,
-                    inline_selected_idx: self.inline_selected_idx,
-                    usage: &usage,
-                    device_prefs: &s.device_prefs,
-                    projects: &s.projects,
-                    active_project: s
-                        .active_project
-                        .as_ref()
-                        .filter(|p| project.as_ref().is_some_and(|slot| slot.id == p.id)),
-                    active_project_id: project.as_ref().map(|p| p.id.as_str()),
-                    is_projectless: project.is_none(),
-                    project_filter: &project_filter,
-                    branch_filter: &branch_filter,
-                    branch_list: self.branch_list.as_ref(),
-                    branch_loading: self.branch_loading,
-                    creating_branch: self.creating_branch,
-                    repositories: &repositories,
-                    chat_prs,
-                    chips: &chips,
-                    carried_editor: self.carried_editor.as_ref(),
-                },
-                &self.project_filter_input,
-                &self.branch_filter_input,
-                &self.new_branch_input,
-                &palette,
-                &self.state,
-                &this_ent,
-            )
-        });
+        let pop_kind = self.active_popover;
+        let popover_el = pop_kind
+            .filter(|kind| *kind != ComposerPopover::Project || !self.project_anchor_hero)
+            .map(|kind| render_active_popover(kind, &ctx, &palette, &this_ent));
         let pill = render_composer_pill(
             &PillProps {
-                slot_tag,
+                view: self,
+                workbench: s,
                 chat_key: &chat_key,
                 narrow,
-                active_popover: self.active_popover,
-                focused: self.focused,
-                plan_mode: self.plan_mode,
                 active_turn,
                 dictating,
                 dictate_label: with_keys("Dictate", &ToggleDictation, cx),
-                voice_metrics,
                 draft_text: &draft,
-                voice_partial_text: voice_partial,
-                voice_stable_partial_text: voice_stable_partial,
-                voice_unstable_tail_text: voice_unstable_tail,
-                has_content: !composed.trim().is_empty() || has_images,
+                has_content,
+                busy_send_name,
                 send_ok,
                 disabled_reason: vm.disabled_reason,
                 harness_status: (!matches!(
@@ -286,48 +190,32 @@ impl Render for ComposerView {
                     "Ready" | "Test simulator" | "Idle" | "Live" | "Closed"
                 ))
                 .then_some(vm.harness_status),
-                harness_name: h_name,
-                harness_id: cur_h
-                    .as_ref()
-                    .and_then(|h| h.binding_id.as_deref().or(Some(h.id.as_str()))),
-                harness_brand: h_brand,
-                harness_dot: h_dot,
+                harness: cur_h,
                 model_name,
                 effort_label,
                 context_pct: usage.pct(),
                 attachments: &attachments,
                 chips: &chips,
-                workbench: s,
-                carried_load: s.carried_load().filter(|_| starts_thread),
             },
-            &self.textarea,
-            &self.state,
             &this_ent,
             &palette,
         );
         let footer = render_composer_footer(
             &FooterProps {
-                slot_tag,
+                view: self,
                 narrow,
                 split_active,
-                device_name: &device_name,
-                has_project: project.is_some(),
-                project_name: project
-                    .as_ref()
-                    .map_or("Choose project", |p| p.name.as_str()),
+                project: project.as_ref(),
                 branch_name: branch_name.as_deref(),
                 access_mode: s.effective_access_mode_for(&chat_key, self.plan_mode),
                 access_label: &access_label,
                 active_turn,
-                active_popover: self.active_popover,
             },
             &this_ent,
             &palette,
+            cx,
         );
 
-        let pop_kind = self.active_popover;
-        let popover_el = popover_el
-            .filter(|_| pop_kind != Some(ComposerPopover::Project) || !self.project_anchor_hero);
         let from_footer = opens_from_footer(pop_kind);
         let edge = if from_footer {
             footer_menu_edge(pop_kind, self.slot, s, window)
@@ -343,10 +231,9 @@ impl Render for ComposerView {
         } else {
             with_menu_keys(edge, &self.menu_focus)
         };
-        let outdated_prompt = cur_h.as_ref().and_then(outdated_harness_prompt_for);
-        let harness = cur_h.as_ref();
+        let outdated_prompt = cur_h.and_then(outdated_harness_prompt_for);
         let send_error =
-            render_send_error_banner(s, harness, &chat_key, slot_tag, &self.state, &palette);
+            render_send_error_banner(s, cur_h, &chat_key, slot_tag, &self.state, &palette);
         let access_notice = self
             .access_change_notice
             .clone()

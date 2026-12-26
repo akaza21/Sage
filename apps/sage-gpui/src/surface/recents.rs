@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -16,7 +17,7 @@ use super::row_list::{ListPage, RowList};
 use super::row_parts::selectable_row;
 use super::thread_menu::{MENU_W, open_in_agent, thread_menu, toggle_pin};
 use super::threads::Inputs;
-use super::threads::details::ThreadDetails;
+use super::threads::details::{ThreadDetails, refresh_details};
 use super::threads::table::{TableThread, thread_title};
 use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
 use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
@@ -35,7 +36,7 @@ pub(super) struct RecentsPage {
     opened: Option<Vec<String>>,
     opened_error: Option<String>,
     load_opened: Option<Task<()>>,
-    details: HashMap<String, ThreadDetails>,
+    details: HashMap<String, Rc<ThreadDetails>>,
     drawn_from: Option<(Inputs, u64)>,
     list: RowList,
     loading: DelayedLoadTracker,
@@ -97,22 +98,7 @@ impl RecentsPage {
             );
         });
         let state = self.state.read(cx);
-        let mut changed = false;
-        self.details
-            .retain(|id, _| threads.iter().any(|row| row.thread.thread_id == *id));
-        for row in &threads {
-            let id = &row.thread.thread_id;
-            if let Some(summary) = state.thread_summary(id)
-                && self
-                    .details
-                    .get(id)
-                    .is_none_or(|known| !Arc::ptr_eq(&known.summary, summary))
-            {
-                self.details
-                    .insert(id.clone(), ThreadDetails::new(summary.clone()));
-                changed = true;
-            }
-        }
+        let changed = refresh_details(&mut self.details, &threads, |_| false, state);
         let list = state.thread_list();
         let loading = (!list.loaded() && list.error().is_none()) || self.load_opened.is_some();
         let current = self.drawn_from.as_ref().is_some_and(|(inputs, revision)| {

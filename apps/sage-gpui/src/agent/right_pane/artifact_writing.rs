@@ -1,8 +1,4 @@
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    ScrollHandle, StatefulInteractiveElement as _, Styled as _, div, px,
-};
-use gpui_component::scroll::ScrollableElement as _;
+use gpui::{AnyElement, IntoElement as _, Pixels, ScrollHandle, px};
 use sage_acp_core::UnsavedArtifact;
 use sage_core::artifacts::ArtifactKind;
 
@@ -15,40 +11,65 @@ use super::artifact_catalog::kind_and_lang;
 use super::artifact_model::{ArtifactOrigin, is_media, markdown_fence_for};
 use super::artifacts::ChatArtifact;
 
-const MAX_SHOWN_BYTES: usize = 64 * 1024;
+const MAX_CODE_BYTES: usize = 64 * 1024;
 const NEAR_END: Pixels = px(24.0);
+const UNSAVED: &str = "unsaved-";
 
 #[derive(Default)]
-pub(super) struct WritingView {
-    artifact_id: Option<String>,
-    scroll: ScrollHandle,
+pub(super) struct ArtifactReading {
+    newest_unsaved: Option<String>,
+    artifact_id: String,
+    pub(super) text_id: String,
+    pub(super) scroll: ScrollHandle,
     end: Pixels,
+    shows_unsaved: bool,
+    is_patch: bool,
 }
 
-impl WritingView {
-    pub(super) fn follow(&mut self, artifact_id: Option<String>) -> Option<String> {
-        if self.artifact_id == artifact_id {
+impl ArtifactReading {
+    pub(super) fn follow(&mut self, newest_unsaved: Option<String>) -> Option<String> {
+        if self.newest_unsaved == newest_unsaved {
             return None;
         }
-        *self = Self {
-            artifact_id,
-            ..Self::default()
-        };
-        self.artifact_id.clone()
+        self.newest_unsaved = newest_unsaved;
+        self.newest_unsaved.clone()
     }
 
-    fn keep_end_in_view(&mut self) {
+    pub(super) fn saved_as(&mut self, artifact_id: &str) {
+        if self.artifact_id.starts_with(UNSAVED) {
+            artifact_id.clone_into(&mut self.artifact_id);
+        }
+    }
+
+    pub(super) fn open(&mut self, artifact_id: &str) {
+        if self.artifact_id != artifact_id {
+            *self = Self {
+                newest_unsaved: self.newest_unsaved.take(),
+                artifact_id: artifact_id.to_owned(),
+                text_id: format!("rp-art-text-{artifact_id}"),
+                ..Self::default()
+            };
+        }
+    }
+
+    pub(super) fn show_unsaved(&mut self, is_patch: bool) {
+        (self.shows_unsaved, self.is_patch) = (true, is_patch);
         let (top, end) = (self.scroll.offset().y, -self.scroll.max_offset().y);
-        if top <= self.end.max(end) + NEAR_END {
+        if !is_patch && top <= self.end.max(end) + NEAR_END {
             self.scroll.scroll_to_bottom();
         }
         self.end = end;
+    }
+
+    pub(super) fn keeps_code_until(&mut self, page_is_drawn: bool) -> bool {
+        self.shows_unsaved &= !page_is_drawn;
+        self.shows_unsaved
     }
 }
 
 pub(super) fn unsaved_id(unsaved: &UnsavedArtifact) -> String {
     let id = unsaved.artifact_id.clone();
-    id.unwrap_or_else(|| format!("unsaved-{}", unsaved.tool_call_id))
+    id.unwrap_or_else(|| format!("{UNSAVED}{}", unsaved.tool_call_id))
 }
 
 pub(super) fn show_unsaved(
@@ -84,7 +105,7 @@ pub(super) fn show_unsaved(
             markdown: artifact.content.clone(),
             version: 1,
             version_count: 1,
-            summary: None,
+            summary: artifact.title.clone(),
             from_db: false,
             origin,
             origin_turn: None,
@@ -95,7 +116,7 @@ pub(super) fn show_unsaved(
 }
 
 fn last_lines(text: &str) -> &str {
-    let start = text.len().saturating_sub(MAX_SHOWN_BYTES);
+    let start = text.len().saturating_sub(MAX_CODE_BYTES);
     let line_end = text.as_bytes()[start..].iter().position(|b| *b == b'\n');
     match line_end {
         Some(at) if start > 0 => &text[start + at + 1..],
@@ -103,51 +124,25 @@ fn last_lines(text: &str) -> &str {
     }
 }
 
-pub(super) fn render_writing_body(
-    pane: &mut AgentRightPane,
+pub(super) fn render_unsaved_text(
+    pane: &AgentRightPane,
     sel: &ChatArtifact,
-    is_patch: bool,
     p: &SagePalette,
 ) -> AnyElement {
-    let text = if is_patch {
+    if is_media(sel.kind) {
+        return words(13.0, p.text_muted, "It shows here when it is finished.").into_any_element();
+    }
+    let text = if pane.reading.is_patch {
         &sel.markdown
     } else {
-        pane.writing.keep_end_in_view();
         last_lines(&sel.markdown)
     };
-    let shown = if sel.kind == "Markdown" {
-        text.to_owned()
-    } else {
-        let fence = markdown_fence_for(text);
-        format!("{fence}{}\n{text}\n{fence}", sel.lang)
-    };
-    let body = if is_media(sel.kind) {
-        words(13.0, p.text_muted, "It shows here when it is finished.").into_any_element()
-    } else {
-        SelectableMarkdown::new(
-            format!("rp-art-writing-{}", sel.id),
-            shown,
-            SelectionScope::ArtifactPane,
-        )
-        .state(pane.state.clone())
-        .into_any_element()
-    };
-    let scroller = div()
-        .id("rp-artifact-writing")
-        .debug_selector(|| "rp-artifact-writing".into())
-        .size_full()
-        .p(px(14.0))
-        .text_size(px(13.5))
-        .line_height(px(22.0))
-        .text_color(p.text_primary)
-        .overflow_y_scroll()
-        .track_scroll(&pane.writing.scroll)
-        .child(body);
-    div()
-        .flex_1()
-        .min_h_0()
-        .relative()
-        .child(scroller)
-        .vertical_scrollbar(&pane.writing.scroll)
-        .into_any_element()
+    let code = format!("{}{}\n{text}", markdown_fence_for(text), sel.lang);
+    SelectableMarkdown::new(
+        pane.reading.text_id.clone(),
+        code,
+        SelectionScope::ArtifactPane,
+    )
+    .state(pane.state.clone())
+    .into_any_element()
 }

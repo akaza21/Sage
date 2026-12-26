@@ -111,6 +111,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Thread search no longer says "Nothing matches" for a thread that exists. It waits while an earlier search still reads, says when it is still searching, and reads a very large history to the end.
+- Thread search finds a phrase that stands in tens of thousands of messages at once. Before, it could search for half a minute and then say that not every thread could be searched.
+- While an agent works, the button at the message box says `Send` when the agent reads the message at once, as Claude Code, Codex, and Pi do, `Queue` when it waits for the end of the answer, and `Run` for one of Sage's own commands. Its tooltip also says when the message answers a question or declines an open request. The notice after a comment on a change or an artifact says the same. Before, both always said that the message was queued.
+- A message that waits behind a declined request goes out when the answer ends. Before, it could stay in the queue until you pressed `Send now`, mostly with Antigravity.
+- The Artifacts list in Overview keeps every artifact while a chat gets longer. Before, a diagram or an edited file left the list about twenty messages later, or sooner in long answers, until you opened the chat again.
+- The bar that asks what to restore before you undo several messages takes more lines when the chat is narrow. Before, its left end was cut off.
+- Files in the right pane of a project with Git shows a new file by itself. Before, it showed only after `Refresh workspace tree`. A list filtered by name works as before.
 - Text you select on a web page, and the title of a page, reach the agent as quoted, untrusted page data, like marked page elements. Before, the agent could take them for your own words.
 - Overview: a finished background task shows `done`, `failed` or `stopped` instead of a long text over the edge, and a command of several lines stays on one line. `Tasks` does not say `Stopped` or offer `Proceed` while subagents still work, and `Proceed` stays after turns that the agent starts itself.
 - Usage: an older session no longer replaces newer numbers and rows of Claude's usage. When an agent works but sent no usage, its card says so and no longer claims that you must sign in. The note about a usage limit goes away within a minute after the limit has reset.
@@ -118,7 +125,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
 - A chat with a large diagram opens at once, and `Rendering diagram…` stands in its place until it is drawn. Before, the whole window stood still while the diagram was measured, and the chat looked empty. The text you read stays where it is when the diagram arrives. Saving a diagram as SVG no longer stops the window either.
 - `Open in Agent` on Now and in Peek opens the fork or side thread whose answer or question is shown. Before, it opened the main chat of the thread.
-- A reply typed on Now or in Peek goes to the fork or side thread whose answer is shown, and a line under the box names that chat. If the card changes to another chat while you type, the reply still goes to the chat you started it for. Before, every reply went to the main chat of the thread.
+- A reply typed on Now or in Peek goes to the fork or side thread whose answer is shown, and a line under the box names that chat. If the card changes to another chat while you type, the reply still goes to the chat you started it for, and screen readers read out that chat as the name of the box on Now. Before, every reply went to the main chat of the thread.
 - In Projects and Threads, `Shift+F10` opens the menu of the first row when none is chosen yet. Before, it did nothing until an arrow key chose a row.
 - After a click on Refresh in Files, `Tab` goes on from there. Before, it could start at the top left of the window.
 - A large diagram can be saved as SVG. Before, Sage refused its own drawing with `SVG diagram exceeds the 32 KiB input limit`. Saving a diagram that is on screen, or opening it full size, takes the finished drawing instead of working it out again.

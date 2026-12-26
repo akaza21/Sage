@@ -1,8 +1,7 @@
 //! `Artifacts` and `Referenced Threads` sections for `Overview`.
 
 use gpui::{
-    Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, px,
+    Entity, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, px,
 };
 use gpui_component::IconName;
 use gpui_kit_assets::IconName as AssetIcon;
@@ -28,7 +27,6 @@ pub(super) fn render_artifacts_section(
     let rows = artifacts.iter().enumerate().map(|(idx, row)| {
         let artifact_id = row.artifact_id.clone();
         link_row(format!("ov-art-{idx}"), row.label.clone(), 25.0, palette)
-            .debug_selector(move || format!("ov-art-{idx}"))
             .on_click(picks(state, move |state, _, cx| {
                 let artifact = PendingArtifactFocus::Id(artifact_id.clone());
                 state.open_artifact_in_right_pane(Some(artifact), cx);
@@ -39,7 +37,6 @@ pub(super) fn render_artifacts_section(
     let all = (total_count > artifacts.len()).then(|| {
         let label = format!("Browse all {total_count}");
         link_row("ov-art-all", label.clone(), 25.0, palette)
-            .debug_selector(|| "ov-art-all".to_owned())
             .on_click(picks(state, |state, _, cx| {
                 state.open_artifact_in_right_pane(Some(PendingArtifactFocus::All), cx);
             }))

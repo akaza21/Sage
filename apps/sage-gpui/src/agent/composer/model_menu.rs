@@ -17,13 +17,13 @@ use super::model_flyouts::{
 };
 use super::model_menu_parts::{
     RowMark, cap_effort, model_menu_row, on_enter, opens_more, render_effort_bar,
-    render_manage_bar, render_model_empty_state,
+    render_manage_bar, render_model_empty_state, text_when,
 };
 use super::popovers::ActivePopoverCtx;
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::picks;
+use crate::ui::{picks, words};
 
 const MOST_USED_CAP: usize = 3;
 const MORE_MODELS_CAP: usize = 4;
@@ -37,7 +37,7 @@ const HEADING_PX: f32 = 38.0;
 const MODEL_ROW_PX: f32 = 31.0;
 const EFFORT_PX: f32 = 43.0;
 
-pub(super) fn most_model_rows(state: &WorkbenchState, open_harness_id: Option<&str>) -> usize {
+fn most_model_rows(state: &WorkbenchState, open_harness_id: Option<&str>) -> usize {
     composer_bar_harnesses(&state.harnesses, &state.disabled_harnesses, open_harness_id)
         .iter()
         .map(|h| state.cached_models_for_harness(&h.id).len())
@@ -50,33 +50,35 @@ pub(super) fn render_model_popover(
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let slot_tag = ctx.slot_tag;
+    let (view, s, slot_tag) = (ctx.view, ctx.state, ctx.slot_tag);
     let harness_bar = render_harness_bar(ctx, palette, composer);
 
-    let hid_cur = ctx.selected_harness_id.unwrap_or("");
-    let selected_harness = ctx.harnesses.iter().find(|h| h.id == hid_cur);
+    let hid_cur = ctx.shown_harness_id.unwrap_or("");
+    let selected_harness = s.harnesses.iter().find(|h| h.id == hid_cur);
+    let models = s.cached_models_for_harness(hid_cur);
+    let launched = ModelOption::launched(models, ctx.selected_model_id);
     let is_not_installed = selected_harness.is_some_and(|h| h.install_state == "notInstalled");
     let harness_full = selected_harness
         .map(|h| h.name.as_str())
         .unwrap_or("Harness");
-    let effective_model_id = ModelOption::launched(ctx.models, ctx.selected_model_id)
+    let effective_model_id = launched
         .map(|m| m.id.as_str())
         .or(ctx.selected_model_id)
         .filter(|_| ctx.is_chosen_harness);
-    let close_flyout_on_hover = !ctx.narrow && ctx.flyout_from_hover;
+    let close_flyout_on_hover = !ctx.narrow && view.flyout_from_hover;
 
     let mut ranked: Vec<&ModelOption> = if is_not_installed {
         Vec::new()
     } else {
-        ctx.models.iter().collect()
+        models.iter().collect()
     };
     ranked.sort_by_key(|m| {
-        let is_starred = ctx.starred_models.contains(&format!("{hid_cur}:{}", m.id));
+        let is_starred = s.starred_models.contains(&format!("{hid_cur}:{}", m.id));
         (!m.is_default.unwrap_or(false), !is_starred)
     });
     let most_end = ranked.len().min(MOST_USED_CAP);
     let more_end = ranked.len().min(most_end + MORE_MODELS_CAP);
-    let effort_levels = ModelOption::launched(ctx.models, ctx.selected_model_id)
+    let effort_levels = launched
         .filter(|_| !is_not_installed)
         .and_then(|m| m.effort_levels.clone())
         .unwrap_or_default();
@@ -89,28 +91,29 @@ pub(super) fn render_model_popover(
         effort_levels: &effort_levels,
     };
     let more_open = !shown.more.is_empty()
-        && matches!(ctx.model_flyout, ModelFlyout::More | ModelFlyout::Older);
-    let older_open = !shown.older.is_empty() && ctx.model_flyout == ModelFlyout::Older;
+        && matches!(view.model_flyout, ModelFlyout::More | ModelFlyout::Older);
+    let older_open = !shown.older.is_empty() && view.model_flyout == ModelFlyout::Older;
 
     let effort_px = if is_not_installed { EFFORT_PX } else { 0.0 };
     let mut models_sec = v_flex().p(px(6.0)).gap(px(1.0)).min_h(px(HEADING_PX
-        + ctx.most_model_rows as f32 * MODEL_ROW_PX
+        + most_model_rows(s, ctx.shown_harness_id) as f32 * MODEL_ROW_PX
         + effort_px));
     if !is_not_installed {
         models_sec = models_sec.child(
-            div()
-                .px(px(8.0))
-                .h(px(26.0))
-                .py(px(4.0))
-                .text_size(px(11.0))
-                .text_color(palette.text_dim)
-                .child(format!("{harness_full} · most used")),
+            words(
+                11.0,
+                palette.text_dim,
+                format!("{harness_full} · most used"),
+            )
+            .px(px(8.0))
+            .h(px(26.0))
+            .py(px(4.0)),
         );
     }
     if shown.most.is_empty() {
         models_sec = models_sec.child(render_model_empty_state(
             selected_harness,
-            ctx.models_loading,
+            s.models_fetch_tasks.contains_key(hid_cur),
             slot_tag,
             (!ctx.is_chosen_harness).then_some(ctx.chat_key),
             palette,
@@ -127,11 +130,7 @@ pub(super) fn render_model_popover(
     }));
     if !shown.more.is_empty() {
         let more_id = format!("m-more-btn-{slot_tag}");
-        let color = if more_open {
-            palette.text_primary
-        } else {
-            palette.text_body
-        };
+        let color = text_when(more_open, palette);
         let mark = RowMark::Dot.when(shown.has_selected(&ranked[most_end..]));
         models_sec = models_sec.child(
             model_menu_row(
@@ -165,7 +164,7 @@ pub(super) fn render_model_popover(
     }
 
     let supports_effort = !effort_levels.is_empty();
-    let effort_open = ctx.model_flyout == ModelFlyout::Effort && supports_effort;
+    let effort_open = view.model_flyout == ModelFlyout::Effort && supports_effort;
     let effort_label = if supports_effort {
         ctx.selected_effort
             .filter(|e| !e.is_empty())

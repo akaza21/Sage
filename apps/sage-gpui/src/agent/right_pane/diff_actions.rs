@@ -71,12 +71,7 @@ impl AgentRightPane {
                     .get(cid)
                     .is_some_and(|loaded| loaded.view.cancellable_turn_id.is_some())
             {
-                if s.queue_prompt(cid, trimmed, cx) {
-                    s.push_toast("Queued message for active chat.", false);
-                    cx.notify();
-                    return true;
-                }
-                return false;
+                return s.queue_comment(cid, trimmed, "message", cx);
             }
             s.dispatch_prompt_to_chat(chat_id, trimmed, false, cx)
                 .is_ok()

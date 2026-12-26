@@ -31,7 +31,7 @@ use super::artifact_model::{
 };
 use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{ArtifactHeader, pane_bounds_tracker, render_artifact_header};
-use super::artifact_writing::render_writing_body;
+use super::artifact_writing::render_unsaved_text;
 use super::artifacts::ChatArtifact;
 use super::{AgentRightPane, empty_state};
 
@@ -63,7 +63,9 @@ pub(super) fn render_artifacts(
         .active_chat_id
         .clone()
         .unwrap_or_default();
+    pane.reading.open(&sel.id);
     if let ArtifactOrigin::Writing { is_patch } = sel.origin {
+        pane.reading.show_unsaved(is_patch);
         pane.drop_html_live_capturing_thumb(cx);
         let header = ArtifactHeader::new(pane, sel, &chat_id, sel.version);
         return v_flex()
@@ -73,7 +75,14 @@ pub(super) fn render_artifacts(
                 pane, &artifacts, &sel.id, &chat_id, p, cx,
             ))
             .child(render_artifact_header(pane, sel, &header, p, cx))
-            .child(render_writing_body(pane, sel, is_patch, p))
+            .child(render_preview_mode(
+                pane,
+                sel,
+                sel.version,
+                &sel.markdown,
+                p,
+                cx,
+            ))
             .into_any_element();
     }
     let draft = pane.artifact_editor.draft_for(&chat_id, &sel.id);
@@ -130,7 +139,19 @@ pub(super) fn render_artifacts(
                 None => Err("Sandboxed preview is not running."),
             };
             let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p, cx);
-            with_selection_layer(pane, sel, active_version, html, p, cx)
+            let is_drawn = live.map_or(true, |preview| preview.shows_page(cx));
+            let code = pane.reading.keeps_code_until(is_drawn).then(|| {
+                let text = render_unsaved_text(pane, sel, p);
+                let code = render_reading(pane, text, None, p);
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(p.window)
+                    .child(code)
+            });
+            let page = div().size_full().relative().child(html).children(code);
+            with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
         }
         ArtifactViewMode::Preview => render_preview_mode(pane, sel, active_version, current, p, cx),
         ArtifactViewMode::Code => render_code_mode(pane, current, is_dirty, comments, p, cx),
@@ -231,35 +252,63 @@ fn render_preview_mode(
             cx.notify();
         });
     });
-    let scroller = v_flex()
-        .id("rp-artifact-preview")
-        .debug_selector(|| "rp-artifact-preview".into())
-        .size_full()
-        .p(px(14.0))
-        .gap(px(12.0))
-        .text_size(px(13.5))
-        .line_height(px(22.0))
-        .text_color(p.text_primary)
-        .overflow_y_scrollbar()
-        .child(render_artifact_body(
+    let is_unsaved = matches!(sel.origin, ArtifactOrigin::Writing { .. });
+    let body = if is_unsaved && sel.kind != "Markdown" {
+        render_unsaved_text(pane, sel, p)
+    } else {
+        render_artifact_body(
             sel,
+            &pane.reading.text_id,
             current,
             pane.artifact_annotation_marks(&sel.id, cx),
             pane.state.clone(),
             on_selection.clone(),
             p,
-        ))
+        )
+    };
+    if is_unsaved {
+        let reading = render_reading(pane, body, None, p);
+        return div()
+            .debug_selector(|| "rp-artifact-writing".into())
+            .flex_1()
+            .min_h_0()
+            .child(reading)
+            .into_any_element();
+    }
+    let body = v_flex()
+        .gap(px(12.0))
+        .child(body)
         .when(!is_media(sel.kind), |body| {
             body.child(render_reference_button(p, cx))
         });
-    let scoped = pane_scope_container(
-        "rp-artifact-preview-scope",
-        SelectionScope::ArtifactPane,
-        Some(on_selection),
-    )
-    .size_full()
-    .child(scroller);
-    with_selection_layer(pane, sel, active_version, scoped.into_any_element(), p, cx)
+    let reading = render_reading(pane, body.into_any_element(), Some(on_selection), p);
+    with_selection_layer(pane, sel, active_version, reading, p, cx)
+}
+
+fn render_reading(
+    pane: &AgentRightPane,
+    body: AnyElement,
+    on_selection: Option<SelectionCaptureCallback>,
+    p: &SagePalette,
+) -> AnyElement {
+    let scroller = div()
+        .id("rp-artifact-preview")
+        .debug_selector(|| "rp-artifact-preview".into())
+        .size_full()
+        .p(px(14.0))
+        .text_size(px(13.5))
+        .line_height(px(22.0))
+        .text_color(p.text_primary)
+        .overflow_y_scroll()
+        .track_scroll(&pane.reading.scroll)
+        .child(body);
+    let scope = SelectionScope::ArtifactPane;
+    pane_scope_container("rp-artifact-preview-scope", scope, on_selection)
+        .size_full()
+        .relative()
+        .child(scroller)
+        .vertical_scrollbar(&pane.reading.scroll)
+        .into_any_element()
 }
 
 fn render_code_mode(

@@ -1,44 +1,47 @@
 //! Async Git branch listing, checkout, and creation handlers for `ComposerView`.
 
-use gpui::{Context, Window};
+use gpui::{AppContext as _, Context, Entity, Window};
+use gpui_component::input::InputState;
+use sage_git::public_error;
 
 use super::ComposerView;
 use super::target::{slot_project, slot_repositories};
+use crate::runtime::BackendRuntime;
 use crate::ui::toast;
+
+pub(super) fn start_typing(
+    input: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut Context<ComposerView>,
+) {
+    input.update(cx, |input, cx| {
+        input.set_value("", window, cx);
+        input.focus(window, cx);
+    });
+}
 
 impl ComposerView {
     pub(super) fn open_branch_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.creating_branch = false;
-        self.branch_filter_input.update(cx, |inp, cx| {
-            inp.set_value("", window, cx);
-            inp.focus(window, cx);
-        });
-        let (pid, rid, rt) = {
-            let s = self.state.read(cx);
-            (
-                slot_project(s, self.slot).map(|project| project.id),
-                slot_repositories(s, self.slot)
-                    .roots
-                    .first()
-                    .map(|r| r.root_id.clone()),
-                s.runtime.clone(),
-            )
-        };
-        let (Some(pid), Some(rid)) = (pid, rid) else {
+        start_typing(&self.branch_filter_input, window, cx);
+        let s = self.state.read(cx);
+        let project = slot_project(s, self.slot);
+        let root = slot_repositories(s, self.slot).roots.first().cloned();
+        let (Some(project), Some(root)) = (project, root) else {
             self.branch_list = None;
             self.branch_loading = false;
             return;
         };
+        let runtime = s.runtime.clone();
+        let listed =
+            cx.background_spawn(async move { runtime.git_branches(&project.id, &root.root_id) });
         self.branch_loading = true;
         self.branch_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { rt.git_branches(&pid, &rid) })
-                .await;
+            let listed = listed.await;
             let _ = this.update(cx, |c, cx| {
                 c.branch_loading = false;
                 c.branch_task = None;
-                match res {
+                match listed {
                     Ok(list) => c.branch_list = Some(list),
                     Err(err) => {
                         let msg = format!("Failed to list branches: {}", err.public_message());
@@ -52,10 +55,7 @@ impl ComposerView {
 
     pub(super) fn begin_create_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.creating_branch = true;
-        self.new_branch_input.update(cx, |inp, cx| {
-            inp.set_value("", window, cx);
-            inp.focus(window, cx);
-        });
+        start_typing(&self.new_branch_input, window, cx);
         cx.notify();
     }
 
@@ -66,39 +66,12 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (pid, rt) = {
-            let s = self.state.read(cx);
-            (
-                slot_project(s, self.slot).map(|project| project.id),
-                s.runtime.clone(),
-            )
+        let done = format!("Switched to branch {branch}");
+        let switch = move |runtime: &BackendRuntime, project: &str| {
+            let switched = runtime.git_checkout_branch(project, &root_id, &branch);
+            switched.map_err(|err| format!("Checkout failed: {}", public_error::checkout(&err)))
         };
-        let Some(pid) = pid else {
-            return;
-        };
-        self.close_popover(window, cx);
-        let br_label = branch.clone();
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { rt.git_checkout_branch(&pid, &root_id, &branch) })
-                .await;
-            let _ = this.update(cx, |c, cx| {
-                c.branch_list = None;
-                c.state.update(cx, |s, cx| match res {
-                    Ok(()) => {
-                        s.push_toast(format!("Switched to branch {br_label}"), false);
-                        cx.notify();
-                    }
-                    Err(err) => {
-                        let reason = sage_git::public_error::checkout(&err);
-                        s.push_toast(format!("Checkout failed: {reason}"), true);
-                        cx.notify();
-                    }
-                });
-            });
-        })
-        .detach();
+        self.change_branch(done, switch, window, cx);
     }
 
     pub(super) fn submit_create_branch(
@@ -111,37 +84,40 @@ impl ComposerView {
         if name.is_empty() {
             return;
         }
-        let (pid, rt) = {
-            let s = self.state.read(cx);
-            (
-                slot_project(s, self.slot).map(|project| project.id),
-                s.runtime.clone(),
-            )
+        let done = format!("Created and switched to {name}");
+        let create = move |runtime: &BackendRuntime, project: &str| {
+            let created = runtime.git_create_branch(project, &root_id, &name, None);
+            created.map_err(|err| {
+                format!(
+                    "Create branch failed: {}",
+                    public_error::create_branch(&err)
+                )
+            })
         };
-        let Some(pid) = pid else {
+        self.change_branch(done, create, window, cx);
+    }
+
+    fn change_branch(
+        &mut self,
+        done: String,
+        change: impl FnOnce(&BackendRuntime, &str) -> Result<(), String> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let s = self.state.read(cx);
+        let Some(project) = slot_project(s, self.slot) else {
             return;
         };
+        let runtime = s.runtime.clone();
         self.creating_branch = false;
         self.close_popover(window, cx);
-        let br_label = name.clone();
+        let changed = cx.background_spawn(async move { change(&runtime, &project.id) });
         cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { rt.git_create_branch(&pid, &root_id, &name, None) })
-                .await;
+            let changed = changed.await;
             let _ = this.update(cx, |c, cx| {
                 c.branch_list = None;
-                c.state.update(cx, |s, cx| match res {
-                    Ok(()) => {
-                        s.push_toast(format!("Created and switched to {br_label}"), false);
-                        cx.notify();
-                    }
-                    Err(err) => {
-                        let reason = sage_git::public_error::create_branch(&err);
-                        s.push_toast(format!("Create branch failed: {reason}"), true);
-                        cx.notify();
-                    }
-                });
+                let failed = changed.is_err();
+                toast(&c.state, changed.err().unwrap_or(done), failed, cx);
             });
         })
         .detach();
