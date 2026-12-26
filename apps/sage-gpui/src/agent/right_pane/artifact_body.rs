@@ -8,8 +8,8 @@ use gpui_component::input::Input;
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::agent::chat_pane::selectable_md::{
-    AnnotationMarks, SelectableMarkdown, SelectionCaptureCallback, SelectionScope, count_quote,
-    slice_marks_for_segment,
+    AnnotationMarks, SelectableMarkdown, SelectionCaptureCallback, SelectionScope, marks_in_parts,
+    places_in_parts,
 };
 use crate::mermaid::viewers::{ArtifactFile, ArtifactViewerKind};
 use crate::mermaid::{
@@ -102,37 +102,38 @@ fn render_markdown_artifact_body(
         return text(id, current.to_owned(), on_selection, marks).into_any_element();
     };
     let prose = segments.iter().filter_map(|segment| match segment {
-        MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => Some([md.as_str(), "\n"]),
+        MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => Some(md.clone()),
         _ => None,
     });
-    let all_prose: Rc<str> = Rc::from(prose.flatten().collect::<String>());
-    let mut prefix_end = 0;
-    let mut seen_before = vec![0usize; marks.marks.len()];
-    let children = segments.into_iter().enumerate().map(|(idx, segment)| {
-        let keeps_lines = matches!(segment, MarkdownSegment::Drawing(_));
-        let (tag, source, is_svg) = match segment {
-            MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
-                let marks = slice_marks_for_segment(&marks, &md, &mut seen_before);
-                let (all_prose, before_end) = (Rc::clone(&all_prose), prefix_end);
-                prefix_end += md.len() + 1;
-                let report = on_selection.clone();
-                let on_selection: SelectionCaptureCallback = Rc::new(move |mut cap, w, cx| {
-                    if let Some(c) = cap.as_mut() {
-                        let before = count_quote(&all_prose[..before_end], &c.selected_text);
-                        c.occurrence = Some(c.occurrence.unwrap_or(0) + before);
-                    }
-                    report(cap, w, cx);
-                });
-                return text(format!("{id}-p{idx}"), md, on_selection, marks)
-                    .keep_lines(keeps_lines)
-                    .into_any_element();
-            }
-            MarkdownSegment::Mermaid(source) => ("m", source, false),
-            MarkdownSegment::Svg(source) => ("s", source, true),
-        };
-        let id = format!("{id}-{tag}{idx}");
-        render_diagram_canvas(id, &source, is_svg, &sel.title, state.clone(), p)
-    });
+    let parts: Rc<[String]> = prose.collect();
+    let mut marks_of = marks_in_parts(&marks, &parts).into_iter().enumerate();
+    let children = segments
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, segment)| {
+            let keeps_lines = matches!(segment, MarkdownSegment::Drawing(_));
+            let (tag, source, is_svg) = match segment {
+                MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
+                    let (part, marks) = marks_of.next()?;
+                    let (parts, report) = (Rc::clone(&parts), on_selection.clone());
+                    let on_selection: SelectionCaptureCallback = Rc::new(move |mut cap, w, cx| {
+                        if let Some(c) = cap.as_mut() {
+                            let place = (part, c.occurrence.unwrap_or(0));
+                            let mut places = places_in_parts(&parts, &c.selected_text).into_iter();
+                            c.occurrence = places.position(|known| known == place);
+                        }
+                        report(cap, w, cx);
+                    });
+                    let text = text(format!("{id}-p{idx}"), md, on_selection, marks);
+                    return Some(text.keep_lines(keeps_lines).into_any_element());
+                }
+                MarkdownSegment::Mermaid(source) => ("m", source, false),
+                MarkdownSegment::Svg(source) => ("s", source, true),
+            };
+            let id = format!("{id}-{tag}{idx}");
+            let canvas = render_diagram_canvas(id, &source, is_svg, &sel.title, state.clone(), p);
+            Some(canvas)
+        });
     v_flex()
         .w_full()
         .gap(px(10.0))

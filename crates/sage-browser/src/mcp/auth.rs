@@ -19,6 +19,14 @@ impl BrowserMcpToken {
         }
         Ok(Self(value))
     }
+
+    fn matches(&self, digest: &[u8; 32]) -> bool {
+        Sha256::digest(self.0.as_bytes())
+            .iter()
+            .zip(digest)
+            .fold(0_u8, |differs, (one, other)| differs | (one ^ other))
+            == 0
+    }
 }
 
 impl<P: BrowserCapability> BrowserMcpServer<P> {
@@ -37,14 +45,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         {
             return Err(BrowserMcpError::Expired);
         }
-        let candidate: [u8; 32] = Sha256::digest(token.0.as_bytes()).into();
-        if self
-            .token_digest
-            .iter()
-            .zip(candidate)
-            .fold(0_u8, |acc, (a, b)| acc | (a ^ b))
-            != 0
-        {
+        if !token.matches(&self.token_digest) {
             return Err(BrowserMcpError::Unauthorized);
         }
         self.connected = true;
@@ -64,15 +65,9 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         if self.accepted_connections >= MAX_SESSION_CONNECTIONS {
             return Err(BrowserMcpError::Unavailable);
         }
-        let Some(digest) = self.reconnect_digest else {
-            return Err(BrowserMcpError::Unauthorized);
-        };
-        let candidate: [u8; 32] = Sha256::digest(token.0.as_bytes()).into();
-        if digest
-            .iter()
-            .zip(candidate)
-            .fold(0_u8, |acc, (a, b)| acc | (a ^ b))
-            != 0
+        if !self
+            .reconnect_digest
+            .is_some_and(|digest| token.matches(&digest))
         {
             return Err(BrowserMcpError::Unauthorized);
         }

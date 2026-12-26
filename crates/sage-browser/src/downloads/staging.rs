@@ -25,14 +25,20 @@ fn check_canceled(cancel: &AtomicBool) -> io::Result<()> {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct Staging {
+struct Staging {
     directory: PathBuf,
-    pub(crate) path: PathBuf,
+    path: PathBuf,
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(&self.directory);
+    }
 }
 
 impl Staging {
-    pub(crate) fn create(folder: &Path) -> io::Result<Self> {
+    fn create(folder: &Path) -> io::Result<Self> {
         let directory = folder.join(format!(".sage-download-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory)?;
         Ok(Self {
@@ -43,12 +49,12 @@ impl Staging {
 
     /// Streams `source` into this staging file in 64 KiB chunks without imposing the short
     /// metadata deadline on byte copies (`P2-1`, `P3-1`), checking `cancel` and reporting progress.
-    pub(crate) fn copy_from(
+    fn copy_from(
         &self,
         source: &Path,
         cancel: &AtomicBool,
         on_progress: &mut dyn FnMut(u64, u64),
-    ) -> io::Result<u64> {
+    ) -> io::Result<()> {
         let mut src = File::open(source)?;
         let expected = src.metadata().map(|m| m.len()).unwrap_or(0);
         let mut dst = OpenOptions::new()
@@ -67,26 +73,7 @@ impl Staging {
             total = total.saturating_add(n as u64);
             on_progress(total, expected.max(total));
         }
-        dst.sync_all()?;
-        Ok(total)
-    }
-
-    /// Single atomic candidate/replace publish loop shared by reservation and staged downloads.
-    pub(crate) fn publish(
-        &self,
-        folder: &Path,
-        name: &str,
-        mode: PublishMode,
-        deadline: Deadline,
-    ) -> io::Result<PathBuf> {
-        move_staged_path(&self.path, folder, name, mode, deadline)
-    }
-
-    /// Always removes the staging file and temporary `.sage-download-*` directory regardless of
-    /// whether any prior deadline expired (`P2-1`).
-    pub(crate) fn cleanup(self) {
-        let _ = std::fs::remove_file(&self.path);
-        let _ = std::fs::remove_dir(&self.directory);
+        dst.sync_all()
     }
 }
 
@@ -136,11 +123,10 @@ pub fn publish_staged(
 ) -> io::Result<PathBuf> {
     check_canceled(cancel)?;
     match move_staged_path(staging_path, folder, name, mode, metadata_deadline) {
-        Ok(dest) => Ok(dest),
         Err(err) if is_cross_device(&err) => {
             publish_by_copy(staging_path, folder, name, mode, cancel, on_progress)
         }
-        Err(err) => Err(err),
+        moved => moved,
     }
 }
 
@@ -156,20 +142,12 @@ pub fn publish_by_copy(
     on_progress: &mut dyn FnMut(u64, u64),
 ) -> io::Result<PathBuf> {
     let staged = Staging::create(folder)?;
-    let res = (|| -> io::Result<PathBuf> {
-        staged.copy_from(staging_path, cancel, on_progress)?;
-        staged.publish(
-            folder,
-            name,
-            mode,
-            Deadline::after(std::time::Duration::from_secs(3)),
-        )
-    })();
-    staged.cleanup();
-    if res.is_ok() {
-        let _ = std::fs::remove_file(staging_path);
-    }
-    res
+    staged.copy_from(staging_path, cancel, on_progress)?;
+    let deadline = Deadline::after(std::time::Duration::from_secs(3));
+    let dest = move_staged_path(&staged.path, folder, name, mode, deadline)?;
+    drop(staged);
+    let _ = std::fs::remove_file(staging_path);
+    Ok(dest)
 }
 
 #[cfg(windows)]
@@ -177,16 +155,9 @@ fn move_with_mode(from: &Path, to: &Path, replace_existing: bool) -> io::Result<
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW};
 
-    let from = from
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
-    let to = to
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
+    let wide =
+        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let (from, to) = (wide(from), wide(to));
     let flags = if replace_existing {
         MOVEFILE_REPLACE_EXISTING
     } else {

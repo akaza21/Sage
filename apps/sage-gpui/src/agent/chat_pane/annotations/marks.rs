@@ -11,11 +11,11 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, v_flex};
 use sage_core::text::clip_utf8;
 
+use super::quote_places::{QuotePlace, is_free, places_in_parts, quote_places};
 use crate::state::{CitationSource, ComposerCitationMeta, WorkbenchState};
 
 const MARK_LINK: &str = "](sage-annotation:";
 const MARK_SCHEME: &str = "sage-annotation:";
-const MAX_LINKED_QUOTE_BYTES: usize = 400;
 pub const PENDING_MARK: &str = "__pending__";
 
 pub fn transcript_block_key(item_id: &str, seg_idx: usize) -> String {
@@ -119,16 +119,13 @@ pub fn occurrence_from_anchor(anchor: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// Which place of `quote` in `source` the selection that starts at `range_start` covers.
 pub fn occurrence_index_for_range(source: &str, quote: &str, range_start: usize) -> usize {
     let (plain, start) = unwrap_mark_links(source, clip_utf8(source, range_start).len());
-    quote_positions(&plain, quote)
-        .into_iter()
-        .filter(|&at| at < start)
-        .count()
-}
-
-pub fn count_quote(source: &str, quote: &str) -> usize {
-    quote_positions(source, quote).len()
+    let places = quote_places(&plain, quote).into_iter().enumerate();
+    places
+        .min_by_key(|(_, place)| place.range.start.abs_diff(start))
+        .map_or(0, |(nth, _)| nth)
 }
 
 fn unwrap_mark_links(source: &str, offset: usize) -> (String, usize) {
@@ -156,56 +153,54 @@ fn unwrap_mark_links(source: &str, offset: usize) -> (String, usize) {
     (plain, offset - removed)
 }
 
-pub fn slice_marks_for_segment(
-    marks: &AnnotationMarks,
-    segment: &str,
-    seen_before: &mut [usize],
-) -> AnnotationMarks {
-    let mut local = Vec::new();
-    for (mark, seen) in marks.marks.iter().zip(seen_before) {
-        let here = *seen..*seen + count_quote(segment, &mark.quote);
-        if here.contains(&mark.occurrence) {
-            let mut mark = mark.clone();
-            mark.occurrence -= here.start;
-            local.push(mark);
+/// The marks of a text that is shown in `parts`, for each part.
+pub fn marks_in_parts<T: AsRef<str>>(marks: &AnnotationMarks, parts: &[T]) -> Vec<AnnotationMarks> {
+    let mut marks_of = vec![Vec::new(); parts.len()];
+    for mark in marks.marks.iter() {
+        let places = places_in_parts(parts, &mark.quote);
+        if let Some(&(part, occurrence)) = places.get(mark.occurrence) {
+            let mark = mark.clone();
+            marks_of[part].push(AnnotationMark { occurrence, ..mark });
         }
-        *seen = here.end;
     }
-    AnnotationMarks {
+    let in_part = |local| AnnotationMarks {
         marks: Arc::new(local),
         on_click: Arc::clone(&marks.on_click),
-    }
-}
-
-fn is_free(range: &Range<usize>, mut taken: impl Iterator<Item = Range<usize>>) -> bool {
-    taken.all(|other| range.end <= other.start || range.start >= other.end)
+    };
+    marks_of.into_iter().map(in_part).collect()
 }
 
 pub type LinkedSpans = Vec<Option<Range<usize>>>;
 
 pub fn link_annotation_marks(source: &str, marks: &[AnnotationMark]) -> (String, LinkedSpans) {
-    let mut links: Vec<(Range<usize>, usize)> = Vec::new();
+    let mut places: Vec<(QuotePlace, usize)> = Vec::new();
     for (idx, mark) in marks.iter().enumerate() {
-        let quote = mark.quote.trim();
-        if !is_linkable(quote) {
-            continue;
-        }
-        let at = quote_positions(source, quote).into_iter();
-        if let Some(range) = at.map(|at| at..at + quote.len()).nth(mark.occurrence)
-            && is_free(&range, links.iter().map(|(taken, _)| taken.clone()))
+        if let Some(place) = quote_places(source, &mark.quote)
+            .into_iter()
+            .nth(mark.occurrence)
+            && is_free(
+                &place.range,
+                places.iter().map(|(taken, _)| taken.range.clone()),
+            )
         {
-            links.push((range, idx));
+            places.push((place, idx));
         }
     }
-    links.sort_by_key(|(range, _)| range.start);
+    places.sort_by_key(|(place, _)| place.range.start);
     let mut spans = vec![None; marks.len()];
     let (mut linked, mut cursor) = (String::with_capacity(source.len()), 0);
-    for (range, idx) in links {
-        linked.push_str(&source[cursor..range.start]);
+    for (place, idx) in places {
+        linked.push_str(&source[cursor..place.range.start]);
         let start = linked.len();
-        linked.push_str(&format!("[{}{MARK_LINK}{idx})", &source[range.clone()]));
+        cursor = place.range.start;
+        for part in place.linkable {
+            linked.push_str(&source[cursor..part.start]);
+            linked.push_str(&format!("[{}{MARK_LINK}{idx})", &source[part.clone()]));
+            cursor = part.end;
+        }
+        linked.push_str(&source[cursor..place.range.end]);
+        cursor = place.range.end;
         spans[idx] = Some(start..linked.len());
-        cursor = range.end;
     }
     linked.push_str(&source[cursor..]);
     (linked, spans)
@@ -239,47 +234,6 @@ pub fn mark_ranges(
 
 pub fn mark_index_from_url(url: &str) -> Option<usize> {
     url.strip_prefix(MARK_SCHEME)?.parse().ok()
-}
-
-fn is_linkable(quote: &str) -> bool {
-    !quote.is_empty()
-        && quote.len() <= MAX_LINKED_QUOTE_BYTES
-        && !quote.contains(|c| "\n\r[]()`<>\\|".contains(c))
-}
-
-fn quote_positions(source: &str, quote: &str) -> Vec<usize> {
-    let quote = quote.trim();
-    if quote.is_empty() {
-        return Vec::new();
-    }
-    if !is_linkable(quote) {
-        return source.match_indices(quote).map(|(at, _)| at).collect();
-    }
-    let (mut in_fence, mut offset, mut positions) = (false, 0, Vec::new());
-    for line in source.split_inclusive('\n') {
-        let start = offset;
-        offset += line.len();
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-        } else if !in_fence
-            && !trimmed.starts_with('<')
-            && !line.starts_with(['\t'])
-            && !line.starts_with("    ")
-        {
-            let is_prose = |before: &str| {
-                let count = |c| before.matches(c).count();
-                count('`') % 2 == 0
-                    && [('[', ']'), ('(', ')'), ('<', '>')]
-                        .into_iter()
-                        .all(|(open, close)| count(open) == count(close))
-            };
-            let found = line.match_indices(quote);
-            let found = found.filter(|(at, _)| is_prose(&line[..*at]));
-            positions.extend(found.map(|(at, _)| start + at));
-        }
-    }
-    positions
 }
 
 fn mark_background(is_dark: bool) -> Hsla {

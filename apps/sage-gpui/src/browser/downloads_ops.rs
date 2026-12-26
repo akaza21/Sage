@@ -21,6 +21,19 @@ use super::downloads::{
 };
 
 const MAX_RECENT_AUTO_EVENTS: usize = 32;
+const SAVE_LINK_WAIT: Duration = Duration::from_secs(30);
+
+pub(super) fn note_link_to_save_as(tab_key: &str) {
+    let link = (tab_key.to_owned(), Instant::now());
+    push_bounded(&mut lock_downloads().links_to_save_as, 32, link);
+}
+
+fn take_link_to_save_as(g: &mut DownloadsInner, tab_key: &str) -> bool {
+    let links = &mut g.links_to_save_as;
+    links.retain(|(_, at)| at.elapsed() <= SAVE_LINK_WAIT);
+    let at = links.iter().position(|(tab, _)| tab == tab_key);
+    at.and_then(|at| links.remove(at)).is_some()
+}
 
 fn check_auto_download_allowed(g: &mut DownloadsInner, tab_key: &str, bucket: &str) -> bool {
     let now = Instant::now();
@@ -97,6 +110,7 @@ fn on_download_will_begin(guid: &str, frame_id: &str, url: &str, suggested: &str
         let tab_key = g.resolve_gesture_tab_key(frame_id.trim()).to_owned();
         let bucket = super::clear_data::origin_of_url(source_url)
             .map_or_else(|| format!("opaque:{tab_key}"), |o| format!("{tab_key}|{o}"));
+        let asks_where = take_link_to_save_as(&mut g, &tab_key);
         let reject = if !check_auto_download_allowed(&mut g, &tab_key, &bucket) {
             Some("Blocked multiple automatic downloads from this site.".to_owned())
         } else {
@@ -120,6 +134,7 @@ fn on_download_will_begin(guid: &str, frame_id: &str, url: &str, suggested: &str
                             guid: guid.to_owned(),
                             staging_path,
                             dangerous,
+                            asks_where,
                             ..Default::default()
                         },
                     );
@@ -162,7 +177,7 @@ fn on_download_progress(guid: &str, received: u64, total: Option<u64>, state: &s
             }
             "completed" => {
                 let dangerous = g.meta.get(&id).is_some_and(|m| m.dangerous);
-                if dangerous || g.ask_download {
+                if dangerous || g.asks_where(id) {
                     if let Some(meta) = g.meta.get_mut(&id) {
                         meta.awaiting_dangerous = dangerous;
                         meta.awaiting_save_as = !dangerous;

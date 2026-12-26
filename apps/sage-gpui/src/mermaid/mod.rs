@@ -3,6 +3,7 @@ mod canvas_header;
 mod canvas_menu;
 mod card;
 pub mod export;
+mod finished;
 pub mod highlight;
 pub mod hit_index;
 mod hit_index_extract;
@@ -43,11 +44,10 @@ pub use card::{
 };
 pub(crate) use export::SavedPicture;
 pub use export::prepare_export_svg;
+pub use finished::DiagramId;
 pub(crate) use markdown::is_text_drawing;
-pub use markdown::{
-    JumpAnchorSlot, SegmentedFindCtx, may_contain_diagram, needs_segments,
-    render_markdown_with_mermaid, split_mermaid_blocks,
-};
+pub(crate) use markdown::{ChatMarkdown, diagram_segments};
+pub use markdown::{JumpAnchorSlot, needs_segments, split_mermaid_blocks};
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
     MAX_LIGHTBOX_RASTER_PIXELS, ViewportRasterPlan, ViewportRasterSpec,
@@ -71,7 +71,7 @@ pub use viewport_pool::{
     ViewportRasterRequest, release_all_viewport_rasters, viewport_raster_for_stage,
     viewport_raster_pool_bytes,
 };
-pub use viewport_raster::{DiagramId, clear_parsed_svg_cache, parsed_svg_cache_stats};
+pub use viewport_raster::{clear_parsed_svg_cache, parsed_svg_cache_stats};
 
 const MAX_INPUT_BYTES: usize = 32 * 1024;
 pub const MAX_DIAGRAMS_PER_MESSAGE: usize = 8;
@@ -85,6 +85,15 @@ pub struct RenderedDiagram {
     pub kind: &'static str,
     pub text_boxes: Vec<Rect>,
     pub hit_index: Option<Arc<hit_index::DiagramHitIndex>>,
+}
+
+impl RenderedDiagram {
+    fn byte_size(&self) -> usize {
+        let hits = self.hit_index.as_deref();
+        self.svg.len()
+            + self.text_boxes.len() * std::mem::size_of::<Rect>()
+            + hits.map_or(0, hit_index::DiagramHitIndex::estimated_bytes)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,14 +325,6 @@ pub fn render_svg_diagram(source: &str) -> Result<RenderedDiagram, String> {
         text_boxes: Vec::new(),
         hit_index: None,
     })
-}
-
-fn render_diagram(source: &str, is_raw_svg: bool, dark: bool) -> Result<RenderedDiagram, String> {
-    if is_raw_svg {
-        render_svg_diagram(source)
-    } else {
-        render_mermaid_svg(source, dark)
-    }
 }
 
 fn svg_natural_size(source: &str) -> Option<(f32, f32)> {

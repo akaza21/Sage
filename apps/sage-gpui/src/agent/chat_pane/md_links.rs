@@ -224,31 +224,9 @@ pub(super) fn resolve_cached_link(
     state: &Entity<WorkbenchState>,
     cx: &App,
 ) -> MarkdownLinkTarget {
-    let (project_key, active_is_private, roots) = {
-        let s = state.read(cx);
-        let is_priv = s.is_active_project_private() || s.active_project.is_none();
-        let pid = (!is_priv)
-            .then(|| s.active_project.as_ref().map(|p| p.id.clone()))
-            .flatten();
-        let roots = if is_priv {
-            Vec::new()
-        } else {
-            s.active_project
-                .as_ref()
-                .map(|p| {
-                    p.roots
-                        .iter()
-                        .filter_map(|r| {
-                            let path = s.runtime.project_root_path(&p.id, &r.id)?;
-                            Some((r.id.clone(), path))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        (pid, is_priv, roots)
-    };
-
+    let s = state.read(cx);
+    let project = (s.active_project.as_ref()).filter(|_| !s.is_active_project_private());
+    let project_key = project.map(|project| project.id.clone());
     {
         let cache = lock(link_cache());
         if cache.project_key == project_key
@@ -257,7 +235,14 @@ pub(super) fn resolve_cached_link(
             return hit.clone();
         }
     }
-    let target = classify_markdown_link(raw_url, &roots, active_is_private);
+    let roots = project.iter().flat_map(|project| {
+        project.roots.iter().filter_map(|root| {
+            let path = s.runtime.project_root_path(&project.id, &root.id)?;
+            Some((root.id.clone(), path))
+        })
+    });
+    let roots: Vec<_> = roots.collect();
+    let target = classify_markdown_link(raw_url, &roots, project.is_none());
     let mut cache = lock(link_cache());
     if cache.project_key != project_key {
         cache.project_key = project_key;

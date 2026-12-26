@@ -8,9 +8,7 @@ pub fn dispatch_timeout_failure(issued: bool) -> BrowserFailure {
     }
 }
 
-pub fn dispatch_disconnected_failure(issued: bool) -> BrowserFailure {
-    dispatch_timeout_failure(issued)
-}
+pub use self::dispatch_timeout_failure as dispatch_disconnected_failure;
 
 pub(crate) fn navigation_failure(issued: bool, error: BrowserFailure) -> BrowserFailure {
     if issued {
