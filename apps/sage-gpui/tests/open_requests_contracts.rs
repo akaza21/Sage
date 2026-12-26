@@ -1876,6 +1876,32 @@ fn search_jumps_to_a_thread_and_back_keeps_unsent_text(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn search_forgets_the_text_of_an_undone_turn(cx: &mut TestAppContext) {
+    let mut bench = open_named(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    let project = bench.project.clone();
+    let owner = seed_turn(&bench.rt, &project, &chat, "completed", 10);
+    let text = r#"{"kind":"text","payload":{"text":"A walrus sings."}}"#;
+    seed_item(&bench.rt, &chat, &owner, "completed", text, 10);
+    bench.search("w a l r u s");
+    assert!(bench.vcx.debug_bounds("quick-open-0").is_some());
+
+    let undone = "INSERT INTO session_facts(project_id,chat_id,session_id,sequence,turn_id,kind,
+           payload_json,payload_bytes,payload_digest,projection_revision,created_at)
+         SELECT project_id,chat_id,session_id,1,id,'turnUndone','{}',2,?2,1,20
+         FROM turns WHERE id=?1";
+    let connection = bench.rt.engine().database().write_connection().unwrap();
+    connection
+        .execute(undone, [&owner[1], &hex_digest(b"{}")])
+        .unwrap();
+    drop(connection);
+    bench.press("escape escape");
+    bench.play(SETTLED);
+    bench.search("w a l r u s");
+    assert!(bench.vcx.debug_bounds("quick-open-0").is_none());
+}
+
+#[gpui::test]
 fn a_request_during_a_search_shows_no_answers(cx: &mut TestAppContext) {
     let mut bench = open_named(cx, SurfacePage::Threads);
     let focus = bench.vcx.update(|w, cx| w.focused(cx));

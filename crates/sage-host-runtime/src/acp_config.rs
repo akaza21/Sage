@@ -15,7 +15,7 @@ use crate::acp_session::{
     DirectProjectRoots, EffortSelection, ModelSelection, invalid_request, select_effort_option,
     select_model_option,
 };
-use crate::live_config::{SETTING_POLLS, poll, wanted};
+use crate::live_config::{SETTING_POLLS, poll, wanted, wanted_model};
 use crate::local_engine::EngineInner;
 
 const MODEL_OPTIONS_POLLS: usize = 1_200;
@@ -56,7 +56,7 @@ pub(crate) async fn apply_session_model(
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
 ) -> AppResult<()> {
-    let Some(target) = wanted(requested_model) else {
+    let Some(target) = wanted_model(requested_model) else {
         return Ok(());
     };
     let select =

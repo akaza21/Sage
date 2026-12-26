@@ -1,21 +1,16 @@
 {
-  "total": 114,
+  "total": 106,
   "crates": {
     "sage-acp-core": {
-      "count": 12,
+      "count": 7,
       "pairs": [
         "sage_acp_core::adapter::batch_builder <-> sage_acp_core::adapter::held",
         "sage_acp_core::adapter::batch_builder <-> sage_acp_core::adapter::model",
         "sage_acp_core::adapter::held <-> sage_acp_core::adapter::model",
         "sage_acp_core::adapter::model <-> sage_acp_core::adapter::safe_reply",
         "sage_acp_core::command_list::entry <-> sage_acp_core::command_list::placement",
-        "sage_acp_core::process::platform <-> sage_acp_core::process::unix::reap",
-        "sage_acp_core::process::platform <-> sage_acp_core::process::windows",
-        "sage_acp_core::process::platform <-> sage_acp_core::process::windows::recovery",
-        "sage_acp_core::process::unix::containment <-> sage_acp_core::process::unix::spawn",
         "sage_acp_core::redaction::text::prose <-> sage_acp_core::redaction::text::secrets",
-        "sage_acp_core::resource_mapper::content_digest <-> sage_acp_core::resource_mapper::diff_context",
-        "sage_acp_core::transport::diagnostic <-> sage_acp_core::transport::envelope::types"
+        "sage_acp_core::resource_mapper::content_digest <-> sage_acp_core::resource_mapper::diff_context"
       ]
     },
     "sage-acp-protocol": {
@@ -23,11 +18,9 @@
       "pairs": []
     },
     "sage-acp-runtime": {
-      "count": 17,
+      "count": 14,
       "pairs": [
         "sage_acp_runtime::activation_pump::egress <-> sage_acp_runtime::activation_pump::ingress",
-        "sage_acp_runtime::activation_pump::egress <-> sage_acp_runtime::activation_pump::models",
-        "sage_acp_runtime::activation_pump::ingress <-> sage_acp_runtime::activation_pump::models",
         "sage_acp_runtime::adapter_pump::payload <-> sage_acp_runtime::adapter_pump::payload_degrade",
         "sage_acp_runtime::coordinator::harness <-> sage_acp_runtime::coordinator::prepare",
         "sage_acp_runtime::coordinator::harness <-> sage_acp_runtime::coordinator::turn_control",
@@ -36,7 +29,6 @@
         "sage_acp_runtime::journal::execution <-> sage_acp_runtime::journal::workspace_capture",
         "sage_acp_runtime::notifier <-> sage_acp_runtime::projection_publisher",
         "sage_acp_runtime::process_driver::activation_parts <-> sage_acp_runtime::process_driver::live_worker::retained",
-        "sage_acp_runtime::process_driver::activation_parts::harness_turn <-> sage_acp_runtime::process_driver::activation_parts::prepare",
         "sage_acp_runtime::process_driver::live_worker::session_config <-> sage_acp_runtime::process_driver::live_worker::terminal_state",
         "sage_acp_runtime::process_driver::mailbox <-> sage_acp_runtime::process_driver::types",
         "sage_acp_runtime::process_driver::mailbox <-> sage_acp_runtime::process_driver::worker_command",

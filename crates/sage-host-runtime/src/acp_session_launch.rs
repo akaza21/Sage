@@ -15,7 +15,7 @@ use crate::acp_session::{
     ColdActivateError, ColdActivateRequest, DirectProjectRoots, FORGETS_EARLIER_MESSAGES,
     format_activation_error, invalid_request,
 };
-use crate::live_config::wanted;
+use crate::live_config::{wanted, wanted_model};
 use crate::local_engine::LocalHostEngine;
 
 impl LocalHostEngine {
@@ -61,8 +61,8 @@ impl LocalHostEngine {
         page: AcpChatPage,
         replace_head: bool,
     ) -> AppResult<(AcpChatPage, SageAgentSessionId, RuntimeEpoch)> {
-        let requested_model = wanted(req.model_id.as_deref())
-            .and_then(|_| ModelId::new("modelId", req.model_id.as_deref()?).ok());
+        let requested_model = wanted_model(req.model_id.as_deref())
+            .and_then(|model| ModelId::new("modelId", model).ok());
         let effort_requested = wanted(req.effort.as_deref()).is_some();
         let (parsed_model, discovered) = resolve_launch_model_for_session(
             &self.inner,

@@ -11,7 +11,7 @@ use sage_acp_store::{AcpChatPage, SessionProjection};
 use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::event::HostEvent;
 
-use crate::live_config::{Choice, Offer, choose, offer, wanted};
+use crate::live_config::{Choice, Offer, choose, offer, wanted, wanted_model};
 use crate::local_engine::LocalHostEngine;
 
 pub use crate::engine_dto_types::SaveFirst;
@@ -130,7 +130,7 @@ pub fn select_model_option(
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
 ) -> ModelSelection {
-    let Some(target) = wanted(requested_model) else {
+    let Some(target) = wanted_model(requested_model) else {
         return ModelSelection::Current;
     };
     let option = match offer(config, |key| key == "model") {

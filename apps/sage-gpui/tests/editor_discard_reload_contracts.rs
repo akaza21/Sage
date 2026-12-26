@@ -1184,6 +1184,11 @@ fn quitting_asks_while_git_writes_and_says_when_it_is_done(cx: &mut TestAppConte
     assert_eq!(question(&vcx).0, "The work has finished");
 }
 
+fn said(state: &gpui::Entity<WorkbenchState>, vcx: &VisualTestContext) -> Vec<String> {
+    let words = |s: &WorkbenchState| s.toasts.iter().map(|it| it.message.to_string()).collect();
+    state.read_with(vcx, |s, _| words(s))
+}
+
 #[gpui::test]
 fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppContext) {
     let files = [("app.txt", "one\n")];
@@ -1235,7 +1240,49 @@ fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppCon
     assert!(topic.exists());
     git(&repo, &["merge", "--ff-only", "topic"]);
     pick(&mut vcx, &["delete", "topic"]);
+    eprintln!("Sage said: {:?}", said(&state, &vcx));
     wait_until(&mut vcx, "the merged branch is gone", |_| !topic.exists());
+}
+
+#[gpui::test]
+fn a_branch_picked_while_git_works_is_not_dropped_without_a_word(cx: &mut TestAppContext) {
+    let files = [("app.txt", "one\n")];
+    let (_base, repo, _rt, _, _, state, mut vcx) = setup_repo_workbench(cx, "busy", &files);
+    wait_until(&mut vcx, "Git has answered", |vcx| {
+        state.read_with(vcx, |s, _| !s.repositories.roots.is_empty())
+    });
+    click(&mut vcx, "editor-status-branch");
+    vcx.simulate_input("new-idea");
+    settle(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(&mut vcx);
+    let row = vcx.debug_bounds("quick-open-0").unwrap().center();
+    let (button, click_count) = (MouseButton::Left, 1);
+    let (down, up) = (
+        gpui::MouseDownEvent {
+            button,
+            position: row,
+            click_count,
+            ..Default::default()
+        },
+        gpui::MouseUpEvent {
+            button,
+            position: row,
+            click_count,
+            ..Default::default()
+        },
+    );
+    vcx.update(|window, cx| {
+        for _ in 0..2 {
+            window.dispatch_event(gpui::PlatformInput::MouseDown(down.clone()), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(up.clone()), cx);
+        }
+    });
+    let new_branch = repo.join(".git/refs/heads/new-idea");
+    wait_until(&mut vcx, "the first pick is done", |_| new_branch.exists());
+    let said = said(&state, &vcx);
+    let is_told = |words: &String| words.starts_with("Git is still working");
+    assert!(said.iter().any(is_told), "{said:?}");
 }
 
 #[gpui::test]

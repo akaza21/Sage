@@ -111,19 +111,7 @@ fn text_matches(
             ..hit_row(project, &hit.chat_id, title)
         }
     });
-    let index = database.chat_search_index();
-    let indexed =
-        (index.query(&project.id, query, MAX_CHAT_SEARCH_RESULTS * 4)).unwrap_or_default();
-    let indexed = indexed.into_iter().filter_map(|hit| {
-        let chat = listed.get(hit.chat_id.as_str())?;
-        let has_words = hit.content.to_lowercase().contains(needle);
-        has_words.then(|| ChatSearchHitRow {
-            snippet: extract_snippet(&hit.content, needle),
-            updated_at: chat.updated_at.unwrap_or(0),
-            ..hit_row(project, &hit.chat_id, &chat.title)
-        })
-    });
-    (found.chain(indexed).collect(), searched)
+    (found.collect(), searched)
 }
 
 pub(super) fn search_chats_for_host(

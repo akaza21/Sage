@@ -1,13 +1,16 @@
 //! Live session config inspection, option selection, and mutation polling.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::session_config::{
-    ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigOption, ConfigValue, SessionConfig,
-    SessionConfigOverlay,
+    Choice as OfferedChoice, Choices, ConfigId, ConfigIntent, ConfigKind, ConfigMutation,
+    ConfigOption, ConfigValue, SessionConfig, SessionConfigOverlay,
 };
 use sage_core::error::{AppError, AppResult};
+use sage_domain::harness::ModelOption;
+use sage_host_protocol::event::HostEvent;
 
 use crate::local_engine::{EngineInner, LocalHostEngine};
 
@@ -72,6 +75,10 @@ pub(crate) fn wanted(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
+pub(crate) fn wanted_model(model: Option<&str>) -> Option<&str> {
+    wanted(model).filter(|model| *model != ModelOption::AGENTS_OWN)
+}
+
 pub(crate) fn offer(config: &SessionConfig, is_key: fn(&str) -> bool) -> Offer<'_> {
     let found = config.config_options.as_slice().iter().find(|option| {
         let category = option.category.as_ref();
@@ -114,9 +121,63 @@ pub(crate) async fn poll<T>(polls: usize, mut check: impl FnMut() -> Option<T>) 
     None
 }
 
+fn reported_models(config: &SessionConfig) -> Vec<ModelOption> {
+    let Offer::Option(ConfigOption {
+        kind: ConfigKind::Select { options, .. },
+        ..
+    }) = offer(config, |key| key == "model")
+    else {
+        return Vec::new();
+    };
+    let choices: Vec<&OfferedChoice> = match options {
+        Choices::Flat(choices) => choices.as_slice().iter().collect(),
+        Choices::Grouped(groups) => (groups.as_slice().iter())
+            .flat_map(|group| group.options.as_slice())
+            .collect(),
+    };
+    let named = choices.into_iter().map(|choice| ModelOption {
+        id: choice.value.as_str().to_owned(),
+        name: choice.name.as_str().to_owned(),
+        is_default: Some(false),
+        ..ModelOption::agents_own()
+    });
+    std::iter::once(ModelOption::agents_own())
+        .chain(named)
+        .collect()
+}
+
+impl LocalHostEngine {
+    pub(crate) fn spawn_record_reported_models(&self, owner: RuntimeOwner, binding_id: &str) {
+        let Some(harness) = self.harness_of(binding_id) else {
+            return;
+        };
+        let weak = Arc::downgrade(&self.inner);
+        self.inner.tokio.spawn(async move {
+            let recorded = || weak.upgrade()?.record_reported_models(&owner, &harness.id);
+            poll(SETTING_POLLS, recorded).await
+        });
+    }
+}
+
 impl EngineInner {
     pub(crate) fn key(&self) -> usize {
         std::ptr::from_ref(self) as usize
+    }
+
+    fn record_reported_models(&self, owner: &RuntimeOwner, harness_id: &str) -> Option<()> {
+        let live = self.live_config(owner)?;
+        let models = reported_models(&live.config);
+        if models.is_empty() {
+            return None;
+        }
+        let now = sage_core::time::now_millis();
+        let saved = (self.settings).remember_harness_models(harness_id, &models, now);
+        if let Err(error) = saved {
+            tracing::warn!(%error, harness_id, "reported models are not remembered");
+        }
+        let harness_id = harness_id.to_owned();
+        (self.emit)(HostEvent::HarnessModelsReady { harness_id, models });
+        Some(())
     }
 
     pub(crate) fn live_config(&self, owner: &RuntimeOwner) -> Option<SessionConfigOverlay> {
