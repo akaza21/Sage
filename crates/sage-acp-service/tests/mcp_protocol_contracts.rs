@@ -1035,7 +1035,6 @@ fn a_waiting_connection_keeps_answering_until_its_wait_is_cancelled_or_dropped()
     );
     delegation.waits_for_waiters(0);
     assert!(cancelled_at.elapsed() < Duration::from_secs(8));
-    drop(replies);
 
     client.send(&wait(400, 30));
     delegation.waits_for_waiters(1);
