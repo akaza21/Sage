@@ -61,10 +61,10 @@ pub(super) struct InboxCard {
     _input_subs: Vec<Subscription>,
 }
 
-fn reply_placeholder(state: &Entity<WorkbenchState>, item: &InboxItem, cx: &App) -> String {
+fn reply_placeholder(state: &WorkbenchState, item: &InboxItem, goes_to: &str) -> String {
     let thread = item.thread();
-    let fork = (thread.opens != thread.id).then(|| state.read(cx).shown_chat_title(&thread.opens));
-    format!("Or reply to {}…", fork.as_ref().unwrap_or(&thread.title))
+    let side = (goes_to != thread.id).then(|| state.shown_chat_title(goes_to));
+    format!("Or reply to {}…", side.as_ref().unwrap_or(&thread.title))
 }
 
 fn question(item: &InboxItem) -> Option<&UserInputRequest> {
@@ -124,7 +124,7 @@ impl InboxCard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = reply_placeholder(&state, &item, cx);
+        let placeholder = reply_placeholder(state.read(cx), &item, &item.thread().opens);
         let reply = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let mut input_subs =
             vec![
@@ -202,7 +202,7 @@ impl InboxCard {
         cx: &mut Context<Self>,
     ) {
         if self.item != *item {
-            let placeholder = reply_placeholder(&self.state, item, cx);
+            let placeholder = reply_placeholder(self.state.read(cx), item, &item.thread().opens);
             self.reply.update(cx, |reply, cx| {
                 reply.set_placeholder(placeholder, window, cx);
             });
