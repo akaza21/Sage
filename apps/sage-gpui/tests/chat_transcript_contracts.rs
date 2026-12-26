@@ -13,14 +13,14 @@ use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
-    SageServerRequestId,
+    SageRootId, SageServerRequestId,
 };
 use sage_acp_protocol::intent::session_event::{
     SessionNotice, SessionNoticeLevel, UsageLimitNotice,
 };
 use sage_acp_protocol::intent::{
     BindingId, CapabilitySnapshotV1, ImageMediaType, PermissionOptionKind, RewindCapability,
-    RewindEffects, RewindTargets, ToolCategory,
+    RewindEffects, RewindTargets, SafeResourceLocation, SafeResourceRef, ToolCategory,
 };
 use sage_acp_protocol::lifecycle::{
     Residency, ServerRequestState, SessionState, ToolState, TurnState, TurnTerminalReason,
@@ -1012,6 +1012,43 @@ fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut T
     let before = state.read_with(vcx, shown);
     click(vcx, "fork-a-primary-turn-1");
     assert_eq!(state.read_with(vcx, shown), before);
+}
+
+#[gpui::test]
+fn every_picture_of_a_chat_with_many_pictures_is_shown(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    let page = saved.runtime.load_chat_page(&saved.project.id, &saved.chat);
+    let page = page.unwrap();
+    let root = SageRootId::parse(saved.project.roots[0].id.clone()).unwrap();
+    let looks_at_pictures = |ordinal: u64| {
+        let pictures = (0..13).map(|at| {
+            let name = format!("picture-{ordinal}-{at}.png");
+            std::fs::write(saved.folder.join("repo").join(&name), "a picture").unwrap();
+            let resource = SafeResourceRef::new(root.clone(), name).unwrap();
+            SafeResourceLocation::Resource { resource }
+        });
+        let look = ItemContent::ToolCall {
+            presentation: ToolPresentation::ImageView {
+                label: words("Viewed pictures"),
+                resources: BoundedVec::new("resources", pictures.collect()).unwrap(),
+            },
+            input_summary: None,
+            output_summary: None,
+        };
+        let done = Some(ToolState::Completed);
+        turn(&page, ordinal, TurnState::Completed, vec![(done, look)])
+    };
+    let mut page = page.clone();
+    page.turns = BoundedVec::new("turns", (1..5).map(looks_at_pictures).collect()).unwrap();
+    let (state, vcx) = show_chat(cx, saved.runtime, page);
+    wait_while("the pictures of the last turn are shown", || {
+        settle(vcx);
+        click(vcx, "img-thumb-primary-turn-4-0");
+        state.update(vcx, |s, _| {
+            let shown = s.lightbox.take().unwrap().images;
+            shown.len() != 13 || shown.iter().any(|picture| picture.decoded.is_none())
+        })
+    });
 }
 
 struct FakeCodex {

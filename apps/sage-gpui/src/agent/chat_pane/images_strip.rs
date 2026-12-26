@@ -107,10 +107,10 @@ pub(super) fn render_viewed_images(ctx: &TurnRenderCtx<'_>) -> Option<AnyElement
                     .into_any_element()
             }
         };
+        let id = SharedString::from(format!("img-thumb-{slot_tag}-{turn_id}-{at}"));
         div()
-            .id(SharedString::from(format!(
-                "img-thumb-{slot_tag}-{turn_id}-{at}"
-            )))
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
             .w(px(144.0))
             .h(px(90.0))
             .flex_shrink_0()
