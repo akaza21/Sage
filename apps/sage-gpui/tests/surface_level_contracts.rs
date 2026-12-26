@@ -15,9 +15,7 @@ use sage_gpui::state::{
 };
 use sage_test_support::TestTempDir;
 use sage_ui_model::EditorChatPopoverMode;
-use sage_workbench_store::{
-    NotificationPreference, SavedThreadView, SideChatStore as _, WorkbenchStore as _,
-};
+use sage_workbench_store::{NotificationPreference, SavedThreadView, WorkbenchStore as _};
 
 struct Bench<'a> {
     rt: BackendRuntime,
@@ -893,7 +891,7 @@ fn new_side_threads_stay_in_their_thread_after_a_restart(cx: &mut TestAppContext
         .rt
         .rename_chat(&project_id, &opened[0], "Offline access");
     renamed.unwrap();
-    bench.rt.database().purge_side_chats().unwrap();
+    sage_workbench_store::purge_side_chats(bench.rt.database()).unwrap();
     bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
     bench.chat_changed(&project_id, "t-1");
     assert_eq!(side_threads(&mut bench), opened);

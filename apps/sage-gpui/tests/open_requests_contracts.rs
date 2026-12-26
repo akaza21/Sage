@@ -31,7 +31,7 @@ use sage_gpui::state::{
 use sage_gpui::ui::Status;
 use sage_test_support::TestTempDir;
 use sage_ui_model::{EditorReviewIntent, EditorReviewScope, RailAttention};
-use sage_workbench_store::{CleanupScope, DataCleanupStore as _, UnsentWorkRow};
+use sage_workbench_store::{CleanupScope, UnsentWorkRow, clean_up};
 use sage_workspace::path_index::focus_project;
 use uuid::Uuid;
 
@@ -1001,7 +1001,7 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     assert_eq!(agent(&reopened).as_deref(), Some("antigravity"));
     assert_eq!(reopened.new_thread_target_gone(), None);
 
-    let removed = runtime.database().clean_up(&chosen, CleanupScope::Project);
+    let removed = clean_up(runtime.database(), &chosen, CleanupScope::Project);
     assert!(removed.unwrap().refusal.is_none());
     now.state.update(now.cx, |s, cx| {
         *s = WorkbenchState::new(runtime.clone());

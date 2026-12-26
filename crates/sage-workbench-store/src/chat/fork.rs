@@ -4,7 +4,7 @@ use sage_acp_protocol::{contract::SageChatId, intent::ExternalId};
 use sage_acp_store::{ForkSource, install_fork};
 use sage_core::text::clip_utf8;
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     time::now_millis,
 };
 use sage_db::{database::Database, query::Query};
@@ -53,33 +53,24 @@ impl std::fmt::Display for ForkChatError {
     }
 }
 
-pub trait ChatForkStore {
-    fn create_fork_chat(
-        &self,
-        current_layout: &ProjectLayoutRequest,
-        source: &ForkSource,
-        external_session_id: &ExternalId,
-    ) -> Result<String, ForkChatError>;
-}
-
-impl ChatForkStore for Database {
-    fn create_fork_chat(
-        &self,
-        current_layout: &ProjectLayoutRequest,
-        source: &ForkSource,
-        external_session_id: &ExternalId,
-    ) -> Result<String, ForkChatError> {
-        let mut connection = self.write_connection().map_err(ForkChatError::Refused)?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| ForkChatError::Refused(sage_db::error::app_error(error)))?;
-        let chat_id = stage_fork_chat(&transaction, current_layout, source, external_session_id)
-            .map_err(ForkChatError::Refused)?;
-        transaction
-            .commit()
-            .map_err(|error| ForkChatError::CommitUnknown(sage_db::error::app_error(error)))?;
-        Ok(chat_id)
-    }
+pub fn create_fork_chat(
+    database: &Database,
+    current_layout: &ProjectLayoutRequest,
+    source: &ForkSource,
+    external_session_id: &ExternalId,
+) -> Result<String, ForkChatError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(ForkChatError::Refused)?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| ForkChatError::Refused(sage_db::error::app_error(error)))?;
+    let chat_id = stage_fork_chat(&transaction, current_layout, source, external_session_id)
+        .map_err(ForkChatError::Refused)?;
+    transaction
+        .commit()
+        .map_err(|error| ForkChatError::CommitUnknown(sage_db::error::app_error(error)))?;
+    Ok(chat_id)
 }
 
 fn stage_fork_chat(
@@ -96,19 +87,16 @@ fn stage_fork_chat(
             .iter()
             .any(|tab| tab.kind == "chat" && tab.id == source.owner.chat_id.as_str())
     {
-        return Err(AppError::InvalidRequest(
-            "The forked Chat is not in the current Project layout".into(),
-        ));
+        return refuse("The forked Chat is not in the current Project layout");
     }
     let chat_id = insert_layout_chat(
         transaction,
         current_layout,
         "Fork a Chat from its own active Project",
     )?;
-    let titles = transaction.rows(
+    let titles = transaction.values::<String>(
         "SELECT title FROM chats WHERE project_id=?1 ORDER BY ordinal LIMIT 4097",
         [project],
-        |row| row.get::<_, String>(0),
     )?;
     let parent_title = chat_title(
         transaction,
@@ -149,7 +137,7 @@ pub(crate) fn insert_layout_chat(
     let project = current_layout.project_id.as_str();
     crate::chat_rows::require_tab_room(current_layout.tabs.len())?;
     if !crate::project_registry::is_active_project(transaction, project)? {
-        return Err(AppError::InvalidRequest(inactive.into()));
+        return refuse(inactive);
     }
     persist_layout_in(transaction, current_layout)?;
     insert_new_chat(transaction, project, true, None)
@@ -162,10 +150,9 @@ fn place_above_parent(
     parent: &str,
     title: &str,
 ) -> AppResult<()> {
-    let parent_position: i64 = transaction.one(
+    let parent_position: i64 = transaction.value(
         "SELECT position FROM workbench_tabs WHERE project_id=?1 AND id=?2",
         params![project, parent],
-        |row| row.get(0),
     )?;
     transaction.run(
         "UPDATE workbench_tabs SET position=-position-1

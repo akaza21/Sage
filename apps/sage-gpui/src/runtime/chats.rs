@@ -13,9 +13,8 @@ use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
 use sage_project::conservative_overlap_key;
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
-    ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore, ChatMoveStore,
-    ChatPinStore, ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
-    is_archived_chat,
+    ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore,
+    ProjectCreateStore, ProjectRegistryStore, WorkbenchStore, is_archived_chat,
 };
 
 use super::BackendRuntime;
@@ -160,26 +159,33 @@ impl BackendRuntime {
     pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
         let _saving = self.lock_layout();
         let layout = self.inner.database.project_layout(project_id)?;
-        self.inner.database.rename_chat(&RenameChatRequest {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            title: title.to_owned(),
-            current_layout: layout,
-        })
+        sage_workbench_store::rename_chat(
+            &self.inner.database,
+            &RenameChatRequest {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+                title: title.to_owned(),
+                current_layout: layout,
+            },
+        )
     }
 
     pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
         let _saving = self.lock_layout();
-        self.inner.database.pin_chat(&PinChatRequest {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-        })
+        sage_workbench_store::toggle_chat_pin(
+            &self.inner.database,
+            &PinChatRequest {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+            },
+        )
     }
 
     /// Idempotently pins `chat_id` in `project_id`; returns `Ok(true)` if the row changed.
     pub fn ensure_chat_pinned(&self, project_id: &str, chat_id: &str) -> AppResult<bool> {
         let _saving = self.lock_layout();
-        self.inner.database.set_chat_pinned(
+        sage_workbench_store::set_chat_pinned(
+            &self.inner.database,
             &PinChatRequest {
                 project_id: project_id.to_owned(),
                 chat_id: chat_id.to_owned(),
@@ -279,12 +285,15 @@ impl BackendRuntime {
     ) -> AppResult<()> {
         let saving = self.lock_layout();
         let layout = self.inner.database.project_layout(source_project_id)?;
-        self.inner.database.move_chat(&MoveChatRequest {
-            project_id: source_project_id.to_owned(),
-            target_project_id: target_project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            current_layout: layout,
-        })?;
+        sage_workbench_store::move_chat(
+            &self.inner.database,
+            &MoveChatRequest {
+                project_id: source_project_id.to_owned(),
+                target_project_id: target_project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+                current_layout: layout,
+            },
+        )?;
         sage_workbench_store::cleanup_empty_private_chats(&self.inner.database);
         drop(saving);
         self.sync_active_project_to_acp();

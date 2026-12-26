@@ -1,6 +1,6 @@
 use rusqlite::params;
 use sage_core::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, refuse},
     time::now_millis,
 };
 use sage_db::error::SqliteResultExt;
@@ -22,43 +22,31 @@ const MAX_CHATS_PER_PROJECT: i64 = 512;
 mod legacy_welcome;
 mod session_move;
 
-pub trait ChatMoveStore {
-    fn move_chat(&self, request: &MoveChatRequest) -> AppResult<()>;
-}
-
-impl ChatMoveStore for Database {
-    fn move_chat(&self, request: &MoveChatRequest) -> AppResult<()> {
-        let _private_storage = crate::private_chat::lock_storage();
-        crate::private_chat::require_user_target(self, &request.target_project_id)?;
-        crate::side_chat_storage::refuse_persistence(&self.connection(), &request.chat_id)?;
-        validate_chat_identifier("Project ID", &request.project_id)?;
-        validate_chat_identifier("Chat ID", &request.chat_id)?;
-        validate_chat_identifier("Target Project ID", &request.target_project_id)?;
-        if request.project_id == request.target_project_id {
-            return Err(AppError::InvalidRequest(
-                "Chat already belongs to that Project".into(),
-            ));
-        }
-        crate::private_chat::require_empty_source(self, &request.project_id)?;
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        move_chat_in(&transaction, request)?;
-        transaction.commit().db()
+pub fn move_chat(database: &Database, request: &MoveChatRequest) -> AppResult<()> {
+    let _private_storage = crate::private_chat::lock_storage();
+    crate::private_chat::require_user_target(database, &request.target_project_id)?;
+    crate::side_chat_storage::refuse_persistence(&database.connection(), &request.chat_id)?;
+    validate_chat_identifier("Project ID", &request.project_id)?;
+    validate_chat_identifier("Chat ID", &request.chat_id)?;
+    validate_chat_identifier("Target Project ID", &request.target_project_id)?;
+    if request.project_id == request.target_project_id {
+        return refuse("Chat already belongs to that Project");
     }
+    crate::private_chat::require_empty_source(database, &request.project_id)?;
+    database.change(|transaction| move_chat_in(transaction, request))
 }
 
 pub(crate) fn move_chat_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &MoveChatRequest,
 ) -> AppResult<()> {
-    let side_threads = transaction.rows(
+    let side_threads = transaction.values::<String>(
         "SELECT id FROM workbench_tabs
              WHERE project_id=?1 AND kind='chat'
                AND json_extract(metadata_json,'$.parentChatId')=?2
                AND json_extract(metadata_json,'$.ephemeral') IS NOT 1
              ORDER BY position",
         params![request.project_id, request.chat_id],
-        |row| row.get::<_, String>(0),
     )?;
     for chat_id in side_threads {
         let side_thread = MoveChatRequest {
@@ -103,39 +91,35 @@ fn move_one_chat_in(
             "Chats with delegated subthreads cannot move across projects",
         ),
     ] {
-        if transaction.one(kept_by, [source, chat], |row| row.get(0))? {
-            return Err(AppError::InvalidRequest(refusal.into()));
+        if transaction.value(kept_by, [source, chat])? {
+            return refuse(refusal);
         }
     }
     let source_is_active = is_active_project(transaction, source)?;
     if source_is_active {
         if request.current_layout.project_id != *source {
-            return Err(AppError::InvalidRequest(
-                "Chat layout does not belong to the source Project".into(),
-            ));
+            return refuse("Chat layout does not belong to the source Project");
         }
         persist_layout_in(transaction, &request.current_layout)?;
     }
     if !chat_is_attached(transaction, source, chat)? {
-        return Err(AppError::InvalidRequest(
-            "Chat is not attached to the active Project".into(),
-        ));
+        return refuse("Chat is not attached to the active Project");
     }
     if !project_exists(transaction, target)? {
-        return Err(AppError::InvalidRequest("unknown target Project".into()));
+        return refuse("unknown target Project");
     }
-    let sessions: i64 = transaction.one(
+    let sessions: i64 = transaction.value(
         "SELECT COUNT(*) FROM agent_sessions WHERE project_id=?1 AND chat_id=?2",
         [source, chat],
-        |row| row.get(0),
     )?;
     let welcome = sage_acp_store::legacy_welcome_turn_id(transaction, chat).db()?;
-    let move_private_sessions =
-        sessions > 0 && welcome.is_none() && crate::private_chat::is_internal(transaction, source)?;
-    if sessions > 0 && !move_private_sessions && (sessions != 1 || welcome.is_none()) {
-        return Err(AppError::InvalidRequest(
-            "This thread has already run in this project, so it can't be moved yet.".into(),
-        ));
+    let can_move = match (&welcome, sessions) {
+        (_, 0) | (Some(_), 1) => true,
+        (Some(_), _) => false,
+        (None, _) => crate::private_chat::is_internal(transaction, source)?,
+    };
+    if !can_move {
+        return refuse("This thread has already run in this project, so it can't be moved yet.");
     }
     let target_is_full = transaction
         .maybe(
@@ -152,10 +136,18 @@ fn move_one_chat_in(
     let now = now_millis();
     let position = next_tab_position(transaction, target)?;
     transaction.script("PRAGMA defer_foreign_keys = ON")?;
-    if let Some(turn) = welcome {
-        legacy_welcome::move_in(transaction, request, &turn)?;
-    } else if move_private_sessions {
-        session_move::move_in(transaction, request)?;
+    if sessions > 0 || welcome.is_some() {
+        let owners = [source, target, chat].map(String::as_str);
+        transaction.run(
+            "INSERT INTO acp_chat_project_moves(singleton, source_project_id, target_project_id, chat_id)
+             VALUES(1, ?1, ?2, ?3)",
+            owners,
+        )?;
+        match welcome {
+            Some(turn) => legacy_welcome::move_in(transaction, owners, &turn)?,
+            None => session_move::move_in(transaction, owners)?,
+        }
+        transaction.run("DELETE FROM acp_chat_project_moves WHERE singleton = 1", [])?;
     }
     transaction.run(
         "UPDATE chats SET project_id=?2, updated_at=?4,
