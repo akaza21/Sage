@@ -81,6 +81,7 @@ impl AcpService {
             browser_permissions: std::sync::Mutex::new(std::collections::HashMap::new()),
             browser_attachments: sage_browser::BrowserAttachments::default(),
             host: configuration.host_config.host,
+            harness_access: Default::default(),
             agents_mcp: AtomicBool::new(false),
             delegation,
             artifacts_mcp: AtomicBool::new(false),

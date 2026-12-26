@@ -75,15 +75,6 @@ impl Lane<'_> {
         })
     }
 
-    fn runtime_has_completed_turn(&self, owner: &RuntimeOwner) -> bool {
-        sage_acp_store::session_runtime_has_completed_turn(
-            &self.database,
-            owner.session_id.as_str(),
-            owner.runtime_epoch.get() as i64,
-        )
-        .unwrap_or(false)
-    }
-
     pub(crate) fn park_after_cancel_zero(
         &self,
         owner: &RuntimeOwner,

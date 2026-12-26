@@ -18,7 +18,9 @@ use sage_acp_store::{
 };
 
 use super::{
-    AcpService, CodexLaunchSetupError, CodexSessionError, codex_live::recovery_required,
+    AcpService, CodexLaunchSetupError, CodexSessionError,
+    codex_live::recovery_required,
+    registry::{AdmittedBindingRecord, BindingProjectRoot},
     session::run_async_in_place,
 };
 use sage_acp_core::{ProjectionChangedV1, PromptSendError};
@@ -28,9 +30,9 @@ const TURN_SETTLE_LIMIT: Duration = Duration::from_secs(5);
 impl AcpService {
     pub async fn activate_session_with_full_access(
         &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
+        admitted: AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
-        project_root: crate::service::registry::BindingProjectRoot,
+        project_root: BindingProjectRoot,
         full_access_override: Option<bool>,
     ) -> Result<RuntimeOwner, CodexSessionError> {
         self.title_admission.foreground();
@@ -45,9 +47,9 @@ impl AcpService {
 
     pub(in crate::service) async fn activate_head_session_with_full_access(
         &self,
-        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
+        admitted: AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
-        project_root: crate::service::registry::BindingProjectRoot,
+        project_root: BindingProjectRoot,
         full_access_override: Option<bool>,
     ) -> Result<RuntimeOwner, CodexSessionError> {
         let command = self.continue_head_session(&admitted, command)?;
@@ -154,6 +156,15 @@ impl AcpService {
             }
             None => Err(CodexSessionError::Intent),
         }
+    }
+
+    pub(in crate::service) fn runtime_has_completed_turn(&self, owner: &RuntimeOwner) -> bool {
+        sage_acp_store::session_runtime_has_completed_turn(
+            &self.database,
+            owner.session_id.as_str(),
+            owner.runtime_epoch.get() as i64,
+        )
+        .unwrap_or(false)
     }
 
     pub(in crate::service) fn turn_is_terminal(

@@ -1,4 +1,4 @@
-use std::{ffi::OsString, path::PathBuf, time::Duration};
+use std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration};
 
 use sage_binding_acp::{
     AdmittedStandardAcpBinding, StandardAcpAuthError, binding_environment, invalidate_models_cache,
@@ -6,7 +6,7 @@ use sage_binding_acp::{
 };
 use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};
 
-use super::registry::{AuthProvider, BindingRegistry};
+use super::registry::BindingRegistry;
 
 const PROBE_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const AGENT_AUTH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -46,17 +46,17 @@ pub fn execute_authenticate(
     let record = registry
         .route(binding_id)
         .map_err(|_| StandardAcpAuthFailure::BindingUnavailable)?;
-    if !matches!(record.auth_provider, AuthProvider::StandardAcp) {
-        return Err(StandardAcpAuthFailure::UnsupportedHarness);
-    }
-    let admitted = record
+    let sign_in = record
+        .sign_in()
+        .ok_or(StandardAcpAuthFailure::UnsupportedHarness)?;
+    let admitted = Arc::clone(record)
         .admit()
         .map_err(|_| StandardAcpAuthFailure::BindingUnavailable)?;
     let binding = admitted
-        .standard_acp_binding()
+        .standard_acp()
         .ok_or(StandardAcpAuthFailure::BindingUnavailable)?;
 
-    let (_, mut offered) = record.recorded_sign_in();
+    let (_, mut offered) = sign_in.recorded();
     if offered.is_empty() {
         offered = probe_acp_auth_methods(binding, PROBE_AUTH_TIMEOUT).map_err(map_auth_error)?;
     }
@@ -69,7 +69,7 @@ pub fn execute_authenticate(
         OfferedAuthKind::Agent => {
             run_acp_authenticate(binding, &method.id, AGENT_AUTH_TIMEOUT)
                 .map_err(map_auth_error)?;
-            record.clear_recorded_sign_in();
+            sign_in.clear();
             invalidate_models_cache(binding.binding_digest());
             Ok(StandardAcpAuthOutcome::Authenticated)
         }

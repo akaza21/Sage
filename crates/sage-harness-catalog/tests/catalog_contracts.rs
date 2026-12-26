@@ -6,7 +6,6 @@ use sage_acp_core::{
 };
 use sage_acp_service::{BindingRegistry, CodexAdmissionRefusal};
 use sage_acp_store::SIMULATOR_ID;
-use sage_binding_acp::StandardAcpBindingSource;
 use sage_binding_codex::CodexBindingRegistration;
 use sage_core::error::AppError;
 use sage_domain::harness::{

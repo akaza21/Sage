@@ -4,20 +4,16 @@ use crate::{
     simulator_admission, simulator_in_catalog, version_details,
 };
 use sage_acp_core::known_harness_spec;
-use sage_acp_service::ModelProvider;
 use sage_acp_store::SIMULATOR_ID;
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 
 impl HarnessCatalog {
     fn registered_protocol(&self, harness_id: &str) -> CuratedProtocol<'_> {
         match self.registry.for_harness(harness_id) {
-            Some(record) => match record.model_provider {
-                ModelProvider::CodexAccount => CuratedProtocol::account_models(record.binding_id()),
-                ModelProvider::ClaudeAdapter
-                | ModelProvider::CuratedCliProbe
-                | ModelProvider::NoAccountModels => CuratedProtocol::acp(Some(record.binding_id())),
-            },
-            None => CuratedProtocol::acp(None),
+            Some(record) if record.lists_account_models() => {
+                CuratedProtocol::account_models(record.binding_id())
+            }
+            record => CuratedProtocol::acp(record.map(|record| record.binding_id())),
         }
     }
 
@@ -154,13 +150,8 @@ impl HarnessCatalog {
                 }
                 continue;
             };
-            if definition.id == "codex"
-                && matches!(record.auth_provider, sage_acp_service::AuthProvider::None)
-            {
-                definition.sign_in = None;
-            }
-            catalog_definition::annotate_binding(definition, record);
-            self.annotate_standard_acp_sign_in(definition, record);
+            catalog_definition::annotate_binding(definition, &**record);
+            self.annotate_standard_acp_sign_in(definition, &**record);
         }
         definitions
     }
@@ -168,7 +159,7 @@ impl HarnessCatalog {
     fn annotate_standard_acp_sign_in(
         &self,
         definition: &mut HarnessDefinition,
-        record: &sage_acp_service::BindingRecord,
+        record: &dyn sage_acp_service::AgentBinding,
     ) {
         let (notice, methods) = record.recorded_sign_in();
         if notice.is_none() && methods.is_empty() {

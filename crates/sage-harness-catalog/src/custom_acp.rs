@@ -17,6 +17,7 @@ impl HarnessCatalog {
         let mut entries: Vec<_> = self
             .registry
             .custom_acp_registrations()
+            .iter()
             .filter_map(|registration| {
                 let id = registration.agent_id()?;
                 let name = registration.display_name()?;

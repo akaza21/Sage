@@ -82,17 +82,12 @@ pub use service::file_rewind::FileRewindPreview;
 pub use service::project_roots::ProjectRoots;
 pub use service::registry::access::{bound_access_modes, governs_session_modes, lists_mode};
 pub use service::registry::{
-    AdmittedBindingRecord, AuthProvider, BindingIdentity, BindingProjectRoot,
-    BindingProjectRootError, BindingRecord, BindingRegistry, BoundBuild, LaunchEffortChoice,
-    ModelProvider, RegistryUnavailable, StandardAcpProjectRoots, canonical_access_binding_key,
-    check_custom_acp_executable, known_commands, observe_codex_host_present,
-    pi_bridge_checkout_root, prepare_prompt_images, prompt_image_bounds,
-    requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png, use_pi_bridge_profile_copy,
-};
-#[cfg(all(any(test, feature = "test-support"), windows))]
-pub use service::registry::{
-    TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_factory_construction_for_test,
-    take_test_turn_dispatch_for_test,
+    AdmittedAgent, AdmittedBindingRecord, AgentBinding, BindingIdentity, BindingProjectRoot,
+    BindingProjectRootError, BindingRegistry, BoundBuild, LaunchEffortChoice, RegistryUnavailable,
+    canonical_access_binding_key, check_custom_acp_executable, known_commands,
+    observe_codex_host_present, pi_bridge_checkout_root, prepare_prompt_images,
+    prompt_image_bounds, requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png,
+    use_pi_bridge_profile_copy,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use service::standard_auth::terminal_args_for_test as standard_auth_terminal_args_for_test;

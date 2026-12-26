@@ -195,7 +195,9 @@ pub enum GoalState {
     Loading,
     Unavailable,
     NoGoal,
-    Goal { snapshot: GoalSnapshot },
+    Goal {
+        snapshot: GoalSnapshot,
+    },
 }
 
 impl GoalState {

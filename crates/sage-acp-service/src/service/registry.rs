@@ -2,90 +2,31 @@ use std::sync::Arc;
 
 use sage_acp_core::MAX_CUSTOM_ACP_AGENTS;
 use sage_binding_acp::{
-    ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
-    CustomAcpRegistration, CustomAcpUnavailable, OPENCODE_BINDING_ID, OpenCodeAdmissionUnavailable,
-    OpenCodeBindingRegistration,
+    AntigravityBindingRegistration, CustomAcpRegistration, OpenCodeBindingRegistration,
 };
-use sage_binding_codex::{
-    CodexAdmissionUnavailable, CodexBindingRegistration, startup_codex_binding_registration,
-};
+use sage_binding_claude::sdk::ClaudeSdkBindingRegistration;
+use sage_binding_codex::{CodexBindingRegistration, startup_codex_binding_registration};
+use sage_binding_pi::native_admission::PiBindingRegistration;
+use sage_core::sync::lock;
 
 pub(crate) mod access;
+mod agent;
 mod claude_sdk;
 mod codex;
 mod pi_native;
 mod record;
-mod record_reason;
-mod record_root;
-pub use record_root::{BindingProjectRootError, StandardAcpProjectRoots};
+mod roots;
 mod shell_facade;
+mod standard_acp;
+pub use agent::{AdmittedAgent, AgentBinding, BindingIdentity, BoundBuild};
+pub use record::{AdmittedBindingRecord, LaunchEffortChoice};
+pub use roots::{BindingProjectRoot, BindingProjectRootError};
 pub use shell_facade::{
     canonical_access_binding_key, check_custom_acp_executable, known_commands,
     observe_codex_host_present, pi_bridge_checkout_root, prepare_prompt_images,
     prompt_image_bounds, requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png,
     use_pi_bridge_profile_copy,
 };
-mod standard_acp;
-use record::{Admission, AdmittedBinding, RootPolicy};
-pub use record::{
-    AdmittedBindingRecord, BindingIdentity, BindingProjectRoot, BindingRecord, BoundBuild,
-    LaunchEffortChoice,
-};
-#[cfg(all(any(test, feature = "test-support"), windows))]
-mod test_support;
-#[cfg(all(any(test, feature = "test-support"), windows))]
-pub use test_support::{
-    TEST_BINDING_ID, take_test_cancel_dispatch_for_test, take_test_factory_construction_for_test,
-    take_test_turn_dispatch_for_test,
-};
-
-#[derive(Debug, Clone, Copy)]
-pub enum ModelProvider {
-    CodexAccount,
-    ClaudeAdapter,
-    CuratedCliProbe,
-    NoAccountModels,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub enum AuthProvider {
-    Codex,
-    Claude,
-    StandardAcp,
-    None,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WireIdentity {
-    pub protocol: &'static str,
-    pub schema_sha256: &'static str,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum RegistryAdmissionUnavailable {
-    #[error(transparent)]
-    Codex(CodexAdmissionUnavailable),
-    #[error(transparent)]
-    OpenCode(OpenCodeAdmissionUnavailable),
-    #[error(transparent)]
-    Antigravity(AntigravityAdmissionUnavailable),
-    #[error("the user-defined ACP agent is not admitted: {0:?}")]
-    CustomAcp(CustomAcpUnavailable),
-    #[error("binding wire identity drifted after admission")]
-    Drift,
-}
-
-impl From<RegistryAdmissionUnavailable> for CodexAdmissionUnavailable {
-    fn from(value: RegistryAdmissionUnavailable) -> Self {
-        match value {
-            RegistryAdmissionUnavailable::Codex(reason) => reason,
-            RegistryAdmissionUnavailable::OpenCode(_)
-            | RegistryAdmissionUnavailable::Antigravity(_)
-            | RegistryAdmissionUnavailable::CustomAcp(_)
-            | RegistryAdmissionUnavailable::Drift => CodexAdmissionUnavailable::Drift,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistryUnavailable {
@@ -94,15 +35,14 @@ pub enum RegistryUnavailable {
 }
 
 pub struct BindingRegistry {
-    codex: BindingRecord,
-    claude_sdk: BindingRecord,
-    opencode: BindingRecord,
-    antigravity: BindingRecord,
-    pi_native: BindingRecord,
-    custom: Vec<BindingRecord>,
-    config_dirs: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
-    #[cfg(any(test, feature = "test-support"))]
-    test_binding: Option<BindingRecord>,
+    codex: CodexBindingRegistration,
+    claude_sdk: Arc<ClaudeSdkBindingRegistration>,
+    opencode: Arc<OpenCodeBindingRegistration>,
+    antigravity: Arc<AntigravityBindingRegistration>,
+    pi: Arc<PiBindingRegistration>,
+    custom: Vec<Arc<CustomAcpRegistration>>,
+    agents: Vec<Arc<dyn AgentBinding>>,
+    config_dirs: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 impl Default for BindingRegistry {
@@ -125,71 +65,59 @@ impl BindingRegistry {
         opencode: OpenCodeBindingRegistration,
         antigravity: AntigravityBindingRegistration,
     ) -> Self {
+        let claude_sdk = Arc::new(ClaudeSdkBindingRegistration::startup());
+        let opencode = Arc::new(opencode);
+        let antigravity = Arc::new(antigravity);
+        let pi = Arc::new(PiBindingRegistration::startup());
+        let custom: Vec<_> = (1..=MAX_CUSTOM_ACP_AGENTS)
+            .filter_map(CustomAcpRegistration::startup)
+            .map(Arc::new)
+            .collect();
+        let mut agents: Vec<Arc<dyn AgentBinding>> = vec![
+            Arc::new(codex.clone()),
+            claude_sdk.clone(),
+            opencode.clone(),
+            antigravity.clone(),
+            pi.clone(),
+        ];
+        agents.extend(custom.iter().map(|agent| agent.clone() as _));
         Self {
-            codex: codex::record(codex),
-            claude_sdk: claude_sdk::record(Arc::new(
-                sage_binding_claude::sdk::ClaudeSdkBindingRegistration::startup(),
-            )),
-            opencode: standard_acp::record(
-                "opencode",
-                OPENCODE_BINDING_ID,
-                Admission::OpenCode(Arc::new(opencode)),
-            ),
-            antigravity: BindingRecord {
-                launch_effort: Some(standard_acp::launch_effort_option),
-                model_provider: ModelProvider::CuratedCliProbe,
-                auth_provider: AuthProvider::StandardAcp,
-                ..standard_acp::record(
-                    "antigravity",
-                    ANTIGRAVITY_BINDING_ID,
-                    Admission::Antigravity(Arc::new(antigravity)),
-                )
-            },
-            pi_native: pi_native::record(Arc::new(
-                sage_binding_pi::native_admission::PiBindingRegistration::startup(),
-            )),
-            custom: (1..=MAX_CUSTOM_ACP_AGENTS)
-                .filter_map(CustomAcpRegistration::startup)
-                .map(|registration| standard_acp::custom_record(Arc::new(registration)))
-                .collect(),
-            config_dirs: std::sync::RwLock::new(std::collections::BTreeMap::new()),
-            #[cfg(any(test, feature = "test-support"))]
-            test_binding: None,
+            codex,
+            claude_sdk,
+            opencode,
+            antigravity,
+            pi,
+            custom,
+            agents,
+            config_dirs: Default::default(),
         }
     }
 
     pub fn set_config_dirs(&self, dirs: std::collections::BTreeMap<String, String>) {
-        let mut guard = self
-            .config_dirs
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = lock(&self.config_dirs);
         let codex_changed = guard.get("codex") != dirs.get("codex");
         let claude_dir = dirs.get("claude-code").cloned();
         *guard = dirs;
         drop(guard);
-        self.claude_sdk_admission().set_config_dir(claude_dir);
+        self.claude_sdk.set_config_dir(claude_dir);
         if codex_changed {
-            self.codex_admission().model_catalog().forget();
+            self.codex.model_catalog().forget();
         }
     }
 
     pub fn invalidate_all_probe_caches(&self) {
-        self.codex_admission().model_catalog().forget();
-        if let Some(binding) = self.claude_sdk_admission().admitted() {
+        self.codex.model_catalog().forget();
+        if let Some(binding) = self.claude_sdk.admitted() {
             sage_binding_claude::sdk::invalidate_probe_cache(binding.binding_digest());
         }
-        if let Some(binding) = self.antigravity_admission().admitted() {
+        if let Some(binding) = self.antigravity.admitted() {
             sage_binding_acp::invalidate_models_cache(binding.binding_digest());
         }
-        self.pi_admission().invalidate_models_cache();
+        self.pi.invalidate_models_cache();
     }
 
     pub fn config_dir(&self, harness_id: &str) -> Option<String> {
-        self.config_dirs
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(harness_id)
-            .cloned()
+        lock(&self.config_dirs).get(harness_id).cloned()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -197,99 +125,61 @@ impl BindingRegistry {
         Self::new(codex)
     }
 
-    pub fn codex(&self) -> &BindingRecord {
+    pub fn codex_admission(&self) -> &CodexBindingRegistration {
         &self.codex
     }
 
-    pub fn codex_admission(&self) -> &CodexBindingRegistration {
-        let Admission::Codex(admission) = &self.codex.admission else {
-            unreachable!()
-        };
-        admission
+    pub fn claude_sdk_admission(&self) -> &Arc<ClaudeSdkBindingRegistration> {
+        &self.claude_sdk
     }
 
-    pub fn claude_sdk_admission(
-        &self,
-    ) -> &Arc<sage_binding_claude::sdk::ClaudeSdkBindingRegistration> {
-        let Admission::ClaudeSdk(admission) = &self.claude_sdk.admission else {
-            unreachable!()
-        };
-        admission
-    }
-
-    pub fn pi_admission(&self) -> &Arc<sage_binding_pi::native_admission::PiBindingRegistration> {
-        let Admission::PiNative(admission) = &self.pi_native.admission else {
-            unreachable!()
-        };
-        admission
+    pub fn pi_admission(&self) -> &Arc<PiBindingRegistration> {
+        &self.pi
     }
 
     pub fn opencode_admission(&self) -> &Arc<OpenCodeBindingRegistration> {
-        let Admission::OpenCode(admission) = &self.opencode.admission else {
-            unreachable!()
-        };
-        admission
+        &self.opencode
     }
 
     pub fn antigravity_admission(&self) -> &Arc<AntigravityBindingRegistration> {
-        let Admission::Antigravity(admission) = &self.antigravity.admission else {
-            unreachable!()
-        };
-        admission
+        &self.antigravity
     }
 
     pub fn pending_claude_harness(&self, binding_id: &str) -> Option<&'static str> {
-        (self.claude_sdk_admission().discovery_pending()
-            && self.claude_sdk.serves_binding(binding_id))
-        .then_some("claude-code")
+        (self.claude_sdk.discovery_pending() && self.claude_sdk.serves_binding(binding_id))
+            .then(|| self.claude_sdk.harness_id())
     }
 
-    fn records(&self) -> impl Iterator<Item = &BindingRecord> {
-        let records = [
-            &self.codex,
-            &self.claude_sdk,
-            &self.opencode,
-            &self.antigravity,
-            &self.pi_native,
-        ]
-        .into_iter()
-        .chain(&self.custom);
-        #[cfg(any(test, feature = "test-support"))]
-        let records = records.chain(&self.test_binding);
-        records
-    }
-
-    pub fn for_harness(&self, id: &str) -> Option<&BindingRecord> {
-        self.records().find(|record| record.serves_harness(id))
+    pub fn for_harness(&self, id: &str) -> Option<&Arc<dyn AgentBinding>> {
+        self.agents.iter().find(|agent| agent.serves_harness(id))
     }
 
     pub fn resolve(
         &self,
         binding_id: &str,
     ) -> Result<AdmittedBindingRecord<'_>, RegistryUnavailable> {
-        self.route(binding_id)?.admit().map_err(|reason| {
-            RegistryUnavailable::Admission(CodexAdmissionUnavailable::from(reason))
-        })
+        AdmittedBindingRecord::admit(self.route(binding_id)?)
+            .map_err(RegistryUnavailable::Admission)
     }
 
-    pub fn route(&self, binding_id: &str) -> Result<&BindingRecord, RegistryUnavailable> {
-        self.records()
-            .find(|record| record.serves_binding(binding_id))
+    pub fn route(&self, binding_id: &str) -> Result<&Arc<dyn AgentBinding>, RegistryUnavailable> {
+        self.agents
+            .iter()
+            .find(|agent| agent.serves_binding(binding_id))
             .ok_or(RegistryUnavailable::UnknownBinding)
     }
 }
 
 impl std::fmt::Debug for BindingRegistry {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let available = self
+            .agents
+            .iter()
+            .filter(|agent| agent.admission_available())
+            .map(|agent| agent.harness_id());
         formatter
             .debug_struct("BindingRegistry")
-            .field("codex_available", &self.codex.admission_available())
-            .field("claude_available", &self.claude_sdk.admission_available())
-            .field("opencode_available", &self.opencode.admission_available())
-            .field(
-                "antigravity_available",
-                &self.antigravity.admission_available(),
-            )
+            .field("available", &available.collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
 }
@@ -308,30 +198,5 @@ impl BindingRegistry {
         antigravity: AntigravityBindingRegistration,
     ) -> Self {
         Self::new_with_bindings(codex, OpenCodeBindingRegistration::startup(), antigravity)
-    }
-
-    #[cfg(windows)]
-    pub fn with_test_binding(
-        codex: CodexBindingRegistration,
-        test_binding: CodexBindingRegistration,
-    ) -> Self {
-        let mut registry = Self::with_codex(codex);
-        registry.test_binding = Some(BindingRecord {
-            harness_id: "registry-test",
-            binding_id: test_support::TEST_BINDING_ID,
-            launch_factory: test_support::launch_factory,
-            turn_dispatch: test_support::turn_dispatch,
-            cancel_dispatch: test_support::cancel_dispatch,
-            ..codex::record(test_binding)
-        });
-        registry
-    }
-
-    #[cfg(windows)]
-    pub fn test_registration(&self) -> Option<CodexBindingRegistration> {
-        match self.test_binding.as_ref()?.admission {
-            Admission::Codex(ref admission) => Some(admission.clone()),
-            _ => None,
-        }
     }
 }

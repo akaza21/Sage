@@ -1,4 +1,4 @@
-use crate::service::registry::{BindingRegistry, record::BoundBuild};
+use crate::service::registry::{BindingRegistry, BoundBuild};
 use sage_acp_core::{Unavailable, admitted_modes, native_access_modes};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 

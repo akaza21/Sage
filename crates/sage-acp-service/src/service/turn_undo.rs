@@ -105,6 +105,7 @@ impl AcpService {
         let resolve_cut = || {
             self.resolve_session_binding(&binding)
                 .map_err(|_| "The conversation transcript is unavailable.".to_owned())?
+                .agent
                 .undo_cut(&external, turn_id.as_str())
                 .map_err(|error| error.to_string())
         };

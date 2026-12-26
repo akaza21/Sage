@@ -6,7 +6,7 @@ use sage_acp_store::ActivateSessionCommand;
 
 use super::super::super::{
     CodexLaunchSetupError, CodexSessionError,
-    codex_operation::{ActiveCodexOperation, PreparedCodexOperation},
+    codex_operation::{ActiveCodexOperation, OperationClass, PreparedCodexOperation},
     live_lanes::Lane,
 };
 use super::super::{
@@ -33,7 +33,7 @@ impl Lane<'_> {
         spec: &LaunchSpec,
         deadlines: (Instant, Instant),
     ) -> Result<AcquiredCodexPipes, CodexSessionError> {
-        let gate_prepared = match self.codex_gate.prepare_live() {
+        let gate_prepared = match self.codex_gate.prepare(OperationClass::Live) {
             Ok(gate) => gate,
             Err(error) => {
                 let _ = self.runtime.abandon_start(&abort.owner);

@@ -235,7 +235,7 @@ impl Lane<'_> {
             coordinator: SendCoordinator::new(
                 Arc::new(DatabaseAuthority(
                     self.database.clone(),
-                    self.runtime.harness_access.get(),
+                    lock(&self.harness_access).clone(),
                 )),
                 self.journal.clone(),
                 Arc::clone(&self.publisher),

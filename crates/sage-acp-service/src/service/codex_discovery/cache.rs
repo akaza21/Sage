@@ -1,248 +1,127 @@
 use std::sync::Mutex;
 
-use super::super::CodexSessionError;
-use crate::ipc::{CodexDiscoveryAccount, CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 use sage_acp_protocol::{
     contract::{ProjectGeneration, RuntimeEpoch, SageProjectId, SageRootId},
-    intent::{BindingId, ModelId},
+    intent::ModelId,
 };
-use sage_binding_codex::{
-    CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryRunError, CodexProjectRootAuthority,
-};
+use sage_binding_codex::{CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryRunError};
+use sage_core::sync::lock;
+use sage_domain::harness::ModelOption;
+use sage_project::ProjectRootAuthority;
 
-#[derive(Clone, PartialEq, Eq)]
+use super::super::CodexSessionError;
+use crate::ipc::{CodexDiscoveryAccount, CodexDiscoveryResponse, GetCodexDiscoveryRequest};
+
+#[derive(Clone)]
 pub(super) struct CacheScope {
     pub(super) project_id: SageProjectId,
     pub(super) project_generation: ProjectGeneration,
     pub(super) root_id: SageRootId,
-    pub(super) root_identity: [u8; 24],
-    pub(super) binding_digest: [u8; 32],
+    root_identity: [u8; 24],
 }
 
-pub(super) fn validate_scope(
-    request: &GetCodexDiscoveryRequest,
-    root: &CodexProjectRootAuthority,
-) -> Result<(), CodexDiscoveryRunError> {
-    if root.project_id() != &request.project_id
-        || root.project_generation() != request.project_generation
-    {
-        Err(CodexDiscoveryRunError::InvalidScope)
-    } else {
-        Ok(())
+impl CacheScope {
+    pub(super) fn of(root: &ProjectRootAuthority) -> Self {
+        let (project_id, project_generation, root_id) = root.scope();
+        Self {
+            project_id: project_id.clone(),
+            project_generation,
+            root_id: root_id.clone(),
+            root_identity: root.identity_bytes(),
+        }
+    }
+
+    pub(super) fn same_root(&self, other: &Self) -> bool {
+        self.project_id == other.project_id
+            && self.root_id == other.root_id
+            && self.root_identity == other.root_identity
     }
 }
 
-pub(super) struct CacheKey {
-    pub(super) scope: CacheScope,
-    pub(super) runtime_epoch: RuntimeEpoch,
+struct CachedDiscovery {
+    scope: CacheScope,
+    binding_digest: [u8; 32],
+    response: CodexDiscoveryResponse,
 }
 
-pub(super) struct DiscoveryCache {
-    entry: Mutex<Option<CachedDiscovery>>,
-}
-
-pub(super) struct CachedDiscovery {
-    pub(super) key: CacheKey,
-    pub(super) response: CodexDiscoveryResponse,
-}
+#[derive(Default)]
+pub(super) struct DiscoveryCache(Mutex<Option<CachedDiscovery>>);
 
 impl DiscoveryCache {
-    pub(super) fn new() -> Self {
-        Self {
-            entry: Mutex::new(None),
-        }
-    }
-
     pub(super) fn clear(&self) {
-        match self.entry.lock() {
-            Ok(mut entry) => *entry = None,
-            Err(poisoned) => *poisoned.into_inner() = None,
-        }
+        *lock(&self.0) = None;
     }
 
     pub(super) fn response_for(
         &self,
         scope: &CacheScope,
-    ) -> Result<Option<CodexDiscoveryResponse>, CodexDiscoveryRunError> {
-        let entry = self
-            .entry
-            .lock()
-            .map_err(|_| CodexDiscoveryRunError::Drift)?;
-        Ok(entry.as_ref().and_then(|entry| entry.response_for(scope)))
+        binding_digest: [u8; 32],
+    ) -> Option<CodexDiscoveryResponse> {
+        let entry = lock(&self.0);
+        let cached = entry.as_ref()?;
+        (cached.scope.same_root(scope) && cached.binding_digest == binding_digest).then(|| {
+            CodexDiscoveryResponse {
+                project_generation: scope.project_generation,
+                ..cached.response.clone()
+            }
+        })
     }
 
-    pub(super) fn validate_session_model(
+    pub(super) fn session_response(
         &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_id: &BindingId,
+        root: &ProjectRootAuthority,
+        binding_id: &str,
         binding_digest: [u8; 32],
-        model_id: Option<&ModelId>,
-    ) -> Result<(), CodexSessionError> {
-        let entry = self.entry.lock().map_err(|_| CodexSessionError::Intent)?;
-        entry
-            .as_ref()
-            .ok_or(CodexSessionError::Intent)?
-            .validate_session_model(project_root, binding_id, binding_digest, model_id)
-    }
-
-    pub(super) fn launch_model(
-        &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_id: &BindingId,
-        binding_digest: [u8; 32],
-        model_id: Option<&ModelId>,
-    ) -> Option<sage_domain::harness::ModelOption> {
-        let guard = self.entry.lock().ok()?;
-        let cached = guard.as_ref()?;
-        cached
-            .validate_session_model(project_root, binding_id, binding_digest, model_id)
-            .ok()?;
-        let model = cached.response.models.iter().find(|entry| match model_id {
-            Some(model) => &entry.id == model,
-            None => entry.is_default,
-        })?;
-        Some(model.into())
+        model: Option<&ModelId>,
+    ) -> Result<CodexDiscoveryResponse, CodexSessionError> {
+        root.revalidate().map_err(|_| CodexSessionError::Intent)?;
+        let response = self
+            .response_for(&CacheScope::of(root), binding_digest)
+            .filter(|response| response.binding_id.as_str() == binding_id)
+            .ok_or(CodexSessionError::Intent)?;
+        if response.account == CodexDiscoveryAccount::SignedOut {
+            return Err(CodexSessionError::SignInRequired);
+        }
+        if model.is_some_and(|model| !response.models.iter().any(|entry| &entry.id == model)) {
+            return Err(CodexSessionError::ModelGone);
+        }
+        Ok(response)
     }
 
     pub(super) fn publish_if_current(
         &self,
-        key: CacheKey,
-        response: CodexDiscoveryResponse,
+        scope: CacheScope,
+        binding_digest: [u8; 32],
+        response: &CodexDiscoveryResponse,
         is_current: impl FnOnce() -> bool,
-        published: impl FnOnce(&CodexDiscoveryResponse),
+        published: impl FnOnce(),
     ) -> Result<(), CodexDiscoveryRunError> {
-        let mut entry = self
-            .entry
-            .lock()
-            .map_err(|_| CodexDiscoveryRunError::Drift)?;
+        let mut entry = lock(&self.0);
         if !is_current() {
             return Err(CodexDiscoveryRunError::Drift);
         }
-        published(&entry.insert(CachedDiscovery { key, response }).response);
-        Ok(())
-    }
-
-    #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub(super) fn seed_session_validation(
-        &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_digest: [u8; 32],
-        binding_id: &str,
-        model: Option<ModelId>,
-        effort_levels: &[&str],
-    ) {
-        use crate::ipc::CodexDiscoveryAccount;
-        use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch};
-        use sage_binding_codex::CodexDiscoveryModel;
-
-        let scope = CacheScope {
-            project_id: project_root.project_id().clone(),
-            project_generation: project_root.project_generation(),
-            root_id: project_root.root_id().clone(),
-            root_identity: project_root.identity_bytes(),
+        *entry = Some(CachedDiscovery {
+            scope,
             binding_digest,
-        };
-        let runtime_epoch = RuntimeEpoch::new(97).unwrap();
-        let models = model
-            .map(|id| {
-                vec![CodexDiscoveryModel {
-                    id,
-                    name: RequiredText::new("modelName", "Codex test model").unwrap(),
-                    is_default: true,
-                    effort_levels: effort_levels
-                        .iter()
-                        .map(|level| RequiredText::new("effort", *level).unwrap())
-                        .collect(),
-                }]
-            })
-            .unwrap_or_default();
-        *sage_core::sync::lock(&self.entry) = Some(CachedDiscovery {
-            key: CacheKey {
-                scope: scope.clone(),
-                runtime_epoch,
-            },
-            response: CodexDiscoveryResponse {
-                project_id: project_root.project_id().clone(),
-                project_generation: project_root.project_generation(),
-                root_id: scope.root_id,
-                binding_id: BindingId::new("bindingId", binding_id).unwrap(),
-                runtime_epoch,
-                account: CodexDiscoveryAccount::ManagedChatgpt,
-                account_read_started_at: 1,
-                models,
-                default_model_id: None,
-            },
+            response: response.clone(),
         });
-    }
-}
-
-impl CachedDiscovery {
-    pub(super) fn response_for(&self, scope: &CacheScope) -> Option<CodexDiscoveryResponse> {
-        (self.key.scope.same_catalog(scope)
-            && self.key.runtime_epoch == self.response.runtime_epoch)
-            .then(|| CodexDiscoveryResponse {
-                project_generation: scope.project_generation,
-                ..self.response.clone()
-            })
-    }
-
-    pub(super) fn validate_session_model(
-        &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_id: &BindingId,
-        binding_digest: [u8; 32],
-        model_id: Option<&ModelId>,
-    ) -> Result<(), CodexSessionError> {
-        if !self.key.scope.matches_session(project_root, binding_digest) {
-            return Err(CodexSessionError::Intent);
-        }
-        if &self.response.binding_id != binding_id {
-            return Err(CodexSessionError::Intent);
-        }
-        if self.response.account == CodexDiscoveryAccount::SignedOut {
-            return Err(CodexSessionError::SignInRequired);
-        }
-        if model_id
-            .is_some_and(|model| !self.response.models.iter().any(|entry| &entry.id == model))
-        {
-            return Err(CodexSessionError::ModelGone);
-        }
+        published();
         Ok(())
-    }
-}
-
-impl CacheScope {
-    fn same_catalog(&self, other: &Self) -> bool {
-        self.project_id == other.project_id
-            && self.root_id == other.root_id
-            && self.root_identity == other.root_identity
-            && self.binding_digest == other.binding_digest
-    }
-
-    fn matches_session(
-        &self,
-        project_root: &CodexProjectRootAuthority,
-        binding_digest: [u8; 32],
-    ) -> bool {
-        self.project_id == *project_root.project_id()
-            && self.root_id == *project_root.root_id()
-            && self.root_identity == project_root.identity_bytes()
-            && self.binding_digest == binding_digest
     }
 }
 
 pub(super) fn response_from(
-    binding_id: BindingId,
-    scope: CacheScope,
+    request: &GetCodexDiscoveryRequest,
+    scope: &CacheScope,
     runtime_epoch: RuntimeEpoch,
     content: &CodexDiscoveryContent,
     account_read_started_at: i64,
 ) -> CodexDiscoveryResponse {
     CodexDiscoveryResponse {
-        project_id: scope.project_id,
+        project_id: scope.project_id.clone(),
         project_generation: scope.project_generation,
-        root_id: scope.root_id,
-        binding_id,
+        root_id: scope.root_id.clone(),
+        binding_id: request.binding_id.clone(),
         runtime_epoch,
         account_read_started_at,
         account: match content.account {
@@ -256,9 +135,7 @@ pub(super) fn response_from(
     }
 }
 
-pub(super) fn launchable_models(
-    response: &CodexDiscoveryResponse,
-) -> Option<Vec<sage_domain::harness::ModelOption>> {
+pub(super) fn launchable_models(response: &CodexDiscoveryResponse) -> Option<Vec<ModelOption>> {
     (response.account != CodexDiscoveryAccount::SignedOut)
         .then(|| response.models.iter().map(Into::into).collect())
 }

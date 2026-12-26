@@ -9,7 +9,7 @@ use sage_acp_service::{
     test_support::{block_on, create_project_with_chat, open_database},
 };
 use sage_acp_store::StartSessionCommand;
-use sage_binding_codex::{CODEX_BINDING_ID, CodexBindingRegistration, CodexProjectRootAuthority};
+use sage_binding_codex::{CODEX_BINDING_ID, CodexBindingRegistration};
 use sage_project::ProjectRootAuthority;
 
 #[test]
@@ -31,17 +31,10 @@ fn first_codex_message_starts_after_the_user_switches_projects() {
     )
     .unwrap();
     let project_root = || {
-        CodexProjectRootAuthority::for_test(
-            ProjectRootAuthority::for_test(
-                project_id.clone(),
-                generation,
-                root_id.clone(),
-                &workspace,
-            )
-            .unwrap(),
-        )
+        ProjectRootAuthority::for_test(project_id.clone(), generation, root_id.clone(), &workspace)
+            .unwrap()
     };
-    service.seed_codex_discovery_for_test(&project_root(), None);
+    service.seed_codex_discovery_for_test(&project_root());
     let discovery = service.codex_discovery_manager();
     let prepared = discovery
         .prepare(
@@ -68,7 +61,10 @@ fn first_codex_message_starts_after_the_user_switches_projects() {
     block_on(
         service.start_session(
             service.resolve_session_binding(&binding_id).unwrap(),
-            &BindingProjectRoot::Codex(project_root()),
+            &BindingProjectRoot {
+                primary: project_root(),
+                additional: Vec::new(),
+            },
             StartSessionCommand::for_test(project_id.clone(), chat_id, CODEX_BINDING_ID)
                 .revision(revision),
         ),
