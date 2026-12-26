@@ -93,9 +93,6 @@ pub fn prompt_title(text: &str) -> Option<String> {
     super::canonical_chat_title(title).ok()
 }
 
-/// Trims an unclosed opening delimiter introduced at a word start (`"`, `'`, `` ` ``,
-/// `(`, `[`, `{`) when a prompt title was truncated mid-span. In-word apostrophes
-/// (`don't`, `Pi's`) and balanced inline backticks (`` `cargo test` ``) are untouched.
 pub(super) fn fitting_words<'a>(words: impl Iterator<Item = &'a str>) -> (String, bool) {
     let mut title = String::new();
     for (index, word) in words.enumerate() {
@@ -114,6 +111,9 @@ fn fits(title: &str, more: &str) -> bool {
         && title.len() + more.len() <= super::MAX_CHAT_TITLE_BYTES
 }
 
+/// Trims an unclosed opening delimiter introduced at a word start (`"`, `'`, `` ` ``,
+/// `(`, `[`, `{`) when a prompt title was truncated mid-span. In-word apostrophes
+/// (`don't`, `Pi's`) and balanced inline backticks (`` `cargo test` ``) are untouched.
 fn trim_unbalanced_word_start_openers(title: &str) -> String {
     let mut result = title.to_owned();
     for (open, close) in [
