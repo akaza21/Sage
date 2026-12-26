@@ -32,21 +32,49 @@ pub fn valid_path_glob(pattern: &str) -> bool {
             .all(|segment| !matches!(segment, "" | "." | ".."))
 }
 
-type Segments = Vec<Option<Vec<char>>>;
+pub(crate) type Segments = Vec<Option<Vec<char>>>;
 
-fn segments(text: &str) -> Segments {
+pub(crate) fn compile_segments(text: &str) -> Segments {
     text.split('/')
         .map(|segment| (segment != "**").then(|| segment.chars().collect()))
         .collect()
 }
 
-pub(crate) fn path_glob_matches(pattern: &str, path: &str) -> bool {
-    segments_match(&segments(pattern), &path.split('/').collect::<Vec<_>>())
+pub(crate) fn segments_match(pattern: &Segments, path: &[&str]) -> bool {
+    segments_match_any_prefix(pattern, path, false)
 }
 
-fn segments_match(pattern: &Segments, path: &[&str]) -> bool {
-    let mut previous = vec![false; path.len() + 1];
-    let mut current = vec![false; path.len() + 1];
+/// When `any_prefix` is true, returns whether `pattern` matches `path` or any
+/// non-empty folder prefix `&path[..k]` in a single pass.
+pub(crate) fn segments_match_any_prefix(
+    pattern: &Segments,
+    path: &[&str],
+    any_prefix: bool,
+) -> bool {
+    let width = path.len() + 1;
+    if width <= 64 {
+        let mut previous = [false; 64];
+        let mut current = [false; 64];
+        return run_segments_dp(
+            pattern,
+            path,
+            &mut previous[..width],
+            &mut current[..width],
+            any_prefix,
+        );
+    }
+    let mut previous = vec![false; width];
+    let mut current = vec![false; width];
+    run_segments_dp(pattern, path, &mut previous, &mut current, any_prefix)
+}
+
+fn run_segments_dp<'a>(
+    pattern: &Segments,
+    path: &[&str],
+    mut previous: &'a mut [bool],
+    mut current: &'a mut [bool],
+    any_prefix: bool,
+) -> bool {
     previous[0] = true;
     for segment in pattern {
         current[0] = segment.is_none() && previous[0];
@@ -60,7 +88,11 @@ fn segments_match(pattern: &Segments, path: &[&str]) -> bool {
         }
         std::mem::swap(&mut previous, &mut current);
     }
-    previous[path.len()]
+    if any_prefix {
+        previous[1..].iter().any(|&matched| matched)
+    } else {
+        previous[path.len()]
+    }
 }
 
 fn segment_matches(pattern: &[char], value: &str) -> bool {
@@ -124,7 +156,7 @@ impl PathGlobs {
                 Some(name) if name.starts_with('*') && !wild(&name[1..]) => {
                     globs.suffixes.push(name[1..].into())
                 }
-                _ => globs.others.push(segments(pattern)),
+                _ => globs.others.push(compile_segments(pattern)),
             }
         }
         globs
@@ -140,19 +172,35 @@ impl PathGlobs {
         {
             return true;
         }
+        if self.others.is_empty() {
+            return false;
+        }
         let first = path.split('/').next().unwrap_or(path);
-        let mut segments: Option<Vec<&str>> = None;
+        let mut stack = [""; 64];
+        let mut heap: Option<Vec<&str>> = None;
+        let mut count = 0;
+        let mut split_ready = false;
         self.others.iter().any(|pattern| {
             let ends_fit = |end: Option<&Option<Vec<char>>>, part: &str| match end {
                 Some(Some(characters)) => segment_matches(characters, part),
                 _ => true,
             };
-            ends_fit(pattern.first(), first)
-                && ends_fit(pattern.last(), name)
-                && segments_match(
-                    pattern,
-                    segments.get_or_insert_with(|| path.split('/').collect()),
-                )
+            if !ends_fit(pattern.first(), first) || !ends_fit(pattern.last(), name) {
+                return false;
+            }
+            if !split_ready {
+                split_ready = true;
+                for part in path.split('/') {
+                    if count == stack.len() {
+                        heap = Some(path.split('/').collect());
+                        break;
+                    }
+                    stack[count] = part;
+                    count += 1;
+                }
+            }
+            let parts = heap.as_deref().unwrap_or(&stack[..count]);
+            segments_match(pattern, parts)
         })
     }
 }

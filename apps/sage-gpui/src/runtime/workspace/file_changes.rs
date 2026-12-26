@@ -1,8 +1,10 @@
 use std::sync::{Arc, MutexGuard, PoisonError, atomic::AtomicBool};
 
 use sage_core::error::AppResult;
+use sage_domain::editor::{BufferSnapshotRequest, EditorSaveResult};
 use sage_domain::file_operations::{GitFileMutationAction, TrashResourceKind};
 use sage_domain::resource::ResourceRef;
+use sage_editor::{DiskBaseline, DiskFileStat, read_disk_baseline, save_direct, stat_disk_file};
 use sage_workbench_store::EditorBufferStore as _;
 use sage_workspace::resource_trash::ResourceTrashMarker;
 
@@ -128,5 +130,54 @@ impl BackendRuntime {
         let marker = Arc::new(ResourceTrashMarker::default());
         let trashed = workspace.trash_resource_observed(source, kind, identity, marker);
         self.after_workspace_edit(project_id, trashed.map(|_| ()))
+    }
+
+    pub fn read_editor_disk_baseline(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<Option<DiskBaseline>> {
+        if resource.is_untitled() {
+            return Ok(None);
+        }
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        read_disk_baseline(&workspace, resource)
+    }
+
+    pub fn stat_editor_file_on_disk(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<Option<DiskFileStat>> {
+        if resource.is_untitled() {
+            return Ok(None);
+        }
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        stat_disk_file(&workspace, resource)
+    }
+
+    pub fn save_editor_document_direct(
+        &self,
+        project_id: &str,
+        mut request: BufferSnapshotRequest,
+    ) -> AppResult<EditorSaveResult> {
+        request.content = self.save_format(project_id)?.format(&request.content);
+        self.save_editor_text_as_typed_direct(project_id, request)
+    }
+
+    pub fn save_editor_text_as_typed_direct(
+        &self,
+        project_id: &str,
+        request: BufferSnapshotRequest,
+    ) -> AppResult<EditorSaveResult> {
+        let _turn = self.one_save_or_move();
+        let workspace = self.workspace_for_root(project_id, &request.resource.root_id)?;
+        let store = super::DbEditorStore(&self.inner.database);
+        let saved = save_direct(&store, &workspace, request);
+        if matches!(&saved, Ok(result) if result.outcome == "saved") {
+            self.after_workspace_edit(project_id, saved)
+        } else {
+            saved
+        }
     }
 }

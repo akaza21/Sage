@@ -45,18 +45,6 @@ pub(crate) fn parse_recent_commits(
 }
 
 pub(crate) async fn list_recent_commits(workspace: &Workspace) -> AppResult<RecentCommitList> {
-    let head = crate::workspace::run_git(
-        workspace,
-        &["rev-parse", "--verify", "--quiet", "HEAD"],
-        256,
-    )
-    .await?;
-    if !head.succeeded() {
-        return Ok(RecentCommitList {
-            commits: Vec::new(),
-            truncated: false,
-        });
-    }
     let output = crate::workspace::run_git(
         workspace,
         &[
@@ -70,7 +58,21 @@ pub(crate) async fn list_recent_commits(workspace: &Workspace) -> AppResult<Rece
         MAX_COMMIT_LIST_BYTES,
     )
     .await?;
-    crate::ensure_success(&output)?;
+    if !output.status.success() {
+        let head = crate::workspace::run_git(
+            workspace,
+            &["rev-parse", "--verify", "--quiet", "HEAD"],
+            256,
+        )
+        .await?;
+        if !head.succeeded() {
+            return Ok(RecentCommitList {
+                commits: Vec::new(),
+                truncated: false,
+            });
+        }
+        crate::ensure_success(&output)?;
+    }
     parse_recent_commits(&output.stdout, output.stdout_truncated)
 }
 

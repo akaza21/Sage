@@ -31,6 +31,26 @@ pub(crate) async fn in_progress(workspace: &Workspace) -> AppResult<InProgress> 
 
 /// In [`MARKERS`] order.
 pub(crate) async fn markers_present(workspace: &Workspace) -> AppResult<[bool; MARKERS.len()]> {
+    let root = workspace.root().to_path_buf();
+    let fast = tokio::task::spawn_blocking(move || -> AppResult<Option<[bool; MARKERS.len()]>> {
+        let Some((git_dir, _)) = crate::change_stamp::git_dirs(&root) else {
+            return Ok(None);
+        };
+        let mut present = [false; MARKERS.len()];
+        for (slot, name) in present.iter_mut().zip(MARKERS) {
+            *slot = match std::fs::symlink_metadata(git_dir.join(name)) {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error.into()),
+            };
+        }
+        Ok(Some(present))
+    })
+    .await
+    .map_err(|error| AppError::Io(std::io::Error::other(error)))??;
+    if let Some(present) = fast {
+        return Ok(present);
+    }
     let mut present = [false; MARKERS.len()];
     for (slot, path) in present
         .iter_mut()
@@ -49,6 +69,12 @@ pub(crate) async fn admin_paths<const N: usize>(
     workspace: &Workspace,
     names: [&str; N],
 ) -> AppResult<[PathBuf; N]> {
+    let root = workspace.root().to_path_buf();
+    if let Ok(Some((git_dir, _))) =
+        tokio::task::spawn_blocking(move || crate::change_stamp::git_dirs(&root)).await
+    {
+        return Ok(names.map(|name| git_dir.join(name)));
+    }
     let mut args = vec!["rev-parse", "--path-format=absolute"];
     args.extend(names.iter().flat_map(|name| ["--git-path", name]));
     let output = crate::workspace::run_git(workspace, &args, N * MAX_GIT_ADMIN_PATH_BYTES).await?;

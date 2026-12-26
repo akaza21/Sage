@@ -1,7 +1,7 @@
 //! `24px` Editor status bar under the cards, and unboxed centered Editor welcome screen.
 
 use gpui::{Action, AnyElement, App, Context, Entity, Role, SharedString, div, prelude::*, px};
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
 
@@ -19,6 +19,8 @@ use super::EditorView;
 use super::file_options::indent_label;
 use super::git_rules::{can_sync, is_conflicted, is_staged, is_unstaged, is_untracked};
 use super::rail::EditorRail;
+use super::rail::rail_problems::workspace_diagnostic_counts;
+use super::rail_activity::render_lsp_status_pill;
 use super::rail_git_agent_marks::{agent_look, thread_working_here};
 
 /// Returns at most `limit` tracked modified, staged, or conflicted files for the
@@ -92,6 +94,8 @@ pub(super) fn render_status_bar(
             .collect();
         (root.root_id.clone(), icon, tip, counts.join(" "))
     });
+    let diag_counts = workspace_diagnostic_counts(st);
+    let lsp_pill = render_lsp_status_pill(state, palette, cx);
     let is_syncing = rail.read(cx).git.busy;
     let item = move |id: &'static str| {
         h_flex()
@@ -171,6 +175,35 @@ pub(super) fn render_status_bar(
                         .child(Icon::new(icon).size(px(13.0)))
                         .when(!counts.is_empty(), |button| button.child(counts))
                 }))
+                .child(
+                    item("editor-status-problems")
+                        .flex_shrink_0()
+                        .labeled(format!(
+                            "Problems: {} errors, {} warnings",
+                            diag_counts.errors, diag_counts.warnings
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.rail.update(cx, |rail, cx| rail.show_problems(cx));
+                        }))
+                        .child(Icon::new(IconName::CircleX).size(px(12.5)).text_color(
+                            if diag_counts.errors > 0 {
+                                palette.danger
+                            } else {
+                                palette.text_muted
+                            },
+                        ))
+                        .child(diag_counts.errors.to_string())
+                        .child(
+                            Icon::new(IconName::TriangleAlert)
+                                .size(px(12.5))
+                                .text_color(if diag_counts.warnings > 0 {
+                                    palette.warning
+                                } else {
+                                    palette.text_muted
+                                }),
+                        )
+                        .child(diag_counts.warnings.to_string()),
+                )
         }))
         .child(h_flex().flex_1().min_w_0().children(working.map(
             |((project, chat), mark, agent)| {
@@ -195,6 +228,7 @@ pub(super) fn render_status_bar(
                 .flex_shrink_0()
                 .gap(px(14.0))
                 .pr(px(6.0))
+                .children(lsp_pill)
                 .when_some(meta.line_ending, |row, eol| {
                     row.child(
                         item("editor-status-line")

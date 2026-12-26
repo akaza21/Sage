@@ -5,18 +5,23 @@
 
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::SharedString;
 use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
-use similar::{ChangeTag, TextDiff};
+use similar::TextDiff;
 
 use crate::runtime::diff_line;
 
 use super::diff_runs::{
     build_split_pairs, build_unified_pairs, folded_part, is_changed, split_runs,
 };
+use super::diff_syntax::compute_word_spans;
 
-const MAX_WORD_DIFF_BYTES: usize = 512;
+pub const MAX_DIFF_LINES: usize = 2_000;
+pub const DIFF_CHUNK_STEP: usize = 500;
+pub const MAX_TEXT_DIFF_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_DIFF_RENDER_LINE_CHARS: usize = 2_048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffLineKind {
@@ -102,6 +107,7 @@ pub struct PreparedDiff {
     pub max_chars: usize,
     pub additions: usize,
     pub deletions: usize,
+    pub hit_cap: bool,
 }
 
 impl PreparedDiff {
@@ -110,7 +116,7 @@ impl PreparedDiff {
     }
 
     /// Folds the unchanged lines between changes, except the folds that start at a line in
-    /// `open_folds`. Opened lines do not count towards `max_lines`.
+    /// `open_folds`. Opened lines still respect `max_lines`.
     pub fn build_folded(
         diff: &FileDiff,
         split_mode: bool,
@@ -126,9 +132,40 @@ impl PreparedDiff {
         )
     }
 
+    pub(crate) fn prepare_loaded(
+        diff: &Result<FileDiff, String>,
+        split_mode: bool,
+        max_lines: usize,
+        open_folds: &BTreeSet<u32>,
+    ) -> (Option<Arc<FileDiff>>, Option<Self>) {
+        let shared = diff
+            .as_ref()
+            .ok()
+            .filter(|d| !d.binary && !d.hunks.is_empty())
+            .map(|d| Arc::new(d.clone()));
+        let prepared = shared
+            .as_deref()
+            .map(|d| Self::build_folded(d, split_mode, max_lines, open_folds));
+        (shared, prepared)
+    }
+
     /// Builds a single-hunk unified line diff between two texts (Artifact drafts); more than
     /// `max_lines` changes end in the display-cap banner.
     pub fn from_texts(original: &str, edited: &str, max_lines: usize) -> Self {
+        if original.len().saturating_add(edited.len()) > MAX_TEXT_DIFF_BYTES {
+            let message = "Inline text diff skipped (combined size exceeds 2 MiB limit).";
+            return Self {
+                rows: vec![PreparedDiffRow::Banner {
+                    message: message.into(),
+                }],
+                changes: Vec::new(),
+                split: false,
+                max_chars: 0,
+                additions: 0,
+                deletions: 0,
+                hit_cap: false,
+            };
+        }
         let lines = TextDiff::from_lines(original, edited)
             .iter_all_changes()
             .take(max_lines.saturating_add(1))
@@ -157,6 +194,7 @@ impl PreparedDiff {
                 max_chars: 0,
                 additions,
                 deletions,
+                hit_cap: false,
             },
             next_key: 0,
             lines_left: max_lines,
@@ -197,9 +235,6 @@ impl PreparedDiff {
                 }
                 let fold = open_folds.and_then(|open| folded_part(&hunk.lines, &run, open));
                 let Some((first_line, hidden)) = fold else {
-                    if open_folds.is_some() {
-                        out.lines_left = out.lines_left.saturating_add(run.len());
-                    }
                     out.push_lines(&hunk.lines[run]);
                     continue;
                 };
@@ -213,10 +248,10 @@ impl PreparedDiff {
             }
         }
         if out.hit_cap {
+            out.diff.hit_cap = true;
+            let message = format!("Showing first {max_lines} diff lines (display cap reached).");
             out.diff.rows.push(PreparedDiffRow::Banner {
-                message: SharedString::from(format!(
-                    "Showing first {max_lines} diff lines (display cap reached)."
-                )),
+                message: message.into(),
             });
         }
         out.diff
@@ -259,7 +294,12 @@ impl RowBuilder {
         kind: DiffLineKind,
         peer: Option<&DiffLine>,
     ) -> Vec<(bool, SharedString)> {
-        self.diff.max_chars = self.diff.max_chars.max(line.text.chars().count());
+        self.diff.max_chars = self.diff.max_chars.max(
+            line.text
+                .chars()
+                .take(MAX_DIFF_RENDER_LINE_CHARS + 1)
+                .count(),
+        );
         let peer = peer.filter(|peer| is_changed(line) && is_changed(peer));
         compute_word_spans(&line.text, peer.map(|p| p.text.as_str()), kind.is_added())
     }
@@ -373,50 +413,9 @@ fn count_hunk_stats(hunks: &[DiffHunk]) -> (usize, usize) {
     hunks
         .iter()
         .flat_map(|h| &h.lines)
-        .fold((0, 0), |(a, d), line| match line.kind.as_str() {
+        .fold((0, 0), |(a, d), l| match l.kind.as_str() {
             "added" => (a + 1, d),
             "removed" => (a, d + 1),
             _ => (a, d),
         })
-}
-
-fn compute_word_spans(
-    text: &str,
-    peer: Option<&str>,
-    is_add: Option<bool>,
-) -> Vec<(bool, SharedString)> {
-    let plain = || vec![(false, SharedString::from(text.to_owned()))];
-    let is_short = |text: &&str| text.len() <= MAX_WORD_DIFF_BYTES;
-    let peer = peer.filter(|peer| is_short(peer) && is_short(&text));
-    let (Some(peer_text), Some(added)) = (peer, is_add) else {
-        return plain();
-    };
-    let (old, new, target_tag) = if added {
-        (peer_text, text, ChangeTag::Insert)
-    } else {
-        (text, peer_text, ChangeTag::Delete)
-    };
-    let diff = TextDiff::from_words(old, new);
-    let mut spans: Vec<(bool, String)> = Vec::new();
-    for change in diff.iter_all_changes() {
-        let tag = change.tag();
-        if (added && tag == ChangeTag::Delete) || (!added && tag == ChangeTag::Insert) {
-            continue;
-        }
-        let emphasized = tag == target_tag;
-        if let Some((last_emph, last_text)) = spans.last_mut()
-            && *last_emph == emphasized
-        {
-            last_text.push_str(change.value());
-        } else {
-            spans.push((emphasized, change.value().to_owned()));
-        }
-    }
-    if spans.is_empty() || spans.len() > 64 {
-        return plain();
-    }
-    spans
-        .into_iter()
-        .map(|(e, s)| (e, SharedString::from(s)))
-        .collect()
 }

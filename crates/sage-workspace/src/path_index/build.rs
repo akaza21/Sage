@@ -25,6 +25,9 @@ use super::arena::{MAX_INDEXED_PATH_BYTES, PathArena};
 /// A walk stops, marked truncated, after entering this many folders, so a
 /// tree of empty folders can't grow the stack without bound.
 const MAX_WALK_FOLDERS: usize = 100_000;
+const FOLDER_ENTRY_SLACK: usize = 256;
+const MAX_FOLDER_BUFFERED_ENTRIES: usize = 16_384;
+const MAX_RETAINED_ENTRIES_CAPACITY: usize = 4_096;
 
 struct Folder {
     path: PathBuf,
@@ -87,18 +90,37 @@ impl Walk<'_> {
     }
 
     fn visit(&self, folder: Folder, found: &mut PathArena, progress: &mut Progress) {
+        if progress.files >= self.room {
+            progress.full = true;
+            return;
+        }
         let Ok(listing) = fs::read_dir(&folder.path) else {
             return;
         };
+        let remaining = self.room - progress.files;
+        let entry_cap = remaining
+            .saturating_add(FOLDER_ENTRY_SLACK)
+            .min(MAX_FOLDER_BUFFERED_ENTRIES);
         let mut entries = std::mem::take(&mut progress.entries);
         let mut rule_files = RuleFiles::default();
-        for entry in listing.flatten() {
+        let mut listing_iter = listing.flatten();
+        let mut overflowed = false;
+        for entry in &mut listing_iter {
             let name = entry.file_name();
             rule_files.note(&name);
             if !skip_workspace_directory_name(&name) {
                 entries.push((entry, name));
+                if entries.len() >= entry_cap {
+                    overflowed = true;
+                    break;
+                }
             }
         }
+        let rule_files = if overflowed {
+            RuleFiles::probe(&folder.path)
+        } else {
+            rule_files
+        };
         let chain = self
             .rules
             .enter(&folder.chain, &folder.relative, rule_files);
@@ -106,6 +128,23 @@ impl Walk<'_> {
             if !self.admit(&folder, &chain, &entry, &name, found, progress) {
                 break;
             }
+        }
+        if overflowed && !progress.full {
+            for entry in listing_iter {
+                if self.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let name = entry.file_name();
+                if skip_workspace_directory_name(&name) {
+                    continue;
+                }
+                if !self.admit(&folder, &chain, &entry, &name, found, progress) {
+                    break;
+                }
+            }
+        }
+        if entries.capacity() > MAX_RETAINED_ENTRIES_CAPACITY {
+            entries = Vec::new();
         }
         progress.entries = entries;
     }

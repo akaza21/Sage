@@ -124,7 +124,10 @@ impl BackendRuntime {
             return Ok(edits);
         };
         let workspace = self.workspace_for_root(project_id, root_id)?;
-        let committed = files_committed_since(&workspace, oldest / 1000, &[]);
+        let mut paths = Vec::with_capacity(edits.len() + 1);
+        paths.push("--");
+        paths.extend(edits.iter().map(|(path, _)| path.as_str()));
+        let committed = files_committed_since(&workspace, oldest / 1000, &paths);
         let committed = self.inner.tokio.block_on(committed)?;
         edits.retain(|(path, edit)| {
             let last_commit = committed.get(path);

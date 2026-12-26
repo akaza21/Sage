@@ -88,6 +88,8 @@ use self::workbench_actions::{FocusTransition, note_typed_keys};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
 use crate::popover::BoundsCell;
 
+pub const EDITOR_SLEEP_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) agent_view: Entity<AgentView>,
@@ -107,6 +109,8 @@ pub struct WorkbenchView {
     last_overview_chat_id: Option<String>,
     last_overview_proj_rev: u64,
     last_shell_sig: ShellRenderSig,
+    last_window_mode: WorkbenchWindowMode,
+    editor_sleep_task: Option<gpui::Task<()>>,
     last_tray_turn_sig: (u64, u64, usize),
     last_tray_active_turns: usize,
     pub(super) last_window_placement: Option<sage_workbench_store::WindowPlacement>,
@@ -119,6 +123,7 @@ impl WorkbenchView {
         let initial = state.read(cx);
         let last_focus = FocusTransition::capture(initial);
         let last_shell_sig = ShellRenderSig::capture(initial);
+        let last_window_mode = initial.window_mode;
         let initial_popover_sig = crate::popover::PopoverContextSig::capture(initial);
         let last_tray_turn_sig = (
             initial.projection_revision,
@@ -149,40 +154,68 @@ impl WorkbenchView {
                 cx.notify();
             }
         });
-        let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
-            let (focus, overview_chat, proj_rev, tray_turn_sig, next_shell_sig, popover_sig) = {
-                let snap = state.read(cx);
-                (
-                    FocusTransition::capture(snap),
-                    (snap.window_mode == WorkbenchWindowMode::Agent)
-                        .then(|| snap.active_chat_id.clone())
-                        .flatten(),
-                    snap.projection_revision,
+        let state_sub =
+            cx.observe_in(&state, window, |this, state, window, cx| {
+                let (
+                    focus,
+                    overview_chat,
+                    proj_rev,
+                    tray_turn_sig,
+                    next_shell_sig,
+                    popover_sig,
+                    mode,
+                ) = {
+                    let snap = state.read(cx);
                     (
+                        FocusTransition::capture(snap),
+                        (snap.window_mode == WorkbenchWindowMode::Agent)
+                            .then(|| snap.active_chat_id.clone())
+                            .flatten(),
                         snap.projection_revision,
-                        snap.rail_revision,
-                        snap.pending_send_turns.len(),
-                    ),
-                    ShellRenderSig::capture(snap),
-                    crate::popover::PopoverContextSig::capture(snap),
-                )
-            };
-            crate::popover::PopoverDismissRegistry::sync_context(popover_sig, cx);
-            this.show_active_turns_in_tray(tray_turn_sig, cx);
-            if overview_chat.is_some()
-                && (this.last_overview_chat_id != overview_chat
-                    || this.last_overview_proj_rev != proj_rev)
-            {
-                overview_actions::refresh_overview_terminals(&state, cx);
-                this.last_overview_proj_rev = proj_rev;
-            }
-            this.sync_focus_transitions(focus, window, cx);
-            this.last_overview_chat_id = overview_chat;
-            if this.last_shell_sig != next_shell_sig {
-                this.last_shell_sig = next_shell_sig;
-                cx.notify();
-            }
-        });
+                        (
+                            snap.projection_revision,
+                            snap.rail_revision,
+                            snap.pending_send_turns.len(),
+                        ),
+                        ShellRenderSig::capture(snap),
+                        crate::popover::PopoverContextSig::capture(snap),
+                        snap.window_mode,
+                    )
+                };
+                if this.last_window_mode != mode {
+                    if mode == WorkbenchWindowMode::Editor {
+                        this.editor_sleep_task = None;
+                    } else if this.last_window_mode == WorkbenchWindowMode::Editor {
+                        this.editor_sleep_task = Some(cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(EDITOR_SLEEP_DELAY).await;
+                            let _ = this.update(cx, |shell, cx| {
+                                shell.editor_sleep_task = None;
+                                if shell.state.read(cx).window_mode != WorkbenchWindowMode::Editor {
+                                    shell
+                                        .editor_view
+                                        .update(cx, |editor, cx| editor.sleep_clean_views(cx));
+                                }
+                            });
+                        }));
+                    }
+                    this.last_window_mode = mode;
+                }
+                crate::popover::PopoverDismissRegistry::sync_context(popover_sig, cx);
+                this.show_active_turns_in_tray(tray_turn_sig, cx);
+                if overview_chat.is_some()
+                    && (this.last_overview_chat_id != overview_chat
+                        || this.last_overview_proj_rev != proj_rev)
+                {
+                    overview_actions::refresh_overview_terminals(&state, cx);
+                    this.last_overview_proj_rev = proj_rev;
+                }
+                this.sync_focus_transitions(focus, window, cx);
+                this.last_overview_chat_id = overview_chat;
+                if this.last_shell_sig != next_shell_sig {
+                    this.last_shell_sig = next_shell_sig;
+                    cx.notify();
+                }
+            });
         let keys_sub = note_typed_keys(&state, window, cx);
         let focus_sub = cx.on_focus_lost(window, Self::replace_lost_place);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
@@ -241,6 +274,8 @@ impl WorkbenchView {
             last_overview_chat_id: None,
             last_overview_proj_rev: 0,
             last_shell_sig,
+            last_window_mode,
+            editor_sleep_task: None,
             last_tray_turn_sig,
             last_tray_active_turns,
             last_window_placement: None,
@@ -256,6 +291,10 @@ impl WorkbenchView {
                 quit_persist_sub,
             ],
         }
+    }
+
+    pub fn editor_view(&self) -> &Entity<EditorView> {
+        &self.editor_view
     }
 }
 
@@ -285,6 +324,11 @@ impl Render for WorkbenchView {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.keep_keyboard(window, cx)),
             )
+            .on_any_mouse_down(cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                if commands::handle_navigate_mouse_button(&this.state, ev.button, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .capture_any_mouse_up(|_, _, cx| {
                 cx.defer(crate::popover::PopoverDismissRegistry::clear_outside_dismiss);
             })

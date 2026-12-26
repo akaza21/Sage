@@ -1,19 +1,26 @@
 //! The narrow bar of the Editor: one button per side bar view, Settings at the bottom.
 
 use gpui::{
-    App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful,
-    div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
+    Role, SharedString, Stateful, div, prelude::*, px,
 };
-use gpui_component::{Icon, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_lsp::LspActivationMode;
 
 use crate::file_actions::{FileMenu, MenuTarget};
+use crate::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
+use crate::runtime::LspRuntime;
 use crate::shell::{OpenSettings, with_keys};
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ContextMenuItem, icon_button, words};
+use crate::ui::{ContextMenuItem, Labeled as _, icon_button, words};
 
+use super::active_code::resolve_doc_target;
 use super::rail::{EditorRail, EditorRailEvent};
+use super::symbols::lsp_bridge::status_menu::{
+    LspStatusMenuGlobal, LspStatusMenuOverlay, format_rss,
+};
 
 const WIDTH_PX: f32 = 44.0;
 const COMPACT_WIDTH_PX: f32 = 36.0;
@@ -63,7 +70,9 @@ pub(crate) fn move_side_bar_label(state: &WorkbenchState) -> &'static str {
 
 pub(super) fn render_activity_bar(
     open_view: Option<EditorRailTab>,
+    problems_open: bool,
     change_count: usize,
+    problem_count: usize,
     width: f32,
     palette: SagePalette,
     cx: &mut Context<EditorRail>,
@@ -94,6 +103,19 @@ pub(super) fn render_activity_bar(
                     button.child(change_badge(change_count, palette))
                 })
         }))
+        .child(
+            bar_button(
+                "editor-rail-problems",
+                AssetIcon::CircleAlert,
+                "Problems",
+                problems_open,
+                palette,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_problems(cx)))
+            .when(problem_count > 0, |b| {
+                b.child(change_badge(problem_count, palette))
+            }),
+        )
         .child(div().flex_1())
         .child(
             bar_button(
@@ -103,9 +125,9 @@ pub(super) fn render_activity_bar(
                 false,
                 palette,
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.state.update(cx, |s, cx| s.open_settings(cx));
-            })),
+            .on_click(
+                cx.listener(|this, _, _, cx| this.state.update(cx, |s, cx| s.open_settings(cx))),
+            ),
         )
 }
 
@@ -161,8 +183,8 @@ pub(super) fn activity_bar_menu(
         let state = state.clone();
         ContextMenuItem::new(id, label, move |_, cx| state.update(cx, change))
     };
-    let compact = item("bar-compact", "Compact Size", |state, cx| {
-        state.toggle_editor_option("workbench.activityBar.compact", cx);
+    let compact = item("bar-compact", "Compact Size", |s, cx| {
+        s.toggle_editor_option("workbench.activityBar.compact", cx)
     });
     let side = if shown.sidebar_collapsed {
         "Show Primary Side Bar"
@@ -172,10 +194,106 @@ pub(super) fn activity_bar_menu(
     vec![
         vec![compact.keys(if is_compact { "✓" } else { "" })],
         vec![
-            item("bar-move", move_side_bar_label(shown), |state, cx| {
-                state.move_editor_side_bar(cx);
+            item("bar-move", move_side_bar_label(shown), |s, cx| {
+                s.move_editor_side_bar(cx)
             }),
-            item("bar-side", side, |state, cx| state.toggle_sidebar(cx)),
+            item("bar-side", side, |s, cx| s.toggle_sidebar(cx)),
         ],
     ]
+}
+
+pub(super) fn render_lsp_status_pill(
+    state: &Entity<WorkbenchState>,
+    palette: SagePalette,
+    cx: &App,
+) -> Option<AnyElement> {
+    let st = state.read(cx);
+    let (pid, resource) = st.active_editor_file()?;
+    let target = resolve_doc_target(st, pid, resource)?;
+    let mode = LspRuntime::mode_from_editor_settings(&st.editor_settings);
+    let entry = st
+        .runtime
+        .lsp()
+        .server_status_for(Some(&target.workspace_root), target.server_id);
+    let name = entry.spec.display_name;
+    let rss_str = format_rss(entry.rss_bytes);
+    let (label, tip, accent) = match mode {
+        LspActivationMode::Off => ("LSP: Off".into(), "Language servers disabled".into(), false),
+        LspActivationMode::LintOnly => ("Lint only".into(), "On-save linters only".into(), false),
+        _ if entry.starting => (
+            format!("Starting {name}…"),
+            format!("Starting {name}…"),
+            true,
+        ),
+        _ if entry.running => (
+            format!("{name} · {rss_str}"),
+            format!("{name} running · {rss_str}"),
+            false,
+        ),
+        _ if entry.installed_path.is_some() => (
+            format!("Start {name}"),
+            format!("Click to start {name} (OnDemand)"),
+            true,
+        ),
+        _ => (
+            format!("Install {name}"),
+            format!("{name} not found (click to install or set path)"),
+            true,
+        ),
+    };
+    let (bounds, click_state, ws, id) = (
+        BoundsCell::default(),
+        state.clone(),
+        target.workspace_root.clone(),
+        target.server_id,
+    );
+    let click_bounds = bounds.clone();
+    let menu = cx
+        .try_global::<LspStatusMenuGlobal>()
+        .and_then(|g| g.0.as_ref())
+        .filter(|(gid, gws, _)| *gid == id && *gws == ws)
+        .map(|(_, _, anchor)| LspStatusMenuOverlay {
+            state: state.clone(),
+            entry,
+            ws: ws.clone(),
+            mode,
+            anchor: *anchor,
+            palette,
+        });
+    let (border, text_col) = if accent {
+        (palette.accent.opacity(0.45), palette.accent_text)
+    } else {
+        (gpui::transparent_black(), palette.text_secondary)
+    };
+    Some(
+        h_flex()
+            .id("editor-status-lsp")
+            .debug_selector(|| "editor-status-lsp".to_owned())
+            .role(Role::Button)
+            .tab_index(0)
+            .h(px(20.0))
+            .px(px(6.0))
+            .gap(px(4.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(border)
+            .when(accent, |el| {
+                el.bg(palette.accent_surface)
+                    .text_color(palette.accent_text)
+            })
+            .cursor_pointer()
+            .hover(move |s| s.bg(palette.row_selected).text_color(palette.text_primary))
+            .focus_visible(move |s| s.border_color(palette.accent))
+            .labeled(tip)
+            .child(bounds_tracker(bounds))
+            .child(words(11.5, text_col, label))
+            .on_click(move |ev: &ClickEvent, _, cx| {
+                let anchor = anchor_from_button_bounds(&click_bounds, ev.position());
+                let cur = &mut cx.default_global::<LspStatusMenuGlobal>().0;
+                *cur = cur.is_none().then(|| (id, ws.clone(), anchor));
+                click_state.update(cx, |_, cx| cx.notify());
+            })
+            .children(menu)
+            .into_any_element(),
+    )
 }

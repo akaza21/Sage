@@ -347,7 +347,7 @@ impl EditorRail {
                     return rail.say_not_deleted(&trashed, &error, cx);
                 }
                 rail.explorer.selected_resource = None;
-                rail.explorer.refresh(&rail.state, cx);
+                rail.explorer.force_refresh(&rail.state, cx);
                 rail.state.update(cx, |state, cx| {
                     state.close_resource_tabs(project, &trashed, cx);
                 });

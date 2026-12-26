@@ -33,7 +33,7 @@ pub fn save_document(
     };
     validate_stored_buffer(&buffer)?;
     let materialized = materialize_content(&buffer.content, &buffer.line_ending);
-    let encoded = encode_materialized(&materialized, encoding)?;
+    let encoded = encode_materialized(&materialized, encoding)?.into_owned();
 
     let disk = read_disk_document_if_present(workspace, &path)?;
     if buffer.base_fingerprint == ABSENT_FINGERPRINT {
@@ -181,7 +181,7 @@ fn create_in_folder(
 
 /// A name on the path that is a link, or anything but a folder, is refused
 /// rather than followed.
-fn ensure_folders(workspace: &Workspace, parent_path: &str) -> AppResult<Vec<String>> {
+pub(super) fn ensure_folders(workspace: &Workspace, parent_path: &str) -> AppResult<Vec<String>> {
     let mut created = Vec::new();
     if parent_path.is_empty() {
         return Ok(created);
@@ -225,7 +225,7 @@ fn ensure_folders(workspace: &Workspace, parent_path: &str) -> AppResult<Vec<Str
     Ok(created)
 }
 
-fn remove_folders(workspace: &Workspace, created: &[String]) {
+pub(super) fn remove_folders(workspace: &Workspace, created: &[String]) {
     for folder in created.iter().rev() {
         let (parent, name) = split_contract_path(folder);
         if let Ok(parent) = HeldParent::open(workspace, parent) {

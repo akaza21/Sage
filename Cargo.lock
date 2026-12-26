@@ -6490,6 +6490,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "libc",
+ "lsp-types",
  "mermaid-rs-renderer",
  "raw-window-handle",
  "sage-acp-core",
@@ -6504,6 +6505,7 @@ dependencies = [
  "sage-editor",
  "sage-git",
  "sage-harness-catalog",
+ "sage-lsp",
  "sage-process",
  "sage-project",
  "sage-repo-state",
@@ -6555,6 +6557,25 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "uuid",
+]
+
+[[package]]
+name = "sage-lsp"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "lsp-types",
+ "sage-core",
+ "sage-process",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sysinfo 0.38.4",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "ureq",
+ "url",
 ]
 
 [[package]]

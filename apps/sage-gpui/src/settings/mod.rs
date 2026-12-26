@@ -17,6 +17,7 @@ mod data_ops;
 mod data_page;
 mod dismiss;
 mod editor_choices;
+mod editor_languages;
 mod editor_option_row;
 mod editor_options;
 mod editor_options_tab;
@@ -60,8 +61,8 @@ pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
 
 use gpui::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div,
-    px,
+    AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
+    IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div, px,
 };
 use gpui_component::{
     h_flex,
@@ -213,7 +214,17 @@ impl Render for SettingsView {
         }
         let nav = render_settings_nav_rail(&self.search_input, &visible, section, palette, cx)
             .into_any_element();
-        let body = render_section_body(self, section, palette, cx);
+        let body = if section == Some(SettingsSection::Editor) {
+            render_editor_section(
+                self,
+                self.editor_options.clone().into_any_element(),
+                palette,
+                window,
+                cx,
+            )
+        } else {
+            render_section_body(self, section, palette, cx)
+        };
         let content = v_flex()
             .w_full()
             .max_w(px(836.0))
@@ -251,4 +262,138 @@ impl Render for SettingsView {
                     .child(pane),
             )
     }
+}
+
+#[derive(Default)]
+struct EditorLanguagesHost {
+    view: Option<Entity<editor_languages::EditorLanguagesView>>,
+    show_languages: bool,
+    open_requested: bool,
+    workspace_layer: bool,
+}
+impl Global for EditorLanguagesHost {}
+
+pub(crate) fn request_editor_languages_tab(cx: &mut App) {
+    if !cx.has_global::<EditorLanguagesHost>() {
+        cx.set_global(EditorLanguagesHost::default());
+    }
+    let h = cx.global_mut::<EditorLanguagesHost>();
+    (h.show_languages, h.open_requested) = (true, true);
+}
+
+fn render_editor_section(
+    settings: &SettingsView,
+    options_body: AnyElement,
+    pal: crate::theme::SagePalette,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    if !cx.has_global::<EditorLanguagesHost>() {
+        cx.set_global(EditorLanguagesHost::default());
+    }
+    let state = settings.state.clone();
+    let (show_langs, ws_layer, view) = {
+        let h = cx.global_mut::<EditorLanguagesHost>();
+        if std::mem::take(&mut h.open_requested) {
+            h.show_languages = true;
+        }
+        (h.show_languages, h.workspace_layer, h.view.clone())
+    };
+    let lang_view = view.unwrap_or_else(|| {
+        let e = cx.new(|cx| editor_languages::EditorLanguagesView::new(state.clone(), window, cx));
+        cx.global_mut::<EditorLanguagesHost>().view = Some(e.clone());
+        e
+    });
+    let pill = |id, l, on, show| {
+        let click = cx.listener(move |_, _, _, cx| {
+            cx.global_mut::<EditorLanguagesHost>().show_languages = show;
+            cx.notify();
+        });
+        ui::segment_pill(id, l, None, on, ui::SegmentSize::Regular, pal, click)
+    };
+    let tabs = ui::segmented_bar(pal)
+        .child(pill(
+            "settings-editor-subtab-options",
+            "Options",
+            !show_langs,
+            false,
+        ))
+        .child(pill(
+            "settings-editor-subtab-languages",
+            "Languages",
+            show_langs,
+            true,
+        ));
+    let body = if show_langs {
+        let card = sections::render_lsp_mode_card(
+            &state,
+            ws_layer,
+            pal,
+            |ws, cx| {
+                cx.global_mut::<EditorLanguagesHost>().workspace_layer = ws;
+                cx.notify();
+            },
+            cx,
+        );
+        rows::page(
+            "Languages",
+            "Native LSP servers, on-save linters, verified downloads, and path overrides.",
+            pal,
+        )
+        .debug_selector(|| "settings-editor-languages-page".to_owned())
+        .child(card)
+        .child(lang_view)
+        .into_any_element()
+    } else {
+        options_body
+    };
+    v_flex()
+        .w_full()
+        .gap(px(16.0))
+        .child(h_flex().justify_start().child(tabs))
+        .child(body)
+        .into_any_element()
+}
+
+fn render_lsp_dl_progress(
+    id: sage_lsp::ServerId,
+    dl: &crate::runtime::LspDownloadState,
+    pal: crate::theme::SagePalette,
+    view: gpui::WeakEntity<editor_languages::EditorLanguagesView>,
+) -> gpui::AnyElement {
+    let p = dl.progress.as_ref();
+    let ratio = p
+        .and_then(|p| {
+            p.total_bytes
+                .filter(|t| *t > 0)
+                .map(|t| (p.bytes_downloaded as f32 / t as f32).clamp(0.0, 1.0))
+        })
+        .unwrap_or(0.1);
+    let msg = p
+        .and_then(|p| p.message.clone())
+        .unwrap_or_else(|| "Downloading archive…".into());
+    let mut col = v_flex().gap(px(4.0));
+    if dl.downloading {
+        let btn = ui::subtle_action_button(
+            format!("lsp-cancel-dl-{}", id.id()),
+            "Cancel",
+            pal,
+            move |_, _, cx| {
+                let _ = view.update(cx, |t, cx| {
+                    t.state.read(cx).runtime.lsp().cancel_download(id);
+                    cx.notify();
+                });
+            },
+        );
+        col = col
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(ui::muted_text(px(11.5), msg, pal))
+                    .child(btn),
+            )
+            .child(ui::utilization_bar(ratio, pal.accent, pal));
+    }
+    col.children(dl.error.clone().map(|e| rows::error_text(e, pal)))
+        .into_any_element()
 }

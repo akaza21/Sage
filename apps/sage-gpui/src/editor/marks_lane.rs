@@ -8,6 +8,7 @@ use gpui_component::RopeExt as _;
 
 use crate::theme::SagePalette;
 
+use super::code_options::{BinnedMark, MarksCacheKey};
 use super::code_tab::CodeTabView;
 
 pub(super) const LANE_WIDTH_PX: f32 = 12.0;
@@ -50,30 +51,64 @@ fn draw_marks(
         return;
     };
     let content = px(editor.content_height_f64() as f32).max(lane.size.height);
-    let row_height = line_height * (lane.size.height / content);
-    let mut draw = |rows: std::ops::Range<usize>, color| {
-        let height = (row_height * rows.len() as f32).max(px(SMALLEST_MARK_PX));
-        let left = lane.right() - px(MARK_RIGHT_PX + MARK_WIDTH_PX);
-        let top = lane.top() + row_height * rows.start as f32;
-        let mark = Bounds::new(point(left, top), size(px(MARK_WIDTH_PX), height));
-        window.paint_quad(fill(mark, color).corner_radii(px(1.0)));
+    let find_matches = &view.find.read(cx).matches;
+    let key = MarksCacheKey {
+        doc_revision: view.document.read(cx).content_revision,
+        changes_len: view.changes.len(),
+        find_ptr: find_matches.as_ptr() as usize,
+        find_len: find_matches.len(),
+        find_first: find_matches.first().map(|r| r.start),
+        find_last: find_matches.last().map(|r| r.end),
+        show_changes: view.options.change_bars,
+        folded_len: editor.display_map().folded_ranges().len(),
+        content_height_bits: f32::from(content).to_bits(),
+        lane_height_bits: f32::from(lane.size.height).to_bits(),
+        warning_color: palette.warning,
     };
-    if view.options.change_bars {
-        let bars = view.gutter_decorations.get_ranges(cx);
-        for change in &view.changes {
-            if let Some(rows) = view.change_rows(change, &bars, cx) {
-                draw(rows, change.color);
+
+    let mut cache = view.marks_cache.cached.borrow_mut();
+    let rebuild = !matches!(cache.as_ref(), Some((cached_key, _)) if *cached_key == key);
+    if rebuild {
+        let row_height = line_height * (lane.size.height / content);
+        let mut marks = Vec::new();
+        let mut push = |rows: std::ops::Range<usize>, color| {
+            let height_px = f32::from((row_height * rows.len() as f32).max(px(SMALLEST_MARK_PX)));
+            let top_offset_px = f32::from(row_height * rows.start as f32);
+            marks.push(BinnedMark {
+                top_offset_px,
+                height_px,
+                color,
+            });
+        };
+        if view.options.change_bars {
+            let bars = view.gutter_decorations.get_ranges(cx);
+            for change in &view.changes {
+                if let Some(rows) = view.change_rows(change, &bars, cx) {
+                    push(rows, change.color);
+                }
             }
         }
+        let mut free_from = px(0.0);
+        for found in find_matches {
+            let line = editor.text().offset_to_position(found.start).line as usize;
+            let row = editor.display_map().buffer_line_to_display_row(line);
+            let top = row_height * row as f32;
+            if top >= free_from {
+                push(row..row + 1, palette.warning);
+                free_from = top + px(1.0);
+            }
+        }
+        *cache = Some((key, marks));
     }
-    let mut free_from = px(0.0);
-    for found in &view.find.read(cx).matches {
-        let line = editor.text().offset_to_position(found.start).line as usize;
-        let row = editor.display_map().buffer_line_to_display_row(line);
-        let top = row_height * row as f32;
-        if top >= free_from {
-            draw(row..row + 1, palette.warning);
-            free_from = top + px(1.0);
+
+    let left = lane.right() - px(MARK_RIGHT_PX + MARK_WIDTH_PX);
+    if let Some((_, marks)) = cache.as_ref() {
+        for mark in marks {
+            let bounds = Bounds::new(
+                point(left, lane.top() + px(mark.top_offset_px)),
+                size(px(MARK_WIDTH_PX), px(mark.height_px)),
+            );
+            window.paint_quad(fill(bounds, mark.color).corner_radii(px(1.0)));
         }
     }
 }

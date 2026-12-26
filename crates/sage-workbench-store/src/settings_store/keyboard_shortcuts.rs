@@ -18,7 +18,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn keyboard_shortcuts(&self) -> AppResult<BTreeMap<String, String>> {
-        self.lock()
+        self.read_connection()
             .rows(
                 "SELECT command_id, keys FROM keyboard_shortcuts",
                 [],

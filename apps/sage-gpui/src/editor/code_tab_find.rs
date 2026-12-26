@@ -1,21 +1,26 @@
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Focusable as _, Subscription, Task, Window, prelude::*};
+use gpui_component::RopeExt as _;
 use gpui_component::input::{
     EditorState, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle,
 };
 use sage_core::error::AppError;
-use sage_workspace::MAX_EDITABLE_BYTES;
 use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
 use crate::state::WorkbenchState;
 
 use super::code_tab::CodeTabView;
+use super::rail_search_model::{find_in_rope, replace_all_in_rope};
 
 pub(super) const MAX_FIND_MATCHES: usize = 5_000;
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
+const QUERY_PAUSE_LARGE: Duration = Duration::from_millis(75);
+const LARGE_FIND_BYTES: usize = 256 * 1024;
 
 pub(super) struct FindWidget {
     pub(super) state: Entity<WorkbenchState>,
@@ -29,6 +34,9 @@ pub(super) struct FindWidget {
     pub(super) current: usize,
     pub(super) error: Option<String>,
     marks: RangeDecorationCollection,
+    active_mark: RangeDecorationCollection,
+    content_revision: u64,
+    search_cancel: Arc<AtomicBool>,
     pending_step: Option<bool>,
     task: Option<Task<()>>,
     _subs: [Subscription; 3],
@@ -43,8 +51,11 @@ impl FindWidget {
     ) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
         let replacement = cx.new(|cx| InputState::new(window, cx).placeholder("Replace"));
-        let marks = editor.update(cx, |editor, cx| {
-            editor.create_range_decorations_collection(Vec::new(), cx)
+        let (marks, active_mark) = editor.update(cx, |editor, cx| {
+            (
+                editor.create_range_decorations_collection(Vec::new(), cx),
+                editor.create_range_decorations_collection(Vec::new(), cx),
+            )
         });
         let subs = [
             cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
@@ -53,7 +64,14 @@ impl FindWidget {
                 }
             }),
             cx.subscribe(&query, |this, _, event: &InputEvent, cx| match event {
-                InputEvent::Change => this.search(Duration::ZERO, true, cx),
+                InputEvent::Change => {
+                    let delay = if this.editor.read(cx).text().len() > LARGE_FIND_BYTES {
+                        QUERY_PAUSE_LARGE
+                    } else {
+                        Duration::ZERO
+                    };
+                    this.search(delay, true, cx);
+                }
                 InputEvent::PressEnter { shift, .. } => this.step(!shift, cx),
                 _ => {}
             }),
@@ -79,6 +97,9 @@ impl FindWidget {
             current: 0,
             error: None,
             marks,
+            active_mark,
+            content_revision: 0,
+            search_cancel: Arc::new(AtomicBool::new(false)),
             pending_step: None,
             task: None,
             _subs: subs,
@@ -107,16 +128,19 @@ impl FindWidget {
 
     pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
+        self.search_cancel.store(true, Ordering::Relaxed);
         self.task = None;
         self.pending_step = None;
         self.matches.clear();
         self.marks.set(Vec::new(), cx);
+        self.active_mark.set(Vec::new(), cx);
         self.editor
             .update(cx, |editor, cx| editor.focus(window, cx));
         cx.notify();
     }
 
     pub(super) fn text_changed(&mut self, cx: &mut Context<Self>) {
+        self.content_revision = self.content_revision.wrapping_add(1);
         if self.open && self.task.is_none() {
             self.search(TYPING_PAUSE, false, cx);
         }
@@ -138,7 +162,7 @@ impl FindWidget {
             let before = self.matches.partition_point(|m| m.end <= selected.start);
             before.checked_sub(1).unwrap_or(last)
         };
-        self.select_current(cx);
+        self.select_current(false, cx);
     }
 
     pub(super) fn replace_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -150,12 +174,19 @@ impl FindWidget {
             return;
         };
         if self.editor.read(cx).selected_range() != found {
-            self.select_current(cx);
+            self.select_current(false, cx);
             return;
         }
-        let content = self.editor.read(cx).value();
+        let (line_text, rel_range) = {
+            let rope = self.editor.read(cx).text();
+            let row = rope.offset_to_point(found.start).row;
+            let line_start = rope.line_start_offset(row);
+            let line = rope.slice_line(row).to_string();
+            let line = line.strip_suffix('\r').unwrap_or(&line).to_owned();
+            (line, (found.start - line_start)..(found.end - line_start))
+        };
         let replaced = Replacer::keeping_spaces(&self.spec(cx))
-            .and_then(|replacer| replacer.replacement_at(&content, &found));
+            .and_then(|replacer| replacer.replacement_at(&line_text, &rel_range));
         match replaced {
             Ok(text) => {
                 self.editor.update(cx, |editor, cx| {
@@ -176,26 +207,26 @@ impl FindWidget {
         if !self.can_replace_all(cx) {
             return;
         }
+        self.search_cancel.store(true, Ordering::Relaxed);
         let spec = self.spec(cx);
-        let text = self.editor.read(cx).text().clone();
+        let (text, before_rev, before_len) = {
+            let rope = self.editor.read(cx).text();
+            (rope.clone(), self.content_revision, rope.len())
+        };
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let before = text.clone();
             let replaced = cx
-                .background_spawn(async move {
-                    Replacer::keeping_spaces(&spec)?.replace(
-                        &before.to_string(),
-                        None,
-                        MAX_EDITABLE_BYTES as usize,
-                    )
-                })
+                .background_spawn(async move { replace_all_in_rope(&text, &spec) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.task = None;
                 match replaced {
                     Ok(replaced) if replaced.count > 0 => {
                         this.marks.set(Vec::new(), cx);
+                        this.active_mark.set(Vec::new(), cx);
                         this.editor.update(cx, |editor, cx| {
-                            if *editor.text() == text {
+                            if (this.content_revision, editor.text().len())
+                                == (before_rev, before_len)
+                            {
                                 let scroll = editor.scroll_offset();
                                 editor.replace_all(replaced.content, window, cx);
                                 editor.set_scroll_offset(scroll, cx);
@@ -223,49 +254,67 @@ impl FindWidget {
     }
 
     fn search(&mut self, delay: Duration, select: bool, cx: &mut Context<Self>) {
+        self.search_cancel.store(true, Ordering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.search_cancel = cancel.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let Ok((text, spec)) = this.read_with(cx, |this, cx| {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            let Ok((text, searched_rev, searched_len, spec)) = this.read_with(cx, |this, cx| {
                 let spec = ReplaceSpec {
                     replacement: String::new(),
                     ..this.spec(cx)
                 };
-                (this.editor.read(cx).text().clone(), spec)
+                let rope = this.editor.read(cx).text();
+                (rope.clone(), this.content_revision, rope.len(), spec)
             }) else {
                 return;
             };
-            let searched = text.clone();
+            let task_cancel = cancel.clone();
             let found = cx
                 .background_spawn(async move {
-                    if spec.query.is_empty() {
-                        return Ok(Vec::new());
-                    }
-                    Replacer::keeping_spaces(&spec)
-                        .map(|replacer| replacer.matches(&text.to_string(), MAX_FIND_MATCHES))
+                    find_in_rope(&text, &spec, MAX_FIND_MATCHES, &task_cancel)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if !Arc::ptr_eq(&this.search_cancel, &cancel) {
+                    return;
+                }
                 this.task = None;
                 if !this.open {
                     return;
                 }
-                if *this.editor.read(cx).text() != searched {
+                if (this.content_revision, this.editor.read(cx).text().len())
+                    != (searched_rev, searched_len)
+                {
                     this.search(TYPING_PAUSE, select, cx);
                     return;
                 }
-                (this.matches, this.error) = match found {
-                    Ok(matches) => (matches, None),
-                    Err(error) => (Vec::new(), Some(plain_error(error))),
+                let matches = match found {
+                    Ok(Some(matches)) => matches,
+                    Ok(None) => return,
+                    Err(error) => {
+                        this.matches.clear();
+                        this.error = Some(plain_error(error));
+                        this.marks.set(Vec::new(), cx);
+                        this.active_mark.set(Vec::new(), cx);
+                        cx.notify();
+                        return;
+                    }
                 };
+                this.matches = matches;
+                this.error = None;
                 let caret = this.editor.read(cx).selected_range().start;
                 let next = this.matches.partition_point(|m| m.start < caret);
                 this.current = if next < this.matches.len() { next } else { 0 };
                 if select {
-                    this.select_current(cx);
+                    this.select_current(true, cx);
                 } else {
-                    this.mark_matches(cx);
+                    this.mark_all_matches(cx);
                 }
                 if let Some(forward) = this.pending_step.take() {
                     this.step(forward, cx);
@@ -290,23 +339,37 @@ impl FindWidget {
         cx.notify();
     }
 
-    fn select_current(&mut self, cx: &mut Context<Self>) {
+    fn select_current(&mut self, rebuild_all: bool, cx: &mut Context<Self>) {
         if let Some(found) = self.matches.get(self.current).cloned() {
             self.editor
                 .update(cx, |editor, cx| editor.set_selected_range(found, cx));
         }
-        self.mark_matches(cx);
+        if rebuild_all {
+            self.mark_all_matches(cx);
+        } else {
+            self.mark_active_match(cx);
+        }
     }
 
-    fn mark_matches(&self, cx: &mut Context<Self>) {
+    fn mark_all_matches(&self, cx: &mut Context<Self>) {
         let color = self.state.read(cx).palette().warning;
-        let marks = self.matches.iter().enumerate().map(|(index, found)| {
-            let strength = if index == self.current { 0.6 } else { 0.28 };
+        let marks = self.matches.iter().map(|found| {
             RangeDecoration::new(found.clone())
                 .with_style(RangeDecorationStyle::Fill)
-                .with_color(color.opacity(strength))
+                .with_color(color.opacity(0.28))
         });
         self.marks.set(marks.collect(), cx);
+        self.mark_active_match(cx);
+    }
+
+    fn mark_active_match(&self, cx: &mut Context<Self>) {
+        let color = self.state.read(cx).palette().warning;
+        let active = self.matches.get(self.current).map(|found| {
+            RangeDecoration::new(found.clone())
+                .with_style(RangeDecorationStyle::Fill)
+                .with_color(color.opacity(0.45))
+        });
+        self.active_mark.set(active.into_iter().collect(), cx);
         cx.notify();
     }
 }

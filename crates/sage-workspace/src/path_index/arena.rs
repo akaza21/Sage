@@ -68,10 +68,6 @@ impl PathArena {
         self.entries.len()
     }
 
-    pub(super) fn text_len(&self) -> usize {
-        self.text.len()
-    }
-
     pub(super) fn range(&self, slots: Range<usize>) -> impl Iterator<Item = Stored<'_>> {
         self.entries[slots].iter().map(|entry| {
             let start = entry.start as usize;

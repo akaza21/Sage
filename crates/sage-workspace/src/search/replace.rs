@@ -1,7 +1,11 @@
 //! The Search query's own matcher finds the matches, so Replace changes
 //! exactly what Search showed.
 
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::HashMap,
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::resource::ResourceRef;
@@ -101,6 +105,9 @@ impl Replacer {
     }
 
     pub fn matches(&self, content: &str, limit: usize) -> Vec<Range<usize>> {
+        if !self.query.file_may_match(content) {
+            return Vec::new();
+        }
         let mut ranges = Vec::new();
         let mut line_start = 0;
         for raw_line in content.split('\n') {
@@ -116,6 +123,60 @@ impl Replacer {
             line_start += raw_line.len() + 1;
         }
         ranges
+    }
+
+    /// Like [`Self::matches`], returning `None` if `cancel` is signalled.
+    pub fn matches_cancellable(
+        &self,
+        content: &str,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Option<Vec<Range<usize>>> {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if !self.query.file_may_match(content) {
+            return Some(Vec::new());
+        }
+        let mut ranges = Vec::new();
+        let mut line_start = 0;
+        for raw_line in content.split('\n') {
+            if ranges.len() >= limit {
+                break;
+            }
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            if !self.push_line_matches(line, line_start, limit, cancel, &mut ranges) {
+                return None;
+            }
+            line_start += raw_line.len() + 1;
+        }
+        Some(ranges)
+    }
+
+    /// Appends matches on one `\n`-stripped `line` (at byte offset `line_start`),
+    /// returning `false` if `cancel` is signalled.
+    pub fn push_line_matches(
+        &self,
+        raw_line_without_nl: &str,
+        line_start: usize,
+        limit: usize,
+        cancel: &AtomicBool,
+        ranges: &mut Vec<Range<usize>>,
+    ) -> bool {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        if ranges.len() >= limit {
+            return true;
+        }
+        let line = raw_line_without_nl
+            .strip_suffix('\r')
+            .unwrap_or(raw_line_without_nl);
+        self.query
+            .for_each_match_cancellable(line, self.whole_word, cancel, |(start, end)| {
+                ranges.push(line_start + start..line_start + end);
+                ranges.len() < limit
+            })
     }
 
     pub fn replacement_at(&self, content: &str, found: &Range<usize>) -> AppResult<String> {
@@ -144,14 +205,54 @@ impl Replacer {
         };
         for (index, raw_line) in content.split('\n').enumerate() {
             if index > 0 {
+                if replaced.content.len() >= max_bytes {
+                    return Err(too_large());
+                }
                 replaced.content.push('\n');
             }
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
             self.replace_line(line, one_based(index), shown, max_bytes, &mut replaced)?;
-            replaced.content.push_str(&raw_line[line.len()..]);
-            over_budget(&replaced.content, max_bytes)?;
+            let ending = &raw_line[line.len()..];
+            if replaced.content.len().saturating_add(ending.len()) > max_bytes {
+                return Err(too_large());
+            }
+            replaced.content.push_str(ending);
         }
         Ok(replaced)
+    }
+
+    pub fn start_replace(&self, capacity: usize, max_bytes: usize) -> ReplacedText {
+        ReplacedText {
+            content: String::with_capacity(capacity.min(max_bytes)),
+            count: 0,
+            kept: Vec::new(),
+        }
+    }
+
+    pub fn replace_next_line(
+        &self,
+        raw_line_without_nl: &str,
+        line_index: usize,
+        has_newline_before: bool,
+        max_bytes: usize,
+        output: &mut ReplacedText,
+    ) -> AppResult<()> {
+        if has_newline_before {
+            if output.content.len() >= max_bytes {
+                return Err(too_large());
+            }
+            output.content.push('\n');
+        }
+        let line = raw_line_without_nl
+            .strip_suffix('\r')
+            .unwrap_or(raw_line_without_nl);
+        self.replace_line(line, one_based(line_index), None, max_bytes, output)?;
+        let ending = &raw_line_without_nl[line.len()..];
+        if output.content.len().saturating_add(ending.len()) > max_bytes {
+            return Err(too_large());
+        }
+        output.content.push_str(ending);
+        Ok(())
     }
 
     fn replace_line(
@@ -162,35 +263,65 @@ impl Replacer {
         max_bytes: usize,
         output: &mut ReplacedText,
     ) -> AppResult<()> {
-        let mut ranges = Vec::new();
+        let line_start = output.content.len();
         let mut columns = LineMatches::new(line, 1);
+        let mut kept = Vec::new();
+        let mut copied = 0;
+        let mut error: Option<AppError> = None;
         self.query
             .for_each_match(line, self.whole_word, |(start, end)| {
                 let position = (line_number, columns.column(start));
-                let replace = shown.map_or(Some(&true), |shown| shown.replaced.get(&position));
-                ranges.extend(replace.map(|&replace| (start..end, replace)));
+                let replace = match shown {
+                    Some(shown) => match shown.replaced.get(&position) {
+                        Some(&replace) => replace,
+                        None => return true,
+                    },
+                    None => true,
+                };
+                if output.content.len().saturating_add(start - copied) > max_bytes {
+                    error = Some(too_large());
+                    return false;
+                }
+                output.content.push_str(&line[copied..start]);
+                copied = end;
+                let kept_start = output.content.len() - line_start;
+                if replace {
+                    let budget = max_bytes.saturating_sub(output.content.len());
+                    match self.replacement_for(line, start, end, budget) {
+                        Ok(text) => {
+                            if output.content.len().saturating_add(text.len()) > max_bytes {
+                                error = Some(too_large());
+                                return false;
+                            }
+                            output.content.push_str(&text);
+                            output.count += 1;
+                        }
+                        Err(err) => {
+                            error = Some(err);
+                            return false;
+                        }
+                    }
+                } else {
+                    if output.content.len().saturating_add(end - start) > max_bytes {
+                        error = Some(too_large());
+                        return false;
+                    }
+                    output.content.push_str(&line[start..end]);
+                    kept.push(kept_start..output.content.len() - line_start);
+                }
                 true
             });
-        let line_start = output.content.len();
-        let mut kept = Vec::new();
-        let mut copied = 0;
-        for (found, replace) in ranges {
-            output.content.push_str(&line[copied..found.start]);
-            copied = found.end;
-            let start = output.content.len() - line_start;
-            if replace {
-                let budget = max_bytes.saturating_sub(output.content.len());
-                let text = self.replacement_for(line, found.start, found.end, budget)?;
-                output.content.push_str(&text);
-                output.count += 1;
-                over_budget(&output.content, max_bytes)?;
-            } else {
-                output.content.push_str(&line[found]);
-                kept.push(start..output.content.len() - line_start);
-            }
+        if let Some(err) = error {
+            return Err(err);
         }
-        output.content.push_str(&line[copied..]);
-        if let Some(shown) = shown {
+        let tail = &line[copied..];
+        if output.content.len().saturating_add(tail.len()) > max_bytes {
+            return Err(too_large());
+        }
+        output.content.push_str(tail);
+        if let Some(shown) = shown
+            && !kept.is_empty()
+        {
             let new_line = &output.content[line_start..];
             let mut columns = LineMatches::new(new_line, MAX_SEARCH_PREVIEW_CHARS);
             output.kept.extend(
@@ -244,13 +375,6 @@ impl Replacer {
 
 fn too_large() -> AppError {
     AppError::ResourceLimit("the replaced text would exceed the editor's size limit".into())
-}
-
-fn over_budget(text: &str, budget: usize) -> AppResult<()> {
-    if text.len() > budget {
-        return Err(too_large());
-    }
-    Ok(())
 }
 
 /// `$1a` reads as the group named `1a`, which never exists; the field's

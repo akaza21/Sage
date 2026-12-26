@@ -28,11 +28,13 @@
 //! privileges, and closing that window would need Git to read its config from
 //! a validated snapshot. The next call sees the change, because watched files
 //! are compared by their contents.
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use sage_core::error::{AppError, AppResult, RepositoryLayout};
-
-use crate::budget;
 
 use super::{GitOutput, GitProcessPolicy, GitRootAuthority, line_endings, parallel_limits};
 
@@ -42,44 +44,100 @@ mod fingerprint;
 mod layout;
 mod paths;
 mod policy;
+mod probe;
 
 pub(super) use layout::AdmittedRepository;
 #[cfg(windows)]
 pub(super) use layout::index_lock;
 
 use discovery::{Location, discovery_path};
-use fingerprint::{Fingerprint, watch};
+use fingerprint::{Fingerprint, mtime_nanos, watch};
 pub(super) use paths::os_path;
 use policy::{
     path_protection_keys, path_protection_refusal, refusal_message, transport_refusal_message,
 };
+use probe::Probe;
 
 const GIT_DIR_NAME: &str = ".git";
 const POINTER_FILES: [&str; 2] = ["commondir", "gitdir"];
 const MAX_LOCATION_BYTES: usize = 64 * 1024;
 const MAX_CONFIG_LIST_BYTES: usize = 1024 * 1024;
+const ADMISSION_TTL: Duration = Duration::from_millis(500);
+
+type WatchedEntry = (PathBuf, Fingerprint, Option<u128>);
+
+pub(crate) enum AdmittedBoundary {
+    Exact,
+    Nested,
+    NotRepository,
+    #[cfg(any(test, feature = "test-support"))]
+    Fallback,
+}
+
+pub(crate) async fn exact_boundary(root: &Path) -> AppResult<AdmittedBoundary> {
+    match admit_inner(root, None).await {
+        Ok((Some(repo), _)) => Ok(if repo.canonical_root() == root {
+            AdmittedBoundary::Exact
+        } else {
+            AdmittedBoundary::Nested
+        }),
+        #[cfg(any(test, feature = "test-support"))]
+        Ok((None, true)) => Ok(AdmittedBoundary::Fallback),
+        Ok((None, _)) => Ok(AdmittedBoundary::NotRepository),
+        Err(AppError::RepositoryOutsideRoot(RepositoryLayout::NestedRoot)) => {
+            Ok(AdmittedBoundary::Nested)
+        }
+        Err(error) => Err(error),
+    }
+}
 
 /// `None` when `root` is in no repository.
 pub(super) async fn admit(
     root: &Path,
     authority: Option<&GitRootAuthority>,
 ) -> AppResult<Option<AdmittedRepository>> {
+    admit_inner(root, authority).await.map(|(repo, _)| repo)
+}
+
+async fn admit_inner(
+    root: &Path,
+    authority: Option<&GitRootAuthority>,
+) -> AppResult<(Option<AdmittedRepository>, bool)> {
     let slot = cache::admission_slot(root);
     // Holding the per-root lock makes concurrent first reads share one probe.
     let mut cached = tokio::select! {
         cached = slot.lock() => cached,
         () = super::cancellation::cancelled() => return Err(super::cancellation::error()),
     };
-    if let Some(admission) = cached.as_ref().filter(|admission| admission.is_current()) {
-        return admission.verdict();
+    if let Some((watched, full)) = cached.as_ref().map(|admission| {
+        let full = admission
+            .verified_at
+            .is_none_or(|verified| verified.elapsed() >= ADMISSION_TTL);
+        (Arc::clone(&admission.watched), full)
+    }) {
+        let current = if watched.is_empty() {
+            true
+        } else {
+            tokio::task::spawn_blocking(move || is_watched_current(&watched, full))
+                .await
+                .unwrap_or(false)
+        };
+        if current {
+            if full && let Some(admission) = cached.as_mut() {
+                admission.verified_at = Some(Instant::now());
+            }
+            if let Some(admission) = cached.as_ref() {
+                return Ok((admission.verdict()?, admission.trusted));
+            }
+        }
     }
     let Probe {
         admission,
         cacheable,
     } = Probe::run(root, authority).await?;
-    let verdict = admission.verdict();
+    let verdict = admission.verdict()?;
     cache::store(&mut cached, cacheable.then_some(admission));
-    verdict
+    Ok((verdict, false))
 }
 
 /// Admits `root` without checking its config, for tests that use a repository
@@ -90,18 +148,22 @@ pub fn trust_for_test(root: &Path) {
     cache::trust(
         root,
         Admission {
-            watched: Vec::new(),
+            watched: Arc::from([]),
             refusal: None,
             repository: None,
+            verified_at: None,
+            trusted: true,
             accounted: 0,
         },
     );
 }
 
 struct Admission {
-    watched: Vec<(PathBuf, Fingerprint)>,
+    watched: Arc<[WatchedEntry]>,
     refusal: Option<Refusal>,
     repository: Option<AdmittedRepository>,
+    verified_at: Option<Instant>,
+    trusted: bool,
     /// The bytes this verdict was counted at in the cache's budget.
     accounted: usize,
 }
@@ -126,14 +188,8 @@ impl Admission {
     fn retained_bytes(&self) -> usize {
         self.watched
             .iter()
-            .map(|(path, _)| path.as_os_str().len() + size_of::<(PathBuf, Fingerprint)>())
+            .map(|(path, _, _)| path.as_os_str().len() + size_of::<WatchedEntry>())
             .sum()
-    }
-
-    fn is_current(&self) -> bool {
-        self.watched
-            .iter()
-            .all(|(path, fingerprint)| Fingerprint::of(path) == *fingerprint)
     }
 
     fn verdict(&self) -> AppResult<Option<AdmittedRepository>> {
@@ -144,237 +200,28 @@ impl Admission {
     }
 }
 
-struct Probe {
-    admission: Admission,
-    /// False when the fingerprints cannot prove the verdict stays valid.
-    cacheable: bool,
-}
-
-impl Probe {
-    async fn run(root: &Path, authority: Option<&GitRootAuthority>) -> AppResult<Self> {
-        #[cfg(test)]
-        tests::record_probe(root);
-        // Everything is fingerprinted before Git reads it, so a change made
-        // mid-probe invalidates the result on the next call.
-        let ancestors = root
-            .ancestors()
-            .map(|directory| watch(directory.join(GIT_DIR_NAME)))
-            .collect::<Vec<_>>();
-        let unreadable_before_probe = has_unreadable_config(&ancestors);
-        let location = probe_git(
-            root,
-            authority,
-            None,
-            &[
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-dir",
-                "--git-common-dir",
-                "--show-toplevel",
-            ],
-            MAX_LOCATION_BYTES,
-        )
-        .await?;
-        if !location.status.success() {
-            // Git may have failed only because it could not read a config.
-            // Running Git unpinned after that would read a config nobody
-            // checked, so this fails closed and probes again next time.
-            if unreadable_before_probe || has_unreadable_config(&ancestors) {
-                return Ok(Self::uncached_refusal(ancestors, UNREADABLE));
-            }
-            // Git found no repository, so it reads no repository config. That
-            // stays true only while no `.git` exists on the discovery path: an
-            // existing but invalid one (an empty directory, say) can become a
-            // repository without any watched file changing.
-            let cacheable = ancestors
-                .iter()
-                .all(|(_, fingerprint)| *fingerprint == Fingerprint::Missing);
-            return Ok(Self {
-                admission: Admission {
-                    watched: ancestors,
-                    refusal: None,
-                    repository: None,
-                    accounted: 0,
-                },
-                cacheable,
-            });
-        }
-        let location = Location::parse(&location)?;
-        let (mut watched, cacheable) = discovery_path(ancestors, &location.git_dir);
-        let layout = match layout::resolve(root, &location)? {
-            Ok(layout) => layout,
-            // A layout refusal can rest on files these fingerprints do not
-            // cover (`core.worktree`, a stray pointer file), so it is never
-            // cached: the next call probes again and sees the repair.
-            Err(layout) => {
-                return Ok(Self {
-                    admission: Admission {
-                        watched,
-                        refusal: Some(Refusal::Layout(layout)),
-                        repository: None,
-                        accounted: 0,
-                    },
-                    cacheable: false,
-                });
-            }
-        };
-        let mut repository = layout.repository;
-        watched.extend(layout.watched);
-        watched.extend(layout.config_files.into_iter().map(watch));
-        let refusal = if watched
+fn is_watched_current(watched: &[WatchedEntry], full: bool) -> bool {
+    if !full {
+        return watched
             .iter()
-            .any(|(_, fingerprint)| matches!(fingerprint, Fingerprint::Unreadable(_)))
-        {
-            return Ok(Self::uncached_refusal(watched, UNREADABLE));
-        } else if watched
-            .iter()
-            .any(|(_, fingerprint)| fingerprint.is_unverifiable())
-        {
-            Some(Refusal::Config(TOO_LARGE.to_owned()))
-        } else {
-            let listing = probe_git(
-                root,
-                authority,
-                Some(&repository),
-                &["config", "--list", "--no-includes", "--name-only", "-z"],
-                MAX_CONFIG_LIST_BYTES,
-            )
-            .await?;
-            if !listing.status.success() {
-                // Git's stderr names local paths, so it never reaches the
-                // public message; the next call probes again.
-                return Ok(Self::uncached_refusal(watched, UNREADABLE));
-            }
-            if listing.stdout_truncated {
-                Some(Refusal::Config(TOO_LARGE.to_owned()))
-            } else {
-                let refusal = listed_config_refusal(
-                    root,
-                    authority,
-                    &repository,
-                    &listing.stdout,
-                    refusal_message,
-                )
-                .await?;
-                if refusal.is_none() {
-                    repository.transport_refusal = transport_refusal_message(&listing.stdout);
-                    repository.line_endings =
-                        line_endings::overrides(root, &repository, &listing.stdout).await;
-                    repository.parallel = Some(if parallel_limits::lists_any(&listing.stdout) {
-                        read_parallel_caps(root, authority, &repository).await
-                    } else {
-                        parallel_limits::ParallelLimits::default()
-                    });
-                }
-                refusal
-            }
-        };
-        Ok(Self {
-            admission: Admission {
-                watched,
-                refusal,
-                repository: Some(repository),
-                accounted: 0,
-            },
-            cacheable,
-        })
+            .all(|(path, fingerprint, mtime)| fingerprint.quick_matches(path, *mtime));
     }
-
-    fn uncached_refusal(watched: Vec<(PathBuf, Fingerprint)>, message: &str) -> Self {
-        Self {
-            admission: Admission {
-                watched,
-                refusal: Some(Refusal::Config(message.to_owned())),
-                repository: None,
-                accounted: 0,
-            },
-            cacheable: false,
-        }
-    }
-}
-
-fn has_unreadable_config(ancestors: &[(PathBuf, Fingerprint)]) -> bool {
-    ancestors
+    watched
         .iter()
-        .any(|(entry, fingerprint)| match fingerprint {
-            Fingerprint::Unreadable(_) => true,
-            Fingerprint::Directory(_) => matches!(
-                Fingerprint::of(&entry.join("config")),
-                Fingerprint::Unreadable(_)
-            ),
-            _ => false,
+        .all(|(path, fingerprint, _)| Fingerprint::of(path) == *fingerprint)
+}
+
+fn into_watched(entries: Vec<(PathBuf, Fingerprint)>) -> Arc<[WatchedEntry]> {
+    entries
+        .into_iter()
+        .map(|(path, fingerprint)| {
+            let mtime = fingerprint
+                .is_contents()
+                .then(|| mtime_nanos(&path))
+                .flatten();
+            (path, fingerprint, mtime)
         })
-}
-
-const UNREADABLE: &str = "Sage did not run Git here because it could not read this repository's \
-     Git config to check it. Use the terminal for Git in this folder.";
-
-const TOO_LARGE: &str = "Sage did not run Git here because this repository's Git config is too \
-     large or unusual to check. Use the terminal for Git in this folder.";
-
-async fn read_parallel_caps(
-    root: &Path,
-    authority: Option<&GitRootAuthority>,
-    repository: &AdmittedRepository,
-) -> parallel_limits::ParallelLimits {
-    let values = probe_git(
-        root,
-        authority,
-        Some(repository),
-        &parallel_limits::PROBE_ARGS,
-        parallel_limits::MAX_PROBE_BYTES,
-    )
-    .await;
-    parallel_limits::ParallelLimits::from_probe(values.as_ref().ok())
-}
-
-/// Turning `core.protectNTFS` or `core.protectHFS` off lets the index hold
-/// names the filesystem resolves to another entry, so only an explicit `true`
-/// passes.
-async fn listed_config_refusal(
-    root: &Path,
-    authority: Option<&GitRootAuthority>,
-    repository: &AdmittedRepository,
-    listing: &[u8],
-    message: fn(&[u8]) -> Option<String>,
-) -> AppResult<Option<Refusal>> {
-    if let Some(message) = message(listing) {
-        return Ok(Some(Refusal::Config(message)));
-    }
-    for key in path_protection_keys(listing) {
-        let value = probe_git(
-            root,
-            authority,
-            Some(repository),
-            &["config", "--type=bool", "--get", key],
-            64,
-        )
-        .await?;
-        if !value.status.success() || value.stdout_truncated || value.stdout.trim_ascii() != b"true"
-        {
-            return Ok(Some(Refusal::Config(path_protection_refusal(key))));
-        }
-    }
-    Ok(None)
-}
-
-async fn probe_git(
-    root: &Path,
-    authority: Option<&GitRootAuthority>,
-    repository: Option<&AdmittedRepository>,
-    args: &[&str],
-    stdout_limit: usize,
-) -> AppResult<GitOutput> {
-    let authority = authority.map(GitRootAuthority::try_clone).transpose()?;
-    super::run_admitted(
-        root,
-        args,
-        stdout_limit,
-        GitProcessPolicy::read(budget::READ),
-        authority,
-        repository,
-    )
-    .await
+        .collect()
 }
 
 #[cfg(test)]

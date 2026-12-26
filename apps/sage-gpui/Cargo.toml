@@ -23,6 +23,7 @@ gpui-platform.workspace = true
 gpui-component.workspace = true
 gpui-base.workspace = true
 gpui-kit-assets.workspace = true
+lsp-types.workspace = true
 mermaid-rs-renderer.workspace = true
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
@@ -36,6 +37,7 @@ sage-domain.workspace = true
 sage-editor.workspace = true
 sage-git.workspace = true
 sage-harness-catalog.workspace = true
+sage-lsp.workspace = true
 sage-process.workspace = true
 sage-project.workspace = true
 sage-repo-state.workspace = true
@@ -69,6 +71,10 @@ harness = false
 
 [[test]]
 name = "voice_idle_contracts"
+harness = false
+
+[[test]]
+name = "editor_lsp_contracts"
 harness = false
 
 [dev-dependencies]

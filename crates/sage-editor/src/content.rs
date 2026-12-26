@@ -16,19 +16,99 @@ pub(crate) fn validate_line_ending(line_ending: &str) -> AppResult<()> {
 }
 
 pub fn canonicalize_editor_content(content: String, line_ending: &str) -> String {
-    if line_ending == "mixed" {
+    if line_ending == "mixed" || !content.contains("\r\n") {
         content
     } else {
         content.replace("\r\n", "\n")
     }
 }
 
-pub(crate) fn materialize_content(content: &str, line_ending: &str) -> String {
-    if line_ending == "crlf" {
-        content.replace('\n', "\r\n")
+pub(crate) fn materialize_content<'a>(content: &'a str, line_ending: &str) -> Cow<'a, str> {
+    if line_ending == "crlf" && content.contains('\n') {
+        Cow::Owned(content.replace('\n', "\r\n"))
     } else {
-        content.into()
+        Cow::Borrowed(content)
     }
+}
+
+pub const LARGE_FILE_DISABLE_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
+pub const LARGE_FILE_MAX_LINE_BYTES: usize = 10_000;
+pub const MAX_SAFE_SINGLE_LINE_BYTES: usize = 64 * 1024;
+pub const CHUNKED_DISPLAY_LINE_BYTES: usize = 4_096;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LargeFileProfile {
+    pub plain_text: bool,
+    pub chunked_single_line: bool,
+    pub total_bytes: usize,
+    pub max_line_bytes: usize,
+}
+
+impl LargeFileProfile {
+    pub fn inspect_str(text: &str) -> Self {
+        let total_bytes = text.len();
+        let mut max_line_bytes = 0usize;
+        for line in text.as_bytes().split(|&b| b == b'\n') {
+            let len = line.strip_suffix(b"\r").unwrap_or(line).len();
+            if len > max_line_bytes {
+                max_line_bytes = len;
+            }
+        }
+        Self::from_metrics(total_bytes, max_line_bytes)
+    }
+
+    pub const fn from_metrics(total_bytes: usize, max_line_bytes: usize) -> Self {
+        Self {
+            plain_text: total_bytes > LARGE_FILE_DISABLE_HIGHLIGHT_BYTES
+                || max_line_bytes > LARGE_FILE_MAX_LINE_BYTES,
+            chunked_single_line: max_line_bytes > MAX_SAFE_SINGLE_LINE_BYTES,
+            total_bytes,
+            max_line_bytes,
+        }
+    }
+}
+
+fn floor_char_boundary(text: &str, mut index: usize) -> usize {
+    index = index.min(text.len());
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+/// Splits physical lines exceeding `MAX_SAFE_SINGLE_LINE_BYTES` into UTF-8-aligned display
+/// chunks of at most `max_chunk_bytes` so UI text shaping never receives multi-megabyte lines.
+pub fn chunk_long_lines_for_display(text: &str, max_chunk_bytes: usize) -> String {
+    let chunk_cap = max_chunk_bytes.max(1);
+    let mut out = String::with_capacity(text.len() + text.len() / chunk_cap);
+    for (idx, line) in text.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        if line.len() <= MAX_SAFE_SINGLE_LINE_BYTES {
+            out.push_str(line);
+            continue;
+        }
+        let mut offset = 0usize;
+        while offset < line.len() {
+            if offset > 0 {
+                out.push('\n');
+            }
+            let remaining = line.len() - offset;
+            if remaining <= chunk_cap {
+                out.push_str(&line[offset..]);
+                break;
+            }
+            let mut end = floor_char_boundary(line, offset + chunk_cap);
+            if end == offset {
+                let next = line[offset..].chars().next().map_or(1, char::len_utf8);
+                end = (offset + next).min(line.len());
+            }
+            out.push_str(&line[offset..end]);
+            offset = end;
+        }
+    }
+    out
 }
 
 pub(crate) fn reject_unsupported_content(content: &str) -> AppResult<()> {

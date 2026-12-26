@@ -24,6 +24,7 @@ use super::rail_git_chrome::{
 };
 use super::rail_git_commit::render_commit;
 use super::rail_git_graph_rows::small;
+use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_rows::{ChangeGroup, ChangeRows};
 use super::rail_git_sections::render_group;
 use super::rail_git_tree::{
@@ -117,6 +118,9 @@ impl GitRailState {
                     )
                     .on_click(cx.listener(|rail, _, _, cx| {
                         rail.git.repositories_open = !rail.git.repositories_open;
+                        if rail.git.repositories_open {
+                            rail.sync_git_rail_sections(cx);
+                        }
                         cx.notify();
                     })),
                 )
@@ -243,6 +247,80 @@ impl GitRailState {
             ))
         } else {
             section
+        }
+    }
+}
+
+impl EditorRail {
+    pub(super) fn sync_git_rail(
+        &mut self,
+        project_id: Option<&str>,
+        git_rail_visible: bool,
+        repo_changed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let entered = git_rail_visible && !self.git.was_visible;
+        self.git.was_visible = git_rail_visible;
+        if !git_rail_visible {
+            return;
+        }
+        self.sync_git_rail_sections_for(project_id, cx);
+        if entered || repo_changed {
+            self.git.agent_marks.load(&self.state, cx);
+            self.follow_merges(cx);
+        }
+    }
+
+    pub(super) fn sync_git_rail_sections(&mut self, cx: &mut Context<Self>) {
+        let pid = self
+            .state
+            .read(cx)
+            .active_project
+            .as_ref()
+            .map(|p| p.id.clone());
+        self.sync_git_rail_sections_for(pid.as_deref(), cx);
+    }
+
+    fn sync_git_rail_sections_for(&mut self, project_id: Option<&str>, cx: &mut Context<Self>) {
+        let Some(pid) = project_id else {
+            return;
+        };
+        let st = self.state.read(cx);
+        if !st
+            .repositories
+            .roots
+            .iter()
+            .any(|r| r.state == "repository")
+        {
+            return;
+        }
+        let rs = st.runtime.repo_state();
+        let (ref_stamp, stash_stamp) = (
+            rs.ref_stamp(pid).unwrap_or(0),
+            rs.stash_stamp(pid).unwrap_or(0),
+        );
+        let open = self.git.repositories_open;
+        let stashes_needed = open
+            || self
+                .git
+                .open_parts
+                .iter()
+                .any(|(_, p)| *p == RepositoryPart::Stashes);
+        let worktrees_needed = open
+            || self
+                .git
+                .open_parts
+                .iter()
+                .any(|(_, p)| *p == RepositoryPart::Worktrees);
+        let stashes_key = (pid.to_owned(), stash_stamp);
+        if stashes_needed && self.git.last_stashes_key.as_ref() != Some(&stashes_key) {
+            self.git.last_stashes_key = Some(stashes_key);
+            self.load_stashes(cx);
+        }
+        let worktrees_key = (pid.to_owned(), ref_stamp);
+        if worktrees_needed && self.git.last_worktrees_key.as_ref() != Some(&worktrees_key) {
+            self.git.last_worktrees_key = Some(worktrees_key);
+            self.load_worktrees(cx);
         }
     }
 }

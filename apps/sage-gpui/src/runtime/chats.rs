@@ -10,12 +10,12 @@ use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
 use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
-use sage_project::conservative_overlap_key;
+use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
     ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore, ChatMoveStore,
-    ChatPinStore, ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
-    is_archived_chat,
+    ChatPinStore, ChatRenameStore, EditorBufferStore, ProjectCreateStore, ProjectRegistryStore,
+    SavedEditorTabs, WorkbenchStore, is_archived_chat,
 };
 
 use super::BackendRuntime;
@@ -78,19 +78,10 @@ impl BackendRuntime {
 
     fn project_of_folder(&self, folder: &Path) -> AppResult<Option<String>> {
         let folder = folder_key(folder);
-        let mut projects = self.database().project_list()?;
-        projects.retain(|project| project.root_count == 1);
-        projects.sort_by_key(|project| std::cmp::Reverse(project.last_opened_at));
-        for project in projects {
-            let roots = self.database().root_records(&project.id)?;
-            if roots
-                .iter()
-                .any(|root| Path::new(&conservative_overlap_key(&root.absolute_path)) == folder)
-            {
-                return Ok(Some(project.id));
-            }
-        }
-        Ok(None)
+        let key = folder.to_string_lossy();
+        self.inner
+            .settings
+            .project_of_folder_key(&self.inner.database, &key)
     }
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
@@ -340,5 +331,52 @@ impl BackendRuntime {
                 let _ = rt.inner.database.set_active_tab_id(&pid, &cid);
             }
         });
+    }
+
+    pub(crate) fn load_folder_tabs_data(
+        &self,
+        project_id: &str,
+    ) -> (SavedEditorTabs, Vec<ResourceRef>, HashSet<String>) {
+        let saved = self
+            .settings()
+            .editor_open_tabs(project_id)
+            .inspect_err(|err| tracing::warn!(%err, "failed to read the open editor tabs"))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let unsaved = self
+            .database()
+            .unsaved_editor_files(project_id)
+            .inspect_err(|err| tracing::warn!(%err, "failed to read the unsaved files"))
+            .unwrap_or_default();
+        let root_ids = self
+            .database()
+            .root_records(project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        (saved, unsaved, root_ids)
+    }
+
+    pub(crate) fn load_unsaved_park_folders(
+        &self,
+        candidates: &[String],
+    ) -> Vec<(String, SavedEditorTabs, Vec<ResourceRef>, HashSet<String>)> {
+        let Ok(dirty) = self
+            .settings()
+            .projects_with_unsaved_editor_buffers(self.database())
+        else {
+            return Vec::new();
+        };
+        let dirty: HashSet<String> = dirty.into_iter().collect();
+        candidates
+            .iter()
+            .filter(|id| dirty.contains(*id))
+            .filter_map(|id| {
+                let (saved, unsaved, root_ids) = self.load_folder_tabs_data(id);
+                (!unsaved.is_empty()).then(|| (id.clone(), saved, unsaved, root_ids))
+            })
+            .collect()
     }
 }

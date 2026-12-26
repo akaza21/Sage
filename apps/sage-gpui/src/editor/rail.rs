@@ -1,5 +1,8 @@
 //! Editor left card: the activity bar and the side bar view it opens.
 
+#[path = "rail_problems.rs"]
+pub(super) mod rail_problems;
+
 use gpui::{
     App, Context, Entity, EventEmitter, Hsla, Pixels, Subscription, Window, prelude::*, px,
 };
@@ -15,6 +18,7 @@ use crate::state::{EditorRailTab, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
 
+use self::rail_problems::{ProblemsEvent, ProblemsPanel, apply_problem_jump, problem_badge_count};
 use super::code_document::{CodeDocument, MovedFile};
 use super::code_tab::CodeTabView;
 use super::rail_activity::{activity_bar_width, render_activity_bar};
@@ -46,11 +50,13 @@ pub(super) struct EditorRail {
     pub(super) terminals: Entity<TerminalDock>,
     pub(super) outline: Entity<Outline>,
     pub(super) timeline: Entity<Timeline>,
+    pub(super) problems: Entity<ProblemsPanel>,
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
-    shows_pull_request: bool,
+    shows_branch_pr: bool,
     pull_request_files: Entity<PullRequestFiles>,
     last_git_rev: u64,
+    last_explorer_rev: u64,
     last_settings_rev: u64,
     /// Active File / Diff resource the Explorer last revealed (`AGENTS.md`: Explorer follows it).
     revealed_resource: Option<ResourceRef>,
@@ -68,8 +74,7 @@ impl EditorRail {
         resource: &ResourceRef,
         palette: &SagePalette,
     ) -> Option<Hsla> {
-        let (_, tone) = self.explorer.change_of(resource)?;
-        Some(tone.color(palette))
+        Some(self.explorer.change_of(resource)?.1.color(palette))
     }
 
     pub(super) fn new(
@@ -78,37 +83,56 @@ impl EditorRail {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (outline, timeline, pull_request_files) = (
+            cx.new(|_| Outline::new(state.clone())),
+            cx.new(|_| Timeline::new(state.clone())),
+            cx.new(|_| PullRequestFiles::new(state.clone())),
+        );
+        let (initial_rail_tab, mode, git_rev, exp_rev, settings_rev, branch_pr, default_view_mode) = {
+            let st = state.read(cx);
+            st.runtime
+                .lsp()
+                .set_editor_active(st.window_mode == WorkbenchWindowMode::Editor);
+            (
+                st.editor_rail_tab,
+                st.window_mode,
+                st.git_revision,
+                st.explorer_revision,
+                st.editor_settings_revision,
+                st.shows_branch_pull_requests(),
+                st.editor_settings.get(VIEW_MODE).cloned(),
+            )
+        };
         let explorer = ExplorerState::new(window, cx);
         let search = SearchState::new(window, cx);
         let mut git = GitRailState::new(&state, window, cx);
-        git.default_view_mode = state.read(cx).editor_settings.get(VIEW_MODE).cloned();
-        let explorer_crud_sub = cx.subscribe_in(
-            &explorer.crud_input,
-            window,
-            |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.submit_crud(cx);
+        git.default_view_mode = default_view_mode;
+        let problems = cx.new(|cx| ProblemsPanel::new(state.clone(), initial_rail_tab, cx));
+        let subs = vec![
+            cx.subscribe_in(
+                &explorer.crud_input,
+                window,
+                |this, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                        this.submit_crud(cx);
+                    }
+                },
+            ),
+            cx.observe(&state, |this, _, cx| {
+                this.sync_project(cx);
+                if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
+                    this.state.update(cx, |s, cx| s.ensure_thread_list(cx));
                 }
-            },
-        );
-        let state_sub = cx.observe(&state, |this, _, cx| {
-            this.sync_project(cx);
-            if this.state.read(cx).window_mode == WorkbenchWindowMode::Editor {
-                this.state
-                    .update(cx, |state, cx| state.ensure_thread_list(cx));
-            }
-            cx.notify();
-        });
-        let outline = cx.new(|_| Outline::new(state.clone()));
-        let timeline = cx.new(|_| Timeline::new(state.clone()));
-        let pull_request_files = cx.new(|_| PullRequestFiles::new(state.clone()));
-        let outline_sub = cx.subscribe(&outline, |_, _, JumpToLine(line), cx| {
-            cx.emit(EditorRailEvent::JumpToLine(*line));
-        });
-        let (initial_mode, initial_git_rev, initial_settings_rev) = {
-            let st = state.read(cx);
-            (st.window_mode, st.git_revision, st.editor_settings_revision)
-        };
+                cx.notify();
+            }),
+            cx.subscribe(&outline, |_, _, JumpToLine(line), cx| {
+                cx.emit(EditorRailEvent::JumpToLine(*line))
+            }),
+            cx.subscribe(&problems, |this, _, ev: &ProblemsEvent, cx| {
+                let jump = apply_problem_jump(&this.state, ev, cx);
+                cx.emit(EditorRailEvent::JumpToMatch(jump));
+            }),
+        ];
         let mut this = Self {
             state,
             explorer,
@@ -117,15 +141,17 @@ impl EditorRail {
             terminals,
             outline,
             timeline,
+            problems,
             live_width: None,
-            last_mode: initial_mode,
-            shows_pull_request: false,
+            last_mode: mode,
+            shows_branch_pr: branch_pr,
             pull_request_files,
-            last_git_rev: initial_git_rev,
-            last_settings_rev: initial_settings_rev,
+            last_git_rev: git_rev,
+            last_explorer_rev: exp_rev,
+            last_settings_rev: settings_rev,
             revealed_resource: None,
             was_search_visible: false,
-            _subs: vec![explorer_crud_sub, state_sub, outline_sub],
+            _subs: subs,
         };
         this.explorer.read_changes(this.state.read(cx));
         this.sync_project(cx);
@@ -151,19 +177,19 @@ impl EditorRail {
 
     fn view_width(&self, window: &Window, cx: &App) -> f32 {
         let state = self.state.read(cx);
-        let viewport = f32::from(window.viewport_size().width);
-        let chat = match state.editor_chat_mode() {
-            EditorChatPopoverMode::Docked => 360.0,
-            _ => 0.0,
-        };
-        let widest = (viewport - activity_bar_width(state) - chat - 240.0).max(200.0);
-        let widest = if viewport <= 1040.0 {
-            widest.min((viewport * 0.28).max(200.0))
+        let vp = f32::from(window.viewport_size().width);
+        let chat = if matches!(state.editor_chat_mode(), EditorChatPopoverMode::Docked) {
+            360.0
         } else {
-            widest
+            0.0
         };
-        let width = self.live_width.unwrap_or(state.editor_tool_rail_width);
-        width.min(widest)
+        let mut widest = (vp - activity_bar_width(state) - chat - 240.0).max(200.0);
+        if vp <= 1040.0 {
+            widest = widest.min((vp * 0.28).max(200.0));
+        }
+        self.live_width
+            .unwrap_or(state.editor_tool_rail_width)
+            .min(widest)
     }
 
     pub(super) fn follow_file(
@@ -173,7 +199,10 @@ impl EditorRail {
         cx: &mut Context<Self>,
     ) {
         let state = self.state.read(cx);
-        if state.sidebar_collapsed || state.editor_rail_tab != EditorRailTab::Explorer {
+        if state.sidebar_collapsed
+            || self.problems.read(cx).open
+            || state.editor_rail_tab != EditorRailTab::Explorer
+        {
             return;
         }
         let (file, revision) = (active_tab_project_resource(state), state.git_revision);
@@ -186,11 +215,20 @@ impl EditorRail {
     }
 
     pub(super) fn toggle_view(&mut self, view: EditorRailTab, cx: &mut Context<Self>) {
+        self.problems.update(cx, |p, _| p.open = false);
         self.state.update(cx, |st, cx| {
             st.sidebar_collapsed = st.editor_rail_tab == view && !st.sidebar_collapsed;
             st.editor_rail_tab = view;
             cx.notify();
         });
+    }
+
+    pub(super) fn toggle_problems(&mut self, cx: &mut Context<Self>) {
+        self.problems.update(cx, |p, cx| p.set_open(true, cx));
+    }
+
+    pub(super) fn show_problems(&mut self, cx: &mut Context<Self>) {
+        self.problems.update(cx, |p, cx| p.set_open(false, cx));
     }
 
     pub(super) fn reveal_active_file(&mut self, cx: &mut Context<Self>) {
@@ -202,62 +240,72 @@ impl EditorRail {
     }
 
     fn sync_project(&mut self, cx: &mut Context<Self>) {
-        let shows_pull_request = self.state.read(cx).shows_pull_request_view();
-        if std::mem::replace(&mut self.shows_pull_request, shows_pull_request) != shows_pull_request
-        {
-            self.state.read(cx).sync_branch_pull_requests();
-        }
-        if shows_pull_request {
-            self.pull_request_files
-                .update(cx, |files, cx| files.follow_branch(cx));
-        }
-        let (pid, mode, git_rev, settings_rev, active) = {
+        let problems_open = self.problems.read(cx).open;
+        let (pid, flags, rail_tab, revs, active, view_mode) = {
             let st = self.state.read(cx);
-            (
-                st.active_project.as_ref().map(|p| p.id.clone()),
-                st.window_mode,
+            let rail_tab = st.editor_rail_tab;
+            let pid = st.active_project.as_ref().map(|p| p.id.clone());
+            let in_editor = st.window_mode == WorkbenchWindowMode::Editor;
+            let prev_mode = std::mem::replace(&mut self.last_mode, st.window_mode);
+            if st.window_mode != prev_mode {
+                st.runtime.lsp().set_editor_active(in_editor);
+            }
+            if std::mem::replace(&mut self.shows_branch_pr, st.shows_branch_pull_requests())
+                != self.shows_branch_pr
+            {
+                st.sync_branch_pull_requests();
+            }
+            let gv = in_editor
+                && !st.sidebar_collapsed
+                && !problems_open
+                && rail_tab == EditorRailTab::Git;
+            let entered = in_editor && prev_mode != WorkbenchWindowMode::Editor;
+            let revs = (
                 st.git_revision,
+                st.explorer_revision,
                 st.editor_settings_revision,
-                active_tab_resource(st),
-            )
+            );
+            let flags = (in_editor, entered, gv, st.shows_pull_request_view());
+            let vm = st.editor_settings.get(VIEW_MODE).cloned();
+            (pid, flags, rail_tab, revs, active_tab_resource(st), vm)
         };
-        let in_editor = mode == WorkbenchWindowMode::Editor;
-        let entered_editor = in_editor && self.last_mode != WorkbenchWindowMode::Editor;
-        let repo_changed = git_rev != self.last_git_rev;
-        self.last_mode = mode;
-        self.last_git_rev = git_rev;
-        let settings_changed =
+        let (in_editor, entered, git_visible, shows_pr) = flags;
+        let (git_rev, exp_rev, settings_rev) = revs;
+        self.problems.update(cx, |p, _| p.sync_rail_tab(rail_tab));
+        if shows_pr {
+            self.pull_request_files
+                .update(cx, |f, cx| f.follow_branch(cx));
+        }
+        let repo_changed = std::mem::replace(&mut self.last_git_rev, git_rev) != git_rev;
+        let explorer_changed = std::mem::replace(&mut self.last_explorer_rev, exp_rev) != exp_rev;
+        let cfg_changed =
             std::mem::replace(&mut self.last_settings_rev, settings_rev) != settings_rev;
-        if repo_changed || settings_changed {
+        if repo_changed || cfg_changed {
             self.explorer.read_changes(self.state.read(cx));
         }
-        if settings_changed {
+        if cfg_changed {
             self.state
-                .update(cx, |state, cx| state.show_active_line_highlight(cx));
-            let view_mode = self.state.read(cx).editor_settings.get(VIEW_MODE).cloned();
+                .update(cx, |s, cx| s.show_active_line_highlight(cx));
             if self.git.default_view_mode != view_mode {
-                self.git.default_view_mode = view_mode;
-                self.git.view_mode_override = None;
+                (self.git.default_view_mode, self.git.view_mode_override) = (view_mode, None);
             }
         }
         let reveal = in_editor && active.is_some() && active != self.revealed_resource;
         if in_editor {
             self.revealed_resource = active;
         }
-
         if pid.as_deref() != self.explorer.tree.project_id() {
             self.search.clear();
             self.git.reset_ephemeral();
-            self.explorer.reset_for_project(&self.state, pid, cx);
-        } else if in_editor && (entered_editor || repo_changed || settings_changed) && !reveal {
+            self.explorer
+                .reset_for_project(&self.state, pid.clone(), cx);
+        } else if in_editor
+            && (entered || repo_changed || explorer_changed || cfg_changed)
+            && !reveal
+        {
             self.explorer.refresh(&self.state, cx);
         }
-        if in_editor && (entered_editor || repo_changed) {
-            self.load_stashes(cx);
-            self.git.agent_marks.load(&self.state, cx);
-            self.load_worktrees(cx);
-            self.follow_merges(cx);
-        }
+        self.sync_git_rail(pid.as_deref(), git_visible, repo_changed, cx);
         if reveal && let Some(res) = self.revealed_resource.clone() {
             self.explorer.reveal(&self.state, &res, cx);
         }
@@ -266,19 +314,21 @@ impl EditorRail {
 
 impl Render for EditorRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roots: Vec<(String, Option<String>)> = self
-            .state
-            .read(cx)
-            .repositories
-            .roots
-            .iter()
-            .map(|root| (root.root_id.clone(), root.branch.clone()))
-            .collect();
+        let (roots, project_id, problems_open) = (
+            self.state
+                .read(cx)
+                .repositories
+                .roots
+                .iter()
+                .map(|r| (r.root_id.clone(), r.branch.clone()))
+                .collect::<Vec<_>>(),
+            self.explorer.tree.project_id().map(str::to_owned),
+            self.problems.read(cx).open,
+        );
         self.git
             .sync_inputs_and_clears(&self.state, &roots, window, cx);
         self.explorer.sync_crud_input(window, cx);
-        let project_id = self.explorer.tree.project_id().map(str::to_owned);
-        let (palette, active_tab, collapsed, dirty_count, bar_width, is_right) = {
+        let (palette, active_tab, collapsed, dirty_count, problem_count, bar_width, is_right) = {
             let st = self.state.read(cx);
             let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
             (
@@ -286,62 +336,69 @@ impl Render for EditorRail {
                 st.editor_rail_tab,
                 st.sidebar_collapsed,
                 dirty.min(MAX_GIT_CHANGES),
+                problem_badge_count(st),
                 activity_bar_width(st),
                 st.is_editor_side_bar_right(),
             )
         };
-        let search_visible = !collapsed && active_tab == EditorRailTab::Search;
+        let search_visible = !collapsed && !problems_open && active_tab == EditorRailTab::Search;
         if search_visible && !self.was_search_visible {
             self.search.focus_input(window, cx);
         }
         self.was_search_visible = search_visible;
-
-        let open_view = (!collapsed).then_some(active_tab);
-        let activity_bar = render_activity_bar(open_view, dirty_count, bar_width, palette, cx);
-        let view = (!collapsed).then(|| match active_tab {
-            EditorRailTab::Explorer => {
-                let has_focus = self.explorer.focus.is_focused(window);
-                self.explorer.render(self, has_focus, palette, cx)
+        let view = (!collapsed).then(|| {
+            if problems_open {
+                return self.problems.clone().into_any_element();
             }
-            EditorRailTab::Search => {
-                let project = project_id.as_deref();
-                let width = self.view_width(window, cx);
-                self.search.render(width, project, palette, window, cx)
-            }
-            EditorRailTab::Git => {
-                let view = self.git.render(self, palette, window, cx);
-                self.settle_list(window, cx);
-                view
-            }
-            EditorRailTab::PullRequest => {
-                render_pull_request_view(self.state.read(cx), &self.pull_request_files, palette)
+            match active_tab {
+                EditorRailTab::Explorer => {
+                    self.explorer
+                        .render(self, self.explorer.focus.is_focused(window), palette, cx)
+                }
+                EditorRailTab::Search => self.search.render(
+                    self.view_width(window, cx),
+                    project_id.as_deref(),
+                    palette,
+                    window,
+                    cx,
+                ),
+                EditorRailTab::Git => {
+                    let v = self.git.render(self, palette, window, cx);
+                    self.settle_list(window, cx);
+                    v
+                }
+                EditorRailTab::PullRequest => {
+                    render_pull_request_view(self.state.read(cx), &self.pull_request_files, palette)
+                }
             }
         });
-        let trash_question = self.explorer.render_trash_question(palette, window, cx);
         h_flex()
             .key_context(SIDE_BAR_KEY_CONTEXT)
             .size_full()
-            .when(is_right, |rail| rail.flex_row_reverse())
+            .when(is_right, |r| r.flex_row_reverse())
             .overflow_hidden()
             .rounded(px(8.0))
             .border_1()
             .border_color(palette.hairline)
             .bg(palette.card)
-            .child(activity_bar)
-            .children(trash_question)
+            .child(render_activity_bar(
+                (!collapsed && !problems_open).then_some(active_tab),
+                !collapsed && problems_open,
+                dirty_count,
+                problem_count,
+                bar_width,
+                palette,
+                cx,
+            ))
+            .children(self.explorer.render_trash_question(palette, window, cx))
             .children(view.map(|view| {
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .overflow_hidden()
-                    .map(|view| {
-                        if is_right {
-                            view.border_r_1()
-                        } else {
-                            view.border_l_1()
-                        }
-                    })
+                    .when(is_right, |v| v.border_r_1())
+                    .when(!is_right, |v| v.border_l_1())
                     .border_color(palette.hairline)
                     .child(view)
             }))
@@ -353,20 +410,15 @@ pub(super) fn project_and_runtime(
     cx: &App,
 ) -> Option<(String, BackendRuntime)> {
     let st = state.read(cx);
-    let pid = st.active_project.as_ref()?.id.clone();
-    Some((pid, st.runtime.clone()))
+    Some((st.active_project.as_ref()?.id.clone(), st.runtime.clone()))
 }
 
 pub(super) fn active_tab_project_resource(st: &WorkbenchState) -> Option<(String, ResourceRef)> {
     let (pid, resource) = st.active_editor_file()?;
-    if resource.is_untitled() {
-        return None;
-    }
-    Some((pid.to_owned(), resource.clone()))
+    (!resource.is_untitled()).then(|| (pid.to_owned(), resource.clone()))
 }
 
 pub(super) fn active_tab_resource(st: &WorkbenchState) -> Option<ResourceRef> {
     let (pid, resource) = active_tab_project_resource(st)?;
-    let active_pid = st.active_project.as_ref()?.id.as_str();
-    (pid == active_pid).then_some(resource)
+    (pid == st.active_project.as_ref()?.id).then_some(resource)
 }

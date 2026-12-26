@@ -113,6 +113,14 @@ impl WorkbenchState {
         }
     }
 
+    /// Opens Surface Settings directly on `Editor -> Languages`.
+    pub fn open_editor_languages_settings(&mut self, cx: &mut Context<Self>) {
+        self.requested_settings_section = Some(SettingsSection::Editor);
+        self.requested_browser_target = None;
+        self.settings_section_rev = self.settings_section_rev.wrapping_add(1);
+        self.open_settings_page(cx);
+    }
+
     /// Completes an optional tracked refresh progress toast with either success or error (`P2-6`).
     pub(super) fn finish_tracked_refresh_toast(
         &mut self,

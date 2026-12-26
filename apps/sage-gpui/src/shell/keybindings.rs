@@ -43,6 +43,12 @@ actions!(
         ToggleTheme,
         NavigateBack,
         NavigateForward,
+        NextTab,
+        PreviousTab,
+        CycleMruNext,
+        CycleMruPrevious,
+        ScrollLineUp,
+        ScrollLineDown,
         CloseEditorTab,
         QuitApp,
         OpenProjectFolder,
@@ -61,6 +67,22 @@ pub fn register_keybindings(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", DismissOverlay, Some(WORKBENCH_KEY_CONTEXT)),
         KeyBinding::new("escape", CloseFindBar, Some(CODE_EDITOR_KEY_CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new(
+            "ctrl-tab",
+            CycleMruNext,
+            Some("Workbench && EditorLevel && !BrowserPage && !Terminal"),
+        ),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new(
+            "ctrl-shift-tab",
+            CycleMruPrevious,
+            Some("Workbench && EditorLevel && !BrowserPage && !Terminal"),
+        ),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-up", ScrollLineUp, Some(CODE_EDITOR_KEY_CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("ctrl-down", ScrollLineDown, Some(CODE_EDITOR_KEY_CONTEXT)),
     ]);
     let commands = command_bindings_for(TargetPlatform::CURRENT, cx);
     cx.bind_keys(commands);

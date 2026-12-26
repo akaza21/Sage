@@ -1,26 +1,24 @@
-use std::{
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use sage_core::error::{AppError, AppResult};
 use sage_core::win32_path::simplified;
 
 pub use crate::diff_parse::MAX_DIFF_LINES;
+pub(crate) use crate::diff_parse::{MAX_DIFF_BYTES, untracked_line_counts};
 use crate::{
     RepositoryBoundary,
-    branch_diff_parse::{MAX_NAME_STATUS_BYTES, since_base},
+    branch_diff_parse::{MAX_NAME_STATUS_BYTES, parse_renames, since_base},
     cli::run_git_user,
-    diff_parse::{added_file_diff, parse_unified_diff},
+    diff_parse::{
+        added_file_diff, exceeds_whole_diff_budget, parse_unified_diff, read_untracked_diff_prefix,
+    },
     ensure_success,
     oid::admit_oid,
-    parse::NumstatByPath,
     repository_boundary, run_git, status_cache,
 };
-use sage_domain::{editor::FileDiff, repository::FileChange, resource::ResourceRef};
-use sage_workspace::{Workspace, open_workspace_text_file};
+use sage_domain::{editor::FileDiff, resource::ResourceRef};
+use sage_workspace::Workspace;
 
-pub(crate) const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const ONE_COMMIT: [&str; 8] = [
     "-m",
     "--first-parent",
@@ -32,9 +30,7 @@ pub(crate) const ONE_COMMIT: [&str; 8] = [
     "--format=",
 ];
 const FILES_DIFFER: i32 = 1;
-const MAX_COUNTED_NEW_FILES: usize = 200;
 const DEFAULT_CONTEXT_LINES: usize = 3;
-const BINARY_SNIFF_BYTES: usize = 8_192;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,68 +56,42 @@ enum RawDiff {
     },
 }
 
-fn read_untracked_diff_prefix(
-    workspace: &Workspace,
-    resource: &ResourceRef,
-) -> AppResult<(String, bool, bool)> {
-    let file = open_workspace_text_file(
-        workspace.root(),
-        workspace.root_identity(),
-        &resource.relative_path,
-        None,
-    )?;
-    let mut bytes = Vec::new();
-    file.take(MAX_DIFF_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    let truncated = bytes.len() > MAX_DIFF_BYTES;
-    if truncated {
-        bytes.truncate(MAX_DIFF_BYTES);
-    }
-    if bytes.iter().take(BINARY_SNIFF_BYTES).any(|&b| b == 0) {
-        return Ok((String::new(), true, truncated));
-    }
-    let content = if truncated {
-        // Trim any incomplete trailing UTF-8 sequence split at the byte cap.
-        let mut end = bytes.len();
-        while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() && bytes.len() - end < 4 {
-            end -= 1;
-        }
-        String::from_utf8_lossy(&bytes[..end]).into_owned()
-    } else {
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
-    Ok((content, false, truncated))
-}
-
-pub(crate) async fn untracked_line_counts(
-    workspace: Workspace,
-    changes: Vec<FileChange>,
-) -> NumstatByPath {
-    let count = move || {
-        let mut bytes_left = MAX_DIFF_BYTES as u64;
-        let untracked = changes.iter().filter(|c| c.worktree_status == "untracked");
-        let lines_of = |change: &FileChange| {
-            let path = &change.resource.relative_path;
-            let size = std::fs::metadata(workspace.root().join(path)).ok()?.len();
-            bytes_left = bytes_left.checked_sub(size)?;
-            let (content, is_binary, _) =
-                read_untracked_diff_prefix(&workspace, &change.resource).ok()?;
-            let lines = content.lines().count() as u64;
-            (!is_binary).then(|| (path.clone(), (Some(lines), Some(0))))
-        };
-        untracked
-            .take(MAX_COUNTED_NEW_FILES)
-            .filter_map(lines_of)
-            .collect()
-    };
-    tokio::task::spawn_blocking(count).await.unwrap_or_default()
-}
-
 pub(crate) async fn path_before_rename(
     workspace: &Workspace,
     target: &str,
     path: &str,
 ) -> AppResult<Option<String>> {
+    Ok(read_target_renames(workspace, target).await?.0.remove(path))
+}
+
+async fn path_before_rename_for_target(
+    workspace: &Workspace,
+    ref_stamp: u64,
+    target: &str,
+    path: &str,
+) -> AppResult<Option<String>> {
+    if let Some((complete, renames)) =
+        status_cache::get_branch_renames(workspace.root(), ref_stamp, target)
+        && (renames.contains_key(path) || complete)
+    {
+        return Ok(renames.get(path).cloned());
+    }
+    let (renames, complete) = read_target_renames(workspace, target).await?;
+    let found = renames.get(path).cloned();
+    status_cache::put_branch_renames(
+        workspace.root(),
+        ref_stamp,
+        target.to_owned(),
+        complete,
+        renames,
+    );
+    Ok(found)
+}
+
+async fn read_target_renames(
+    workspace: &Workspace,
+    target: &str,
+) -> AppResult<(std::collections::HashMap<String, String>, bool)> {
     let args = [
         "diff",
         "--name-status",
@@ -132,10 +102,10 @@ pub(crate) async fn path_before_rename(
     ];
     let output = run_git_user(workspace.root(), &args, MAX_NAME_STATUS_BYTES).await?;
     ensure_success(&output)?;
-    let fields = output.stdout.split(|byte| *byte == 0).collect::<Vec<_>>();
-    let mut renames = fields.chunks_exact(3);
-    let renamed = renames.find(|rename| rename[2] == path.as_bytes());
-    Ok(renamed.map(|rename| String::from_utf8_lossy(rename[1]).into_owned()))
+    Ok((
+        parse_renames(&output.stdout, output.stdout_truncated),
+        !output.stdout_truncated,
+    ))
 }
 
 async fn load_raw_diff(
@@ -163,13 +133,11 @@ async fn load_raw_diff(
             truncated: output.stdout_truncated,
         });
     }
-    let ref_stamp = status_cache::current_ref_stamp(workspace.root());
-    if !status_cache::is_cached_exact_boundary(workspace.root(), ref_stamp)
-        && !matches!(
-            repository_boundary(workspace.root()).await?,
-            RepositoryBoundary::Exact
-        )
-    {
+    let ref_stamp = status_cache::current_ref_stamp(workspace.root()).await;
+    if !matches!(
+        repository_boundary(workspace.root()).await?,
+        RepositoryBoundary::Exact
+    ) {
         return Err(AppError::InvalidRequest(
             "diffs require a selected root that equals the Git top level".into(),
         ));
@@ -190,7 +158,7 @@ async fn load_raw_diff(
     if let Some(GitDiffScope::SinceBase { base, head }) = scope {
         let path = resource.relative_path.as_str();
         let target = since_base(base, head)?;
-        let old_path = path_before_rename(workspace, &target, path).await?;
+        let old_path = path_before_rename_for_target(workspace, ref_stamp, &target, path).await?;
         let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
         args.extend([&context, &target, "--", path]);
         args.extend(old_path.as_deref());
@@ -277,6 +245,13 @@ pub async fn whole_file_diff(
     resource: &ResourceRef,
     scope: Option<GitDiffScope>,
 ) -> AppResult<FileDiff> {
+    if matches!(
+        scope,
+        None | Some(GitDiffScope::Unstaged | GitDiffScope::File(_))
+    ) && exceeds_whole_diff_budget(workspace, resource).await
+    {
+        return scoped_file_diff(workspace, resource, scope).await;
+    }
     let whole = diff_with_context(workspace, resource, scope.as_ref(), MAX_DIFF_LINES).await?;
     if whole.truncated {
         return scoped_file_diff(workspace, resource, scope).await;

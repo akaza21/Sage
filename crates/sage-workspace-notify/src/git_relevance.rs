@@ -7,8 +7,10 @@ use std::{
     },
 };
 
-use super::{MAX_ROOTS, MAX_WATCHES, batch::WorkspaceNotifyBatch, tracked};
 use sage_core::error::AppError;
+use sage_workspace::ignore_rules::{FolderChain, IgnoreRules, RuleFiles};
+
+use super::{MAX_ROOTS, MAX_WATCHES, batch::WorkspaceNotifyBatch, cancel::WatchCancel, tracked};
 
 pub(super) const MAX_GIT_PATHS: usize = super::batch::MAX_BATCH_NOTICES;
 const MAX_GIT_PATH_BYTES: usize = 1024 * 1024;
@@ -22,7 +24,7 @@ struct GitGroup {
 #[derive(Debug, Default)]
 pub(super) struct GitWindow {
     // Empty key: ordinary paths. Other keys: ignored ancestor operands with
-    // trailing slashes. These are hints only; Git must confirm every operand.
+    // trailing slashes.
     groups: BTreeMap<String, GitGroup>,
     paths: usize,
     bytes: usize,
@@ -66,9 +68,6 @@ impl GitWindow {
         self.bytes += operand.len() + 1;
         group.paths.insert(operand, moved);
         if self.over_budget() {
-            // Bound the question, not the number of writes in an ignored
-            // subtree. No original path is discarded without requiring Git
-            // to prove the whole ancestor ignored and free of tracked files.
             self.compact();
             if self.over_budget() {
                 self.overflow = true;
@@ -122,25 +121,62 @@ impl GitWindow {
                 }
             }
         }
-        let input: Vec<u8> = paths
-            .keys()
-            .flat_map(|path| path.bytes().chain(std::iter::once(0)))
-            .collect();
-        let output = sage_git::process::run_cancellable(
-            root,
-            &["check-ignore", "--stdin", "-z", "--no-index"],
-            input.len(),
-            Some(input.clone()),
-            Arc::clone(&cancelled),
-        )
-        .await?;
-        // Git returns original operands in input order. A partial match,
-        // unexpected output or truncation cannot prove every path ignored.
-        if !output.status.success() || output.stdout_truncated || output.stdout != input {
+        let rules = IgnoreRules::load(root, true, None);
+        let root_chain = rules.enter(
+            &FolderChain::default(),
+            "",
+            RuleFiles::probe(root).git_only(),
+        );
+        let mut cache: HashMap<String, (FolderChain, bool)> = HashMap::new();
+        for operand in paths.keys() {
+            let explicit_dir = operand.ends_with('/');
+            let rel = operand.trim_end_matches('/');
+            if !is_git_ignored(root, &rules, &root_chain, &mut cache, rel, explicit_dir) {
+                return Ok(false);
+            }
+        }
+        if !rules.every_source_honoured() {
             return Ok(false);
         }
         tracked::all_untracked(root, &paths, cancelled).await
     }
+}
+
+fn is_git_ignored(
+    root: &Path,
+    rules: &IgnoreRules,
+    root_chain: &FolderChain,
+    cache: &mut HashMap<String, (FolderChain, bool)>,
+    relative: &str,
+    explicit_dir: bool,
+) -> bool {
+    if relative.is_empty() {
+        return false;
+    }
+    let mut chain = root_chain.clone();
+    for (slash, _) in relative.match_indices('/') {
+        let prefix = &relative[..slash];
+        if let Some((cached_chain, ignored)) = cache.get(prefix) {
+            if *ignored {
+                return true;
+            }
+            chain = cached_chain.clone();
+            continue;
+        }
+        let ignored = rules.is_ignored(&chain, prefix, true);
+        if ignored {
+            cache.insert(prefix.to_owned(), (chain, true));
+            return true;
+        }
+        chain = rules.enter(
+            &chain,
+            prefix,
+            RuleFiles::probe(&root.join(prefix)).git_only(),
+        );
+        cache.insert(prefix.to_owned(), (chain.clone(), false));
+    }
+    let is_dir = explicit_dir || root.join(relative).is_dir();
+    rules.is_ignored(&chain, relative, is_dir)
 }
 
 // Shared across watch generations: rebinding cannot overlap the old window's
@@ -167,54 +203,6 @@ fn root_gate(root: &Path) -> Option<RootGate> {
             .entry(key)
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(true))),
     ))
-}
-
-/// A full/busy root falls back to ordinary listing notices, never a queued
-/// Git query.
-pub(super) fn start_explorer_excludes(
-    root: &Path,
-    cancelled: Arc<AtomicBool>,
-) -> std::sync::mpsc::Receiver<Option<PathBuf>> {
-    let (sent, received) = std::sync::mpsc::sync_channel(1);
-    if let Some(mut safe) = root_gate(root).and_then(|gate| gate.try_lock_owned().ok()) {
-        let root = root.to_path_buf();
-        sage_core::rt::spawn(async move {
-            let excludes = read_explorer_excludes(&root, cancelled, &mut safe).await;
-            let _ = sent.send(excludes);
-        });
-    }
-    received
-}
-
-async fn read_explorer_excludes(
-    root: &Path,
-    cancelled: Arc<AtomicBool>,
-    safe: &mut bool,
-) -> Option<PathBuf> {
-    if !*safe || cancelled.load(Ordering::Acquire) {
-        return None;
-    }
-    let output = match sage_git::process::run_cancellable(
-        root,
-        &["config", "--path", "-z", "--get", "core.excludesFile"],
-        64 * 1024,
-        None,
-        cancelled,
-    )
-    .await
-    {
-        Ok(output) => output,
-        Err(AppError::GitContainment { .. }) => {
-            *safe = false;
-            return None;
-        }
-        Err(_) => return None,
-    };
-    if !output.status.success() || output.stdout_truncated {
-        return None;
-    }
-    let path = std::str::from_utf8(output.stdout.strip_suffix(&[0])?).ok()?;
-    (!path.is_empty() && !path.contains('\0')).then(|| root.join(path))
 }
 
 struct Root {
@@ -245,16 +233,14 @@ impl GitRefresh {
         &self,
         batch: WorkspaceNotifyBatch,
         windows: HashMap<String, GitWindow>,
-        cancelled: &Arc<AtomicBool>,
+        cancel: &Arc<WatchCancel>,
         emit: Arc<dyn Fn(WorkspaceNotifyBatch) + Send + Sync>,
     ) {
         self.emit_with(
             batch,
             windows,
-            cancelled,
+            cancel,
             emit,
-            // Listing/search delivery is already independent. Allow the same
-            // load headroom as other Git reads before falling back to refresh.
             sage_git::budget::READ,
             |window, path, stop| async move { window.irrelevant(&path, stop).await },
         );
@@ -264,7 +250,7 @@ impl GitRefresh {
         &self,
         mut batch: WorkspaceNotifyBatch,
         mut windows: HashMap<String, GitWindow>,
-        cancelled: &Arc<AtomicBool>,
+        cancel: &Arc<WatchCancel>,
         emit: Arc<dyn Fn(WorkspaceNotifyBatch) + Send + Sync>,
         budget: std::time::Duration,
         runner: F,
@@ -312,8 +298,6 @@ impl GitRefresh {
                     notice.git_relevant = Some(false);
                 }
             }
-            // Preserve every path in the bounded window: consumers may ignore
-            // metadata-only notices, so one path cannot represent the others.
             pending.push((
                 guard,
                 window,
@@ -321,12 +305,12 @@ impl GitRefresh {
                 WorkspaceNotifyBatch { notices },
             ));
         }
-        if cancelled.load(Ordering::Acquire) {
+        if cancel.is_cancelled() {
             return;
         }
         emit(batch);
         for (mut safe, window, path, decision) in pending {
-            let cancelled = Arc::clone(cancelled);
+            let cancel = Arc::clone(cancel);
             let emit = Arc::clone(&emit);
             let runner = runner.clone();
             sage_core::rt::spawn(async move {
@@ -336,17 +320,15 @@ impl GitRefresh {
                 let result = tokio::select! {
                     result = &mut query => result,
                     () = tokio::time::sleep_until(deadline) => {
-                        if !cancelled.load(Ordering::Acquire) {
+                        if !cancel.is_cancelled() {
                             emit(decision.clone());
                         }
                         stop.store(true, Ordering::Release);
-                        // Do not drop/abort a process-owning future. Keep the
-                        // root locked through cancellation and reaper handoff.
                         let result = query.await;
                         if matches!(result, Err(AppError::GitContainment { .. })) { *safe = false; }
                         return;
                     }
-                    () = wait_cancelled(&cancelled) => {
+                    () = wait_cancelled(&cancel) => {
                         stop.store(true, Ordering::Release);
                         let result = query.await;
                         if matches!(result, Err(AppError::GitContainment { .. })) { *safe = false; }
@@ -361,7 +343,7 @@ impl GitRefresh {
                     }
                     Err(_) => false,
                 };
-                if !irrelevant && !cancelled.load(Ordering::Acquire) {
+                if !irrelevant && !cancel.is_cancelled() {
                     emit(decision);
                 }
             });
@@ -369,8 +351,8 @@ impl GitRefresh {
     }
 }
 
-async fn wait_cancelled(cancelled: &AtomicBool) {
-    while !cancelled.load(Ordering::Acquire) {
+async fn wait_cancelled(cancel: &WatchCancel) {
+    while !cancel.is_cancelled() {
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
 }

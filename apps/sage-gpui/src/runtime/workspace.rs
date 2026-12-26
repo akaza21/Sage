@@ -1,6 +1,7 @@
 //! Bounded multi-root workspace listing/search/quick-open, Explorer CRUD, and `sage-editor` persistence seam.
 
 mod file_changes;
+mod list_dir;
 mod replace;
 mod save_as;
 mod search;
@@ -16,7 +17,7 @@ use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument,
     EditorSaveResult, PersistedEditorBuffer, ReplaceRecord, TextFile,
 };
-use sage_domain::project::{DirectoryListing, ProjectSummary};
+use sage_domain::project::ProjectSummary;
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
     EditorPersistence, SaveFormatOptions, open_document, open_untitled, rebase_buffer,
@@ -25,7 +26,7 @@ use sage_editor::{
 use sage_workbench_store::{
     EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
 };
-use sage_workspace::path_glob::PathGlobs;
+use sage_workspace::Workspace;
 
 use super::BackendRuntime;
 
@@ -140,35 +141,6 @@ impl BackendRuntime {
 
     pub fn add_project_root(&self, project_id: &str, folder: &Path) -> AppResult<ProjectSummary> {
         self.inner.database.add_project_root(project_id, folder)
-    }
-
-    pub fn list_directory(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        relative_path: &str,
-    ) -> AppResult<DirectoryListing> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let is_root = relative_path.is_empty();
-        let mut listing = workspace.list_directory(&ResourceRef {
-            root_id: root_id.to_owned(),
-            relative_path: relative_path.to_owned(),
-        })?;
-        let settings = self.settings().editor_settings_in(project_id)?;
-        let hides_ignored =
-            settings.get("explorer.showIgnored") == Some(&EditorValue::Text("hidden"));
-        let excluded = PathGlobs::new(&self.search_rules(project_id)?.files_exclude);
-        listing.entries.retain(|entry| {
-            !(hides_ignored && entry.ignored)
-                && !excluded.matches(&entry.resource.relative_path)
-                && !matches!(entry.name.as_str(), ".git" | "node_modules")
-                && !(is_root && entry.name == "target")
-        });
-        if listing.entries.len() > MAX_EXPLORER_ENTRIES {
-            listing.entries.truncate(MAX_EXPLORER_ENTRIES);
-            listing.truncated = true;
-        }
-        Ok(listing)
     }
 
     pub fn read_text_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<TextFile> {
@@ -380,4 +352,30 @@ pub fn validate_safe_svg_bytes(bytes: &[u8]) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+impl BackendRuntime {
+    pub fn workspace_for_root(&self, pid: &str, rid: &str) -> AppResult<Workspace> {
+        self.open_root(pid, Some(rid))
+    }
+
+    pub fn primary_workspace(&self, pid: &str) -> AppResult<Workspace> {
+        self.open_root(pid, None)
+    }
+
+    fn open_root(&self, pid: &str, rid: Option<&str>) -> AppResult<Workspace> {
+        let m = if rid.is_some() {
+            "root does not belong to project"
+        } else {
+            "project has no roots"
+        };
+        let r = self
+            .inner
+            .database
+            .root_records(pid)?
+            .into_iter()
+            .find(|r| rid.is_none_or(|id| r.id == id))
+            .ok_or_else(|| AppError::InvalidRequest(m.into()))?;
+        Workspace::open(pid, &r.id, Path::new(&r.absolute_path))
+    }
 }

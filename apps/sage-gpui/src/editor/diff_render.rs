@@ -3,7 +3,7 @@
 //! (line-number columns, hover `+` comment gutter, selected-row Copy chip, inline comment box).
 
 use gpui::{
-    AnyElement, App, Div, Entity, Hsla, SharedString, Window, canvas, div, list, pattern_slash,
+    AnyElement, App, Entity, Hsla, SharedString, Window, canvas, div, list, pattern_slash,
     prelude::*, px,
 };
 use gpui_component::{h_flex, v_flex};
@@ -14,12 +14,19 @@ use crate::theme::SagePalette;
 use super::diff_blocks::{
     CHANGE_BUTTONS_GROUP, CHANGE_BUTTONS_SPACE_PX, render_change_mark, render_fold_row,
 };
-use super::diff_inline::{change_sign, copy_line_chip, render_prepared_spans};
-use super::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
-use super::diff_surface::{DiffHost, DiffSurface, render_inline_comment_box, with_open_comment};
+use super::diff_inline::{
+    TRUNCATED_LINE_SUFFIX, change_sign, copy_line_chip, render_prepared_spans,
+};
+pub(crate) use super::diff_layout::render_diff_notice;
+use super::diff_layout::{line_num, section_row};
+use super::diff_model::{
+    DiffLineKind, MAX_DIFF_RENDER_LINE_CHARS, PreparedDiffRow, PreparedSplitCell,
+};
+use super::diff_surface::{DiffHost, DiffSurface, render_inline_comment_box};
 use super::diff_syntax::DiffSyntax;
 
 pub(super) const MONO_CHAR_WIDTH: f32 = 0.617;
+pub(crate) const DEFAULT_DIFF_LINE_HEIGHT_PX: f32 = 20.0;
 
 /// Host-specific chrome around the shared virtual diff list.
 pub(crate) struct DiffListChrome {
@@ -40,64 +47,46 @@ pub(crate) fn render_diff_body<V: DiffHost>(
     palette: SagePalette,
     mono: SharedString,
 ) -> AnyElement {
+    render_diff_body_with_line_height(
+        host,
+        ent,
+        diff,
+        empty_msg,
+        chrome,
+        DEFAULT_DIFF_LINE_HEIGHT_PX,
+        palette,
+        mono,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Shared diff body renderer with explicit line height"
+)]
+pub(crate) fn render_diff_body_with_line_height<V: DiffHost>(
+    host: &V,
+    ent: Entity<V>,
+    diff: Option<&Result<FileDiff, String>>,
+    empty_msg: &'static str,
+    chrome: DiffListChrome,
+    line_height_px: f32,
+    palette: SagePalette,
+    mono: SharedString,
+) -> AnyElement {
     render_diff_notice(host, &ent, diff, empty_msg, palette).unwrap_or_else(|| {
         let code_px = chrome.code_px;
         render_diff_list(host.diff_surface(), chrome, move |ix, _, cx| {
-            render_diff_row(ent.read(cx), &ent, ix, code_px, palette, &mono)
+            render_diff_row_with_line_height(
+                ent.read(cx),
+                &ent,
+                ix,
+                code_px,
+                line_height_px,
+                palette,
+                &mono,
+            )
         })
     })
-}
-
-pub(crate) fn render_diff_notice<V: DiffHost>(
-    host: &V,
-    ent: &Entity<V>,
-    diff: Option<&Result<FileDiff, String>>,
-    empty_msg: &'static str,
-    palette: SagePalette,
-) -> Option<AnyElement> {
-    let (message, is_error) = match diff {
-        None => {
-            let id = format!("diff-skeleton-{}", ent.entity_id());
-            let skeleton = crate::loading::render_list_skeleton(id, 6, palette, true);
-            let loading = div().flex_1().size_full().p(px(16.0)).child(skeleton);
-            return Some(loading.into_any_element());
-        }
-        Some(Err(err)) => (format!("Unable to load diff: {err}"), true),
-        Some(Ok(d)) if d.binary => ("Binary file — inline diff unavailable.".to_owned(), false),
-        Some(Ok(d)) if d.hunks.is_empty() => (empty_msg.to_owned(), false),
-        Some(Ok(_)) => return None,
-    };
-    let notice = empty_notice(message, palette, is_error);
-    Some(with_open_comment(host, ent, notice, palette))
-}
-
-fn empty_notice(message: String, palette: SagePalette, is_error: bool) -> AnyElement {
-    let (bg, border, fg) = if is_error {
-        (palette.danger_surface, palette.danger, palette.text_primary)
-    } else {
-        (palette.subcard, palette.hairline, palette.text_secondary)
-    };
-    div()
-        .flex_1()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p_6()
-        .bg(palette.card)
-        .child(
-            div()
-                .px_4()
-                .py_3()
-                .rounded(px(8.0))
-                .bg(bg)
-                .border_1()
-                .border_color(border)
-                .text_sm()
-                .text_color(fg)
-                .child(message),
-        )
-        .into_any_element()
 }
 
 const GUTTER_PX: f32 = 18.0;
@@ -108,11 +97,12 @@ pub(crate) fn render_diff_list(
     render_row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> AnyElement {
     let char_px = chrome.code_px * MONO_CHAR_WIDTH;
+    let max_render_chars = MAX_DIFF_RENDER_LINE_CHARS + TRUNCATED_LINE_SUFFIX.chars().count();
     let min_content_w = surface.prepared.as_ref().map_or(0.0, |p| {
         if p.split {
             0.0
         } else {
-            p.max_chars as f32 * char_px + 140.0
+            p.max_chars.min(max_render_chars) as f32 * char_px + 140.0
         }
     });
     let virtual_list = list(surface.list_state.clone(), render_row).size_full();
@@ -163,6 +153,26 @@ pub(crate) fn render_diff_row<V: DiffHost>(
     ent: &Entity<V>,
     virtual_idx: usize,
     code_px: f32,
+    palette: SagePalette,
+    mono: &SharedString,
+) -> AnyElement {
+    render_diff_row_with_line_height(
+        host,
+        ent,
+        virtual_idx,
+        code_px,
+        DEFAULT_DIFF_LINE_HEIGHT_PX,
+        palette,
+        mono,
+    )
+}
+
+pub(crate) fn render_diff_row_with_line_height<V: DiffHost>(
+    host: &V,
+    ent: &Entity<V>,
+    virtual_idx: usize,
+    code_px: f32,
+    line_height_px: f32,
     palette: SagePalette,
     mono: &SharedString,
 ) -> AnyElement {
@@ -230,17 +240,27 @@ pub(crate) fn render_diff_row<V: DiffHost>(
     let copy = selected
         .then(|| prepared.row_raw_text(row_idx))
         .flatten()
-        .map(|text| copy_line_chip((id_tag, row_idx), text, copy_right, ent, palette));
+        .map(|text| {
+            copy_line_chip(
+                (id_tag, row_idx),
+                text,
+                copy_right,
+                line_height_px,
+                ent,
+                palette,
+            )
+        });
     h_flex()
         .id((id_tag, row_idx))
+        .debug_selector(move || format!("{id_tag}-{row_idx}"))
         .group(row_grp.clone())
         .relative()
         .w_full()
-        .min_h(px(20.0))
+        .min_h(px(line_height_px))
         .items_stretch()
         .font_family(mono.clone())
         .text_size(px(code_px))
-        .line_height(px(20.0))
+        .line_height(px(line_height_px))
         .when(!prepared.split, |this| this.whitespace_nowrap())
         .when_some(bg, |this, color| this.bg(color))
         .when(selected, |this| this.bg(palette.row_selected))
@@ -259,26 +279,6 @@ pub(crate) fn render_diff_row<V: DiffHost>(
         .children(body)
         .when_some(copy, |row, chip| row.child(chip))
         .children(change_parts)
-        .into_any_element()
-}
-
-fn section_row(
-    text: &SharedString,
-    color: Hsla,
-    mono: Option<&SharedString>,
-    p: SagePalette,
-) -> AnyElement {
-    div()
-        .w_full()
-        .px_3()
-        .py_1()
-        .bg(p.subcard)
-        .border_b_1()
-        .border_color(p.hairline)
-        .when_some(mono, |d, font| d.border_t_1().font_family(font.clone()))
-        .text_xs()
-        .text_color(color)
-        .child(text.clone())
         .into_any_element()
 }
 
@@ -408,17 +408,4 @@ fn comment_gutter_btn<V: DiffHost>(
         })
         .child("+")
         .into_any_element()
-}
-
-fn line_num(num: Option<u32>, width: f32, border_right: bool, palette: SagePalette) -> Div {
-    div()
-        .w(px(width))
-        .pr_2()
-        .text_right()
-        .text_color(palette.text_dim)
-        .flex_shrink_0()
-        .when(border_right, |d| {
-            d.border_r_1().border_color(palette.hairline)
-        })
-        .child(num.map_or_else(String::new, |n| n.to_string()))
 }

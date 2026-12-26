@@ -68,7 +68,7 @@ pub(super) fn pull_request_of_branch(found: &[PullRequestRecord]) -> Option<&Pul
 pub(super) struct PullRequestFiles {
     state: Entity<WorkbenchState>,
     compared: Option<Compared>,
-    git_revision: u64,
+    ref_stamp: Option<u64>,
     files: Option<FoundFiles>,
     is_closed: bool,
     scroll: UniformListScrollHandle,
@@ -80,7 +80,7 @@ impl PullRequestFiles {
         Self {
             state,
             compared: None,
-            git_revision: 0,
+            ref_stamp: None,
             files: None,
             is_closed: false,
             scroll: UniformListScrollHandle::new(),
@@ -90,14 +90,17 @@ impl PullRequestFiles {
 
     pub(super) fn follow_branch(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        let (compared, git_revision) = (Compared::of_open_branch(state), state.git_revision);
+        let compared = Compared::of_open_branch(state);
+        let ref_stamp = compared
+            .as_ref()
+            .and_then(|compared| state.runtime.repo_state().ref_stamp(&compared.project_id));
         if self.compared != compared {
             self.compared = compared;
             self.files = None;
-        } else if self.git_revision == git_revision {
+        } else if self.ref_stamp == ref_stamp {
             return;
         }
-        self.git_revision = git_revision;
+        self.ref_stamp = ref_stamp;
         self.read_files(cx);
     }
 

@@ -10,12 +10,8 @@ use std::{
 use sage_domain::repository::FileChange;
 
 use crate::{
-    branches::LocalBranchList,
-    change_stamp::{change_stamp, ref_stamp},
-    history::RecentCommitList,
-    in_progress::InProgress,
-    remotes::RemoteList,
-    status::StatusCounts,
+    branches::LocalBranchList, change_stamp::change_stamp, history::RecentCommitList,
+    in_progress::InProgress, remotes::RemoteList, status::StatusCounts,
 };
 
 const MAX_CACHED_REPOS: usize = 32;
@@ -53,11 +49,18 @@ struct IndexRefreshState {
     in_flight: bool,
 }
 
+#[derive(Clone)]
+struct CachedBranchRenames {
+    key: (u64, String),
+    complete: bool,
+    renames: HashMap<String, String>,
+}
+
 #[derive(Default)]
 struct RepoStatusCache {
-    exact_boundary_stamp: Option<u64>,
     ref_metadata: Option<CachedRefMetadata>,
     numstat: Option<CachedNumstat>,
+    branch_renames: Option<CachedBranchRenames>,
     index_refresh: IndexRefreshState,
     last_used: u64,
 }
@@ -93,20 +96,6 @@ fn cache() -> &'static Mutex<StatusCacheStore> {
     CACHE.get_or_init(Mutex::default)
 }
 
-pub(crate) fn is_cached_exact_boundary(root: &Path, current_ref_stamp: u64) -> bool {
-    let guard = lock(cache());
-    guard
-        .repos
-        .get(root)
-        .and_then(|entry| entry.exact_boundary_stamp)
-        == Some(current_ref_stamp)
-}
-
-pub(crate) fn record_exact_boundary(root: &Path, current_ref_stamp: u64) {
-    let mut guard = lock(cache());
-    guard.touch(root).exact_boundary_stamp = Some(current_ref_stamp);
-}
-
 pub(crate) fn cached_diff_base(root: &Path, current_ref_stamp: u64) -> Option<String> {
     let guard = lock(cache());
     guard
@@ -115,6 +104,35 @@ pub(crate) fn cached_diff_base(root: &Path, current_ref_stamp: u64) -> Option<St
         .and_then(|entry| entry.ref_metadata.as_ref())
         .filter(|meta| meta.ref_stamp == current_ref_stamp)
         .map(|meta| meta.diff_base.clone())
+}
+
+pub(crate) fn get_branch_renames(
+    root: &Path,
+    current_ref_stamp: u64,
+    target: &str,
+) -> Option<(bool, HashMap<String, String>)> {
+    let guard = lock(cache());
+    guard
+        .repos
+        .get(root)
+        .and_then(|entry| entry.branch_renames.as_ref())
+        .filter(|cached| cached.key.0 == current_ref_stamp && cached.key.1 == target)
+        .map(|cached| (cached.complete, cached.renames.clone()))
+}
+
+pub(crate) fn put_branch_renames(
+    root: &Path,
+    current_ref_stamp: u64,
+    target: String,
+    complete: bool,
+    renames: HashMap<String, String>,
+) {
+    let mut guard = lock(cache());
+    guard.touch(root).branch_renames = Some(CachedBranchRenames {
+        key: (current_ref_stamp, target),
+        complete,
+        renames,
+    });
 }
 
 pub(crate) fn get_ref_metadata(
@@ -139,7 +157,6 @@ pub(crate) fn get_ref_metadata(
 pub(crate) fn put_ref_metadata(root: &Path, metadata: CachedRefMetadata) {
     let mut guard = lock(cache());
     let entry = guard.touch(root);
-    entry.exact_boundary_stamp = Some(metadata.ref_stamp);
     entry.ref_metadata = Some(metadata);
 }
 
@@ -279,7 +296,13 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
     let root_owned = root.to_path_buf();
     tokio::spawn(async move {
         tokio::time::sleep(INDEX_REFRESH_QUIET).await;
-        if change_stamp(&root_owned) != current_stamp {
+        let pre_stamp = tokio::task::spawn_blocking({
+            let root = root_owned.clone();
+            move || change_stamp(&root)
+        })
+        .await
+        .unwrap_or(0);
+        if pre_stamp != current_stamp {
             let mut guard = lock(cache());
             let state = &mut guard.touch(&root_owned).index_refresh;
             state.in_flight = false;
@@ -287,7 +310,12 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
             return;
         }
         let _ = crate::run_git(&root_owned, &["update-index", "-q", "--refresh"], 4096).await;
-        let refreshed_stamp = change_stamp(&root_owned);
+        let refreshed_stamp = tokio::task::spawn_blocking({
+            let root = root_owned.clone();
+            move || change_stamp(&root)
+        })
+        .await
+        .unwrap_or(current_stamp);
         let mut guard = lock(cache());
         let state = &mut guard.touch(&root_owned).index_refresh;
         state.in_flight = false;
@@ -296,6 +324,9 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
     });
 }
 
-pub(crate) fn current_ref_stamp(root: &Path) -> u64 {
-    ref_stamp(root)
+pub(crate) async fn current_ref_stamp(root: &Path) -> u64 {
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || crate::change_stamp::ref_stamp(&root))
+        .await
+        .unwrap_or(0)
 }

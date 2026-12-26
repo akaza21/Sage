@@ -21,10 +21,10 @@ fn blocked_git_delivers_listings_and_other_roots_before_its_budget_expires() {
         ("slow".into(), root.join("slow")),
         ("fast".into(), root.join("fast")),
     ]));
-    let (sent, received) = mpsc::channel();
-    let (started, running) = mpsc::channel();
+    let (sent, received) = mpsc::sync_channel(16);
+    let (started, running) = mpsc::sync_channel(4);
     let release = Arc::new(tokio::sync::Notify::new());
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancel = Arc::new(WatchCancel::new());
     let input = [notice("slow", "src/a.rs"), notice("fast", "src/b.rs")];
     let sink = Arc::new(NoticeSink::default());
     for notice in &input {
@@ -32,7 +32,7 @@ fn blocked_git_delivers_listings_and_other_roots_before_its_budget_expires() {
     }
     let emitter = std::thread::spawn({
         let refresh = refresh.clone();
-        let cancelled = cancelled.clone();
+        let cancel = cancel.clone();
         let sink = sink.clone();
         let release = release.clone();
         move || {
@@ -40,13 +40,13 @@ fn blocked_git_delivers_listings_and_other_roots_before_its_budget_expires() {
                 sent.send(batch).unwrap();
             });
             sink.run_emitter(
-                &cancelled,
+                &cancel,
                 || std::thread::sleep(Duration::from_millis(1)),
                 |batch, windows| {
                     refresh.emit_with(
                         batch,
                         windows,
-                        &cancelled,
+                        &cancel,
                         emit.clone(),
                         Duration::from_millis(500),
                         {
@@ -106,7 +106,7 @@ fn blocked_git_delivers_listings_and_other_roots_before_its_budget_expires() {
             .await
             .unwrap();
     });
-    cancelled.store(true, Ordering::Release);
+    cancel.cancel();
     emitter.join().unwrap();
     assert!(received.try_recv().is_err());
 }

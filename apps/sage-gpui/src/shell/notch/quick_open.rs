@@ -7,6 +7,7 @@ mod threads;
 mod view;
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -18,11 +19,12 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workspace::search::SearchControl;
 
 use self::branches::BranchList;
-use self::entries::{Entry, MAX_ROWS, Rails, Run};
-use crate::editor::symbols::document_symbols;
+use self::entries::{Entry, EntryIcon, MAX_ROWS, Rails, Run};
+use crate::editor::symbols::DocumentSymbol;
 use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
+use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
 use crate::shell::commands::CommandPlaces;
 use crate::state::{ActiveOverlay, WorkbenchState, prompt_clone_folder};
 
@@ -34,9 +36,9 @@ const KINDS: [(&str, ActiveOverlay); 5] = [
     ("%", ActiveOverlay::QuickSearch),
     ("?", ActiveOverlay::QuickAccess),
 ];
-const MORE_ROWS: &str = "There are more results. Type more to narrow the search.";
 const SEARCH_HINT: &str = "Search files by name, or type ? for more";
-const TYPING_PAUSE: Duration = Duration::from_millis(120);
+pub(super) const MORE_ROWS: &str = "There are more results. Type more to narrow the search.";
+pub(super) const TYPING_PAUSE: Duration = Duration::from_millis(120);
 
 pub(super) struct QuickOpen {
     state: Entity<WorkbenchState>,
@@ -52,6 +54,7 @@ pub(super) struct QuickOpen {
     overlay: ActiveOverlay,
     branches: BranchList,
     files: Vec<Entry>,
+    warm_project: Option<String>,
     text_search: SearchControl,
     chats: ChatSearchState,
     rails: Rails,
@@ -59,6 +62,7 @@ pub(super) struct QuickOpen {
     enter_when_found: Option<bool>,
     return_focus: Option<FocusHandle>,
     recent_commands: VecDeque<&'static str>,
+    cached_symbols: Option<(String, Arc<[DocumentSymbol]>)>,
     pub(super) width: f32,
     _subscriptions: [Subscription; 2],
 }
@@ -105,6 +109,7 @@ impl QuickOpen {
             overlay: ActiveOverlay::QuickOpen,
             branches: BranchList::default(),
             files: Vec::new(),
+            warm_project: None,
             text_search: SearchControl::default(),
             chats: ChatSearchState::default(),
             rails: Rails::new(),
@@ -112,6 +117,7 @@ impl QuickOpen {
             enter_when_found: None,
             return_focus: None,
             recent_commands: VecDeque::new(),
+            cached_symbols: None,
             width: 0.0,
             _subscriptions: subscriptions,
         }
@@ -127,6 +133,8 @@ impl QuickOpen {
         self.return_focus = window.focused(cx).filter(|it| *it != typing);
         self.session = next_file_search();
         self.files.clear();
+        self.warm_project = None;
+        self.cached_symbols = None;
         self.entries.clear();
         self.rails.clear();
         self.branches = BranchList::default();
@@ -217,7 +225,7 @@ impl QuickOpen {
             }
             ActiveOverlay::CloneRepository => self.entries = vec![Entry::clone(text.trim())],
             ActiveOverlay::ChatSearch => self.find_threads(text, cx),
-            ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
+            ActiveOverlay::GoToSymbol => self.find_cached_symbols(rest.trim(), window, cx),
             ActiveOverlay::QuickSearch => self.find_text(rest.to_owned(), window, cx),
             _ => self.find_files(&text, window, cx),
         }
@@ -234,71 +242,52 @@ impl QuickOpen {
         })
     }
 
-    fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {
-        let in_editor = self.state.read(cx).window_mode == WorkbenchWindowMode::Editor;
-        in_editor.then(|| self.editor.read(cx).active_code(cx))?
-    }
-
-    fn find_symbols(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn find_cached_symbols(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(code) = self.active_code(cx) else {
             self.note = Some("Open a file in the Editor first to see its symbols.");
             return;
         };
-        self.is_listing = true;
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let found = cx
-                .background_spawn(async move {
-                    let symbols = document_symbols(&code.text.to_string(), &code.path);
-                    Entry::symbols(symbols, &query)
-                })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.entries = found;
-                this.pick(0, cx);
-                this.finish_listing(window, cx);
-            });
-        }));
-    }
-
-    fn find_text(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.state.read(cx);
-        let runtime = state.runtime.clone();
-        let project = state.active_project.as_ref().map(|it| it.id.clone());
-        let (Some(project), false) = (project, query.trim().is_empty()) else {
-            self.entries.clear();
-            self.note = Some("Type to search the text of every file in the open project.");
-            return;
+        let symbols = if let Some(cached) = code.symbols {
+            self.cached_symbols = Some((code.path, Arc::clone(&cached)));
+            cached
+        } else if let Some((path, cached)) = &self.cached_symbols
+            && *path == code.path
+        {
+            Arc::clone(cached)
+        } else {
+            return self.find_symbols(query.to_owned(), window, cx);
         };
-        self.is_listing = true;
-        let control = SearchControl::default();
-        self.text_search = control.clone();
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(TYPING_PAUSE).await;
-            let found = cx
-                .background_spawn(async move {
-                    let options = Default::default();
-                    let found = runtime.search_workspace(&project, &query, &options, &control);
-                    found.map(|(hits, cut)| (Entry::text_matches(hits, &query), cut))
-                })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                (this.entries, this.note) = match found {
-                    Ok((entries, cut)) => {
-                        let cut = cut || entries.len() >= MAX_ROWS;
-                        (entries, cut.then_some(MORE_ROWS))
-                    }
-                    Err(_) => (
-                        Vec::new(),
-                        Some("The files of this project could not be searched."),
-                    ),
-                };
-                this.pick(0, cx);
-                this.finish_listing(window, cx);
-            });
-        }));
+        let group = format!("symbols ({})", symbols.len());
+        let wanted = query.to_lowercase();
+        let mut entries: Vec<Entry> = symbols
+            .iter()
+            .filter(|symbol| symbol.name.to_lowercase().contains(&wanted))
+            .take(MAX_ROWS)
+            .map(|symbol| Entry {
+                icon: Some(EntryIcon::Symbol {
+                    is_type: symbol.is_type(),
+                }),
+                matches: find_case_insensitive_match_ranges(&symbol.name, query),
+                detail: symbol.kind.to_owned(),
+                indent: if query.is_empty() { symbol.depth } else { 0 },
+                run: Some(Run::GoToLine(symbol.line)),
+                label: symbol.name.clone(),
+                ..Default::default()
+            })
+            .collect();
+        if let Some(first) = entries.first_mut() {
+            first.group = Some(group.into());
+        }
+        self.entries = entries;
+        self.is_listing = false;
     }
 
-    fn finish_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {
+        let in_editor = self.state.read(cx).window_mode == WorkbenchWindowMode::Editor;
+        in_editor.then(|| self.editor.read(cx).active_code(cx))?
+    }
+
+    pub(super) fn finish_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_listing = false;
         if let Some(beside) = self.enter_when_found.take() {
             self.enter(beside, window, cx);
@@ -306,7 +295,7 @@ impl QuickOpen {
         cx.notify();
     }
 
-    fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
         self.picked = index;
         self.scroll.scroll_to_item(index);
         cx.notify();

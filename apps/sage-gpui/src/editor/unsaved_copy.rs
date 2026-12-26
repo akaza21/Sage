@@ -8,6 +8,7 @@ use super::code_document::CodeDocument;
 use super::code_tab_bar::file_basename;
 
 const TYPING_PAUSE: Duration = Duration::from_secs(1);
+const AUTO_SAVE_STAGGER_PAUSE: Duration = Duration::from_millis(2_500);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
 impl CodeDocument {
@@ -19,8 +20,13 @@ impl CodeDocument {
         let now = cx.background_executor().now();
         let since = *self.copy.waiting_since.get_or_insert(now);
         let latest = (since + LONGEST_WAIT).saturating_duration_since(now);
+        let pause = if !self.resource.is_untitled() && self.uses_after_delay_auto_save(cx) {
+            AUTO_SAVE_STAGGER_PAUSE
+        } else {
+            TYPING_PAUSE
+        };
         self.copy.task = Some(cx.spawn(async move |this, cx| {
-            let wait = TYPING_PAUSE.min(latest);
+            let wait = pause.min(latest);
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |document, cx| document.keep_copy(cx));
         }));

@@ -51,6 +51,7 @@ pub(super) fn render_code_body(
     } else {
         let options = &view.options;
         let name = file_basename(&document.resource.relative_path).to_owned();
+        let readonly = document.read_only || view.large_file.chunked_single_line;
         div()
             .debug_selector(|| "code-tab-editor-body".into())
             .relative()
@@ -66,6 +67,7 @@ pub(super) fn render_code_body(
             .child(
                 Editor::new(&view.editor)
                     .bordered(false)
+                    .readonly(readonly)
                     .aria_label(name)
                     .font_family(options.font_family.clone())
                     .text_size(px(options.font_size))
@@ -216,6 +218,70 @@ pub(super) fn file_basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+pub(super) fn follow_moved_file_view(
+    view: &mut CodeTabView,
+    pid: &str,
+    to: &sage_domain::resource::ResourceRef,
+    cx: &mut Context<CodeTabView>,
+) {
+    view.language = if !view.large_file.plain_text {
+        view.document.read(cx).language()
+    } else {
+        "text"
+    };
+    view.editor
+        .update(cx, |ed, cx| ed.set_highlighter(view.language, cx));
+    view.path_bar =
+        cx.new(|_| super::path_bar::PathBar::new(view.state.clone(), pid.to_owned(), to.clone()));
+    view.show_symbol(cx);
+    cx.notify();
+}
+
+pub(super) fn render_banners(
+    view: &CodeTabView,
+    palette: SagePalette,
+    cx: &Context<CodeTabView>,
+) -> Vec<AnyElement> {
+    let doc = view.document.read(cx);
+    [
+        doc.conflict.as_ref().map(|d| {
+            render_conflict_banner(
+                d.fingerprint == sage_editor::ABSENT_FINGERPRINT,
+                doc.saving,
+                palette,
+                cx,
+            )
+        }),
+        (doc.is_deleted && doc.conflict.is_none()).then(|| render_deleted_banner(palette, cx)),
+        doc.confirm_revert
+            .then(|| render_revert_confirm_banner(palette, cx)),
+        super::code_options::render_large_file_banner(view.large_file, palette),
+        doc.read_only.then(|| render_read_only_banner(palette)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub(super) fn render_read_only_banner(palette: SagePalette) -> AnyElement {
+    render_calm_banner_strip(
+        "Read-only external definition — edits are disabled.".to_owned(),
+        palette.accent.opacity(0.30),
+        palette.accent.opacity(0.90),
+        gpui::Empty.into_any_element(),
+        &palette,
+    )
+}
+
+pub(super) fn sync_readonly(view: &mut CodeTabView, cx: &mut Context<CodeTabView>) {
+    let ro = view.document.read(cx).read_only || view.large_file.chunked_single_line;
+    let stamp = (ro, view.shown_load, view.synced_doc_revision);
+    if view.applied_readonly != Some(stamp) {
+        view.applied_readonly = Some(stamp);
+        view.editor.update(cx, |ed, cx| ed.set_readonly(ro, cx));
+    }
+}
+
 pub(super) fn sync_editor_settings_and_line(
     view: &mut CodeTabView,
     window: &mut Window,
@@ -249,10 +315,18 @@ pub(super) fn sync_editor_settings_and_line(
         return;
     }
     view.applied_revisions = revisions;
-    let language = document.language();
+    let large_plain = view.large_file.plain_text || document.large_file.plain_text;
+    let language = if large_plain {
+        "text"
+    } else {
+        document.language()
+    };
     let indent = document.chosen.indent;
     view.language = language;
     view.options = CodeOptions::read(&view.state.read(cx).editor_settings, cx);
+    if large_plain {
+        view.options.folding = false;
+    }
     if let Some((size, spaces)) = indent {
         (view.options.tab_size, view.options.insert_spaces) = (size, spaces);
     }

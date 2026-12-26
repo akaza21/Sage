@@ -4,10 +4,11 @@ use crate::{Workspace, content_fingerprint, without_bom};
 use sage_domain::resource::ResourceRef;
 
 use super::{
+    contained_dir::ContainedDir,
     contained_file::{ContainedFile, open_contained_file},
     engine::{SearchBudget, SearchEngine},
     literal_match::LiteralQuery,
-    types::WorkspaceSearchMatch,
+    types::{SearchLimitReason, WorkspaceSearchMatch},
 };
 
 /// A NUL byte within this leading window marks a File as binary, matching Git.
@@ -23,12 +24,14 @@ pub(super) struct ScanQuery<'a> {
 /// `apply_scan` then charges it to the budget in walk order.
 pub(super) enum FileScan {
     Unopened,
-    Opened { byte_len: u64, body: FileBody },
+    Opened(FileBody),
 }
 
 pub(super) enum FileBody {
-    /// Over the per-file bound or the bytes still left, so never read.
-    NotRead,
+    /// Over the per-file bound, so never read.
+    NotReadTooLarge,
+    /// Over the remaining total-bytes budget, so never read.
+    NotReadBudget,
     Unreadable,
     Read {
         len: u64,
@@ -52,6 +55,16 @@ impl FileBody {
             _ => 0,
         }
     }
+
+    pub(super) fn charged_bytes(&self) -> u64 {
+        match self {
+            Self::Read {
+                len,
+                text: TextScan::Text(_) | TextScan::NotUtf8,
+            } => *len,
+            _ => 0,
+        }
+    }
 }
 
 impl SearchEngine {
@@ -60,54 +73,60 @@ impl SearchEngine {
     pub(super) fn scan_file(
         &self,
         workspace: &Workspace,
+        dir: Option<&ContainedDir>,
         relative_path: &str,
+        name: &str,
         query: ScanQuery<'_>,
         bytes_left: u64,
     ) -> FileScan {
         let resource = workspace.resource_unchecked(relative_path);
-        let ContainedFile { file, byte_len } = match open_contained_file(workspace, &resource) {
+        let contained = match dir {
+            Some(dir) => dir.open_file(name),
+            None => open_contained_file(workspace, &resource),
+        };
+        let ContainedFile { file, byte_len } = match contained {
             Ok(contained) => contained,
             Err(_) => return FileScan::Unopened,
         };
-        if byte_len > self.limits.max_file_bytes || byte_len > bytes_left {
-            return FileScan::Opened {
-                byte_len,
-                body: FileBody::NotRead,
-            };
+        if byte_len > self.limits.max_file_bytes {
+            return FileScan::Opened(FileBody::NotReadTooLarge);
+        }
+        if byte_len > bytes_left {
+            return FileScan::Opened(FileBody::NotReadBudget);
+        }
+        let sniff_cap = BINARY_SNIFF_BYTES.min(byte_len) as usize;
+        let mut head_buf = [0_u8; BINARY_SNIFF_BYTES as usize];
+        let mut head_len = 0_usize;
+        let mut file = file.take(byte_len);
+        while head_len < sniff_cap {
+            match file.read(&mut head_buf[head_len..sniff_cap]) {
+                Ok(0) => break,
+                Ok(n) => head_len += n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return FileScan::Opened(FileBody::Unreadable),
+            }
+        }
+        // Sniff the head before allocating `Vec::with_capacity(byte_len)`, and
+        // never charge binary files against the text search budget.
+        if head_buf[..head_len].contains(&0) {
+            return FileScan::Opened(FileBody::Read {
+                len: 0,
+                text: TextScan::Binary,
+            });
         }
         let mut bytes = Vec::with_capacity(byte_len as usize);
-        let mut file = file.take(byte_len);
-        // The head settles whether a File is binary, so a binary File is not
-        // read further. It is still charged its whole length, as when it was.
-        let head = (&mut file)
-            .take(BINARY_SNIFF_BYTES.min(byte_len))
-            .read_to_end(&mut bytes);
-        if head.is_ok() && bytes.contains(&0) {
-            return FileScan::Opened {
-                byte_len,
-                body: FileBody::Read {
-                    len: byte_len,
-                    text: TextScan::Binary,
-                },
-            };
-        }
-        if head.is_err() || file.read_to_end(&mut bytes).is_err() {
-            return FileScan::Opened {
-                byte_len,
-                body: FileBody::Unreadable,
-            };
+        bytes.extend_from_slice(&head_buf[..head_len]);
+        if (head_len as u64) < byte_len && file.read_to_end(&mut bytes).is_err() {
+            return FileScan::Opened(FileBody::Unreadable);
         }
         let text = match std::str::from_utf8(&bytes) {
             Ok(content) => TextScan::Text(self.collect_matches(resource, content, query)),
             Err(_) => TextScan::NotUtf8,
         };
-        FileScan::Opened {
-            byte_len,
-            body: FileBody::Read {
-                len: bytes.len() as u64,
-                text,
-            },
-        }
+        FileScan::Opened(FileBody::Read {
+            len: bytes.len() as u64,
+            text,
+        })
     }
 
     pub(super) fn apply_scan(
@@ -116,28 +135,42 @@ impl SearchEngine {
         matches: &mut Vec<WorkspaceSearchMatch>,
         budget: &mut SearchBudget,
     ) {
-        let FileScan::Opened { byte_len, body } = scan else {
+        let FileScan::Opened(body) = scan else {
             budget.truncated = true;
             return;
         };
-        let FileBody::Read { len, text } = body else {
-            budget.truncated = true;
-            return;
+        let (len, text) = match body {
+            FileBody::Read { len, text } => (len, text),
+            FileBody::NotReadTooLarge => {
+                budget.record_limit(SearchLimitReason::FileSize);
+                return;
+            }
+            FileBody::NotReadBudget => {
+                budget.record_limit(SearchLimitReason::Bytes);
+                return;
+            }
+            FileBody::Unreadable => {
+                budget.truncated = true;
+                return;
+            }
         };
-        if budget.bytes_scanned.saturating_add(byte_len) > self.limits.max_total_bytes {
-            budget.truncated = true;
+        if matches!(text, TextScan::Binary) {
+            return;
+        }
+        if budget.bytes_scanned.saturating_add(len) > self.limits.max_total_bytes {
+            budget.record_limit(SearchLimitReason::Bytes);
             return;
         }
         budget.bytes_scanned += len;
         match text {
-            // Binary files are skipped like symlinks, while the search stays
-            // complete. Text that is not UTF-8 was not searched.
             TextScan::Binary => {}
             TextScan::NotUtf8 => budget.truncated = true,
             TextScan::Text(found) => {
                 let room = self.limits.max_results - matches.len();
                 matches.extend(found.into_iter().take(room));
-                budget.truncated |= matches.len() == self.limits.max_results;
+                if matches.len() == self.limits.max_results {
+                    budget.record_limit(SearchLimitReason::Results);
+                }
             }
         }
     }
@@ -149,10 +182,11 @@ impl SearchEngine {
         query: ScanQuery<'_>,
     ) -> Vec<WorkspaceSearchMatch> {
         let mut matches = Vec::new();
-        if !query.literal.file_may_match(content) {
+        let body = without_bom(content);
+        if !query.literal.file_may_match(body) {
             return matches;
         }
-        for (line_index, raw_line) in without_bom(content).split('\n').enumerate() {
+        for (line_index, raw_line) in body.split('\n').enumerate() {
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
             let mut found = LineMatches::new(line, self.limits.max_preview_chars);
             query
@@ -239,33 +273,67 @@ fn bounded_preview_around(
     let to = line.trim_end().len().max(found.end);
     let shown = &line[from..to];
     let found = found.start - from..found.end - from;
-    let total_chars = shown.chars().count();
-    if total_chars <= max_chars {
+    if shown.len() <= max_chars {
         return (shown.into(), found);
     }
-    let match_char = shown[..found.start].chars().count();
-    let start_char = if match_char.saturating_add(24) < max_chars {
+    let window_bytes = 4 * max_chars;
+    let has_more_before = found.start > window_bytes;
+    let has_more_after = shown.len().saturating_sub(found.start) > window_bytes;
+    let win_start = if has_more_before {
+        ceil_char_boundary(shown, found.start - window_bytes)
+    } else {
+        0
+    };
+    let win_end = if has_more_after {
+        floor_char_boundary(shown, found.start + window_bytes)
+    } else {
+        shown.len()
+    };
+    let win = &shown[win_start..win_end];
+    let win_chars = win.chars().count();
+    if !has_more_before && !has_more_after && win_chars <= max_chars {
+        return (win.into(), found);
+    }
+    let match_char = win[..found.start - win_start].chars().count();
+    let start_char = if !has_more_before && match_char.saturating_add(24) < max_chars {
         0
     } else {
         match_char
             .saturating_sub(max_chars / 2)
-            .min(total_chars.saturating_sub(max_chars.saturating_sub(1)))
+            .min(win_chars.saturating_sub(max_chars.saturating_sub(1)))
     };
-    let prefix = if start_char > 0 { "…" } else { "" };
-    let budget = max_chars.saturating_sub(prefix.chars().count());
-    let suffix = if start_char.saturating_add(budget) < total_chars {
+    let prefix = if has_more_before || start_char > 0 {
         "…"
     } else {
         ""
     };
-    let body_start = byte_of_char(shown, start_char);
-    let body = &shown[body_start..];
+    let budget = max_chars.saturating_sub(prefix.chars().count());
+    let suffix = if has_more_after || start_char.saturating_add(budget) < win_chars {
+        "…"
+    } else {
+        ""
+    };
+    let body_start_in_win = byte_of_char(win, start_char);
+    let body = &win[body_start_in_win..];
     let body = &body[..byte_of_char(body, budget.saturating_sub(suffix.chars().count()))];
-    let in_preview = |byte: usize| prefix.len() + (byte - body_start).min(body.len());
+    let body_start = win_start + body_start_in_win;
+    let in_preview = |byte: usize| prefix.len() + byte.saturating_sub(body_start).min(body.len());
     (
         format!("{prefix}{body}{suffix}"),
         in_preview(found.start)..in_preview(found.end),
     )
+}
+
+fn ceil_char_boundary(text: &str, index: usize) -> usize {
+    (index.min(text.len())..=text.len())
+        .find(|&candidate| text.is_char_boundary(candidate))
+        .unwrap_or(text.len())
+}
+
+fn floor_char_boundary(text: &str, index: usize) -> usize {
+    (0..=index.min(text.len()))
+        .rfind(|&candidate| text.is_char_boundary(candidate))
+        .unwrap_or(0)
 }
 
 fn byte_of_char(text: &str, index: usize) -> usize {

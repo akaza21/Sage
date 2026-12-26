@@ -1,0 +1,128 @@
+use gpui::{AnyElement, Context, ParentElement, Styled, prelude::*, px};
+use gpui_component::input::Input;
+use gpui_component::{IconName, h_flex, v_flex};
+use sage_lsp::InstallMethod;
+
+use super::EditorLanguagesView;
+use crate::runtime::LspCatalogEntry;
+use crate::settings::editor_choices::lsp_install_cmd;
+use crate::settings::rows::input_well;
+use crate::settings::sections::render_lsp_cmd_row;
+use crate::settings::ui::{action_button, card_row, muted_text, subtle_action_button};
+use crate::theme::SagePalette;
+use crate::ui::toast;
+
+pub(super) fn render_drawer(
+    view: &EditorLanguagesView,
+    e: LspCatalogEntry,
+    pal: SagePalette,
+    mono: &gpui::SharedString,
+    cx: &mut Context<EditorLanguagesView>,
+) -> AnyElement {
+    let (spec, id, en) = (e.spec, e.spec.id, e.enabled);
+    let save_btn = action_button(
+        format!("lsp-save-path-{}", id.id()),
+        "Save Path",
+        IconName::Check,
+        false,
+        pal,
+        cx.listener(move |t, _, _, cx| t.save_path(spec, en, cx)),
+    );
+    let clr_btn = e.custom_path.is_some().then(|| {
+        subtle_action_button(
+            format!("lsp-clr-{}", id.id()),
+            "Clear",
+            pal,
+            cx.listener(move |t, _, w, cx| {
+                let lsp = t.state.read(cx).runtime.lsp().clone();
+                let res = if en {
+                    lsp.clear_server_override(id)
+                } else {
+                    lsp.set_server_override(id, None, en)
+                };
+                if let Err(err) = res {
+                    toast(&t.state, err, true, cx);
+                }
+                t.path_input.update(cx, |i, cx| i.set_value("", w, cx));
+                cx.notify();
+            }),
+        )
+    });
+    let rm_btn = e.managed_installed.then(|| {
+        action_button(
+            format!("lsp-rm-{}", id.id()),
+            "Remove",
+            IconName::Delete,
+            false,
+            pal,
+            cx.listener(move |t, _, _, cx| {
+                match t.state.read(cx).runtime.lsp().remove_managed_install(id) {
+                    Ok(()) => toast(
+                        &t.state,
+                        format!("Removed managed {}.", spec.display_name),
+                        false,
+                        cx,
+                    ),
+                    Err(err) => toast(&t.state, err, true, cx),
+                }
+                cx.notify();
+            }),
+        )
+    });
+    let path_well = input_well(Input::new(&view.path_input), pal.well(), pal)
+        .flex_1()
+        .min_w(px(220.0));
+    let path_row = h_flex()
+        .gap(px(6.0))
+        .flex_wrap()
+        .child(path_well)
+        .child(save_btn)
+        .children(clr_btn)
+        .children(rm_btn);
+    let downloading = e.download.as_ref().is_some_and(|d| d.downloading);
+    let install = if let Some(cmd) = lsp_install_cmd(&spec.install) {
+        render_lsp_cmd_row(cmd, pal, mono, &view.state)
+    } else {
+        let curated_btn =
+            matches!(spec.install, InstallMethod::GithubReleaseArchive { .. }).then(|| {
+                action_button(
+                    format!("lsp-auto-dl-{}", id.id()),
+                    "Install Latest (Auto-Verify)",
+                    IconName::ArrowDown,
+                    downloading,
+                    pal,
+                    cx.listener(move |t, _, _, cx| t.start_curated_install(id, cx)),
+                )
+            });
+        let dl_btn = action_button(
+            format!("lsp-dl-{}", id.id()),
+            "Download & Verify",
+            IconName::ArrowDown,
+            downloading,
+            pal,
+            cx.listener(move |t, _, _, cx| t.start_download(spec, cx)),
+        );
+        v_flex()
+            .gap(px(6.0))
+            .children(curated_btn.map(|b| h_flex().gap(px(6.0)).child(b)))
+            .child(muted_text(
+                px(11.5),
+                "Optional custom release URL & 64-char SHA-256 (github.com / objects.githubusercontent.com):",
+                pal,
+            ))
+            .child(input_well(Input::new(&view.url_input), pal.well(), pal).w_full())
+            .child(
+                h_flex()
+                    .gap(px(6.0))
+                    .child(input_well(Input::new(&view.sha_input), pal.well(), pal).flex_1())
+                    .child(dl_btn),
+            )
+            .into_any_element()
+    };
+    card_row()
+        .bg(pal.subcard)
+        .gap(px(10.0))
+        .child(path_row)
+        .child(install)
+        .into_any_element()
+}

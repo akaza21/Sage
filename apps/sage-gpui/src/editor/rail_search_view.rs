@@ -40,7 +40,8 @@ impl SearchState {
             self.error.as_deref(),
             self.ran,
             count,
-            [self.truncated, self.capped],
+            self.truncated,
+            self.limit_reason,
         );
         let status_color = if self.error.is_some() {
             palette.danger
@@ -124,7 +125,7 @@ impl SearchState {
                         for input in [&rail.search.search_input, &rail.search.replace.input] {
                             input.update(cx, |input, cx| input.set_value("", window, cx));
                         }
-                        rail.search.clear();
+                        rail.search.clear_results();
                         rail.search.focus_input(window, cx);
                         cx.notify();
                     })),
@@ -231,20 +232,31 @@ impl SearchState {
     }
 
     fn render_replace_row(&self, palette: SagePalette, window: &Window, cx: &mut Cx) -> Div {
+        let action = if self.replace.is_replacing() {
+            find_button(
+                "search-replace-cancel-run",
+                cx.entity_id(),
+                IconName::Close,
+                "Cancel replace",
+            )
+            .on_click(cx.listener(|rail, _, _, cx| {
+                rail.cancel_replace(cx);
+            }))
+        } else {
+            find_button(
+                "search-replace-all",
+                cx.entity_id(),
+                IconName::ReplaceAll,
+                with_keys("Replace all", &ReplaceAllInFile, cx),
+            )
+            .disabled(!self.can_replace())
+            .on_click(cx.listener(|rail, _, window, cx| {
+                rail.ask_to_replace(ResultScope::All, window, cx);
+            }))
+        };
         h_flex()
             .gap(px(3.0))
             .child(field(&self.replace.input, false, palette, window, cx))
-            .child(
-                find_button(
-                    "search-replace-all",
-                    cx.entity_id(),
-                    IconName::ReplaceAll,
-                    with_keys("Replace all", &ReplaceAllInFile, cx),
-                )
-                .disabled(!self.can_replace())
-                .on_click(cx.listener(|rail, _, window, cx| {
-                    rail.ask_to_replace(ResultScope::All, window, cx);
-                })),
-            )
+            .child(action)
     }
 }

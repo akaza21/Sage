@@ -8,6 +8,7 @@ use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
 mod clone_repository;
+mod project_switch;
 
 pub use clone_repository::prompt_clone_folder;
 
@@ -18,7 +19,7 @@ use super::{LoadedChat, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
 /// Opens a native folder picker and registers the chosen directory as a Sage project.
 pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
     pick_folder(state, "Open project folder", cx, |state, folder, cx| {
-        state.open_new_folder(&folder, cx);
+        state.open_new_folder_async(folder, cx);
     });
 }
 
@@ -161,11 +162,56 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub(crate) fn open_new_folder_async(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let (from_surface, attach_private, shown) = self.open_folder_context();
+        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        let generation = self.project_switch_gen;
+        let rt = self.runtime.clone();
+        let attach = attach_private.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let folder_bg = folder.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { create_project_and_attach(&rt, &folder_bg, attach.as_deref()) })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if state.project_switch_gen == generation {
+                    state.finish_open_new_folder(
+                        &folder,
+                        from_surface,
+                        attach_private,
+                        shown.as_deref(),
+                        result,
+                        cx,
+                    );
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn open_new_folder(
         &mut self,
         folder: &Path,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        let (from_surface, attach_private, shown) = self.open_folder_context();
+        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        cx.notify();
+        let result = create_project_and_attach(&self.runtime, folder, attach_private.as_deref());
+        self.finish_open_new_folder(
+            folder,
+            from_surface,
+            attach_private,
+            shown.as_deref(),
+            result,
+            cx,
+        )
+    }
+
+    fn open_folder_context(&self) -> (bool, Option<String>, Option<String>) {
         let from_surface = self.window_mode == WorkbenchWindowMode::Surface;
         let attach_private = (!from_surface && self.is_active_project_private())
             .then(|| self.active_chat_id.clone())
@@ -175,22 +221,37 @@ impl WorkbenchState {
                     .get(cid)
                     .is_none_or(|l| l.page.sessions.as_slice().is_empty())
             });
-        cx.notify();
-        let shown = self.active_project.as_ref().map(|p| p.id.clone());
-        let snap = match self.runtime.create_project(folder) {
-            Ok(snap) => snap,
+        (
+            from_surface,
+            attach_private,
+            self.active_project.as_ref().map(|p| p.id.clone()),
+        )
+    }
+
+    fn finish_open_new_folder(
+        &mut self,
+        folder: &Path,
+        from_surface: bool,
+        attach_private: Option<String>,
+        shown: Option<&str>,
+        result: sage_core::error::AppResult<(
+            sage_domain::project::BootstrapSnapshot,
+            Option<String>,
+        )>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let (snap, new_pid) = match result {
+            Ok(res) => res,
             Err(err) => {
                 self.push_toast(format!("Open folder failed: {err}"), true);
                 return None;
             }
         };
-        let new_pid = snap.project.map(|p| p.id);
-        if let (Some(cid), Some(pid)) = (attach_private, new_pid.as_deref()) {
-            let _ = self.runtime.set_private_chat_project(&cid, Some(pid));
-            self.reload_bootstrap_selecting(Some(cid));
-        } else if new_pid != shown {
+        if let (Some(cid), Some(_)) = (attach_private, new_pid.as_deref()) {
+            self.apply_bootstrap_snapshot_with_cx(snap, Some(cid), cx);
+        } else if new_pid.as_deref() != shown {
             self.active_chat_id = None;
-            self.reload_bootstrap();
+            self.apply_bootstrap_snapshot_with_cx(snap, None, cx);
         }
         if from_surface {
             self.choose_new_thread_project(new_pid.as_deref(), cx);
@@ -199,78 +260,6 @@ impl WorkbenchState {
         }
         self.push_toast(format!("Opened {}", folder.display()), false);
         new_pid
-    }
-
-    pub fn open_project_folder(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        if self.ensure_project_active(project_id, cx) {
-            self.record_current_nav_entry();
-            cx.notify();
-        }
-    }
-
-    pub(super) fn ensure_project_active(
-        &mut self,
-        project_id: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.ensure_project_active_selecting(project_id, None, cx)
-    }
-
-    pub(super) fn ensure_project_active_selecting(
-        &mut self,
-        project_id: &str,
-        preferred_chat_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self
-            .active_project
-            .as_ref()
-            .is_some_and(|p| p.id == project_id)
-        {
-            return true;
-        }
-        match self.runtime.switch_project(project_id) {
-            Ok(snap) => {
-                self.apply_bootstrap_snapshot(snap, preferred_chat_id);
-                self.flush_pending_chat_loads(cx);
-                if !self.is_active_project_private() {
-                    self.refresh_repo_state(project_id, RefreshReason::ProjectActivated);
-                }
-                true
-            }
-            Err(err) => {
-                self.push_toast(format!("Switch project failed: {err}"), true);
-                cx.notify();
-                false
-            }
-        }
-    }
-
-    /// Switches to `project_id` first if needed while recording cross-project navigation history.
-    pub fn select_chat_in_project(
-        &mut self,
-        project_id: &str,
-        chat_id: String,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.ensure_nav_history_seeded();
-        let switched = self
-            .active_project
-            .as_ref()
-            .is_none_or(|p| p.id != project_id);
-        if !self.ensure_project_active_selecting(project_id, Some(chat_id.clone()), cx) {
-            return false;
-        }
-        if switched {
-            self.record_current_nav_entry();
-            self.mark_chat_read(project_id, &chat_id);
-            self.drain_queued_prompt_if_idle(&chat_id, cx);
-            self.request_composer_focus();
-            cx.notify();
-        } else {
-            self.select_chat(chat_id, cx);
-        }
-        true
     }
 
     pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
@@ -283,18 +272,37 @@ impl WorkbenchState {
     }
 
     pub fn restore_last_archived(&mut self, cx: &mut Context<Self>) {
-        if let Some(undo) = self.undo_archive.take() {
-            match self.runtime.restore_chat(&undo.project_id, &undo.chat_id) {
-                Ok(()) => {
-                    self.reload_bootstrap();
-                    self.push_toast(format!("Restored {}", undo.title), false);
+        let Some(undo) = self.undo_archive.take() else {
+            return;
+        };
+        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        let generation = self.project_switch_gen;
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    rt.restore_chat(&undo.project_id, &undo.chat_id)?;
+                    rt.bootstrap().map(|snap| (snap, undo.title))
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if state.project_switch_gen != generation {
+                    return;
                 }
-                Err(err) => {
-                    self.push_toast(format!("Restore failed. {}", err.public_message()), true)
+                match res {
+                    Ok((snap, title)) => {
+                        state.apply_bootstrap_snapshot_with_cx(snap, None, cx);
+                        state.push_toast(format!("Restored {title}"), false);
+                    }
+                    Err(err) => {
+                        state.push_toast(format!("Restore failed. {}", err.public_message()), true)
+                    }
                 }
-            }
-            cx.notify();
-        }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Opens a file's diff in the Agent right-pane Changes tab without leaving Agent mode (`S-141`).
@@ -335,34 +343,18 @@ impl WorkbenchState {
             self.async_refresh.quota_toast_id = Some(id);
         }
     }
+}
 
-    pub fn set_transcript_display(
-        &mut self,
-        prefs: sage_workbench_store::TranscriptDisplayPrefs,
-        cx: &mut Context<Self>,
-    ) {
-        match self.runtime.settings().set_transcript_display_prefs(prefs) {
-            Ok(saved) => self.transcript_display = saved,
-            Err(err) => self.push_toast(
-                format!("Failed to save transcript display setting: {err}"),
-                true,
-            ),
-        }
-        cx.notify();
+fn create_project_and_attach(
+    runtime: &crate::runtime::BackendRuntime,
+    folder: &Path,
+    attach_chat_id: Option<&str>,
+) -> sage_core::error::AppResult<(sage_domain::project::BootstrapSnapshot, Option<String>)> {
+    let snap = runtime.create_project(folder)?;
+    let new_pid = snap.project.as_ref().map(|p| p.id.clone());
+    if let (Some(cid), Some(pid)) = (attach_chat_id, new_pid.as_deref()) {
+        let _ = runtime.set_private_chat_project(cid, Some(pid));
+        return Ok((runtime.bootstrap()?, new_pid));
     }
-
-    pub fn set_harness_enabled(
-        &mut self,
-        harness_id: &str,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) -> sage_core::error::AppResult<Vec<String>> {
-        let disabled = self
-            .runtime
-            .settings()
-            .set_harness_enabled(harness_id, enabled)?;
-        self.disabled_harnesses = disabled.clone();
-        cx.notify();
-        Ok(disabled)
-    }
+    Ok((snap, new_pid))
 }

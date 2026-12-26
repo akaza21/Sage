@@ -368,16 +368,26 @@ impl super::BackendRuntime {
         self.inner.voice.free_all_workers();
         let _ = self.inner.acp.shutdown_blocking();
         let database = self.inner.database.clone();
-        let closing = self
-            .inner
-            .tokio
-            .spawn_blocking(move || database.checkpoint_and_close());
+        let settings = self.settings().clone();
+        let closing = self.inner.tokio.spawn_blocking(move || {
+            (
+                database.checkpoint_and_close(),
+                settings.checkpoint_and_close(),
+            )
+        });
         let closed = self
             .inner
             .tokio
             .block_on(async { tokio::time::timeout(DATABASE_CLOSE_LIMIT, closing).await });
         match closed {
-            Ok(Ok(Err(error))) => tracing::warn!(%error, "could not close the database cleanly"),
+            Ok(Ok((db_res, settings_res))) => {
+                if let Err(error) = db_res {
+                    tracing::warn!(%error, "could not close the database cleanly");
+                }
+                if let Err(error) = settings_res {
+                    tracing::warn!(%error, "could not close the settings store cleanly");
+                }
+            }
             Err(_) => tracing::warn!("the database was still busy, the next start cleans it up"),
             _ => {}
         }

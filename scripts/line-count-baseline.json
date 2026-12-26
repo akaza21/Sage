@@ -1,12 +1,12 @@
 {
   "areas": {
     "rust-app": {
-      "production": 159536,
-      "test": 22676
+      "production": 162707,
+      "test": 24382
     },
     "rust-crates": {
-      "production": 227603,
-      "test": 51792
+      "production": 234163,
+      "test": 54269
     },
     "frontend-src": {
       "production": 0,
@@ -21,10 +21,10 @@
       "test": 0
     },
     "scripts": {
-      "production": 7189,
+      "production": 7194,
       "test": 2799
     }
   },
-  "totalProduction": 394328,
-  "totalTest": 77267
+  "totalProduction": 404064,
+  "totalTest": 81450
 }

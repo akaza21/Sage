@@ -28,6 +28,7 @@ pub use forge::{
     ForgeError, ForgeStatus, GhConfig, PrKey, RemoteIdentity, parse_pr_url, parse_remote_url,
 };
 pub use git_state::{ProjectRepoSnapshot, RefreshHold, RefreshReason};
+pub use watch::WatchDirtyDirs;
 
 /// One verified project root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +119,7 @@ impl RepoStateService {
         self.set_window_focused(true);
         self.inner
             .forge
-            .expire_unready(sage_core::time::now_millis());
+            .expire_unready_on_focus(sage_core::time::now_millis());
         if let Some(project_id) = project_id {
             self.refresh_if_changed(project_id);
         }

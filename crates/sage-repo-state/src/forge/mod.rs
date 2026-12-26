@@ -27,6 +27,8 @@ pub use url::{
 
 /// How long a probe result stands before `gh` is asked again.
 const PROBE_TTL: Duration = Duration::from_secs(10 * 60);
+/// Minimum cooldown across window Alt-Tabs before re-probing missing/signed-out `gh`.
+const UNREADY_FOCUS_COOLDOWN: Duration = Duration::from_secs(60);
 const MAX_HOSTS: usize = 16;
 
 /// Bounded per-host forge status with probe expiry.
@@ -77,7 +79,21 @@ impl ForgeHosts {
     }
 
     /// Forgets results that may have changed so the next need probes again
-    /// (window focus). A rate limit stands until its reset.
+    /// (window focus), keeping a 60s cooldown on `GhMissing` / `NotAuthenticated`
+    /// across Alt-Tabs and holding rate limits until their reset.
+    pub(crate) fn expire_unready_on_focus(&self, now_ms: i64) {
+        self.lock().retain(|_, (status, at)| match status {
+            ForgeStatus::Ready | ForgeStatus::NonGitHubRemote => true,
+            ForgeStatus::RateLimited { reset_at_ms } => *reset_at_ms > now_ms,
+            ForgeStatus::GhMissing | ForgeStatus::NotAuthenticated => {
+                at.elapsed() < UNREADY_FOCUS_COOLDOWN
+            }
+            ForgeStatus::Offline | ForgeStatus::Unknown => false,
+        });
+    }
+
+    /// Forgets unready results immediately (explicit user refresh / push).
+    /// A rate limit still stands until its reset.
     pub(crate) fn expire_unready(&self, now_ms: i64) {
         self.lock().retain(|_, (status, _)| match status {
             ForgeStatus::Ready | ForgeStatus::NonGitHubRemote => true,

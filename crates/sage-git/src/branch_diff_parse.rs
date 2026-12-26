@@ -6,7 +6,7 @@ use sage_domain::resource::ResourceRef;
 use sage_workspace::Workspace;
 
 use crate::parse::{MAX_CHANGES, merge_numstat};
-use crate::run_git;
+use crate::{run_git, status_cache};
 
 const MAX_REF_BYTES: usize = 255;
 pub(crate) const MAX_NAME_STATUS_BYTES: usize = 2 * 1024 * 1024;
@@ -39,13 +39,22 @@ pub(crate) async fn collect_tracked_entries(
         "--",
     ];
 
-    let (ns_res, num_res) = tokio::join!(
+    let (ns_res, num_res, ref_stamp) = tokio::join!(
         run_git(workspace.root(), &ns_args, MAX_NAME_STATUS_BYTES),
         run_git(workspace.root(), &num_args, MAX_NUMSTAT_BYTES),
+        status_cache::current_ref_stamp(workspace.root()),
     );
 
     let ns_out = ns_res?;
     crate::ensure_success(&ns_out)?;
+    let renames = parse_renames(&ns_out.stdout, ns_out.stdout_truncated);
+    status_cache::put_branch_renames(
+        workspace.root(),
+        ref_stamp,
+        diff_target.to_owned(),
+        !ns_out.stdout_truncated,
+        renames,
+    );
     let (mut changes, truncated) =
         parse_name_status(resource_of, &ns_out.stdout, ns_out.stdout_truncated)?;
 
@@ -63,6 +72,38 @@ pub(crate) async fn collect_tracked_entries(
         }
     }
     Ok((changes, truncated))
+}
+
+pub(crate) fn parse_renames(bytes: &[u8], output_truncated: bool) -> HashMap<String, String> {
+    let fields: Vec<&[u8]> = complete_nul(bytes, output_truncated)
+        .split(|&b| b == 0)
+        .collect();
+    let mut renames = HashMap::new();
+    let mut i = 0;
+    while i < fields.len() {
+        let code = fields[i];
+        i += 1;
+        if code.is_empty() {
+            continue;
+        }
+        if code.starts_with(b"R") || code.starts_with(b"C") {
+            let (Some(&old), Some(&new)) = (fields.get(i), fields.get(i + 1)) else {
+                break;
+            };
+            i += 2;
+            if code.starts_with(b"R")
+                && let (Ok(old), Ok(new)) = (std::str::from_utf8(old), std::str::from_utf8(new))
+            {
+                renames.insert(new.to_owned(), old.to_owned());
+            }
+        } else {
+            if i >= fields.len() {
+                break;
+            }
+            i += 1;
+        }
+    }
+    renames
 }
 
 pub(crate) fn parse_name_status(

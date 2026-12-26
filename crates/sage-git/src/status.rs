@@ -1,20 +1,18 @@
-use std::{collections::HashMap, fs::File, path::Path, time::Instant};
+use std::{sync::Arc, time::Instant};
 
 use sage_core::error::{AppError, AppResult};
 
 use crate::{
     RepositoryBoundary,
-    change_stamp::change_stamp,
+    change_stamp::{RepoStamps, repo_stamps},
     diff::untracked_line_counts,
     ensure_success,
-    parse::{MAX_CHANGES, NumstatByPath, ParsedStatus, is_conflicted, merge_numstat, parse_status},
+    parse::{MAX_CHANGES, NumstatByPath, ParsedStatus, is_conflicted, parse_status},
     repository_boundary, repository_diff_base, run_git,
     status_cache::{self, CachedRefMetadata},
+    status_numstat::{is_unreadable, numstat_for_paths, tracked_numstat_paths},
 };
-use sage_domain::{
-    repository::{FileChange, ProjectRepositoryStatus, RootRepositoryStatus},
-    resource::ResourceRef,
-};
+use sage_domain::repository::{FileChange, ProjectRepositoryStatus, RootRepositoryStatus};
 use sage_workspace::Workspace;
 
 pub(crate) const STATUS_ARGUMENTS: [&str; 5] = [
@@ -26,7 +24,7 @@ pub(crate) const STATUS_ARGUMENTS: [&str; 5] = [
 ];
 const MAX_ALL_CHANGES_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STATUS_BYTES: usize = 4 * 1024 * 1024;
-const MAX_NUMSTAT_PATH_ARG_BYTES: usize = 16 * 1024;
+const MAX_CONCURRENT_ROOTS: usize = 4;
 pub(crate) type StatusCounts = (NumstatByPath, NumstatByPath);
 
 pub async fn status(workspace: &Workspace) -> AppResult<RootRepositoryStatus> {
@@ -75,37 +73,41 @@ async fn status_inner(
     allow_index_refresh: bool,
 ) -> AppResult<RootRepositoryStatus> {
     let started = Instant::now();
-    let ref_stamp = status_cache::current_ref_stamp(workspace.root());
-    if !status_cache::is_cached_exact_boundary(workspace.root(), ref_stamp) {
-        match repository_boundary(workspace.root()).await? {
-            RepositoryBoundary::Exact => {
-                status_cache::record_exact_boundary(workspace.root(), ref_stamp);
-            }
-            boundary => {
-                let elapsed_ms = started.elapsed().as_millis() as u64;
-                return Ok(match (unusable_git_entry(workspace.root()), boundary) {
-                    (Some(message), _) => RootRepositoryStatus {
-                        message: Some(message.into()),
-                        ..RootRepositoryStatus::not_repository(workspace.root_id(), elapsed_ms)
-                    },
-                    (None, RepositoryBoundary::Nested) => {
-                        RootRepositoryStatus::repository_subdirectory(
-                            workspace.root_id(),
-                            elapsed_ms,
-                        )
-                    }
-                    (None, _) => {
-                        RootRepositoryStatus::not_repository(workspace.root_id(), elapsed_ms)
-                    }
-                });
-            }
+    match repository_boundary(workspace.root()).await? {
+        RepositoryBoundary::Exact => {}
+        boundary => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            return Ok(match (unusable_git_entry(workspace.root()), boundary) {
+                (Some(message), _) => RootRepositoryStatus {
+                    message: Some(message.into()),
+                    ..RootRepositoryStatus::not_repository(workspace.root_id(), elapsed_ms)
+                },
+                (None, RepositoryBoundary::Nested) => {
+                    RootRepositoryStatus::repository_subdirectory(workspace.root_id(), elapsed_ms)
+                }
+                (None, _) => RootRepositoryStatus::not_repository(workspace.root_id(), elapsed_ms),
+            });
         }
     }
+    let root_buf = workspace.root().to_path_buf();
+    let stamps_task = tokio::task::spawn_blocking(move || repo_stamps(&root_buf));
     let status_started = Instant::now();
-    let status_output = run_git(workspace.root(), &STATUS_ARGUMENTS, MAX_STATUS_BYTES).await?;
+    let (status_output, stamps) = tokio::join!(
+        run_git(workspace.root(), &STATUS_ARGUMENTS, MAX_STATUS_BYTES),
+        stamps_task,
+    );
+    let status_output = status_output?;
     ensure_success(&status_output)?;
     let status_elapsed = status_started.elapsed();
-    let stamp = change_stamp(workspace.root());
+    let RepoStamps {
+        change: stamp,
+        refs: ref_stamp,
+        ..
+    } = stamps.unwrap_or(RepoStamps {
+        change: 0,
+        refs: 0,
+        stash: 0,
+    });
     if allow_index_refresh {
         status_cache::maybe_refresh_index(workspace.root(), status_elapsed, stamp);
     }
@@ -168,8 +170,11 @@ async fn status_inner(
             cached
         } else {
             let base = &metadata.diff_base;
-            let new_files = untracked_line_counts(workspace.clone(), changes.clone()).await;
-            match numstat_for_paths(workspace, base, &numstat_paths).await? {
+            let (new_files, numstat_res) = tokio::join!(
+                untracked_line_counts(workspace.clone(), changes.clone()),
+                numstat_for_paths(workspace, base, &numstat_paths),
+            );
+            match numstat_res? {
                 Some((stats, truncated)) => {
                     let stats = (stats, new_files);
                     status_cache::put_numstat(workspace.root(), numstat_key, &stats, truncated);
@@ -260,55 +265,26 @@ async fn diff_base_for_head(workspace: &Workspace, branch_oid: Option<&str>) -> 
     repository_diff_base(workspace.root()).await
 }
 
-fn tracked_numstat_paths(changes: &[FileChange]) -> Vec<&str> {
-    let mut paths = Vec::new();
-    for change in changes {
-        if change.worktree_status == "untracked" {
-            continue;
-        }
-        paths.push(change.resource.relative_path.as_str());
-        if let Some(original) = &change.original_resource {
-            paths.push(original.relative_path.as_str());
-        }
-    }
-    paths
-}
-
-pub(crate) fn canonicalize_numstat_paths(
-    workspace: &Workspace,
-    stats: NumstatByPath,
-) -> AppResult<NumstatByPath> {
-    let mut canonical = HashMap::with_capacity(stats.len());
-    for (relative_path, counts) in stats {
-        let reported = ResourceRef {
-            root_id: workspace.root_id().into(),
-            relative_path,
-        };
-        let resource = workspace
-            .git_resource_identity(&reported)
-            .unwrap_or(reported);
-        if canonical.insert(resource.relative_path, counts).is_some() {
-            return Err(AppError::Git(
-                "Git numstat returned duplicate canonical resource identities".into(),
-            ));
-        }
-    }
-    Ok(canonical)
-}
-
 pub async fn project_status(
     roots: Vec<(String, Result<Workspace, String>)>,
 ) -> ProjectRepositoryStatus {
     let started = Instant::now();
     let mut results = vec![None; roots.len()];
     let mut tasks = Vec::with_capacity(roots.len());
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_ROOTS));
     for (index, (root_id, workspace)) in roots.into_iter().enumerate() {
         match workspace {
-            Ok(workspace) => tasks.push((
-                index,
-                root_id,
-                tokio::spawn(async move { status(&workspace).await }),
-            )),
+            Ok(workspace) => {
+                let semaphore = Arc::clone(&semaphore);
+                tasks.push((
+                    index,
+                    root_id,
+                    tokio::spawn(async move {
+                        let _permit = semaphore.acquire_owned().await;
+                        status(&workspace).await
+                    }),
+                ));
+            }
             Err(message) => {
                 results[index] = Some(RootRepositoryStatus::unavailable(root_id, message))
             }
@@ -356,45 +332,6 @@ pub async fn project_status(
     }
 }
 
-fn is_unreadable(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|entry| {
-        let is_other = !entry.is_file() && !entry.is_dir() && !entry.is_symlink();
-        is_other || entry.is_file() && File::open(path).is_err()
-    })
-}
-
-/// `None` when Git refuses, as it does for all paths when it cannot read one of them.
-async fn numstat_for_paths(
-    workspace: &Workspace,
-    base: &str,
-    paths: &[&str],
-) -> AppResult<Option<(NumstatByPath, bool)>> {
-    if paths.is_empty() {
-        return Ok(Some(Default::default()));
-    }
-    let total_bytes: usize = paths.iter().map(|path| path.len() + 1).sum();
-    let mut args = vec![
-        "diff",
-        "--numstat",
-        "-z",
-        "--no-ext-diff",
-        "--no-textconv",
-        base,
-    ];
-    if total_bytes <= MAX_NUMSTAT_PATH_ARG_BYTES {
-        args.push("--");
-        args.extend_from_slice(paths);
-    }
-    let output = run_git(workspace.root(), &args, MAX_STATUS_BYTES).await?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    let mut stats = HashMap::new();
-    let truncated = merge_numstat(&mut stats, &output.stdout, output.stdout_truncated)?;
-    let stats = canonicalize_numstat_paths(workspace, stats)?;
-    Ok(Some((stats, truncated)))
-}
-
 #[cfg(test)]
 mod tests {
     use sage_test_support::temp_dir::TestTempDir;
@@ -430,6 +367,10 @@ mod tests {
         let third = status(&workspace).await.unwrap();
         assert_eq!(third.changes[0].additions, Some(2));
         assert_eq!((counts.count("diff"), foreground()), (1, 2));
+
+        counts.reset();
+        let _ = crate::in_progress::in_progress(&workspace).await.unwrap();
+        assert_eq!(counts.total(), 0);
     }
 
     #[cfg(target_os = "linux")]

@@ -4,7 +4,7 @@
 use gpui::{Context, Div, Entity, Window, accesskit::Toggled, div, prelude::*, px};
 use gpui_component::input::InputState;
 use gpui_component::{h_flex, v_flex};
-use sage_workspace::search::{WorkspaceSearchOptions, search_globs};
+use sage_workspace::search::{SearchLimitReason, WorkspaceSearchOptions, search_globs};
 
 use crate::runtime::MAX_SEARCH_MATCHES;
 use crate::theme::SagePalette;
@@ -112,7 +112,8 @@ pub(super) fn status_label(
     error: Option<&str>,
     ran: bool,
     count: [usize; 2],
-    [truncated, capped]: [bool; 2],
+    truncated: bool,
+    limit_reason: Option<SearchLimitReason>,
 ) -> Option<String> {
     Some(match (loading, error) {
         (Some(0), _) => "Searching…".to_owned(),
@@ -121,12 +122,18 @@ pub(super) fn status_label(
         _ if !ran => return None,
         _ if count[0] == 0 && !truncated => "No results found. Review your settings for configured exclusions and check your gitignore files.".to_owned(),
         _ => {
-            let note = if capped {
-                format!(" (stopped at {MAX_SEARCH_MATCHES}, narrow the search to see the rest)")
-            } else if truncated {
-                " (not every file was read)".to_owned()
-            } else {
-                String::new()
+            let note = match limit_reason {
+                Some(SearchLimitReason::Results) => format!(
+                    " (stopped at {MAX_SEARCH_MATCHES}, narrow the search to see the rest)"
+                ),
+                Some(SearchLimitReason::Bytes) => " (stopped at 512 MiB text limit)".to_owned(),
+                Some(SearchLimitReason::Time) => " (stopped after 10s time limit)".to_owned(),
+                Some(SearchLimitReason::Files) => {
+                    " (file limit reached, not every file was read)".to_owned()
+                }
+                Some(SearchLimitReason::FileSize) => " (skipped files over 2 MiB)".to_owned(),
+                None if truncated => " (not every file was read)".to_owned(),
+                None => String::new(),
             };
             format!("{}{note}", counted_results(count))
         }

@@ -54,6 +54,7 @@ pub(crate) struct PrState {
     pub(crate) links: HashMap<String, Vec<PrKey>>,
     pub(crate) chat_touched: HashMap<String, u64>,
     pub(crate) branch: Option<BranchTarget>,
+    pub(crate) branch_desired_project: Option<String>,
     pub(crate) branch_keys: Vec<PrKey>,
     pub(crate) branch_due: Option<Instant>,
     pub(crate) branch_error: Option<String>,
