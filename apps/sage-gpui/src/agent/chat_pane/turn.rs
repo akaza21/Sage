@@ -7,11 +7,12 @@ mod work;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Styled, div, px,
+    AnyElement, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
+use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::harness::HarnessDefinition;
 use sage_ui_model::{HarnessMark, TurnViewModel};
 
@@ -20,15 +21,14 @@ use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::artifact_card::render_turn_artifact_cards;
 use super::display_prefs::should_collapse_turn_work;
 use super::error_format::{format_turn_error_for_turn_state, shows_terminal_banner};
-use super::file_edits::{FILES_SHOWN_AT_FIRST, FileEditsProps, render_file_edits_card};
-use super::folds::is_open;
-use super::format::{collect_turn_file_changes, format_work_duration, resolved_turn_work_bounds};
-use super::images_strip::{ViewedImagesProps, images_sent_with, render_viewed_images_section};
-use super::items::{AnswerFooter, render_answer_footer};
+use super::file_edits::render_file_edits_card;
+use super::format::{format_work_duration, resolved_turn_work_bounds};
+use super::images_strip::render_viewed_images;
+use super::message_buttons::{button_row, copy_button, message_time};
 use super::shimmer::render_working_turn_indicator;
 use super::subagent_group::render_turn_subagents;
 use super::turn_ctx::TurnRenderCtx;
-use super::user_bubble::{UserBubbleProps, render_user_bubble};
+use crate::state::SentPrompt;
 use crate::theme::{SagePalette, harness_mark};
 
 pub(super) fn render_reply_author(
@@ -55,215 +55,156 @@ pub(super) fn render_reply_author(
 
 pub(super) fn render_turn(
     vm: &TurnViewModel,
-    turn: &TurnProjection,
     ctx: &TurnRenderCtx<'_>,
     failed_attempts: Option<AnyElement>,
-) -> impl IntoElement + use<> {
-    let (pane_ref, pane, palette) = (ctx.pane_ref, ctx.pane, ctx.palette);
+) -> Div {
+    let (pane_ref, turn, palette) = (ctx.pane_ref, ctx.turn, ctx.palette);
     let slot_tag = pane_ref.slot.tag();
-    let by_id: HashMap<&str, (usize, &ItemProjection)> = turn
-        .items
-        .as_slice()
-        .iter()
-        .enumerate()
-        .map(|(i, item)| (item.id.as_str(), (ctx.base_item_idx + i, item)))
+    let items = turn.items.as_slice().iter().enumerate();
+    let by_id: HashMap<&str, (usize, &ItemProjection)> = items
+        .map(|(at, item)| (item.id.as_str(), (ctx.base_item_idx + at, item)))
         .collect();
-
-    let mut col = v_flex().gap(px(12.0)).w_full();
-    let mut first_prompt: Option<(&str, &str)> = None;
-
-    for (pidx, pid) in vm.prompt_item_ids.iter().enumerate() {
-        let Some(&(idx, item)) = by_id.get(pid.as_str()) else {
-            continue;
-        };
+    let prompts = vm.prompt_item_ids.iter().enumerate();
+    let prompts = prompts.filter_map(|(nth, id)| {
+        let &(at, item) = by_id.get(id.as_str())?;
         let (ItemContent::UserPrompt { text } | ItemContent::Text { text, .. }) = &item.content
         else {
-            continue;
+            return None;
         };
-        if text.as_str().is_empty() {
-            continue;
-        }
-        first_prompt.get_or_insert((pid.as_str(), text.as_str()));
-        if ctx.hide_user_bubble {
-            continue;
-        }
-        let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
-        let exp_key = format!("{slot_tag}-p-{}", pid.as_str());
-        col = col.child(render_user_bubble(
-            &UserBubbleProps {
-                slot_tag,
-                item_id: pid.as_str(),
-                turn_id: turn.id.as_str(),
-                session_id: turn.session_id.as_str(),
-                text: text.as_str(),
-                created_at: item.created_at,
-                expanded: pane_ref.expanded_prompts.contains(&exp_key),
-                chat_id: ctx.chat_id,
-                can_retry: !ctx.read_only && !ctx.chat_running && vm.terminal,
-                actions: if pidx == 0 {
-                    ctx.turn_actions
-                } else {
-                    super::turn_actions::TurnMessageActions::default()
-                },
-                rewind_menu_open: pidx == 0
-                    && pane_ref.rewind_menu_turn_id.as_deref() == Some(turn.id.as_str()),
-                has_unloaded_newer: pane_ref.earlier_turns.has_newer_unloaded(),
-                hl,
-                jump_anchor: pane_ref.jump_anchor_of(pid.as_str()),
-                attached_images: &images_sent_with(
-                    item,
-                    ctx.turn_items,
-                    ctx.resolved_attachments,
-                    ctx.resolved_attachment_names,
-                ),
-            },
-            pane,
-            pane_ref.state.clone(),
-            palette,
-        ));
-    }
-    if let Some(attempts_el) = failed_attempts {
-        col = col.child(attempts_el);
-    }
-    if let Some(agent) = ctx.author {
-        col = col.child(render_reply_author(agent, palette));
-    }
+        let text = Some(text.as_str()).filter(|text| !text.is_empty())?;
+        Some((nth, at, item, text))
+    });
+    let prompts: Vec<_> = prompts.collect();
+    let can_retry = !ctx.read_only && !ctx.chat_running && vm.terminal;
 
-    let hoist_artifacts = !ctx.read_only && should_collapse_turn_work(ctx.transcript_display);
+    let shown_prompts = prompts.iter().filter(|_| !ctx.hide_user_bubble);
+    let bubbles = shown_prompts.map(|&(nth, at, item, text)| {
+        let hl = pane_ref.highlight_for(at, ctx.active_find, ctx.find_query);
+        let retry = can_retry.then(|| {
+            let id = format!("retry-u-{slot_tag}-{}", item.id.as_str());
+            ctx.retry_button(id, SentPrompt::new(item.id.as_str(), text), nth == 0)
+        });
+        let mut buttons: Vec<_> = (retry.flatten().into_iter())
+            .map(|retry| retry.into_any_element())
+            .collect();
+        if nth == 0 {
+            buttons.extend(
+                ctx.fork_button("fork-u")
+                    .map(|fork| fork.into_any_element()),
+            );
+            buttons.extend(ctx.rewind_control());
+        }
+        ctx.user_bubble(item, text, hl, buttons)
+    });
     let work = TurnWork {
         vm,
-        turn,
         ctx,
         by_id: &by_id,
     }
     .render();
-    col = col.children(work.before_answer);
+    let hoists_artifacts = !ctx.read_only && should_collapse_turn_work(ctx.transcript_display);
+    let artifacts = hoists_artifacts.then(|| render_turn_artifact_cards(vm, &by_id, ctx));
 
-    if !ctx.viewed_images.is_empty() {
-        let img_key = format!("{slot_tag}-imgs-{}", turn.id.as_str());
-        let collapsed = pane_ref.collapsed_image_strips.contains(&img_key);
-        col = col.child(render_viewed_images_section(
-            &ViewedImagesProps {
-                slot_tag,
-                turn_id: turn.id.as_str(),
-                images: ctx.viewed_images,
-                resolved: ctx.resolved_images,
-                collapsed,
-            },
-            pane,
-            &pane_ref.state,
-            palette,
-        ));
-    }
-
-    if hoist_artifacts {
-        col = col.children(render_turn_artifact_cards(vm, &by_id, ctx));
-    }
-
-    if let Some(aid) = &vm.final_answer_id
-        && let Some(&(idx, item)) = by_id.get(aid.as_str())
-        && let ItemContent::Text { text, .. } = &item.content
-    {
-        let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
-        let retry_prompt = (!ctx.read_only && !ctx.chat_running && vm.terminal)
-            .then_some(first_prompt)
-            .flatten();
-        let answer = pane_ref.render_answer_text(
-            "md",
-            (aid.as_str(), text.as_str()),
-            hl,
-            ctx.annotation_marks,
-            palette.text_body,
-            palette,
-        );
-        let footer = AnswerFooter {
-            slot_tag,
-            item_id: aid.as_str(),
-            turn_id: turn.id.as_str(),
-            session_id: turn.session_id.as_str(),
-            text: text.as_str(),
-            completed_at: item.terminal_at.unwrap_or(item.updated_at),
-            retry_prompt,
-            chat_id: ctx.chat_id,
-            actions: ctx.turn_actions,
+    let answer = (vm.final_answer_id.as_ref()).and_then(|id| by_id.get(id.as_str()));
+    let answer = answer.and_then(|&(at, item)| {
+        let ItemContent::Text { text, .. } = &item.content else {
+            return None;
         };
-        let footer = render_answer_footer(&footer, pane_ref.state.clone(), palette);
-        let answer = v_flex().w_full().gap(px(6.0)).child(answer);
-        col = col.child(answer.child(footer));
-    }
-
-    col = col.children(work.after_answer);
-
-    if !ctx.read_only {
-        col = col.children(render_turn_subagents(turn.id.as_str(), ctx));
-    }
-
-    let (file_changes, changes_truncated) = collect_turn_file_changes(turn.items.as_slice());
-    if !file_changes.is_empty() {
-        let diff_key = format!("{slot_tag}-diff-{}", turn.id.as_str());
-        let few = file_changes.len() <= FILES_SHOWN_AT_FIRST;
-        let expanded = is_open(&pane_ref.diff_overrides, &diff_key, few);
-        col = col.child(render_file_edits_card(
-            &FileEditsProps {
-                changes: &file_changes,
-                truncated: changes_truncated,
-                expanded,
-                slot_tag,
-                item_id: turn.id.as_str(),
-                chat_id: ctx.chat_id,
-                turn_id: turn.id.as_str(),
-            },
-            pane,
+        let (id, text) = (item.id.as_str(), text.as_str());
+        let hl = pane_ref.highlight_for(at, ctx.active_find, ctx.find_query);
+        let (marks, color) = (ctx.annotation_marks, palette.text_body);
+        let answer = pane_ref.render_answer_text("md", (id, text), hl, marks, color, palette);
+        let copy = copy_button(
+            format!("copy-a-{slot_tag}-{id}"),
+            "Copy response",
+            "Copied response",
+            text,
             &pane_ref.state,
-            palette,
-        ));
-    }
-
-    if shows_terminal_banner(vm, turn) {
-        let item_error = vm
-            .failure_item_id
-            .as_ref()
-            .and_then(|id| by_id.get(id.as_str()))
-            .and_then(|&(_, i)| match &i.content {
-                ItemContent::Error { message, .. } => Some(message.as_str()),
-                _ => None,
-            });
-        let formatted = format_turn_error_for_turn_state(
-            Some(turn.state),
-            turn.terminal_reason.as_ref(),
-            item_error,
-            sage_core::time::now_millis(),
-            ctx.harness_display_name,
         );
-        let err_key = format!("{slot_tag}-err-{}", turn.id.as_str());
-        let retryable =
-            vm.terminal || turn.state == TurnState::Cancelled || turn.terminal_reason.is_some();
-        col = col.child(render_turn_error_banner(
-            &TurnErrorBannerProps {
-                slot_tag,
-                turn_id: turn.id.as_str(),
-                session_id: turn.session_id.as_str(),
-                formatted: &formatted,
-                details_expanded: pane_ref.expanded_turns.contains(&err_key),
-                retry_prompt: first_prompt,
-                chat_id: ctx.chat_id,
-                can_retry: !ctx.read_only && ctx.is_latest_turn && !ctx.chat_running && retryable,
-                auth_recovered: ctx.auth_recovered,
-            },
-            pane,
-            &pane_ref.state,
-            palette,
-        ));
+        let prompt = prompts.first().filter(|_| can_retry);
+        let retry = prompt.and_then(|(_, _, prompt, text)| {
+            let prompt = SentPrompt::new(prompt.id.as_str(), text);
+            ctx.retry_button(format!("retry-a-{slot_tag}-{id}"), prompt, true)
+        });
+        let ended_at = item.terminal_at.unwrap_or(item.updated_at);
+        let buttons = button_row("answer-actions")
+            .child(copy)
+            .children(retry)
+            .children(ctx.fork_button("fork-a"))
+            .children(message_time(ended_at, palette));
+        let answer = v_flex().w_full().gap(px(6.0)).child(answer);
+        Some(answer.child(buttons))
+    });
+
+    let subagents = (!ctx.read_only).then(|| render_turn_subagents(turn.id.as_str(), ctx));
+    let ending = if shows_terminal_banner(vm, turn) {
+        let failure = (vm.failure_item_id.as_ref()).and_then(|id| by_id.get(id.as_str()));
+        let failure = failure.and_then(|(_, item)| match &item.content {
+            ItemContent::Error { message, .. } => Some(message.as_str()),
+            _ => None,
+        });
+        let first_prompt = prompts.first();
+        Some(render_turn_error(
+            vm,
+            ctx,
+            failure,
+            first_prompt.map(|(_, _, item, text)| (item.id.as_str(), *text)),
+        ))
     } else if vm.running && vm.final_answer_id.is_none() && !work.shows_progress {
-        let (turn_start, turn_end) = resolved_turn_work_bounds(turn, sage_core::time::now_millis());
-        let working_text = format_work_duration(turn_start, turn_end)
-            .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"));
-        col = col.child(render_working_turn_indicator(
-            pane_ref.slot.tag(),
-            &working_text,
-            ctx.shimmer_phase,
-            palette,
-        ));
-    }
-    col
+        let (from, to) = resolved_turn_work_bounds(turn, sage_core::time::now_millis());
+        let text = format_work_duration(from, to).map_or_else(
+            || "Working…".to_owned(),
+            |time| format!("Working for {time}"),
+        );
+        let phase = ctx.shimmer_phase;
+        let indicator = render_working_turn_indicator(slot_tag, &text, phase, palette);
+        Some(indicator.into_any_element())
+    } else {
+        None
+    };
+    v_flex()
+        .gap(px(12.0))
+        .w_full()
+        .children(bubbles)
+        .children(failed_attempts)
+        .children(ctx.author.map(|agent| render_reply_author(agent, palette)))
+        .children(work.before_answer)
+        .children(render_viewed_images(ctx))
+        .children(artifacts.into_iter().flatten())
+        .children(answer)
+        .children(work.after_answer)
+        .children(subagents.flatten())
+        .children(render_file_edits_card(ctx))
+        .children(ending)
+}
+
+fn render_turn_error(
+    vm: &TurnViewModel,
+    ctx: &TurnRenderCtx<'_>,
+    failure: Option<&str>,
+    first_prompt: Option<(&str, &str)>,
+) -> AnyElement {
+    let (pane_ref, turn, slot_tag) = (ctx.pane_ref, ctx.turn, ctx.pane_ref.slot.tag());
+    let reason = turn.terminal_reason.as_ref();
+    let formatted = format_turn_error_for_turn_state(
+        Some(turn.state),
+        reason,
+        failure,
+        sage_core::time::now_millis(),
+        ctx.harness_display_name,
+    );
+    let key = format!("{slot_tag}-err-{}", turn.id.as_str());
+    let has_ended = vm.terminal || turn.state == TurnState::Cancelled || reason.is_some();
+    let banner = TurnErrorBannerProps {
+        slot_tag,
+        turn_id: turn.id.as_str(),
+        session_id: turn.session_id.as_str(),
+        formatted: &formatted,
+        details_expanded: pane_ref.expanded_turns.contains(&key),
+        retry_prompt: first_prompt,
+        chat_id: ctx.chat_id,
+        can_retry: !ctx.read_only && ctx.is_latest_turn && !ctx.chat_running && has_ended,
+        auth_recovered: ctx.auth_recovered,
+    };
+    render_turn_error_banner(&banner, ctx.pane, &pane_ref.state, ctx.palette)
 }

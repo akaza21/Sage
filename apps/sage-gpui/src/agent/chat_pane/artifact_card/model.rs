@@ -7,7 +7,7 @@ use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::{ItemContent, ItemProjection};
 use serde_json::Value;
 
-use super::super::format::canonical_artifact_mutation_tool;
+use super::super::tool_families::canonical_artifact_mutation_tool;
 use crate::agent::artifact_surface::{ChatArtifact, hash_artifact_text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

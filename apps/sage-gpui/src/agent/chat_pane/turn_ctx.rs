@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gpui::{Div, Entity, Hsla, Image, ParentElement as _, Styled as _, div};
-use sage_acp_store::ItemProjection;
+use sage_acp_store::TurnProjection;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::TranscriptDisplayPrefs;
 
@@ -40,7 +40,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub resolved_images: &'a [Option<Arc<Image>>],
     pub resolved_attachments: &'a [Option<Arc<Image>>],
     pub resolved_attachment_names: &'a [Option<String>],
-    pub turn_items: &'a [ItemProjection],
+    pub turn: &'a TurnProjection,
     pub html_thumbs: Option<&'a HtmlThumbCache>,
     pub narrow_pane: bool,
     pub annotation_marks: Option<&'a ScopedAnnotationMarks>,

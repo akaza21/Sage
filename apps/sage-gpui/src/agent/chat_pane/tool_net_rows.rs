@@ -5,8 +5,8 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ToolState;
 
-use super::format::{is_mcp_tool_label, strip_mcp_prefix};
 use super::tool_detail::{ToolRow, filled};
+use super::tool_families::{is_mcp_tool_label, strip_mcp_prefix};
 use super::tool_rows::render_tail;
 use super::tool_wording::tool_state_word;
 use crate::theme::MONO_FONT_FAMILY;

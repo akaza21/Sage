@@ -2,9 +2,9 @@
 
 use gpui::{AnyElement, Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::{Icon, h_flex, v_flex};
-use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::{ItemProjection, ToolPresentation};
+use sage_core::text::clip_chars;
 
 use super::display_prefs::{default_tool_expanded, is_tool_live};
 use super::folds::{flip_from_default, folds, is_open};
@@ -137,204 +137,7 @@ impl<'a> ToolRow<'a> {
     }
 }
 
-fn concise_path_display(raw: &str) -> String {
-    let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
-    let cleaned = trimmed
-        .strip_prefix("file:///")
-        .or_else(|| trimmed.strip_prefix("file://"))
-        .unwrap_or(trimmed);
-    let normalized = cleaned.replace('\\', "/");
-    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
-    let short = if parts.len() > 3 && (normalized.starts_with('/') || normalized.contains(':')) {
-        format!("…/{}", parts[parts.len() - 3..].join("/"))
-    } else {
-        normalized
-    };
-    if short.chars().count() > 100 {
-        let clipped: String = short.chars().take(99).collect();
-        format!("{clipped}…")
-    } else {
-        short
-    }
-}
-
-fn extract_path_from_input(input: &str) -> Option<String> {
-    const PATH_KEYS: &[&str] = &[
-        "path",
-        "file_path",
-        "filepath",
-        "absolute_path",
-        "absolutepath",
-        "target_file",
-        "targetfile",
-        "file",
-        "uri",
-        "directory",
-        "directorypath",
-    ];
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.starts_with('{')
-        && let Ok(serde_json::Value::Object(map)) =
-            serde_json::from_str::<serde_json::Value>(trimmed)
-    {
-        for (k, v) in &map {
-            let kl = k.to_ascii_lowercase();
-            if PATH_KEYS.contains(&kl.as_str())
-                && let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty())
-            {
-                return Some(concise_path_display(s));
-            }
-        }
-    }
-    for segment in trimmed.split([',', '\n']) {
-        let seg = segment.trim();
-        for sep in ['=', ':'] {
-            if let Some((k, v)) = seg.split_once(sep) {
-                let kl = k.trim().trim_matches('"').to_ascii_lowercase();
-                if PATH_KEYS.contains(&kl.as_str()) {
-                    let val = v.trim().trim_matches('"').trim_matches('\'');
-                    if !val.is_empty() {
-                        return Some(concise_path_display(val));
-                    }
-                }
-            }
-        }
-    }
-    let first = trimmed.lines().next()?.trim();
-    if !first.is_empty() && !first.starts_with('{') && !first.starts_with('[') {
-        return Some(concise_path_display(first));
-    }
-    None
-}
-
-/// Extracts the best concise file target path from `resources` (including `Unavailable` entries)
-/// or, when absent, from `input_summary`.
-pub fn extract_file_target_hint(
-    resources: &[SafeResourceLocation],
-    input_summary: Option<&str>,
-) -> Option<String> {
-    for loc in resources {
-        match loc {
-            SafeResourceLocation::Resource { resource } => {
-                let p = resource.relative_path.as_str().trim();
-                if !p.is_empty() {
-                    return Some(p.to_owned());
-                }
-            }
-            SafeResourceLocation::Unavailable {
-                display_resource: Some(r),
-                ..
-            } => {
-                let p = r.relative_path.as_str().trim();
-                if !p.is_empty() {
-                    return Some(p.to_owned());
-                }
-            }
-            SafeResourceLocation::Unavailable { label, .. } => {
-                let l = label.as_str().trim();
-                if l.contains(['/', '\\']) {
-                    return Some(concise_path_display(l));
-                }
-            }
-        }
-    }
-    input_summary.and_then(extract_path_from_input)
-}
-
-fn is_generic_file_label(label: &str) -> bool {
-    matches!(
-        label.trim().to_ascii_lowercase().as_str(),
-        "" | "read"
-            | "read file"
-            | "read_file"
-            | "reading"
-            | "reading file"
-            | "view file"
-            | "view_file"
-            | "edit"
-            | "edit file"
-            | "edit_file"
-            | "write"
-            | "write file"
-            | "write_file"
-            | "delete"
-            | "delete file"
-            | "move"
-            | "move file"
-    )
-}
-
-/// Formats a file tool display line (`Read`, `Edit`, `Delete`, `Move`, `ImageView`) so generic
-/// labels like `"Read file"` always include the concise target path when available.
-pub fn format_file_tool_display(
-    label: &str,
-    verb: &str,
-    resources: &[SafeResourceLocation],
-    input_summary: Option<&str>,
-) -> String {
-    if let Some(path) = extract_file_target_hint(resources, None) {
-        return format!("{verb} {path}");
-    }
-    let trimmed = label.trim();
-    if is_generic_file_label(trimmed) {
-        if let Some(path) = extract_file_target_hint(&[], input_summary) {
-            return format!("{verb} {path}");
-        }
-        return if trimmed.is_empty() {
-            verb.to_owned()
-        } else {
-            trimmed.to_owned()
-        };
-    }
-    let rest = match trimmed.split_once(' ') {
-        Some((first, rest)) if is_file_verb(first) => rest,
-        _ => trimmed,
-    };
-    format!("{verb} {rest}")
-}
-
-fn is_file_verb(word: &str) -> bool {
-    matches!(
-        word.to_ascii_lowercase().as_str(),
-        "read"
-            | "reading"
-            | "edit"
-            | "edited"
-            | "editing"
-            | "write"
-            | "wrote"
-            | "writing"
-            | "create"
-            | "created"
-            | "creating"
-            | "delete"
-            | "deleted"
-            | "deleting"
-            | "move"
-            | "moved"
-            | "moving"
-            | "view"
-            | "viewed"
-            | "viewing"
-            | "list"
-    )
-}
-
 const MAX_TOOL_DETAIL_CHARS: usize = 1200;
-
-fn bound_detail_text(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.chars().count() > MAX_TOOL_DETAIL_CHARS {
-        let mut clipped: String = trimmed.chars().take(MAX_TOOL_DETAIL_CHARS).collect();
-        clipped.push_str("\n…");
-        clipped
-    } else {
-        trimmed.to_owned()
-    }
-}
 
 /// Renders an expandable Linear-styled Input / Output detail drawer beneath a tool row.
 pub(super) fn render_tool_io_drawer(
@@ -360,7 +163,7 @@ pub(super) fn render_tool_io_drawer(
                     .line_height(px(17.0))
                     .whitespace_normal()
                     .text_color(text_color)
-                    .child(bound_detail_text(text)),
+                    .child(clip_chars(text.trim(), MAX_TOOL_DETAIL_CHARS, "\n…")),
             )
     };
     let (dim, secondary) = (palette.text_dim, palette.text_secondary);

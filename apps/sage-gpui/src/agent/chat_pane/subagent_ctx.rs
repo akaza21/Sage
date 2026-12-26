@@ -259,9 +259,10 @@ pub(in super::super) fn render_subagent_tool_item(
         return render_subagent_row(&props.with_delegated(known), ctx);
     }
 
-    let bound = resolve_subagent_child_binding(ctx.turn_items, item, activity_id, label);
+    let bound = resolve_subagent_child_binding(ctx.turn.items.as_slice(), item, activity_id, label);
     let started_by = bound.and_then(|(started_by, child_id)| {
-        let item = (ctx.turn_items.iter()).find(|item| item.id.as_str() == started_by)?;
+        let item =
+            (ctx.turn.items.as_slice().iter()).find(|item| item.id.as_str() == started_by)?;
         match &item.content {
             ItemContent::Collaboration {
                 model,

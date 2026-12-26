@@ -377,7 +377,7 @@ impl SubagentTurns<'_> {
                 resolved_images: &[],
                 resolved_attachments: &[],
                 resolved_attachment_names: &[],
-                turn_items: proj.items.as_slice(),
+                turn: proj,
                 html_thumbs: None,
                 narrow_pane: false,
                 annotation_marks: None,
@@ -387,7 +387,7 @@ impl SubagentTurns<'_> {
                 div()
                     .id(SharedString::from(turn_sel.clone()))
                     .debug_selector(move || turn_sel)
-                    .child(render_turn(vm, proj, &ctx, None))
+                    .child(render_turn(vm, &ctx, None))
                     .into_any_element(),
             );
             base_item_idx += proj.items.as_slice().len();

@@ -212,7 +212,6 @@ pub(super) fn render_transcript(
             pane_ref,
             pending,
             state_snap.harness_for_chat(chat_key),
-            chat_id,
             props.shimmer_phase,
             palette,
             pane,

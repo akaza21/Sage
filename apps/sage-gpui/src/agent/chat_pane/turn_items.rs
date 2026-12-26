@@ -12,14 +12,12 @@ use super::approval_ui::render_resolved_permission_pill;
 use super::cards::render_tool_item;
 use super::error_format::format_turn_error_for_harness;
 use super::format::{opt_str, work_time};
-use super::images_strip::images_sent_with;
 use super::items::render_info_pill;
 use super::md_view::FindHighlight;
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::thought::render_thought;
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::turn_ctx::TurnRenderCtx;
-use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::ChatMarkdown;
 use crate::theme::SagePalette;
 
@@ -43,35 +41,7 @@ pub(super) fn render_working_item(
             if text.as_str().trim().is_empty() {
                 return div().into_any_element();
             }
-            let exp_key = format!("{slot_tag}-p-{}", item.id.as_str());
-            render_user_bubble(
-                &UserBubbleProps {
-                    slot_tag,
-                    item_id: item.id.as_str(),
-                    turn_id: item.turn_id.as_str(),
-                    session_id: item.session_id.as_str(),
-                    text: text.as_str(),
-                    created_at: item.created_at,
-                    expanded: pane_ref.expanded_prompts.contains(&exp_key),
-                    chat_id: ctx.chat_id,
-                    can_retry: false,
-                    actions: super::turn_actions::TurnMessageActions::default(),
-                    rewind_menu_open: false,
-                    has_unloaded_newer: false,
-                    hl,
-                    jump_anchor: pane_ref.jump_anchor_of(item.id.as_str()),
-                    attached_images: &images_sent_with(
-                        item,
-                        ctx.turn_items,
-                        ctx.resolved_attachments,
-                        ctx.resolved_attachment_names,
-                    ),
-                },
-                pane,
-                pane_ref.state.clone(),
-                palette,
-            )
-            .into_any_element()
+            ctx.user_bubble(item, text.as_str(), hl, Vec::new())
         }
         ItemContent::CompactionNotice {} => render_compaction_notice(palette),
         ItemContent::Unsupported {

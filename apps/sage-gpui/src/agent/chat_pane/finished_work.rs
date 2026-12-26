@@ -6,14 +6,13 @@ use gpui::{
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::FileChangeProjection;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::transcript_subagents;
 
-use super::format::collect_turn_file_changes;
+use super::format::{collect_turn_file_changes, file_to_open};
 use super::items::subcard_box;
 use crate::agent::widgets::conversation_column;
 use crate::requests::choice_surface;
@@ -34,13 +33,7 @@ impl TurnReview {
         turn_id: &str,
         changes: &[FileChangeProjection],
     ) -> Self {
-        let first_file = changes.iter().find_map(|change| match &change.resource {
-            SafeResourceLocation::Resource { resource } => Some(ResourceRef {
-                root_id: resource.root_id.as_str().to_owned(),
-                relative_path: resource.relative_path.as_str().to_owned(),
-            }),
-            SafeResourceLocation::Unavailable { .. } => None,
-        });
+        let first_file = (changes.iter()).find_map(|change| file_to_open(&change.resource));
         Self {
             chat_id: chat_id.map(str::to_owned),
             turn_id: turn_id.to_owned(),

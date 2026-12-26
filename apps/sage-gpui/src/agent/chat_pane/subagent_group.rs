@@ -8,6 +8,7 @@ use gpui::{
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, ToolPresentation};
+use sage_core::text::counted;
 use sage_ui_model::{SubagentOrigin, SubagentUiState, TranscriptSubagent, transcript_subagents};
 
 use super::display_prefs::default_tool_group_expanded;
@@ -46,7 +47,7 @@ pub(super) fn turn_subagents(items: &[ItemProjection]) -> Vec<TranscriptSubagent
 }
 
 pub(super) fn render_turn_subagents(turn_id: &str, ctx: &TurnRenderCtx<'_>) -> Option<AnyElement> {
-    let subagents = turn_subagents(ctx.turn_items);
+    let subagents = turn_subagents(ctx.turn.items.as_slice());
     if subagents.is_empty() {
         return None;
     }
@@ -57,7 +58,7 @@ pub(super) fn render_turn_subagents(turn_id: &str, ctx: &TurnRenderCtx<'_>) -> O
         .iter()
         .map(|subagent| {
             let child_id = subagent.child_thread_id.as_deref();
-            let (input, summary) = texts(ctx.turn_items, &subagent.item_id);
+            let (input, summary) = texts(ctx.turn.items.as_slice(), &subagent.item_id);
             let (identity, summary) = match subagent.origin {
                 SubagentOrigin::SageRun => (
                     known.resolve_sagerun_item_identity(child_id, input, &subagent.label),
@@ -107,10 +108,7 @@ pub(super) fn render_turn_subagents(turn_id: &str, ctx: &TurnRenderCtx<'_>) -> O
         .iter()
         .filter(|row| row.ui_state == SubagentUiState::Completed)
         .count();
-    let count = match rows.len() {
-        1 => "1 subagent".to_owned(),
-        count => format!("{count} subagents"),
-    };
+    let count = counted(rows.len(), "subagent");
     let progress = if done == rows.len() {
         "· All done".to_owned()
     } else {

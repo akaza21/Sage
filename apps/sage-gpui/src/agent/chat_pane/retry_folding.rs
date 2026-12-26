@@ -7,6 +7,7 @@ use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::ItemContent;
+use sage_core::text::counted;
 use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
@@ -41,11 +42,7 @@ fn render_failed_attempts_disclosure(
     palette: &SagePalette,
 ) -> AnyElement {
     let key = format!("{slot_tag}-retries-{turn_id}");
-    let label = if count == 1 {
-        "1 failed attempt".into()
-    } else {
-        format!("{count} failed attempts")
-    };
+    let label = counted(count, "failed attempt");
     let selector = format!("retry-attempts-{turn_id}");
     let header = fold_header(&key)
         .debug_selector(|| selector)
@@ -299,7 +296,7 @@ pub(super) fn render_chronological_turn_rows(
             resolved_images: &args.media.resolved_images[idx],
             resolved_attachments: &args.media.attachments[idx],
             resolved_attachment_names: &args.media.attachment_names[idx],
-            turn_items: proj.items.as_slice(),
+            turn: proj,
             html_thumbs: Some(&args.state_snap.html_thumb_cache),
             narrow_pane,
             annotation_marks: citation_marks.as_ref(),
@@ -329,9 +326,9 @@ pub(super) fn render_chronological_turn_rows(
                 prior
                     .iter()
                     .map(|&pidx| {
-                        let (pvm, pproj, _) = &chrono_turns[pidx];
+                        let (pvm, ..) = &chrono_turns[pidx];
                         let ctx = make_ctx(pidx, false, true);
-                        render_turn(pvm, pproj, &ctx, None).into_any_element()
+                        render_turn(pvm, &ctx, None).into_any_element()
                     })
                     .collect()
             } else {
@@ -350,7 +347,7 @@ pub(super) fn render_chronological_turn_rows(
         let is_latest =
             *from_newest_page && display_idx + 1 == total_turns && !args.has_pending_send;
         let ctx = make_ctx(display_idx, is_latest, false);
-        let shown = render_turn(vm, proj, &ctx, failed_attempts_el);
+        let shown = render_turn(vm, &ctx, failed_attempts_el);
         rows.push((turn_id, shown.into_any_element()));
     }
     rows

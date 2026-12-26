@@ -6,12 +6,10 @@ use sage_acp_store::{ItemContent, ItemProjection, SubagentPresentationOrigin, To
 use sage_ui_model::HarnessMark;
 
 use super::cards::render_tool_item;
-use super::display_prefs::{
-    default_tool_group_expanded, family_icon, group_summary_label, is_tool_live,
-};
+use super::display_prefs::{default_tool_group_expanded, is_tool_live};
 use super::folds::{flip_from_default, fold_body, fold_header, folds, is_open};
-use super::format::{ToolFamily, ToolRunGroup};
 use super::subagent_row::render_mark_stack;
+use super::tool_families::{ToolFamily, ToolRunGroup, family_icon, group_summary_label};
 use super::turn_ctx::TurnRenderCtx;
 use crate::ui::fold_icon;
 

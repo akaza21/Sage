@@ -88,7 +88,8 @@ pub(super) fn render_tool_item(item: &ItemProjection, ctx: &TurnRenderCtx<'_>) -
                 plan_markdown: opt_str(plan_markdown),
                 detail: row.input,
                 tool_state: item.tool_state,
-                plan_decision: plan_request(ctx.turn_items, item).map(|(state, _)| state),
+                plan_decision: plan_request(ctx.turn.items.as_slice(), item)
+                    .map(|(state, _)| state),
                 action: None,
             },
             ctx.palette,

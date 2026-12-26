@@ -8,7 +8,7 @@ use gpui_component::{Icon, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::contract::SageItemId;
 use sage_acp_protocol::lifecycle::ServerRequestState;
-use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
+use sage_acp_store::{ItemContent, ItemProjection};
 use sage_ui_model::TurnViewModel;
 
 use super::super::approval::is_plan_approval_card;
@@ -18,12 +18,13 @@ use super::super::display_prefs::{
     turn_work_summary_label,
 };
 use super::super::folds::{flip, fold_body, fold_header, folds};
-use super::super::format::{group_tool_runs, resolved_turn_work_bounds};
+use super::super::format::resolved_turn_work_bounds;
 use super::super::plan_card::{
     is_persistent_plan_card_item, is_redundant_plan_draft_item, render_plan_user_feedback_note,
 };
 use super::super::proposed_plan::render_proposed_plan;
 use super::super::subagent_group::is_grouped_subagent_item;
+use super::super::tool_families::group_tool_runs;
 use super::super::tool_groups::render_tool_group;
 use super::super::turn_ctx::TurnRenderCtx;
 use super::super::turn_items::render_working_item;
@@ -31,7 +32,6 @@ use crate::ui::fold_icon;
 
 pub(super) struct TurnWork<'a> {
     pub vm: &'a TurnViewModel,
-    pub turn: &'a TurnProjection,
     pub ctx: &'a TurnRenderCtx<'a>,
     pub by_id: &'a HashMap<&'a str, (usize, &'a ItemProjection)>,
 }
@@ -53,12 +53,8 @@ impl<'a> TurnWork<'a> {
     pub(super) fn render(&self) -> RenderedTurnWork {
         let (vm, ctx) = (self.vm, self.ctx);
         let folds = self.folds_work();
-        let has_plan_card = self
-            .turn
-            .items
-            .as_slice()
-            .iter()
-            .any(is_persistent_plan_card_item);
+        let items = ctx.turn.items.as_slice();
+        let has_plan_card = items.iter().any(is_persistent_plan_card_item);
         let answer_idx = vm
             .final_answer_id
             .as_ref()
@@ -68,12 +64,12 @@ impl<'a> TurnWork<'a> {
         let turn_key = format!(
             "{}-turn-{}",
             self.ctx.pane_ref.slot.tag(),
-            self.turn.id.as_str()
+            self.ctx.turn.id.as_str()
         );
         let find_expanded =
             self.ctx.pane_ref.find.opened_turn.as_deref() == Some(turn_key.as_str());
         let (turn_start, turn_end) =
-            resolved_turn_work_bounds(self.turn, sage_core::time::now_millis());
+            resolved_turn_work_bounds(self.ctx.turn, sage_core::time::now_millis());
         let mut fold = WorkFold {
             key: turn_key.clone(),
             items: Vec::new(),
@@ -127,7 +123,7 @@ impl<'a> TurnWork<'a> {
     }
 
     fn awaits_plan_approval(&self) -> bool {
-        self.turn.items.as_slice().iter().any(|item| {
+        self.ctx.turn.items.as_slice().iter().any(|item| {
             matches!(
                 &item.content,
                 ItemContent::PermissionRequest {
@@ -141,10 +137,10 @@ impl<'a> TurnWork<'a> {
     }
 
     fn render_plan(&self, idx: usize, item: &ItemProjection) -> Vec<AnyElement> {
-        if let Some(plan) = render_proposed_plan(self.turn, item, self.ctx) {
+        if let Some(plan) = render_proposed_plan(item, self.ctx) {
             return vec![plan];
         }
-        let note = render_plan_user_feedback_note(self.turn, item, self.ctx.palette);
+        let note = render_plan_user_feedback_note(self.ctx.turn, item, self.ctx.palette);
         [self.render_item(idx, item)]
             .into_iter()
             .chain(note)
@@ -186,7 +182,7 @@ impl<'a> TurnWork<'a> {
             let items: Vec<_> = fold.items.iter().map(|&(_, item)| item).collect();
             let latest = latest_working_item_preview(&items, self.ctx.transcript_display);
             latest.filter(|_| running).map(|latest| {
-                let selector = format!("turn-work-preview-{}", self.turn.id.as_str());
+                let selector = format!("turn-work-preview-{}", self.ctx.turn.id.as_str());
                 div()
                     .debug_selector(|| selector)
                     .truncate()
@@ -264,7 +260,7 @@ impl<'a> TurnWork<'a> {
 
     fn render_rollup(&self, idx: usize) -> Option<Div> {
         let (ctx, rollup) = (self.ctx, &self.vm.tool_rollups[idx]);
-        let (folds, turn_id) = (self.folds_work(), self.turn.id.as_str());
+        let (folds, turn_id) = (self.folds_work(), self.ctx.turn.id.as_str());
         let items = rollup.item_ids.iter();
         let items = items.filter_map(|id| self.by_id.get(id.as_str()).map(|&(_, item)| item));
         let items = items
