@@ -1,49 +1,36 @@
-use std::{
-    fmt::Debug,
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::{fmt::Debug, path::Path, sync::Arc};
 
 use sage_acp_core::{Admission, InstalledHarness};
-use sage_acp_protocol::usage::UsageCell;
-use sage_core::sync::lock;
-use sage_domain::harness::OfferedAuthMethod;
+use sage_acp_protocol::usage::{UsageCell, UsageProbeOutcome, UsageSnapshot};
+use sage_domain::harness::ModelOption;
 
-use super::{AdmittedStandardAcpBinding, StandardAcpBindingSource};
-
-const NOTICE_CHARS: usize = 480;
-
-type Recorded = (Option<String>, Vec<OfferedAuthMethod>);
-
-#[derive(Debug, Default)]
-pub struct SignIn(Mutex<Recorded>);
-
-impl SignIn {
-    pub fn record(&self, notice: &str, methods: Vec<OfferedAuthMethod>) {
-        *lock(&self.0) = (Some(notice.chars().take(NOTICE_CHARS).collect()), methods);
-    }
-
-    pub fn recorded(&self) -> Recorded {
-        lock(&self.0).clone()
-    }
-
-    pub fn clear(&self) {
-        *lock(&self.0) = Recorded::default();
-    }
-}
+use super::{AdmittedStandardAcpBinding, SignIn, StandardAcpBindingSource};
 
 pub trait DiscoveredAgent: Copy + Debug + Send + Sync {
     const PENDING: Self;
     const ABSENT: Self;
     const DRIFT: Self;
+    const HAS_USAGE: bool = false;
 
     fn admit(
         executable: &Path,
         version: Option<&str>,
     ) -> Result<Arc<AdmittedStandardAcpBinding>, Self>;
 
-    fn usage_cell(_registration: &DiscoveredRegistration<Self>) -> Option<Arc<UsageCell>> {
+    fn refused_below(self) -> Option<&'static str> {
         None
+    }
+
+    fn models(_: &AdmittedStandardAcpBinding, _probe: bool) -> Option<Vec<ModelOption>> {
+        None
+    }
+
+    fn known_usage(_: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
+        None
+    }
+
+    fn probe_usage(_: &AdmittedStandardAcpBinding) -> UsageProbeOutcome {
+        UsageProbeOutcome::TransientFailure
     }
 }
 
@@ -89,6 +76,25 @@ impl<E: DiscoveredAgent> DiscoveredRegistration<E> {
         self.core.unavailable()
     }
 
+    pub fn refused_below(&self) -> Option<&'static str> {
+        self.unavailable()?.refused_below()
+    }
+
+    pub fn launch_models(&self, probe: bool) -> Option<Vec<ModelOption>> {
+        E::models(&*self.admitted()?, probe)
+    }
+
+    pub fn known_probed_usage(&self) -> Option<UsageSnapshot> {
+        E::known_usage(&*self.admitted()?)
+    }
+
+    pub fn probe_usage_outcome(&self) -> UsageProbeOutcome {
+        self.admitted()
+            .map_or(UsageProbeOutcome::TransientFailure, |binding| {
+                E::probe_usage(&binding)
+            })
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn admitted_for_test(executable: &Path, version: &str) -> Self {
         Self::new(Ok(
@@ -107,6 +113,12 @@ impl<E: DiscoveredAgent> StandardAcpBindingSource for DiscoveredRegistration<E> 
     }
 
     fn usage_cell(&self) -> Option<Arc<UsageCell>> {
-        E::usage_cell(self)
+        E::HAS_USAGE.then(|| {
+            let cell = UsageCell::default();
+            if let Some(snapshot) = self.known_probed_usage() {
+                cell.replace(snapshot);
+            }
+            Arc::new(cell)
+        })
     }
 }

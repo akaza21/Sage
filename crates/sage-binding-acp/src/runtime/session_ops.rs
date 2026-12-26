@@ -9,7 +9,6 @@ use sage_acp_protocol::{
     intent::{
         CapabilitySnapshotV1, ExternalId, ModelId, RewindCapability, offers_prompt_capability,
     },
-    session_config::SessionConfig,
 };
 use sage_core::win32_path::simplified;
 
@@ -18,9 +17,8 @@ use super::super::{
 };
 use super::{
     ActiveSession, PendingRequest, StandardAcpRuntime,
-    config::{DEFAULT_SENTINEL, option_change},
-    config_parse::{all_choices, find_option, parse_session_config, selection},
-    ingress::handshake_error,
+    config::{model_option_choice, option_change},
+    config_parse::parse_session_config,
     map_translation, sending,
 };
 
@@ -38,16 +36,6 @@ pub(super) enum SessionOpen {
     Load {
         external_session_id: ExternalId,
     },
-}
-
-pub(super) fn model_option_choice(
-    config: &SessionConfig,
-    requested: &str,
-) -> Option<(String, bool)> {
-    let option = find_option(&config.config_options, "model")?;
-    let (current, choices) = selection(option)?;
-    (requested != DEFAULT_SENTINEL && all_choices(choices).any(|c| c.value.as_str() == requested))
-        .then(|| (option.id.as_str().to_owned(), current.as_str() == requested))
 }
 
 pub(super) fn negotiate_initialize_capabilities(
@@ -154,9 +142,7 @@ impl StandardAcpRuntime {
                 self.pending_initial_model = None;
                 return self.sign_in_required();
             }
-            accepted => accepted
-                .map_err(handshake_error)
-                .and_then(|id| ExternalId::new("externalSessionId", id).or_frame())?,
+            accepted => ExternalId::new("externalSessionId", accepted?).or_frame()?,
         };
         let result = value.get("result").unwrap_or(&Value::Null);
         let config = parse_session_config(result, None);

@@ -8,11 +8,10 @@ use sage_acp_protocol::{
     intent::{SafeResourceLocation, ToolCategory, UnavailableResourceReason},
 };
 use sage_core::limits::LIMITS;
-use sage_core::text::clip_utf8;
 
 use super::decode::{filled, first_field};
 use super::events::block_text;
-use super::tool_snapshots::{content_block_text, join_bounded_blocks, unwrap_command_envelope};
+use super::tool_snapshots::unwrap_command_envelope;
 use super::{Fields, ResourceMapper};
 
 const COMMAND_KEYS: [&str; 3] = ["command", "CommandLine", "cmd"];
@@ -105,47 +104,4 @@ pub(super) fn web_search_query(update: &Fields) -> Option<&str> {
 fn sanitized_tool_input(text: &str, roots: &[&Path]) -> Option<SafeText<65536>> {
     let shown = sanitize_command_summary_with_roots(text, roots).ok()?;
     SafeText::new("toolInput", filled(shown.as_str())?).ok()
-}
-
-pub(super) fn extract_raw_output_text(value: &Value) -> Option<String> {
-    let max_bytes = LIMITS.wire.frame_bytes as usize;
-    let joined = |blocks: &[Value]| {
-        let text = join_bounded_blocks(blocks.iter().filter_map(content_block_text), max_bytes);
-        (!text.trim().is_empty()).then_some(text)
-    };
-    let written = |text: &&str| !text.trim().is_empty();
-    match value {
-        Value::Null => None,
-        Value::String(text) => Some(text.as_str()).filter(written).map(str::to_owned),
-        Value::Array(items) => joined(items).or_else(|| bounded_json(value, max_bytes)),
-        Value::Object(output) => {
-            if let Some(text) = output.list("content").and_then(|blocks| joined(blocks)) {
-                return Some(text);
-            }
-            let error = output.get("error");
-            let stated = error
-                .and_then(|error| error.as_str().or_else(|| error.text("message")))
-                .filter(written)
-                .or_else(|| {
-                    let keys = [
-                        "output", "result", "text", "message", "summary", "stderr", "stdout",
-                    ];
-                    keys.iter().find_map(|key| output.text(key).filter(written))
-                });
-            if let Some(text) = stated {
-                return Some(text.to_owned());
-            }
-            let structured = output
-                .get("structuredContent")
-                .filter(|value| !value.is_null());
-            bounded_json(structured.unwrap_or(value), max_bytes)
-        }
-        other => bounded_json(other, max_bytes),
-    }
-}
-
-fn bounded_json(value: &Value, max_bytes: usize) -> Option<String> {
-    let raw = value.to_string();
-    let text = filled(&raw).filter(|text| !matches!(*text, "{}" | "[]"))?;
-    Some(clip_utf8(text, max_bytes).to_owned())
 }

@@ -7,8 +7,8 @@ use sage_core::text::clip_utf8;
 
 use super::Fields;
 use super::decode::{filled, first_string};
-use super::tool_input::{extract_raw_output_text, web_search_query};
-use super::tool_snapshots::content_block_text;
+use super::tool_input::web_search_query;
+use super::tool_snapshots::{content_block_text, extract_raw_output_text};
 
 pub(super) fn build_web_search_detail(
     update: &Fields,

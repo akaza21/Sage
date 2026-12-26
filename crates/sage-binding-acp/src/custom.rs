@@ -7,10 +7,9 @@ use sage_acp_core::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_number};
 use sage_domain::harness::HarnessUnavailableReason;
 
 use super::{
-    AdmittedStandardAcpBinding, StandardAcpBindingSource, StandardAcpCandidate,
+    AdmittedStandardAcpBinding, SignIn, StandardAcpBindingSource, StandardAcpCandidate,
     admission::{StandardAcpLaunchExtension, admit_extended},
     custom_executable::check_custom_executable,
-    discovered::SignIn,
     profile::{StandardAcpClientCapabilities, StandardAcpProfile, StandardAcpVersionShape},
 };
 

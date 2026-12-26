@@ -13,12 +13,9 @@ use sage_acp_protocol::{
     lifecycle::{TurnState, TurnTerminalReason},
 };
 
-use super::super::{
-    StandardAcpHandshakeError,
-    translator::{
-        AdapterEvent as StandardEvent, PromptTerminal, ResourceMapper as StandardResourceMapper,
-        usage::build_usage_limit_notice,
-    },
+use super::super::translator::{
+    AdapterEvent as StandardEvent, PromptTerminal, ResourceMapper as StandardResourceMapper,
+    usage::build_usage_limit_notice,
 };
 use super::{
     DeferredPrompt, PendingRequest, StandardAcpRuntime, auth::parse_auth_methods,
@@ -78,9 +75,7 @@ impl StandardAcpRuntime {
     }
 
     fn initialize_response(&mut self, value: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
-        self.handshake
-            .accept_initialize(&value)
-            .map_err(handshake_error)?;
+        self.handshake.accept_initialize(&value)?;
         self.sign_in.methods = parse_auth_methods(&value);
         let (capabilities, supports_additional_directories) =
             negotiate_initialize_capabilities(self.profile, &value)?;
@@ -382,16 +377,6 @@ impl StandardResourceMapper for MapperBridge<'_> {
 
     fn lexical_roots(&self) -> Vec<&std::path::Path> {
         self.0.lexical_roots()
-    }
-}
-
-pub(super) fn handshake_error(error: StandardAcpHandshakeError) -> AdapterRuntimeError {
-    match error {
-        StandardAcpHandshakeError::SignInRequired => AdapterRuntimeError::SignInRequired,
-        StandardAcpHandshakeError::SessionNotFound => AdapterRuntimeError::SessionNotFound,
-        StandardAcpHandshakeError::Frame | StandardAcpHandshakeError::Operation => {
-            AdapterRuntimeError::Frame
-        }
     }
 }
 

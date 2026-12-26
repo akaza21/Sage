@@ -255,3 +255,7 @@ pub(super) fn string<'a>(
 ) -> Result<&'a str, TranslationError> {
     object.text(key).ok_or(TranslationError::MalformedFrame)
 }
+
+pub(super) fn text_bytes<const N: usize>(text: Option<&SafeText<N>>) -> usize {
+    text.map_or(0, |text| text.as_str().len())
+}

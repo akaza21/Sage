@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::profile::StandardAcpProfile;
-use sage_acp_core::{McpAdmission, MessageFields};
+use sage_acp_core::{AdapterRuntimeError, McpAdmission, MessageFields};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -209,4 +209,14 @@ pub enum StandardAcpHandshakeError {
     SignInRequired,
     #[error("standard ACP session was not found")]
     SessionNotFound,
+}
+
+impl From<StandardAcpHandshakeError> for AdapterRuntimeError {
+    fn from(error: StandardAcpHandshakeError) -> Self {
+        match error {
+            StandardAcpHandshakeError::SignInRequired => Self::SignInRequired,
+            StandardAcpHandshakeError::SessionNotFound => Self::SessionNotFound,
+            StandardAcpHandshakeError::Frame | StandardAcpHandshakeError::Operation => Self::Frame,
+        }
+    }
 }

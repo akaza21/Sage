@@ -11,13 +11,23 @@ use sage_acp_protocol::{
 };
 
 use super::config_parse::{
-    MAX_STANDARD_ACP_CONFIG_OPTIONS, build_validated_config, count_model_choices,
+    MAX_STANDARD_ACP_CONFIG_OPTIONS, all_choices, build_validated_config, count_model_choices,
     derive_confirmed_effort, derive_confirmed_model, extract_available_modes, find_option, is_kind,
-    mode_escalation_disallowed, parse_config_options_array,
+    mode_escalation_disallowed, parse_config_options_array, selection,
 };
-use super::{PendingRequest, StandardAcpRuntime, session_ops::model_option_choice, telling};
+use super::{PendingRequest, StandardAcpRuntime, telling};
 
 pub(super) const DEFAULT_SENTINEL: &str = "Default";
+
+pub(super) fn model_option_choice(
+    config: &SessionConfig,
+    requested: &str,
+) -> Option<(String, bool)> {
+    let option = find_option(&config.config_options, "model")?;
+    let (current, choices) = selection(option)?;
+    (requested != DEFAULT_SENTINEL && all_choices(choices).any(|c| c.value.as_str() == requested))
+        .then(|| (option.id.as_str().to_owned(), current.as_str() == requested))
+}
 
 impl StandardAcpRuntime {
     pub(super) fn install_session_config(&mut self, config: SessionConfig) {

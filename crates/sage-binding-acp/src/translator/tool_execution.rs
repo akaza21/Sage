@@ -6,7 +6,7 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::decode::{Locations, lifecycle_for_tool};
+use super::decode::{Locations, lifecycle_for_tool, text_bytes};
 use super::events::item_key;
 use super::tool_classify::is_side_effect_other_tool_name;
 use super::tool_input::{command_cwd, command_exit_code};
@@ -184,10 +184,6 @@ impl StandardAcpTranslator {
             },
         })
     }
-}
-
-pub(super) fn text_bytes<const N: usize>(text: Option<&SafeText<N>>) -> usize {
-    text.map_or(0, |text| text.as_str().len())
 }
 
 fn is_side_effect_other_tool(update: &Fields) -> bool {

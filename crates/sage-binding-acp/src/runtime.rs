@@ -14,7 +14,7 @@ mod session_ops;
 mod steer;
 mod title_read;
 mod turn;
-pub use factory::{StandardAcpBindingSource, StandardAcpRuntimeFactory};
+pub use factory::StandardAcpRuntimeFactory;
 use ids::response_id;
 pub(super) use ids::scoped_permission_id;
 pub(super) use session_list::parse_rfc3339_seconds;
@@ -36,7 +36,7 @@ use sage_acp_protocol::{
 use sage_project::ProjectRootAuthority;
 
 use super::{
-    StandardAcpHandshake, StandardAcpProfile,
+    StandardAcpBindingSource, StandardAcpHandshake, StandardAcpProfile,
     handshake::request_frame,
     translator::{StandardAcpTranslator, StreamCoalescer, TranslationError},
 };

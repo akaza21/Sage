@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use sage_acp_core::{ANTIGRAVITY_MIN_VERSION, ReleaseVersion};
-use sage_acp_protocol::usage::{UsageCell, UsageProbeOutcome, UsageSnapshot};
+use sage_acp_protocol::usage::{UsageProbeOutcome, UsageSnapshot};
 use sage_domain::harness::ModelOption;
 
 use super::{
@@ -30,37 +30,11 @@ pub enum AntigravityAdmissionUnavailable {
 
 pub type AntigravityBindingRegistration = DiscoveredRegistration<AntigravityAdmissionUnavailable>;
 
-impl AntigravityBindingRegistration {
-    pub fn refused_below(&self) -> Option<&'static str> {
-        (self.unavailable() == Some(AntigravityAdmissionUnavailable::VersionUnsupported))
-            .then_some(ANTIGRAVITY_MIN_VERSION)
-    }
-
-    pub fn launch_models(&self, probe: bool) -> Option<Vec<ModelOption>> {
-        let binding = self.admitted()?;
-        if probe {
-            antigravity_probe::models(&binding)
-        } else {
-            antigravity_probe::known_models(&binding)
-        }
-    }
-
-    pub fn known_probed_usage(&self) -> Option<UsageSnapshot> {
-        antigravity_usage::known_usage(&*self.admitted()?)
-    }
-
-    pub fn probe_usage_outcome(&self) -> UsageProbeOutcome {
-        self.admitted()
-            .map_or(UsageProbeOutcome::TransientFailure, |binding| {
-                antigravity_usage::usage_outcome(&binding)
-            })
-    }
-}
-
 impl DiscoveredAgent for AntigravityAdmissionUnavailable {
     const PENDING: Self = Self::DiscoveryPending;
     const ABSENT: Self = Self::Absent;
     const DRIFT: Self = Self::Drift;
+    const HAS_USAGE: bool = true;
 
     fn admit(
         executable: &Path,
@@ -85,12 +59,24 @@ impl DiscoveredAgent for AntigravityAdmissionUnavailable {
             .ok_or(Self::CandidateInvalid)
     }
 
-    fn usage_cell(registration: &AntigravityBindingRegistration) -> Option<Arc<UsageCell>> {
-        let cell = Arc::new(UsageCell::default());
-        if let Some(snapshot) = registration.known_probed_usage() {
-            cell.replace(snapshot);
+    fn refused_below(self) -> Option<&'static str> {
+        (self == Self::VersionUnsupported).then_some(ANTIGRAVITY_MIN_VERSION)
+    }
+
+    fn models(binding: &AdmittedStandardAcpBinding, probe: bool) -> Option<Vec<ModelOption>> {
+        if probe {
+            antigravity_probe::models(binding)
+        } else {
+            antigravity_probe::known_models(binding)
         }
-        Some(cell)
+    }
+
+    fn known_usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
+        antigravity_usage::known_usage(binding)
+    }
+
+    fn probe_usage(binding: &AdmittedStandardAcpBinding) -> UsageProbeOutcome {
+        antigravity_usage::usage_outcome(binding)
     }
 }
 
