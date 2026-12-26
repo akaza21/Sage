@@ -12,8 +12,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_MORE_DATA, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
-    GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    ERROR_MORE_DATA, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, GetLastError,
+    INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IMPERSONATION,
@@ -44,6 +44,29 @@ unsafe extern "system" {
     fn ConnectNamedPipe(pipe: *mut c_void, overlapped: *mut c_void) -> i32;
 }
 
+fn create_pipe(name: &str, flags: u32) -> Result<Pipe, BrowserMcpError> {
+    let security = PipeSecurity::new(&current_user_sid()?)?;
+    let wide = wide(name);
+    // SAFETY: `wide` is NUL-terminated UTF-16 and `security.attributes` points to live SD/ACL buffers.
+    let handle = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            PIPE_ACCESS_DUPLEX | flags,
+            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            2,
+            PIPE_BYTES,
+            PIPE_BYTES,
+            50,
+            &security.attributes,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(BrowserMcpError::Unavailable);
+    }
+    // SAFETY: `handle` is a newly created valid pipe handle with no other owner.
+    Ok(Pipe::new(unsafe { File::from_raw_handle(handle.cast()) }))
+}
+
 pub struct BrowserMcpPipeHost {
     name: String,
     pipe: Pipe,
@@ -52,32 +75,8 @@ pub struct BrowserMcpPipeHost {
 impl BrowserMcpPipeHost {
     pub fn bind() -> Result<Self, BrowserMcpError> {
         let name = format!("{PIPE_PREFIX}{}", uuid::Uuid::new_v4().simple());
-        let security = PipeSecurity::new(&current_user_sid()?)?;
-        let wide = wide(&name);
-        // SAFETY: `wide` is NUL-terminated UTF-16 and `security.attributes` points to live SD/ACL buffers.
-        let handle = unsafe {
-            CreateNamedPipeW(
-                wide.as_ptr(),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                PIPE_TYPE_MESSAGE
-                    | PIPE_READMODE_MESSAGE
-                    | PIPE_NOWAIT
-                    | PIPE_REJECT_REMOTE_CLIENTS,
-                2,
-                PIPE_BYTES,
-                PIPE_BYTES,
-                50,
-                &security.attributes,
-            )
-        };
-        if handle == INVALID_HANDLE_VALUE {
-            return Err(BrowserMcpError::Unavailable);
-        }
-        Ok(Self {
-            name,
-            // SAFETY: `handle` is a newly created valid pipe handle with no other owner.
-            pipe: Pipe::new(unsafe { File::from_raw_handle(handle.cast()) }),
-        })
+        let pipe = create_pipe(&name, FILE_FLAG_FIRST_PIPE_INSTANCE)?;
+        Ok(Self { name, pipe })
     }
 
     pub fn child_environment(
@@ -120,15 +119,13 @@ pub fn run_stdio_helper_if_requested() {
 }
 
 fn run_stdio_helper() -> Result<(), BrowserMcpError> {
-    let name = std::env::var(ENV_PIPE).map_err(|_| BrowserMcpError::Unauthorized)?;
-    let pid = std::env::var(ENV_PID)
-        .map_err(|_| BrowserMcpError::Unauthorized)?
+    let given = |name| std::env::var(name).map_err(|_| BrowserMcpError::Unauthorized);
+    let name = given(ENV_PIPE)?;
+    let pid = given(ENV_PID)?
         .parse::<u32>()
         .map_err(|_| BrowserMcpError::Unauthorized)?;
-    let session = std::env::var(ENV_SESSION).map_err(|_| BrowserMcpError::Unauthorized)?;
-    let token = BrowserMcpToken::from_env_value(
-        std::env::var(ENV_TOKEN).map_err(|_| BrowserMcpError::Unauthorized)?,
-    )?;
+    let session = given(ENV_SESSION)?;
+    let token = BrowserMcpToken::from_env_value(given(ENV_TOKEN)?)?;
     let mut pipe = connect_client(&name, pid, Instant::now() + Duration::from_secs(10))?;
     let probe = pipe
         .file
@@ -139,21 +136,13 @@ fn run_stdio_helper() -> Result<(), BrowserMcpError> {
         let parent = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
         loop {
             if !pipe_alive(&probe) {
-                if !parent.is_null() {
-                    // SAFETY: `parent` was returned by `OpenProcess` above and is closed once before exit.
-                    unsafe { CloseHandle(parent) };
-                }
                 std::process::exit(1);
             }
-            if !parent.is_null() {
-                // SAFETY: `parent` is a valid synchronization handle owned by this thread.
-                if unsafe { WaitForSingleObject(parent, 500) } == WAIT_OBJECT_0 {
-                    // SAFETY: `parent` is closed once before exit.
-                    unsafe { CloseHandle(parent) };
-                    std::process::exit(1);
-                }
-            } else {
+            if parent.is_null() {
                 std::thread::sleep(Duration::from_millis(500));
+            // SAFETY: `parent` is a valid synchronization handle owned by this thread until the process exits.
+            } else if unsafe { WaitForSingleObject(parent, 500) } == WAIT_OBJECT_0 {
+                std::process::exit(1);
             }
         }
     });
@@ -183,25 +172,47 @@ fn pipe_alive(file: &File) -> bool {
 const PIPE_IDLE_MIN_MS: u64 = 10;
 const PIPE_IDLE_MAX_MS: u64 = 200;
 
-fn next_idle_backoff_ms(current_ms: u64) -> u64 {
-    (current_ms.saturating_mul(2)).clamp(PIPE_IDLE_MIN_MS, PIPE_IDLE_MAX_MS)
+struct Idle(u64);
+
+impl Idle {
+    fn wait(&mut self) {
+        std::thread::sleep(Duration::from_millis(self.0));
+        self.0 = (self.0 * 2).min(PIPE_IDLE_MAX_MS);
+    }
+
+    fn reset(&mut self) {
+        self.0 = PIPE_IDLE_MIN_MS;
+    }
 }
 
 struct Pipe {
     file: File,
-    idle_ms: u64,
+    idle: Idle,
 }
 
 impl Pipe {
     fn new(file: File) -> Self {
         Self {
             file,
-            idle_ms: PIPE_IDLE_MIN_MS,
+            idle: Idle(PIPE_IDLE_MIN_MS),
         }
     }
 
     fn raw_handle(&self) -> *mut c_void {
         self.file.as_raw_handle().cast()
+    }
+
+    fn connected(&self) -> Result<bool, BrowserMcpError> {
+        // SAFETY: `self.file` owns a live named-pipe server handle in non-overlapped (`PIPE_NOWAIT`) mode.
+        if unsafe { ConnectNamedPipe(self.raw_handle(), std::ptr::null_mut()) } != 0 {
+            return Ok(true);
+        }
+        // SAFETY: `GetLastError` reads this thread's last Win32 error code with no preconditions.
+        match unsafe { GetLastError() } {
+            ERROR_PIPE_CONNECTED => Ok(true),
+            ERROR_PIPE_LISTENING | ERROR_NO_DATA => Ok(false),
+            _ => Err(BrowserMcpError::Unavailable),
+        }
     }
 }
 
@@ -224,19 +235,17 @@ impl MessagePipe for Pipe {
             // SAFETY: `GetLastError` reads thread-local Win32 error state with no preconditions.
             return match unsafe { GetLastError() } {
                 ERROR_NO_DATA | ERROR_PIPE_LISTENING => {
-                    std::thread::sleep(Duration::from_millis(self.idle_ms));
-                    self.idle_ms = next_idle_backoff_ms(self.idle_ms);
+                    self.idle.wait();
                     Ok(None)
                 }
                 _ => Err(BrowserMcpError::Unavailable),
             };
         }
         if available == 0 {
-            std::thread::sleep(Duration::from_millis(self.idle_ms));
-            self.idle_ms = next_idle_backoff_ms(self.idle_ms);
+            self.idle.wait();
             return Ok(None);
         }
-        self.idle_ms = PIPE_IDLE_MIN_MS;
+        self.idle.reset();
         let pending = if left_in_message > 0 {
             left_in_message as usize
         } else {
@@ -245,11 +254,7 @@ impl MessagePipe for Pipe {
         if pending > maximum {
             return Err(BrowserMcpError::Capacity);
         }
-        let alloc_len = pending
-            .checked_add(1)
-            .ok_or(BrowserMcpError::Capacity)?
-            .min(maximum.checked_add(1).ok_or(BrowserMcpError::Capacity)?);
-        let mut bytes = vec![0_u8; alloc_len];
+        let mut bytes = vec![0_u8; pending + 1];
         let mut read = 0_u32;
         // SAFETY: `self.file` is a live pipe handle; `bytes` and `&mut read` are valid writable buffers.
         if unsafe {
@@ -304,39 +309,24 @@ fn accept(
     session_state: &impl Fn() -> BrowserMcpSessionState,
 ) -> Result<(), BrowserMcpError> {
     let pending_deadline = Instant::now() + Duration::from_secs(30);
-    let mut idle_ms = PIPE_IDLE_MIN_MS;
+    let mut idle = Idle(PIPE_IDLE_MIN_MS);
     loop {
         match session_state() {
-            BrowserMcpSessionState::Pending if Instant::now() < pending_deadline => {
-                std::thread::sleep(Duration::from_millis(idle_ms));
-                idle_ms = next_idle_backoff_ms(idle_ms);
-                continue;
-            }
+            BrowserMcpSessionState::Pending if Instant::now() < pending_deadline => {}
             BrowserMcpSessionState::Pending | BrowserMcpSessionState::Ended => {
                 return Err(BrowserMcpError::Unavailable);
             }
+            BrowserMcpSessionState::Live if pipe.connected()? => return ensure_live(session_state),
             BrowserMcpSessionState::Live => {}
         }
-        // SAFETY: `pipe` owns a live named-pipe server handle in non-overlapped (`PIPE_NOWAIT`) mode.
-        if unsafe { ConnectNamedPipe(pipe.raw_handle(), std::ptr::null_mut()) } != 0 {
-            return (session_state() == BrowserMcpSessionState::Live)
-                .then_some(())
-                .ok_or(BrowserMcpError::Unavailable);
-        }
-        // SAFETY: `GetLastError` reads this thread's last Win32 error code with no preconditions.
-        match unsafe { GetLastError() } {
-            ERROR_PIPE_CONNECTED => {
-                return (session_state() == BrowserMcpSessionState::Live)
-                    .then_some(())
-                    .ok_or(BrowserMcpError::Unavailable);
-            }
-            ERROR_PIPE_LISTENING | ERROR_NO_DATA => {
-                std::thread::sleep(Duration::from_millis(idle_ms));
-                idle_ms = next_idle_backoff_ms(idle_ms);
-            }
-            _ => return Err(BrowserMcpError::Unavailable),
-        }
+        idle.wait();
     }
+}
+
+fn ensure_live(session_state: &impl Fn() -> BrowserMcpSessionState) -> Result<(), BrowserMcpError> {
+    (session_state() == BrowserMcpSessionState::Live)
+        .then_some(())
+        .ok_or(BrowserMcpError::Unavailable)
 }
 
 fn connect_client(

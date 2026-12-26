@@ -29,6 +29,10 @@ pub(super) fn mcp_tool_ok(value: &Value) -> Result<Value, BrowserMcpError> {
     Ok(out)
 }
 
+pub(super) fn tool_error(text: &str) -> Value {
+    json!({"content":[{"type":"text","text":text}],"isError":true})
+}
+
 pub(super) fn call_artifact(
     capability: Option<&dyn ArtifactCapability>,
     params: Value,
@@ -40,9 +44,7 @@ pub(super) fn call_artifact(
         .map_err(|err| CallFailure::InvalidParams(err.to_string()))?;
     match handler.call(&name, arguments) {
         Ok(result) => mcp_tool_ok(&result).map_err(Into::into),
-        Err(ArtifactToolError::InvalidParams(msg)) => {
-            Ok(json!({"content":[{"type":"text","text":msg}],"isError":true}))
-        }
+        Err(ArtifactToolError::InvalidParams(message)) => Ok(tool_error(&message)),
         Err(ArtifactToolError::Capacity(_)) => Err(BrowserMcpError::Capacity.into()),
         Err(ArtifactToolError::Unavailable(_)) => Err(BrowserMcpError::Unavailable.into()),
     }

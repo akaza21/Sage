@@ -263,12 +263,20 @@ fn redact_parameters(input: &str) -> Option<String> {
     Some(safe.join("&"))
 }
 
+pub(crate) fn reorders_text(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 pub(crate) fn safe_page_text(value: &str, limit: usize, multiline: bool) -> String {
     let filtered: String = value
         .chars()
         .filter(|ch| {
             (!ch.is_control() || (multiline && *ch == '\n'))
-                && !matches!(*ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                && !matches!(*ch, '\u{2028}' | '\u{2029}')
+                && !reorders_text(*ch)
         })
         .collect();
     clip_utf8(&filtered, limit).to_owned()

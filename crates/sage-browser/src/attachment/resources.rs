@@ -1,24 +1,22 @@
 use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, Weak,
+    atomic::{AtomicU64, Ordering},
 };
 
-use super::{AttachmentLease, BrowserAttachments};
+use super::{AttachmentLease, BrowserAttachments, LeaseState};
 use crate::error::AttachmentError;
-
-pub(crate) mod developer;
 
 #[derive(Clone)]
 pub struct DiagnosticScope {
-    identity: Arc<AtomicBool>,
-    resources: std::sync::Weak<Resources>,
+    lease: Weak<LeaseState>,
+    resources: Weak<Resources>,
     lane: u64,
     wake: u64,
 }
 
 impl PartialEq for DiagnosticScope {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.identity, &other.identity)
+        Weak::ptr_eq(&self.lease, &other.lease)
             && self.lane == other.lane
             && self.wake == other.wake
     }
@@ -36,7 +34,10 @@ impl DiagnosticScope {
             .state
             .lock()
             .map_err(|_| BrowserFailure::Unavailable)?;
-        if !self.identity.load(Ordering::Acquire)
+        if self
+            .lease
+            .upgrade()
+            .is_none_or(|lease| lease.ended.load(Ordering::Acquire))
             || resources.generation.load(Ordering::Acquire) != self.lane
             || state.wake != self.wake
         {
@@ -56,8 +57,8 @@ type Release = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
 pub(super) struct Resources {
-    generation: std::sync::atomic::AtomicU64,
-    grant_generation: std::sync::atomic::AtomicU64,
+    generation: AtomicU64,
+    grant_generation: AtomicU64,
     state: Mutex<ResourceState>,
 }
 
@@ -68,6 +69,14 @@ struct ResourceState {
     sleep_requested: Option<u64>,
     release: Option<(u64, Release)>,
     diagnostics: Option<(u64, Release)>,
+}
+
+impl ResourceState {
+    fn sleep(&mut self) -> Option<Release> {
+        self.sleep_requested = None;
+        self.wake = self.wake.wrapping_add(1);
+        self.diagnostics.take().map(|(_, release)| release)
+    }
 }
 
 impl AttachmentLease {
@@ -103,7 +112,7 @@ impl AttachmentLease {
     pub fn diagnostic_scope(&self) -> Option<DiagnosticScope> {
         let state = self.resources.state.lock().ok()?;
         Some(DiagnosticScope {
-            identity: self.active.clone(),
+            lease: Arc::downgrade(&self.state),
             resources: Arc::downgrade(&self.resources),
             lane: self.resource_generation(),
             wake: state.wake,
@@ -134,51 +143,25 @@ impl AttachmentLease {
     }
 
     pub(super) fn release_resources(&self) {
-        let generation = self.invalidate_resources();
-        self.release_invalidated_resources(generation);
-    }
-
-    pub(super) fn invalidate_resources(&self) -> u64 {
-        self.resources.generation.fetch_add(1, Ordering::AcqRel)
-    }
-
-    pub(super) fn release_invalidated_resources(&self, generation: u64) {
+        let generation = self.resources.generation.fetch_add(1, Ordering::AcqRel);
         let releases = self.resources.state.lock().ok().map(|mut state| {
             if state.sleep_requested == Some(generation) {
                 state.sleep_requested = None;
             }
-            let release = if state
-                .release
-                .as_ref()
-                .is_some_and(|(owner, _)| *owner == generation)
-            {
-                state.release.take()
-            } else {
-                None
-            };
-            let diagnostics = if state
-                .diagnostics
-                .as_ref()
-                .is_some_and(|(owner, _)| *owner == generation)
-            {
-                state.diagnostics.take()
-            } else {
-                None
-            };
-            (release, diagnostics)
+            let owned = |held: &mut (u64, Release)| held.0 == generation;
+            (
+                state.release.take_if(owned),
+                state.diagnostics.take_if(owned),
+            )
         });
         if let Some((release, diagnostics)) = releases {
-            if let Some((_, release)) = release {
+            for (_, release) in release.into_iter().chain(diagnostics) {
                 release();
-            }
-            if let Some((_, diagnostics)) = diagnostics {
-                diagnostics();
             }
         }
     }
 
     pub fn sleep_diagnostics(&self, generation: Option<u64>) {
-        self.sleep_developer_resources(generation);
         let release = self.resources.state.lock().ok().and_then(|mut state| {
             if generation.is_some_and(|generation| generation != self.resource_generation()) {
                 return None;
@@ -187,9 +170,7 @@ impl AttachmentLease {
                 state.sleep_requested = Some(self.resource_generation());
                 return None;
             }
-            state.sleep_requested = None;
-            state.wake = state.wake.wrapping_add(1);
-            state.diagnostics.take().map(|(_, release)| release)
+            state.sleep()
         });
         if let Some(release) = release {
             release();
@@ -208,9 +189,7 @@ impl Drop for DiagnosticOperation {
             if state.diagnostic_operations == 0
                 && state.sleep_requested == Some(self.resources.generation.load(Ordering::Acquire))
             {
-                state.sleep_requested = None;
-                state.wake = state.wake.wrapping_add(1);
-                state.diagnostics.take().map(|(_, release)| release)
+                state.sleep()
             } else {
                 None
             }
@@ -227,34 +206,22 @@ impl Drop for Resources {
             .state
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, release)) = state.release.take() {
+        for (_, release) in state
+            .release
+            .take()
+            .into_iter()
+            .chain(state.diagnostics.take())
+        {
             release();
-        }
-        if let Some((_, diagnostics)) = state.diagnostics.take() {
-            diagnostics();
         }
     }
 }
 
 impl BrowserAttachments {
     pub fn suspend_tab(&self, label: &str) {
-        if let Ok(entries) = self.entries.lock() {
-            for lease in entries.values().filter(|lease| lease.tab_label == label) {
-                lease.sleep_diagnostics(None);
-            }
-        }
-        if let Ok(entries) = self.agent_entries.lock() {
-            for lease in entries.values().filter(|lease| lease.tab_label == label) {
-                lease.sleep_diagnostics(None);
-            }
-        }
-        if let Ok(pinned) = self.pinned_entries.lock() {
-            for (_, _, _, lease) in pinned
-                .values()
-                .filter(|(_, _, _, lease)| lease.tab_label == label)
-            {
-                lease.sleep_diagnostics(None);
-            }
-        }
+        self.each(
+            |tab| tab.shows(label),
+            |lease| lease.sleep_diagnostics(None),
+        );
     }
 }

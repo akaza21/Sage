@@ -15,12 +15,14 @@ pub enum CredentialDbError {
 
 type CredentialDbResult<T> = Result<T, CredentialDbError>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialRow {
     pub id: String,
     pub origin: String,
     pub username: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialCounts {
     pub total: u32,
     pub matching: u32,
