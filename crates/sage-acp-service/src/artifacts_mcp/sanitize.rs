@@ -26,84 +26,72 @@ pub fn validate_artifact_payload(
     match kind {
         ArtifactKind::Svg => {
             reject_local_file_and_unc_refs("SVG", content)?;
-            reject_unsafe_svg_vectors(content)?;
+            reject_unsafe_svg_vectors(content)
         }
-        ArtifactKind::Html => {
-            reject_local_file_and_unc_refs("HTML", content)?;
-        }
+        ArtifactKind::Html => reject_local_file_and_unc_refs("HTML", content),
         ArtifactKind::Image | ArtifactKind::Audio | ArtifactKind::Video => {
-            reject_local_file_and_unc_refs(kind.as_str(), content)?;
+            reject_local_file_and_unc_refs(kind.as_str(), content)
         }
-        ArtifactKind::Widget => {
-            parse_and_validate_widget(content).map_err(|err| match err {
-                WidgetSpecError::PayloadTooLarge { .. } => {
-                    ArtifactToolError::Capacity(err.to_string())
-                }
-                other => ArtifactToolError::InvalidParams(other.to_string()),
-            })?;
-        }
+        ArtifactKind::Widget => match parse_and_validate_widget(content) {
+            Ok(_) => Ok(()),
+            Err(error @ WidgetSpecError::PayloadTooLarge { .. }) => {
+                Err(ArtifactToolError::Capacity(error.to_string()))
+            }
+            Err(error) => Err(ArtifactToolError::InvalidParams(error.to_string())),
+        },
         ArtifactKind::Markdown | ArtifactKind::Mermaid | ArtifactKind::Csv | ArtifactKind::Code => {
+            Ok(())
         }
     }
-    Ok(())
+}
+
+fn refuse_if(label: &str, checks: &[(bool, &str)]) -> Result<(), ArtifactToolError> {
+    let Some((_, what)) = checks.iter().find(|(found, _)| *found) else {
+        return Ok(());
+    };
+    Err(ArtifactToolError::InvalidParams(format!(
+        "{label} artifact payload rejected: {what} not permitted"
+    )))
 }
 
 fn reject_local_file_and_unc_refs(label: &str, content: &str) -> Result<(), ArtifactToolError> {
     let normalized = normalize_for_uri_scan(content);
-    if contains_file_scheme(&normalized) {
-        return Err(ArtifactToolError::InvalidParams(format!(
-            "{label} artifact payload rejected: local file:// URI is not permitted"
-        )));
-    }
-    if contains_unc_path(content) || contains_unc_path(&normalized) {
-        return Err(ArtifactToolError::InvalidParams(format!(
-            "{label} artifact payload rejected: UNC path is not permitted"
-        )));
-    }
-    if contains_local_drive_attr_ref(&normalized) {
-        return Err(ArtifactToolError::InvalidParams(format!(
-            "{label} artifact payload rejected: local drive path reference is not permitted"
-        )));
-    }
-    Ok(())
+    let unc = contains_unc_path(content) || contains_unc_path(&normalized);
+    refuse_if(
+        label,
+        &[
+            (contains_file_scheme(&normalized), "local file:// URI is"),
+            (unc, "UNC path is"),
+            (
+                contains_local_drive_attr_ref(&normalized),
+                "local drive path reference is",
+            ),
+        ],
+    )
 }
 
 fn reject_unsafe_svg_vectors(content: &str) -> Result<(), ArtifactToolError> {
     let lower = content.to_ascii_lowercase();
     let compact = normalize_for_uri_scan(content);
-    if lower.contains("<script") || compact.contains("<script") {
-        return Err(ArtifactToolError::InvalidParams(
-            "SVG artifact payload rejected: <script> elements are not permitted".into(),
-        ));
-    }
-    if lower.contains("<foreignobject") || compact.contains("<foreignobject") {
-        return Err(ArtifactToolError::InvalidParams(
-            "SVG artifact payload rejected: <foreignObject> elements are not permitted".into(),
-        ));
-    }
-    if compact.contains("javascript:") {
-        return Err(ArtifactToolError::InvalidParams(
-            "SVG artifact payload rejected: javascript: URIs are not permitted".into(),
-        ));
-    }
-    if has_inline_event_handler(&lower) {
-        return Err(ArtifactToolError::InvalidParams(
-            "SVG artifact payload rejected: inline event handlers are not permitted".into(),
-        ));
-    }
-    Ok(())
+    let element = |tag| lower.contains(tag) || compact.contains(tag);
+    refuse_if(
+        "SVG",
+        &[
+            (element("<script"), "<script> elements are"),
+            (element("<foreignobject"), "<foreignObject> elements are"),
+            (compact.contains("javascript:"), "javascript: URIs are"),
+            (
+                has_inline_event_handler(&lower),
+                "inline event handlers are",
+            ),
+        ],
+    )
 }
 
 fn normalize_for_uri_scan(raw: &str) -> String {
     let decoded = decode_basic_entities(raw);
-    let mut out = String::with_capacity(decoded.len());
-    for ch in decoded.chars() {
-        if ch.is_ascii_control() {
-            continue;
-        }
-        out.push(ch.to_ascii_lowercase());
-    }
-    out
+    let shown = decoded.chars().filter(|ch| !ch.is_ascii_control());
+    shown.map(|ch| ch.to_ascii_lowercase()).collect()
 }
 
 fn decode_basic_entities(raw: &str) -> String {
@@ -136,89 +124,48 @@ fn decode_basic_entities(raw: &str) -> String {
 }
 
 fn contains_file_scheme(lower: &str) -> bool {
-    let bytes = lower.as_bytes();
-    let mut i = 0;
-    while i + 5 <= bytes.len() {
-        if &bytes[i..i + 5] == b"file:" {
-            let prev_ok = i == 0
-                || !(bytes[i - 1].is_ascii_alphanumeric()
-                    || matches!(bytes[i - 1], b'_' | b'-' | b'.'));
-            if prev_ok {
-                let after = lower[i + 5..].trim_start();
-                if after.starts_with('/') || after.starts_with('\\') {
-                    return true;
-                }
-            }
-        }
-        i += 1;
-    }
-    false
+    lower.match_indices("file:").any(|(at, scheme)| {
+        let part_of_word = lower[..at].ends_with(|before: char| {
+            before.is_ascii_alphanumeric() || matches!(before, '_' | '-' | '.')
+        });
+        let after = lower[at + scheme.len()..].trim_start();
+        !part_of_word && after.starts_with(['/', '\\'])
+    })
 }
 
 fn contains_unc_path(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    for i in 0..bytes.len().saturating_sub(2) {
-        if bytes[i] == b'\\' && bytes[i + 1] == b'\\' {
-            let next = bytes[i + 2];
-            if next.is_ascii_alphanumeric() || matches!(next, b'?' | b'.' | b'_') {
-                return true;
-            }
-        }
-    }
-    false
+    text.as_bytes().windows(3).any(|bytes| {
+        bytes.starts_with(br"\\")
+            && (bytes[2].is_ascii_alphanumeric() || matches!(bytes[2], b'?' | b'.' | b'_'))
+    })
 }
 
 fn contains_local_drive_attr_ref(lower: &str) -> bool {
-    const ATTR_PREFIXES: &[&str] = &[
-        "href=\"",
-        "href='",
-        "src=\"",
-        "src='",
-        "xlink:href=\"",
-        "xlink:href='",
-        "url(",
-    ];
-    for prefix in ATTR_PREFIXES {
-        let mut rest = lower;
-        while let Some(pos) = rest.find(prefix) {
-            let after = rest[pos + prefix.len()..]
-                .trim_start_matches(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\''));
-            let b = after.as_bytes();
-            if b.len() >= 3
-                && b[0].is_ascii_alphabetic()
-                && b[1] == b':'
-                && matches!(b[2], b'\\' | b'/')
-            {
-                return true;
-            }
-            rest = &rest[pos + prefix.len()..];
-        }
-    }
-    false
+    let is_drive = |value: &str| {
+        let value =
+            value.trim_start_matches(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\''));
+        matches!(value.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+    };
+    ["href=\"", "href='", "src=\"", "src='", "url("]
+        .iter()
+        .any(|prefix| {
+            lower
+                .match_indices(prefix)
+                .any(|(at, prefix)| is_drive(&lower[at + prefix.len()..]))
+        })
 }
 
 fn has_inline_event_handler(lower: &str) -> bool {
-    let bytes = lower.as_bytes();
-    let mut i = 0;
-    while i + 4 < bytes.len() {
-        let boundary = i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'/';
-        if boundary
-            && bytes[i] == b'o'
-            && bytes[i + 1] == b'n'
-            && bytes[i + 2].is_ascii_alphabetic()
-        {
-            let mut j = i + 3;
-            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
-                j += 1;
-            }
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if j < bytes.len() && bytes[j] == b'=' {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
+    lower.match_indices("on").any(|(at, _)| {
+        let starts_attribute = at == 0
+            || lower[..at].ends_with(|before: char| before.is_ascii_whitespace() || before == '/');
+        let name = &lower[at + 2..];
+        let after = name.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        starts_attribute
+            && at + 4 < lower.len()
+            && after.len() < name.len()
+            && after
+                .trim_start_matches(|c: char| c.is_ascii_whitespace())
+                .starts_with('=')
+    })
 }

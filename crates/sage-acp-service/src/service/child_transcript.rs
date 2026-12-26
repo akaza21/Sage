@@ -1,5 +1,4 @@
 use sage_acp_core::NativeRead;
-use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
 use sage_acp_store::{
     ChildTranscriptScope, ChildTranscriptStoreError, load_earlier_snapshot, load_snapshot,
@@ -34,13 +33,12 @@ impl AcpService {
         scope: ChildTranscriptScope,
     ) -> Result<ChildTranscriptRead, ChildTranscriptReadError> {
         let (capabilities_json, binding_id, running) =
-            match probe_child_transcript(&self.database, &scope) {
-                Ok(probe) => probe,
-                Err(ChildTranscriptStoreError::Projection(_)) => {
-                    return Err(ChildTranscriptReadError::RecoveryRequired);
+            probe_child_transcript(&self.database, &scope).map_err(|error| match error {
+                ChildTranscriptStoreError::Projection(_) => {
+                    ChildTranscriptReadError::RecoveryRequired
                 }
-                Err(error) => return Err(error.into()),
-            };
+                error => error.into(),
+            })?;
         let native = observed_protocol(capabilities_json)?;
         let stored = stores_children(binding_id);
         if !running {
@@ -68,51 +66,39 @@ impl AcpService {
                     false,
                 )
             });
-        let snapshot = answer.map(|paged| ChildTranscriptSnapshot {
+        let paged = match answer {
+            Ok(paged) => paged,
+            Err(NativeReadError::TooLarge) => return Ok(ChildTranscriptRead::TooLarge),
+            Err(error) => {
+                return load_snapshot(&self.database, &scope)?
+                    .map(ChildTranscriptRead::Current)
+                    .ok_or(match error {
+                        NativeReadError::Rejected => ChildTranscriptReadError::Rejected,
+                        NativeReadError::Unavailable => ChildTranscriptReadError::Unavailable,
+                        _ => ChildTranscriptReadError::RecoveryRequired,
+                    });
+            }
+        };
+        let snapshot = ChildTranscriptSnapshot {
             child_thread_id: scope.child_thread_id.clone(),
             parent_thread_id: scope.parent_thread_id.clone(),
             turns: paged.turns,
             retention_limited: false,
-        });
-        match snapshot {
-            Ok(snapshot) if !snapshot.within_bounds() => Ok(ChildTranscriptRead::TooLarge),
-            Ok(snapshot) => {
-                match persist_snapshot(
-                    &self.database,
-                    &scope,
-                    &snapshot,
-                    sage_core::time::now_millis(),
-                ) {
-                    Ok(Some(projection_revision)) => {
-                        let _ = self
-                            .publisher
-                            .publish_committed(ProjectionChangedV1::for_owner(
-                                &scope.owner,
-                                projection_revision,
-                            ));
-                    }
-                    Ok(None) => {}
-                    Err(ChildTranscriptStoreError::Capacity) => {
-                        return Ok(ChildTranscriptRead::TooLarge);
-                    }
-                    Err(ChildTranscriptStoreError::Stale) => {
-                        return Err(ChildTranscriptReadError::Stale);
-                    }
-                    Err(error) => return Err(ChildTranscriptReadError::Store(error)),
-                }
-                let merged = load_snapshot(&self.database, &scope)?
-                    .ok_or(ChildTranscriptReadError::RecoveryRequired)?;
-                Ok(ChildTranscriptRead::Current(merged))
-            }
-            Err(NativeReadError::TooLarge) => Ok(ChildTranscriptRead::TooLarge),
-            Err(error) => load_snapshot(&self.database, &scope)?
-                .map(ChildTranscriptRead::Current)
-                .ok_or(match error {
-                    NativeReadError::Rejected => ChildTranscriptReadError::Rejected,
-                    NativeReadError::Unavailable => ChildTranscriptReadError::Unavailable,
-                    _ => ChildTranscriptReadError::RecoveryRequired,
-                }),
+        };
+        if !snapshot.within_bounds() {
+            return Ok(ChildTranscriptRead::TooLarge);
         }
+        let now = sage_core::time::now_millis();
+        match persist_snapshot(&self.database, &scope, &snapshot, now) {
+            Ok(Some(revision)) => self.publish(&scope.owner, revision),
+            Ok(None) => {}
+            Err(ChildTranscriptStoreError::Capacity) => return Ok(ChildTranscriptRead::TooLarge),
+            Err(ChildTranscriptStoreError::Stale) => return Err(ChildTranscriptReadError::Stale),
+            Err(error) => return Err(error.into()),
+        }
+        load_snapshot(&self.database, &scope)?
+            .map(ChildTranscriptRead::Current)
+            .ok_or(ChildTranscriptReadError::RecoveryRequired)
     }
 }
 

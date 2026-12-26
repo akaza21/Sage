@@ -260,8 +260,6 @@ impl Lane<'_> {
             &self.codex_recovery,
             Arc::clone(&active),
             self.host.clone(),
-            #[cfg(any(debug_assertions, feature = "diagnostics"))]
-            Arc::clone(&self.codex_runtime_identity),
         );
         if self.runtime.publish_start(&abort.owner).is_err() {
             let recovery = PendingCodexRecovery::Runner {
@@ -273,21 +271,6 @@ impl Lane<'_> {
                 recovery,
                 "started runtime was not published",
             ));
-        }
-        #[cfg(any(debug_assertions, feature = "diagnostics"))]
-        if let Some(tree_control) = runner.control() {
-            let _ = self.codex_runtime_identity.publish(
-                &abort.owner,
-                super::super::runtime_identity::AdmittedEntrypointInput {
-                    path: &spec.artifact.canonical_absolute_path,
-                    sha256: spec.artifact.sha256,
-                    bytes: spec.artifact.byte_len,
-                    kind: spec.artifact.entrypoint_kind,
-                    version: &prepared.harness_version,
-                    binding_digest: &abort.binding_digest,
-                },
-                &tree_control,
-            );
         }
         #[cfg(windows)]
         if let Some(guard) = prepared.browser_mcp_guard.as_mut() {

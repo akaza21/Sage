@@ -45,17 +45,12 @@ pub(super) fn observe_runner(
     recovery: &Arc<std::sync::Mutex<Option<PendingCodexRecovery>>>,
     active: Arc<std::sync::Mutex<Option<ActiveCodexOperation>>>,
     host: Option<Arc<dyn AcpHost>>,
-    #[cfg(any(debug_assertions, feature = "diagnostics"))] identity: Arc<
-        crate::service::runtime_identity::CodexRuntimeIdentityLedger,
-    >,
 ) {
     let slot: Weak<RuntimeSlot> = Arc::downgrade(slot);
     let weak_runner = Arc::downgrade(runner);
     let recovery = Arc::downgrade(recovery);
     let owner = owner.clone();
     runner.observe_exit_once(move |exit| {
-        #[cfg(any(debug_assertions, feature = "diagnostics"))]
-        identity.clear_exact(&owner);
         let preview_retired = retire_preview(host.as_ref(), &owner);
         if exit == LiveRunnerExit::Failed || !preview_retired {
             let recovered = slot

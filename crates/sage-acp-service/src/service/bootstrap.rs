@@ -97,8 +97,6 @@ impl AcpService {
             codex_shared_hosts: Arc::default(),
             live_trees: sage_acp_core::TreeCapacityPool::live(),
             quota_changed: Arc::default(),
-            #[cfg(any(debug_assertions, feature = "diagnostics"))]
-            codex_runtime_identity: Arc::new(super::CodexRuntimeIdentityLedger::new()),
         };
         let recorder = service.session_config_recorder();
         let snapshot = service.session_config_snapshot_recorder();

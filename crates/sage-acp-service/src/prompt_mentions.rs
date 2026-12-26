@@ -2,7 +2,7 @@ use sage_acp_core::path_is_secret;
 use sage_core::limits::prompt_files::FILE_BYTES;
 use sage_workspace::{
     RootIdentity, Workspace, decode_text_bytes,
-    ignore_rules::{FolderChain, IgnoreRules, RuleFiles, global_excludes_path},
+    ignore_rules::{IgnoreRules, RuleFiles, global_excludes_path},
     leaf_identity, open_workspace_text_file,
     search::handle_contract_relative,
     validate_contract_path,
@@ -148,30 +148,18 @@ fn read_text(file: File, cap: usize) -> Option<String> {
     decode_text_bytes(bytes).ok()
 }
 
-fn honoured(rules: &IgnoreRules) -> Result<(), &'static str> {
-    if rules.every_source_honoured() {
-        Ok(())
-    } else {
-        Err("Attachment ignore rules could not be applied in full.")
-    }
-}
-
-fn scope(parent: &Path) -> Result<(&Path, IgnoreRules, FolderChain, bool), &'static str> {
+fn file_is_excluded(path: &Path) -> Option<bool> {
+    let parent = path.parent()?;
     let root = parent
         .ancestors()
         .find(|p| p.join(".git").exists())
         .unwrap_or(parent);
     let rules = IgnoreRules::load(root, true, global_excludes_path().as_deref());
-    let relative_parent = relative(root, parent)?;
-    let (chain, ignored) = rules.chain_for(&relative_parent, RuleFiles::probe(parent));
-    honoured(&rules)?;
-    Ok((root, rules, chain, ignored))
-}
-
-fn file_is_excluded(path: &Path) -> Result<bool, &'static str> {
-    let parent = path.parent().ok_or("Cannot attach a filesystem root.")?;
-    let (root, rules, chain, ignored) = scope(parent)?;
-    Ok(ignored || always_skipped(path) || rules.is_ignored(&chain, &relative(root, path)?, false))
+    let (chain, ignored) = rules.chain_for(&relative(root, parent)?, RuleFiles::probe(parent));
+    if !rules.every_source_honoured() {
+        return None;
+    }
+    Some(ignored || always_skipped(path) || rules.is_ignored(&chain, &relative(root, path)?, false))
 }
 
 fn always_skipped(path: &Path) -> bool {
@@ -179,18 +167,9 @@ fn always_skipped(path: &Path) -> bool {
         .any(|c| matches!(c.as_os_str().to_str(), Some(".git" | "node_modules")))
 }
 
-fn relative(root: &Path, path: &Path) -> Result<String, &'static str> {
-    let value = path
-        .strip_prefix(root)
-        .map_err(|_| "Attachment left its selected root.")?
-        .to_str()
-        .ok_or("Attachment path is not UTF-8.")?;
+fn relative(root: &Path, path: &Path) -> Option<String> {
+    let value = path.strip_prefix(root).ok()?.to_str()?;
     #[cfg(windows)]
     let value = value.replace('\\', "/");
-    #[cfg(not(windows))]
-    let value = value.to_owned();
-    if value.len() > 4096 {
-        return Err("Attachment path exceeds 4096 bytes.");
-    }
-    Ok(value)
+    (value.len() <= 4096).then(|| value.to_owned())
 }

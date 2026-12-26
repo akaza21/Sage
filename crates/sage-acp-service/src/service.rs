@@ -55,8 +55,6 @@ mod project_switch;
 pub use child_transcript::{ChildTranscriptRead, ChildTranscriptReadError};
 pub use native_import::{ImportLister, ImportedHistory, ListedSessions};
 pub(crate) mod registry;
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
-pub(crate) mod runtime_identity;
 mod runtime_slot;
 mod session_config;
 pub use session_config::QueueError;
@@ -93,8 +91,6 @@ pub use configuration::ServiceHostConfig;
 use intent_snapshot::load_intent_snapshot;
 
 use page_bytes::PageBytes;
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
-use runtime_identity::CodexRuntimeIdentityLedger;
 use runtime_slot::RuntimeSlot;
 
 pub struct AcpService {
@@ -129,8 +125,6 @@ pub struct AcpService {
     codex_shared_hosts: Arc<codex_live::CodexSharedHostPool>,
     live_trees: Arc<sage_acp_core::TreeCapacityPool>,
     quota_changed: usage::QuotaChangedSlot,
-    #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    codex_runtime_identity: Arc<CodexRuntimeIdentityLedger>,
 }
 
 impl AcpService {

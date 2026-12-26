@@ -105,14 +105,7 @@ fn terminal_args(
 ) -> Vec<OsString> {
     let fixed = binding.profile().fixed_args;
     let mut args = Vec::new();
-    let repeats_fixed = !fixed.is_empty()
-        && method.terminal_args.len() >= fixed.len()
-        && method
-            .terminal_args
-            .iter()
-            .zip(fixed.iter())
-            .all(|(left, right)| left == right);
-    if !repeats_fixed {
+    if !method.terminal_args.iter().take(fixed.len()).eq(fixed) {
         args.extend(fixed.iter().map(OsString::from));
     }
     args.extend(binding.extension().args.iter().map(OsString::from));

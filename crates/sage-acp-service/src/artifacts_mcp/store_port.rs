@@ -76,38 +76,45 @@ impl StoreArtifactsPort {
                 now_ms,
             })
             .map_err(map_store_error)?;
-        self.resolve_annotations(&args.artifact_id, args.resolved_annotation_ids, now_ms)?;
-        let record = self.latest(&args.artifact_id)?;
-        self.notify(ArtifactChange::Saved {
-            artifact_id: record.summary.id.clone(),
-            version: record.summary.version,
-        });
-        Ok(saved_artifact(record))
-    }
-
-    fn resolve_annotations(
-        &self,
-        artifact_id: &str,
-        ids: Option<Vec<String>>,
-        now_ms: i64,
-    ) -> Result<(), ArtifactToolError> {
-        let Some(ids) = ids else {
-            return Ok(());
-        };
-        for annotation_id in ids.into_iter().take(MAX_ANNOTATIONS_PER_ARTIFACT) {
+        let resolved = args.resolved_annotation_ids.unwrap_or_default();
+        for annotation_id in resolved.iter().take(MAX_ANNOTATIONS_PER_ARTIFACT) {
             self.store
                 .set_annotation_resolved(
                     &self.project_id,
                     &self.chat_id,
-                    artifact_id,
-                    &annotation_id,
+                    &args.artifact_id,
+                    annotation_id,
                     true,
                     now_ms,
                 )
                 .map_err(map_store_error)?;
         }
-        Ok(())
+        Ok(self.saved(self.latest(&args.artifact_id)?))
     }
+
+    fn saved(&self, record: ArtifactRecord) -> SavedArtifact {
+        let summary = record.summary;
+        self.notify(ArtifactChange::Saved {
+            artifact_id: summary.id.clone(),
+            version: summary.version,
+        });
+        SavedArtifact {
+            artifact_id: summary.id.clone(),
+            id: summary.id,
+            version: summary.version,
+            title: summary.title,
+            kind: summary.kind,
+            language: summary.language,
+            summary: summary.summary,
+            file_path: summary.file_path,
+            unresolved_annotation_count: summary.unresolved_annotation_count,
+            updated_at: summary.updated_at,
+        }
+    }
+}
+
+fn given(text: Option<&String>) -> Option<&str> {
+    text.map(|text| text.trim()).filter(|text| !text.is_empty())
 }
 
 impl ArtifactsMcpPort for StoreArtifactsPort {
@@ -117,20 +124,9 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
     ) -> Result<SavedArtifact, ArtifactToolError> {
         let kind = ArtifactKind::parse(&args.kind).map_err(map_store_error)?;
         validate_artifact_payload(kind, &args.content)?;
-        let id = match args
-            .artifact_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(explicit) => explicit.to_owned(),
-            None => uuid::Uuid::new_v4().to_string(),
-        };
-        let summary = args
-            .summary
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        let id = given(args.artifact_id.as_ref())
+            .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
+        let summary = given(args.summary.as_ref())
             .unwrap_or(args.title.trim())
             .to_owned();
         let record = self
@@ -149,11 +145,7 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
                 now_ms: now_millis(),
             })
             .map_err(map_store_error)?;
-        self.notify(ArtifactChange::Saved {
-            artifact_id: record.summary.id.clone(),
-            version: record.summary.version,
-        });
-        Ok(saved_artifact(record))
+        Ok(self.saved(record))
     }
 
     fn update_artifact(
@@ -232,52 +224,32 @@ impl ArtifactCapability for StoreArtifactsPort {
     }
 }
 
-fn saved_artifact(record: ArtifactRecord) -> SavedArtifact {
-    SavedArtifact {
-        artifact_id: record.summary.id.clone(),
-        id: record.summary.id,
-        version: record.summary.version,
-        title: record.summary.title,
-        kind: record.summary.kind,
-        language: record.summary.language,
-        summary: record.summary.summary,
-        file_path: record.summary.file_path,
-        unresolved_annotation_count: record.summary.unresolved_annotation_count,
-        updated_at: record.summary.updated_at,
-    }
-}
-
 fn apply_patch(
     current: &str,
     find: Option<&str>,
     replace: Option<&str>,
     append: Option<&str>,
 ) -> Result<String, ArtifactToolError> {
-    let has_find = find.is_some();
-    let has_append = append.is_some_and(|text| !text.is_empty());
-    if !has_find && !has_append {
-        return Err(ArtifactToolError::InvalidParams(
-            "sage_patch_artifact requires either 'find'+'replace' or non-empty 'append'".into(),
+    let invalid = |message: &str| ArtifactToolError::InvalidParams(message.into());
+    let append = append.filter(|text| !text.is_empty());
+    if find.is_none() && append.is_none() {
+        return Err(invalid(
+            "sage_patch_artifact requires either 'find'+'replace' or non-empty 'append'",
         ));
     }
     let mut content = current.to_owned();
     if let Some(needle) = find {
         if needle.is_empty() {
-            return Err(ArtifactToolError::InvalidParams(
-                "'find' must not be empty".into(),
-            ));
+            return Err(invalid("'find' must not be empty"));
         }
-        let replacement = replace.ok_or_else(|| {
-            ArtifactToolError::InvalidParams("'replace' is required when 'find' is provided".into())
-        })?;
+        let replacement =
+            replace.ok_or_else(|| invalid("'replace' is required when 'find' is provided"))?;
         let pos = content.find(needle).ok_or_else(|| {
-            ArtifactToolError::InvalidParams(
-                "exact 'find' text was not found in the latest artifact version".into(),
-            )
+            invalid("exact 'find' text was not found in the latest artifact version")
         })?;
         content.replace_range(pos..pos + needle.len(), replacement);
     }
-    if let Some(extra) = append.filter(|text| !text.is_empty()) {
+    if let Some(extra) = append {
         if !content.is_empty() && !content.ends_with('\n') && !extra.starts_with('\n') {
             content.push('\n');
         }
