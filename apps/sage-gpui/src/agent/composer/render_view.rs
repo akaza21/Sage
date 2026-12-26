@@ -137,6 +137,9 @@ impl Render for ComposerView {
         let has_images = attachments.iter().any(|a| a.image_bytes.is_some());
         let composed = compose_prompt(draft.trim(), &attachments, &chips);
         let (vm, send_ok) = can_dispatch_composer(s, &chat_key, loaded, &composed, has_images);
+        let has_content = !composed.trim().is_empty() || has_images;
+        let busy_send_name = (active_turn && has_content)
+            .then(|| self.busy_send_name(s, &chat_key, draft.trim(), &composed, cx));
         let h_name = cur_h.map_or("Harness", |h| h.name.as_str());
         let (model_name, effort_label) =
             format_model_parts(models, sel_model.as_deref(), sel_effort);
@@ -178,7 +181,8 @@ impl Render for ComposerView {
                 dictating,
                 dictate_label: with_keys("Dictate", &ToggleDictation, cx),
                 draft_text: &draft,
-                has_content: !composed.trim().is_empty() || has_images,
+                has_content,
+                busy_send_name,
                 send_ok,
                 disabled_reason: vm.disabled_reason,
                 harness_status: (!matches!(

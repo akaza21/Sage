@@ -14,6 +14,7 @@ pub(super) struct PillProps<'a> {
     pub dictate_label: SharedString,
     pub draft_text: &'a str,
     pub has_content: bool,
+    pub busy_send_name: Option<&'static str>,
     pub send_ok: bool,
     pub disabled_reason: Option<String>,
     pub harness_status: Option<String>,

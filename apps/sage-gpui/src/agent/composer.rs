@@ -6,6 +6,7 @@ mod attachment_io;
 mod attachments;
 mod branch_menu;
 mod branch_ops;
+mod busy_send;
 mod carried_summary;
 mod citation_chips;
 mod citation_popover;

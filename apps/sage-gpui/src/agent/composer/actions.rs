@@ -243,18 +243,6 @@ impl ComposerView {
         }
     }
 
-    fn answers_open_question(&self, raw: &str, cx: &mut Context<Self>) -> bool {
-        let state = self.state.read(cx);
-        let only_text = resolve_slot_chat_id(state, self.slot).is_some_and(|chat| {
-            state.attachments_for(&chat).is_empty() && state.context_chips_for(&chat).is_empty()
-        });
-        only_text
-            && !raw.starts_with('/')
-            && (self.pane)
-                .update(cx, |pane, cx| pane.answer_question_with(raw, cx))
-                .unwrap_or(false)
-    }
-
     pub(super) fn refuses_access_change(&self, cx: &mut Context<Self>) -> bool {
         let s = self.state.read(cx);
         let busy = resolve_slot_chat_id(s, self.slot).is_some_and(|chat| s.is_chat_busy(&chat));

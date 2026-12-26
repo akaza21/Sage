@@ -1178,6 +1178,13 @@ rl.on('line', (line) => {{
     if (mode.startsWith('busy')) {{
       if (mode === 'busy_command') spawn(process.execPath, ['-e', `setInterval(() => fs.writeFileSync(process.argv[1], ''), 20)`, path.join(root, 'command_runs')], {{ stdio: 'ignore' }});
       send({{ method: 'item/agentMessage/delta', params: {{ threadId: tid, turnId, itemId: `msg-${{n}}`, delta: 'half an answer' }} }});
+      if (mode === 'busy_until_ok') {{
+        const ends = setInterval(() => {{
+          if (fs.readFileSync(modePath, 'utf8').trim() !== 'ok') return;
+          clearInterval(ends);
+          send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+        }}, 20);
+      }}
       return;
     }}
     const command = {{ id: 'ping', type: 'commandExecution', command: 'ping', status: 'inProgress', processId: '7' }};
@@ -2368,6 +2375,33 @@ fn a_stop_while_the_agent_starts_again_leaves_nothing_running() {
 }
 
 #[gpui::test]
+fn a_waiting_message_goes_out_however_the_chat_learns_that_the_answer_ended(
+    cx: &mut TestAppContext,
+) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    codex.set_mode("busy_until_ok");
+    send(&rt, &project, &chat, "look around");
+    wait_while("the answer started", || {
+        let turn = latest_turn(&rt, &project, &chat);
+        turn.state.is_terminal() || turn.items.as_slice().len() < 2
+    });
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let (state, vcx) = show_chat(cx, rt.clone(), page);
+    state.update(vcx, |s, cx| {
+        assert!(s.queue_prompt(&chat, "/next".into(), cx));
+    });
+    codex.set_mode("ok");
+    let page = codex.wait_turn_complete(&rt, &project, &chat, 2);
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.queued_prompts_for(&chat).len(), 1);
+        s.apply_chat_page_update(&project, &chat, page, false, cx);
+    });
+    settle_while(vcx, "the message went out", || codex.sent_turns().len() < 3);
+}
+
+#[gpui::test]
 fn a_message_typed_right_after_stop_is_not_added_to_the_stopped_answer(cx: &mut TestAppContext) {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
@@ -3121,6 +3155,72 @@ fn a_question_codex_asks_while_it_works_is_answered_during_the_turn_or_ends_with
         assert!(targets().is_empty());
         let working = !latest_turn(&rt, &project, &chat).state.is_terminal();
         assert!(working, "Codex works on");
+    }
+}
+
+#[gpui::test]
+fn the_button_says_whether_the_agent_reads_the_message_now_or_later(cx: &mut TestAppContext) {
+    for (mode, reads_now, text, says) in [
+        ("busy", true, "hi", "Send: now, while the agent works"),
+        ("busy", true, "/hi", "Queue: sends after the agent's answer"),
+        ("busy", true, "/plan", "Run: a command of Sage, at once"),
+        ("busy", true, "/model", "Run: a command of Sage, at once"),
+        ("busy", false, "hi", "Queue: sends after the agent's answer"),
+        ("asks", true, "hi", "Send: declines the open request first"),
+        (
+            "asks",
+            false,
+            "hi",
+            "Queue: declines the open request, then sends after the agent's answer",
+        ),
+        ("asks_question", true, "hi", "Send: answers the question"),
+        (
+            "asks_secret",
+            true,
+            "hi",
+            "Send: declines the open request first",
+        ),
+    ] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let mut page = if mode == "busy" {
+            let (project, chat) = codex.chat_with_one_turn(&rt);
+            let prompt = codex_prompt(&project, &chat, Some("high"), "look around");
+            codex.half_answered(&rt, &project, &chat, prompt)
+        } else {
+            let (project, chat) = codex.chat_that_is_asked(&rt, mode);
+            rt.load_chat_page(&project, &chat).unwrap()
+        };
+        let chat = page.chat_id.as_str().to_owned();
+        let mut sessions = page.sessions.as_slice().to_vec();
+        for session in &mut sessions {
+            session.capabilities.active_turn_steer = reads_now;
+        }
+        page.sessions = BoundedVec::new("sessions", sessions).unwrap();
+        let (state, vcx) = show_chat(cx, rt.clone(), page);
+        state.update(vcx, |s, cx| s.select_chat(chat.clone(), cx));
+        settle(vcx);
+        vcx.simulate_input(text);
+        settle(vcx);
+        assert!(
+            vcx.debug_bounds(says).is_some(),
+            "{mode} {reads_now} {text}"
+        );
+        let sent = if reads_now {
+            "Sent message to chat."
+        } else {
+            "Queued message for active chat."
+        };
+        let declined = if mode == "busy" {
+            ""
+        } else {
+            " The open request is declined."
+        };
+        state.update(vcx, |s, cx| {
+            assert!(s.queue_comment(&chat, "a comment".into(), "message", cx));
+            let notice = s.toasts.last().map(|toast| toast.message.to_string());
+            assert_eq!(notice, Some(format!("{sent}{declined}")), "{mode}");
+        });
     }
 }
 
