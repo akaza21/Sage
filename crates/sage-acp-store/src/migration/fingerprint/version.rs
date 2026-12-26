@@ -2,7 +2,7 @@ use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
-use super::super::{limits::exists, schema_upgrade::LATEST_VERSION};
+use super::super::{exists, schema_upgrade::LATEST_VERSION};
 use super::{MAX_COLUMNS, MAX_SCHEMA_OBJECTS, limit};
 
 /// Admit Sage's INTEGER rowid alias before MAX or the classifier's ordered

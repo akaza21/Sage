@@ -22,7 +22,7 @@ pub(crate) mod tool_result_fold;
 pub(crate) mod v18_backup;
 
 use sage_core::files::sync_parent;
-use sage_db::error::SqliteResultExt;
+use sage_db::{error::SqliteResultExt, query::Query};
 
 use std::{fs, path::Path};
 
@@ -281,6 +281,11 @@ pub(crate) fn invalid<T>(message: &str) -> AppResult<T> {
 
 pub(crate) fn limit<T>(message: &str) -> AppResult<T> {
     Err(AppError::ResourceLimit(message.into()))
+}
+
+/// Whether a `SELECT` finds a row.
+pub(super) fn exists(connection: &Connection, rows: &str) -> AppResult<bool> {
+    connection.one(&format!("SELECT EXISTS({rows})"), [], |row| row.get(0))
 }
 
 #[cfg(test)]

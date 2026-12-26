@@ -5,11 +5,7 @@ use sage_db::error::SqliteResultExt;
 
 use sage_core::error::{AppError, AppResult};
 
-use super::super::{
-    limits::{self, exists},
-    paths::MigrationPaths,
-    probe,
-};
+use super::super::{exists, limits, paths::MigrationPaths, probe};
 use super::{
     open_read_only,
     version::{reject_newer_history, reject_version},

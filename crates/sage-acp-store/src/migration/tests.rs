@@ -573,38 +573,36 @@ fn legacy_row_limits_accept_the_exact_count_and_reject_one_more() {
         .unwrap();
     let check = |limits: LegacyLimits| limits::preflight(&connection, &limits);
     let (metadata, payload) = check(LEGACY_LIMITS).unwrap();
-    let mut cases: Vec<(String, i64, Box<dyn Fn(&mut LegacyLimits, i64)>)> = vec![
-        (
-            "metadata".into(),
-            metadata,
-            Box::new(|limits, limit| limits.session_metadata_bytes = limit),
-        ),
-        (
-            "payload".into(),
-            payload,
-            Box::new(|limits, limit| limits.payload_bytes = limit),
-        ),
+    let mut exact = LEGACY_LIMITS;
+    exact.session_metadata_bytes = metadata;
+    exact.payload_bytes = payload;
+    for bound in &mut exact.tables {
+        bound.rows = 1;
+        bound.rows_per_owner = 1;
+    }
+    check(exact).unwrap();
+    let mut too_small = vec![
+        LegacyLimits {
+            session_metadata_bytes: metadata - 1,
+            ..exact
+        },
+        LegacyLimits {
+            payload_bytes: payload - 1,
+            ..exact
+        },
     ];
-    for (index, bound) in LEGACY_LIMITS.tables.iter().enumerate() {
-        cases.push((
-            bound.table.into(),
-            1,
-            Box::new(move |limits, limit| limits.tables[index].rows = limit),
-        ));
+    for index in 0..exact.tables.len() {
+        let mut limits = exact;
+        limits.tables[index].rows = 0;
+        too_small.push(limits);
         if index > 0 {
-            cases.push((
-                format!("{} of one owner", bound.table),
-                1,
-                Box::new(move |limits, limit| limits.tables[index].rows_per_owner = limit),
-            ));
+            limits = exact;
+            limits.tables[index].rows_per_owner = 0;
+            too_small.push(limits);
         }
     }
-    for (name, exact, set) in cases {
-        for (limit, accepted) in [(exact, true), (exact - 1, false)] {
-            let mut limits = LEGACY_LIMITS;
-            set(&mut limits, limit);
-            assert_eq!(check(limits).is_ok(), accepted, "{name} <= {limit}");
-        }
+    for limits in too_small {
+        assert!(check(limits).is_err());
     }
 }
 

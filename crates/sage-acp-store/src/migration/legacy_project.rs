@@ -6,7 +6,7 @@ use sage_db::{error::SqliteResultExt, query::Query};
 use sage_project::conservative_overlap_key;
 use sage_workspace::validate_contract_path;
 
-use super::{invalid, limit, limits::exists};
+use super::{exists, invalid, limit};
 use crate::persisted_limits::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES};
 
 const PROJECT_BYTES: i64 = 2 * 1024 * 1024;

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use self::roots::{MigratedResourceSpellings, canonical_migrated_path, canonical_or_recorded_root};
-use super::{invalid, limits::exists};
+use super::{exists, invalid};
 
 pub(crate) mod roots;
 

@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use sage_core::error::AppResult;
 use sage_db::{error::SqliteResultExt, query::Query};
 
-use super::{fingerprint::SchemaClass, invalid, limit, paths::with_suffix};
+use super::{exists, fingerprint::SchemaClass, invalid, limit, paths::with_suffix};
 
 pub(super) const ITEM_BYTES: usize = 262_144;
 pub(super) const ITEMS_PER_TURN: usize = 256;
@@ -173,10 +173,6 @@ fn check_rows(connection: &Connection, bound: &RowLimit) -> AppResult<()> {
         ));
     }
     Ok(())
-}
-
-pub(super) fn exists(connection: &Connection, rows: &str) -> AppResult<bool> {
-    connection.one(&format!("SELECT EXISTS({rows})"), [], |row| row.get(0))
 }
 
 pub(super) fn verify_file_envelope(live: &Path) -> AppResult<()> {
