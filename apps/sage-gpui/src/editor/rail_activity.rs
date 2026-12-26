@@ -70,9 +70,7 @@ pub(crate) fn move_side_bar_label(state: &WorkbenchState) -> &'static str {
 
 pub(super) fn render_activity_bar(
     open_view: Option<EditorRailTab>,
-    problems_open: bool,
     change_count: usize,
-    problem_count: usize,
     width: f32,
     palette: SagePalette,
     cx: &mut Context<EditorRail>,
@@ -103,19 +101,6 @@ pub(super) fn render_activity_bar(
                     button.child(change_badge(change_count, palette))
                 })
         }))
-        .child(
-            bar_button(
-                "editor-rail-problems",
-                AssetIcon::CircleAlert,
-                "Problems",
-                problems_open,
-                palette,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_problems(cx)))
-            .when(problem_count > 0, |b| {
-                b.child(change_badge(problem_count, palette))
-            }),
-        )
         .child(div().flex_1())
         .child(
             bar_button(

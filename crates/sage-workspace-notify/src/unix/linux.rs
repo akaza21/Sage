@@ -200,11 +200,6 @@ fn add_subdir_tree(
     rel: &str,
     skip: SkipFolder,
 ) -> (Truncation, Vec<String>) {
-    let mut segments = rel
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .enumerate()
-        .peekable();
     let Ok(mut current) = OpenOptions::new()
         .read(true)
         .custom_flags(FOLDER_FLAGS)
@@ -212,7 +207,7 @@ fn add_subdir_tree(
     else {
         return (Truncation::None, Vec::new());
     };
-    while let Some((index, seg)) = segments.next() {
+    for (index, seg) in rel.split('/').filter(|s| !s.is_empty()).enumerate() {
         if skip(index == 0, OsStr::new(seg)) {
             return (Truncation::None, Vec::new());
         }

@@ -19,9 +19,9 @@ use super::EditorView;
 use super::file_options::indent_label;
 use super::git_rules::{can_sync, is_conflicted, is_staged, is_unstaged, is_untracked};
 use super::rail::EditorRail;
-use super::rail::rail_problems::workspace_diagnostic_counts;
 use super::rail_activity::render_lsp_status_pill;
 use super::rail_git_agent_marks::{agent_look, thread_working_here};
+use crate::terminal::problems::workspace_diagnostic_counts;
 
 /// Returns at most `limit` tracked modified, staged, or conflicted files for the
 /// Editor Welcome `"Modified files"` list — strictly excluding untracked files.
@@ -183,7 +183,8 @@ pub(super) fn render_status_bar(
                             diag_counts.errors, diag_counts.warnings
                         ))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.rail.update(cx, |rail, cx| rail.show_problems(cx));
+                            this.terminal_dock
+                                .update(cx, |dock, cx| dock.show_problems(cx));
                         }))
                         .child(Icon::new(IconName::CircleX).size(px(12.5)).text_color(
                             if diag_counts.errors > 0 {

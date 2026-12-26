@@ -12,8 +12,10 @@ use sage_lsp::{
     CancelHandle, DiagnosticSource, DocumentChange, LspActivationMode as Mode,
     LspError::{self, *},
     LspEvent, LspManager, LspManagerConfig, MAX_LIVE_LSP_SERVERS, ServerId as Srv, ServerOverride,
-    canonical_uri_str_key, path_to_uri, path_to_uri_in_roots, uri_to_path, uri_to_path_in_roots,
+    canonical_uri_str_key, path_to_uri, uri_to_path,
 };
+#[cfg(windows)]
+use sage_lsp::{path_to_uri_in_roots, uri_to_path_in_roots};
 use serde_json::Value;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -349,8 +351,6 @@ async fn contract_transport_frame_caps_and_uri_security() {
     for u in [
         "file://evil-host/share/x.ts",
         "file://192.168.1.5/share/x.ts",
-        "file:////server/share/x.ts",
-        "file:///%5C%5Cserver%5Cshare%5Cx.ts",
     ] {
         assert!(uri_to_path(&u.parse().unwrap()).is_err(), "{u}");
     }
@@ -359,6 +359,12 @@ async fn contract_transport_frame_caps_and_uri_security() {
 
     #[cfg(windows)]
     {
+        for u in [
+            "file:////server/share/x.ts",
+            "file:///%5C%5Cserver%5Cshare%5Cx.ts",
+        ] {
+            assert!(uri_to_path(&u.parse().unwrap()).is_err(), "{u}");
+        }
         let wsl = PathBuf::from(r"\\wsl.localhost\Ubuntu\home\me\proj");
         let (wf, r) = (wsl.join(r"src\main.rs"), [wsl.as_path()]);
         assert!(path_to_uri(&wf).is_err());
@@ -385,20 +391,30 @@ async fn contract_stop_restart_race_and_hung_channel_reap() {
     let mut rx = c.0.subscribe();
     c.file("slow_shutdown.rs", "fn main() {}\n");
 
-    // LSP-13: Stop slow-shutdown server then immediately Start replacement; new server must survive.
+    // LSP-13: Stop slow-shutdown server then immediately Start replacement; new server must survive
+    // and ServerStopped must still be emitted before the replacement ServerStarted.
     c.ens(&c.1, Mode::OnDemand, true).await.unwrap();
     let pid1 = c.pid0().await;
+    while rx.try_recv().is_ok() {}
     let (s, a) = tokio::join!(c.0.stop_server(&c.1, RA), c.ens(&c.1, Mode::OnDemand, true));
     let _ = (s.unwrap(), a.unwrap());
     let live = c.0.live_servers().await;
     assert_eq!((live.len(), live[0].pid != Some(pid1)), (1, true));
     wait_pid_dead(pid1);
+    let mut events = Vec::new();
     while let Ok(ev) = rx.try_recv() {
-        assert!(
-            !matches!(ev, LspEvent::ServerStopped { .. }),
-            "stale slow stop"
-        );
+        events.push(ev);
     }
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                LspEvent::ServerStopped { .. },
+                LspEvent::ServerStarted { .. }
+            ]
+        ),
+        "expected ServerStopped before replacement ServerStarted, got {events:?}"
+    );
 
     // 5060712389: Hung server stops reading stdin; filling outbound channel must not hang stop_server.
     c.0.stop_server(&c.1, RA).await.unwrap();

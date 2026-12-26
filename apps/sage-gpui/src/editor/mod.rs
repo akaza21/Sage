@@ -39,6 +39,7 @@ mod frame;
 pub mod git_rules;
 pub mod image_tab;
 pub(crate) mod line_comment;
+mod live_views;
 mod marks_lane;
 mod menu_commands;
 mod original_request;
@@ -115,6 +116,7 @@ use crate::popover::BoundsCell;
 use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, TabLanding, WorkbenchState, editor_tab_id};
 use crate::terminal::TerminalDock;
+use crate::terminal::problems::{ProblemsEvent, apply_problem_jump};
 
 pub(crate) use self::active_code::ActiveCode;
 use self::close_question::ClosingTabs;
@@ -238,6 +240,10 @@ impl EditorView {
                     .update(cx, |s, cx| s.open_diff_tab(resource.clone(), cx));
             }
         });
+        let problems_sub = cx.subscribe(&terminal_dock, |this, _, ev: &ProblemsEvent, cx| {
+            let jump = apply_problem_jump(&this.state, ev, cx);
+            this.jump_to_match(jump, cx);
+        });
         let bounds_sub = cx.observe_window_bounds(window, |this, w, cx| {
             this.keep_one_side_open(w, cx);
             cx.notify();
@@ -282,7 +288,7 @@ impl EditorView {
             drag_rail_width: None,
             drag_panel_height: None,
             side_bar_click: None,
-            _subs: vec![state_sub, rail_sub, bounds_sub],
+            _subs: vec![state_sub, rail_sub, problems_sub, bounds_sub],
         }
     }
 

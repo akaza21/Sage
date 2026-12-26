@@ -51,6 +51,8 @@ pub(super) struct GitRailState {
     pub(super) open_parts: HashSet<(String, RepositoryPart)>,
     pub(super) was_visible: bool,
     pub(super) last_stashes_key: Option<(String, u64)>,
+    pub(super) loading_stash: Option<(String, u64)>,
+    pub(super) failed_stash: Option<((String, u64), std::time::Instant)>,
     pub(super) last_worktrees_key: Option<(String, u64)>,
     pub(super) stash_lists: HashMap<String, StashList>,
     pub(super) agent_marks: AgentMarks,
@@ -117,6 +119,8 @@ impl GitRailState {
             open_parts: HashSet::new(),
             was_visible: false,
             last_stashes_key: None,
+            loading_stash: None,
+            failed_stash: None,
             last_worktrees_key: None,
             stash_lists: HashMap::new(),
             agent_marks: AgentMarks::default(),
@@ -164,7 +168,7 @@ impl GitRailState {
         self.agent_marks = AgentMarks::default();
         self.stash_read = None;
         self.was_visible = false;
-        self.last_stashes_key = None;
+        (self.last_stashes_key, self.loading_stash, self.failed_stash) = (None, None, None);
         self.last_worktrees_key = None;
     }
 
@@ -244,7 +248,7 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         self.close_questions();
-        self.last_stashes_key = None;
+        (self.last_stashes_key, self.failed_stash) = (None, None);
         self.last_worktrees_key = None;
         let st = state.read(cx);
         if let Some(pid) = st.active_project.as_ref().map(|p| p.id.clone()) {

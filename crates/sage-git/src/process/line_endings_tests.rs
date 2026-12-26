@@ -82,7 +82,9 @@ fn global_fsmonitor_true_is_adopted_when_repo_leaves_it_unset_and_daemon_is_runn
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "seed"]);
 
+    #[cfg(windows)]
     struct StopDaemon<'a>(&'a Path);
+    #[cfg(windows)]
     impl Drop for StopDaemon<'_> {
         fn drop(&mut self) {
             let _ = std::process::Command::new("git")

@@ -92,7 +92,9 @@ fn long_paths_past_16kib_keep_numstat_filter() {
 
 #[test]
 fn boolean_fsmonitor_true_is_admitted_while_command_strings_are_forced_false() {
+    #[cfg(windows)]
     struct StopDaemon<'a>(&'a std::path::Path);
+    #[cfg(windows)]
     impl Drop for StopDaemon<'_> {
         fn drop(&mut self) {
             let _ = std::process::Command::new("git")

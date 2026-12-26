@@ -14,7 +14,7 @@ use super::vt_keys::{
     encode_keystroke_with_mode, is_copy_shortcut, is_find_shortcut, is_only_shift,
     is_paste_shortcut, line_breaks_as_enter, wrap_bracketed_paste,
 };
-use super::{OutputCommand, TerminalCommand, TerminalDock, ViewportGeometry};
+use super::{BottomPanelTab, OutputCommand, TerminalCommand, TerminalDock, ViewportGeometry};
 use crate::shell::ToggleTerminal;
 
 impl TerminalDock {
@@ -45,9 +45,11 @@ impl TerminalDock {
     }
 
     pub(crate) fn run_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.active_panel_tab = BottomPanelTab::Terminal;
+        self.output_feed = None;
         self.state
             .update(cx, |state, cx| state.open_terminal_surface(cx));
-        self.output_feed = None;
+        self.sync_problems_active(cx);
         if self.active_tab().is_some_and(|tab| !tab.ended) {
             self.paste_text(text, cx);
             self.write_to_program(b"\r".to_vec(), cx);

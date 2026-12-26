@@ -1,7 +1,7 @@
 use std::{
-    fs::{self, File},
+    fs,
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui::{
@@ -367,24 +367,36 @@ fn shortcut_write_failure_rolls_back_and_pending_shortcut_flushes_on_quit(cx: &m
         b != st.read_with(v, |it, _| it.palette().is_dark)
     };
     assert!(toggles("secondary-shift-l", &mut vcx));
-    // Hold SQLite's `WAL_WRITE_LOCK` byte (120) on `settings.db-shm` so `set_keyboard_shortcuts` fails with `SQLITE_BUSY`.
+    // Hold SQLite's write lock via a 2nd connection so `set_keyboard_shortcuts` fails with `SQLITE_BUSY`.
     let mut rx = fail_rt.subscribe();
-    let shm_lock = lock_sqlite_wal_write(&fail_dir.join("profile/settings.db-shm"));
+    let lock_conn =
+        sage_db::rusqlite::Connection::open(fail_dir.join("profile/settings.db")).unwrap();
+    lock_conn
+        .execute_batch("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE;")
+        .unwrap();
     click(&mut vcx, TID);
     assert!(vcx.debug_bounds("record-shortcut").is_some());
     vcx.simulate_keystrokes("secondary-b");
     vcx.simulate_keystrokes("enter");
-    vcx.run_until_parked();
-    drop(shm_lock);
-    assert!(fail_rt.settings().keyboard_shortcuts().unwrap().is_empty());
-    while let Ok(ev) = rx.try_recv() {
-        st.update(&mut vcx, |s, cx| s.handle_backend_event(ev, cx));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut toast = false;
+    while Instant::now() < deadline {
+        vcx.run_until_parked();
+        while let Ok(ev) = rx.try_recv() {
+            st.update(&mut vcx, |s, cx| s.handle_backend_event(ev, cx));
+        }
+        toast = st.read_with(&vcx, |s, _| {
+            s.toasts
+                .iter()
+                .any(|t| t.is_error && t.message.contains("shortcut was not saved"))
+        });
+        if toast {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
-    let toast = st.read_with(&vcx, |s, _| {
-        s.toasts
-            .iter()
-            .any(|t| t.is_error && t.message.contains("shortcut was not saved"))
-    });
+    drop(lock_conn);
+    assert!(fail_rt.settings().keyboard_shortcuts().unwrap().is_empty());
     assert!(toast);
     assert!(!toggles("secondary-b", &mut vcx) && toggles("secondary-shift-l", &mut vcx));
     drop(vcx);
@@ -403,32 +415,4 @@ fn shortcut_write_failure_rolls_back_and_pending_shortcut_flushes_on_quit(cx: &m
         .keyboard_shortcuts()
         .unwrap();
     assert!(ks.contains_key("view-toggle-dark-light-theme"));
-}
-
-#[cfg(windows)]
-fn lock_sqlite_wal_write(shm_path: &std::path::Path) -> File {
-    use std::os::windows::io::AsRawHandle as _;
-    #[repr(C)]
-    struct Overlapped(usize, usize, u32, u32, isize);
-    unsafe extern "system" {
-        fn LockFileEx(f: isize, flags: u32, res: u32, lo: u32, hi: u32, ov: *mut Overlapped)
-        -> i32;
-    }
-    let mut o = File::options();
-    o.read(true).write(true);
-    let file = o.open(shm_path).unwrap();
-    let mut ov = Overlapped(0, 0, 120, 0, 0);
-    // SAFETY: `file` is an open Win32 file handle and `ov` targets SQLite's 1-byte WAL_WRITE_LOCK at offset 120.
-    let ok = unsafe { LockFileEx(file.as_raw_handle() as isize, 3, 0, 1, 0, &mut ov) };
-    assert_ne!(ok, 0, "failed to acquire SQLite WAL_WRITE_LOCK byte");
-    file
-}
-
-#[cfg(not(windows))]
-fn lock_sqlite_wal_write(shm_path: &std::path::Path) -> File {
-    let mut o = File::options();
-    o.read(true).write(true);
-    let file = o.open(shm_path).unwrap();
-    file.lock().unwrap();
-    file
 }

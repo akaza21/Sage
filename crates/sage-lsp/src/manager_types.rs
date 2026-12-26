@@ -58,7 +58,6 @@ pub(crate) async fn finish_stopped_entry(
     events_tx: &broadcast::Sender<LspEvent>,
 ) {
     entry.crash_watcher.abort();
-    entry.client.shutdown().await;
     entry.diag_forwarder.abort();
     let _ = (&mut entry.diag_forwarder).await;
     let superseded = {
@@ -67,11 +66,11 @@ pub(crate) async fn finish_stopped_entry(
             .get(&key)
             .is_some_and(|cur| !std::sync::Arc::ptr_eq(&cur.client, &entry.client))
     };
-    if superseded {
-        return;
+    if !superseded {
+        cleanup_entry_state(&key, &entry, diagnostics, explicitly_started);
+        let _ = events_tx.send(LspEvent::ServerStopped { key });
     }
-    cleanup_entry_state(&key, &entry, diagnostics, explicitly_started);
-    let _ = events_tx.send(LspEvent::ServerStopped { key });
+    entry.client.shutdown().await;
 }
 
 pub(crate) async fn finish_crashed_entry(
@@ -88,7 +87,6 @@ pub(crate) async fn finish_crashed_entry(
     }
     entry.diag_forwarder.abort();
     let _ = (&mut entry.diag_forwarder).await;
-    entry.client.reap_after_crash().await;
     let superseded = {
         let st = state.lock().await;
         st.servers
@@ -106,6 +104,7 @@ pub(crate) async fn finish_crashed_entry(
     if !superseded {
         let _ = events_tx.send(LspEvent::ServerStopped { key });
     }
+    entry.client.reap_after_crash().await;
 }
 
 fn cleanup_entry_state(

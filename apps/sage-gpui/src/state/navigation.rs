@@ -1,12 +1,10 @@
 //! Chat navigation, Back/Forward history, cross-project selection, 2-chat split reducer,
 //! and Done/Undo archive transitions.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use gpui::{App, Context, Entity, EntityId};
-use sage_core::sync::lock;
+use gpui::{App, Context, Entity};
 use sage_domain::resource::ResourceRef;
 use sage_repo_state::RefreshReason;
 
@@ -290,8 +288,7 @@ impl WorkbenchState {
         let Some(undo) = self.undo_archive.take() else {
             return;
         };
-        let entity_id = cx.entity_id();
-        let restore_gen = next_archive_restore_gen(entity_id);
+        let restore_gen = self.next_archive_restore_gen();
         let switch_gen = self.project_switch_gen;
         let started_during_switch = self.runtime.has_project_switch_in_flight();
         let rt = self.runtime.clone();
@@ -304,7 +301,7 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
-                if current_archive_restore_gen(entity_id) != restore_gen {
+                if state.current_archive_restore_gen() != restore_gen {
                     return;
                 }
                 match res {
@@ -367,24 +364,14 @@ impl WorkbenchState {
             self.async_refresh.quota_toast_id = Some(id);
         }
     }
-}
 
-static ARCHIVE_RESTORE_GENS: std::sync::LazyLock<Mutex<HashMap<EntityId, u64>>> =
-    std::sync::LazyLock::new(Mutex::default);
-
-fn next_archive_restore_gen(entity_id: EntityId) -> u64 {
-    let mut gens = lock(&ARCHIVE_RESTORE_GENS);
-    if gens.len() >= 64 && !gens.contains_key(&entity_id) {
-        gens.clear();
+    fn next_archive_restore_gen(&mut self) -> u64 {
+        self.async_refresh.archive_restore_gen =
+            self.async_refresh.archive_restore_gen.wrapping_add(1);
+        self.async_refresh.archive_restore_gen
     }
-    let next = gens.get(&entity_id).copied().unwrap_or(0).wrapping_add(1);
-    gens.insert(entity_id, next);
-    next
-}
 
-fn current_archive_restore_gen(entity_id: EntityId) -> u64 {
-    lock(&ARCHIVE_RESTORE_GENS)
-        .get(&entity_id)
-        .copied()
-        .unwrap_or(0)
+    fn current_archive_restore_gen(&self) -> u64 {
+        self.async_refresh.archive_restore_gen
+    }
 }

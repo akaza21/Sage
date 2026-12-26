@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     Action, AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement as _, ParentElement as _, Stateful, Styled as _, Window,
-    div, px, relative,
+    FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, Stateful,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::h_flex;
 use gpui_component::input::{Textarea, TextareaState};
@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_git::command_log;
 
-use super::TerminalDock;
+use super::{BottomPanelTab, TerminalDock};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::{SegmentSize, panel_icon_button, segment_pill, words};
 
@@ -50,14 +50,13 @@ impl TerminalDock {
     }
 
     pub(super) fn output_on_top(&self) -> bool {
-        self.output_feed.is_some()
+        self.active_panel_tab == BottomPanelTab::Output
     }
 
     pub(super) fn panel_focus_handle(&self, cx: &App) -> FocusHandle {
-        if self.output_on_top() {
-            self.output.focus_handle(cx)
-        } else {
-            self.focus_handle.clone()
+        match self.active_panel_tab {
+            BottomPanelTab::Output => self.output.focus_handle(cx),
+            BottomPanelTab::Problems | BottomPanelTab::Terminal => self.focus_handle.clone(),
         }
     }
 
@@ -68,6 +67,8 @@ impl TerminalDock {
     }
 
     fn show_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_panel_tab = BottomPanelTab::Output;
+        self.sync_problems_active(cx);
         self.state
             .update(cx, |state, cx| state.show_editor_panel(cx));
         let mut commands = command_log::subscribe();
@@ -112,11 +113,17 @@ fn fill(
 }
 
 pub(super) fn render_panel_tabs(
-    on_top: bool,
+    active_tab: BottomPanelTab,
+    problem_count: usize,
     palette: SagePalette,
     cx: &mut Context<TerminalDock>,
 ) -> Div {
     let tab = |tab: Stateful<Div>| tab.h(px(24.0)).px(px(10.0)).text_size(px(13.0));
+    let badge_text = if problem_count > 99 {
+        "99+".to_owned()
+    } else {
+        problem_count.to_string()
+    };
     h_flex()
         .flex_shrink_0()
         .gap(px(4.0))
@@ -125,7 +132,7 @@ pub(super) fn render_panel_tabs(
                 "panel-tab-output",
                 "Output",
                 None,
-                on_top,
+                active_tab == BottomPanelTab::Output,
                 SegmentSize::Regular,
                 palette,
                 cx.listener(|dock, _, window, cx| dock.show_output(window, cx)),
@@ -134,17 +141,41 @@ pub(super) fn render_panel_tabs(
         )
         .child(
             tab(segment_pill(
+                "panel-tab-problems",
+                "Problems",
+                None,
+                active_tab == BottomPanelTab::Problems,
+                SegmentSize::Regular,
+                palette,
+                cx.listener(|dock, _, _, cx| dock.show_problems(cx)),
+            ))
+            .debug_selector(|| "panel-tab-problems".to_owned())
+            .when(problem_count > 0, |el| {
+                el.child(
+                    div()
+                        .min_w(px(16.0))
+                        .h(px(16.0))
+                        .px(px(4.0))
+                        .rounded_full()
+                        .bg(palette.accent)
+                        .text_color(palette.text_inverse)
+                        .text_size(px(10.0))
+                        .line_height(px(16.0))
+                        .text_center()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(badge_text),
+                )
+            }),
+        )
+        .child(
+            tab(segment_pill(
                 "panel-tab-terminal",
                 "Terminal",
                 None,
-                !on_top,
+                active_tab == BottomPanelTab::Terminal,
                 SegmentSize::Regular,
                 palette,
-                cx.listener(|dock, _, _, cx| {
-                    dock.output_feed = None;
-                    dock.pending_focus = true;
-                    cx.notify();
-                }),
+                cx.listener(|dock, _, _, cx| dock.show_terminal(cx)),
             ))
             .debug_selector(|| "panel-tab-terminal".to_owned()),
         )

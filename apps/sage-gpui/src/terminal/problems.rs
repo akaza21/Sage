@@ -1,4 +1,4 @@
-//! Virtualized Problems rail tab (`uniform_list`, capped at `MAX_PROBLEMS_ROWS = 500`),
+//! Virtualized Problems panel (`uniform_list`, capped at `MAX_PROBLEMS_ROWS = 500`),
 //! severity/scope filters, and click-to-jump into `EditorView`.
 
 use std::ops::Range;
@@ -15,12 +15,10 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_lsp::{DiagnosticCounts, canonical_uri_key, path_to_uri_in_roots};
 
-use crate::editor::active_code::{workspace_root_for_resource, workspace_roots_for_state};
-use crate::editor::rail_rows::{notice_text, pane_header};
 use crate::editor::rail_search_model::SearchJumpTarget;
 use crate::editor::symbols::lsp_bridge::{ProblemRow, build_problem_rows, spawn_lsp_watcher};
 use crate::runtime::{LspRuntime, MAX_GIT_CHANGES, ProblemScopeFilter, ProblemSeverityFilter};
-use crate::state::{EditorRailTab, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{panel_icon_button, words};
 
@@ -33,14 +31,15 @@ pub(crate) enum ProblemsEvent {
     },
 }
 
-pub(in crate::editor) fn workspace_diagnostic_counts(state: &WorkbenchState) -> DiagnosticCounts {
+pub(crate) fn workspace_diagnostic_counts(state: &WorkbenchState) -> DiagnosticCounts {
     let Some(pid) = state.active_project.as_ref().map(|p| p.id.as_str()) else {
         return DiagnosticCounts {
             revision: state.runtime.lsp().diagnostics().revision(),
             ..Default::default()
         };
     };
-    let roots: Vec<_> = workspace_roots_for_state(state, pid)
+    let roots: Vec<_> = state
+        .workspace_roots(pid)
         .into_iter()
         .map(|(_, path)| path)
         .collect();
@@ -51,12 +50,12 @@ pub(in crate::editor) fn workspace_diagnostic_counts(state: &WorkbenchState) -> 
     state.runtime.lsp().cached_workspace_counts(&roots)
 }
 
-pub(super) fn problem_badge_count(st: &WorkbenchState) -> usize {
+pub(crate) fn problem_badge_count(st: &WorkbenchState) -> usize {
     let c = workspace_diagnostic_counts(st);
     c.errors.saturating_add(c.warnings).min(MAX_GIT_CHANGES)
 }
 
-pub(super) fn apply_problem_jump(
+pub(crate) fn apply_problem_jump(
     st: &Entity<WorkbenchState>,
     ev: &ProblemsEvent,
     cx: &mut gpui::App,
@@ -86,11 +85,10 @@ type ProblemsSig = (
     ProblemScopeFilter,
 );
 
-pub(in crate::editor) struct ProblemsPanel {
+pub(crate) struct ProblemsPanel {
     state: Entity<WorkbenchState>,
-    pub(super) open: bool,
+    is_active: bool,
     dirty: bool,
-    last_rail_tab: EditorRailTab,
     severity: ProblemSeverityFilter,
     scope: ProblemScopeFilter,
     rows: Vec<ProblemRow>,
@@ -103,14 +101,10 @@ impl EventEmitter<ProblemsEvent> for ProblemsPanel {}
 
 impl ProblemsPanel {
     fn is_visible(&self, st: &WorkbenchState) -> bool {
-        self.open && !st.sidebar_collapsed && st.window_mode == WorkbenchWindowMode::Editor
+        self.is_active && st.terminal_open && st.window_mode == WorkbenchWindowMode::Editor
     }
 
-    pub(super) fn new(
-        state: Entity<WorkbenchState>,
-        last_rail_tab: EditorRailTab,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(crate) fn new(state: Entity<WorkbenchState>, cx: &mut Context<Self>) -> Self {
         let rt = state.read(cx).runtime.clone();
         let lsp_watcher = spawn_lsp_watcher(rt, cx, |p, _, _, _, cx| {
             if !p.is_visible(p.state.read(cx)) {
@@ -122,9 +116,8 @@ impl ProblemsPanel {
         });
         Self {
             state,
-            open: false,
+            is_active: false,
             dirty: false,
-            last_rail_tab,
             severity: ProblemSeverityFilter::All,
             scope: ProblemScopeFilter::Workspace,
             rows: Vec::new(),
@@ -140,30 +133,18 @@ impl ProblemsPanel {
         }
     }
 
-    pub(super) fn sync_rail_tab(&mut self, rail_tab: EditorRailTab) {
-        if rail_tab != self.last_rail_tab {
-            self.last_rail_tab = rail_tab;
-            self.open = false;
-        }
-    }
-
-    pub(super) fn set_open(&mut self, toggle: bool, cx: &mut Context<Self>) {
-        let collapse = toggle && self.open && !self.state.read(cx).sidebar_collapsed;
-        self.state.update(cx, |st, cx| {
-            st.sidebar_collapsed = collapse;
+    pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        let changed = std::mem::replace(&mut self.is_active, active) != active;
+        if active && (self.refresh(cx) || changed) {
             cx.notify();
-        });
-        if !collapse {
-            self.open = true;
-            self.refresh(cx);
         }
     }
 
-    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
         let st = self.state.read(cx);
         if !self.is_visible(st) {
             self.dirty = true;
-            return;
+            return false;
         }
         let was_dirty = std::mem::take(&mut self.dirty);
         let pid = st.active_project.as_ref().map(|p| p.id.clone());
@@ -176,7 +157,7 @@ impl ProblemsPanel {
             self.scope,
         );
         if !was_dirty && self.last_sig == sig {
-            return;
+            return false;
         }
         self.last_sig = sig;
         self.rows = build_problem_rows(
@@ -186,6 +167,7 @@ impl ProblemsPanel {
             self.severity,
             self.scope,
         );
+        true
     }
 
     fn render_row(&self, idx: usize, pal: SagePalette, cx: &mut Context<Self>) -> AnyElement {
@@ -306,7 +288,12 @@ impl Render for ProblemsPanel {
         let pal = self.state.read(cx).palette();
         let (sev, scope) = (self.severity, self.scope);
         let body = if self.rows.is_empty() {
-            notice_text("No problems detected.".into(), pal.text_muted)
+            div()
+                .p_3()
+                .text_xs()
+                .text_color(pal.text_muted)
+                .child("No problems detected.")
+                .into_any_element()
         } else {
             let rows = cx.processor(move |this, range: Range<usize>, _, cx| {
                 range
@@ -318,7 +305,7 @@ impl Render for ProblemsPanel {
                 .flex_1()
                 .min_h_0()
                 .child(
-                    uniform_list("rail-problems-rows", self.rows.len(), rows)
+                    uniform_list("problems-rows", self.rows.len(), rows)
                         .size_full()
                         .track_scroll(&self.scroll),
                 )
@@ -363,23 +350,15 @@ impl Render for ProblemsPanel {
             .child(
                 h_flex()
                     .px(px(8.0))
-                    .pt(px(6.0))
-                    .pb(px(4.0))
-                    .justify_between()
-                    .child(pane_header("rail-problems-header", "Problems", true, pal).mx_0())
-                    .child(refresh_btn),
-            )
-            .child(
-                h_flex()
-                    .px(px(8.0))
-                    .pb(px(6.0))
+                    .py(px(6.0))
                     .gap(px(4.0))
                     .flex_wrap()
                     .children(sevs.map(|(id, l, s)| {
                         self.filter_pill(id, l, sev == s, pal, cx, move |p| p.severity = s)
                     }))
                     .child(div().flex_1())
-                    .child(scope_btn),
+                    .child(scope_btn)
+                    .child(refresh_btn),
             )
             .child(body)
     }
@@ -387,7 +366,7 @@ impl Render for ProblemsPanel {
 
 fn active_file_uri_key(st: &WorkbenchState) -> Option<String> {
     let (pid, resource) = st.active_editor_file()?;
-    let (root, path) = workspace_root_for_resource(st, pid, resource)?;
+    let (root, path) = st.workspace_root_for_resource(pid, resource)?;
     Some(canonical_uri_key(
         &path_to_uri_in_roots(&path, &[&root]).ok()?,
     ))

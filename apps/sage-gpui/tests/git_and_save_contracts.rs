@@ -237,7 +237,12 @@ fn chunked_single_line_file_blocks_replace_and_never_corrupts_disk(cx: &mut Test
     vcx.simulate_input("tok");
     settle(vcx);
     vcx.dispatch_action(ReplaceAllInFile);
-    editor_view.update(vcx, |e, cx| e.attempt_active_code_replace("corrupted", cx));
+    let body = vcx.debug_bounds("code-tab-editor-body").unwrap();
+    vcx.simulate_click(body.center(), Modifiers::default());
+    settle(vcx);
+    vcx.simulate_input("corrupted");
+    vcx.write_to_clipboard(ClipboardItem::new_string("corrupted".into()));
+    vcx.dispatch_action(Paste);
     vcx.dispatch_action(SaveFile);
     settle(vcx);
 

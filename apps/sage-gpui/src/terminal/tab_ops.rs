@@ -11,9 +11,9 @@ use sage_domain::chat::WorkbenchWindowMode;
 use crate::runtime::BackendRuntime;
 use crate::state::RightPaneLens;
 
-use super::TerminalDock;
 use super::ansi::SCROLLBACK_HISTORY;
 use super::session::TerminalTab;
+use super::{BottomPanelTab, TerminalDock};
 use crate::ui::toast;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
@@ -52,13 +52,18 @@ impl TerminalDock {
         }
         let is_open = state.terminal_open;
         if is_open {
+            self.active_panel_tab = BottomPanelTab::Terminal;
             self.output_feed = None;
+            self.sync_problems_active(cx);
         }
         match (command, self.active_tab_id()) {
             (TerminalCommand::New, _) => {
+                self.active_panel_tab = BottomPanelTab::Terminal;
+                self.output_feed = None;
                 self.spawn_session(None, true, cx);
                 self.state
                     .update(cx, |state, cx| state.show_editor_panel(cx));
+                self.sync_problems_active(cx);
             }
             _ if !is_open => {}
             (TerminalCommand::Clear, _) => self.clear_active(cx),

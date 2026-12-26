@@ -3,19 +3,16 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use gpui::{App, Context, HighlightStyle, SharedString};
+use gpui::{HighlightStyle, SharedString};
 use gpui_component::highlighter::HighlightTheme;
 use sage_domain::editor::{DiffLine, FileDiff};
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
-use sage_workbench_store::EditorPlace;
 use similar::{ChangeTag, TextDiff};
 
 use crate::mermaid::highlight::highlight_code_lines;
 use crate::runtime::BackendRuntime;
-use crate::state::EditorTab;
 
-use super::DiffPlace;
 use super::diff_model::MAX_DIFF_RENDER_LINE_CHARS;
 use super::review_bar::ReviewedChat;
 
@@ -240,160 +237,4 @@ pub(super) fn compute_word_spans(
         .into_iter()
         .map(|(e, s)| (e, SharedString::from(s)))
         .collect()
-}
-
-impl super::EditorView {
-    pub fn live_view_counts(&self, cx: &App) -> (usize, usize) {
-        self.code_tabs
-            .keys()
-            .chain(self.diff_tabs.keys())
-            .chain(self.image_tabs.keys())
-            .fold((0, 0), |(clean, dirty), key| {
-                if self.is_live_view_dirty(key, cx) {
-                    (clean, dirty + 1)
-                } else {
-                    (clean + 1, dirty)
-                }
-            })
-    }
-
-    pub fn diff_reload_count(&self, cx: &App) -> u64 {
-        self.diff_tabs
-            .values()
-            .map(|v| v.read(cx).reload_count)
-            .sum()
-    }
-
-    pub(super) fn is_live_view_dirty(&self, key: &super::sides::SideTab, cx: &App) -> bool {
-        self.state.read(cx).is_editor_tab_unsaved(key.0, &key.1)
-            || self.closing_tabs.as_ref().is_some_and(|c| c.asked == key.1)
-            || self.code_tabs.get(key).is_some_and(|(v, _)| {
-                let d = v.read(cx).document.read(cx);
-                d.dirty || d.saving || d.confirm_revert || d.conflict.is_some() || d.is_deleted
-            })
-            || self.diff_tabs.get(key).is_some_and(|v| {
-                let d = v.read(cx);
-                d.is_unfinished(cx) || d.confirm_undo.is_some()
-            })
-    }
-
-    pub fn active_code_text(&self, cx: &App) -> Option<String> {
-        self.active_code_view(cx)
-            .map(|v| v.read(cx).editor.read(cx).text().to_string())
-    }
-
-    pub fn attempt_active_code_replace(&self, replacement: &str, cx: &mut App) {
-        if let Some(view) = self.active_code_view(cx) {
-            let doc = view.read(cx).document.clone();
-            let weak = view.downgrade();
-            let next = gpui_component::Rope::from(replacement);
-            doc.update(cx, |d, cx| {
-                d.edit(next, weak, super::code_tab_state::HistoryUpdate::Record, cx);
-            });
-        }
-    }
-
-    pub fn active_diff_rows(&self, cx: &App) -> Option<Vec<String>> {
-        let view = self.active_diff_view(cx)?;
-        let prepared = view.read(cx).surface.prepared.as_ref()?;
-        Some(
-            (0..prepared.rows.len())
-                .filter_map(|i| prepared.row_raw_text(i))
-                .collect(),
-        )
-    }
-
-    pub fn sleep_clean_views(&mut self, cx: &mut Context<Self>) {
-        self.editor_asleep = true;
-        self.enforce_live_view_budget(cx);
-        if self.active_code_view(cx).is_none() {
-            self.rail
-                .update(cx, |rail, cx| rail.follow_file(None, None, cx));
-        }
-        cx.notify();
-    }
-
-    pub(super) fn evict_live_view(&mut self, key: &super::sides::SideTab, cx: &mut Context<Self>) {
-        if let Some((view, _)) = self.code_tabs.remove(key) {
-            let doc_ent = view.read(cx).document.clone();
-            let place = {
-                let (v, doc) = (view.read(cx), doc_ent.read(cx));
-                let ed = v.editor.read(cx);
-                let p = EditorPlace {
-                    cursor: ed.selected_range().end,
-                    scroll_top: ed.scroll_y_f64(),
-                };
-                (!doc.loading && doc.loads == v.shown_load).then(|| (v.side, doc.tab_id.clone(), p))
-            };
-            if let Some((side, id, p)) = place
-                && self.state.read(cx).editor_place(side, &id) != Some(p)
-            {
-                self.state
-                    .update(cx, |st, cx| st.record_editor_place(side, &id, p, cx));
-            }
-            if !self.code_tabs.keys().any(|(_, id)| id == &key.1) {
-                let history = doc_ent.update(cx, |doc, _| {
-                    doc.undo_history.stamp_tip(&doc.text.0);
-                    std::mem::take(&mut doc.undo_history)
-                });
-                self.parked_undo_history.park(key.1.clone(), history);
-            }
-            self.recent_code_tabs.retain(|tab| tab != key);
-        }
-        if let Some(view) = self.image_tabs.remove(key) {
-            view.update(cx, |image, cx| image.clear_image(cx));
-        }
-        if let Some(view) = self.diff_tabs.remove(key) {
-            self.focused_diff_tab.take_if(|tab| tab == key);
-            let v = view.read(cx);
-            if v.tab_id != EditorTab::REVIEW_ID {
-                let place = DiffPlace {
-                    scope: v.scope.clone(),
-                    split_mode: Some(v.split_mode),
-                };
-                self.parked_diff_places.insert(key.clone(), place);
-            }
-        }
-    }
-
-    pub(super) fn drop_syntax_trees_of_old_tabs(
-        &mut self,
-        shown: &super::sides::SideTab,
-        cx: &mut Context<Self>,
-    ) {
-        let (mut text_len, recent) = (0usize, &mut self.recent_code_tabs);
-        if recent.last() == Some(shown) {
-            return;
-        }
-        recent.retain(|tab| tab != shown && self.code_tabs.contains_key(tab));
-        recent.push(shown.clone());
-        let old = recent
-            .iter()
-            .rposition(|tab| {
-                text_len += self
-                    .code_tabs
-                    .get(tab)
-                    .map_or(0, |(v, _)| v.read(cx).editor.read(cx).text().len());
-                text_len > super::view_tabs::MAX_TEXT_WITH_SYNTAX_TREES
-            })
-            .map_or(0, |last| last + 1);
-        for tab in recent.drain(
-            ..old.min(
-                recent
-                    .len()
-                    .saturating_sub(super::view_tabs::MAX_SHOWN_SIDES),
-            ),
-        ) {
-            if let Some((view, _)) = self.code_tabs.get(&tab) {
-                view.update(cx, |v, cx| {
-                    let lang = if v.large_file.plain_text {
-                        "text"
-                    } else {
-                        v.language
-                    };
-                    super::code_options::drop_editor_syntax_tree(&v.editor, lang, cx);
-                });
-            }
-        }
-    }
 }

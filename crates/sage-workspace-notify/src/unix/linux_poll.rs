@@ -160,13 +160,14 @@ impl UnwatchedTracker {
                 }
                 continue;
             };
+            let has_room = self.stamps.len() < MAX_UNWATCHED_STAMPS;
             match self.stamps.get_mut(&rel) {
                 Some(prev) if *prev != stamp => {
                     *prev = stamp;
                     changed = true;
                 }
                 Some(_) => {}
-                None if self.stamps.len() < MAX_UNWATCHED_STAMPS => {
+                None if has_room => {
                     self.stamps.insert(rel.clone(), stamp);
                 }
                 None => {}

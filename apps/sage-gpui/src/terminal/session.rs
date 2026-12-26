@@ -101,10 +101,12 @@ impl TerminalDock {
     }
 
     pub(crate) fn open_in_folder(&mut self, folder: ResourceRef, cx: &mut Context<Self>) {
+        self.active_panel_tab = super::BottomPanelTab::Terminal;
         self.output_feed = None;
         self.spawn_shell(None, None, Some(folder), true, cx);
         self.state
             .update(cx, |state, cx| state.open_terminal_surface(cx));
+        self.sync_problems_active(cx);
     }
 
     pub(super) fn make_room(&mut self) -> Result<(), TerminalCapacityError> {

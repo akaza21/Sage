@@ -1,8 +1,5 @@
 //! Editor left card: the activity bar and the side bar view it opens.
 
-#[path = "rail_problems.rs"]
-pub(super) mod rail_problems;
-
 use gpui::{
     App, Context, Entity, EventEmitter, Hsla, Pixels, Subscription, Window, prelude::*, px,
 };
@@ -18,7 +15,6 @@ use crate::state::{EditorRailTab, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
 
-use self::rail_problems::{ProblemsEvent, ProblemsPanel, apply_problem_jump, problem_badge_count};
 use super::code_document::{CodeDocument, MovedFile};
 use super::code_tab::CodeTabView;
 use super::rail_activity::{activity_bar_width, render_activity_bar};
@@ -50,7 +46,6 @@ pub(super) struct EditorRail {
     pub(super) terminals: Entity<TerminalDock>,
     pub(super) outline: Entity<Outline>,
     pub(super) timeline: Entity<Timeline>,
-    pub(super) problems: Entity<ProblemsPanel>,
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
     shows_branch_pr: bool,
@@ -88,13 +83,12 @@ impl EditorRail {
             cx.new(|_| Timeline::new(state.clone())),
             cx.new(|_| PullRequestFiles::new(state.clone())),
         );
-        let (initial_rail_tab, mode, git_rev, exp_rev, settings_rev, branch_pr, default_view_mode) = {
+        let (mode, git_rev, exp_rev, settings_rev, branch_pr, default_view_mode) = {
             let st = state.read(cx);
             st.runtime
                 .lsp()
                 .set_editor_active(st.window_mode == WorkbenchWindowMode::Editor);
             (
-                st.editor_rail_tab,
                 st.window_mode,
                 st.git_revision,
                 st.explorer_revision,
@@ -107,7 +101,6 @@ impl EditorRail {
         let search = SearchState::new(window, cx);
         let mut git = GitRailState::new(&state, window, cx);
         git.default_view_mode = default_view_mode;
-        let problems = cx.new(|cx| ProblemsPanel::new(state.clone(), initial_rail_tab, cx));
         let subs = vec![
             cx.subscribe_in(
                 &explorer.crud_input,
@@ -128,10 +121,6 @@ impl EditorRail {
             cx.subscribe(&outline, |_, _, JumpToLine(line), cx| {
                 cx.emit(EditorRailEvent::JumpToLine(*line))
             }),
-            cx.subscribe(&problems, |this, _, ev: &ProblemsEvent, cx| {
-                let jump = apply_problem_jump(&this.state, ev, cx);
-                cx.emit(EditorRailEvent::JumpToMatch(jump));
-            }),
         ];
         let mut this = Self {
             state,
@@ -141,7 +130,6 @@ impl EditorRail {
             terminals,
             outline,
             timeline,
-            problems,
             live_width: None,
             last_mode: mode,
             shows_branch_pr: branch_pr,
@@ -199,10 +187,7 @@ impl EditorRail {
         cx: &mut Context<Self>,
     ) {
         let state = self.state.read(cx);
-        if state.sidebar_collapsed
-            || self.problems.read(cx).open
-            || state.editor_rail_tab != EditorRailTab::Explorer
-        {
+        if state.sidebar_collapsed || state.editor_rail_tab != EditorRailTab::Explorer {
             return;
         }
         let (file, revision) = (active_tab_project_resource(state), state.git_revision);
@@ -215,20 +200,11 @@ impl EditorRail {
     }
 
     pub(super) fn toggle_view(&mut self, view: EditorRailTab, cx: &mut Context<Self>) {
-        self.problems.update(cx, |p, _| p.open = false);
         self.state.update(cx, |st, cx| {
             st.sidebar_collapsed = st.editor_rail_tab == view && !st.sidebar_collapsed;
             st.editor_rail_tab = view;
             cx.notify();
         });
-    }
-
-    pub(super) fn toggle_problems(&mut self, cx: &mut Context<Self>) {
-        self.problems.update(cx, |p, cx| p.set_open(true, cx));
-    }
-
-    pub(super) fn show_problems(&mut self, cx: &mut Context<Self>) {
-        self.problems.update(cx, |p, cx| p.set_open(false, cx));
     }
 
     pub(super) fn reveal_active_file(&mut self, cx: &mut Context<Self>) {
@@ -240,8 +216,7 @@ impl EditorRail {
     }
 
     fn sync_project(&mut self, cx: &mut Context<Self>) {
-        let problems_open = self.problems.read(cx).open;
-        let (pid, flags, rail_tab, revs, active, view_mode) = {
+        let (pid, flags, revs, active, view_mode) = {
             let st = self.state.read(cx);
             let rail_tab = st.editor_rail_tab;
             let pid = st.active_project.as_ref().map(|p| p.id.clone());
@@ -255,10 +230,7 @@ impl EditorRail {
             {
                 st.sync_branch_pull_requests();
             }
-            let gv = in_editor
-                && !st.sidebar_collapsed
-                && !problems_open
-                && rail_tab == EditorRailTab::Git;
+            let gv = in_editor && !st.sidebar_collapsed && rail_tab == EditorRailTab::Git;
             let entered = in_editor && prev_mode != WorkbenchWindowMode::Editor;
             let revs = (
                 st.git_revision,
@@ -267,11 +239,10 @@ impl EditorRail {
             );
             let flags = (in_editor, entered, gv, st.shows_pull_request_view());
             let vm = st.editor_settings.get(VIEW_MODE).cloned();
-            (pid, flags, rail_tab, revs, active_tab_resource(st), vm)
+            (pid, flags, revs, active_tab_resource(st), vm)
         };
         let (in_editor, entered, git_visible, shows_pr) = flags;
         let (git_rev, exp_rev, settings_rev) = revs;
-        self.problems.update(cx, |p, _| p.sync_rail_tab(rail_tab));
         if shows_pr {
             self.pull_request_files
                 .update(cx, |f, cx| f.follow_branch(cx));
@@ -314,7 +285,7 @@ impl EditorRail {
 
 impl Render for EditorRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (roots, project_id, problems_open) = (
+        let (roots, project_id) = (
             self.state
                 .read(cx)
                 .repositories
@@ -323,12 +294,11 @@ impl Render for EditorRail {
                 .map(|r| (r.root_id.clone(), r.branch.clone()))
                 .collect::<Vec<_>>(),
             self.explorer.tree.project_id().map(str::to_owned),
-            self.problems.read(cx).open,
         );
         self.git
             .sync_inputs_and_clears(&self.state, &roots, window, cx);
         self.explorer.sync_crud_input(window, cx);
-        let (palette, active_tab, collapsed, dirty_count, problem_count, bar_width, is_right) = {
+        let (palette, active_tab, collapsed, dirty_count, bar_width, is_right) = {
             let st = self.state.read(cx);
             let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
             (
@@ -336,40 +306,34 @@ impl Render for EditorRail {
                 st.editor_rail_tab,
                 st.sidebar_collapsed,
                 dirty.min(MAX_GIT_CHANGES),
-                problem_badge_count(st),
                 activity_bar_width(st),
                 st.is_editor_side_bar_right(),
             )
         };
-        let search_visible = !collapsed && !problems_open && active_tab == EditorRailTab::Search;
+        let search_visible = !collapsed && active_tab == EditorRailTab::Search;
         if search_visible && !self.was_search_visible {
             self.search.focus_input(window, cx);
         }
         self.was_search_visible = search_visible;
-        let view = (!collapsed).then(|| {
-            if problems_open {
-                return self.problems.clone().into_any_element();
+        let view = (!collapsed).then(|| match active_tab {
+            EditorRailTab::Explorer => {
+                self.explorer
+                    .render(self, self.explorer.focus.is_focused(window), palette, cx)
             }
-            match active_tab {
-                EditorRailTab::Explorer => {
-                    self.explorer
-                        .render(self, self.explorer.focus.is_focused(window), palette, cx)
-                }
-                EditorRailTab::Search => self.search.render(
-                    self.view_width(window, cx),
-                    project_id.as_deref(),
-                    palette,
-                    window,
-                    cx,
-                ),
-                EditorRailTab::Git => {
-                    let v = self.git.render(self, palette, window, cx);
-                    self.settle_list(window, cx);
-                    v
-                }
-                EditorRailTab::PullRequest => {
-                    render_pull_request_view(self.state.read(cx), &self.pull_request_files, palette)
-                }
+            EditorRailTab::Search => self.search.render(
+                self.view_width(window, cx),
+                project_id.as_deref(),
+                palette,
+                window,
+                cx,
+            ),
+            EditorRailTab::Git => {
+                let v = self.git.render(self, palette, window, cx);
+                self.settle_list(window, cx);
+                v
+            }
+            EditorRailTab::PullRequest => {
+                render_pull_request_view(self.state.read(cx), &self.pull_request_files, palette)
             }
         });
         h_flex()
@@ -382,10 +346,8 @@ impl Render for EditorRail {
             .border_color(palette.hairline)
             .bg(palette.card)
             .child(render_activity_bar(
-                (!collapsed && !problems_open).then_some(active_tab),
-                !collapsed && problems_open,
+                (!collapsed).then_some(active_tab),
                 dirty_count,
-                problem_count,
                 bar_width,
                 palette,
                 cx,
