@@ -167,6 +167,7 @@ impl BackendRuntime {
         let binding = BindingId::new("bindingId", &req.binding_id).map_err(invalid_request)?;
         let admitted = self.resolve_binding_or_heal(&binding).await?;
         record_turn_access(self, req, admitted.binding_id());
+        let lists_models_in_session = admitted.lists_models_only_in_a_session();
         let (roots, project_root) = self.admit_project_root(&admitted, &proj_id)?;
         let mut admitted = Some(admitted);
 
@@ -289,6 +290,9 @@ impl BackendRuntime {
                 req.binding_id.clone(),
                 req.project_id.clone(),
             );
+            if lists_models_in_session {
+                self.spawn_record_reported_models(owner.clone(), &req.binding_id);
+            }
         }
 
         keep_chat_access_choice(self, &owner, &req.binding_id, req.access_mode);

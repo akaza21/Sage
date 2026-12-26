@@ -1,7 +1,7 @@
 use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigOption, ConfigValue};
 use sage_domain::harness::ModelOption;
 
-use super::{AdmittedBinding, AdmittedBindingRecord, RegistryAdmissionUnavailable};
+use super::{Admission, AdmittedBinding, AdmittedBindingRecord, RegistryAdmissionUnavailable};
 
 pub struct LaunchEffortChoice {
     pub choice: ConfigMutation,
@@ -13,9 +13,16 @@ impl AdmittedBindingRecord<'_> {
         self.record.launch_models(probe)
     }
 
+    pub fn lists_models_only_in_a_session(&self) -> bool {
+        let admission = &self.record.admission;
+        matches!(admission, Admission::OpenCode(_) | Admission::CustomAcp(_))
+    }
+
     pub(crate) fn accepts_launch_model(&self, model: &str) -> bool {
-        self.launch_models(false)
-            .is_some_and(|models| ModelOption::launched(&models, Some(model)).is_some())
+        self.lists_models_only_in_a_session()
+            || self
+                .launch_models(false)
+                .is_some_and(|models| ModelOption::launched(&models, Some(model)).is_some())
     }
 
     pub fn launch_effort_choice(

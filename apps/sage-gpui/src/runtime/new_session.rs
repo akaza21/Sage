@@ -6,7 +6,7 @@ use sage_acp_service::{AdmittedBindingRecord, BindingProjectRoot};
 use sage_acp_store::{AcpChatPage, StartSessionCommand};
 use sage_core::error::AppResult;
 
-use super::live_config::wanted;
+use super::live_config::{wanted, wanted_model};
 use super::model_discovery::{
     DirectProjectRoots, SendPromptRequest, format_activation_error, resolve_launch_effort_choice,
     resolve_launch_model_for_session,
@@ -27,8 +27,8 @@ impl BackendRuntime {
         page: AcpChatPage,
         replace_head: bool,
     ) -> AppResult<(AcpChatPage, SageAgentSessionId, RuntimeEpoch)> {
-        let requested_model = wanted(req.model_id.as_deref())
-            .and_then(|_| ModelId::new("modelId", req.model_id.as_deref()?).ok());
+        let requested_model = wanted_model(req.model_id.as_deref())
+            .and_then(|model| ModelId::new("modelId", model).ok());
         let effort_requested = wanted(req.effort.as_deref()).is_some();
         let (parsed_model, discovered) = resolve_launch_model_for_session(
             &self.inner,

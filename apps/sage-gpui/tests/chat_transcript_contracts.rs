@@ -326,6 +326,16 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
     let at_the_first = text_top(vcx);
     vcx.simulate_keystrokes("shift-enter");
     assert!(text_top(vcx) < at_the_first - 1_000.0);
+
+    vcx.simulate_resize(gpui::size(px(320.0), px(900.0)));
+    settle(vcx);
+    let bar = vcx.debug_bounds("chat-find-bar").unwrap();
+    let input = vcx.debug_bounds("chat-find-input").unwrap();
+    let magnifier_and_gaps = px(36.0);
+    assert!(
+        input.left() >= bar.left() + magnifier_and_gaps,
+        "{input:?} in {bar:?}"
+    );
 }
 
 #[gpui::test]
