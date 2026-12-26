@@ -209,7 +209,14 @@ impl BackendRuntime {
         if let Err(error) = settings.remember_archived_thread(chat_id, &chats) {
             tracing::warn!(%error, "the chats of an archived thread are listed one by one");
         }
-        Ok(chats.into_iter().map(|chat| chat.chat_id).collect())
+        let chats: Vec<_> = chats.into_iter().map(|chat| chat.chat_id).collect();
+        let held: Vec<_> = chats.iter().map(|chat| self.hold_sends(chat)).collect();
+        let rt = self.clone();
+        self.inner.tokio.spawn_blocking(move || {
+            rt.acp().release_idle_runtimes(std::time::Instant::now());
+            drop(held);
+        });
+        Ok(chats)
     }
 
     pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
