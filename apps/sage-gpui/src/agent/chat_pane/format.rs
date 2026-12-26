@@ -94,8 +94,7 @@ pub(super) fn clamp_prompt_preview(text: &str) -> (String, bool) {
         }
         let length = line.chars().count();
         if length > left {
-            let cut = clip_chars(line, left, "");
-            lines.push(format!("{}…", cut.trim_end()));
+            lines.push(clip_chars(line, left, "…"));
             return (lines.join("\n"), true);
         }
         lines.push(line.to_owned());

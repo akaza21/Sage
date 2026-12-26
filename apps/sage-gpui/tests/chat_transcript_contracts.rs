@@ -317,6 +317,12 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
     let with_match = text.replacen("Notes", "Zebra", 1);
     update_turns(&state, vcx, with_text(&page, &with_match));
     assert!((text_top(vcx) - before).abs() < 24.0);
+
+    vcx.simulate_keystrokes(&["backspace"; 5].join(" "));
+    find(vcx, "routing");
+    let at_the_first = text_top(vcx);
+    vcx.simulate_keystrokes("shift-enter");
+    assert!(text_top(vcx) < at_the_first - 1_000.0);
 }
 
 fn add_finished_turns(rt: &BackendRuntime, page: &AcpChatPage, count: u32, role: &str) {

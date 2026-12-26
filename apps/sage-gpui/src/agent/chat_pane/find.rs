@@ -26,7 +26,7 @@ pub(super) struct ChatFind {
     debounce: Option<Task<()>>,
     at: usize,
     has_jumped: bool,
-    is_enter_waiting: bool,
+    waiting_step: Option<isize>,
     jump_nonce: u64,
     pub(super) opened_turn: Option<String>,
     key: Option<FindKey>,
@@ -41,7 +41,9 @@ impl ChatFind {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat…"));
         cx.subscribe(&input, |pane, _, event: &InputEvent, cx| match event {
             InputEvent::Change => pane.find_query_changed(cx),
-            InputEvent::PressEnter { .. } => pane.submit_find_enter(cx),
+            InputEvent::PressEnter { shift, .. } => {
+                pane.submit_find_enter(if *shift { -1 } else { 1 }, cx);
+            }
             _ => {}
         })
         .detach();
@@ -51,7 +53,7 @@ impl ChatFind {
             debounce: None,
             at: 0,
             has_jumped: false,
-            is_enter_waiting: false,
+            waiting_step: None,
             jump_nonce: 0,
             opened_turn: None,
             key: None,
@@ -77,7 +79,7 @@ impl ChatFind {
     fn forget_steps(&mut self) {
         self.debounce = None;
         self.opened_turn = None;
-        (self.has_jumped, self.is_enter_waiting) = (false, false);
+        (self.has_jumped, self.waiting_step) = (false, None);
         self.jump_nonce = 0;
     }
 
@@ -157,19 +159,20 @@ impl ChatPane {
         }
     }
 
-    fn submit_find_enter(&mut self, cx: &mut Context<Self>) {
+    fn submit_find_enter(&mut self, delta: isize, cx: &mut Context<Self>) {
         self.find.debounce = None;
         self.take_typed_query(cx);
         let state = self.state.read(cx);
         let revision = state.projection_revision;
         let chat_id = resolve_slot_chat_id(state, self.slot);
         self.find_matches(chat_id.as_deref(), revision, cx);
-        self.find.is_enter_waiting = self.find.matches.is_empty() && !self.find.query.is_empty();
         if self.find.matches.is_empty() {
+            self.find.waiting_step = (!self.find.query.is_empty()).then_some(delta);
             self.find.has_jumped = false;
             return cx.notify();
         }
-        self.step_find_match(1, cx);
+        self.find.waiting_step = None;
+        self.step_find_match(delta, cx);
     }
 
     /// Prepares the matches for this frame, and answers an Enter that came before any was found.
@@ -186,8 +189,8 @@ impl ChatPane {
             return;
         }
         self.find_matches(chat_id, revision, cx);
-        if std::mem::take(&mut self.find.is_enter_waiting) {
-            self.step_find_match(1, cx);
+        if let Some(delta) = self.find.waiting_step.take() {
+            self.step_find_match(delta, cx);
         }
     }
 

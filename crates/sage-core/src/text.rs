@@ -22,7 +22,7 @@ pub fn after_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
 /// The first `max_chars` letters of `text`, followed by `ending` if some are left out.
 pub fn clip_chars(text: &str, max_chars: usize, ending: &str) -> String {
     match text.char_indices().nth(max_chars) {
-        Some((end, _)) => format!("{}{ending}", &text[..end]),
+        Some((end, _)) => format!("{}{ending}", text[..end].trim_end()),
         None => text.to_owned(),
     }
 }
