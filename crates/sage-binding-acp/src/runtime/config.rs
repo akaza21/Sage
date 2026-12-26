@@ -10,13 +10,12 @@ use sage_acp_protocol::{
     },
 };
 
-pub(super) use super::config_parse::parse_session_config;
 use super::config_parse::{
-    build_validated_config, count_model_choices, derive_confirmed_effort, derive_confirmed_model,
-    extract_available_modes, is_model_option, mode_escalation_disallowed,
-    parse_config_options_array,
+    MAX_STANDARD_ACP_CONFIG_OPTIONS, build_validated_config, count_model_choices,
+    derive_confirmed_effort, derive_confirmed_model, extract_available_modes, find_option, is_kind,
+    mode_escalation_disallowed, parse_config_options_array,
 };
-use super::{PendingRequest, StandardAcpRuntime, session_ops::model_option_choice};
+use super::{PendingRequest, StandardAcpRuntime, session_ops::model_option_choice, telling};
 
 pub(super) const DEFAULT_SENTINEL: &str = "Default";
 
@@ -56,34 +55,28 @@ impl StandardAcpRuntime {
         if active.turn.is_some() && config.changes_mode(&intent.mutation) {
             return Err(AdapterRuntimeError::Operation);
         }
-        let session_id = active.external_id.as_str().to_owned();
-        let id = self.next_request_id.saturating_add(1);
-        match &intent.mutation {
-            ConfigMutation::Mode(mode) => {
-                let mode_id = mode.as_str().to_owned();
-                if let Some(opt_id) = mode_only_option_id(config, &mode_id) {
-                    let val = ConfigValue::Select {
-                        value: mode.clone(),
-                    };
-                    return self
-                        .reserve_set_config_option(id, &session_id, opt_id, val, json!(mode_id))
-                        .map(Some);
-                }
-                config.validate_mode(&mode_id).or_operation()?;
-                let egress = self.reserve(
-                    PendingRequest::SetConfigMode {
-                        mode_id: mode.clone(),
+        let session_id = active.external_id.as_str();
+        let (pending, method, params) = match &intent.mutation {
+            ConfigMutation::Mode(mode_id) => {
+                let (method, params) = mode_change(session_id, Some(config), mode_id.as_str());
+                let pending = match mode_only_option_id(config, mode_id.as_str()) {
+                    Some(config_id) => PendingRequest::SetConfigOption {
+                        config_id,
+                        value: ConfigValue::Select {
+                            value: mode_id.clone(),
+                        },
                     },
-                    json!({
-                        "jsonrpc": "2.0", "id": id, "method": "session/set_mode",
-                        "params": { "sessionId": session_id, "modeId": mode_id }
-                    }),
-                )?;
-                self.config_pending = true;
-                Ok(Some(egress))
+                    None => {
+                        config.validate_mode(mode_id.as_str()).or_operation()?;
+                        PendingRequest::SetConfigMode {
+                            mode_id: mode_id.clone(),
+                        }
+                    }
+                };
+                (pending, method, params)
             }
             ConfigMutation::Option { config_id, value } => {
-                if matches!(value, ConfigValue::Select { value: s } if s.as_str() == DEFAULT_SENTINEL)
+                if matches!(value, ConfigValue::Select { value } if value.as_str() == DEFAULT_SENTINEL)
                 {
                     return Ok(None);
                 }
@@ -91,41 +84,20 @@ impl StandardAcpRuntime {
                     .validate_value(config_id.as_str(), value)
                     .or_operation()?;
                 let wire_value = match value {
-                    ConfigValue::Select { value } => Value::String(value.as_str().to_owned()),
-                    ConfigValue::Boolean { value } => Value::Bool(*value),
+                    ConfigValue::Select { value } => json!(value.as_str()),
+                    ConfigValue::Boolean { value } => json!(value),
                 };
-                self.reserve_set_config_option(
-                    id,
-                    &session_id,
-                    config_id.as_str().to_owned(),
-                    value.clone(),
-                    wire_value,
-                )
-                .map(Some)
+                let (method, params) = option_change(session_id, config_id.as_str(), wire_value);
+                let pending = PendingRequest::SetConfigOption {
+                    config_id: config_id.as_str().to_owned(),
+                    value: value.clone(),
+                };
+                (pending, method, params)
             }
-        }
-    }
-
-    fn reserve_set_config_option(
-        &mut self,
-        id: u64,
-        session_id: &str,
-        config_id: String,
-        value: ConfigValue,
-        wire_value: Value,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let egress = self.reserve(
-            PendingRequest::SetConfigOption {
-                config_id: config_id.clone(),
-                value,
-            },
-            json!({
-                "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
-                "params": { "sessionId": session_id, "configId": config_id, "value": wire_value }
-            }),
-        )?;
+        };
+        let egress = self.request(pending, method, params)?;
         self.config_pending = true;
-        Ok(egress)
+        Ok(Some(egress))
     }
 
     pub(super) fn set_config_option_response(
@@ -151,9 +123,9 @@ impl StandardAcpRuntime {
         mode_id: ConfigId,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.config_pending = false;
-        let _ = expect_config_result(&value)?;
+        expect_config_result(&value)?;
         self.apply_current_mode_update(mode_id.as_str())?;
-        AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new())
+        telling(SharedEvent::Absorbed)
     }
 
     pub(super) fn initial_model_response(
@@ -165,15 +137,14 @@ impl StandardAcpRuntime {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let result = expect_config_result(&value)?;
         if let Some(options) = result.get("configOptions") {
-            let _ = self.apply_config_options_value(options, false)?;
+            self.apply_config_options_value(options, false)?;
         } else if let Ok(selected) = ConfigId::new("configValue", model_id.as_str())
             && let Some((opt_id, _)) = self
                 .session_config
                 .as_ref()
                 .and_then(|c| model_option_choice(c, model_id.as_str()))
         {
-            let _ =
-                self.apply_local_option_value(&opt_id, &ConfigValue::Select { value: selected });
+            self.apply_local_option_value(&opt_id, &ConfigValue::Select { value: selected });
         }
         let ready = SharedEvent::SessionReady {
             id: self.session_identity(external_id.clone()),
@@ -189,7 +160,7 @@ impl StandardAcpRuntime {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let external_id = self.active_id_for_update(value)?;
         let Some(options) = value.pointer("/params/update/configOptions") else {
-            return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
+            return telling(SharedEvent::Absorbed);
         };
         let model_changed = self.apply_config_options_value(options, true)?;
         self.batch_with_model(SharedEvent::Absorbed, Some(external_id), model_changed)
@@ -199,7 +170,7 @@ impl StandardAcpRuntime {
         &mut self,
         value: &Value,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let _ = self.active_id_for_update(value)?;
+        self.active_id_for_update(value)?;
         let mode_id = value
             .pointer("/params/update/currentModeId")
             .or_else(|| value.pointer("/params/update/modeId"))
@@ -208,10 +179,13 @@ impl StandardAcpRuntime {
             self.check_unsolicited_mode_change(mode_id)?;
             self.apply_current_mode_update(mode_id)?;
         }
-        AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new())
+        telling(SharedEvent::Absorbed)
     }
 
-    fn active_id_for_update(&self, value: &Value) -> Result<ExternalId, AdapterRuntimeError> {
+    pub(super) fn active_id_for_update(
+        &self,
+        value: &Value,
+    ) -> Result<ExternalId, AdapterRuntimeError> {
         let active = self.active.as_ref().or_frame()?;
         if value["params"]["sessionId"].as_str() != Some(active.external_id.as_str()) {
             return Err(AdapterRuntimeError::Frame);
@@ -219,7 +193,7 @@ impl StandardAcpRuntime {
         Ok(active.external_id.clone())
     }
 
-    fn batch_with_model(
+    pub(super) fn batch_with_model(
         &self,
         first: SharedEvent,
         external_id: Option<ExternalId>,
@@ -243,37 +217,30 @@ impl StandardAcpRuntime {
         if !options_value.is_array() {
             return Err(AdapterRuntimeError::Frame);
         }
-        let prev_model = self
-            .session_config
-            .as_ref()
-            .and_then(|c| c.confirmed_model.as_ref())
-            .map(|m| m.id.as_str().to_owned());
-        let modes = self.session_config.as_ref().and_then(|c| c.modes.clone());
-        let mut parsed_options = parse_config_options_array(options_value);
-        if !parsed_options.iter().any(is_model_option)
-            && parsed_options.len() < super::config_parse::MAX_STANDARD_ACP_CONFIG_OPTIONS
-            && let Some(prev_opt) = self
-                .session_config
-                .as_ref()
-                .and_then(|c| {
-                    c.config_options
-                        .as_slice()
-                        .iter()
-                        .find(|o| is_model_option(o))
-                })
-                .cloned()
+        let known = self.session_config.as_ref();
+        let modes = known.and_then(|config| config.modes.clone());
+        let mut options = parse_config_options_array(options_value);
+        if !options.iter().any(|option| is_kind(option, "model"))
+            && options.len() < MAX_STANDARD_ACP_CONFIG_OPTIONS
         {
-            parsed_options.push(prev_opt);
+            options.extend(known.and_then(|c| find_option(&c.config_options, "model").cloned()));
         }
-        let next = build_validated_config(modes, parsed_options, None);
+        let next = build_validated_config(modes, options, None);
         if unsolicited && let Some(next_mode) = next.current_mode() {
             self.check_unsolicited_mode_change(next_mode)?;
         }
+        Ok(self.adopt_config(next))
+    }
+
+    fn adopt_config(&mut self, config: SessionConfig) -> Option<ModelId> {
+        let previous = self
+            .session_config
+            .as_mut()
+            .and_then(|config| config.confirmed_model.take());
         self.config_hydrating = false;
-        self.install_session_config(next);
-        Ok(self
-            .effective_model_id()
-            .filter(|m| prev_model.as_deref() != Some(m.as_str())))
+        self.install_session_config(config);
+        self.effective_model_id()
+            .filter(|model| previous.is_none_or(|known| known.id.as_str() != model.as_str()))
     }
 
     fn check_unsolicited_mode_change(&self, next_mode: &str) -> Result<(), AdapterRuntimeError> {
@@ -304,13 +271,9 @@ impl StandardAcpRuntime {
 
     fn is_mode_config_id(&self, id: &str) -> bool {
         id == "mode"
-            || self.session_config.as_ref().is_some_and(|c| {
-                c.config_options.as_slice().iter().any(|o| {
-                    o.id.as_str() == id
-                        && o.category
-                            .as_ref()
-                            .is_some_and(|cat| cat.as_str() == "mode")
-                })
+            || self.session_config.as_ref().is_some_and(|config| {
+                let mut options = config.config_options.as_slice().iter();
+                options.any(|option| option.id.as_str() == id && is_kind(option, "mode"))
             })
     }
 
@@ -326,7 +289,7 @@ impl StandardAcpRuntime {
                 return Ok(());
             }
             if let Some(opt_id) = mode_only_option_id(&config, mode_id) {
-                let _ = self.apply_local_option_value(&opt_id, &ConfigValue::Select { value: id });
+                self.apply_local_option_value(&opt_id, &ConfigValue::Select { value: id });
                 return Ok(());
             }
         }
@@ -340,10 +303,6 @@ impl StandardAcpRuntime {
         applied: &ConfigValue,
     ) -> Option<ModelId> {
         let mut config = self.session_config.clone()?;
-        let prev_model = config
-            .confirmed_model
-            .as_ref()
-            .map(|m| m.id.as_str().to_owned());
         for option in config.config_options.as_mut_slice() {
             if option.id.as_str() == config_id {
                 match (&mut option.kind, applied) {
@@ -360,16 +319,12 @@ impl StandardAcpRuntime {
         config.follow_mode_option();
         config.confirmed_model = derive_confirmed_model(&config.config_options, None);
         config.confirmed_effort = derive_confirmed_effort(&config.config_options);
-        if config.validate().is_ok() {
-            self.config_hydrating = false;
-            self.install_session_config(config);
-        }
-        self.effective_model_id()
-            .filter(|m| prev_model.as_deref() != Some(m.as_str()))
+        config.validate().ok()?;
+        self.adopt_config(config)
     }
 }
 
-fn expect_config_result(value: &Value) -> Result<&Value, AdapterRuntimeError> {
+pub(super) fn expect_config_result(value: &Value) -> Result<&Value, AdapterRuntimeError> {
     if value.get("error").is_some() {
         return Err(AdapterRuntimeError::ConfigMutationRejected);
     }
@@ -380,12 +335,35 @@ pub(super) fn mode_only_option_id(config: &SessionConfig, mode_id: &str) -> Opti
     if config.modes.is_some() {
         return None;
     }
-    let opt = config.config_options.as_slice().iter().find(|o| {
-        o.category.as_ref().is_some_and(|c| c.as_str() == "mode") || o.id.as_str() == "mode"
-    })?;
+    let opt = find_option(&config.config_options, "mode")?;
     let val = ConfigId::new("modeId", mode_id).ok()?;
     config
         .validate_value(opt.id.as_str(), &ConfigValue::Select { value: val })
         .ok()?;
     Some(opt.id.as_str().to_owned())
+}
+
+pub(super) fn mode_change(
+    session_id: &str,
+    config: Option<&SessionConfig>,
+    mode_id: &str,
+) -> (&'static str, Value) {
+    match config.and_then(|config| mode_only_option_id(config, mode_id)) {
+        Some(config_id) => option_change(session_id, &config_id, json!(mode_id)),
+        None => (
+            "session/set_mode",
+            json!({"sessionId": session_id, "modeId": mode_id}),
+        ),
+    }
+}
+
+pub(super) fn option_change(
+    session_id: &str,
+    config_id: &str,
+    value: Value,
+) -> (&'static str, Value) {
+    (
+        "session/set_config_option",
+        json!({"sessionId": session_id, "configId": config_id, "value": value}),
+    )
 }

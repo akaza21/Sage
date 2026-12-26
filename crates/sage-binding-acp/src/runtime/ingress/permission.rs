@@ -1,21 +1,21 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError, MessageFields, OrAdapterError,
+    AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError, EgressToken, HarnessReplyKind,
+    MessageFields, OrAdapterError,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, contract::SafeText, intent::NormalizedPayload,
 };
 
-use super::super::super::translator::AdapterEvent as StandardEvent;
+use super::super::super::translator::{AdapterEvent as StandardEvent, TranslationError};
 use super::super::{
-    PermissionIntent, PermissionReply, PermissionState, StandardAcpRuntime, outbound,
-    permission_identity,
+    PermissionIntent, PermissionReply, PermissionState, StandardAcpRuntime, answer,
+    permission_identity, scoped_permission_id, telling,
 };
+use super::builtin_mcp::{BuiltinSageMcpKind, classify_builtin_sage_mcp_permission};
 use super::created_file::{asks_for_new_file, created_file_content};
-use super::path::{
-    is_read_only_inspection_permission, workspace_edit_path, workspace_edit_target, workspace_roots,
-};
+use super::path::{is_read_only_inspection_permission, workspace_edit_path, workspace_roots};
 use super::permission_egress::{offered_option_id, permission_egress};
 
 impl StandardAcpRuntime {
@@ -29,11 +29,8 @@ impl StandardAcpRuntime {
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
         let (wire_request_id, translator_id, wire_id) = permission_identity(value.get("id"))?;
-        let request_id = super::super::scoped_permission_id(
-            &self.session_id,
-            self.runtime_epoch,
-            &wire_request_id,
-        )?;
+        let request_id =
+            scoped_permission_id(&self.session_id, self.runtime_epoch, &wire_request_id)?;
         let tool_id = value
             .pointer("/params/toolCall/toolCallId")
             .and_then(Value::as_str)
@@ -44,56 +41,48 @@ impl StandardAcpRuntime {
             if existing.request_digest != request_digest {
                 return Err(AdapterRuntimeError::MandatoryDenyTeardown);
             }
-            if existing.state == PermissionState::Written {
-                let egress = permission_egress(
-                    &request_id,
-                    &existing.wire_id,
-                    existing.reply,
-                    true,
-                    match existing.reply {
-                        PermissionReply::AllowAlways => existing.allow_always_option_id.as_deref(),
-                        _ => existing.allow_once_option_id.as_deref(),
-                    },
-                )?;
-                return AdapterBatch::new(vec![SharedEvent::IgnoredDuplicate], vec![egress]);
+            if existing.state != PermissionState::Written {
+                return telling(SharedEvent::IgnoredDuplicate);
             }
-            return AdapterBatch::new(vec![SharedEvent::IgnoredDuplicate], Vec::new());
+            let egress = permission_egress(
+                &request_id,
+                &existing.wire_id,
+                existing.reply,
+                true,
+                existing.option_id(existing.reply),
+            )?;
+            return AdapterBatch::new(vec![SharedEvent::IgnoredDuplicate], vec![egress]);
         }
         let allow_once_option_id = offered_option_id(&value, "allow_once");
         let allow_always_option_id = offered_option_id(&value, "allow_always");
-        let active = self.active.as_mut().or_teardown()?;
-        let access_mode = active.turn.as_ref().or_teardown()?.access_mode;
-        let turn_request_id = active.turn.as_ref().expect("active turn").request_id;
+        let active = self.active.as_ref().or_teardown()?;
+        let turn = active.turn.as_ref().or_teardown()?;
+        let (access_mode, turn_request_id) = (turn.access_mode, turn.request_id);
         let approved_path = workspace_edit_path(&value, &self.workspace_root);
         let created_file_content = created_file_content(&value, approved_path.as_deref());
         if self.permissions.len()
             >= sage_core::limits::LIMITS.queues.server_requests_per_session as usize
         {
-            let retired = self
-                .permissions
-                .iter()
-                .find(|(_, record)| {
-                    record.state == PermissionState::Written
-                        && active.translator.is_tool_terminal(&record.tool_id)
-                })
-                .or_else(|| {
-                    self.permissions
-                        .iter()
-                        .find(|(_, record)| record.state == PermissionState::Written)
-                })
+            let written = || {
+                self.permissions
+                    .iter()
+                    .filter(|(_, record)| record.state == PermissionState::Written)
+            };
+            let retired = written()
+                .find(|(_, record)| active.translator.is_tool_terminal(&record.tool_id))
+                .or_else(|| written().next())
                 .map(|(key, _)| key.clone());
-            match retired {
-                Some(key) => {
-                    self.permissions.remove(&key);
-                }
-                None => return auto_cancel_permission(&wire_id, Vec::new()),
-            }
+            let Some(key) = retired else {
+                return cancel_permission(&wire_id, Vec::new());
+            };
+            self.permissions.remove(&key);
         }
         // Never auto-allow a compacted dense permission request (`_meta` and
         // other non-protected fields may have been stripped during compaction).
-        let builtin_mcp = (!compacted && allow_once_option_id.is_some())
+        let can_allow = !compacted && allow_once_option_id.is_some();
+        let builtin_mcp = can_allow
             .then(|| {
-                super::builtin_mcp::classify_builtin_sage_mcp_permission(
+                classify_builtin_sage_mcp_permission(
                     self.has_artifacts_mcp,
                     &active.translator,
                     &tool_id,
@@ -101,148 +90,57 @@ impl StandardAcpRuntime {
                 )
             })
             .flatten();
-        let reply = if self.profile.mode_governed_access {
-            match access_mode {
-                SessionAccessMode::FullAccess
-                    if self.full_access && self.profile.full_access_arg.is_some() =>
-                {
-                    if !compacted && allow_once_option_id.is_some() {
-                        PermissionReply::AllowOnce
-                    } else {
-                        PermissionReply::AwaitUser
-                    }
-                }
-                SessionAccessMode::Auto | SessionAccessMode::AcceptEdits => {
-                    if builtin_mcp.is_some() {
-                        PermissionReply::AllowOnce
-                    } else {
-                        PermissionReply::AwaitUser
-                    }
-                }
-                SessionAccessMode::Ask | SessionAccessMode::Plan => {
-                    let plan_inspection = access_mode == SessionAccessMode::Plan
-                        && !compacted
-                        && allow_once_option_id.is_some()
-                        && is_read_only_inspection_permission(&value);
-                    if plan_inspection
-                        || builtin_mcp
-                            == Some(super::builtin_mcp::BuiltinSageMcpKind::BrowserOrAgents)
-                    {
-                        PermissionReply::AllowOnce
-                    } else {
-                        PermissionReply::AwaitUser
-                    }
-                }
-                SessionAccessMode::ReadOnly
-                | SessionAccessMode::WorkspaceWrite
-                | SessionAccessMode::FullAccess => PermissionReply::Deny,
-            }
-        } else {
-            match access_mode {
-                SessionAccessMode::ReadOnly
-                    if !compacted
-                        && allow_once_option_id.is_some()
-                        && is_read_only_inspection_permission(&value) =>
-                {
-                    PermissionReply::AllowOnce
-                }
-                SessionAccessMode::WorkspaceWrite => {
-                    if builtin_mcp.is_some()
-                        || (!compacted
-                            && allow_once_option_id.is_some()
-                            && workspace_edit_target(&value, &self.workspace_root))
-                    {
-                        PermissionReply::AllowOnce
-                    } else {
-                        PermissionReply::AwaitUser
-                    }
-                }
-                SessionAccessMode::Ask
-                    if builtin_mcp
-                        == Some(super::builtin_mcp::BuiltinSageMcpKind::BrowserOrAgents) =>
-                {
-                    PermissionReply::AllowOnce
-                }
-                SessionAccessMode::Ask => PermissionReply::AwaitUser,
-                _ => PermissionReply::Deny,
-            }
-        };
-        if reply == PermissionReply::Deny {
-            match active
-                .translator
-                .translate_permission_request_value_with_roots(
-                    value.clone(),
-                    &workspace_roots(&self.workspace_root, &self.additional_roots),
-                ) {
-                Ok(_) => {}
-                Err(super::super::super::translator::TranslationError::PermissionLimit) => {
-                    return auto_cancel_permission(&wire_id, Vec::new());
-                }
-                Err(_) => return Err(AdapterRuntimeError::MandatoryDenyTeardown),
-            }
+        let reply = self.first_reply(
+            access_mode,
+            can_allow,
+            &value,
+            builtin_mcp,
+            approved_path.is_some(),
+        );
+        if reply == PermissionReply::Deny && self.translate_permission(&value)?.is_none() {
+            return cancel_permission(&wire_id, Vec::new());
         }
-        let mut published = Vec::new();
-        let coalesced = active.coalescer.drain();
-        if !coalesced.is_empty() {
-            published.extend(self.translate_events(coalesced)?);
-        }
-        let active = self.active.as_mut().or_teardown()?;
+        let coalesced = self.active.as_mut().or_teardown()?.coalescer.drain();
+        let mut published = self.translate_events(coalesced)?;
         if reply != PermissionReply::Deny {
-            let translated = match active
-                .translator
-                .translate_permission_request_value_with_roots(
-                    value.clone(),
-                    &workspace_roots(&self.workspace_root, &self.additional_roots),
-                ) {
-                Ok(events) => events,
-                Err(super::super::super::translator::TranslationError::PermissionLimit) => {
-                    return auto_cancel_permission(&wire_id, published);
-                }
-                Err(_) => return Err(AdapterRuntimeError::MandatoryDenyTeardown),
+            let Some(translated) = self.translate_permission(&value)? else {
+                return cancel_permission(&wire_id, published);
             };
             let mut saw_permission = false;
             for event in translated {
-                match event {
-                    StandardEvent::Item {
-                        external_key,
-                        lifecycle,
-                        tool_state,
-                        payload: mut payload @ NormalizedPayload::PermissionRequest { .. },
-                    } => {
-                        let _ = (external_key, lifecycle, tool_state);
-                        saw_permission = true;
-                        if let NormalizedPayload::PermissionRequest { summary, .. } = &mut payload
-                            && let Some(edit) = summary.as_str().strip_prefix("Edit ")
-                            && asks_for_new_file(&value, &self.workspace_root)
-                            && let Ok(create) =
-                                SafeText::new("permissionSummary", format!("Create {edit}"))
-                        {
-                            *summary = create;
-                        }
-                        if reply == PermissionReply::AwaitUser {
-                            published.push(SharedEvent::PermissionRequest {
-                                turn_id: self.turn_identity()?,
-                                item_id: self.item_identity(request_id.clone())?,
-                                external_request_id: request_id.clone(),
-                                payload,
-                                request_payload_digest: request_digest,
-                            });
-                        }
-                    }
-                    StandardEvent::Item {
-                        external_key,
+                let StandardEvent::Item {
+                    external_key,
+                    lifecycle,
+                    tool_state,
+                    mut payload,
+                } = event
+                else {
+                    return Err(AdapterRuntimeError::MandatoryDenyTeardown);
+                };
+                let NormalizedPayload::PermissionRequest { summary, .. } = &mut payload else {
+                    published.push(SharedEvent::Item {
+                        id: self.item_identity(external_key)?,
                         lifecycle,
                         tool_state,
                         payload,
-                    } => {
-                        published.push(SharedEvent::Item {
-                            id: self.item_identity(external_key)?,
-                            lifecycle,
-                            tool_state,
-                            payload,
-                        });
-                    }
-                    _ => return Err(AdapterRuntimeError::MandatoryDenyTeardown),
+                    });
+                    continue;
+                };
+                saw_permission = true;
+                if let Some(edit) = summary.as_str().strip_prefix("Edit ")
+                    && asks_for_new_file(&value, &self.workspace_root)
+                    && let Ok(create) = SafeText::new("permissionSummary", format!("Create {edit}"))
+                {
+                    *summary = create;
+                }
+                if reply == PermissionReply::AwaitUser {
+                    published.push(SharedEvent::PermissionRequest {
+                        turn_id: self.turn_identity()?,
+                        item_id: self.item_identity(request_id.clone())?,
+                        external_request_id: request_id.clone(),
+                        payload,
+                        request_payload_digest: request_digest,
+                    });
                 }
             }
             if !saw_permission {
@@ -280,18 +178,59 @@ impl StandardAcpRuntime {
         );
         self.held.split_batch(published, egress)
     }
+
+    fn first_reply(
+        &self,
+        access_mode: SessionAccessMode,
+        can_allow: bool,
+        request: &Value,
+        builtin_mcp: Option<BuiltinSageMcpKind>,
+        edits_workspace: bool,
+    ) -> PermissionReply {
+        let inspects = || can_allow && is_read_only_inspection_permission(request);
+        let browser_or_agents = builtin_mcp == Some(BuiltinSageMcpKind::BrowserOrAgents);
+        let allowed = match (self.profile.mode_governed_access, access_mode) {
+            (true, SessionAccessMode::FullAccess) if self.full_access => can_allow,
+            (true, SessionAccessMode::Auto | SessionAccessMode::AcceptEdits) => {
+                builtin_mcp.is_some()
+            }
+            (true, SessionAccessMode::Plan) => browser_or_agents || inspects(),
+            (_, SessionAccessMode::Ask) => browser_or_agents,
+            (false, SessionAccessMode::WorkspaceWrite) => {
+                builtin_mcp.is_some() || (can_allow && edits_workspace)
+            }
+            (false, SessionAccessMode::ReadOnly) if inspects() => true,
+            _ => return PermissionReply::Deny,
+        };
+        if allowed {
+            PermissionReply::AllowOnce
+        } else {
+            PermissionReply::AwaitUser
+        }
+    }
+
+    fn translate_permission(
+        &mut self,
+        request: &Value,
+    ) -> Result<Option<Vec<StandardEvent>>, AdapterRuntimeError> {
+        let roots = workspace_roots(&self.workspace_root, &self.additional_roots);
+        let translator = &mut self.active.as_mut().or_teardown()?.translator;
+        match translator.translate_permission_request_value_with_roots(request.clone(), &roots) {
+            Ok(events) => Ok(Some(events)),
+            Err(TranslationError::PermissionLimit) => Ok(None),
+            Err(_) => Err(AdapterRuntimeError::MandatoryDenyTeardown),
+        }
+    }
 }
 
-fn auto_cancel_permission(
+fn cancel_permission(
     wire_id: &Value,
     published: Vec<SharedEvent>,
 ) -> Result<AdapterBatch, AdapterRuntimeError> {
-    let reply = json!({"jsonrpc":"2.0","id":wire_id,"result":{"outcome":{"outcome":"cancelled"}}});
-    AdapterBatch::new(
-        published,
-        vec![sage_acp_core::AdapterEgress::new(
-            outbound(reply)?,
-            sage_acp_core::EgressToken::harness_reply(sage_acp_core::HarnessReplyKind::Rejected),
-        )],
-    )
+    let egress = answer(
+        wire_id,
+        Ok(json!({"outcome": {"outcome": "cancelled"}})),
+        EgressToken::harness_reply(HarnessReplyKind::Rejected),
+    )?;
+    AdapterBatch::new(published, vec![egress])
 }

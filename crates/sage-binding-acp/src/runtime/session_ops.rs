@@ -1,53 +1,53 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError, OrAdapterError,
+    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError, MessageFields,
+    OrAdapterError,
 };
 use sage_acp_protocol::{
     contract::RequiredText,
-    intent::{CapabilitySnapshotV1, ExternalId, ModelId, session_event::SessionScopedEvent},
-    session_config::{ConfigKind, SessionConfig},
+    intent::{
+        CapabilitySnapshotV1, ExternalId, ModelId, RewindCapability, offers_prompt_capability,
+    },
+    session_config::SessionConfig,
 };
+use sage_core::win32_path::simplified;
 
 use super::super::{
     StandardAcpHandshakeError, StandardAcpProfile, translator::StandardAcpTranslator,
 };
 use super::{
     ActiveSession, PendingRequest, StandardAcpRuntime,
-    auth::PendingSessionOpen,
-    config::{DEFAULT_SENTINEL, parse_session_config},
-    config_parse::{all_choices, is_model_option},
+    config::{DEFAULT_SENTINEL, option_change},
+    config_parse::{all_choices, find_option, parse_session_config, selection},
     ingress::handshake_error,
-    map_translation,
+    map_translation, sending,
 };
+
+#[derive(Debug, Clone)]
+pub(super) enum SessionOpen {
+    New {
+        root: String,
+        model: Option<ModelId>,
+    },
+    Resume {
+        external_session_id: ExternalId,
+        root: String,
+        model: Option<ModelId>,
+    },
+    Load {
+        external_session_id: ExternalId,
+    },
+}
 
 pub(super) fn model_option_choice(
     config: &SessionConfig,
     requested: &str,
 ) -> Option<(String, bool)> {
-    if requested == DEFAULT_SENTINEL {
-        return None;
-    }
-    let option = config
-        .config_options
-        .as_slice()
-        .iter()
-        .find(|o| is_model_option(o))?;
-    let ConfigKind::Select {
-        current_value,
-        options,
-    } = &option.kind
-    else {
-        return None;
-    };
-    all_choices(options)
-        .any(|c| c.value.as_str() == requested)
-        .then(|| {
-            (
-                option.id.as_str().to_owned(),
-                current_value.as_str() == requested,
-            )
-        })
+    let option = find_option(&config.config_options, "model")?;
+    let (current, choices) = selection(option)?;
+    (requested != DEFAULT_SENTINEL && all_choices(choices).any(|c| c.value.as_str() == requested))
+        .then(|| (option.id.as_str().to_owned(), current.as_str() == requested))
 }
 
 pub(super) fn negotiate_initialize_capabilities(
@@ -56,142 +56,88 @@ pub(super) fn negotiate_initialize_capabilities(
 ) -> Result<(CapabilitySnapshotV1, bool), AdapterRuntimeError> {
     let ceiling = profile.capability_ceiling;
     let agent_caps = value.pointer("/result/agentCapabilities");
-    let session_caps = agent_caps.and_then(|caps| caps.get("sessionCapabilities"));
+    let session_offers = |name: &str| {
+        agent_caps
+            .and_then(|caps| caps.get("sessionCapabilities")?.get(name))
+            .is_some_and(Value::is_object)
+    };
     let load_session = ceiling.load_session
-        && (agent_caps
-            .and_then(|caps| caps.get("loadSession"))
-            .and_then(Value::as_bool)
-            == Some(true)
-            || session_caps
-                .and_then(|caps| caps.get("load"))
-                .is_some_and(Value::is_object));
-    let resume_session = ceiling.resume_session
-        && session_caps
-            .and_then(|caps| caps.get("resume"))
-            .is_some_and(Value::is_object);
-    let close_session = profile.close_characterised
-        || session_caps
-            .and_then(|caps| caps.get("close"))
-            .is_some_and(Value::is_object);
-    let list_sessions = session_caps
-        .and_then(|caps| caps.get("list"))
-        .is_some_and(Value::is_object);
-    let native_session_import =
-        ceiling.native_session_import && list_sessions && (load_session || resume_session);
-    let supports_additional_directories = session_caps
-        .and_then(|caps| caps.get("additionalDirectories"))
-        .is_some_and(Value::is_object);
-
+        && (agent_caps.and_then(|caps| caps.flag("loadSession")) == Some(true)
+            || session_offers("load"));
+    let resume_session = ceiling.resume_session && session_offers("resume");
     let capabilities = CapabilitySnapshotV1 {
         resume_session,
         load_session,
-        close_session,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_import,
+        close_session: profile.close_characterised || session_offers("close"),
+        rewind: RewindCapability::latest_fork(false),
+        native_session_import: ceiling.native_session_import
+            && session_offers("list")
+            && (load_session || resume_session),
         active_turn_steer: ceiling.active_turn_steer,
         child_transcript_read: ceiling.collaboration_event_projection,
         collaboration_event_projection: ceiling.collaboration_event_projection,
-        prompt_resources: sage_acp_protocol::intent::offers_prompt_capability(
-            value,
-            "embeddedContext",
-        ),
-        prompt_images: ceiling.prompt_images
-            && sage_acp_protocol::intent::offers_prompt_capability(value, "image"),
+        prompt_resources: offers_prompt_capability(value, "embeddedContext"),
+        prompt_images: ceiling.prompt_images && offers_prompt_capability(value, "image"),
         ..CapabilitySnapshotV1::new(RequiredText::new("protocolVersion", "1").or_frame()?)
     };
-    Ok((capabilities, supports_additional_directories))
+    Ok((capabilities, session_offers("additionalDirectories")))
 }
 
 impl StandardAcpRuntime {
-    pub(super) fn new_session_cmd(
+    pub(super) fn open_session(
         &mut self,
-        native_root: String,
-        model: Option<ModelId>,
+        open: SessionOpen,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let additional = self.begin_session_open(|offers| offers.new_session)?;
-        let root = RequiredText::<16_384>::new("nativeRoot", native_root).or_operation()?;
-        let value = self
-            .handshake
-            .new_session_with_dirs(root.as_str(), &additional)
-            .or_operation()?;
-        let egress = self.reserve(PendingRequest::NewSession, value)?;
-        self.pending_initial_model = model.clone();
-        self.sign_in.remember_open(PendingSessionOpen::New {
-            root: root.as_str().to_owned(),
-            model,
-        });
-        Ok(egress)
-    }
-
-    pub(super) fn resume_session_cmd(
-        &mut self,
-        external_session_id: ExternalId,
-        native_root: String,
-        model: Option<ModelId>,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let additional = self.begin_session_open(|offers| offers.resume_session)?;
-        let root = RequiredText::<16_384>::new("nativeRoot", native_root).or_operation()?;
-        let value = self
-            .handshake
-            .resume_session(external_session_id.as_str(), root.as_str(), &additional)
-            .or_operation()?;
-        let egress = self.reserve(
-            PendingRequest::ResumeSession {
-                expected_id: external_session_id.clone(),
-            },
-            value,
-        )?;
-        self.pending_initial_model = model.clone();
-        self.sign_in.remember_open(PendingSessionOpen::Resume {
-            external_session_id,
-            root: root.as_str().to_owned(),
-            model,
-        });
-        Ok(egress)
-    }
-
-    pub(super) fn load_session_cmd(
-        &mut self,
-        external_session_id: ExternalId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let additional = self.begin_session_open(|offers| offers.load_session)?;
-        let cwd_path = sage_core::win32_path::simplified(&self.workspace_root);
-        let cwd = cwd_path.to_str().or_operation()?;
-        let value = self
-            .handshake
-            .load_session(external_session_id.as_str(), cwd, &additional)
-            .or_operation()?;
-        let egress = self.reserve(
-            PendingRequest::LoadSession {
-                expected_id: external_session_id.clone(),
-            },
-            value,
-        )?;
-        self.sign_in.remember_open(PendingSessionOpen::Load {
-            external_session_id,
-        });
-        Ok(egress)
-    }
-
-    fn begin_session_open(
-        &self,
-        offered: impl FnOnce(&CapabilitySnapshotV1) -> bool,
-    ) -> Result<Vec<String>, AdapterRuntimeError> {
-        if !self.capabilities.as_ref().is_some_and(offered) || self.active.is_some() {
+        self.require(|offers| match open {
+            SessionOpen::New { .. } => offers.new_session,
+            SessionOpen::Resume { .. } => offers.resume_session,
+            SessionOpen::Load { .. } => offers.load_session,
+        })?;
+        if self.active.is_some() {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         }
-        if !self.supports_additional_directories {
-            return Ok(Vec::new());
-        }
-        Ok(self
+        let additional: Vec<String> = self
             .additional_roots
             .iter()
-            .filter_map(|root| {
-                sage_core::win32_path::simplified(root)
-                    .to_str()
-                    .map(str::to_owned)
-            })
-            .collect())
+            .filter(|_| self.supports_additional_directories)
+            .filter_map(|root| simplified(root).to_str().map(str::to_owned))
+            .collect();
+        let workspace = self.workspace_dir();
+        let (method, session, root) = match &open {
+            SessionOpen::New { root, .. } => ("session/new", None, Some(root)),
+            SessionOpen::Resume {
+                external_session_id,
+                root,
+                ..
+            } => ("session/resume", Some(external_session_id), Some(root)),
+            SessionOpen::Load {
+                external_session_id,
+            } => (
+                "session/load",
+                Some(external_session_id),
+                workspace.as_ref(),
+            ),
+        };
+        let root = root.or_operation()?;
+        RequiredText::<16_384>::new("nativeRoot", root.as_str()).or_operation()?;
+        let frame = self
+            .handshake
+            .open_session(method, session.map(ExternalId::as_str), root, &additional)
+            .or_operation()?;
+        let pending = PendingRequest::OpenSession {
+            expected_id: session.cloned(),
+            loaded: matches!(open, SessionOpen::Load { .. }),
+        };
+        let egress = self.reserve(pending, frame)?;
+        if let SessionOpen::New { model, .. } | SessionOpen::Resume { model, .. } = &open {
+            self.pending_initial_model = model.clone();
+        }
+        self.sign_in.pending_open = Some(open);
+        Ok(egress)
+    }
+
+    pub(super) fn workspace_dir(&self) -> Option<String> {
+        simplified(&self.workspace_root).to_str().map(str::to_owned)
     }
 
     pub(super) fn finish_session_open(
@@ -200,13 +146,8 @@ impl StandardAcpRuntime {
         loaded: bool,
         expected_id: Option<ExternalId>,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let accepted = match expected_id.as_ref() {
-            Some(expected) => self
-                .handshake
-                .accept_existing_session(&value, expected.as_str()),
-            None => self.handshake.accept_new_session(&value),
-        };
-        let external_id = match accepted {
+        let expected_id = expected_id.as_ref().map(ExternalId::as_str);
+        let external_id = match self.handshake.accept_session(&value, expected_id) {
             Err(StandardAcpHandshakeError::SignInRequired)
                 if self.profile.authenticate_on_auth_required =>
             {
@@ -229,7 +170,7 @@ impl StandardAcpRuntime {
             commands: std::mem::take(&mut self.loading_commands),
             external_id: external_id.clone(),
             translator,
-            coalescer: super::super::translator::StreamCoalescer::new(),
+            coalescer: Default::default(),
             turn: None,
         });
         self.source.session_ready();
@@ -241,44 +182,31 @@ impl StandardAcpRuntime {
                 .and_then(|config| model_option_choice(config, requested_model.as_str()))
             && !already_selected
         {
-            let id = self.next_request_id.saturating_add(1);
-            let egress = self.reserve(
-                PendingRequest::InitialModel {
-                    external_id,
-                    loaded,
-                    model_id: requested_model.clone(),
-                },
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "method": "session/set_config_option",
-                    "params": {
-                        "sessionId": self.active.as_ref().expect("active").external_id.as_str(),
-                        "configId": config_id,
-                        "value": requested_model.as_str(),
-                    }
-                }),
-            )?;
-            return AdapterBatch::new(Vec::new(), vec![egress]);
+            let (method, params) = option_change(
+                external_id.as_str(),
+                &config_id,
+                requested_model.as_str().into(),
+            );
+            let pending = PendingRequest::InitialModel {
+                external_id,
+                loaded,
+                model_id: requested_model,
+            };
+            return sending(self.request(pending, method, params)?);
         }
 
-        let mut events = vec![SharedEvent::SessionReady {
+        let ready = SharedEvent::SessionReady {
             id: self.session_identity(external_id.clone()),
             loaded,
-        }];
-        if let Some(model_id) = self.effective_model_id() {
-            events.push(SharedEvent::Session {
-                id: self.session_identity(external_id),
-                event: SessionScopedEvent::TurnModel { model_id },
-            });
-        }
-        AdapterBatch::new(events, Vec::new())
+        };
+        self.batch_with_model(ready, Some(external_id), self.effective_model_id())
     }
 
     pub(super) fn loading_session_id(&self) -> Option<&str> {
         self.pending.values().find_map(|pending| match pending {
-            PendingRequest::LoadSession { expected_id }
-            | PendingRequest::ResumeSession { expected_id } => Some(expected_id.as_str()),
+            PendingRequest::OpenSession { expected_id, .. } => {
+                expected_id.as_ref().map(ExternalId::as_str)
+            }
             _ => None,
         })
     }

@@ -5,24 +5,28 @@ use sage_acp_core::{
     OrAdapterError, ResourceMapper as SharedResourceMapper, normalized_text,
 };
 use sage_acp_protocol::{
-    contract::RequiredText,
-    intent::{ExternalId, NormalizedPayload, SafeResourceRef, UnavailableResourceReason},
-    lifecycle::TurnState,
+    contract::SafeText,
+    intent::{
+        ExternalId, NormalizedPayload, SafeResourceRef, UnavailableResourceReason,
+        session_event::SessionScopedEvent,
+    },
+    lifecycle::{TurnState, TurnTerminalReason},
 };
 
 use super::super::{
     StandardAcpHandshakeError,
     translator::{
         AdapterEvent as StandardEvent, PromptTerminal, ResourceMapper as StandardResourceMapper,
+        usage::build_usage_limit_notice,
     },
 };
 use super::{
-    DeferredPrompt, PendingRequest, StandardAcpRuntime, map_translation,
-    session_ops::negotiate_initialize_capabilities,
+    DeferredPrompt, PendingRequest, StandardAcpRuntime, auth::parse_auth_methods,
+    config::expect_config_result, map_translation, sending,
+    session_ops::negotiate_initialize_capabilities, telling,
 };
 
 mod builtin_mcp;
-mod child;
 mod client_fs;
 mod client_fs_read;
 mod created_file;
@@ -41,17 +45,14 @@ impl StandardAcpRuntime {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let id = super::response_id(&value)?;
         let Some(pending) = self.pending.remove(&id) else {
-            return self.ingest_late_prompt_response(value);
+            return self.finish_prompt_result(value);
         };
         let batch = match pending {
             PendingRequest::Initialize => self.initialize_response(value),
-            PendingRequest::NewSession => self.finish_session_open(value, false, None),
-            PendingRequest::ResumeSession { expected_id } => {
-                self.finish_session_open(value, false, Some(expected_id))
-            }
-            PendingRequest::LoadSession { expected_id } => {
-                self.finish_session_open(value, true, Some(expected_id))
-            }
+            PendingRequest::OpenSession {
+                expected_id,
+                loaded,
+            } => self.finish_session_open(value, loaded, expected_id),
             PendingRequest::InitialModel {
                 external_id,
                 loaded,
@@ -80,38 +81,31 @@ impl StandardAcpRuntime {
         self.handshake
             .accept_initialize(&value)
             .map_err(handshake_error)?;
-        self.sign_in.accept_initialize(&value);
+        self.sign_in.methods = parse_auth_methods(&value);
         let (capabilities, supports_additional_directories) =
             negotiate_initialize_capabilities(self.profile, &value)?;
         self.supports_additional_directories = supports_additional_directories;
         self.capabilities = Some(capabilities.clone());
-        AdapterBatch::new(vec![SharedEvent::Initialized { capabilities }], Vec::new())
+        telling(SharedEvent::Initialized { capabilities })
     }
 
     fn set_mode_response(&mut self, value: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
         let Some(deferred) = self.pending_prompt.take() else {
-            return AdapterBatch::new(vec![SharedEvent::IgnoredDuplicate], Vec::new());
+            return telling(SharedEvent::IgnoredDuplicate);
         };
         if deferred.cancelled || self.close_pending {
-            return AdapterBatch::new(vec![self.deferred_cancelled(deferred)?], Vec::new());
+            return telling(self.deferred_cancelled(deferred)?);
         }
-        if value.get("error").is_some() {
-            return Err(AdapterRuntimeError::ConfigMutationRejected);
-        }
-        if !value.get("result").is_some_and(Value::is_object) {
-            return Err(AdapterRuntimeError::Frame);
-        }
-        if let Some(options) = value.pointer("/result/configOptions") {
+        if let Some(options) = expect_config_result(&value)?.get("configOptions") {
             let _ = self.apply_config_options_value(options, false)?;
         } else {
             let _ = self.apply_current_mode_update(&deferred.mode_id);
         }
-        let egress = self.prompt(
+        sending(self.prompt(
             deferred.prompt,
             deferred.client_message_id,
             deferred.access_mode,
-        )?;
-        AdapterBatch::new(Vec::new(), vec![egress])
+        )?)
     }
 
     fn deferred_cancelled(
@@ -121,14 +115,11 @@ impl StandardAcpRuntime {
         let active = self.active.as_ref().or_frame()?;
         let turn_id = self.turn_external_id("deferred", deferred.request_id)?;
         Ok(SharedEvent::Turn {
-            id: identity(
-                self.binding_digest,
-                self.runtime_epoch,
-                &self.session_id,
-                active.external_id.clone(),
-                Some(turn_id),
-                Some(deferred.client_message_id),
-            ),
+            id: AdapterIdentity {
+                turn_id: Some(turn_id),
+                turn_client_message_id: Some(deferred.client_message_id),
+                ..self.session_identity(active.external_id.clone())
+            },
             state: TurnState::Cancelled,
         })
     }
@@ -144,11 +135,7 @@ impl StandardAcpRuntime {
         if let Some(deferred) = self.pending_prompt.take() {
             events.push(self.deferred_cancelled(deferred)?);
         }
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.turn.is_some())
-        {
+        if self.turn().is_some() {
             self.close_pending = true;
         } else {
             self.active = None;
@@ -162,52 +149,30 @@ impl StandardAcpRuntime {
         value: Value,
         id: u64,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let active = self.active.as_ref().or_frame()?;
-        if active.turn.as_ref().map(|turn| turn.request_id) != Some(id) {
+        if self.turn().map(|turn| turn.request_id) != Some(id) {
             return Err(AdapterRuntimeError::Frame);
         }
         if std::mem::take(&mut self.safety_alerted) {
             self.close_pending = false;
             self.finish_prompt_result(value)?;
             self.held = Default::default();
-            return AdapterBatch::new(vec![SharedEvent::IgnoredLate], Vec::new());
+            return telling(SharedEvent::IgnoredLate);
         }
-        self.finish_prompt_result(value)
-    }
-
-    fn ingest_late_prompt_response(
-        &mut self,
-        value: Value,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.finish_prompt_result(value)
     }
 
     fn finish_prompt_result(&mut self, value: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
         let active = self.active.as_mut().or_frame()?;
-        let mut drained = active.coalescer.drain();
+        let drained = active.coalescer.drain();
         let events = active
             .translator
             .translate_prompt_result_value(value)
             .map_err(map_translation)?;
         active.coalescer.clear();
-        drained.retain(|event| {
-            let StandardEvent::Item { external_key, .. } = event else {
-                return true;
-            };
-            !events.iter().any(|item| {
-                matches!(
-                    item,
-                    StandardEvent::Item {
-                        external_key: terminal_key,
-                        ..
-                    } if terminal_key == external_key
-                )
-            })
-        });
+        let mut closing = Vec::from_iter(self.finished_plan(&events));
+        closing.extend(events);
         let mut all = std::mem::take(&mut self.deferred);
-        all.extend(drained);
-        all.extend(self.finished_plan(&events));
-        all.extend(events);
+        all.extend(with_closing(drained, closing));
         self.translate(all)
     }
 
@@ -227,47 +192,48 @@ impl StandardAcpRuntime {
         let mut out = Vec::with_capacity(events.len());
         let mut terminal = false;
         for event in events {
-            let Some(event) = self.push_child_event(&mut out, event)? else {
-                continue;
-            };
-            match event {
+            let shared = match event {
                 StandardEvent::Item {
                     external_key,
                     lifecycle,
                     tool_state,
                     payload,
-                } => out.push(SharedEvent::Item {
+                } => SharedEvent::Item {
                     id: self.item_identity(external_key)?,
                     lifecycle,
                     tool_state,
                     payload,
-                }),
+                },
                 StandardEvent::FilePair {
                     external_key,
                     old_text,
                     new_text,
-                } => out.push(SharedEvent::FilePair {
+                } => SharedEvent::FilePair {
                     id: self.item_identity(external_key.clone())?,
                     external_item_id: external_key,
                     old_text,
                     new_text,
-                }),
-                StandardEvent::TurnRunning => out.push(SharedEvent::Turn {
+                },
+                StandardEvent::TurnRunning => SharedEvent::Turn {
                     id: self.turn_identity()?,
                     state: TurnState::Running,
-                }),
-                StandardEvent::TurnTerminal(terminal_state) => {
-                    out.push(SharedEvent::Turn {
-                        id: self.turn_identity()?,
-                        state: turn_state(terminal_state),
-                    });
+                },
+                StandardEvent::TurnTerminal(state) => {
                     terminal = true;
+                    SharedEvent::Turn {
+                        id: self.turn_identity()?,
+                        state: match state {
+                            PromptTerminal::Completed => TurnState::Completed,
+                            PromptTerminal::Cancelled => TurnState::Cancelled,
+                            PromptTerminal::Failed => TurnState::Failed,
+                        },
+                    }
                 }
-                StandardEvent::Usage(payload) => out.push(SharedEvent::Usage {
+                StandardEvent::Usage(payload) => SharedEvent::Usage {
                     turn_id: self.turn_identity()?,
                     payload,
-                }),
-                StandardEvent::TurnSpend(report) => out.push(SharedEvent::TurnSpend {
+                },
+                StandardEvent::TurnSpend(report) => SharedEvent::TurnSpend {
                     turn_id: self.turn_identity()?,
                     input_tokens: report.input_tokens,
                     output_tokens: report.output_tokens,
@@ -278,33 +244,72 @@ impl StandardAcpRuntime {
                         .model_id
                         .or_else(|| self.effective_model_id().map(|m| m.as_str().to_owned())),
                     provider_id: report.provider_id,
-                }),
-                StandardEvent::Session(session_event) => {
-                    let active = self.active.as_ref().or_frame()?;
-                    out.push(SharedEvent::Session {
-                        id: self.session_identity(active.external_id.clone()),
-                        event: session_event,
-                    });
+                },
+                StandardEvent::Session(event) => self.session_event(event)?,
+                StandardEvent::ChildThreadItem {
+                    external_key,
+                    lifecycle,
+                    payload,
+                    child_thread_id,
+                } => SharedEvent::ChildThreadItem {
+                    id: self.item_identity(external_key)?,
+                    lifecycle,
+                    payload,
+                    child_thread_id,
+                },
+                StandardEvent::ChildLiveItem {
+                    child_thread_id,
+                    child_turn_id,
+                    item_id,
+                    role,
+                    lifecycle,
+                    tool_state,
+                    payload,
+                } => SharedEvent::ChildLiveItem {
+                    child_thread_id,
+                    child_turn_id,
+                    item_id,
+                    role,
+                    lifecycle,
+                    tool_state,
+                    payload,
+                },
+                StandardEvent::ChildTurnStatus {
+                    child_thread_id,
+                    child_turn_id,
+                    status,
+                } => SharedEvent::ChildTurnStatus {
+                    child_thread_id,
+                    child_turn_id,
+                    status,
+                },
+                StandardEvent::UsageLimit(limit) => {
+                    if let Some(notice) = build_usage_limit_notice(self.profile.agent_label, &limit)
+                    {
+                        out.push(self.session_event(SessionScopedEvent::Notice(notice))?);
+                    }
+                    SharedEvent::TerminalReason {
+                        id: self.turn_identity()?,
+                        reason: TurnTerminalReason::UsageLimit,
+                        message: SafeText::new("turnTerminalReasonMessage", limit.message.as_str())
+                            .ok(),
+                        remediation: Some(
+                            "Wait until your usage limit resets, or switch to another model or harness.",
+                        ),
+                        resets_at_ms: limit.resets_at_ms,
+                    }
                 }
-                StandardEvent::UsageLimit(_)
-                | StandardEvent::ChildThreadItem { .. }
-                | StandardEvent::ChildLiveItem { .. }
-                | StandardEvent::ChildTurnStatus { .. } => unreachable!(),
-                StandardEvent::Absorbed => out.push(SharedEvent::Absorbed),
-                StandardEvent::IgnoredDuplicate => out.push(SharedEvent::IgnoredDuplicate),
-                StandardEvent::IgnoredLate => out.push(SharedEvent::IgnoredLate),
-            }
+                StandardEvent::Absorbed => SharedEvent::Absorbed,
+                StandardEvent::IgnoredDuplicate => SharedEvent::IgnoredDuplicate,
+                StandardEvent::IgnoredLate => SharedEvent::IgnoredLate,
+            };
+            out.push(shared);
         }
         if terminal {
-            let ending_turn = self
-                .active
-                .as_ref()
-                .and_then(|active| active.turn.as_ref())
-                .map(|turn| turn.request_id);
-            if let Some(turn_request_id) = ending_turn {
+            if let Some(turn_request_id) = self.turn().map(|turn| turn.request_id) {
                 self.permissions.retain(|_, intent| {
-                    !(intent.turn_request_id == turn_request_id
-                        && intent.state == super::PermissionState::Pending)
+                    intent.turn_request_id != turn_request_id
+                        || intent.state != super::PermissionState::Pending
                 });
                 self.retire_turn_elicitations(turn_request_id);
             }
@@ -319,37 +324,43 @@ impl StandardAcpRuntime {
         Ok(out)
     }
 
+    pub(super) fn session_event(
+        &self,
+        event: SessionScopedEvent,
+    ) -> Result<SharedEvent, AdapterRuntimeError> {
+        let active = self.active.as_ref().or_frame()?;
+        Ok(SharedEvent::Session {
+            id: self.session_identity(active.external_id.clone()),
+            event,
+        })
+    }
+
     pub(super) fn session_identity(&self, external_id: ExternalId) -> AdapterIdentity {
-        identity(
-            self.binding_digest,
-            self.runtime_epoch,
-            &self.session_id,
+        AdapterIdentity {
+            binding_digest: self.binding_digest,
+            runtime_epoch: self.runtime_epoch,
+            session_id: self.session_id.clone(),
             external_id,
-            None,
-            None,
-        )
+            turn_id: None,
+            turn_client_message_id: None,
+        }
     }
 
     pub(super) fn turn_identity(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
         let active = self.active.as_ref().or_frame()?;
-        let turn = active.turn.as_ref().or_frame()?;
-        Ok(identity(
-            self.binding_digest,
-            self.runtime_epoch,
-            &self.session_id,
-            active.external_id.clone(),
-            Some(turn.external_id.clone()),
-            Some(turn.client_message_id.clone()),
-        ))
+        self.item_identity(active.external_id.clone())
     }
 
     pub(super) fn item_identity(
         &self,
         external_id: ExternalId,
     ) -> Result<AdapterIdentity, AdapterRuntimeError> {
-        let mut identity = self.turn_identity()?;
-        identity.external_id = external_id;
-        Ok(identity)
+        let turn = self.turn().or_frame()?;
+        Ok(AdapterIdentity {
+            turn_id: Some(turn.external_id.clone()),
+            turn_client_message_id: Some(turn.client_message_id.clone()),
+            ..self.session_identity(external_id)
+        })
     }
 }
 
@@ -384,30 +395,21 @@ pub(super) fn handshake_error(error: StandardAcpHandshakeError) -> AdapterRuntim
     }
 }
 
-fn identity(
-    binding_digest: [u8; 32],
-    runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch,
-    session_id: &sage_acp_protocol::contract::SageAgentSessionId,
-    external_id: ExternalId,
-    turn_id: Option<ExternalId>,
-    turn_client_message_id: Option<RequiredText<512>>,
-) -> AdapterIdentity {
-    AdapterIdentity {
-        binding_digest,
-        runtime_epoch,
-        session_id: session_id.clone(),
-        external_id,
-        turn_id,
-        turn_client_message_id,
+pub(super) fn with_closing(
+    mut events: Vec<StandardEvent>,
+    closing: Vec<StandardEvent>,
+) -> Vec<StandardEvent> {
+    fn key(event: &StandardEvent) -> Option<&ExternalId> {
+        match event {
+            StandardEvent::Item { external_key, .. } => Some(external_key),
+            _ => None,
+        }
     }
-}
-
-fn turn_state(terminal: PromptTerminal) -> TurnState {
-    match terminal {
-        PromptTerminal::Completed => TurnState::Completed,
-        PromptTerminal::Cancelled => TurnState::Cancelled,
-        PromptTerminal::Failed => TurnState::Failed,
-    }
+    events.retain(|event| {
+        key(event).is_none_or(|open| !closing.iter().any(|closed| key(closed) == Some(open)))
+    });
+    events.extend(closing);
+    events
 }
 
 fn unsupported(label: &str, method: &str) -> Result<NormalizedPayload, AdapterRuntimeError> {

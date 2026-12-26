@@ -28,10 +28,6 @@ pub(crate) struct StreamCoalescer {
 }
 
 impl StreamCoalescer {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
     pub(crate) fn clear(&mut self) {
         self.emitted_keys.clear();
         self.last_emitted_bytes = 0;
