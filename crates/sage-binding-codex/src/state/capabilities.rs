@@ -28,7 +28,7 @@ impl CodexAdapter {
             return Err(AdapterError::CapabilityUnavailable);
         }
 
-        let snapshot = self.build.capabilities();
+        let snapshot = self.build.capabilities()?;
         self.negotiated = Some(snapshot.clone());
         self.list_commands(Vec::new());
         Ok(snapshot)

@@ -96,8 +96,8 @@ impl AdmittedCodexBinding {
         environment
     }
 
-    pub fn capability_ceiling(&self) -> CapabilitySnapshotV1 {
-        self.build.capabilities()
+    pub fn capability_ceiling(&self) -> Result<CapabilitySnapshotV1, CodexAdmissionUnavailable> {
+        (self.build.capabilities()).map_err(|_| CodexAdmissionUnavailable::Drift)
     }
 
     pub fn model_discovery_available(&self) -> bool {

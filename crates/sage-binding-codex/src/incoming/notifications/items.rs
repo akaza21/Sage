@@ -89,7 +89,7 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
                 .list("changes")
                 .is_some_and(|changes| !changes.is_empty()))
     {
-        return file_change_event(adapter, params, item, requested, mapper);
+        return file_change_event(adapter, (params, turn), item, requested, mapper);
     }
     let command = (kind == Some("commandExecution"))
         .then(|| adapter.update_command_item(turn, external, item, mapper, declarations, ended))
@@ -160,12 +160,11 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
 
 fn file_change_event<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
-    params: &Map<String, Value>,
+    (params, turn): (&Map<String, Value>, &str),
     item: &Map<String, Value>,
     requested: ItemLifecycle,
     mapper: &M,
 ) -> Result<IngressDisposition, IngressError> {
-    let turn = expect_thread_and_turn(adapter, params)?;
     let external = text(item, "id", 512)?;
     let files = (!requested.is_terminal())
         .then(|| files_to_approve(item, &mapper.lexical_roots()))

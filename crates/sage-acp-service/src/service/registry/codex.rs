@@ -45,5 +45,5 @@ fn capabilities(
     let AdmittedBinding::Codex(binding) = binding else {
         return Err(RegistryAdmissionUnavailable::Drift);
     };
-    Ok(binding.capability_ceiling())
+    (binding.capability_ceiling()).map_err(|_| RegistryAdmissionUnavailable::Drift)
 }

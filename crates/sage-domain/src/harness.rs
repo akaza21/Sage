@@ -131,7 +131,6 @@ pub enum HarnessUnavailableReason {
     /// speaks; updating it fixes this.
     VersionTooOld,
     CandidateInvalid,
-    CapabilityProjectionUnavailable,
     NoNativeAcpEndpoint,
     AcpProbeUncharacterised,
     /// A Chat names a harness binding this build does not register; the

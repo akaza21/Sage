@@ -1,7 +1,7 @@
 use sage_acp_core::ReleaseVersion;
 use sage_acp_protocol::{
     codex_compatibility::{CodexCapabilities, codex_build_policy},
-    contract::RequiredText,
+    contract::{ContractError, RequiredText},
     intent::{
         CapabilitySnapshotV1, GoalCapabilities, RewindCapability, RewindEffects, RewindTargets,
     },
@@ -25,10 +25,10 @@ impl ObservedBuild {
         }
     }
 
-    pub(crate) fn capabilities(&self) -> CapabilitySnapshotV1 {
+    pub(crate) fn capabilities(&self) -> Result<CapabilitySnapshotV1, ContractError> {
         let policy = self.policy();
         let proven = policy.session_extensions;
-        CapabilitySnapshotV1 {
+        Ok(CapabilitySnapshotV1 {
             new_session: true,
             prompt: true,
             cancel: proven,
@@ -50,11 +50,11 @@ impl ObservedBuild {
             model_change_during_turn: proven,
             prompt_resources: true,
             prompt_images: true,
-            ..CapabilitySnapshotV1::new(self.protocol_identity())
-        }
+            ..CapabilitySnapshotV1::new(self.protocol_identity()?)
+        })
     }
 
-    fn protocol_identity<const MAX: usize>(&self) -> RequiredText<MAX> {
+    fn protocol_identity<const MAX: usize>(&self) -> Result<RequiredText<MAX>, ContractError> {
         let token = (self.version.split_ascii_whitespace().next_back())
             .filter(|token| token.len() <= VERSION_TOKEN_BYTES_MAX)
             .filter(|token| ReleaseVersion::parse(token).is_some())
@@ -63,7 +63,6 @@ impl ObservedBuild {
             "protocolVersion",
             format!("codex-app-server-observed-{token}"),
         )
-        .expect("bounded version token")
     }
 }
 
@@ -121,7 +120,7 @@ mod tests {
                 version: reported_version.into(),
                 characterisation,
             };
-            let snapshot = build.capabilities();
+            let snapshot = build.capabilities().unwrap();
             assert_eq!(snapshot.protocol_version.as_str(), identity);
             assert!(snapshot.new_session && snapshot.prompt, "{build:?}");
             for optional in [

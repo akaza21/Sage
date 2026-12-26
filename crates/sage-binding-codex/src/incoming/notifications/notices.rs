@@ -173,6 +173,9 @@ pub(super) fn model_rerouted(
     let (Ok(from), Ok(to)) = (from, text(params, "toModel", MODEL_BYTES)) else {
         return unprojected("model/rerouted");
     };
+    let Ok(model_id) = RequiredText::new("modelId", to) else {
+        return unprojected("model/rerouted");
+    };
     let reason = match text(params, "reason", usize::MAX).ok() {
         Some("highRiskCyberActivity") => {
             "because it flagged possible high-risk cybersecurity activity"
@@ -191,9 +194,7 @@ pub(super) fn model_rerouted(
     Ok(IngressDisposition::Events(vec![
         IncomingEvent::Session {
             id: session.clone(),
-            event: SessionScopedEvent::TurnModel {
-                model_id: RequiredText::new("modelId", to)?,
-            },
+            event: SessionScopedEvent::TurnModel { model_id },
         },
         IncomingEvent::Session {
             id: session,
