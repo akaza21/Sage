@@ -292,6 +292,20 @@ impl SettingsStore {
         read(&self.read_connection())
     }
 
+    pub fn lsp_activation_mode(&self, project_id: Option<&str>) -> &'static str {
+        let settings = match project_id {
+            Some(pid) => self.editor_settings_in(pid),
+            None => self.editor_settings(),
+        };
+        match settings
+            .ok()
+            .and_then(|map| map.get("editor.lsp.mode").cloned())
+        {
+            Some(EditorValue::Text(mode)) => mode,
+            _ => "onDemand",
+        }
+    }
+
     pub fn set_editor_settings(
         &self,
         changes: &BTreeMap<String, Value>,

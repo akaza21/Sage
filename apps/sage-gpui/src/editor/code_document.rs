@@ -15,11 +15,13 @@ use sage_editor::{DiskFileStat, LargeFileProfile};
 
 use crate::state::{ActiveOverlay, WorkbenchState};
 
+use super::active_code::resolve_doc_target;
 use super::code_options::{
     LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_rope_large_file, rope_eq_str,
 };
 use super::code_tab::CodeTabView;
-use super::symbols::{DocumentSymbol, document_symbols};
+use super::symbols::DocumentSymbol;
+use super::symbols::lsp_bridge::{LspDocStream, lsp_doc_symbols};
 
 const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
@@ -36,7 +38,6 @@ impl DocumentRope {
 
 impl Deref for DocumentRope {
     type Target = Rope;
-
     fn deref(&self) -> &Self::Target {
         &self.0
     }
@@ -84,7 +85,10 @@ pub(super) struct CodeDocument {
     pub(super) content_revision: u64,
     pub(super) last_disk_stat: Option<DiskFileStat>,
     pub(super) symbols: Option<Vec<DocumentSymbol>>,
+    pub(super) symbols_arc: Option<Arc<[DocumentSymbol]>>,
     symbols_task: Option<Task<()>>,
+    pub(super) lsp: LspDocStream,
+    pub(super) lsp_gen: Arc<AtomicU64>,
     pub(super) loads: u64,
     pub(super) last_edited_in: WeakEntity<CodeTabView>,
     pub(super) saved_content: SharedString,
@@ -167,11 +171,6 @@ pub(super) enum SaveReason {
     Closing,
 }
 
-fn auto_save_rules(state: &WorkbenchState) -> (u64, bool) {
-    let asks_to_quit = state.overlay == Some(ActiveOverlay::ConfirmQuit);
-    (state.editor_settings_revision, asks_to_quit)
-}
-
 impl EventEmitter<DocumentEvent> for CodeDocument {}
 
 impl CodeDocument {
@@ -183,23 +182,41 @@ impl CodeDocument {
         cx: &mut Context<Self>,
     ) -> Self {
         let (last_git_rev, last_save_rev, seen_rules) = {
-            let state = state.read(cx);
+            let st = state.read(cx);
             (
-                state.git_revision,
-                state.editor_save_revision,
-                auto_save_rules(state),
+                st.git_revision,
+                st.editor_save_revision,
+                (
+                    st.editor_settings_revision,
+                    st.overlay == Some(ActiveOverlay::ConfirmQuit),
+                ),
             )
         };
-        let state_sub = cx.observe(&state, |document, state, cx| {
-            let rules = auto_save_rules(state.read(cx));
-            if std::mem::replace(&mut document.auto_save_rules, rules) != rules {
-                document.auto_save_soon(cx);
+        let state_sub = cx.observe(&state, |doc, state, cx| {
+            let rules = {
+                let st = state.read(cx);
+                (
+                    st.editor_settings_revision,
+                    st.overlay == Some(ActiveOverlay::ConfirmQuit),
+                )
+            };
+            if std::mem::replace(&mut doc.auto_save_rules, rules) != rules {
+                doc.auto_save_soon(cx);
             }
+            let st = state.read(cx);
+            doc.lsp
+                .check_saved(st, &doc.resource, &doc.text.0, doc.saving, doc.dirty);
         });
-        let quit_sub = cx.on_app_quit(|document, cx| {
-            document.keep_untitled_at_quit(cx);
+        let quit_sub = cx.on_app_quit(|doc, cx| {
+            doc.keep_untitled_at_quit(cx);
+            doc.lsp.close();
             async {}
         });
+        let lsp = LspDocStream::new(
+            state.read(cx).runtime.clone(),
+            project_id.clone(),
+            last_save_rev,
+        );
         let mut document = Self {
             state,
             tab_id,
@@ -212,7 +229,10 @@ impl CodeDocument {
             content_revision: 0,
             last_disk_stat: None,
             symbols: None,
+            symbols_arc: None,
             symbols_task: None,
+            lsp,
+            lsp_gen: Arc::new(AtomicU64::new(1)),
             loads: 0,
             last_edited_in: WeakEntity::new_invalid(),
             saved_content: SharedString::default(),
@@ -260,29 +280,47 @@ impl CodeDocument {
         self.loaded_shared = Some(text);
         self.content_revision = self.content_revision.wrapping_add(1);
         self.loads += 1;
+        self.sync_lsp_loaded(false, cx);
         self.read_symbols(cx);
     }
 
-    fn read_symbols(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_lsp_loaded(&mut self, user_initiated: bool, cx: &mut Context<Self>) {
+        let target = resolve_doc_target(self.state.read(cx), &self.project_id, &self.resource);
+        if target != self.lsp.target() || self.large_file.plain_text {
+            self.lsp_gen.fetch_add(1, Ordering::AcqRel);
+        }
+        self.lsp.sync_loaded(
+            target,
+            &self.text.0,
+            self.large_file.plain_text,
+            user_initiated,
+        );
+    }
+
+    pub(super) fn read_symbols(&mut self, cx: &mut Context<Self>) {
         if self.large_file.plain_text || self.text.len() > LARGE_FILE_DISABLE_HIGHLIGHT_BYTES {
             self.symbols_task = None;
             self.symbols = Some(Vec::new());
+            self.symbols_arc = Some(Arc::from([]));
             return;
         }
-        let (text, path) = (self.text.0.clone(), self.resource.relative_path.clone());
-        let is_typing = self.symbols.is_some();
+        let (text, path, target, rt, is_typing) = (
+            self.text.0.clone(),
+            self.resource.relative_path.clone(),
+            self.lsp.target(),
+            self.state.read(cx).runtime.clone(),
+            self.symbols.is_some(),
+        );
         self.symbols_task = Some(cx.spawn(async move |this, cx| {
             if is_typing {
                 cx.background_executor().timer(TYPING_PAUSE).await;
             }
             let symbols = cx
-                .background_spawn(async move {
-                    let owned = text.to_string();
-                    document_symbols(&owned, &path)
-                })
+                .background_spawn(lsp_doc_symbols(rt, target, text, path))
                 .await;
-            let _ = this.update(cx, |document, cx| {
-                document.symbols = Some(symbols);
+            let _ = this.update(cx, |doc, cx| {
+                doc.symbols_arc = Some(Arc::from(symbols.as_slice()));
+                doc.symbols = Some(symbols);
                 cx.notify();
             });
         }));
@@ -302,9 +340,10 @@ impl CodeDocument {
         self.display_override = None;
         self.content_revision = self.content_revision.wrapping_add(1);
         self.large_file = inspect_rope_large_file(&self.text, self.large_file.max_line_bytes);
-        let source_view = edited_in.entity_id();
-        let revision = self.content_revision;
+        let (source_view, revision) = (edited_in.entity_id(), self.content_revision);
         self.last_edited_in = edited_in;
+        self.lsp.mark_awaiting_save();
+        self.lsp.on_edited(&self.text.0, self.large_file.plain_text);
         self.note_change(cx);
         self.read_symbols(cx);
         cx.emit(DocumentEvent::Edited {
@@ -345,7 +384,10 @@ impl CodeDocument {
         }
         self.tab_id = tab_id;
         let old = std::mem::replace(&mut self.resource, resource);
+        self.lsp.close();
+        self.lsp_gen.fetch_add(1, Ordering::AcqRel);
         self.disk_sync_task = None;
+        self.sync_lsp_loaded(false, cx);
         self.read_symbols(cx);
         self.refresh_git_gutter(cx);
         if self.loading || self.load_error.is_some() {
@@ -367,11 +409,13 @@ impl CodeDocument {
     }
 
     pub(super) fn save_now(&mut self, cx: &mut Context<Self>) {
+        self.lsp.mark_awaiting_save();
         self.disk_sync_task = None;
         self.save(SaveReason::Asked, cx);
     }
 
     pub(super) fn save_and_close(&mut self, cx: &mut Context<Self>) {
+        self.lsp.mark_awaiting_save();
         self.disk_sync_task = None;
         self.save(SaveReason::Closing, cx);
     }

@@ -7,6 +7,7 @@ mod threads;
 mod view;
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -18,10 +19,12 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workspace::search::SearchControl;
 
 use self::branches::BranchList;
-use self::entries::{Entry, Rails, Run};
+use self::entries::{Entry, EntryIcon, MAX_ROWS, Rails, Run};
+use crate::editor::symbols::DocumentSymbol;
 use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
+use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
 use crate::shell::commands::CommandPlaces;
 use crate::state::{ActiveOverlay, WorkbenchState, prompt_clone_folder};
 
@@ -59,6 +62,7 @@ pub(super) struct QuickOpen {
     enter_when_found: Option<bool>,
     return_focus: Option<FocusHandle>,
     recent_commands: VecDeque<&'static str>,
+    cached_symbols: Option<(String, Arc<[DocumentSymbol]>)>,
     pub(super) width: f32,
     _subscriptions: [Subscription; 2],
 }
@@ -113,6 +117,7 @@ impl QuickOpen {
             enter_when_found: None,
             return_focus: None,
             recent_commands: VecDeque::new(),
+            cached_symbols: None,
             width: 0.0,
             _subscriptions: subscriptions,
         }
@@ -129,6 +134,7 @@ impl QuickOpen {
         self.session = next_file_search();
         self.files.clear();
         self.warm_project = None;
+        self.cached_symbols = None;
         self.entries.clear();
         self.rails.clear();
         self.branches = BranchList::default();
@@ -219,7 +225,7 @@ impl QuickOpen {
             }
             ActiveOverlay::CloneRepository => self.entries = vec![Entry::clone(text.trim())],
             ActiveOverlay::ChatSearch => self.find_threads(text, cx),
-            ActiveOverlay::GoToSymbol => self.find_symbols(rest.trim().to_owned(), window, cx),
+            ActiveOverlay::GoToSymbol => self.find_cached_symbols(rest.trim(), window, cx),
             ActiveOverlay::QuickSearch => self.find_text(rest.to_owned(), window, cx),
             _ => self.find_files(&text, window, cx),
         }
@@ -234,6 +240,46 @@ impl QuickOpen {
             open_file: self.active_code(cx).map(|code| code.focus).filter(shown),
             window: root,
         })
+    }
+
+    fn find_cached_symbols(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(code) = self.active_code(cx) else {
+            self.note = Some("Open a file in the Editor first to see its symbols.");
+            return;
+        };
+        let symbols = if let Some(cached) = code.symbols {
+            self.cached_symbols = Some((code.path, Arc::clone(&cached)));
+            cached
+        } else if let Some((path, cached)) = &self.cached_symbols
+            && *path == code.path
+        {
+            Arc::clone(cached)
+        } else {
+            return self.find_symbols(query.to_owned(), window, cx);
+        };
+        let group = format!("symbols ({})", symbols.len());
+        let wanted = query.to_lowercase();
+        let mut entries: Vec<Entry> = symbols
+            .iter()
+            .filter(|symbol| symbol.name.to_lowercase().contains(&wanted))
+            .take(MAX_ROWS)
+            .map(|symbol| Entry {
+                icon: Some(EntryIcon::Symbol {
+                    is_type: symbol.is_type(),
+                }),
+                matches: find_case_insensitive_match_ranges(&symbol.name, query),
+                detail: symbol.kind.to_owned(),
+                indent: if query.is_empty() { symbol.depth } else { 0 },
+                run: Some(Run::GoToLine(symbol.line)),
+                label: symbol.name.clone(),
+                ..Default::default()
+            })
+            .collect();
+        if let Some(first) = entries.first_mut() {
+            first.group = Some(group.into());
+        }
+        self.entries = entries;
+        self.is_listing = false;
     }
 
     pub(super) fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {

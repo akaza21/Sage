@@ -37,12 +37,13 @@ impl EditorOption {
     }
 }
 
-pub(super) const GROUPS: [&str; 5] = [
+pub(super) const GROUPS: [&str; 6] = [
     "Text Editor",
     "Workbench",
     "Files",
     "Source Control",
     "Terminal",
+    "Languages",
 ];
 
 const fn option(
@@ -300,8 +301,26 @@ const TERMINAL: &[EditorOption] = &[
     ),
 ];
 
-pub(super) const OPTIONS: [&[EditorOption]; 5] =
-    [TEXT_EDITOR, WORKBENCH, FILES, SOURCE_CONTROL, TERMINAL];
+const LANGUAGES: &[EditorOption] = &[option(
+    "editor.lsp.mode",
+    "Language Server Activation",
+    "Control when native LSP servers and on-save linters run.",
+    OptionControl::Choice(&[
+        ("off", "Off"),
+        ("lintOnly", "Lint only"),
+        ("onDemand", "On demand"),
+        ("auto", "Auto"),
+    ]),
+)];
+
+pub(super) const OPTIONS: [&[EditorOption]; 6] = [
+    TEXT_EDITOR,
+    WORKBENCH,
+    FILES,
+    SOURCE_CONTROL,
+    TERMINAL,
+    LANGUAGES,
+];
 
 pub(crate) const TERMINAL_SHELLS: &[(&str, &str)] = &[
     ("auto", "Auto"),
@@ -309,3 +328,74 @@ pub(crate) const TERMINAL_SHELLS: &[(&str, &str)] = &[
     ("pwsh", "PowerShell 7"),
     ("cmd", "Command Prompt"),
 ];
+
+pub(super) const LSP_MODES: [(&str, &str, &str); 4] = [
+    ("lsp-mode-off", "Off", "off"),
+    ("lsp-mode-lint", "Lint only", "lintOnly"),
+    ("lsp-mode-demand", "On demand", "onDemand"),
+    ("lsp-mode-auto", "Auto", "auto"),
+];
+
+pub(super) fn format_lsp_rss(bytes: u64) -> String {
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{mb:.0} MB")
+    }
+}
+
+pub(super) fn lsp_install_cmd(install: &sage_lsp::InstallMethod) -> Option<String> {
+    match install {
+        sage_lsp::InstallMethod::NpmPackage { package, .. } => {
+            Some(format!("npm install -g {package}"))
+        }
+        sage_lsp::InstallMethod::GoInstall { module } => Some(format!("go install {module}")),
+        sage_lsp::InstallMethod::PipPackage { package } => Some(format!("pip install {package}")),
+        sage_lsp::InstallMethod::CargoBuiltin => Some("rustup component add clippy".to_owned()),
+        sage_lsp::InstallMethod::GithubReleaseArchive { .. } => None,
+    }
+}
+
+pub(super) fn lsp_badge_meta(
+    entry: &crate::runtime::LspCatalogEntry,
+    palette: crate::theme::SagePalette,
+) -> (String, gpui::Hsla, gpui::Hsla) {
+    if entry.download.as_ref().is_some_and(|d| d.downloading) {
+        (
+            "Downloading…".into(),
+            palette.accent_surface,
+            palette.accent_text,
+        )
+    } else if entry.starting {
+        (
+            "Starting…".into(),
+            palette.accent_surface,
+            palette.accent_text,
+        )
+    } else if entry.running {
+        let rss = entry
+            .rss_bytes
+            .map(format_lsp_rss)
+            .unwrap_or_else(|| "active".into());
+        (
+            format!("Running · {rss}"),
+            palette.accent_surface,
+            palette.accent_text,
+        )
+    } else if !entry.enabled {
+        ("Disabled".into(), palette.row_selected, palette.text_muted)
+    } else if entry.installed_path.is_some() {
+        (
+            "Installed".into(),
+            palette.accent_surface,
+            palette.accent_text,
+        )
+    } else {
+        (
+            "Not installed".into(),
+            palette.row_selected,
+            palette.text_secondary,
+        )
+    }
+}

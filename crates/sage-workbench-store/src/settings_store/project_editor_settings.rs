@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
@@ -20,6 +20,11 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            key TEXT NOT NULL CHECK (length(key) BETWEEN 1 AND 128),
            value TEXT NOT NULL CHECK (json_valid(value)),
            PRIMARY KEY (project_id, key)
+         ) STRICT, WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS lsp_server_overrides (
+           server_id TEXT PRIMARY KEY CHECK (length(server_id) BETWEEN 1 AND 64),
+           binary_path TEXT CHECK (binary_path IS NULL OR length(binary_path) BETWEEN 1 AND 1024),
+           enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
          ) STRICT, WITHOUT ROWID;",
     )
 }
@@ -116,6 +121,53 @@ impl SettingsStore {
             [],
             |row| row.get(0),
         )
+    }
+
+    pub fn lsp_server_overrides(&self) -> AppResult<BTreeMap<String, (Option<String>, bool)>> {
+        let connection = self.read_connection();
+        let mut statement = connection
+            .prepare("SELECT server_id, binary_path, enabled FROM lsp_server_overrides")
+            .db()?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                ))
+            })
+            .db()?;
+        let mut out = BTreeMap::new();
+        for row in rows {
+            let (id, path, enabled) = row.db()?;
+            out.insert(id, (path, enabled));
+        }
+        Ok(out)
+    }
+
+    pub fn set_lsp_server_override(
+        &self,
+        server_id: &str,
+        binary_path: Option<&str>,
+        enabled: bool,
+    ) -> AppResult<()> {
+        let trimmed = binary_path.map(str::trim).filter(|s| !s.is_empty());
+        self.lock()
+            .execute(
+                "INSERT INTO lsp_server_overrides(server_id, binary_path, enabled) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(server_id) DO UPDATE SET binary_path = excluded.binary_path, enabled = excluded.enabled",
+                params![server_id, trimmed, i64::from(enabled)],
+            )
+            .db()?;
+        Ok(())
+    }
+
+    pub fn clear_lsp_server_override(&self, server_id: &str) -> AppResult<()> {
+        self.lock().run(
+            "DELETE FROM lsp_server_overrides WHERE server_id = ?1",
+            [server_id],
+        )?;
+        Ok(())
     }
 }
 

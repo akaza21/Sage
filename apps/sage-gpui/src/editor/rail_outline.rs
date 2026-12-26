@@ -244,6 +244,9 @@ impl Render for Outline {
                                 "Refresh outline",
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(document) = &this.document {
+                                    document.update(cx, |doc, cx| doc.read_symbols(cx));
+                                }
                                 this.read_symbols(cx);
                             })),
                         )

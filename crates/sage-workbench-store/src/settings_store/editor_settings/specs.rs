@@ -27,6 +27,11 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
     flag("editor.autoClosingBrackets", true),
     flag("editor.folding", true),
     flag("editor.occurrencesHighlight", true),
+    choice(
+        "editor.lsp.mode",
+        &["off", "lintOnly", "onDemand", "auto"],
+        "onDemand",
+    ),
     flag("search.useIgnoreFiles", true),
     choice("explorer.showIgnored", &["dimmed", "hidden"], "dimmed"),
     SettingSpec {
