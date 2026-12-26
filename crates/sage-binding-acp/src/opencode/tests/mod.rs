@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use sage_acp_core::{
-    AdapterBatch, AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution,
-    HarnessAdapter, NativeRuntime, test_support::prompt_command,
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
+    EgressResolution, HarnessAdapter, NativeRuntime, test_support::prompt_command,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode::{Ask, ReadOnly, WorkspaceWrite},
     contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
+    intent::ExternalId,
     lifecycle::{ToolState, TurnState},
     permissions::PermissionDecision,
 };
@@ -179,6 +180,47 @@ fn new_session_auth_refusal_is_not_reported_as_a_protocol_error() {
         runtime.refusal_detail().is_none(),
         "OpenCode's refusal carries no generic sign-in notice"
     );
+}
+
+#[test]
+fn a_chat_resumes_its_conversation_unless_opencode_no_longer_has_it() {
+    let answer = |outcome: Value| {
+        let root = opencode_root("resume");
+        let mut runtime = constructed_runtime(&root, 5, "opencode-resume", VERSION);
+        initialize_runtime(&mut runtime);
+        let mut initialized = inbound_smoke_frames().remove(0);
+        initialized["result"]["agentCapabilities"]["sessionCapabilities"] = json!({"resume": {}});
+        ingest(&mut runtime, initialized);
+        let resume = AdapterCommand::ResumeSession {
+            external_session_id: ExternalId::new("externalSessionId", SESSION_ID).unwrap(),
+            native_root: r"C:\fixture-workspace\opencode\resume".into(),
+            model: None,
+        };
+        let resume = runtime.command(resume).unwrap();
+        let mut reply = written(&mut runtime, resume);
+        assert_eq!(reply["method"], "session/resume");
+        assert_eq!(reply["params"]["sessionId"], SESSION_ID);
+        reply = json!({"jsonrpc": "2.0", "id": reply["id"]});
+        reply
+            .as_object_mut()
+            .unwrap()
+            .extend(outcome.as_object().unwrap().clone());
+        runtime.ingest(&frame(reply), &Mapper)
+    };
+    let resumed = answer(json!({"result": {"configOptions": []}})).unwrap();
+    assert!(matches!(
+        resumed.events(),
+        [AdapterEvent::SessionReady { .. }, ..]
+    ));
+    let failed = |service: &str| {
+        let message = "Internal error: OpenCode service failure";
+        answer(json!({"error": {"code": -32603, "message": message, "data": {"service": service}}}))
+    };
+    assert!(matches!(
+        failed("session"),
+        Err(AdapterRuntimeError::SessionNotFound)
+    ));
+    assert!(matches!(failed("config"), Err(AdapterRuntimeError::Frame)));
 }
 
 #[test]

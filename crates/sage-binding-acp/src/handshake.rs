@@ -238,6 +238,10 @@ fn session_not_found(response: &Value) -> bool {
         return false;
     };
     let code = error.get("code").and_then(Value::as_i64);
+    let failed_service = error.pointer("/data/service").and_then(Value::as_str);
+    if code == Some(-32603) && failed_service == Some("session") {
+        return true;
+    }
     let Some(message) = error.text("message") else {
         return false;
     };
