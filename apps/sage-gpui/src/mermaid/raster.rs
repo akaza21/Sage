@@ -6,6 +6,8 @@ use gpui::{AppContext as _, AsyncApp, Image, ImageFormat, RenderImage, SvgRender
 use mermaid_rs_renderer::Layout;
 use mermaid_rs_renderer::layout::DiagramData;
 
+use super::RenderedDiagram;
+use super::finished::{DiagramId, render_diagram};
 use super::hit_index::DiagramHitIndex;
 use super::normalize::{
     ViewportRasterPlan, ViewportRasterSpec, compute_inline_display_size, compute_inline_raster_size,
@@ -14,8 +16,7 @@ use super::svg_safe::{Rect, parse_svg_locked, render_image_byte_size, render_par
 use super::svg_theme::diagram_theme_hex;
 use super::text_extract::{DiagramTextOverlay, around, edge_labels, split_shapes_and_text_runs};
 use super::text_overlay::should_use_native_text_overlay;
-use super::viewport_raster::{DiagramId, resolve_parsed_tree, text_and_hit_bytes};
-use super::{RenderedDiagram, render_diagram};
+use super::viewport_raster::{resolve_parsed_tree, text_and_hit_bytes};
 
 const VIEWPORT_CONTINUOUS_DEBOUNCE_MS: u64 = 90;
 

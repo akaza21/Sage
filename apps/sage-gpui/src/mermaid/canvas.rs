@@ -9,6 +9,7 @@ use gpui_component::{h_flex, v_flex};
 pub use super::canvas_header::DiagramCanvasOptions;
 use super::canvas_header::{DiagramCanvasState, DiagramCard, DiagramMode, HOVER_GUTTER_H};
 use super::card::{DiagramEntryState, cached_diagram};
+use super::finished::DiagramId;
 use super::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use super::normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, MAX_INLINE_DISPLAY_EDGE, STAGE_PAD_PX,
@@ -20,7 +21,6 @@ use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
     viewport_raster_for_stage,
 };
-use super::viewport_raster::DiagramId;
 use super::zoom_pan::artifact_stage_height;
 use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 use crate::agent::chat_pane::keep_text_in_place;

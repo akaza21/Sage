@@ -5,8 +5,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use gpui::{App, AppContext as _, Entity, RenderImage};
 use sage_core::sync::lock;
 
+use super::finished::DiagramId;
 use super::raster::{CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline};
-use super::viewport_raster::DiagramId;
 use crate::editor::image_tab::drop_render_image;
 use crate::state::WorkbenchState;
 

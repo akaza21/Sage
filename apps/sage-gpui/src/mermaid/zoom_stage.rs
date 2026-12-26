@@ -9,11 +9,11 @@ use gpui::{
 };
 use gpui_component::h_flex;
 
+use super::finished::DiagramId;
 use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
 use super::normalize::STAGE_PAD_PX;
 use super::stage_callout::render_hover_callout;
 use super::stage_overlay::render_stage_overlay;
-use super::viewport_raster::DiagramId;
 use super::zoom_pan::{ZOOM_STEP, ZoomPanState, artifact_stage_height};
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::theme::SagePalette;
