@@ -29,6 +29,10 @@ pub(super) fn wanted(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
+pub(super) fn wanted_model(model: Option<&str>) -> Option<&str> {
+    wanted(model).filter(|model| *model != ModelOption::AGENTS_OWN)
+}
+
 pub(super) fn offer(config: &SessionConfig, is_key: fn(&str) -> bool) -> Offer<'_> {
     let found = config.config_options.as_slice().iter().find(|option| {
         let category = option.category.as_ref();
@@ -71,12 +75,9 @@ pub(super) async fn poll<T>(polls: usize, mut check: impl FnMut() -> Option<T>) 
     None
 }
 
-fn reported_models(config: &SessionConfig, known: &[ModelOption]) -> Vec<ModelOption> {
+fn reported_models(config: &SessionConfig) -> Vec<ModelOption> {
     let Offer::Option(ConfigOption {
-        kind: ConfigKind::Select {
-            current_value,
-            options,
-        },
+        kind: ConfigKind::Select { options, .. },
         ..
     }) = offer(config, |key| key == "model")
     else {
@@ -88,19 +89,15 @@ fn reported_models(config: &SessionConfig, known: &[ModelOption]) -> Vec<ModelOp
             .flat_map(|group| group.options.as_slice())
             .collect(),
     };
-    let default = ModelOption::launched(known, None)
-        .map(|model| model.id.as_str())
-        .filter(|id| choices.iter().any(|choice| choice.value.as_str() == *id))
-        .unwrap_or(current_value.as_str());
-    let models = choices.iter().map(|choice| ModelOption {
+    let named = choices.into_iter().map(|choice| ModelOption {
         id: choice.value.as_str().to_owned(),
         name: choice.name.as_str().to_owned(),
-        description: None,
-        is_default: Some(choice.value.as_str() == default),
-        context_window: None,
-        effort_levels: None,
+        is_default: Some(false),
+        ..ModelOption::agents_own()
     });
-    models.collect()
+    std::iter::once(ModelOption::agents_own())
+        .chain(named)
+        .collect()
 }
 
 impl BackendRuntime {
@@ -119,8 +116,7 @@ impl BackendRuntime {
 impl RuntimeInner {
     fn record_reported_models(&self, owner: &RuntimeOwner, harness_id: &str) -> Option<()> {
         let live = self.live_config(owner)?;
-        let known = self.settings.remembered_harness_models(harness_id);
-        let models = reported_models(&live.config, &known.unwrap_or_default());
+        let models = reported_models(&live.config);
         if models.is_empty() {
             return None;
         }

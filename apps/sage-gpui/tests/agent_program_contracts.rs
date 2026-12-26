@@ -2,11 +2,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use gpui::AppContext as _;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::AcpChatPage;
 use sage_domain::harness::ModelOption;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
+use sage_gpui::state::{ChatComposerSelection, WorkbenchState};
 use sage_test_support::TestTempDir;
 use sage_workbench_store::CustomAcpAgentDraft;
 
@@ -118,15 +120,19 @@ const TALKATIVE_AGENT: &str = r#"
 process.stdout.write('loading settings\n42\n\n');
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const options = ['small', 'large'].map((value) => ({ value, name: `Talk ${value}` }));
-const model = { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'large', options };
+const session = (cwd) => ({
+  sessionId: `talk-${process.pid}`,
+  configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select',
+    currentValue: cwd.endsWith('second') ? 'small' : 'large', options }],
+});
 const answers = {
   initialize: { protocolVersion: 1, agentCapabilities: {} },
-  'session/new': { sessionId: `talk-${process.pid}`, configOptions: [model] },
   'session/prompt': { stopReason: 'end_turn' },
 };
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
-  const { id, method } = JSON.parse(line);
-  if (id !== undefined && method) send({ id, result: answers[method] ?? {} });
+  const { id, method, params } = JSON.parse(line);
+  const result = method === 'session/new' ? session(params.cwd) : answers[method] ?? {};
+  if (id !== undefined && method) send({ id, result });
 });
 "#;
 
@@ -213,43 +219,61 @@ fn an_own_agent_that_prints_first_and_cannot_resume_answers_before_and_after_a_r
     runtime.shutdown_background_workers();
 }
 
-#[test]
-fn the_models_an_own_agent_reports_can_be_picked_from_then_on() {
+#[gpui::test]
+fn the_models_an_own_agent_reports_can_be_picked_and_each_project_keeps_its_own_default(
+    cx: &mut gpui::TestAppContext,
+) {
     let folder = TestTempDir::new("sage-agent-models");
-    let (runtime, project) = with_talkative_agent(&folder);
+    let (runtime, first) = with_talkative_agent(&folder);
+    let second = folder.join("second");
+    std::fs::create_dir(&second).unwrap();
+    let second = runtime.create_project(&second).unwrap().project.unwrap().id;
     let mut events = runtime.subscribe();
+    let sent = |project: &str, chat: &str, turns, model: Option<&str>| {
+        let page = answered_by(&runtime, project, chat, turns, model);
+        let running = page.session_config.unwrap().config.confirmed_model.unwrap();
+        running.id.as_str().to_owned()
+    };
+
+    let chat = runtime.create_chat(&first).unwrap();
+    assert_eq!(sent(&first, &chat, 1, None), "large");
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut reported = |chat: &str, model| {
-        answered_by(&runtime, &project, chat, 1, model);
-        loop {
-            assert!(Instant::now() < deadline, "no models were listed");
-            match events.try_recv() {
-                Ok(BackendEvent::HarnessModelsReady { harness_id, models })
-                    if harness_id.starts_with("custom") =>
-                {
-                    break (harness_id, models);
-                }
-                _ => std::thread::sleep(Duration::from_millis(5)),
+    let (harness, models) = loop {
+        assert!(Instant::now() < deadline, "no models were listed");
+        match events.try_recv() {
+            Ok(BackendEvent::HarnessModelsReady { harness_id, models })
+                if harness_id.starts_with("custom") =>
+            {
+                break (harness_id, models);
             }
+            _ => std::thread::sleep(Duration::from_millis(5)),
         }
     };
-    let expected = [
-        ("small", "Talk small", Some(false)),
-        ("large", "Talk large", Some(true)),
-    ];
-    let is_expected = |models: &[ModelOption]| {
-        let listed = models.iter();
-        listed
-            .map(|model| (model.id.as_str(), model.name.as_str(), model.is_default))
-            .eq(expected)
-    };
-    for model in [None, Some("small")] {
-        let chat = runtime.create_chat(&project).unwrap();
-        let (harness, models) = reported(&chat, model);
-        assert!(is_expected(&models), "{models:?}");
-        let remembered = runtime.settings().remembered_harness_models(&harness);
-        assert!(is_expected(&remembered.unwrap()));
-    }
+    let names = models.iter().map(|model| model.name.as_str());
+    assert!(names.eq(["Default model", "Talk small", "Talk large"]));
+    let remembered = runtime.settings().remembered_harness_models(&harness);
+    let own = ModelOption::launched(&remembered.unwrap(), None).map(|model| model.id.clone());
+
+    assert_eq!(sent(&first, &chat, 2, Some("small")), "small");
+    assert_eq!(sent(&first, &chat, 3, own.as_deref()), "small");
+    let chat = runtime.create_chat(&second).unwrap();
+    assert_eq!(sent(&second, &chat, 1, own.as_deref()), "small");
+
+    runtime.switch_project(&second).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |state, cx| {
+        let chosen = ChatComposerSelection {
+            harness_id: Some(harness),
+            model_id: own,
+            ..Default::default()
+        };
+        state.chat_selections.insert(chat.clone(), chosen);
+        state.select_chat(chat.clone(), cx);
+        state.reload_chat_page(&second, &chat, cx);
+    });
+    cx.run_until_parked();
+    let shown = state.read_with(cx, |state, _| state.selection_for_chat(&chat).model_id);
+    assert_eq!(shown.as_deref(), Some("small"));
     runtime.shutdown_background_workers();
 }
 
