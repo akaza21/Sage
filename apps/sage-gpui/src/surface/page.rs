@@ -51,6 +51,7 @@ pub(super) fn page_frame(
 
 pub(super) fn search_field(search: &Entity<InputState>, palette: SagePalette) -> Div {
     h_flex()
+        .debug_selector(|| "page-search".to_owned())
         .w(px(360.0))
         .min_w_0()
         .h(px(34.0))

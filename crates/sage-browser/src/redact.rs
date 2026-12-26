@@ -3,14 +3,15 @@ use regex::Regex;
 use sage_core::text::clip_utf8;
 use std::sync::LazyLock;
 
-static URLS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b[a-z][a-z0-9+.-]*:\S+").expect("valid URL regex"));
+static URLS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b[a-z][a-z0-9+.-]*:\S*[^\s"\\]"#).expect("valid URL regex")
+});
 static AUTH_HEADERS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?im)\b(?:proxy-authorization|authorization|x-api-key|api-key|cookie|set-cookie)[ \t]*:[ \t]*[^\r\n]*")
         .expect("valid authorization header regex")
 });
 static ASSIGNMENTS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(access_token|id_token|token|key|secret|password|auth|session|code|sig|signature|authorization|cookie)\b(\s*[:=]\s*)([^\s&;,#]+)")
+    Regex::new(r#"(?i)\b(access_token|id_token|token|key|secret|password|auth|session|code|sig|signature|authorization|cookie)\b(\s*[:=]\s*)([^\s&;,#]*[^\s&;,#"\\])"#)
         .expect("valid secret assignment regex")
 });
 static BARE_TOKENS: LazyLock<Regex> = LazyLock::new(|| {

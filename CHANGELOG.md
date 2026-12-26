@@ -117,6 +117,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A page in the browser stays sharp above 100% zoom. Before, its text turned slightly blurry a moment after the page loaded.
 - A chat opens as soon as its messages are read, also while news about it keeps coming. Before, each piece of news started the loading again, so the chat could stay empty for seconds after a start.
 - Clear Terminal in PowerShell leaves no empty lines at the top when you type right after it.
+- `Confirm` on a saved password in Settings goes back to `Delete` when you change the filter. The same holds for archived chats, when you search or turn the page. Before, it stayed ready, and one click later deleted the entry.
+- A site shows its icon also when the first page you opened there has none. Before, it kept the globe.
+- The address of a marked page element is right in the message and for the agent. Before, it ended with `%22`.
 - A file under Artifacts in Overview opens in Editor, as it does in the Artifacts tab. Before, the click did nothing you could see. With more than five artifacts, `Browse all` in the last row opens the list of all of them, with its search.
 - The notice that pinned apps could not be loaded shows once. Before, every browser tab showed it again.
 - Screen readers name the `PNG` and `SVG` buttons in a diagram's menu, and the same words show as their tooltip.
