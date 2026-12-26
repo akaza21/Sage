@@ -1,5 +1,6 @@
+use sage_core::blocking::in_place;
 use sage_core::sync::lock;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 #[cfg(any(test, debug_assertions, feature = "test-support"))]
 use std::sync::atomic::AtomicU64;
 use std::sync::{
@@ -10,16 +11,19 @@ use std::time::Duration;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::database::Database;
-use sage_workbench_store::{ReconcileReport, mark_descendants_orphaned};
-use tokio::sync::{Notify, mpsc, oneshot};
+use sage_workbench_store::{
+    ReconcileReport, SubthreadState, SubthreadTransition, WaitReason, cancel_descendants_in_store,
+    cancel_subthread_cascade, get_delegated_subthread, mark_descendants_orphaned, move_subthread,
+};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use super::runner::{ChildRunner, DelegationNoticeSink, DispatchReceipt};
+use super::runner::{ChildRunner, DelegationNotice, DelegationNoticeSink};
 use super::spawn_approval::SpawnApprovalPolicy;
 use super::watchdog::WatchdogTracker;
 use super::wire::DelegationError;
 
-pub(super) const SUPERVISOR_CHANNEL_CAPACITY: usize = 256;
+const SUPERVISOR_CHANNEL_CAPACITY: usize = 256;
 
 pub(super) type SupervisorCommand = Box<dyn FnOnce(&mut DelegationSupervisor) + Send>;
 
@@ -27,101 +31,129 @@ pub struct DelegationSupervisor {
     pub(super) rx: mpsc::Receiver<SupervisorCommand>,
     pub(super) handle: DelegationHandle,
     pub(super) watchdog: WatchdogTracker,
-    pub(super) pending_wakes: BTreeMap<Instant, Vec<(String, String)>>,
-    pub(super) scheduled_parents: HashSet<(String, String)>,
-    pub(super) wake_window: Duration,
+    pub(super) pending_wakes: HashMap<(String, String), Instant>,
     pub(super) stopped: bool,
-}
-
-#[derive(PartialEq, Eq)]
-pub(super) enum FollowUp {
-    None,
-    Started,
-    Failed,
 }
 
 #[derive(Clone)]
 pub struct DelegationHandle {
-    pub(super) tx: mpsc::Sender<SupervisorCommand>,
+    tx: mpsc::Sender<SupervisorCommand>,
     pub(super) database: Database,
-    pub(super) resync: Arc<AtomicBool>,
-    pub(super) shutdown: Arc<Notify>,
-    pub(super) waiters: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
-    pub(super) stalled: Arc<Mutex<HashSet<String>>>,
-    pub(super) active_children: Arc<Mutex<HashSet<String>>>,
-    pub(super) runner: Arc<Mutex<Option<Arc<dyn ChildRunner>>>>,
-    pub(super) notice_sink: Arc<Mutex<Option<DelegationNoticeSink>>>,
-    pub(super) spawn_approval: Arc<SpawnApprovalPolicy>,
+    pub(super) shared: Arc<Shared>,
+}
+
+#[derive(Default)]
+pub(super) struct Shared {
+    pub(super) resync: AtomicBool,
+    /// Tells every open wait to look again; holds `true` once the supervisor has stopped.
+    pub(super) changed: watch::Sender<bool>,
+    /// The children that run now, and whether each has gone silent.
+    running: Mutex<HashMap<String, bool>>,
+    runner: Mutex<Option<Arc<dyn ChildRunner>>>,
+    notice_sink: Mutex<Option<DelegationNoticeSink>>,
+    pub(super) spawn_approval: SpawnApprovalPolicy,
     #[cfg(any(test, debug_assertions, feature = "test-support"))]
-    pub(super) clock_offset_ms: Arc<AtomicU64>,
+    clock_offset_ms: AtomicU64,
+}
+
+impl DelegationSupervisor {
+    pub fn new(database: Database, runner: Option<Arc<dyn ChildRunner>>) -> Self {
+        let (tx, rx) = mpsc::channel(SUPERVISOR_CHANNEL_CAPACITY);
+        let shared = Arc::new(Shared {
+            runner: Mutex::new(runner),
+            ..Shared::default()
+        });
+        Self {
+            rx,
+            handle: DelegationHandle {
+                tx,
+                database,
+                shared,
+            },
+            watchdog: WatchdogTracker::default(),
+            pending_wakes: HashMap::new(),
+            stopped: false,
+        }
+    }
+
+    pub fn handle(&self) -> DelegationHandle {
+        self.handle.clone()
+    }
 }
 
 impl DelegationHandle {
-    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     pub(super) fn now(&self) -> Instant {
-        Instant::now() + Duration::from_millis(self.clock_offset_ms.load(Ordering::Acquire))
-    }
-
-    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
-    pub(super) fn now(&self) -> Instant {
-        Instant::now()
-    }
-
-    #[cfg(any(test, debug_assertions, feature = "test-support"))]
-    pub(super) fn real_deadline(&self, when: Instant) -> Instant {
-        let offset = Duration::from_millis(self.clock_offset_ms.load(Ordering::Acquire));
-        when.checked_sub(offset).unwrap_or_else(Instant::now)
-    }
-
-    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
-    pub(super) fn real_deadline(&self, when: Instant) -> Instant {
-        when
+        #[cfg(any(test, debug_assertions, feature = "test-support"))]
+        let offset = self.shared.clock_offset_ms.load(Ordering::Acquire);
+        #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
+        let offset = 0;
+        Instant::now() + Duration::from_millis(offset)
     }
 
     pub fn set_runner(&self, runner: Arc<dyn ChildRunner>) {
-        *lock(&self.runner) = Some(runner);
+        *lock(&self.shared.runner) = Some(runner);
     }
 
     pub fn set_notice_sink(&self, sink: DelegationNoticeSink) {
-        *lock(&self.notice_sink) = Some(sink);
+        *lock(&self.shared.notice_sink) = Some(sink);
     }
 
     pub fn set_spawn_approval_required(&self, required: bool) {
-        self.spawn_approval.set_required(required);
+        self.shared.spawn_approval.set_required(required);
     }
 
     pub fn runner(&self) -> Option<Arc<dyn ChildRunner>> {
-        lock(&self.runner).clone()
+        lock(&self.shared.runner).clone()
     }
 
-    pub fn is_stalled(&self, child_chat_id: &str) -> bool {
-        lock(&self.stalled).contains(child_chat_id)
+    pub fn is_stalled(&self, child: &str) -> bool {
+        lock(&self.shared.running).get(child) == Some(&true)
     }
 
-    pub fn is_tracked_active_child(&self, child_chat_id: &str) -> bool {
-        lock(&self.active_children).contains(child_chat_id)
+    pub(super) fn is_running(&self, child: &str) -> bool {
+        lock(&self.shared.running).contains_key(child)
     }
 
-    pub(super) fn track_active_child(&self, child_chat_id: &str) {
-        lock(&self.active_children).insert(child_chat_id.to_owned());
+    pub(super) fn set_running(&self, child: &str) {
+        lock(&self.shared.running).insert(child.to_owned(), false);
     }
 
-    pub(super) fn untrack_active_child(&self, child_chat_id: &str) {
-        lock(&self.active_children).remove(child_chat_id);
+    pub(super) fn set_stalled(&self, child: &str, stalled: bool) {
+        if let Some(running) = lock(&self.shared.running).get_mut(child) {
+            *running = stalled;
+        }
     }
 
-    #[cfg(any(test, debug_assertions, feature = "test-support"))]
-    pub fn waiter_count(&self) -> usize {
-        lock(&self.waiters).len()
+    pub(super) fn set_ended(&self, child: &str) {
+        lock(&self.shared.running).remove(child);
+    }
+
+    pub(super) fn notify_waiters(&self) {
+        self.shared.changed.send_modify(|_| {});
+    }
+
+    pub(super) fn refresh_parent(&self, project: &str, parent: &str) {
+        let sink = lock(&self.shared.notice_sink).clone();
+        if let Some(sink) = sink {
+            sink(DelegationNotice {
+                project_id: project.to_owned(),
+                parent_chat_id: parent.to_owned(),
+            });
+        }
+    }
+
+    pub(super) fn tell_parent(&self, project: &str, parent: &str) {
+        self.notify_waiters();
+        self.refresh_parent(project, parent);
     }
 
     fn tell(&self, work: impl FnOnce(&mut DelegationSupervisor) + Send + 'static) {
         if self.tx.try_send(Box::new(work)).is_err() {
-            self.resync.store(true, Ordering::Release);
+            self.shared.resync.store(true, Ordering::Release);
         }
     }
 
-    async fn ask<T: Send + 'static>(
+    pub(super) async fn ask<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut DelegationSupervisor) -> T + Send + 'static,
     ) -> Result<T, DelegationError> {
@@ -138,76 +170,68 @@ impl DelegationHandle {
             .map_err(|_| DelegationError::internal("Delegation supervisor dropped reply"))
     }
 
-    pub fn notify_turn_notice(&self, project_id: String, chat_id: String) {
-        self.tell(move |supervisor| supervisor.on_turn_notice(&project_id, &chat_id));
+    pub fn notify_turn_notice(&self, project: String, chat: String) {
+        self.tell(move |supervisor| supervisor.on_turn_notice(&project, &chat));
     }
 
-    pub fn notify_child_progress(&self, project_id: String, chat_id: String) {
-        self.tell(move |supervisor| supervisor.on_child_progress(&project_id, &chat_id));
+    pub fn notify_child_progress(&self, project: String, child: String) {
+        self.tell(move |supervisor| supervisor.on_child_progress(&project, &child));
     }
 
     pub fn dispatch_queued(
         &self,
-        project_id: String,
-        child_chat_id: String,
+        project: String,
+        child: String,
         prompt: String,
         access_mode: SessionAccessMode,
     ) {
         self.tell(move |supervisor| {
-            supervisor.dispatch_queued(&project_id, &child_chat_id, prompt, access_mode);
+            supervisor.dispatch_queued(&project, &child, prompt, access_mode);
         });
-    }
-
-    pub async fn send_message(
-        &self,
-        project_id: String,
-        parent_chat_id: String,
-        child_chat_id: String,
-        prompt: String,
-        delivery: String,
-    ) -> Result<DispatchReceipt, DelegationError> {
-        self.ask(move |supervisor| {
-            supervisor.send_message(
-                &project_id,
-                &parent_chat_id,
-                &child_chat_id,
-                prompt,
-                &delivery,
-            )
-        })
-        .await?
     }
 
     pub async fn cancel_subthread(
         &self,
-        project_id: String,
-        parent_chat_id: String,
-        child_chat_id: String,
+        project: String,
+        parent: String,
+        child: String,
         cascade: bool,
         reason: String,
         notify_parent: bool,
     ) -> Result<(bool, Vec<String>), DelegationError> {
         self.ask(move |supervisor| {
-            supervisor.cancel_subthread(
-                &project_id,
-                &parent_chat_id,
-                &child_chat_id,
-                cascade,
+            let outcome = cancel_subthread_cascade(
+                &supervisor.handle.database,
+                &project,
+                &parent,
+                &child,
                 &reason,
+                cascade,
                 notify_parent,
             )
+            .map_err(|_| DelegationError::internal("Cancel failed"))?
+            .ok_or_else(DelegationError::not_found)?;
+            supervisor.finish_cancelled(&project, &parent, &outcome.cancelled_ids);
+            if notify_parent && !outcome.cancelled_ids.is_empty() {
+                supervisor.schedule_parent_wake(&project, &parent);
+            }
+            Ok((outcome.already_settled, outcome.cancelled_ids))
         })
         .await?
     }
 
     pub async fn cancel_descendants(
         &self,
-        project_id: String,
-        parent_chat_id: String,
+        project: String,
+        parent: String,
         reason: String,
     ) -> Vec<String> {
         self.ask(move |supervisor| {
-            supervisor.cancel_descendants(&project_id, &parent_chat_id, &reason)
+            let database = &supervisor.handle.database;
+            let cancelled = cancel_descendants_in_store(database, &project, &parent, &reason)
+                .unwrap_or_default();
+            supervisor.finish_cancelled(&project, &parent, &cancelled);
+            cancelled
         })
         .await
         .unwrap_or_default()
@@ -215,52 +239,58 @@ impl DelegationHandle {
 
     /// F8: cancel all active descendants via the runner and mark them orphaned
     /// before purging a parent chat from SQLite.
-    pub async fn prepare_parent_chat_purge(
-        &self,
-        project_id: String,
-        parent_chat_id: String,
-    ) -> Vec<String> {
+    pub async fn prepare_parent_chat_purge(&self, project: String, parent: String) -> Vec<String> {
         let reason = "parentDeleted";
         let cancelled = self
-            .cancel_descendants(project_id.clone(), parent_chat_id.clone(), reason.into())
+            .cancel_descendants(project.clone(), parent.clone(), reason.into())
             .await;
-        let _ = sage_core::blocking::in_place(|| {
-            mark_descendants_orphaned(&self.database, &project_id, &parent_chat_id, reason)
-        });
+        let _ = in_place(|| mark_descendants_orphaned(&self.database, &project, &parent, reason));
         cancelled
     }
 
     pub async fn approve_spawn(
         &self,
-        project_id: String,
-        parent_chat_id: String,
-        child_chat_id: String,
+        project: String,
+        parent: String,
+        child: String,
         allow_for_chat: bool,
     ) -> Result<bool, DelegationError> {
         self.ask(move |supervisor| {
-            supervisor.approve_spawn(&project_id, &parent_chat_id, &child_chat_id, allow_for_chat)
+            let handle = &supervisor.handle;
+            let waiting = get_delegated_subthread(&handle.database, &project, &child)?
+                .filter(|child| child.parent_chat_id == parent)
+                .ok_or_else(DelegationError::not_found)?;
+            if waiting.state != SubthreadState::Queued
+                || waiting.wait_reason != Some(WaitReason::SpawnApproval)
+            {
+                return Ok(false);
+            }
+            if allow_for_chat {
+                let policy = &handle.shared.spawn_approval;
+                policy.allow_for_chat(&project, &parent);
+            }
+            let approved =
+                SubthreadTransition::new(&[SubthreadState::Queued], SubthreadState::Queued);
+            let moved = move_subthread(&handle.database, &project, &child, approved)
+                .map_err(|_| DelegationError::internal("Store write failed"))?;
+            if moved.is_some() {
+                supervisor.resync_non_settled();
+                supervisor.handle.refresh_parent(&project, &parent);
+            }
+            Ok(moved.is_some())
         })
         .await?
     }
 
     pub async fn decline_spawn(
         &self,
-        project_id: String,
-        parent_chat_id: String,
-        child_chat_id: String,
+        project: String,
+        parent: String,
+        child: String,
     ) -> Result<bool, DelegationError> {
         let reason = "spawnDeclined".into();
-        let (_, cancelled) = self
-            .cancel_subthread(
-                project_id,
-                parent_chat_id,
-                child_chat_id,
-                false,
-                reason,
-                true,
-            )
-            .await?;
-        Ok(!cancelled.is_empty())
+        let declined = self.cancel_subthread(project, parent, child, false, reason, true);
+        Ok(!declined.await?.1.is_empty())
     }
 
     pub async fn reconcile_on_startup(
@@ -282,13 +312,18 @@ impl DelegationHandle {
     }
 
     #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    pub fn waiter_count(&self) -> usize {
+        self.shared.changed.receiver_count()
+    }
+
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
     pub async fn advance_clock(&self, delta: Duration) {
         let delta_ms = u64::try_from(delta.as_millis()).unwrap_or(u64::MAX);
         let _ = self
             .ask(move |supervisor| {
-                let offset = &supervisor.handle.clock_offset_ms;
+                let offset = &supervisor.handle.shared.clock_offset_ms;
                 offset.fetch_add(delta_ms, Ordering::AcqRel);
-                supervisor.process_deadlines(supervisor.handle.now());
+                supervisor.process_deadlines();
             })
             .await;
     }
@@ -299,9 +334,7 @@ impl DelegationHandle {
     }
 
     pub fn shutdown(&self) {
-        self.shutdown.notify_waiters();
-        let _ = self
-            .tx
-            .try_send(Box::new(|supervisor| supervisor.stopped = true));
+        self.shared.changed.send_replace(true);
+        self.tell(|supervisor| supervisor.stopped = true);
     }
 }

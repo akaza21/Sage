@@ -15,11 +15,10 @@ pub mod test_support;
 mod transcript_quote;
 
 pub use artifacts_mcp::{
-    ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange, ArtifactsMcpPort,
-    ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNotice, ArtifactsNoticeSink,
-    CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, SavedArtifact, StoreArtifactsPort,
-    UpdateArtifactArgs, artifacts_mcp_tools, run_artifacts_mcp_bridge_if_requested,
-    validate_artifact_payload,
+    ARTIFACTS_MCP_BRIDGE, ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange,
+    ArtifactsMcpServer, ArtifactsNotice, ArtifactsNoticeSink, CreateArtifactArgs,
+    PatchArtifactArgs, ReadArtifactArgs, SavedArtifact, StoreArtifactsPort, UpdateArtifactArgs,
+    artifacts_mcp_tools, validate_artifact_payload,
 };
 pub use attached_context::{
     AttachedContext, AttachedContextError, AttachedContexts, BrowserElementRefusal,
@@ -30,10 +29,9 @@ pub use attached_context_artifact::{ArtifactAnnotationContext, ArtifactAnnotatio
 pub use chat_queue::{
     ChatQueueStore, DurableQueuedPrompt, MAX_DURABLE_QUEUED_PROMPTS, QueuedPromptStatus,
 };
-pub use delegation::mcp::{AgentsMcpServer, AgentsOrchestrationPort, SERVER_INSTRUCTIONS};
-pub use delegation::mcp_transport::{
-    AgentsMcpStopHandle, AgentsMcpTcpHost, run_agents_mcp_bridge_if_requested,
-};
+pub use delegation::access_rank;
+pub use delegation::mcp::{AgentsMcpServer, SERVER_INSTRUCTIONS};
+pub use delegation::mcp_transport::AGENTS_MCP_BRIDGE;
 pub use delegation::observer::DelegationObserver;
 pub use delegation::port::ServiceAgentsPort;
 pub use delegation::runner::{
@@ -45,21 +43,16 @@ pub use delegation::schema::agents_mcp_tools;
 pub use delegation::supervisor_handle::{DelegationHandle, DelegationSupervisor};
 pub use delegation::supervisor_wait::WaitCancelToken;
 pub use delegation::wake::{
-    DeliveryOutcome, WAKE_BATCH_WINDOW, WakeNoticeItem, build_notice_items,
-    commit_pending_subagent_updates, execute_parent_delivery, format_attached_updates,
-    format_wake_notice, prepare_pending_subagent_updates,
+    DeliveryOutcome, WAKE_BATCH_WINDOW, execute_parent_delivery, format_wake_notice,
+    prepare_pending_subagent_updates,
 };
 pub use delegation::wire::{
-    AGENTS_PROTOCOL_VERSION, CallerInfo, CancelArgs, CancelResult, CapabilitiesResult,
-    DelegationError, DelegationErrorCode, DelegationLimitsView, DeliveryReceipt,
-    HarnessCapabilityEntry, HarnessModelEntry, HarnessRuntimeCapabilities, ListSubthreadsArgs,
-    ListSubthreadsResult, MessageArgs, MessageResult, ReadArgs, ReadReceiptView, ReadResult,
-    SPAWN_NEXT_GUIDANCE, SpawnArgs, SpawnResult, SubthreadDeliveryView, SubthreadIdentityView,
-    SubthreadView, WaitArgs, WaitResult, allowed_child_access_modes, summary_to_view,
+    AGENTS_PROTOCOL_VERSION, DelegationError, DelegationErrorCode, SubthreadDeliveryView,
+    SubthreadIdentityView, SubthreadView, WaitArgs, WaitResult, summary_to_view,
 };
-pub use delegation::{AGENTS_MCP_BRIDGE_ARG, access_rank, clamp_access_mode};
 pub use error::{BrowserAttachmentError, BrowserTabQueryError};
 pub use ipc::{CodexDiscoveryAccount, CodexDiscoveryResponse, GetCodexDiscoveryRequest};
+pub use mcp_tcp::{LoopbackMcpListener, McpBridge, McpStopHandle, run_mcp_bridge_if_requested};
 pub use prompt_mentions::{MentionRoot, mention_tokens, resolve as resolve_mentions};
 pub use sage_binding_acp::configure_antigravity_models_cache_path;
 #[cfg(any(test, feature = "test-support"))]
@@ -71,7 +64,6 @@ pub use service::browser_attached::{
     AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext,
     with_pause as with_browser_pause, with_session_owner_guards,
 };
-#[cfg(windows)]
 pub use service::browser_mcp_session_state;
 pub use service::browser_permission::{
     BrowserPermissionOwner, ServiceBrowserPermissionDecider, is_browser_request_kind,

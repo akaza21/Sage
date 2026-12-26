@@ -27,8 +27,6 @@ pub(super) struct PreparedActivation {
     pub(super) browser_mcp_guard: Option<super::host::McpListenerGuard>,
     pub(super) agents_mcp_guard: Option<super::host::McpListenerGuard>,
     pub(super) artifacts_mcp_guard: Option<super::host::McpListenerGuard>,
-    #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    pub(super) harness_version: String,
 }
 
 impl AcpService {
@@ -165,7 +163,6 @@ impl AcpService {
             sage_policy: ceiling,
         };
         #[cfg(any(debug_assertions, feature = "diagnostics"))]
-        let harness_version = identity.harness_version.to_owned();
         #[cfg(windows)]
         let (mut mcp, browser_mcp_guard) = self.admit_browser_mcp(&owner, &*admitted.agent);
         #[cfg(not(windows))]
@@ -190,8 +187,6 @@ impl AcpService {
             browser_mcp_guard,
             agents_mcp_guard,
             artifacts_mcp_guard,
-            #[cfg(any(debug_assertions, feature = "diagnostics"))]
-            harness_version,
         };
         Ok((command, prepared))
     }

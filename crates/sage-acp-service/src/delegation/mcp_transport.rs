@@ -1,300 +1,181 @@
 use sage_core::sync::lock;
-use std::collections::VecDeque;
-use std::io::Write;
+use std::io::BufReader;
 use std::net::{Shutdown, TcpStream};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
-    mpsc::{self, RecvTimeoutError, TrySendError},
+    mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
 };
+use std::thread::{Builder, ScopedJoinHandle, scope};
 use std::time::Duration;
 
 use serde_json::Value;
 
-#[path = "mcp_bridge.rs"]
-mod mcp_bridge;
-pub use mcp_bridge::run_agents_mcp_bridge_if_requested;
-use mcp_bridge::{Incoming, classify, parse_request_id};
-
-use super::mcp::{AgentsMcpServer, AgentsOrchestrationPort};
+use super::mcp::AgentsMcpServer;
 use super::supervisor_wait::WaitCancelToken;
-use super::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_TOKEN_ENV};
 use crate::mcp_rpc::rpc_error;
-use crate::mcp_tcp::{LoopbackMcpListener, authenticate_connection, read_bounded_line};
+use crate::mcp_tcp::{LoopbackMcpListener, McpBridge, read_bounded_line, write_line};
 
-pub(super) const MAX_LINE_BYTES: usize = 131_072 + 1024;
-const MAX_CONCURRENT_CONNECTIONS: usize = 8;
+const MAX_LINE_BYTES: usize = 131_072 + 1024;
 const MAX_QUEUED_FRAMES: usize = 32;
-const MAX_QUEUED_WAITS: usize = 4;
+const MAX_OPEN_WAITS: usize = 5;
 
-#[derive(Clone)]
-pub struct AgentsMcpStopHandle {
-    addr: String,
-    stop: Arc<AtomicBool>,
-    disconnect: Arc<WaitCancelToken>,
+pub static AGENTS_MCP_BRIDGE: McpBridge = McpBridge {
+    name: sage_acp_core::AGENTS_MCP_SERVER_NAME,
+    argument: "--agents-mcp-bridge",
+    addr_env: "SAGE_AGENTS_MCP_ADDR",
+    token_env: "SAGE_AGENTS_MCP_TOKEN",
+    max_line_bytes: MAX_LINE_BYTES,
+    max_connections: 8,
+    idle_timeout: None,
+};
+
+struct Connection<'a> {
+    server: &'a AgentsMcpServer,
+    writer: Mutex<TcpStream>,
+    waits: Mutex<Vec<Arc<Wait>>>,
 }
 
-impl AgentsMcpStopHandle {
-    pub fn stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.disconnect.cancel();
-        let _ = TcpStream::connect(&self.addr);
-    }
+struct Wait {
+    request_id: Value,
+    frame: String,
+    cancel: WaitCancelToken,
 }
 
-pub struct AgentsMcpTcpHost {
-    listener: LoopbackMcpListener,
-}
-
-impl AgentsMcpTcpHost {
-    pub fn bind() -> std::io::Result<Self> {
-        Ok(Self {
-            listener: LoopbackMcpListener::bind(false)?,
-        })
-    }
-
-    pub fn addr(&self) -> &str {
-        &self.listener.addr
-    }
-
-    pub fn token(&self) -> &str {
-        &self.listener.token
-    }
-
-    pub fn stop_handle(&self, stop: Arc<AtomicBool>) -> AgentsMcpStopHandle {
-        AgentsMcpStopHandle {
-            addr: self.listener.addr.clone(),
-            stop,
-            disconnect: Arc::new(WaitCancelToken::new()),
-        }
-    }
-
-    pub fn child_env(&self) -> Vec<(String, String)> {
-        self.listener
-            .child_env(AGENTS_MCP_ADDR_ENV, AGENTS_MCP_TOKEN_ENV)
-    }
-
-    pub fn serve_with_handle<P: AgentsOrchestrationPort>(
-        self,
-        server: Arc<AgentsMcpServer<P>>,
-        stop_handle: AgentsMcpStopHandle,
+impl AgentsMcpServer {
+    pub fn serve(
+        self: Arc<Self>,
+        listener: LoopbackMcpListener,
         is_alive: impl Fn() -> bool + Send + 'static,
     ) {
-        let stop = stop_handle.stop;
-        let disconnect = stop_handle.disconnect;
-        let digest = self.listener.token_digest;
-        self.listener.serve(
-            "sage-agents-mcp-conn",
-            MAX_CONCURRENT_CONNECTIONS,
-            || !stop.load(Ordering::Acquire) && is_alive(),
-            |stream| {
-                let server = Arc::clone(&server);
-                let stop = Arc::clone(&stop);
-                let disconnect = Arc::clone(&disconnect);
-                move || handle_tcp_connection(stream, server, digest, stop, disconnect)
-            },
-        );
-        disconnect.cancel();
+        listener.serve(is_alive, move |reader, writer, stop| {
+            let connection = Connection {
+                server: &self,
+                writer: Mutex::new(writer),
+                waits: Mutex::default(),
+            };
+            let _ = connection.run(reader, stop);
+        });
     }
 }
 
-fn write_reply(writer: &Arc<Mutex<TcpStream>>, reply: &[u8]) -> bool {
-    let mut g = lock(writer);
-    g.write_all(reply).is_ok() && g.write_all(b"\n").is_ok() && g.flush().is_ok()
-}
-
-enum ReaderEvent {
-    Frame(String),
-    WaitFinished,
-    Eof,
-}
-
-struct ActiveWait {
-    request_id: Value,
-    token: Arc<WaitCancelToken>,
-    done: Arc<AtomicBool>,
-    handle: std::thread::JoinHandle<()>,
-}
-
-fn spawn_wait_worker<P: AgentsOrchestrationPort>(
-    server: &Arc<AgentsMcpServer<P>>,
-    writer: &Arc<Mutex<TcpStream>>,
-    tx: &mpsc::SyncSender<ReaderEvent>,
-    req_id: Value,
-    frame: String,
-) -> Option<ActiveWait> {
-    let wait_token = Arc::new(WaitCancelToken::new());
-    let done = Arc::new(AtomicBool::new(false));
-    let (srv, out, tok, done_flag, notify_tx) = (
-        Arc::clone(server),
-        Arc::clone(writer),
-        Arc::clone(&wait_token),
-        Arc::clone(&done),
-        tx.clone(),
-    );
-    match std::thread::Builder::new()
-        .name("sage-agents-mcp-wait".into())
-        .spawn(move || {
-            if let Some(reply) = srv.handle_with_disconnect(frame.as_bytes(), tok) {
-                let _ = write_reply(&out, &reply);
-            }
-            done_flag.store(true, Ordering::Release);
-            let _ = notify_tx.try_send(ReaderEvent::WaitFinished);
-        }) {
-        Ok(handle) => Some(ActiveWait {
-            request_id: req_id,
-            token: wait_token,
-            done,
-            handle,
-        }),
-        Err(_) => {
-            let err = rpc_error(&req_id, -32000, "Wait worker unavailable");
-            let _ = write_reply(writer, &err);
-            None
-        }
+impl Connection<'_> {
+    fn reply(&self, reply: &[u8]) -> bool {
+        write_line(&mut lock(&self.writer), reply).is_ok()
     }
-}
 
-fn reap_and_advance_wait<P: AgentsOrchestrationPort>(
-    active_wait: &mut Option<ActiveWait>,
-    pending_waits: &mut VecDeque<(Value, String)>,
-    server: &Arc<AgentsMcpServer<P>>,
-    writer: &Arc<Mutex<TcpStream>>,
-    tx: &mpsc::SyncSender<ReaderEvent>,
-) {
-    if active_wait
-        .as_ref()
-        .is_some_and(|wait| wait.done.load(Ordering::Acquire))
-        && let Some(wait) = active_wait.take()
-    {
-        let _ = wait.handle.join();
+    fn refuse(&self, id: &Value, message: &str) -> bool {
+        self.reply(&rpc_error(id, -32000, message))
     }
-    while active_wait.is_none() {
-        let Some((next_id, next_frame)) = pending_waits.pop_front() else {
-            break;
-        };
-        *active_wait = spawn_wait_worker(server, writer, tx, next_id, next_frame);
-    }
-}
 
-fn handle_tcp_connection<P: AgentsOrchestrationPort>(
-    stream: TcpStream,
-    server: Arc<AgentsMcpServer<P>>,
-    expected_digest: [u8; 32],
-    stop: Arc<AtomicBool>,
-    disconnect: Arc<WaitCancelToken>,
-) {
-    // Clear SO_RCVTIMEO after auth (`None`) so the blocking reader thread never hits
-    // partial-read timeouts or Winsock timeout hazards (S1).
-    let Some((mut reader, writer_stream)) = authenticate_connection(stream, expected_digest, None)
-    else {
-        return;
-    };
-    let writer = Arc::new(Mutex::new(writer_stream));
-    let (tx, rx) = mpsc::sync_channel::<ReaderEvent>(MAX_QUEUED_FRAMES);
-    let reader_tx = tx.clone();
-    let reader_writer = Arc::clone(&writer);
-    let Ok(reader_handle) = std::thread::Builder::new()
-        .name("sage-agents-mcp-read".into())
-        .spawn(move || {
-            let mut line = String::new();
-            loop {
-                match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {
-                    Ok(Some(0)) | Err(_) => {
-                        let _ = reader_tx.send(ReaderEvent::Eof);
-                        break;
-                    }
-                    Ok(None) => {
-                        let err = rpc_error(&Value::Null, -32600, "Frame exceeds limit");
-                        let _ = write_reply(&reader_writer, &err);
-                        let _ = reader_tx.send(ReaderEvent::Eof);
-                        break;
-                    }
-                    Ok(Some(_)) => {
-                        let frame = line.trim_end_matches(['\r', '\n']).to_owned();
-                        if frame.is_empty() {
-                            continue;
-                        }
-                        match reader_tx.try_send(ReaderEvent::Frame(frame)) {
-                            Ok(()) => {}
-                            Err(TrySendError::Full(ReaderEvent::Frame(dropped))) => {
-                                if let Some(id) = parse_request_id(&dropped) {
-                                    let err =
-                                        rpc_error(&id, -32000, "Server busy: request queue full");
-                                    if !write_reply(&reader_writer, &err) {
-                                        break;
-                                    }
-                                }
-                            }
-                            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
-                                break;
-                            }
+    fn run(&self, reader: BufReader<TcpStream>, stop: &AtomicBool) -> std::io::Result<()> {
+        let (frames, received) = mpsc::sync_channel(MAX_QUEUED_FRAMES);
+        let (waits, waiting) = mpsc::channel();
+        scope(|scope| {
+            let waiter: ScopedJoinHandle<()> =
+                Builder::new()
+                    .name("sage-agents-mcp-wait".into())
+                    .spawn_scoped(scope, move || self.answer_waits(&waiting))?;
+            let reading = Builder::new()
+                .name("sage-agents-mcp-read".into())
+                .spawn_scoped(scope, move || self.read_frames(reader, &frames));
+            while reading.is_ok() && !stop.load(Ordering::Acquire) {
+                match received.recv_timeout(Duration::from_millis(200)) {
+                    Ok(frame) => {
+                        if stop.load(Ordering::Acquire) || !self.answer(frame, &waits) {
+                            break;
                         }
                     }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
+            self.cancel_waits(&Value::Null);
+            drop(waits);
+            let _ = waiter.join();
+            lock(&self.writer).shutdown(Shutdown::Both)
         })
-    else {
-        return;
-    };
+    }
 
-    let mut active_wait: Option<ActiveWait> = None;
-    let mut pending_waits: VecDeque<(Value, String)> = VecDeque::new();
-    while !stop.load(Ordering::Acquire) {
-        reap_and_advance_wait(&mut active_wait, &mut pending_waits, &server, &writer, &tx);
-        let frame = match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(ReaderEvent::Frame(frame)) => frame,
-            Ok(ReaderEvent::WaitFinished) | Err(RecvTimeoutError::Timeout) => continue,
-            Ok(ReaderEvent::Eof) | Err(RecvTimeoutError::Disconnected) => break,
-        };
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
-        reap_and_advance_wait(&mut active_wait, &mut pending_waits, &server, &writer, &tx);
-
-        match classify(&frame) {
-            Incoming::Cancel(cancelled) => {
-                let cancels = |id: &Value| cancelled.is_null() || cancelled == *id;
-                if let Some(wait) = &active_wait
-                    && cancels(&wait.request_id)
-                {
-                    wait.token.cancel();
+    fn read_frames(&self, mut reader: BufReader<TcpStream>, frames: &SyncSender<String>) {
+        let mut line = String::new();
+        loop {
+            match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {
+                Ok(Some(0)) | Err(_) => return,
+                Ok(None) => {
+                    self.reply(&rpc_error(&Value::Null, -32600, "Frame exceeds limit"));
+                    return;
                 }
-                pending_waits.retain(|(id, _)| !cancels(id));
+                Ok(Some(_)) => {}
+            }
+            let frame = line.trim_end_matches(['\r', '\n']);
+            if frame.is_empty() {
                 continue;
             }
-            Incoming::Wait(req_id) if pending_waits.len() >= MAX_QUEUED_WAITS => {
-                let err = rpc_error(
-                    &req_id,
-                    -32000,
-                    "Too many concurrent sage_wait_subthread calls queued on this connection",
-                );
-                if !write_reply(&writer, &err) {
-                    break;
+            match frames.try_send(frame.to_owned()) {
+                Ok(()) => {}
+                Err(TrySendError::Disconnected(_)) => return,
+                Err(TrySendError::Full(dropped)) => {
+                    let id =
+                        serde_json::from_str::<Value>(&dropped).unwrap_or_default()["id"].take();
+                    if (id.is_string() || id.is_number())
+                        && !self.refuse(&id, "Server busy: request queue full")
+                    {
+                        return;
+                    }
                 }
-                continue;
             }
-            Incoming::Wait(req_id) => {
-                pending_waits.push_back((req_id, frame));
-                continue;
-            }
-            Incoming::Other => {}
-        }
-
-        // Answer non-wait frames immediately while any wait is in flight (S2).
-        if let Some(reply) =
-            server.handle_with_disconnect(frame.as_bytes(), Arc::clone(&disconnect))
-            && !write_reply(&writer, &reply)
-        {
-            break;
         }
     }
 
-    if let Some(wait) = active_wait.take() {
-        wait.token.cancel();
-        let _ = wait.handle.join();
+    /// Answers every other frame at once while a wait is open (S2).
+    fn answer(&self, frame: String, waits: &mpsc::Sender<Arc<Wait>>) -> bool {
+        let mut request = serde_json::from_str::<Value>(&frame).unwrap_or_default();
+        let method = request["method"].as_str();
+        if method == Some("notifications/cancelled") {
+            self.cancel_waits(&request["params"]["requestId"]);
+            return true;
+        }
+        let waits_for_child =
+            method == Some("tools/call") && request["params"]["name"] == "sage_wait_subthread";
+        if !waits_for_child || request.get("id").is_none() {
+            let reply = self.server.handle(frame.as_bytes());
+            return reply.is_none_or(|reply| self.reply(&reply));
+        }
+        let mut open = lock(&self.waits);
+        if open.len() >= MAX_OPEN_WAITS {
+            let message = "Too many concurrent sage_wait_subthread calls queued on this connection";
+            return self.refuse(&request["id"], message);
+        }
+        let wait = Arc::new(Wait {
+            request_id: request["id"].take(),
+            frame,
+            cancel: WaitCancelToken::default(),
+        });
+        open.push(Arc::clone(&wait));
+        waits.send(wait).is_ok()
     }
-    let _ = lock(&writer).shutdown(Shutdown::Both);
-    drop(rx);
-    let _ = reader_handle.join();
+
+    fn answer_waits(&self, waiting: &mpsc::Receiver<Arc<Wait>>) {
+        for wait in waiting {
+            if !wait.cancel.is_cancelled()
+                && let Some(reply) = self
+                    .server
+                    .handle_with_disconnect(wait.frame.as_bytes(), &wait.cancel)
+            {
+                self.reply(&reply);
+            }
+            lock(&self.waits).retain(|open| !Arc::ptr_eq(open, &wait));
+        }
+    }
+
+    fn cancel_waits(&self, request_id: &Value) {
+        lock(&self.waits).retain(|wait| {
+            let cancelled = request_id.is_null() || *request_id == wait.request_id;
+            if cancelled {
+                wait.cancel.cancel();
+            }
+            !cancelled
+        });
+    }
 }

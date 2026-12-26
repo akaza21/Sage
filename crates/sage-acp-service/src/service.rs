@@ -19,7 +19,6 @@ pub(crate) mod background_terminals;
 mod bootstrap;
 pub(crate) mod browser_attached;
 mod browser_attachment;
-#[cfg(windows)]
 mod browser_mcp;
 pub(crate) mod browser_permission;
 mod browser_shutdown;
@@ -74,7 +73,6 @@ mod shutdown;
 pub(crate) mod standard_auth;
 #[cfg(any(test, feature = "test-support"))]
 mod test_hooks;
-#[cfg(windows)]
 pub use browser_mcp::session_state as browser_mcp_session_state;
 pub use host::{AcpHost, AcpHostError, HostFuture, McpListenerGuard};
 #[cfg(any(test, feature = "test-support"))]

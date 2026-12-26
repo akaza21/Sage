@@ -1,5 +1,20 @@
 use sage_acp_core::JsonRpcEnvelope;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EmptyArgs {}
+
+pub(crate) fn decode_tool<Args: DeserializeOwned, Answer: Serialize, Refusal>(
+    args: Value,
+    invalid: impl Fn(String) -> Refusal,
+    run: impl FnOnce(Args) -> Result<Answer, Refusal>,
+) -> Result<Value, Refusal> {
+    let refused = |error| invalid(format!("Invalid arguments: {error}"));
+    let args = serde_json::from_value(args).map_err(refused)?;
+    serde_json::to_value(run(args)?).map_err(refused)
+}
 
 /// What one of Sage's local tool servers tells an agent about itself.
 pub(crate) struct McpServerInfo {

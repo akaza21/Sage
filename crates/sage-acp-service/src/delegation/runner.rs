@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessBrand;
+use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildOwnerRef {
@@ -29,31 +30,24 @@ pub struct ChildSteerRequest {
     pub client_message_id: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum DispatchMode {
     StartedTurn,
     Steered,
     Queued,
 }
 
-impl DispatchMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::StartedTurn => "startedTurn",
-            Self::Steered => "steered",
-            Self::Queued => "queued",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DispatchReceipt {
     pub receipt_id: String,
     pub mode: DispatchMode,
     pub queue_position: Option<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AdmittedModel {
     pub model_id: String,
     pub display_name: String,

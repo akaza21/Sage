@@ -2,19 +2,15 @@ mod mcp_client;
 
 use std::io::Write;
 use std::net::TcpStream;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mcp_client::{McpClient, method, time_until_closed, tool_call};
-use sage_acp_core::{
-    ArtifactCapability, ArtifactStreamTracker, McpAdmission, McpEnv, McpServerDescriptor,
-};
+use sage_acp_core::{ArtifactCapability, ArtifactStreamTracker, McpAdmission};
 use sage_acp_service::{
-    ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange, ArtifactsMcpServer,
-    ArtifactsMcpTcpHost, ArtifactsNotice, ArtifactsNoticeSink, StoreArtifactsPort,
+    ARTIFACTS_MCP_BRIDGE, ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange,
+    ArtifactsMcpServer, ArtifactsNotice, ArtifactsNoticeSink, LoopbackMcpListener,
+    StoreArtifactsPort,
 };
 use sage_core::artifacts::{CreateAnnotationInput, MAX_CONTENT_BYTES};
 use sage_db::artifacts::{ArtifactKind, ArtifactStore};
@@ -32,7 +28,7 @@ fn artifacts_port(store: &ArtifactStore, chat: &str) -> (StoreArtifactsPort, Not
     (port, notices)
 }
 
-fn direct_call(server: &ArtifactsMcpServer<StoreArtifactsPort>, name: &str, args: Value) -> Value {
+fn direct_call(server: &ArtifactsMcpServer, name: &str, args: Value) -> Value {
     let raw = server
         .handle(tool_call(1, name, args).to_string().as_bytes())
         .expect("JSON-RPC response");
@@ -49,11 +45,10 @@ fn artifacts_created_over_tcp_keep_versions_annotations_and_notices_per_chat() {
     let store = ArtifactStore::open_in_memory().unwrap();
     let (port, notices) = artifacts_port(&store, "chat-1");
     let server = Arc::new(ArtifactsMcpServer::new(Arc::new(port)));
-    let host = ArtifactsMcpTcpHost::bind().unwrap();
+    let host = LoopbackMcpListener::bind(&ARTIFACTS_MCP_BRIDGE).unwrap();
     let (addr, token) = (host.addr().to_owned(), host.token().to_owned());
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_thread = Arc::clone(&stop);
-    let serving = std::thread::spawn(move || host.serve(server, stop_thread, || true));
+    let stop = host.stop_handle();
+    let serving = std::thread::spawn(move || server.serve(host, || true));
     let mut client = McpClient::connect(&addr, &token);
 
     let init = client.request(&method(1, "initialize"));
@@ -158,7 +153,7 @@ fn artifacts_created_over_tcp_keep_versions_annotations_and_notices_per_chat() {
     ));
 
     drop(client);
-    stop.store(true, Ordering::Release);
+    stop.stop();
     serving.join().unwrap();
 }
 
@@ -166,11 +161,10 @@ fn artifacts_created_over_tcp_keep_versions_annotations_and_notices_per_chat() {
 fn the_artifacts_listener_closes_strangers_and_recovers_its_connection_slots() {
     let store = ArtifactStore::open_in_memory().unwrap();
     let server = ArtifactsMcpServer::new(Arc::new(artifacts_port(&store, "chat-1").0));
-    let host = ArtifactsMcpTcpHost::bind().unwrap();
+    let host = LoopbackMcpListener::bind(&ARTIFACTS_MCP_BRIDGE).unwrap();
     let (addr, token) = (host.addr().to_owned(), host.token().to_owned());
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_thread = Arc::clone(&stop);
-    let serving = std::thread::spawn(move || host.serve(Arc::new(server), stop_thread, || true));
+    let stop = host.stop_handle();
+    let serving = std::thread::spawn(move || Arc::new(server).serve(host, || true));
     let list = method(1, "tools/list");
     let open = || {
         let mut client = McpClient::connect(&addr, &token);
@@ -211,7 +205,7 @@ fn the_artifacts_listener_closes_strangers_and_recovers_its_connection_slots() {
         );
     }
     drop(open());
-    stop.store(true, Ordering::Release);
+    stop.stop();
     serving.join().unwrap();
 }
 
@@ -270,12 +264,7 @@ fn unsafe_or_oversized_artifact_content_is_refused_and_never_stored() {
 fn every_harness_is_offered_the_artifact_tools_with_one_widget_grammar() {
     let store = ArtifactStore::open_in_memory().unwrap();
     let (port, notices) = artifacts_port(&store, "chat-1");
-    let host = ArtifactsMcpTcpHost::bind().unwrap();
-    let env = host
-        .child_env()
-        .into_iter()
-        .map(|(key, value)| McpEnv::new(key, value))
-        .collect();
+    let host = LoopbackMcpListener::bind(&ARTIFACTS_MCP_BRIDGE).unwrap();
     let command = if cfg!(windows) {
         r"C:\Program Files\Sage\sage-gpui.exe"
     } else {
@@ -284,12 +273,7 @@ fn every_harness_is_offered_the_artifact_tools_with_one_widget_grammar() {
     let mut admission = McpAdmission::default();
     admission.set_artifact_capability(Arc::new(port));
     admission
-        .push_server(McpServerDescriptor::Stdio {
-            name: ARTIFACTS_MCP_SERVER_NAME.into(),
-            command: command.into(),
-            args: vec![ARTIFACTS_MCP_BRIDGE_ARG.into()],
-            env,
-        })
+        .push_server(host.descriptor(command.into()))
         .unwrap();
 
     let claude = admission.claude_config().unwrap().unwrap();

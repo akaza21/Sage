@@ -1,99 +1,39 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
-#[cfg(any(test, debug_assertions, feature = "test-support"))]
-use std::sync::atomic::AtomicU64;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use sage_core::blocking::in_place;
+use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use sage_db::database::Database;
 use sage_workbench_store::{
     ReconcileReport, RedispatchChild, is_delegated_child_or_parent, list_non_settled_subthreads,
     list_queued_redispatch, reconcile_delegation_on_startup,
 };
-use tokio::sync::{Notify, mpsc};
-use tokio::time::Instant;
 
-use super::runner::{ChildRunner, DelegationNoticeSink};
-use super::spawn_approval::SpawnApprovalPolicy;
-use super::supervisor_handle::{
-    DelegationHandle, DelegationSupervisor, SUPERVISOR_CHANNEL_CAPACITY,
-};
+use super::supervisor_handle::DelegationSupervisor;
 use super::supervisor_ops::stored_access;
 use super::wake::WAKE_BATCH_WINDOW;
-use super::watchdog::WatchdogTracker;
 
 impl DelegationSupervisor {
-    pub fn new(
-        database: Database,
-        runner: Option<Arc<dyn ChildRunner>>,
-        notice_sink: Option<DelegationNoticeSink>,
-    ) -> (Self, DelegationHandle) {
-        Self::with_wake_window(database, runner, notice_sink, WAKE_BATCH_WINDOW)
-    }
-
-    pub fn with_wake_window(
-        database: Database,
-        runner: Option<Arc<dyn ChildRunner>>,
-        notice_sink: Option<DelegationNoticeSink>,
-        wake_window: Duration,
-    ) -> (Self, DelegationHandle) {
-        let (tx, rx) = mpsc::channel(SUPERVISOR_CHANNEL_CAPACITY);
-        let handle = DelegationHandle {
-            tx,
-            database,
-            resync: Arc::new(AtomicBool::new(false)),
-            shutdown: Arc::new(Notify::new()),
-            waiters: Arc::new(Mutex::new(HashMap::new())),
-            stalled: Arc::new(Mutex::new(HashSet::new())),
-            active_children: Arc::new(Mutex::new(HashSet::new())),
-            runner: Arc::new(Mutex::new(runner)),
-            notice_sink: Arc::new(Mutex::new(notice_sink)),
-            spawn_approval: Arc::new(SpawnApprovalPolicy::default()),
-            #[cfg(any(test, debug_assertions, feature = "test-support"))]
-            clock_offset_ms: Arc::new(AtomicU64::new(0)),
-        };
-        let supervisor = Self {
-            rx,
-            handle: handle.clone(),
-            watchdog: WatchdogTracker::default(),
-            pending_wakes: BTreeMap::new(),
-            scheduled_parents: HashSet::new(),
-            wake_window,
-            stopped: false,
-        };
-        (supervisor, handle)
-    }
-
     pub async fn run(mut self) {
         while !self.stopped {
-            sage_core::blocking::in_place(|| self.resync_if_asked());
-            let next_wake = self.pending_wakes.keys().next().copied();
-            let next = next_wake.into_iter().chain(self.watchdog.next_deadline());
-            let deadline = next.min().map(|when| self.handle.real_deadline(when));
-            let due = async {
-                match deadline {
-                    Some(when) => tokio::time::sleep_until(when).await,
-                    None => std::future::pending().await,
-                }
-            };
+            in_place(|| self.resync_if_asked());
+            let wakes = self.pending_wakes.values().copied();
+            let next = wakes.chain(self.watchdog.next_deadline()).min();
+            let left = next.map(|when| when.saturating_duration_since(self.handle.now()));
             tokio::select! {
                 command = self.rx.recv() => {
                     let Some(command) = command else { break };
-                    sage_core::blocking::in_place(|| command(&mut self));
+                    in_place(|| command(&mut self));
                 }
-                () = due => {
-                    let now = self.handle.now();
-                    sage_core::blocking::in_place(|| self.process_deadlines(now));
+                () = tokio::time::sleep(left.unwrap_or(Duration::MAX)), if left.is_some() => {
+                    in_place(|| self.process_deadlines());
                 }
             }
         }
-        self.handle.shutdown.notify_waiters();
+        self.handle.shared.changed.send_replace(true);
     }
 
     pub(super) fn resync_if_asked(&mut self) {
-        if self.handle.resync.swap(false, Ordering::AcqRel) {
+        if self.handle.shared.resync.swap(false, Ordering::AcqRel) {
             self.resync_non_settled();
         }
     }
@@ -106,64 +46,59 @@ impl DelegationSupervisor {
             missing_bindings.contains(binding)
         })
         .unwrap_or_default();
-        for child in &report.redispatch_queued {
-            self.redispatch_child(child);
-        }
+        self.redispatch(&report.redispatch_queued);
         report
     }
 
-    fn redispatch_child(&mut self, child: &RedispatchChild) {
-        self.dispatch_queued(
-            &child.project_id,
-            &child.child_chat_id,
-            child.initial_prompt.clone(),
-            stored_access(&child.access_mode),
-        );
+    fn redispatch(&mut self, children: &[RedispatchChild]) {
+        for child in children {
+            self.dispatch_queued(
+                &child.project_id,
+                &child.child_chat_id,
+                child.initial_prompt.clone(),
+                stored_access(&child.access_mode),
+            );
+        }
     }
 
     pub(super) fn resync_non_settled(&mut self) {
-        for child in list_queued_redispatch(&self.handle.database, 64).unwrap_or_default() {
-            self.redispatch_child(&child);
-        }
-        for (project_id, child_id) in
-            list_non_settled_subthreads(&self.handle.database, 64).unwrap_or_default()
-        {
-            self.on_turn_notice(&project_id, &child_id);
+        self.redispatch(&list_queued_redispatch(&self.handle.database, 64).unwrap_or_default());
+        let open = list_non_settled_subthreads(&self.handle.database, 64);
+        for (project, child) in open.unwrap_or_default() {
+            self.on_turn_notice(&project, &child);
         }
     }
 
-    pub(super) fn on_turn_notice(&mut self, project_id: &str, chat_id: &str) {
+    pub(super) fn on_turn_notice(&mut self, project: &str, chat: &str) {
         let Ok((is_child, is_parent)) =
-            is_delegated_child_or_parent(&self.handle.database, project_id, chat_id)
+            is_delegated_child_or_parent(&self.handle.database, project, chat)
         else {
             return;
         };
         if is_child {
-            self.reconcile_child(project_id, chat_id);
+            self.reconcile_child(project, chat);
         }
         if is_parent {
-            self.handle.on_parent_turn(project_id, chat_id);
+            self.handle.on_parent_turn(project, chat);
         }
     }
 
-    pub(super) fn schedule_parent_wake(&mut self, project_id: &str, parent_chat_id: &str) {
-        let key = (project_id.to_owned(), parent_chat_id.to_owned());
-        if self.scheduled_parents.insert(key.clone()) {
-            let when = self.handle.now() + self.wake_window;
-            self.pending_wakes.entry(when).or_default().push(key);
-        }
+    pub(super) fn schedule_parent_wake(&mut self, project: &str, parent: &str) {
+        let when = self.handle.now() + WAKE_BATCH_WINDOW;
+        self.pending_wakes
+            .entry((project.to_owned(), parent.to_owned()))
+            .or_insert(when);
     }
 
-    pub(super) fn process_deadlines(&mut self, now: Instant) {
-        while let Some(due) = self
+    pub(super) fn process_deadlines(&mut self) {
+        let now = self.handle.now();
+        let mut due: Vec<_> = self
             .pending_wakes
-            .first_entry()
-            .filter(|due| *due.key() <= now)
-        {
-            for parent in due.remove() {
-                self.scheduled_parents.remove(&parent);
-                self.handle.deliver_parent_wake(&parent.0, &parent.1);
-            }
+            .extract_if(|_, when| *when <= now)
+            .collect();
+        due.sort_by_key(|(_, when)| *when);
+        for ((project, parent), _) in due {
+            self.handle.deliver_parent_wake(&project, &parent);
         }
         self.poll_watchdog(now);
     }

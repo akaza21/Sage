@@ -12,8 +12,8 @@ use sage_db::artifacts::ArtifactStore;
 use serde_json::Value;
 
 use super::mcp::{
-    ArtifactsMcpPort, CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, SavedArtifact,
-    UpdateArtifactArgs, call_artifact_tool,
+    CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, SavedArtifact, UpdateArtifactArgs,
+    call_artifact_tool,
 };
 use super::sanitize::validate_artifact_payload;
 use super::{ArtifactChange, ArtifactsNotice, ArtifactsNoticeSink};
@@ -117,8 +117,8 @@ fn given(text: Option<&String>) -> Option<&str> {
     text.map(|text| text.trim()).filter(|text| !text.is_empty())
 }
 
-impl ArtifactsMcpPort for StoreArtifactsPort {
-    fn create_artifact(
+impl StoreArtifactsPort {
+    pub(super) fn create_artifact(
         &self,
         args: CreateArtifactArgs,
     ) -> Result<SavedArtifact, ArtifactToolError> {
@@ -148,7 +148,7 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
         Ok(self.saved(record))
     }
 
-    fn update_artifact(
+    pub(super) fn update_artifact(
         &self,
         args: UpdateArtifactArgs,
     ) -> Result<SavedArtifact, ArtifactToolError> {
@@ -156,7 +156,10 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
         self.publish_version(existing.summary.kind, args)
     }
 
-    fn patch_artifact(&self, args: PatchArtifactArgs) -> Result<SavedArtifact, ArtifactToolError> {
+    pub(super) fn patch_artifact(
+        &self,
+        args: PatchArtifactArgs,
+    ) -> Result<SavedArtifact, ArtifactToolError> {
         let existing = self.latest(&args.artifact_id)?;
         let patched = apply_patch(
             &existing.content,
@@ -176,17 +179,20 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
         )
     }
 
-    fn write_refused(&self) {
+    pub(super) fn write_refused(&self) {
         self.notify(ArtifactChange::Refused);
     }
 
-    fn list_artifacts(&self) -> Result<Vec<ArtifactSummary>, ArtifactToolError> {
+    pub(super) fn list_artifacts(&self) -> Result<Vec<ArtifactSummary>, ArtifactToolError> {
         self.store
             .list_artifacts(&self.project_id, &self.chat_id)
             .map_err(map_store_error)
     }
 
-    fn read_artifact(&self, args: ReadArtifactArgs) -> Result<ArtifactRecord, ArtifactToolError> {
+    pub(super) fn read_artifact(
+        &self,
+        args: ReadArtifactArgs,
+    ) -> Result<ArtifactRecord, ArtifactToolError> {
         self.store
             .read_artifact(
                 &self.project_id,

@@ -1,88 +1,33 @@
-use sage_core::sync::lock;
-use std::collections::HashMap;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
 use std::time::Duration;
 
+use sage_core::blocking::in_place;
 use sage_workbench_store::{DelegatedSubthreadSummary, SubthreadState, list_delegated_subthreads};
-use tokio::sync::Notify;
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::runner::{AdmittedHarness, find_harness};
 use super::supervisor_handle::DelegationHandle;
-use super::wire::{DelegationError, SubthreadView, WaitArgs, WaitResult, summary_to_view};
+use super::wire::{DelegationError, SubthreadView, WaitArgs, WaitResult, choice, summary_to_view};
 
-const MAX_WAIT_SECS: u64 = 30;
+pub(super) const MAX_WAIT_SECS: u64 = 30;
 const DEFAULT_WAIT_SECS: u64 = 20;
 
 /// Latched cancellation token for H4/N2 wait interruption so signals arriving
 /// before `select!` arms are never lost.
 #[derive(Default)]
-pub struct WaitCancelToken {
-    cancelled: AtomicBool,
-    notify: Notify,
-}
+pub struct WaitCancelToken(watch::Sender<bool>);
 
 impl WaitCancelToken {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Release);
-        self.notify.notify_waiters();
+        self.0.send_replace(true);
     }
 
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+    pub(super) fn is_cancelled(&self) -> bool {
+        *self.0.borrow()
     }
 
-    pub async fn cancelled(&self) {
-        loop {
-            let notified = self.notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.is_cancelled() {
-                return;
-            }
-            notified.await;
-        }
-    }
-}
-
-type Waiters = Arc<Mutex<HashMap<String, Arc<Notify>>>>;
-
-struct WaiterGuard {
-    waiters: Waiters,
-    parent_chat_id: String,
-    notify: Arc<Notify>,
-}
-
-impl WaiterGuard {
-    fn acquire(waiters: &Waiters, parent_chat_id: &str) -> Self {
-        let notify = lock(waiters)
-            .entry(parent_chat_id.to_owned())
-            .or_default()
-            .clone();
-        Self {
-            waiters: Arc::clone(waiters),
-            parent_chat_id: parent_chat_id.to_owned(),
-            notify,
-        }
-    }
-}
-
-impl Drop for WaiterGuard {
-    fn drop(&mut self) {
-        let mut guard = lock(&self.waiters);
-        if let Some(entry) = guard.get(&self.parent_chat_id)
-            && Arc::ptr_eq(entry, &self.notify)
-            && Arc::strong_count(entry) <= 2
-        {
-            guard.remove(&self.parent_chat_id);
-        }
+    async fn cancelled(&self) {
+        let _ = self.0.subscribe().wait_for(|cancelled| *cancelled).await;
     }
 }
 
@@ -90,108 +35,82 @@ impl DelegationHandle {
     /// Zero-polling, cancellation-safe wait (Hardening H4 + F5 active-set snapshot).
     pub async fn wait_for(
         &self,
-        project_id: &str,
-        parent_chat_id: &str,
+        project: &str,
+        parent: &str,
         args: &WaitArgs,
-        disconnect: Arc<WaitCancelToken>,
+        disconnect: &WaitCancelToken,
     ) -> Result<WaitResult, DelegationError> {
-        let wait_all = match args.wait_for.as_deref().unwrap_or("any") {
-            "any" => false,
-            "all" => true,
-            other => return Err(DelegationError::unknown("waitFor", other)),
-        };
-        let settled_only = match args.until.as_deref().unwrap_or("attention") {
-            "attention" => false,
-            "settled" => true,
-            other => return Err(DelegationError::unknown("until", other)),
-        };
-        let timeout_secs = args
-            .timeout_secs
-            .unwrap_or(DEFAULT_WAIT_SECS)
-            .clamp(1, MAX_WAIT_SECS);
-        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+        let wait_all = choice("waitFor", args.wait_for.as_deref(), |raw| match raw {
+            "any" => Some(false),
+            "all" => Some(true),
+            _ => None,
+        })?
+        .unwrap_or(false);
+        let settled_only = choice("until", args.until.as_deref(), |raw| match raw {
+            "attention" => Some(false),
+            "settled" => Some(true),
+            _ => None,
+        })?
+        .unwrap_or(false);
+        let timeout = args.timeout_secs.unwrap_or(DEFAULT_WAIT_SECS);
+        let deadline = Instant::now() + Duration::from_secs(timeout.clamp(1, MAX_WAIT_SECS));
 
         // F5: default wait snapshots the currently non-settled children once so
         // already-settled siblings never trigger immediate busy-loop returns.
-        let target_ids: Vec<String> = match &args.subthread_ids {
+        let targets = match &args.subthread_ids {
             Some(ids) => ids.clone(),
             None => {
-                let active = self.children(project_id, parent_chat_id, true)?;
+                let active = self.children(project, parent, true)?;
                 active.into_iter().map(|s| s.child_chat_id).collect()
             }
         };
-        if args.subthread_ids.is_none() && target_ids.is_empty() {
-            return Ok(WaitResult {
-                timed_out: false,
-                subthreads: Vec::new(),
-            });
-        }
-        let load = || self.wait_targets(project_id, parent_chat_id, &target_ids);
-        let is_met = |views: &[SubthreadView]| {
-            let mut met = views.iter().map(|view| {
-                view.state.is_settled() || !settled_only && view.state == SubthreadState::Waiting
-            });
-            if wait_all {
-                met.all(|met| met)
-            } else {
-                met.any(|met| met)
-            }
+        let ends_wait = |view: &SubthreadView| {
+            view.state.is_settled() || !settled_only && view.state == SubthreadState::Waiting
         };
-
-        let guard = WaiterGuard::acquire(&self.waiters, parent_chat_id);
+        let mut changed = self.shared.changed.subscribe();
+        let mut expired = false;
         loop {
-            let notified = guard.notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-
-            let subthreads = load()?;
-            let cancelled = disconnect.is_cancelled();
-            if cancelled || subthreads.is_empty() || is_met(&subthreads) {
+            let stopped = *changed.borrow_and_update() || disconnect.is_cancelled();
+            let subthreads = self.wait_targets(project, parent, &targets)?;
+            let met = subthreads.is_empty()
+                || if wait_all {
+                    subthreads.iter().all(ends_wait)
+                } else {
+                    subthreads.iter().any(ends_wait)
+                };
+            if stopped || expired || met {
                 return Ok(WaitResult {
-                    timed_out: cancelled,
+                    timed_out: !subthreads.is_empty() && (stopped || !met),
                     subthreads,
                 });
             }
-            let expired = tokio::select! {
-                () = &mut notified => continue,
-                () = tokio::time::sleep_until(deadline) => true,
-                () = disconnect.cancelled() => false,
-                () = self.shutdown.notified() => false,
-            };
-            let subthreads = load()?;
-            return Ok(WaitResult {
-                timed_out: !(expired && is_met(&subthreads)),
-                subthreads,
-            });
+            tokio::select! {
+                _ = changed.changed() => {}
+                () = tokio::time::sleep_until(deadline) => expired = true,
+                () = disconnect.cancelled() => {}
+            }
         }
     }
 
-    fn children(
+    pub(super) fn children(
         &self,
-        project_id: &str,
-        parent_chat_id: &str,
+        project: &str,
+        parent: &str,
         active_only: bool,
     ) -> Result<Vec<DelegatedSubthreadSummary>, DelegationError> {
-        sage_core::blocking::in_place(|| {
-            list_delegated_subthreads(
-                &self.database,
-                project_id,
-                Some(parent_chat_id),
-                active_only,
-            )
-        })
-        .map_err(|_| DelegationError::internal("Failed to read sub-agents"))
+        in_place(|| list_delegated_subthreads(&self.database, project, Some(parent), active_only))
+            .map_err(|_| DelegationError::internal("Failed to read sub-agents"))
     }
 
     fn wait_targets(
         &self,
-        project_id: &str,
-        parent_chat_id: &str,
-        target_ids: &[String],
+        project: &str,
+        parent: &str,
+        targets: &[String],
     ) -> Result<Vec<SubthreadView>, DelegationError> {
-        let all = self.children(project_id, parent_chat_id, false)?;
+        let all = self.children(project, parent, false)?;
         let harnesses = self.harnesses();
-        target_ids
+        targets
             .iter()
             .map(|id| {
                 all.iter()

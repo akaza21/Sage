@@ -7,19 +7,16 @@ use sage_workbench_store::{
     reconcile_missing_delegation_parent_bindings,
 };
 
+use super::runner::ChildTurnRequest;
+use super::supervisor_handle::DelegationSupervisor;
+use super::supervisor_ops::child_turn;
 use crate::chat_queue::ChatQueueStore as _;
 
-use super::runner::ChildTurnRequest;
-use super::supervisor_handle::{DelegationHandle, DelegationSupervisor, FollowUp};
-use super::supervisor_ops::child_turn;
-
-impl DelegationHandle {
-    /// Clears any pending durable follow-up prompts on a cancelled/failed child so archive is never blocked.
-    pub(super) fn clear_queued_prompts(&self, project_id: &str, child_chat_id: &str) {
-        let _ = self
-            .database
-            .replace_chat_queued_prompts(project_id, child_chat_id, &[]);
-    }
+#[derive(PartialEq, Eq)]
+pub(super) enum FollowUp {
+    None,
+    Started,
+    Failed,
 }
 
 impl DelegationSupervisor {
@@ -34,62 +31,55 @@ impl DelegationSupervisor {
                 missing_bindings.contains(binding)
             })
             .unwrap_or_default();
-        let mut parents = HashSet::new();
-        let mut child_ids = Vec::with_capacity(orphaned.len());
-        for (project_id, parent_chat_id, child_id) in orphaned {
-            self.stop_child(&project_id, &child_id);
-            parents.insert((project_id, parent_chat_id));
-            child_ids.push(child_id);
+        for (project, _, child) in &orphaned {
+            self.stop_child(project, child);
         }
-        for (project_id, parent_chat_id) in &parents {
-            self.handle.tell_parent(project_id, parent_chat_id);
+        let parents: HashSet<_> = orphaned.iter().map(|(p, parent, _)| (p, parent)).collect();
+        for (project, parent) in parents {
+            self.handle.tell_parent(project, parent);
         }
-        child_ids
+        orphaned.into_iter().map(|(_, _, child)| child).collect()
     }
 
     /// Pops the next queued follow-up prompt (FIFO) when a child finishes a turn and dispatches it.
     /// Claims `Completed -> Starting` before popping so a lost claim never discards a prompt, and
     /// clears remaining queued prompts on failure so archiving the child chat is never blocked (`Q4`).
-    pub(super) fn start_follow_up(
-        &mut self,
-        project_id: &str,
-        child: &DelegatedSubthreadSummary,
-    ) -> FollowUp {
-        let child_chat_id = &child.child_chat_id;
+    pub(super) fn start_follow_up(&mut self, child: &DelegatedSubthreadSummary) -> FollowUp {
+        let (project, child_id) = (&child.project_id, &child.child_chat_id);
         let handle = &self.handle;
         let has_queued = handle
             .database
-            .project_chat_queued_prompts(project_id)
-            .is_ok_and(|queued| queued.get(child_chat_id).is_some_and(|own| !own.is_empty()));
+            .project_chat_queued_prompts(project)
+            .is_ok_and(|queued| queued.get(child_id).is_some_and(|own| !own.is_empty()));
         if !has_queued {
             return FollowUp::None;
         }
         let Some(runner) = handle.runner() else {
-            handle.fail_child(project_id, child_chat_id, SubthreadState::Completed);
+            handle.fail_child(project, child_id, SubthreadState::Completed);
             return FollowUp::Failed;
         };
-        if !handle.claim_child(project_id, child_chat_id, SubthreadState::Completed) {
+        if !handle.claim_child(project, child_id, SubthreadState::Completed) {
             return FollowUp::None;
         }
-        let Ok(Some(queued)) = handle
+        let popped = handle
             .database
-            .pop_next_chat_queued_prompt(project_id, child_chat_id)
-        else {
+            .pop_next_chat_queued_prompt(project, child_id);
+        let Ok(Some(queued)) = popped else {
             let unclaimed =
                 SubthreadTransition::new(&[SubthreadState::Starting], SubthreadState::Completed);
-            handle.move_child(project_id, child_chat_id, unclaimed);
+            handle.move_child(project, child_id, unclaimed);
             return FollowUp::None;
         };
         let request = ChildTurnRequest {
             binding_id: Some(queued.binding_id),
             model_id: queued.model_id,
-            ..child_turn(project_id, child, queued.text, queued.id)
+            ..child_turn(child, queued.text, queued.id)
         };
         if runner.start_turn(request).is_err() {
-            handle.fail_child(project_id, child_chat_id, SubthreadState::Starting);
+            handle.fail_child(project, child_id, SubthreadState::Starting);
             return FollowUp::Failed;
         }
-        self.track_started(project_id, child_chat_id);
+        self.track_running(project, child_id, false);
         FollowUp::Started
     }
 }

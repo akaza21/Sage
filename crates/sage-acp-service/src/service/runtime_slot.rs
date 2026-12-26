@@ -85,8 +85,7 @@ pub(super) struct RuntimeSlot {
     pub goal: Arc<sage_acp_core::GoalChannel>,
     pub usage: Arc<sage_acp_protocol::usage::UsageChannel>,
     pub(super) launched_full_access: std::sync::atomic::AtomicBool,
-    pub(super) agents_listener:
-        Mutex<Option<crate::delegation::mcp_transport::AgentsMcpStopHandle>>,
+    pub(super) agents_listener: Mutex<Option<crate::mcp_tcp::McpStopHandle>>,
 }
 
 impl RuntimeSlot {

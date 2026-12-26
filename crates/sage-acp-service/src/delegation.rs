@@ -17,11 +17,6 @@ pub(crate) mod supervisor_wait;
 pub(crate) mod wake;
 pub(crate) mod watchdog;
 pub(crate) mod wire;
-pub(crate) mod wire_types;
-
-pub const AGENTS_MCP_BRIDGE_ARG: &str = "--agents-mcp-bridge";
-pub(crate) const AGENTS_MCP_ADDR_ENV: &str = "SAGE_AGENTS_MCP_ADDR";
-pub(crate) const AGENTS_MCP_TOKEN_ENV: &str = "SAGE_AGENTS_MCP_TOKEN";
 
 pub fn access_rank(mode: SessionAccessMode) -> u8 {
     match mode {
@@ -36,24 +31,12 @@ pub fn access_rank(mode: SessionAccessMode) -> u8 {
 }
 
 /// Hardening H5: children NEVER inherit `FullAccess`; the ceiling is `Auto`.
-pub fn clamp_access_mode(
+pub(crate) fn clamp_access_mode(
     parent: SessionAccessMode,
-    requested: Option<SessionAccessMode>,
+    requested: SessionAccessMode,
 ) -> SessionAccessMode {
-    let parent_ceiling = if parent == SessionAccessMode::FullAccess {
-        SessionAccessMode::Auto
-    } else {
-        parent
-    };
-    let target = requested.unwrap_or(SessionAccessMode::ReadOnly);
-    let bounded_target = if target == SessionAccessMode::FullAccess {
-        SessionAccessMode::Auto
-    } else {
-        target
-    };
-    if access_rank(bounded_target) <= access_rank(parent_ceiling) {
-        bounded_target
-    } else {
-        parent_ceiling
-    }
+    [requested, parent, SessionAccessMode::Auto]
+        .into_iter()
+        .min_by_key(|mode| access_rank(*mode))
+        .unwrap_or(SessionAccessMode::ReadOnly)
 }
