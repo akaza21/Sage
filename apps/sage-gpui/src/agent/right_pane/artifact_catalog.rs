@@ -47,9 +47,8 @@ impl ArtifactGroup {
     }
 }
 
-pub(super) fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
-    let summary = &record.summary;
-    let kind = match summary.kind {
+pub(super) fn kind_and_lang(kind: ArtifactKind, language: Option<&str>) -> (&'static str, &str) {
+    let name = match kind {
         ArtifactKind::Markdown => "Markdown",
         ArtifactKind::Mermaid => "Mermaid",
         ArtifactKind::Svg => "SVG",
@@ -61,12 +60,18 @@ pub(super) fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
         ArtifactKind::Video => "Video",
         ArtifactKind::Widget => "Widget",
     };
-    let lang = if summary.kind == ArtifactKind::Code {
-        let lang = summary.language.as_deref().map(str::trim);
+    let lang = if kind == ArtifactKind::Code {
+        let lang = language.map(str::trim);
         lang.filter(|s| !s.is_empty()).unwrap_or("text")
     } else {
-        summary.kind.as_str()
+        kind.as_str()
     };
+    (name, lang)
+}
+
+pub(super) fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
+    let summary = &record.summary;
+    let (kind, lang) = kind_and_lang(summary.kind, summary.language.as_deref());
     let latest = u32::try_from(summary.version.max(1)).unwrap_or(1);
     let version_count = u32::try_from(record.versions.len())
         .unwrap_or(latest)

@@ -108,6 +108,7 @@ use self::return_banner::{
     LoadedChatBodyProps, RenderLifecycleSync, render_loaded_chat_body, render_return_thread_banner,
     sync_render_lifecycle,
 };
+pub(crate) use self::scroll_owner::keep_text_in_place;
 pub(in crate::agent) use self::selection_overlay::add_citation;
 use self::shimmer::shimmer_phase_now;
 pub use self::subagent_project::{

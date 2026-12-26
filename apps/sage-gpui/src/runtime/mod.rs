@@ -100,6 +100,7 @@ pub enum BackendEvent {
         project_id: String,
         chat_id: String,
     },
+    ArtifactsNotice(sage_acp_service::ArtifactsNotice),
     SubthreadsChanged {
         project_id: String,
         parent_chat_id: String,
@@ -270,11 +271,7 @@ impl BackendRuntime {
                 title_settings: Some(Arc::new(move || title_settings.title_preferences().ok())),
             },
         )
-        .map_err(|_| {
-            AppError::InvalidRequest(
-                "bounded ACP restart recovery failed; history preserved".into(),
-            )
-        })?;
+        .map_err(|_| invalid_request("bounded ACP restart recovery failed; history preserved"))?;
         artifacts::wire_artifacts_mcp(&acp, &events);
         acp.acknowledge_projection_bootstrap();
 

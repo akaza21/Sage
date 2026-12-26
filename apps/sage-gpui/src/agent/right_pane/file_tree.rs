@@ -22,6 +22,7 @@ const ROWS_PER_PAGE_KEY: usize = 10;
 pub(super) struct RightPaneFileTree {
     pub(super) focus: FocusHandle,
     pub(super) selected: Option<(usize, ResourceRef)>,
+    pub(super) refresh_focus: FocusHandle,
     scrolls: [ScrollHandle; 2],
     pub(super) filter_input: Entity<InputState>,
     pub(super) tree: DirTreeCache,
@@ -50,6 +51,7 @@ impl RightPaneFileTree {
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files…"));
         Self {
             focus: cx.focus_handle().tab_stop(true),
+            refresh_focus: cx.focus_handle(),
             selected: None,
             scrolls: Default::default(),
             filter_input,
