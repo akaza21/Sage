@@ -17,9 +17,7 @@ impl NativeRuntime {
         }
     }
 
-    pub(super) fn discover_catalog(
-        &mut self,
-    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+    pub(super) fn discover_catalog(&mut self) -> AdapterOptionalEgress {
         let commands = self.inner.available_commands();
         let result = if commands.take_refresh_request() {
             let result = self.inner.refresh_commands();
@@ -40,7 +38,7 @@ impl NativeRuntime {
     pub(super) fn command_with_refresh(
         &mut self,
         command: AdapterCommand,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    ) -> AdapterResult<AdapterEgress> {
         let commands = self.inner.available_commands();
         let mut reload = false;
         if let AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } =

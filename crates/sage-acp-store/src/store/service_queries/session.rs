@@ -4,15 +4,7 @@ use sage_db::database::Database;
 
 use super::StoreError;
 
-pub(crate) type ChatIntentSnapshotRow = (
-    i64,
-    i64,
-    Option<String>,
-    Option<i64>,
-    Option<String>,
-    Option<String>,
-    Option<i64>,
-);
+pub(crate) type ChatIntentSnapshotRow = (i64, i64, Option<String>, Option<i64>, Option<String>);
 
 pub struct DurableSessionRow {
     pub binding_id: String,
@@ -33,7 +25,7 @@ pub fn chat_intent_snapshot_row(
     Ok(database
         .read_connection()
         .query_row(
-            "SELECT c.projection_revision,c.intent_revision,h.session_id,e.runtime_epoch,t.id,t.state,t.revision
+            "SELECT c.projection_revision,c.intent_revision,h.session_id,e.runtime_epoch,t.id
              FROM chats c
              LEFT JOIN chat_session_heads h
                ON h.project_id=c.project_id AND h.chat_id=c.id

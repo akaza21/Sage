@@ -1,9 +1,6 @@
-use sage_acp_protocol::{
-    contract::{
-        EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
-        SageChatId, SageProjectId, SageTurnId, admits_projection,
-    },
-    lifecycle::TurnState,
+use sage_acp_protocol::contract::{
+    ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId,
+    SageProjectId, SageTurnId, admits_projection,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,8 +13,6 @@ pub struct IntentSnapshot {
     pub session_id: Option<SageAgentSessionId>,
     pub runtime_epoch: Option<RuntimeEpoch>,
     pub turn_id: Option<SageTurnId>,
-    pub turn_state: Option<TurnState>,
-    pub turn_revision: Option<EntityRevision>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -30,18 +25,6 @@ pub enum IntentError {
     ForeignChat,
     #[error("projection revision is stale")]
     StaleProjectionRevision,
-    #[error("intent belongs to a different session")]
-    ForeignSession,
-    #[error("runtime epoch is stale")]
-    StaleRuntimeEpoch,
-    #[error("intent belongs to a different turn")]
-    ForeignTurn,
-    #[error("turn state changed")]
-    UnexpectedTurnState,
-    #[error("turn revision is stale")]
-    StaleTurnRevision,
-    #[error("projection notification revision must be positive")]
-    InvalidProjectionRevision,
 }
 
 pub fn validate_base_intent(

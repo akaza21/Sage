@@ -68,14 +68,12 @@ impl HarnessTurnAccessRegistry {
         mode: SessionAccessMode,
     ) {
         self.store((runtime_key, project_id, chat_id), |previous| {
-            let undelivered = previous.is_some_and(|entry| entry.choice != ModeChoice::Delivered);
             TurnAccessEntry {
                 mode,
                 binding_id: binding_id.to_owned(),
-                choice: if undelivered {
-                    ModeChoice::BeingSent
-                } else {
-                    ModeChoice::Delivered
+                choice: match previous.map(|entry| entry.choice) {
+                    None | Some(ModeChoice::Delivered) => ModeChoice::Delivered,
+                    Some(_) => ModeChoice::BeingSent,
                 },
             }
         });

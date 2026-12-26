@@ -37,15 +37,7 @@ pub fn prompt_title(text: &str) -> Option<String> {
                 title_line(segment, PREFIX_BYTES)
                     .map(|line| (line, end < text.len() && !segment.ends_with(is_line_break)))
             })?;
-    let normalized = line
-        .split_whitespace()
-        .fold(String::new(), |mut text, word| {
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(word);
-            text
-        });
+    let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut content = normalized.trim_end_matches(trailing_punctuation);
     let mut stripped = false;
     while let Some(rest) = FILLERS.iter().find_map(|filler| {
@@ -68,53 +60,26 @@ pub fn prompt_title(text: &str) -> Option<String> {
     } else {
         content.to_owned()
     };
-    let mut title = String::new();
-    let mut characters = 0;
-    let mut truncated = prefix_truncated;
-    let words: Vec<&str> = content.split_whitespace().collect();
-    let start_index = if words.len() > 1 && words[0].chars().count() > TITLE_CHARS {
-        truncated = true;
-        1
-    } else {
-        0
-    };
-    for (index, word) in words[start_index..].iter().copied().enumerate() {
-        if index == TITLE_WORDS {
-            truncated = true;
-            break;
-        }
-        let separator = usize::from(!title.is_empty());
-        if characters + separator + word.chars().count() <= TITLE_CHARS
-            && title.len() + separator + word.len() <= super::MAX_CHAT_TITLE_BYTES
-        {
-            if separator != 0 {
-                title.push(' ');
+    let mut words = content.split_whitespace().peekable();
+    let several = words.clone().nth(1).is_some();
+    let skipped = words
+        .next_if(|word| several && word.chars().count() > TITLE_CHARS)
+        .is_some();
+    let first = words.peek().copied().unwrap_or_default();
+    let (mut title, left_out) = fitting_words(words);
+    if title.is_empty() {
+        for grapheme in first.graphemes(true) {
+            if !fits(&title, grapheme) {
+                break;
             }
-            title.push_str(word);
-            characters += separator + word.chars().count();
-        } else {
-            truncated = true;
-            if title.is_empty() {
-                for grapheme in word.graphemes(true) {
-                    let count = grapheme.chars().count();
-                    if characters + count > TITLE_CHARS
-                        || title.len() + grapheme.len() > super::MAX_CHAT_TITLE_BYTES
-                    {
-                        break;
-                    }
-                    title.push_str(grapheme);
-                    characters += count;
-                }
-            }
-            break;
+            title.push_str(grapheme);
         }
     }
-    let cleaned = if truncated {
-        trim_unbalanced_word_start_openers(&title)
-    } else {
-        title.clone()
-    };
-    let mut title = cleaned.trim_end_matches(trailing_punctuation);
+    let truncated = prefix_truncated || skipped || left_out;
+    if truncated {
+        title = trim_unbalanced_word_start_openers(&title);
+    }
+    let mut title = title.trim_end_matches(trailing_punctuation);
     while truncated
         && let Some(last) = title.split_whitespace().next_back()
         && CONNECTORS
@@ -131,6 +96,24 @@ pub fn prompt_title(text: &str) -> Option<String> {
 /// Trims an unclosed opening delimiter introduced at a word start (`"`, `'`, `` ` ``,
 /// `(`, `[`, `{`) when a prompt title was truncated mid-span. In-word apostrophes
 /// (`don't`, `Pi's`) and balanced inline backticks (`` `cargo test` ``) are untouched.
+pub(super) fn fitting_words<'a>(words: impl Iterator<Item = &'a str>) -> (String, bool) {
+    let mut title = String::new();
+    for (index, word) in words.enumerate() {
+        let separator = if index == 0 { "" } else { " " };
+        if index == TITLE_WORDS || !fits(&title, &format!("{separator}{word}")) {
+            return (title, true);
+        }
+        title.push_str(separator);
+        title.push_str(word);
+    }
+    (title, false)
+}
+
+fn fits(title: &str, more: &str) -> bool {
+    title.chars().count() + more.chars().count() <= TITLE_CHARS
+        && title.len() + more.len() <= super::MAX_CHAT_TITLE_BYTES
+}
+
 fn trim_unbalanced_word_start_openers(title: &str) -> String {
     let mut result = title.to_owned();
     for (open, close) in [
