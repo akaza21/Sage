@@ -1,9 +1,10 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use gpui::{
-    AppContext as _, Bounds, Context, Entity, Image, ImageFormat, ImageSource, IntoElement,
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, StyleRefinement, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
+    AppContext as _, Context, Entity, Image, ImageFormat, ImageSource, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
+    StyleRefinement, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
     prelude::FluentBuilder as _, px,
 };
 use sage_domain::chat::WorkbenchWindowMode;
@@ -12,12 +13,12 @@ use sage_gpui::mermaid::{
     CachedDiagram, DIAGRAM_NATURAL_FONT_PX, DiagramCanvasOptions, DiagramRasterSpec,
     MAX_CACHE_BYTES, MAX_LIGHTBOX_RASTER_PIXELS, MAX_NATIVE_TEXT_RUNS, ViewportRasterRequest,
     ViewportRasterSpec, clear_parsed_svg_cache, compute_viewport_raster_plan, diagram_cache_bytes,
-    diagram_theme_hex, parsed_svg_cache_stats, prepare_export_svg, rasterize_diagram_for_export,
-    rasterize_diagram_for_inline, rasterize_diagram_for_viewport, release_all_viewport_rasters,
-    render_diagram_canvas_with_options, render_image_with_optional_overlay, render_mermaid,
-    render_mermaid_card, render_mermaid_svg, render_svg_card, render_svg_diagram,
-    should_use_native_text_overlay, split_shapes_and_text_runs, viewport_raster_for_stage,
-    viewport_raster_pool_bytes,
+    diagram_theme_hex, known_diagram_size, parsed_svg_cache_stats, prepare_export_svg,
+    rasterize_diagram_for_export, rasterize_diagram_for_inline, rasterize_diagram_for_viewport,
+    release_all_viewport_rasters, render_diagram_canvas_with_options,
+    render_image_with_optional_overlay, render_mermaid, render_mermaid_card, render_mermaid_svg,
+    render_svg_card, render_svg_diagram, should_use_native_text_overlay,
+    split_shapes_and_text_runs, viewport_raster_for_stage, viewport_raster_pool_bytes,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
@@ -479,24 +480,37 @@ impl Render for DiagramInChatAndPane {
 }
 
 #[gpui::test]
-fn a_diagram_reserves_its_place_before_it_is_drawn(cx: &mut TestAppContext) {
+fn a_diagram_never_holds_up_the_window_and_its_size_is_kept(cx: &mut TestAppContext) {
     let _pictures = claim_pictures();
     let folder = TestTempDir::new("sage-diagram-place");
     let state = open_state(cx, &folder);
-    let tall = (0..11).fold("flowchart TD\n".to_owned(), |text, n| {
-        format!("{text}  N{n} --> N{}\n", n + 1)
-    });
+    let arrows = (0..18).map(|n| format!("N{} --> N{}\n", n % 6, (n * 7 + 3) % 6));
+    let large = format!("flowchart TD\n{}", arrows.collect::<String>());
+    let started = Instant::now();
+    render_mermaid(&large, true).unwrap();
+    let layout_time = started.elapsed();
+
     let (view, vcx) = cx.add_window_view(|_, _| DiagramInChatAndPane(state, String::new()));
+    let started = Instant::now();
     view.update(vcx, |view, cx| {
-        view.1 = tall;
+        view.1.clone_from(&large);
         cx.notify();
     });
     vcx.update(|window, cx| window.simulate_next_frame(cx));
-    let height = |bounds: Option<Bounds<Pixels>>| bounds.unwrap().size.height;
-    let reserved = height(vcx.debug_bounds("chat-diag-pending"));
+    let window_time = started.elapsed();
+    assert!(vcx.debug_bounds("chat-diag-pending").is_some());
+    assert!(
+        window_time < layout_time / 3,
+        "{window_time:?} {layout_time:?}"
+    );
+
     frames(vcx, 8);
-    let drawn = height(vcx.debug_bounds("chat-diag-img"));
-    assert!((reserved - drawn).abs() <= px(2.), "{reserved:?} {drawn:?}");
+    let drawn = vcx.debug_bounds("chat-diag-img").unwrap().size.height;
+    let (_, reserved) = known_diagram_size(&large, false, false).unwrap();
+    assert!(
+        (px(reserved) - drawn).abs() <= px(2.),
+        "{reserved} {drawn:?}"
+    );
 }
 
 #[gpui::test]

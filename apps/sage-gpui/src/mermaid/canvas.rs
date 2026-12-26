@@ -23,6 +23,7 @@ use super::viewport_pool::{
 use super::viewport_raster::DiagramId;
 use super::zoom_pan::artifact_stage_height;
 use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
+use crate::agent::chat_pane::keep_text_in_place;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -60,7 +61,7 @@ impl RenderOnce for DiagramCanvasView {
         let (id, raw, frameless) = (&opts.id, opts.is_raw_svg, opts.frameless);
         let keyed = |name: &str| SharedString::from(format!("dc-{name}-{id}"));
         let canvas = window.use_keyed_state(keyed("mode"), cx, |_, _| {
-            let size = super::measure_diagram_natural_size(&opts.source, raw, p.is_dark);
+            let size = super::known_diagram_size(&opts.source, raw, p.is_dark);
             DiagramCanvasState {
                 mode: DiagramMode::Diagram,
                 menu_open: false,
@@ -92,15 +93,20 @@ impl RenderOnce for DiagramCanvasView {
         } else {
             DiagramEntryState::Pending
         };
-        let waiting_h = canvas.update(cx, |canvas, _| {
+        let (waiting_h, shown_h) = canvas.update(cx, |canvas, _| {
             let waiting_h = canvas.last_height_px;
             let drawn = entry.drawn();
             canvas.picture_in_view = drawn.map(|drawn| drawn.render_image.clone());
             if let Some(drawn) = drawn {
                 canvas.last_height_px = shown_height(opts, drawn.width, drawn.height);
             }
-            waiting_h
+            (waiting_h, canvas.last_height_px)
         });
+        if let Some((scope, scroll)) = &opts.scrolls_in
+            && bounds.is_some_and(|bounds| bounds.top() < scroll.bounds().top())
+        {
+            keep_text_in_place(*scope, scroll, px(shown_h - waiting_h), cx);
+        }
 
         let card = DiagramCard {
             opts,

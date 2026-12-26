@@ -103,6 +103,29 @@ impl Drop for Bench<'_> {
     }
 }
 
+fn save_artifact(
+    rt: &BackendRuntime,
+    (project_id, chat_id): (&str, &str),
+    id: &str,
+    kind: ArtifactKind,
+    now_ms: i64,
+) {
+    rt.upsert_chat_artifact(&CreateArtifactInput {
+        id: id.into(),
+        project_id: project_id.into(),
+        chat_id: chat_id.into(),
+        turn_id: None,
+        title: id.into(),
+        kind,
+        language: None,
+        summary: String::new(),
+        content: "<html><body>Page</body></html>".into(),
+        actionable: false,
+        now_ms,
+    })
+    .unwrap();
+}
+
 fn open_workbench(cx: &mut TestAppContext, width: f32) -> Bench<'_> {
     cx.background_executor.allow_parking();
     cx.update(|cx| {
@@ -324,9 +347,52 @@ fn overview_knows_the_subagents_of_the_threads_other_chats(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn overview_lists_the_saved_artifacts_after_a_restart(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    let chat = (bench.project_id.as_str(), bench.chat.as_str());
+    save_artifact(&bench.rt, chat, "note", ArtifactKind::Markdown, 1);
+    let other_chat = bench.rt.create_chat(&bench.project_id).unwrap();
+    bench
+        .rt
+        .persist_active_chat_id(&bench.project_id, &bench.chat);
+    add_session(&bench);
+    let diagram = r#"{"kind":"text","payload":{"role":"assistant","text":"```mermaid\nflowchart TD\nA --> B\n```"}}"#;
+    add_items(&bench, 1, "text", diagram, 1);
+    for turn in 2..=150 {
+        add_turn(&bench, turn, "a.rs", 1);
+    }
+    let state = bench.vcx.new(|cx| {
+        let mut state = WorkbenchState::new(bench.rt.clone());
+        state.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        state.open_right_pane_lens(RightPaneLens::Files, cx);
+        state.show_overview(cx);
+        state
+    });
+    let shown = state.clone();
+    let (_host, vcx) = bench
+        .vcx
+        .add_window_view(move |w, cx| Host(cx.new(|cx| WorkbenchView::new(shown, w, cx))));
+    vcx.simulate_resize(size(px(1280.0), px(760.0)));
+    settle(vcx);
+    state.update(vcx, |s, cx| s.handle_backend_events(Vec::new(), cx));
+    settle(vcx);
+    state.read_with(vcx, |s, _| {
+        assert_eq!(s.active_chat_id.as_ref(), Some(&bench.chat));
+    });
+    assert!(is_shown(vcx, "ov-art-0"));
+    assert!(is_shown(vcx, "ov-art-1"), "the oldest turn's diagram");
+    for next in [&other_chat, &bench.chat] {
+        state.update(vcx, |s, cx| s.select_chat(next.clone(), cx));
+        settle(vcx);
+    }
+    assert!(is_shown(vcx, "ov-art-1"), "after visiting another chat");
+}
+
+#[gpui::test]
 fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppContext) {
     let bench = open_workbench(cx, 1280.0);
     let vcx = &mut *bench.vcx;
+    let chat = (bench.project_id.as_str(), bench.chat.as_str());
     for (id, kind, now_ms) in [
         ("note-1", ArtifactKind::Markdown, 1),
         ("note-2", ArtifactKind::Markdown, 2),
@@ -335,22 +401,7 @@ fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppCon
         ("page", ArtifactKind::Html, 1_000),
         ("spec", ArtifactKind::Markdown, 2_000),
     ] {
-        bench
-            .rt
-            .upsert_chat_artifact(&CreateArtifactInput {
-                id: id.into(),
-                project_id: bench.project_id.clone(),
-                chat_id: bench.chat.clone(),
-                turn_id: None,
-                title: id.into(),
-                kind,
-                language: None,
-                summary: String::new(),
-                content: "<html><body>Page</body></html>".into(),
-                actionable: false,
-                now_ms,
-            })
-            .unwrap();
+        save_artifact(&bench.rt, chat, id, kind, now_ms);
     }
     let event = BackendEvent::ArtifactsChanged {
         project_id: bench.project_id.clone(),
@@ -750,38 +801,10 @@ fn run_sql(bench: &Bench<'_>, sql: &str) {
     connection.execute_batch(sql).unwrap();
 }
 
-fn add_turn(bench: &Bench<'_>, turn: usize, file: &str, edits: usize) {
-    let (project, chat) = (&bench.project_id, &bench.chat);
-    let layout = bench.rt.bootstrap().unwrap().project.unwrap();
-    let root = &layout.roots[0].id;
-    let edit = format!(
-        r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{root}","relativePath":"{file}"}}}},"summary":"Updated","additions":1,"deletions":0,"operation":"updated","truncated":false}}}}"#
-    );
-    let digest = sage_acp_store::hex_digest(edit.as_bytes());
-    run_sql(
-        bench,
-        &format!(
-            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
-               client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
-             VALUES('t-{turn}','{project}','{chat}','s',1,{turn},'t-{turn}','completed',
-               'correlated',1,1,1);
-             WITH RECURSIVE edits(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM edits WHERE n<{edits})
-             INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
-               origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,
-               updated_at,terminal_at)
-             SELECT 'i-{turn}-'||n,'{project}','{chat}','s','t-{turn}',1,{turn}*1000+n,'primary',
-               'fileChangeDiff','completed','{edit}',{},'{digest}',1,1,1 FROM edits;",
-            edit.len()
-        ),
-    );
-}
-
-#[gpui::test]
-fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppContext) {
-    let mut bench = open_workbench(cx, 1280.0);
+fn add_session(bench: &Bench<'_>) {
     let capabilities = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
     run_sql(
-        &bench,
+        bench,
         &format!(
             "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
                capabilities_json,state,residency,created_at,updated_at)
@@ -792,6 +815,42 @@ fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppConte
             bench.project_id, bench.chat
         ),
     );
+}
+
+fn add_turn(bench: &Bench<'_>, turn: usize, file: &str, edits: usize) {
+    let layout = bench.rt.bootstrap().unwrap().project.unwrap();
+    let root = &layout.roots[0].id;
+    let edit = format!(
+        r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{root}","relativePath":"{file}"}}}},"summary":"Updated","additions":1,"deletions":0,"operation":"updated","truncated":false}}}}"#
+    );
+    add_items(bench, turn, "fileChangeDiff", &edit, edits);
+}
+
+fn add_items(bench: &Bench<'_>, turn: usize, kind: &str, payload: &str, count: usize) {
+    let (project, chat) = (&bench.project_id, &bench.chat);
+    let digest = sage_acp_store::hex_digest(payload.as_bytes());
+    run_sql(
+        bench,
+        &format!(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+             VALUES('t-{turn}','{project}','{chat}','s',1,{turn},'t-{turn}','completed',
+               'correlated',1,1,1);
+             WITH RECURSIVE items_of(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM items_of WHERE n<{count})
+             INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+               origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,
+               updated_at,terminal_at)
+             SELECT 'i-{turn}-'||n,'{project}','{chat}','s','t-{turn}',1,{turn}*1000+n,'primary',
+               '{kind}','completed','{payload}',{},'{digest}',1,1,1 FROM items_of;",
+            payload.len()
+        ),
+    );
+}
+
+#[gpui::test]
+fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppContext) {
+    let mut bench = open_workbench(cx, 1280.0);
+    add_session(&bench);
     let long_turn = 10;
     for turn in 1..=25 {
         let edits = if turn == long_turn { 300 } else { 1 };

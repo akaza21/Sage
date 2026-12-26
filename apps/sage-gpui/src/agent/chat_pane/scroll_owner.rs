@@ -166,6 +166,19 @@ pub(super) fn offset_after(handle: &ScrollHandle, moved: Pixels) -> Pixels {
     (handle.offset().y - moved).clamp(offset_at_bottom(handle), px(0.0))
 }
 
+pub(crate) fn keep_text_in_place(
+    scope: SelectionScope,
+    handle: &ScrollHandle,
+    grown: Pixels,
+    cx: &mut App,
+) {
+    let (kind, y) = (
+        ScrollWriteKind::WindowingCompensate,
+        handle.offset().y - grown,
+    );
+    TranscriptScrollOwner::apply_offset(scope, handle, kind, y, cx);
+}
+
 fn offset_at_bottom(handle: &ScrollHandle) -> Pixels {
     -handle.max_offset().y.max(px(0.0))
 }
