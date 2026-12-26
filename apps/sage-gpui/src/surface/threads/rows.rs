@@ -3,7 +3,7 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
@@ -15,7 +15,7 @@ use super::graph::subagent_graph;
 use super::layout::Layout;
 use super::table::{THREAD_ROW_PX, TableThread, thread_title};
 use crate::theme::{SagePalette, harness_mark};
-use crate::ui::{icon_button, status_label};
+use crate::ui::{fold_icon, icon_button, status_label, tinted_icon};
 
 pub(super) struct RowLook {
     pub(super) layout: Layout,
@@ -119,12 +119,9 @@ impl ThreadsPage {
                     })
             }))
             .children(columns.update.map(|width| {
-                update_cell(
-                    width,
-                    thread.latest_update(self.state.read(cx), details.map(|details| &**details)),
-                )
-                .text_size(px(13.0))
-                .text_color(palette.text_secondary)
+                update_cell(width, thread.latest_update(self.state.read(cx), details))
+                    .text_size(px(13.0))
+                    .text_color(palette.text_secondary)
             }))
             .children(look.details.status.then(|| {
                 div()
@@ -157,20 +154,17 @@ impl ThreadsPage {
             return div().size(px(19.0)).flex_shrink_0().into_any_element();
         }
         let expanded = self.expanded.contains(thread_id);
-        let (icon, label) = if expanded {
-            (IconName::ChevronDown, "Hide subagents")
+        let label = if expanded {
+            "Hide subagents"
         } else {
-            (IconName::ChevronRight, "Show subagents")
+            "Show subagents"
         };
-        let (id, selector) = (thread_id.to_owned(), format!("thread-expand-{thread_id}"));
+        let id = thread_id.to_owned();
         icon_button(
-            SharedString::from(selector.clone()),
-            Icon::new(icon)
-                .size(px(14.0))
-                .text_color(palette.text_muted),
+            SharedString::from(format!("thread-expand-{thread_id}")),
+            tinted_icon(fold_icon(expanded), 14.0, palette.text_muted),
             label,
         )
-        .debug_selector(move || selector.clone())
         .size(px(19.0))
         .hover(move |style| style.bg(palette.fill_soft))
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -246,6 +240,19 @@ pub(super) fn row_shell(
             cx.stop_propagation();
             this.click_item(&key, window, cx);
         }))
+}
+
+pub(super) fn branch_line(
+    left: f32,
+    (width, height): (f32, f32),
+    last: bool,
+    palette: SagePalette,
+) -> impl Iterator<Item = Div> {
+    let color = palette.text_muted.opacity(0.5);
+    let line = move || div().absolute().left(px(left)).top_0();
+    let down = (!last).then(|| line().bottom(px(-1.0)).w(px(1.0)).bg(color));
+    let across = line().w(px(width)).h(px(height)).border_l_1().border_b_1();
+    down.into_iter().chain([across.border_color(color)])
 }
 
 pub(super) fn update_cell(width: f32, text: SharedString) -> Div {

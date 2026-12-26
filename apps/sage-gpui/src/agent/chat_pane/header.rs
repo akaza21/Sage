@@ -1,8 +1,8 @@
 //! Chat pane header (breadcrumb, split controls) and Find bar (`C12`).
 
 use gpui::{
-    App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::*, px,
+    App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -17,7 +17,7 @@ use crate::agent::widgets::open_chat_in_editor_button;
 use crate::shell::{FindInChat, with_keys};
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, status_label};
+use crate::ui::{ghost_icon_button, picks, status_label, words};
 
 pub(super) struct HeaderRenderProps<'a> {
     pub slot: ChatSlot,
@@ -54,9 +54,6 @@ pub(super) fn render_header(
     let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
         .filter(|_| props.subagent_stack.is_empty() && (!is_split || is_focused));
     let editor = open_chat_in_editor_button(s, state, chat_id, slot, palette);
-    let (swap_st, close_st) = (state.clone(), state.clone());
-    let (find_st, back_st) = (state.clone(), state.clone());
-    let close_cid = chat_id.map(str::to_owned);
     let breadcrumb = render_header_breadcrumb(
         HeaderBreadcrumbProps {
             slot_tag,
@@ -93,10 +90,9 @@ pub(super) fn render_header(
                     IconName::ArrowLeft,
                     "Back to the parent chat",
                 )
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    back_st.update(cx, |st, cx| st.truncate_subagent_stack(parents, cx));
-                })
+                .on_click(acts(state, move |st, cx| {
+                    st.truncate_subagent_stack(parents, cx)
+                }))
                 .into_any_element()
             }
             Some(status) => status_label(format!("hdr-status-{slot_tag}"), status, palette)
@@ -118,13 +114,10 @@ pub(super) fn render_header(
             breadcrumb
         })
         .children(computer.map(|computer| {
-            div()
+            words(12.0, palette.text_muted, computer)
                 .flex_shrink_0()
                 .max_w(px(140.0))
                 .truncate()
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .child(computer)
         }))
         .children(pin)
         .when(!is_split || is_focused, |d| {
@@ -138,43 +131,40 @@ pub(super) fn render_header(
                 )
                 .debug_selector(move || find_sel.to_string())
                 .small()
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    find_st.update(cx, |st, cx| {
-                        st.chat_find_open = !st.chat_find_open;
-                        cx.notify();
-                    });
-                }),
+                .on_click(acts(state, |st, cx| {
+                    st.chat_find_open = !st.chat_find_open;
+                    cx.notify();
+                })),
             )
         })
         .when(is_split, |d| {
-            d.child(
-                ghost_icon_button(
-                    format!("swap-split-{slot_tag}"),
-                    IconName::Replace,
-                    "Swap split chat panes",
-                )
-                .small()
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    swap_st.update(cx, |st, cx| st.swap_split_chats(cx));
-                }),
-            )
-            .child(
-                ghost_icon_button(
-                    format!("close-split-{slot_tag}"),
-                    IconName::Close,
-                    "Close from split",
-                )
-                .small()
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(cid) = close_cid.as_deref() {
-                        close_st.update(cx, |st, cx| st.close_split_slot(cid, cx));
+            let chat_id = chat_id.map(str::to_owned);
+            let button = |name: &str, icon, label| {
+                ghost_icon_button(format!("{name}-split-{slot_tag}"), icon, label).small()
+            };
+            let swap = button("swap", IconName::Replace, "Swap split chat panes")
+                .on_click(acts(state, |st, cx| st.swap_split_chats(cx)));
+            let close = button("close", IconName::Close, "Close from split").on_click(acts(
+                state,
+                move |st, cx| {
+                    if let Some(chat_id) = &chat_id {
+                        st.close_split_slot(chat_id, cx);
                     }
-                }),
-            )
+                },
+            ));
+            d.child(swap).child(close)
         })
+}
+
+fn acts(
+    state: &Entity<WorkbenchState>,
+    act: impl Fn(&mut WorkbenchState, &mut Context<WorkbenchState>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let act = picks(state, move |state, _, cx| act(state, cx));
+    move |click, window, cx| {
+        cx.stop_propagation();
+        act(click, window, cx);
+    }
 }
 
 /// Sticky follow-bottom state machine for `ChatPane`.

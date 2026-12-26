@@ -2,16 +2,17 @@
 //! approval card (`approval_card.rs`) and persisted `ToolPresentation::SwitchMode` transcript rows.
 
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, div, px,
+    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 
 use super::approval::is_plan_approval_card;
+use super::approval_ui::RequestOutcome;
 use super::text_drawing::CardMarkdown;
 use crate::theme::SagePalette;
+use crate::ui::{tinted_icon, words};
 
 pub(super) fn proposed_plan(item: &ItemProjection) -> Option<&str> {
     match &item.content {
@@ -85,27 +86,19 @@ pub(super) fn render_switch_mode_row(
     } = props;
     let plan_body = plan_markdown.map(str::trim).filter(|s| !s.is_empty());
     if let Some(md) = plan_body {
-        let (status, status_color) = match plan_decision {
-            Some(
-                ServerRequestState::ResolvedAllowed
-                | ServerRequestState::AllowPending
-                | ServerRequestState::AllowCommitted,
-            ) => ("Approved", palette.success),
-            Some(
-                ServerRequestState::ResolvedDeclined
-                | ServerRequestState::DeclinePending
-                | ServerRequestState::DeclineCommitted,
-            ) => ("Declined", palette.text_muted),
-            Some(ServerRequestState::Cancelled) => ("Cancelled", palette.text_muted),
-            Some(ServerRequestState::Received | ServerRequestState::Asked) => {
-                ("Awaiting review", palette.accent_text)
-            }
-            _ => match tool_state {
-                Some(ToolState::Completed) => ("Approved", palette.success),
-                Some(ToolState::Failed | ToolState::Cancelled) => ("Declined", palette.text_muted),
-                Some(ToolState::WaitingForApproval) => ("Awaiting review", palette.accent_text),
-                _ => ("Proposed plan", palette.text_muted),
-            },
+        let decided = plan_decision.filter(|state| *state != ServerRequestState::ResponseQueued);
+        let decided = decided.map(RequestOutcome::of).or(match tool_state {
+            Some(ToolState::Completed) => Some(RequestOutcome::Allowed),
+            Some(ToolState::Failed | ToolState::Cancelled) => Some(RequestOutcome::Declined),
+            Some(ToolState::WaitingForApproval) => Some(RequestOutcome::Waiting),
+            _ => None,
+        });
+        let (status, status_color) = match decided {
+            Some(RequestOutcome::Allowed) => ("Approved", palette.success),
+            Some(RequestOutcome::Declined) => ("Declined", palette.text_muted),
+            Some(RequestOutcome::Cancelled) => ("Cancelled", palette.text_muted),
+            Some(RequestOutcome::Waiting) => ("Awaiting review", palette.accent_text),
+            None => ("Proposed plan", palette.text_muted),
         };
         let md_id = format!("plan-md-{id}");
         return v_flex()
@@ -125,36 +118,21 @@ pub(super) fn render_switch_mode_row(
                     .items_center()
                     .border_b_1()
                     .border_color(palette.hairline)
+                    .child(tinted_icon(IconName::FileText, 12.5, palette.text_muted))
                     .child(
-                        Icon::new(IconName::FileText)
-                            .size(px(12.5))
-                            .text_color(palette.text_muted),
-                    )
-                    .child(
-                        div()
+                        words(12.0, palette.text_primary, "Plan")
                             .flex_1()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.text_primary)
-                            .child("Plan"),
+                            .font_medium(),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(status_color)
-                            .child(status),
-                    ),
+                    .child(words(11.0, status_color, status)),
             )
             .child(
-                div()
+                words(12.5, palette.text_body, CardMarkdown::new(md_id, md))
                     .w_full()
                     .min_w_0()
                     .px(px(12.0))
                     .py(px(10.0))
-                    .text_size(px(12.5))
-                    .line_height(px(19.0))
-                    .text_color(palette.text_body)
-                    .child(CardMarkdown::new(md_id, md)),
+                    .line_height(px(19.0)),
             )
             .children(action.map(|action| {
                 h_flex()
@@ -191,20 +169,13 @@ pub(super) fn render_switch_mode_row(
         .px(px(6.0))
         .gap(px(7.0))
         .items_center()
+        .child(tinted_icon(IconName::Settings, 12.0, tone))
         .child(
-            Icon::new(IconName::Settings)
-                .size(px(12.0))
-                .text_color(tone),
-        )
-        .child(
-            div()
+            words(12.0, palette.text_secondary, text)
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_secondary)
-                .child(text),
+                .font_medium(),
         )
         .into_any_element()
 }
@@ -261,14 +232,11 @@ pub(super) fn render_plan_user_feedback_note(
     let note = note.map(str::trim).filter(|note| !note.is_empty())?;
     let dbg = format!("plan-user-note-{}", plan.id.as_str());
     Some(
-        div()
-            .debug_selector(move || dbg.clone())
+        words(12.5, palette.text_secondary, format!("You: {note}"))
+            .debug_selector(move || dbg)
             .pl(px(10.0))
             .border_l_2()
             .border_color(palette.accent.opacity(0.6))
-            .text_size(px(12.5))
-            .text_color(palette.text_secondary)
-            .child(format!("You: {note}"))
             .into_any_element(),
     )
 }

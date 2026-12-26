@@ -11,7 +11,7 @@ use sage_acp_protocol::intent::user_input::{
 };
 use sage_acp_protocol::intent::{AlwaysAllowScope, PermissionOptionKind, ToolCategory};
 use sage_acp_protocol::permissions::{DenyReason, PermissionDecision};
-use sage_acp_store::{ItemContent, ItemProjection};
+use sage_acp_store::ItemProjection;
 
 use crate::requests::{is_file_change, line_sign};
 use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
@@ -63,46 +63,6 @@ pub(crate) fn extract_plan_markdown_body(summary: &str) -> &str {
     trimmed
 }
 
-/// Default radio selection index for a pending `ItemProjection`: selects `Deny` whenever the
-/// command summary was hidden by safety policy (`L-S1`).
-pub(super) fn default_selection_for_item(item: &ItemProjection) -> usize {
-    let ItemContent::PermissionRequest {
-        summary,
-        category,
-        offered_option_kinds,
-        always_allow_scopes,
-        is_plan_approval,
-        ..
-    } = &item.content
-    else {
-        return 0;
-    };
-    let specs = build_approval_options_for_request(
-        offered_option_kinds.as_ref().map(|k| k.as_slice()),
-        always_allow_scopes.as_slice(),
-        *is_plan_approval,
-    );
-    if is_plan_approval_card(*is_plan_approval, summary.as_str()) {
-        return 0;
-    }
-    default_approval_selection_idx(&specs, summary.as_str(), *category)
-}
-
-/// Default radio selection index: always selects `Deny` when the command is hidden/unshown.
-pub(super) fn default_approval_selection_idx(
-    specs: &[ApprovalOptionSpec],
-    summary: &str,
-    category: ToolCategory,
-) -> usize {
-    if hides_part(summary, category) {
-        return specs
-            .iter()
-            .position(|opt| matches!(opt.decision, PermissionDecision::Deny { .. }))
-            .unwrap_or_else(|| specs.len().saturating_sub(1));
-    }
-    0
-}
-
 /// Builds the offered approval radio options. When `offered_option_kinds` is `None` (e.g.
 /// Browser / BrowserDeveloper permissions), offers Allow Once, Allow Always, and Deny.
 pub fn build_approval_options(offered: Option<&[PermissionOptionKind]>) -> Vec<ApprovalOptionSpec> {
@@ -116,74 +76,44 @@ pub(crate) fn build_approval_options_for_request(
     scopes: &[AlwaysAllowScope],
     is_plan_approval: bool,
 ) -> Vec<ApprovalOptionSpec> {
-    let offer_once = offered.is_none_or(|k| k.contains(&PermissionOptionKind::AllowOnce));
-    let offer_always = offered.is_none_or(|k| k.contains(&PermissionOptionKind::AllowAlways));
-    let mut out = Vec::with_capacity(6);
+    let offers = |kind| offered.is_none_or(|kinds| kinds.contains(&kind));
+    let option = |suffix: &str, label: &str, decision| ApprovalOptionSpec {
+        suffix: suffix.to_owned(),
+        label: label.to_owned(),
+        decision,
+    };
+    let (allow_always, allow_once, deny) = if is_plan_approval {
+        (
+            "Start, auto-accept edits",
+            "Start, ask before edits",
+            "Keep planning",
+        )
+    } else {
+        ("Allow similar actions", "Allow once", "Deny")
+    };
+    let once = offers(PermissionOptionKind::AllowOnce)
+        .then(|| option("allow", allow_once, PermissionDecision::AllowOnce));
+    let mut always = Vec::new();
+    if offers(PermissionOptionKind::AllowAlways) {
+        always.extend(scopes.iter().take(4).enumerate().map(|(index, scope)| {
+            let label = match scope.label.as_str().trim() {
+                "" => allow_always,
+                label => label,
+            };
+            let decision = PermissionDecision::AllowAlways(Some(scope.id.clone()));
+            option(&format!("always-{index}"), label, decision)
+        }));
+        if scopes.is_empty() && !is_plan_approval {
+            let decision = PermissionDecision::ALLOW_ALWAYS;
+            always.push(option("always", allow_always, decision));
+        }
+    }
+    let deny = option("deny", deny, PermissionDecision::DENY);
     if is_plan_approval {
-        if offer_always {
-            for (idx, scope) in scopes.iter().take(4).enumerate() {
-                let raw = scope.label.as_str().trim();
-                let lbl = if raw.is_empty() {
-                    "Start, auto-accept edits".to_owned()
-                } else {
-                    raw.to_owned()
-                };
-                out.push(ApprovalOptionSpec {
-                    suffix: format!("always-{idx}"),
-                    label: lbl,
-                    decision: PermissionDecision::AllowAlways(Some(scope.id.clone())),
-                });
-            }
-        }
-        if offer_once {
-            out.push(ApprovalOptionSpec {
-                suffix: "allow".to_owned(),
-                label: "Start, ask before edits".to_owned(),
-                decision: PermissionDecision::AllowOnce,
-            });
-        }
-        out.push(ApprovalOptionSpec {
-            suffix: "deny".to_owned(),
-            label: "Keep planning".to_owned(),
-            decision: PermissionDecision::DENY,
-        });
-        return out;
+        always.into_iter().chain(once).chain([deny]).collect()
+    } else {
+        once.into_iter().chain(always).chain([deny]).collect()
     }
-    if offer_once {
-        out.push(ApprovalOptionSpec {
-            suffix: "allow".to_owned(),
-            label: "Allow once".to_owned(),
-            decision: PermissionDecision::AllowOnce,
-        });
-    }
-    if offer_always {
-        if scopes.is_empty() {
-            out.push(ApprovalOptionSpec {
-                suffix: "always".to_owned(),
-                label: "Allow similar actions".to_owned(),
-                decision: PermissionDecision::ALLOW_ALWAYS,
-            });
-        } else {
-            for (idx, scope) in scopes.iter().take(4).enumerate() {
-                let lbl = if scope.label.as_str().trim().is_empty() {
-                    "Allow similar actions".to_owned()
-                } else {
-                    scope.label.as_str().to_owned()
-                };
-                out.push(ApprovalOptionSpec {
-                    suffix: format!("always-{idx}"),
-                    label: lbl,
-                    decision: PermissionDecision::AllowAlways(Some(scope.id.clone())),
-                });
-            }
-        }
-    }
-    out.push(ApprovalOptionSpec {
-        suffix: "deny".to_owned(),
-        label: "Deny".to_owned(),
-        decision: PermissionDecision::DENY,
-    });
-    out
 }
 
 pub(super) fn resolve_permission(
@@ -209,17 +139,16 @@ pub(super) fn resolve_permission_clearing(
     }) else {
         return;
     };
-    window
-        .spawn(cx, async move |cx| {
-            if answer.await == Ok(true) {
-                let _ = cx.update(|window, cx| {
-                    for input in inputs {
-                        input.update(cx, |i, cx| i.set_value("", window, cx));
-                    }
-                });
-            }
-        })
-        .detach();
+    let clear = window.spawn(cx, async move |cx| {
+        if answer.await == Ok(true) {
+            let _ = cx.update(|window, cx| {
+                for input in inputs {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            });
+        }
+    });
+    clear.detach();
 }
 
 pub(crate) fn deny_with_instruction(
@@ -245,36 +174,23 @@ pub(super) fn deny_and_send_alternative(
         return;
     }
     let (decision, follow_up) = deny_with_instruction(target.accepts_deny_reason, instruction);
-    resolve_permission_clearing(
-        state,
-        target,
-        decision,
-        follow_up,
-        vec![alt_input.clone()],
-        window,
-        cx,
-    );
+    let inputs = vec![alt_input.clone()];
+    resolve_permission_clearing(state, target, decision, follow_up, inputs, window, cx);
 }
 
 pub(super) fn latest_pending_permission_item(loaded: &LoadedChat) -> Option<&ItemProjection> {
     // `page.turns` is ordered newest-first (`ORDER BY ordinal DESC`), so forward search finds newest first.
-    loaded.page.turns.as_slice().iter().find_map(|t| {
-        t.items
-            .as_slice()
-            .iter()
-            .rev()
-            .find(|item| PermissionTarget::from_item(item).is_some())
-    })
+    let turns = loaded.page.turns.as_slice().iter();
+    turns
+        .flat_map(|turn| turn.items.as_slice().iter().rev())
+        .find(|item| PermissionTarget::from_item(item).is_some())
 }
 
-fn question_title(q: &UserInputQuestion) -> &str {
-    if !q.header.as_str().trim().is_empty() {
-        q.header.as_str()
-    } else if !q.question.as_str().trim().is_empty() {
-        q.question.as_str()
-    } else {
-        q.id.as_str()
-    }
+fn question_title(question: &UserInputQuestion) -> &str {
+    [question.header.as_str(), question.question.as_str()]
+        .into_iter()
+        .find(|title| !title.trim().is_empty())
+        .unwrap_or(question.id.as_str())
 }
 
 /// Builds validated `UserInputAnswers` from per-question option picks and per-question text inputs.
@@ -283,66 +199,49 @@ pub fn build_user_input_answers(
     choices: &HashMap<String, Vec<String>>,
     texts: &HashMap<String, String>,
 ) -> Result<UserInputAnswers, String> {
-    if req.questions.as_slice().is_empty() {
-        return UserInputAnswers::new(Vec::new()).map_err(|e| e.to_string());
-    }
     let mut answers = Vec::new();
-    for q in req.questions.as_slice() {
-        let qid = q.id.clone();
-        let picked = choices.get(qid.as_str()).cloned().unwrap_or_default();
-        let q_text = texts
-            .get(qid.as_str())
-            .map(|s| s.trim())
-            .filter(|s| q.admits_text() && !s.is_empty());
-
-        if q.multi_select {
-            let labels: Vec<RequiredText<256>> = picked
-                .iter()
-                .filter_map(|l| RequiredText::new("selectedOption", l).ok())
-                .collect();
-            let text =
-                q_text.and_then(|t| RequiredText::<USER_INPUT_TEXT_BYTES>::new("text", t).ok());
-            if labels.is_empty() && text.is_none() {
-                if q.optional {
-                    continue;
-                }
-                return Err(format!("Please answer \"{}\".", question_title(q)));
-            }
-            let selected_options = (!labels.is_empty())
-                .then(|| BoundedVec::<_, USER_INPUT_MAX_OPTIONS>::new("selectedOptions", labels))
-                .transpose()
-                .map_err(|e| e.to_string())?;
-            answers.push(UserInputAnswer {
-                question_id: qid,
-                selected_option: None,
-                selected_options,
-                text,
-            });
+    for question in req.questions.as_slice() {
+        let id = question.id.as_str();
+        let text = texts.get(id).filter(|_| question.admits_text());
+        let text = text
+            .and_then(|text| RequiredText::<USER_INPUT_TEXT_BYTES>::new("text", text.trim()).ok());
+        let picked = choices.get(id).map_or(&[][..], Vec::as_slice);
+        let most = if question.multi_select {
+            picked.len()
         } else {
-            let selected_option = picked
-                .first()
-                .and_then(|l| RequiredText::new("selectedOption", l).ok());
-            let text =
-                q_text.and_then(|t| RequiredText::<USER_INPUT_TEXT_BYTES>::new("text", t).ok());
-            if selected_option.is_none() && text.is_none() {
-                if q.optional {
-                    continue;
-                }
-                return Err(format!("Please answer \"{}\".", question_title(q)));
+            1
+        };
+        let picked = picked.iter().take(most);
+        let mut picked: Vec<RequiredText<256>> = picked
+            .filter_map(|label| RequiredText::new("selectedOption", label).ok())
+            .collect();
+        if picked.is_empty() && text.is_none() {
+            if question.optional {
+                continue;
             }
-            answers.push(UserInputAnswer {
-                question_id: qid,
-                selected_option: if text.is_some() && q.other_answer_id.is_none() {
-                    None
-                } else {
-                    selected_option
-                },
-                selected_options: None,
-                text,
-            });
+            return Err(format!("Please answer \"{}\".", question_title(question)));
         }
+        let (selected_option, selected_options) = if question.multi_select {
+            let options = (!picked.is_empty())
+                .then(|| BoundedVec::<_, USER_INPUT_MAX_OPTIONS>::new("selectedOptions", picked));
+            (
+                None,
+                options.transpose().map_err(|error| error.to_string())?,
+            )
+        } else {
+            let text_replaces_it = text.is_some() && question.other_answer_id.is_none();
+            (picked.pop().filter(|_| !text_replaces_it), None)
+        };
+        answers.push(UserInputAnswer {
+            question_id: question.id.clone(),
+            selected_option,
+            selected_options,
+            text,
+        });
     }
-    let built = UserInputAnswers::new(answers).map_err(|e| e.to_string())?;
-    req.admit(&built).map_err(|e| e.to_string())?;
+    let built = UserInputAnswers::new(answers).map_err(|error| error.to_string())?;
+    if !req.questions.as_slice().is_empty() {
+        req.admit(&built).map_err(|error| error.to_string())?;
+    }
     Ok(built)
 }

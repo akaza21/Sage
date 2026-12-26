@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::SharedString;
@@ -6,13 +8,13 @@ use sage_core::text::clip_utf8;
 use sage_ui_model::SubagentUiState;
 
 use crate::shell::clean_search_snippet_markdown;
-use crate::state::ThreadSummary;
+use crate::state::{ThreadRow, ThreadSummary, WorkbenchState};
 use crate::ui::Status;
 
 const MAX_LINE_BYTES: usize = 512;
 
 pub(in crate::surface) struct ThreadDetails {
-    pub(in crate::surface) summary: Arc<ThreadSummary>,
+    summary: Arc<ThreadSummary>,
     pub(super) result: Option<SharedString>,
     pub(super) subagents: Vec<SubagentLine>,
 }
@@ -27,7 +29,7 @@ pub(super) struct SubagentLine {
 }
 
 impl ThreadDetails {
-    pub(in crate::surface) fn new(summary: Arc<ThreadSummary>) -> Self {
+    fn new(summary: Arc<ThreadSummary>) -> Self {
         let delegated = summary.delegated_subagents.iter().map(|agent| {
             let state = SubagentUiState::from_sagerun(
                 agent.state.as_str(),
@@ -56,6 +58,26 @@ impl ThreadDetails {
             summary,
         }
     }
+}
+
+pub(in crate::surface) fn refresh_details(
+    details: &mut HashMap<String, Rc<ThreadDetails>>,
+    shown: &[Arc<ThreadRow>],
+    keep: impl Fn(&str) -> bool,
+    state: &WorkbenchState,
+) -> bool {
+    details.retain(|id, _| keep(id) || shown.iter().any(|row| row.thread.thread_id == *id));
+    let mut changed = false;
+    for row in shown {
+        let id = &row.thread.thread_id;
+        if let Some(summary) = state.thread_summary(id)
+            && (details.get(id)).is_none_or(|known| !Arc::ptr_eq(&known.summary, summary))
+        {
+            details.insert(id.clone(), Rc::new(ThreadDetails::new(summary.clone())));
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn state_reason(agent: &SubthreadView) -> Option<&str> {

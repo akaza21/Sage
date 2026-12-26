@@ -7,9 +7,9 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ThreadsPage;
 use super::details::SubagentLine;
-use super::rows::{RowLook, age_cell, row_shell, update_cell};
+use super::rows::{RowLook, age_cell, branch_line, row_shell, update_cell};
 use super::table::SUBAGENT_ROW_PX;
-use crate::ui::status_label;
+use crate::ui::{status_label, tinted_icon, words};
 
 pub(super) fn render_subagent(
     line: &SubagentLine,
@@ -19,44 +19,19 @@ pub(super) fn render_subagent(
 ) -> AnyElement {
     let (palette, columns) = (look.palette, look.layout.columns());
     let age = look.details.age(line.updated_at, look.now_ms);
-    let branch = palette.text_muted.opacity(0.5);
     row_shell(&line.id, line.name.clone(), SUBAGENT_ROW_PX, look, cx)
         .when(!look.selected, |row| {
             row.bg(palette.surface_elevated.opacity(0.4))
         })
         .border_b_1()
         .border_color(palette.hairline)
-        .when(!last, |row| {
-            row.child(
-                div()
-                    .absolute()
-                    .left(px(22.0))
-                    .top_0()
-                    .bottom(px(-1.0))
-                    .w(px(1.0))
-                    .bg(branch),
-            )
-        })
+        .children(branch_line(22.0, (12.0, 23.0), last, palette))
         .child(
-            div()
-                .absolute()
-                .left(px(22.0))
-                .top_0()
-                .w(px(12.0))
-                .h(px(23.0))
-                .border_l_1()
-                .border_b_1()
-                .border_color(branch),
-        )
-        .child(
-            div()
+            words(13.5, palette.text_body, line.name.clone())
                 .flex_1()
                 .min_w_0()
                 .pl(px(38.0))
-                .truncate()
-                .text_size(px(13.5))
-                .text_color(palette.text_body)
-                .child(line.name.clone()),
+                .truncate(),
         )
         .children(columns.subagents.map(|width| {
             h_flex()
@@ -94,11 +69,11 @@ pub(super) fn render_subagent(
                 .flex_shrink_0()
                 .justify_end()
                 .pr(px(8.0))
-                .child(
-                    Icon::new(AssetIcon::ArrowUpRight)
-                        .size(px(13.0))
-                        .text_color(palette.text_muted),
-                ),
+                .child(tinted_icon(
+                    AssetIcon::ArrowUpRight,
+                    13.0,
+                    palette.text_muted,
+                )),
         )
         .into_any_element()
 }

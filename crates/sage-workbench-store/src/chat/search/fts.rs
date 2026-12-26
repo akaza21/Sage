@@ -101,11 +101,14 @@ fn sync_fts_index(
         let rows = initial.query(params![project_id]).db()?;
         pending.collect(index, rows, true, deadline)?;
     } else {
-        let mut edited = connection.prepare(EDITED_ITEMS_SQL).db()?;
-        let rows = edited
-            .query(params![project_id, last_rowid, last_updated_at])
-            .db()?;
-        pending.collect(index, rows, false, deadline)?;
+        let is_first_reading_done = last_updated_at > 0;
+        if is_first_reading_done {
+            let mut edited = connection.prepare(EDITED_ITEMS_SQL).db()?;
+            let rows = edited
+                .query(params![project_id, last_rowid, last_updated_at])
+                .db()?;
+            pending.collect(index, rows, false, deadline)?;
+        }
         let mut created = connection.prepare(CREATED_ITEMS_SQL).db()?;
         let rows = created.query(params![project_id, last_rowid]).db()?;
         pending.collect(index, rows, true, deadline)?;

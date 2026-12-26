@@ -23,13 +23,14 @@ use super::subagent_center::{
     read_only_footer, subagent_actions, subagent_heading, subagent_tab_header,
 };
 use super::subagent_project::{
-    CacheKey, cached_projection, load_earlier_subagent_page, snapshot_key,
+    CacheKey, ShownProjection, cached_projection, load_earlier_subagent_page, snapshot_key,
 };
 use super::subagent_row::open_as_chat_button;
 use super::turn::render_turn;
 use super::turn_ctx::TurnRenderCtx;
 use crate::state::{SAGERUN_PAGE_TURNS, SubagentTranscriptView};
 use crate::theme::SagePalette;
+use crate::ui::{Named as _, words};
 
 const SUBAGENT_TOP_LOAD_PX: f32 = 160.0;
 
@@ -97,15 +98,12 @@ pub(super) fn render_subagent_transcript_view(
         );
     } else if let Some(err) = view.error.as_deref() {
         rows.push(
-            div()
+            words(12.5, palette.text_muted, err.to_owned())
                 .p(px(12.0))
                 .rounded(px(10.0))
                 .bg(palette.subcard)
                 .border_1()
                 .border_color(palette.hairline)
-                .text_size(px(12.5))
-                .text_color(palette.text_muted)
-                .child(err.to_owned())
                 .into_any_element(),
         );
     } else if let Some((page, vm)) = sagerun {
@@ -139,8 +137,12 @@ pub(super) fn render_subagent_transcript_view(
         );
     } else if let Some(snap) = snapshot {
         let key = snapshot_key(slot_tag, view, snap);
-        let (projected, visible_chunks, scroll_handle, pending_anchor) =
-            cached_projection(slot_tag, view, snap, cx);
+        let ShownProjection {
+            projected,
+            visible_chunks,
+            scroll_handle,
+            pending_anchor,
+        } = cached_projection(key.clone(), view, snap, cx);
         snapshot_scroll = Some(scroll_handle.clone());
         if let Some((prev_max, prev_off)) = pending_anchor {
             let restore_handle = scroll_handle.clone();
@@ -176,27 +178,18 @@ pub(super) fn render_subagent_transcript_view(
             (&mut rows, &mut turn_rows),
             cx,
         );
+        let note = |text: String| words(11.5, palette.text_dim, text);
         if projected.skipped_items > 0 {
+            let skipped = projected.skipped_items;
             rows.push(
-                div()
+                note(format!("{skipped} more items could not be displayed."))
                     .debug_selector(|| "subagent-skipped-items-notice".into())
-                    .text_size(px(11.5))
-                    .text_color(palette.text_dim)
-                    .child(format!(
-                        "{} more items could not be displayed.",
-                        projected.skipped_items
-                    ))
                     .into_any_element(),
             );
         }
         if snap.retention_limited {
-            rows.push(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(palette.text_dim)
-                    .child("Earlier subagent turns were trimmed to stay within retention bounds.")
-                    .into_any_element(),
-            );
+            let trimmed = "Earlier subagent turns were trimmed to stay within retention bounds.";
+            rows.push(note(trimmed.to_owned()).into_any_element());
         }
     }
 
@@ -313,20 +306,20 @@ impl SubagentTurns<'_> {
         }
         if total == 0 {
             rows.push(
-                div()
-                    .py(px(16.0))
-                    .text_size(px(13.0))
-                    .text_color(palette.text_muted)
-                    .child("This subagent has no recorded turns yet.")
-                    .into_any_element(),
+                words(
+                    13.0,
+                    palette.text_muted,
+                    "This subagent has no recorded turns yet.",
+                )
+                .py(px(16.0))
+                .into_any_element(),
             );
         }
         if start > 0 {
             let (load_id, hover) = (self.load_id, palette.row_hover);
             rows.push(
                 h_flex()
-                    .id(load_id)
-                    .debug_selector(move || load_id.into())
+                    .named(load_id)
                     .h(px(30.0))
                     .px(px(12.0))
                     .mx_auto()

@@ -9,6 +9,7 @@ use super::ThreadsPage;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::menus::SAVED_VIEWS;
 use crate::surface::row_list::ListPage as _;
+use crate::surface::thread_menu::input_to_rename;
 
 enum Change {
     Load,
@@ -163,12 +164,7 @@ impl ThreadsPage {
     }
 
     fn rename_saved_view(&mut self, view: String, window: &mut Window, cx: &mut Context<Self>) {
-        let whole = 0..view.len();
-        let name = cx.new(|cx| InputState::new(window, cx).default_value(view.clone()));
-        name.update(cx, |name, cx| {
-            name.focus(window, cx);
-            name.set_selected_range(whole, cx);
-        });
+        let name = input_to_rename(view.clone(), window, cx);
         let renamed = view.clone();
         let _saved = cx.subscribe_in(&name, window, move |page, name, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -204,7 +200,7 @@ impl ThreadsPage {
     fn current_view(&self, name: String, cx: &Context<Self>) -> SavedThreadView {
         SavedThreadView {
             name,
-            status: self.filter.label().to_owned(),
+            status: self.filter.as_str().to_owned(),
             project: self.project.to_saved(),
             query: self.search.read(cx).value().trim().to_owned(),
             layout: self.board.layout().to_owned(),
@@ -230,7 +226,7 @@ impl ThreadsPage {
             return;
         };
         self.close_menu(cx);
-        self.filter = ThreadFilter::from_label(&view.status).unwrap_or_default();
+        self.filter = ThreadFilter::parse(&view.status).unwrap_or_default();
         self.project = ProjectFilter::from_saved(view.project.as_deref());
         self.board.show_layout(&view.layout);
         self.has_pull_request = view.has_pull_request;

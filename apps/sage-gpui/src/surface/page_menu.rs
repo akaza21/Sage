@@ -1,12 +1,8 @@
-use gpui::{
-    AnyElement, App, Bounds, Context, Div, FocusHandle, IntoElement as _, Pixels,
-    StatefulInteractiveElement as _, Window,
-};
+use gpui::{AnyElement, App, Bounds, Context, Div, FocusHandle, IntoElement as _, Pixels, Window};
 use gpui_component::VirtualListScrollHandle;
 
 use crate::popover::{PopoverAnchor, render_popover_at};
-use crate::theme::SagePalette;
-use crate::ui::{CanDisable, MenuRow, with_menu_keys};
+use crate::ui::with_menu_keys;
 
 pub(super) struct RowMenu {
     pub(super) key: String,
@@ -57,15 +53,4 @@ impl<V: 'static> PageMenu<'_, V> {
             cx,
         )
     }
-}
-
-pub(super) fn menu_item<V: 'static>(
-    row: MenuRow,
-    order: usize,
-    palette: &SagePalette,
-    cx: &Context<V>,
-    run: impl Fn(&mut V, &mut Context<V>) + 'static,
-) -> CanDisable {
-    row.build_focusable(order, palette)
-        .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
 }
