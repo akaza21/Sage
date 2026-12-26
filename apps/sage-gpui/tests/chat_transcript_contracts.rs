@@ -2888,6 +2888,21 @@ fn the_button_says_whether_the_agent_reads_the_message_now_or_later(cx: &mut Tes
             vcx.debug_bounds(says).is_some(),
             "{mode} {reads_now} {text}"
         );
+        let sent = if reads_now {
+            "Sent message to chat."
+        } else {
+            "Queued message for active chat."
+        };
+        let declined = if mode == "busy" {
+            ""
+        } else {
+            " The open request is declined."
+        };
+        state.update(vcx, |s, cx| {
+            assert!(s.queue_comment(&chat, "a comment".into(), "message", cx));
+            let notice = s.toasts.last().map(|toast| toast.message.to_string());
+            assert_eq!(notice, Some(format!("{sent}{declined}")), "{mode}");
+        });
     }
 }
 
