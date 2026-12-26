@@ -177,7 +177,7 @@ impl AgentRightPane {
         let sent = self.state.update(cx, |s, cx| {
             let page = s.chat_pages.get(&chat_id);
             let running = page.is_some_and(|l| l.view.cancellable_turn_id.is_some());
-            let waits = running && !s.is_read_at_once(&chat_id, &prompt, false);
+            let waits = running && !s.is_read_at_once(&chat_id, &prompt, false, None);
             let sent = if running {
                 s.queue_prompt(&chat_id, prompt.clone(), cx)
             } else {

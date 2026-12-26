@@ -9,7 +9,6 @@ use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ComposerView;
-use super::busy_send::BusySend;
 use super::pill_props::PillProps;
 use crate::theme::SagePalette;
 use crate::ui::{KeyboardStop as _, Labeled as _, Named as _, picks, tinted_icon, toast, words};
@@ -43,7 +42,8 @@ pub(super) fn render_composer_pill_tail(
             .child(Icon::new(AssetIcon::Mic).size(px(14.5)))
     });
     let reason = props.disabled_reason.clone().filter(|_| !send_ok);
-    let queue = props.busy_send.map(|BusySend { word, tip }| {
+    let queue = props.busy_send_name.map(|name| {
+        let word = name.split_once(':').map_or(name, |(word, _)| word);
         let reason = reason.clone();
         h_flex()
             .named(format!("comp-queue-{slot_tag}"))
@@ -56,7 +56,7 @@ pub(super) fn render_composer_pill_tail(
             .when(!send_ok, |queue| queue.opacity(0.45))
             .cursor_pointer()
             .hover(move |queue| queue.bg(hover))
-            .labeled(tip)
+            .labeled(name)
             .keyboard_stop(palette)
             .on_click(picks(composer, move |c, window, cx| {
                 if send_ok {
@@ -68,7 +68,7 @@ pub(super) fn render_composer_pill_tail(
             .child(
                 words(11.5, text_primary, word)
                     .font_medium()
-                    .debug_selector(move || format!("{word}: {tip}")),
+                    .debug_selector(move || name.to_owned()),
             )
     });
     let last = if active_turn {

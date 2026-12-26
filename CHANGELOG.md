@@ -112,7 +112,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Thread search no longer says "Nothing matches" for a thread that exists. It waits while an earlier search still reads, says when it is still searching, and reads a very large history to the end.
-- While an agent works, the button at the message box says `Send` when the agent reads the message at once, as Claude Code, Codex, and Pi do, and `Queue` when it waits for the end of the answer. Its tooltip also says when the message answers a question or declines an open request. Before, it always said `Queue`.
+- While an agent works, the button at the message box says `Send` when the agent reads the message at once, as Claude Code, Codex, and Pi do, `Queue` when it waits for the end of the answer, and `Run` for one of Sage's own commands. Its tooltip also says when the message answers a question or declines an open request. Before, it always said `Queue`.
 - Text you select on a web page, and the title of a page, reach the agent as quoted, untrusted page data, like marked page elements. Before, the agent could take them for your own words.
 - Overview: a finished background task shows `done`, `failed` or `stopped` instead of a long text over the edge, and a command of several lines stays on one line. `Tasks` does not say `Stopped` or offer `Proceed` while subagents still work, and `Proceed` stays after turns that the agent starts itself.
 - Usage: an older session no longer replaces newer numbers and rows of Claude's usage. When an agent works but sent no usage, its card says so and no longer claims that you must sign in. The note about a usage limit goes away within a minute after the limit has reset.

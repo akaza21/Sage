@@ -2809,27 +2809,24 @@ fn a_question_codex_asks_while_it_works_is_answered_during_the_turn_or_ends_with
 #[gpui::test]
 fn the_button_says_whether_the_agent_reads_the_message_now_or_later(cx: &mut TestAppContext) {
     for (mode, reads_now, text, says) in [
-        ("busy", true, "hi", "Send: Send now, while the agent works"),
-        ("busy", true, "/hi", "Queue: Send after the agent's answer"),
-        ("busy", false, "hi", "Queue: Send after the agent's answer"),
-        (
-            "asks",
-            true,
-            "hi",
-            "Send: Decline the open request and send",
-        ),
+        ("busy", true, "hi", "Send: now, while the agent works"),
+        ("busy", true, "/hi", "Queue: sends after the agent's answer"),
+        ("busy", true, "/plan", "Run: a command of Sage, at once"),
+        ("busy", true, "/model", "Run: a command of Sage, at once"),
+        ("busy", false, "hi", "Queue: sends after the agent's answer"),
+        ("asks", true, "hi", "Send: declines the open request first"),
         (
             "asks",
             false,
             "hi",
-            "Queue: Decline the open request, then send after the agent's answer",
+            "Queue: declines the open request, then sends after the agent's answer",
         ),
-        ("asks_question", true, "hi", "Send: Answer the question"),
+        ("asks_question", true, "hi", "Send: answers the question"),
         (
             "asks_secret",
             true,
             "hi",
-            "Send: Decline the open request and send",
+            "Send: declines the open request first",
         ),
     ] {
         let codex = FakeCodex::install();

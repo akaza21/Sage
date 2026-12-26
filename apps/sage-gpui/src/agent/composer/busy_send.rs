@@ -1,43 +1,40 @@
 use gpui::{App, Context};
 
 use super::ComposerView;
+use super::inline_popovers::parse_sage_builtin_slash;
 use crate::agent::resolve_slot_chat_id;
 use crate::state::WorkbenchState;
 
-#[derive(Clone, Copy)]
-pub(super) struct BusySend {
-    pub word: &'static str,
-    pub tip: &'static str,
-}
+const COMMANDS_WITH_A_MENU: [&str; 5] = ["/model", "/models", "/effort", "/access", "/permissions"];
 
 impl ComposerView {
-    pub(super) fn busy_send(
+    pub(super) fn busy_send_name(
         &self,
         state: &WorkbenchState,
         chat: &str,
         draft: &str,
         composed: &str,
         cx: &App,
-    ) -> BusySend {
+    ) -> &'static str {
+        let opens_menu =
+            (COMMANDS_WITH_A_MENU.iter()).any(|command| command.eq_ignore_ascii_case(draft));
+        if opens_menu || parse_sage_builtin_slash(draft).is_some() {
+            return "Run: a command of Sage, at once";
+        }
         let pane = self.pane.upgrade().filter(|_| self.may_answer(draft, cx));
         if pane.is_some_and(|pane| pane.read(cx).answers_with(draft, cx).is_some()) {
-            return BusySend {
-                word: "Send",
-                tip: "Answer the question",
-            };
+            return "Send: answers the question";
         }
         let declines = !composed.starts_with('/') && state.open_targets(chat).next().is_some();
-        let is_read_at_once = state.is_read_at_once(chat, composed, self.plan_mode);
-        let tip = match (is_read_at_once, declines) {
-            (true, false) if self.plan_mode => "Send now if the agent plans, or after its answer",
-            (true, false) => "Send now, while the agent works",
-            (true, true) => "Decline the open request and send",
-            (false, false) => "Send after the agent's answer",
-            (false, true) => "Decline the open request, then send after the agent's answer",
-        };
-        BusySend {
-            word: if is_read_at_once { "Send" } else { "Queue" },
-            tip,
+        let place = state.edited_place(chat);
+        match state.is_read_at_once(chat, composed, self.plan_mode, place) {
+            true if declines => "Send: declines the open request first",
+            true if self.plan_mode => "Send: now if the agent plans, or after its answer",
+            true => "Send: now, while the agent works",
+            false if declines => {
+                "Queue: declines the open request, then sends after the agent's answer"
+            }
+            false => "Queue: sends after the agent's answer",
         }
     }
 

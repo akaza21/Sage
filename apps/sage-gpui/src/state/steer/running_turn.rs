@@ -43,13 +43,22 @@ impl WorkbenchState {
         })
     }
 
-    pub(crate) fn is_read_at_once(&self, chat_id: &str, text: &str, plan_mode: bool) -> bool {
-        let edited = self.async_refresh.unsent.edited_places.get(chat_id);
-        let place = edited.copied().unwrap_or(u64::MAX);
+    pub(crate) fn edited_place(&self, chat_id: &str) -> Option<u64> {
+        let edited = &self.async_refresh.unsent.edited_places;
+        edited.get(chat_id).copied()
+    }
+
+    pub(crate) fn is_read_at_once(
+        &self,
+        chat_id: &str,
+        text: &str,
+        plan_mode: bool,
+        place: Option<u64>,
+    ) -> bool {
         let mut waiting = self.queued_prompts_for(chat_id).iter();
         let chosen = self.selection_for_chat(chat_id);
         !text.trim_start().starts_with('/')
-            && !waiting.any(|other| !other.held && other.id < place)
+            && !waiting.any(|other| !other.held && place.is_none_or(|place| other.id < place))
             && self
                 .turn_that_reads(
                     chat_id,

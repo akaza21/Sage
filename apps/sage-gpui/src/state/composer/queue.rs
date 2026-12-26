@@ -27,12 +27,7 @@ impl WorkbenchState {
         images: Vec<(ImageMediaType, Vec<u8>)>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let place = self
-            .async_refresh
-            .unsent
-            .edited_places
-            .get(chat_id)
-            .copied();
+        let place = self.edited_place(chat_id);
         let queued = self.queue_in_place(chat_id, text, plan_mode, images, place, cx);
         if queued {
             self.async_refresh.unsent.edited_places.remove(chat_id);

@@ -70,7 +70,7 @@ impl AgentRightPane {
                     .get(cid)
                     .is_some_and(|loaded| loaded.view.cancellable_turn_id.is_some())
             {
-                let msg = if s.is_read_at_once(cid, &trimmed, false) {
+                let msg = if s.is_read_at_once(cid, &trimmed, false, None) {
                     "Sent message to chat."
                 } else {
                     "Queued message for active chat."
