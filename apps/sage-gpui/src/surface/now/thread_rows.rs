@@ -74,13 +74,14 @@ pub(super) fn thread_list(
     state: &Entity<WorkbenchState>,
     threads: &[ThreadRow],
     now_ms: i64,
+    show_host: bool,
     palette: &SagePalette,
 ) -> impl IntoElement + use<> {
     let last = threads.len().saturating_sub(1);
     v_flex()
         .mt(px(6.0))
         .children(threads.iter().enumerate().map(|(index, thread)| {
-            thread_row(state, thread, now_ms, palette).when(index < last, |row| {
+            thread_row(state, thread, now_ms, show_host, palette).when(index < last, |row| {
                 row.border_b_1().border_color(palette.hairline)
             })
         }))
@@ -90,9 +91,14 @@ fn thread_row(
     state: &Entity<WorkbenchState>,
     thread: &ThreadRow,
     now_ms: i64,
+    show_host: bool,
     palette: &SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
-    let meta = format!("{} · {}", thread.project, thread.host_name);
+    let meta = if show_host || thread.host_id.is_remote() {
+        format!("{} · {}", thread.project, thread.host_name)
+    } else {
+        thread.project.clone()
+    };
     let line = if thread.line.is_empty() {
         meta
     } else {

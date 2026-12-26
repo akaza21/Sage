@@ -204,20 +204,23 @@ impl ThreadsPage {
                     .aria_label(label);
                 opens_menu(button, PROJECTS, &self.project_button, cx)
             })
-            .child({
-                let name = self.table.host_filter_name(&self.host);
-                let label = format!("Host: {name}");
-                let icon = match self.host {
-                    HostFilter::All => AssetIcon::Network,
-                    HostFilter::Host(ref h) => host_icon_for(h),
-                };
-                let button = render_menu_button("threads-host", icon, name, layout, palette)
-                    .when(self.host != HostFilter::All, |button| {
-                        button.text_color(palette.text_primary)
-                    })
-                    .aria_label(label);
-                opens_menu(button, HOSTS, &self.host_button, cx)
-            })
+            .when(
+                !self.state.read(cx).hosts.records.is_empty() || self.host != HostFilter::All,
+                |filters| {
+                    let name = self.table.host_filter_name(&self.host);
+                    let label = format!("Host: {name}");
+                    let icon = match self.host {
+                        HostFilter::All => AssetIcon::Network,
+                        HostFilter::Host(ref h) => host_icon_for(h),
+                    };
+                    let button = render_menu_button("threads-host", icon, name, layout, palette)
+                        .when(self.host != HostFilter::All, |button| {
+                            button.text_color(palette.text_primary)
+                        })
+                        .aria_label(label);
+                    filters.child(opens_menu(button, HOSTS, &self.host_button, cx))
+                },
+            )
             .child(
                 render_icon_button(
                     "threads-collapse-all",

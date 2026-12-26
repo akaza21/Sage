@@ -688,3 +688,114 @@ fn session_pins_host_id_after_first_ack_reclaims_cancelled_rpc_slots_and_bridges
         tun_sess.shutdown();
     });
 }
+
+#[test]
+fn slow_mid_frame_pause_survives_heartbeat_tick_and_tailscale_null_fields_parse() {
+    use sage_host_protocol::codec::encode_length_prefixed;
+    use sage_remote_transport::session_wire::BoxFuture;
+    use sage_remote_transport::tailscale_discovery::parse_tailscale_status_json;
+
+    // 1. Go `tailscale status --json` emits `null` for empty lists/maps; parse must succeed.
+    let null_json = br#"{
+        "BackendState": "Running",
+        "Self": {
+            "ID": "self-1",
+            "HostName": "box",
+            "DNSName": "box.tail.ts.net.",
+            "TailscaleIPs": null,
+            "OS": "linux",
+            "Online": true,
+            "Capabilities": null,
+            "CapMap": null
+        },
+        "CurrentTailnet": { "Name": "tail.ts.net" },
+        "Peer": null
+    }"#;
+    let status = parse_tailscale_status_json(null_json).expect("null Go fields must parse");
+    assert_eq!(status.backend_state, "Running");
+    assert!(status.peers.is_empty());
+
+    // 2. A 150 ms pause inside a wire frame (longer than the 100 ms driver tick) must not
+    // cancel-corrupt the frame reader.
+    struct SlowConnector {
+        host_id: HostInstanceId,
+    }
+    impl TransportConnector for SlowConnector {
+        fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
+            let host_id = self.host_id;
+            Box::pin(async move {
+                let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+                tokio::spawn(async move {
+                    let (mut sr, mut sw) = tokio::io::split(server_io);
+                    let mut asm = FramePartAssembler::default();
+                    let _ = read_ssh_wire_frame(&mut sr, &mut asm).await;
+                    let ack = WireFrame::HelloAck {
+                        protocol_version: PROTOCOL_VERSION,
+                        host_id,
+                        event_log_id: Uuid::new_v4(),
+                        host_name: "slow-host".into(),
+                        os: RemoteOsKind::Linux,
+                        arch: RemoteArch::X86_64,
+                        always_on: true,
+                        daemon_owned_by_us: true,
+                        host_version: "0.1.0".into(),
+                        daemon_pid: 99,
+                        remote_server_kind: RemoteServerKind::Daemon,
+                        capabilities: HostCapabilities::default(),
+                        resume_event_seq: 0,
+                        replay_available: true,
+                    };
+                    let _ = write_ssh_wire_frame(&mut sw, &ack, true).await;
+                    while let Ok(Some(frame)) = read_ssh_wire_frame(&mut sr, &mut asm).await {
+                        if let WireFrame::RpcRequest { req_id, .. } = frame {
+                            let bytes = encode_length_prefixed(&WireFrame::RpcResponse {
+                                req_id,
+                                result: Ok(HostResponse::Ack),
+                            })
+                            .unwrap();
+                            let mid = bytes.len() / 2;
+                            let _ = sw.write_all(&bytes[..mid]).await;
+                            let _ = sw.flush().await;
+                            tokio::time::sleep(Duration::from_millis(160)).await;
+                            let _ = sw.write_all(&bytes[mid..]).await;
+                            let _ = sw.flush().await;
+                        }
+                    }
+                });
+                let (cr, cw) = tokio::io::split(client_io);
+                Ok(WireTransportStream {
+                    reader: Box::new(LengthPrefixedReader(cr)),
+                    writer: Box::new(LengthPrefixedWriter(cw)),
+                    route: RouteKind::DirectSsh {
+                        target: SshTarget::new(None, "slow.lan", None, None, None).unwrap(),
+                    },
+                    guard: None,
+                })
+            })
+        }
+    }
+
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let host_id = HostInstanceId::new();
+        let sess = RemoteHostSession::connect_once(
+            Arc::new(SlowConnector { host_id }),
+            SessionConfig {
+                client_id: "c-slow".into(),
+                client_version: "0.1.0".into(),
+                expected_host_id: Some(host_id),
+                auth_proof: None,
+                ping_cohort: None,
+            },
+        )
+        .await
+        .unwrap();
+        for _ in 0..3 {
+            let reply = sess
+                .call("c-slow", HostRequest::ProbeQuota { harness_id: None })
+                .await;
+            assert_eq!(reply, Ok(HostResponse::Ack));
+        }
+        sess.shutdown();
+    });
+}

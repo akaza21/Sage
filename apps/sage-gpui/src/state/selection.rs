@@ -158,7 +158,7 @@ impl WorkbenchState {
                     page.chat_id.as_str(),
                 );
                 self.persisted_access_mode_for(
-                    Ok(meta.session.as_ref()),
+                    meta.session.as_ref().map(Option::as_ref),
                     session.binding_id.as_str(),
                     page.chat_id.as_str(),
                 )

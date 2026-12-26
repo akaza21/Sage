@@ -26,24 +26,28 @@ impl RemoteOsc7Scanner {
 }
 
 /// Parses an OSC 7 `file://...` URI into an opaque `RemotePath` using `RemoteOsKind` rules,
-/// rejecting UNC paths and non-`file` schemes.
+/// rejecting non-local hosts, UNC paths, NUL bytes, and non-`file` schemes.
 pub fn parse_osc7_remote_path(raw_uri: &str, os: RemoteOsKind) -> Option<RemotePath> {
     let parsed = url::Url::parse(raw_uri.trim()).ok()?;
     if parsed.scheme() != "file" {
         return None;
     }
-    let decoded = parsed.path().replace("%20", " ");
-    if decoded.is_empty() || decoded.starts_with("//") || decoded.starts_with(r"\\") {
+    if let Some(host) = parsed.host_str()
+        && !host.is_empty()
+        && !host.eq_ignore_ascii_case("localhost")
+    {
+        return None;
+    }
+    let decoded = percent_decode_utf8(parsed.path())?;
+    if decoded.is_empty()
+        || decoded.contains('\0')
+        || decoded.starts_with("//")
+        || decoded.starts_with(r"\\")
+    {
         return None;
     }
     let normalized = match os {
         RemoteOsKind::Windows => {
-            if let Some(host) = parsed.host_str()
-                && !host.is_empty()
-                && !host.eq_ignore_ascii_case("localhost")
-            {
-                return None;
-            }
             let trimmed = decoded.strip_prefix('/').unwrap_or(&decoded);
             if trimmed.as_bytes().get(1) != Some(&b':') {
                 return None;
@@ -53,6 +57,34 @@ pub fn parse_osc7_remote_path(raw_uri: &str, os: RemoteOsKind) -> Option<RemoteP
         RemoteOsKind::Linux | RemoteOsKind::MacOs => decoded,
     };
     RemotePath::new(normalized).ok()
+}
+
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn scan_osc7_remote_buffer(bytes: &[u8], os: RemoteOsKind) -> (Option<RemotePath>, Option<usize>) {

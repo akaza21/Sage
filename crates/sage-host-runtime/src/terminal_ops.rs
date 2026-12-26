@@ -1,7 +1,8 @@
 //! Credit-bounded remote PTY lifecycle and streaming over `TerminalSessionPort`.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
 use sage_host_protocol::id::RemotePath;
@@ -12,10 +13,10 @@ use sage_terminal::{
 use tokio::sync::{Notify, broadcast};
 
 use crate::engine_state_types::{
-    INITIAL_CREDIT_BYTES, MAX_OPEN_REMOTE_PTYS, RemotePtyEntry, STREAM_CHANNEL_CAP,
-    TerminalStreamEvent,
+    INITIAL_CREDIT_BYTES, MAX_OPEN_REMOTE_PTYS, STREAM_CHANNEL_CAP, TerminalStreamEvent,
 };
 use crate::local_engine::LocalHostEngine;
+use crate::pty_manager::{PtyAttachmentGuard, PtyReplayRing, RemotePtyEntry};
 use crate::terminal_stream::{
     HOME_TERMINAL_PROJECT_ID, HostTerminalAuthority, map_terminal_error, resolve_home_dir,
     spawn_pty_pump, validate_terminal_cwd,
@@ -34,7 +35,7 @@ impl LocalHostEngine {
                 rows,
                 initial_command,
             } => {
-                let (resp, _) = self
+                let (resp, _, _) = self
                     .open_remote_terminal_inner(project_id, cwd, cols, rows, initial_command, true)
                     .await?;
                 Ok(resp)
@@ -46,6 +47,16 @@ impl LocalHostEngine {
             TerminalOpRequest::Resize { handle, cols, rows } => {
                 self.resize_remote_terminal(handle, cols, rows).await?;
                 Ok(TerminalOpResponse::Ack)
+            }
+            TerminalOpRequest::Attach {
+                handle,
+                last_stream_seq,
+            } => {
+                let attached = self.terminal_streams().attach(handle, last_stream_seq)?;
+                Ok(TerminalOpResponse::Attached {
+                    latest_stream_seq: attached.latest_seq,
+                    gap: attached.gap,
+                })
             }
             TerminalOpRequest::Close { handle } => {
                 self.close_remote_terminal(handle).await?;
@@ -61,14 +72,65 @@ impl LocalHostEngine {
         cols: u16,
         rows: u16,
         initial_command: Option<String>,
-    ) -> Result<(TerminalOpResponse, broadcast::Receiver<TerminalStreamEvent>), HostRpcError> {
-        let (resp, rx) = self
+    ) -> Result<
+        (
+            TerminalOpResponse,
+            broadcast::Receiver<TerminalStreamEvent>,
+            PtyAttachmentGuard,
+        ),
+        HostRpcError,
+    > {
+        let (resp, rx, guard) = self
             .open_remote_terminal_inner(project_id, cwd, cols, rows, initial_command, false)
             .await?;
         let rx = rx.ok_or_else(|| HostRpcError::InvalidRequest {
             message: "missing initial terminal receiver".into(),
         })?;
-        Ok((resp, rx))
+        let guard = guard.ok_or_else(|| HostRpcError::InvalidRequest {
+            message: "missing initial terminal attachment guard".into(),
+        })?;
+        Ok((resp, rx, guard))
+    }
+
+    #[expect(clippy::type_complexity, reason = "daemon PTY attach bundle")]
+    pub fn attach_remote_terminal_with_rx(
+        &self,
+        handle: u64,
+        last_stream_seq: u64,
+    ) -> Result<
+        (
+            TerminalOpResponse,
+            Vec<(u64, Vec<u8>)>,
+            bool,
+            broadcast::Receiver<TerminalStreamEvent>,
+            PtyAttachmentGuard,
+        ),
+        HostRpcError,
+    > {
+        let attached = self.terminal_streams().attach(handle, last_stream_seq)?;
+        Ok((
+            TerminalOpResponse::Attached {
+                latest_stream_seq: attached.latest_seq,
+                gap: attached.gap,
+            },
+            attached.missed,
+            attached.gap,
+            attached.rx,
+            attached.guard,
+        ))
+    }
+
+    pub fn snapshot_remote_terminal_tail(&self, handle: u64) -> Option<(u64, Vec<u8>)> {
+        self.terminal_streams().snapshot_tail(handle)
+    }
+
+    pub fn reap_orphaned_terminals(&self, idle_grace: Duration) -> usize {
+        let expired = self.terminal_streams().take_orphaned(idle_grace);
+        let count = expired.len();
+        for (_id, scope, handle) in expired {
+            let _ = self.terminals().terminate_session(&scope, handle);
+        }
+        count
     }
 
     async fn open_remote_terminal_inner(
@@ -83,6 +145,7 @@ impl LocalHostEngine {
         (
             TerminalOpResponse,
             Option<broadcast::Receiver<TerminalStreamEvent>>,
+            Option<PtyAttachmentGuard>,
         ),
         HostRpcError,
     > {
@@ -121,16 +184,19 @@ impl LocalHostEngine {
             .create(authority.as_ref(), &scope, cols, rows, None)
             .await
             .map_err(map_terminal_error)?;
-        let numeric_id = self
-            .terminal_streams()
-            .next_id
-            .fetch_add(1, Ordering::AcqRel)
-            + 1;
+        let numeric_id = self.terminal_streams().mint_handle();
         let (stream_tx, initial_rx) = broadcast::channel(STREAM_CHANNEL_CAP);
-        let (stored_initial_rx, returned_rx) = if keep_initial_rx_in_entry {
-            (Some(initial_rx), None)
+        let replay = Arc::new(Mutex::new(PtyReplayRing::default()));
+        let attached_clients = Arc::new(AtomicUsize::new(0));
+        let detached_since = Arc::new(Mutex::new(Some(Instant::now())));
+        let (stored_initial_rx, returned_rx, attach_guard) = if keep_initial_rx_in_entry {
+            (Some(initial_rx), None, None)
         } else {
-            (None, Some(initial_rx))
+            let guard = PtyAttachmentGuard::acquire(
+                Arc::clone(&attached_clients),
+                Arc::clone(&detached_since),
+            );
+            (None, Some(initial_rx), Some(guard))
         };
         let credit = Arc::new(AtomicU64::new(INITIAL_CREDIT_BYTES));
         let credit_notify = Arc::new(Notify::new());
@@ -162,6 +228,9 @@ impl LocalHostEngine {
                     closed: Arc::clone(&closed),
                     stream_tx: stream_tx.clone(),
                     initial_rx: Mutex::new(stored_initial_rx),
+                    replay: Arc::clone(&replay),
+                    attached_clients,
+                    detached_since,
                 },
             );
 
@@ -175,6 +244,7 @@ impl LocalHostEngine {
             credit_notify,
             closed,
             stream_tx,
+            replay,
         );
         if let Some(cmd) = initial_command.filter(|c| !c.is_empty()) {
             let mut line = cmd.into_bytes();
@@ -189,6 +259,7 @@ impl LocalHostEngine {
                 cwd: resolved_cwd,
             },
             returned_rx,
+            attach_guard,
         ))
     }
 

@@ -130,7 +130,7 @@ pub use viewport_hygiene::{
     prefers_color_scheme_value, retain_sandbox_frame_jpeg, sandbox_fetch_command,
     sanitize_url_for_persistence, sanitize_url_for_prompt,
 };
-pub(crate) use warm_start::set_tab_host_context;
+pub(crate) use warm_start::{clear_remote_host_proxy_ports, set_tab_host_context};
 
 use std::cell::Cell;
 use std::rc::Rc;

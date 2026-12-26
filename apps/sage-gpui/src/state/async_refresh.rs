@@ -100,20 +100,34 @@ impl WorkbenchState {
         self.async_refresh.rail_refresh_in_flight = true;
         self.async_refresh.rail_refresh_gen = self.async_refresh.rail_refresh_gen.wrapping_add(1);
         let refresh_gen = self.async_refresh.rail_refresh_gen;
+        let host_id = self.active_host_id();
         let rt = self.runtime.clone();
         self.async_refresh.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
-            let snap = cx
-                .background_executor()
-                .spawn(async move {
-                    let notifies = rt.settings().notification_preference();
-                    let notifies = matches!(notifies, Ok(NotificationPreference::BackgroundTurns));
-                    Some((rt.bootstrap().ok()?, notifies))
-                })
-                .await;
+            let snap = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        let notifies = rt.settings().notification_preference();
+                        let notifies =
+                            matches!(notifies, Ok(NotificationPreference::BackgroundTurns));
+                        Some((rt.bootstrap().ok()?, notifies))
+                    })
+                    .await
+            } else {
+                let notifies = matches!(
+                    rt.settings().notification_preference(),
+                    Ok(NotificationPreference::BackgroundTurns)
+                );
+                rt.bootstrap_on_host(host_id)
+                    .await
+                    .ok()
+                    .map(|snap| (snap, notifies))
+            };
             let _ = this.update(cx, |state, cx| {
                 state.async_refresh.rail_refresh_task = None;
                 state.async_refresh.rail_refresh_in_flight = false;
-                if state.async_refresh.rail_refresh_gen != refresh_gen {
+                if state.async_refresh.rail_refresh_gen != refresh_gen
+                    || state.active_host_id() != host_id
+                {
                     return;
                 }
                 if let Some((snap, notifies)) = snap {

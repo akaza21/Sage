@@ -22,12 +22,13 @@ use uuid::Uuid;
 use crate::acp_turn_access::install_harness_turn_access;
 use crate::artifact_ops::wire_artifacts_mcp;
 use crate::delegation_ops::wire_agents_mcp;
-use crate::engine_state_types::{HostRunMode, QuotaProbeQueue, TerminalStreamManager};
+use crate::engine_state_types::{HostRunMode, QuotaProbeQueue};
 use crate::event_sink::HostProjectionSink;
 use crate::local_engine::{EngineInner, LocalHostEngine, RemoteBrowserState};
 use crate::local_engine_helpers::{
     BackgroundTokioRuntime, DATABASE_CLOSE_LIMIT, build_repo_state, read_or_create_host_id,
 };
+use crate::pty_manager::TerminalStreamManager;
 use crate::quota_ops::usage_to_wire;
 use crate::remote_host_host::HeadlessAcpHost;
 

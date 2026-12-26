@@ -3,22 +3,15 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
-use std::time::Duration;
 
-use futures_util::{
-    SinkExt, StreamExt,
-    stream::{SplitSink, SplitStream},
-};
-use sage_host_protocol::codec::{
-    CodecError, FramePartAssembler, decode_frame_bytes, split_frame_parts, validate_frame_len,
-};
-use sage_host_protocol::frame::{
-    HostCapabilities, MAX_UPLOAD_FRAME_BYTES, PING_TIMEOUT_MS, PROTOCOL_VERSION,
-    SOCKET_FRAME_PART_BYTES, WireFrame,
-};
-use tokio::io::{AsyncRead, AsyncWrite, ReadHalf, WriteHalf};
+use futures_util::StreamExt;
+use sage_host_protocol::codec::FramePartAssembler;
+use sage_host_protocol::event::HostEvent;
+use sage_host_protocol::frame::{HostCapabilities, PROTOCOL_VERSION, WireFrame};
+use sage_host_protocol::rpc::HostRpcError;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc, watch};
-use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+use tokio_tungstenite::WebSocketStream;
 
 use crate::daemon_queue::{
     CONTROL_CHANNEL_CAP, ClientEventQueue, ClientHandle, DATA_CHANNEL_CAP, DaemonState,
@@ -26,109 +19,10 @@ use crate::daemon_queue::{
 };
 use crate::daemon_rpc::{InFlightRpcs, cancel_all_rpcs, cancel_rpc_request, dispatch_rpc_request};
 use crate::daemon_tunnels::ClientTunnels;
-use crate::ipc::{LocalStream, read_wire_frame, write_wire_frame};
+use crate::daemon_wire::{ClientReader, ClientWriter, WriteFrameError};
+use crate::ipc::LocalStream;
 
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
-const CLIENT_READ_TIMEOUT: Duration = Duration::from_millis(PING_TIMEOUT_MS * 2);
-const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
-
-enum ClientReader<S> {
-    Local(ReadHalf<LocalStream>),
-    Ws(SplitStream<WebSocketStream<S>>),
-}
-
-enum ClientWriter<S> {
-    Local(WriteHalf<LocalStream>),
-    Ws(SplitSink<WebSocketStream<S>, Message>),
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> ClientReader<S> {
-    async fn read_frame(
-        &mut self,
-        assembler: &mut FramePartAssembler,
-    ) -> Result<Option<WireFrame>, ()> {
-        let fut = async {
-            match self {
-                Self::Local(r) => read_wire_frame(r, assembler).await.map_err(|_| ()),
-                Self::Ws(ws) => read_ws_frame(ws, assembler).await,
-            }
-        };
-        tokio::time::timeout(CLIENT_READ_TIMEOUT, fut)
-            .await
-            .map_err(|_| ())?
-    }
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> ClientWriter<S> {
-    async fn write_frame(&mut self, frame: &WireFrame, allow_48k: bool) -> Result<(), ()> {
-        let fut = async {
-            match self {
-                Self::Local(w) => write_wire_frame(w, frame, allow_48k).await.map_err(|_| ()),
-                Self::Ws(ws) => write_ws_frame(ws, frame, allow_48k).await,
-            }
-        };
-        tokio::time::timeout(CLIENT_WRITE_TIMEOUT, fut)
-            .await
-            .map_err(|_| ())?
-    }
-}
-
-async fn read_ws_frame<
-    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
->(
-    ws: &mut S,
-    assembler: &mut FramePartAssembler,
-) -> Result<Option<WireFrame>, ()> {
-    loop {
-        match ws.next().await {
-            Some(Ok(Message::Text(text))) => {
-                let Some(completed) = assembler.push_part(text.as_bytes()).map_err(|_| ())? else {
-                    continue;
-                };
-                let frame =
-                    decode_frame_bytes(&completed, MAX_UPLOAD_FRAME_BYTES).map_err(|_| ())?;
-                validate_frame_len(
-                    u32::try_from(completed.len()).unwrap_or(u32::MAX),
-                    frame.max_frame_bytes(),
-                )
-                .map_err(|_| ())?;
-                return Ok(Some(frame));
-            }
-            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-            Some(Ok(Message::Close(_))) | None => {
-                return if assembler.is_in_progress() {
-                    Err(())
-                } else {
-                    Ok(None)
-                };
-            }
-            Some(Ok(Message::Binary(_) | Message::Frame(_))) | Some(Err(_)) => return Err(()),
-        }
-    }
-}
-
-async fn write_ws_frame<S: futures_util::Sink<Message> + Unpin>(
-    ws: &mut S,
-    frame: &WireFrame,
-    allow_48k_parts: bool,
-) -> Result<(), ()> {
-    let json = serde_json::to_string(frame).map_err(|_| ())?;
-    let max_bytes = frame.max_frame_bytes();
-    if json.len() > max_bytes {
-        return Err(());
-    }
-    if allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
-        for part in split_frame_parts(&json).map_err(|_| ())? {
-            let text = String::from_utf8(part)
-                .map_err(|_| CodecError::InvalidUtf8)
-                .map_err(|_| ())?;
-            ws.send(Message::Text(text.into())).await.map_err(|_| ())?;
-        }
-    } else {
-        ws.send(Message::Text(json.into())).await.map_err(|_| ())?;
-    }
-    Ok(())
-}
 
 pub(crate) async fn handle_client(
     state: Arc<DaemonState>,
@@ -294,8 +188,35 @@ async fn serve_client<S>(
             let Some(frame) = next_frame else {
                 continue;
             };
-            if writer.write_frame(&frame, allow_48k).await.is_err() {
-                break;
+            match writer.write_frame(&frame, allow_48k).await {
+                Ok(()) => {}
+                Err(WriteFrameError::FrameTooLarge { len, max_bytes }) => {
+                    tracing::warn!(len, max_bytes, "dropping oversized outbound wire frame");
+                    let fallback = match frame {
+                        WireFrame::RpcResponse { req_id, .. } => Some(WireFrame::RpcResponse {
+                            req_id,
+                            result: Err(HostRpcError::InvalidRequest {
+                                message: format!(
+                                    "response ({len} bytes) exceeds maximum wire frame size ({max_bytes} bytes)"
+                                ),
+                            }),
+                        }),
+                        WireFrame::Event {
+                            event_log_id, seq, ..
+                        } => Some(WireFrame::Event {
+                            event_log_id,
+                            seq,
+                            event: HostEvent::Resync,
+                        }),
+                        _ => None,
+                    };
+                    if let Some(err_frame) = fallback
+                        && writer.write_frame(&err_frame, allow_48k).await.is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(WriteFrameError::Transport) => break,
             }
         }
         let _ = writer_closed_tx.send(true);

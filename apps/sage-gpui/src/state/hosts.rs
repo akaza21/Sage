@@ -21,6 +21,7 @@ use sage_host_protocol::route::HostConnectionState;
 use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummaryCache};
 
 use super::browser_tabs::ChatRightPaneTabs;
+use super::editor_folders::EditorFolders;
 use super::repo_state_ops::empty_repo_status;
 use super::{
     BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadList, ThreadRow, WorkbenchState,
@@ -48,8 +49,11 @@ pub struct HostWorkspaceSnapshot {
     pub thread_list: ThreadList,
     pub editor_tabs: Vec<EditorTab>,
     pub active_editor_tab_id: Option<String>,
+    pub(in crate::state) editor_folders: EditorFolders,
     pub browser_tabs: Vec<BrowserTabMeta>,
     pub(crate) chat_right_pane_tabs: ChatRightPaneTabs,
+    pub dirty_chat_pages: HashSet<String>,
+    pub rail_dirty: bool,
 }
 
 impl Default for HostWorkspaceSnapshot {
@@ -75,8 +79,11 @@ impl Default for HostWorkspaceSnapshot {
             thread_list: ThreadList::default(),
             editor_tabs: Vec::new(),
             active_editor_tab_id: None,
+            editor_folders: EditorFolders::default(),
             browser_tabs: Vec::new(),
             chat_right_pane_tabs: ChatRightPaneTabs::default(),
+            dirty_chat_pages: HashSet::new(),
+            rail_dirty: false,
         }
     }
 }
@@ -160,10 +167,41 @@ impl HostRegistryState {
     }
 
     pub fn cache_bootstrap_threads(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
+        let prev_by_thread: HashMap<String, Arc<ThreadRow>> = self
+            .cached_threads
+            .get(&iid)
+            .into_iter()
+            .flatten()
+            .map(|row| (row.thread.thread_id.clone(), Arc::clone(row)))
+            .collect();
         let rows: Vec<Arc<ThreadRow>> = listed_threads_from_bootstrap(snap, None)
             .into_iter()
-            .map(|thread| Arc::new(ThreadRow::unloaded_for_host(HostId::Remote(iid), thread)))
+            .map(|thread| {
+                if let Some(prev) = prev_by_thread.get(&thread.thread_id) {
+                    Arc::new(prev.relisted(thread))
+                } else {
+                    Arc::new(ThreadRow::unloaded_for_host(HostId::Remote(iid), thread))
+                }
+            })
             .collect();
+        let active_turns = rows
+            .iter()
+            .filter(|r| {
+                r.rail
+                    .as_ref()
+                    .is_some_and(|m| m.status == sage_ui_model::RailSessionStatus::Working)
+            })
+            .count() as u32;
+        let open_requests = self
+            .workspaces
+            .get(&HostId::Remote(iid))
+            .map(|ws| ws.open_requests.list.len() as u32)
+            .or_else(|| self.cached_summaries.get(&iid).map(|s| s.open_requests))
+            .unwrap_or(0);
+        let prev_active = self
+            .cached_summaries
+            .get(&iid)
+            .map_or(0, |s| s.active_turns);
         self.cached_threads.insert(iid, rows);
         let thread_count = snap
             .projects
@@ -176,8 +214,8 @@ impl HostRegistryState {
             RemoteHostSummaryCache {
                 project_count: snap.projects.len() as u32,
                 thread_count,
-                active_turns: 0,
-                open_requests: 0,
+                active_turns: active_turns.max(prev_active),
+                open_requests,
                 host_name: self.record_for(iid).map(|r| r.display_name.clone()),
             },
         );
@@ -257,6 +295,7 @@ impl WorkbenchState {
             self.hosts.workspaces.take(&target);
             self.remote_browser_leases
                 .retain(|_, lease| lease.host_id != target);
+            crate::browser::clear_remote_host_proxy_ports(iid);
         }
         self.refresh_host_registry();
         self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);

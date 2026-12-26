@@ -67,25 +67,34 @@ impl WorkbenchState {
             cx.notify();
             return;
         };
+        let host_id = self.host_id_for_chat(&chat_id);
         let parent_selection = self.selection_for_chat(&chat_id);
         let rt = self.runtime.clone();
         let source_chat = chat_id.clone();
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move { rt.fork_chat_from_turn(&project_id, &chat_id, &turn_id) })
+                .spawn(
+                    async move { rt.fork_chat_for_host(host_id, &project_id, &chat_id, &turn_id) },
+                )
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.fork_rewind_in_flight.remove(&source_chat);
                 match res {
                     Ok(child_id) => {
                         s.insert_chat_selection(child_id.clone(), parent_selection);
-                        if let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone()) {
+                        if host_id.is_local()
+                            && let Some(pid) = s.active_project.as_ref().map(|p| p.id.clone())
+                        {
                             s.runtime.persist_active_chat_id(&pid, &child_id);
                         }
                         let list = &mut s.async_refresh.threads.list;
                         list.add_side_chat(&source_chat, &child_id);
-                        s.reload_bootstrap_selecting(Some(child_id));
+                        if host_id.is_local() {
+                            s.reload_bootstrap_selecting(Some(child_id));
+                        } else {
+                            s.retry_bootstrap_for_active_host(cx);
+                        }
                         s.push_toast("Forked chat", false);
                     }
                     Err(err) => s.push_toast(err.public_message().to_owned(), true),
@@ -128,6 +137,7 @@ impl WorkbenchState {
         let resends = resend_prompt.is_some();
         let message = (resend_prompt.as_ref().or(rewound_prompt.as_ref()))
             .map(|prompt| prompt.message_id.clone());
+        let host_id = self.host_id_for_chat(&chat_id);
         let rt = self.runtime.clone();
         let pid_bg = project_id.clone();
         let cid_bg = chat_id.clone();
@@ -135,13 +145,28 @@ impl WorkbenchState {
             let res = cx
                 .background_executor()
                 .spawn(async move {
-                    let ran_as = rt.turn_access(&session_id, &turn_id)?;
-                    let pictures = message.map_or(Ok(Vec::new()), |message| {
-                        rt.pictures_sent_with_message(&session_id, &message)
-                    });
-                    let pictures = if resends { Ok(pictures?) } else { pictures };
-                    rt.rewind_chat_to_turn(&pid_bg, &cid_bg, &session_id, &turn_id, restore_files)
-                        .map(|(summary, page)| (summary, page, ran_as, pictures))
+                    let ran_as = if host_id.is_local() {
+                        rt.turn_access(&session_id, &turn_id)?
+                    } else {
+                        None
+                    };
+                    let pictures = if host_id.is_local() {
+                        let pics = message.map_or(Ok(Vec::new()), |message| {
+                            rt.pictures_sent_with_message(&session_id, &message)
+                        });
+                        if resends { Ok(pics?) } else { pics }
+                    } else {
+                        Ok(Vec::new())
+                    };
+                    rt.rewind_chat_for_host(
+                        host_id,
+                        &pid_bg,
+                        &cid_bg,
+                        &session_id,
+                        &turn_id,
+                        restore_files,
+                    )
+                    .map(|(summary, page)| (summary, page, ran_as, pictures))
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {

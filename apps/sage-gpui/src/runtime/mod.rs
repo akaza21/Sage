@@ -9,6 +9,7 @@ mod external_vault;
 mod git;
 mod host_router;
 mod host_router_acp;
+mod host_router_chats;
 mod host_router_repo;
 mod host_router_threads;
 mod host_router_turns;

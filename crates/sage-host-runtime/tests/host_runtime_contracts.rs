@@ -640,7 +640,7 @@ fn dispatch_async_git_delete_editor_rebase_and_terminal_open_contract() {
         };
         assert_eq!(rebased.outcome, "saved");
 
-        let (TerminalOpResponse::Opened { handle, .. }, mut rx) = engine
+        let (TerminalOpResponse::Opened { handle, .. }, mut rx, _attach_guard) = engine
             .open_remote_terminal_with_rx(pid, None, 80, 24, Some("echo sage_fast_pty_ok".into()))
             .await
             .expect("open terminal with rx")

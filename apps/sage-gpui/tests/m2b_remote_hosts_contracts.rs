@@ -92,14 +92,26 @@ fn pure_markdown_links_and_remote_terminal_paths_contract() {
     }
 
     assert_eq!(
-        parse_osc7_remote_path("file://remote-box/home/dev/repo%201", RemoteOsKind::Linux)
+        parse_osc7_remote_path("file:///home/dev/repo%201", RemoteOsKind::Linux)
             .map(|p| p.as_str().to_owned()),
         Some("/home/dev/repo 1".to_owned())
     );
     assert_eq!(
-        parse_osc7_remote_path("file:///C:/Users/dev/work", RemoteOsKind::Windows)
+        parse_osc7_remote_path(
+            "file://localhost/home/dev/Caf%C3%A9%231%25",
+            RemoteOsKind::Linux
+        )
+        .map(|p| p.as_str().to_owned()),
+        Some("/home/dev/Café#1%".to_owned())
+    );
+    assert_eq!(
+        parse_osc7_remote_path("file://otherhost/home/dev/repo", RemoteOsKind::Linux),
+        None
+    );
+    assert_eq!(
+        parse_osc7_remote_path("file:///C:/Users/dev/Caf%C3%A9", RemoteOsKind::Windows)
             .map(|p| p.as_str().to_owned()),
-        Some("C:\\Users\\dev\\work".to_owned())
+        Some("C:\\Users\\dev\\Café".to_owned())
     );
     assert_eq!(
         parse_osc7_remote_path("file://nas/share/dir", RemoteOsKind::Windows),

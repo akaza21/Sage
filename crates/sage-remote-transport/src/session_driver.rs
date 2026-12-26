@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use sage_host_protocol::codec::FramePartAssembler;
+use sage_host_protocol::codec::{CodecError, FramePartAssembler};
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::frame::{ClientCapabilities, PING_TIMEOUT_MS, PROTOCOL_VERSION, WireFrame};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
@@ -12,6 +12,7 @@ use sage_host_protocol::rpc::HostRpcError;
 use tokio::sync::mpsc;
 
 use crate::TransportError;
+use crate::session_reattach::spawn_reattach_active_terminals;
 use crate::session_wire::{
     ActiveSenders, MuxInner, PingCohort, SessionConfig, TransportConnector, WireTransportStream,
     handle_inbound_frame, init_jitter_seed, jittered_backoff, next_jitter_seed,
@@ -279,6 +280,7 @@ async fn drive_active_connection(
         mut data_rx,
     } = channels;
 
+    let inner_writer = Arc::clone(inner);
     let _writer_abort = AbortOnDrop(tokio::spawn(async move {
         loop {
             let frame = tokio::select! {
@@ -288,13 +290,45 @@ async fn drive_active_connection(
                 Some(f) = data_rx.recv() => f,
                 else => break,
             };
-            if writer.write_frame(&frame, allow_48k).await.is_err() {
+            match writer.write_frame(&frame, allow_48k).await {
+                Ok(()) => {}
+                Err(TransportError::Codec(CodecError::FrameTooLarge { len, max_bytes })) => {
+                    if let WireFrame::RpcRequest { req_id, .. } = frame
+                        && let Some(tx) = inner_writer
+                            .in_flight
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(&req_id)
+                    {
+                        let _ = tx.send(Err(HostRpcError::InvalidRequest {
+                            message: format!(
+                                "request frame ({len} bytes) exceeds wire limit ({max_bytes} bytes)"
+                            ),
+                        }));
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }));
+
+    // Read complete frames in a dedicated task so the 100 ms heartbeat tick
+    // never cancels a non-cancel-safe `read_exact` mid-frame.
+    let (inbound_tx, mut inbound_rx) =
+        mpsc::channel::<Result<Option<WireFrame>, TransportError>>(64);
+    let _reader_abort = AbortOnDrop(tokio::spawn(async move {
+        let mut assembler = FramePartAssembler::default();
+        loop {
+            let res = reader.read_frame(&mut assembler).await;
+            let stop = !matches!(&res, Ok(Some(_)));
+            if inbound_tx.send(res).await.is_err() || stop {
                 break;
             }
         }
     }));
 
-    let mut assembler = FramePartAssembler::default();
+    spawn_reattach_active_terminals(inner);
+
     let mut last_rx = Instant::now();
     let mut last_probe = Instant::now();
     let mut wake_deadline: Option<Instant> = None;
@@ -303,14 +337,14 @@ async fn drive_active_connection(
 
     loop {
         tokio::select! {
-            res = reader.read_frame(&mut assembler) => {
-                match res {
-                    Ok(Some(frame)) => {
+            msg = inbound_rx.recv() => {
+                match msg {
+                    Some(Ok(Some(frame))) => {
                         last_rx = Instant::now();
                         wake_deadline = None;
                         handle_inbound_frame(inner, &control_tx, frame);
                     }
-                    Ok(None) | Err(_) => break,
+                    _ => break,
                 }
             }
             _ = inner.wake_notify.notified() => {

@@ -107,7 +107,14 @@ pub(super) async fn pump_remote_output(
                 }
             }
             Ok(TerminalStreamEvent::Ended) | Err(broadcast::error::RecvError::Closed) => break,
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                let notice = format!(
+                    "\r\n\x1b[2m[terminal output lagged; {skipped} chunks omitted]\x1b[0m\r\n"
+                );
+                if output.send(notice.into_bytes()).await.is_err() {
+                    break;
+                }
+            }
         }
     }
 }

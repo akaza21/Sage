@@ -42,6 +42,7 @@ mod harness_discovery;
 mod live_config;
 mod local_engine_helpers;
 mod project_ops_extra;
+mod pty_manager;
 mod quota_ops;
 mod remote_browser_bridge;
 mod staged_uploads;
@@ -61,6 +62,7 @@ pub use git_worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 pub use harness_discovery::{HarnessSignInAction, VerifiedHarnessBinary};
 pub use harness_ops::SlashCommandEntry;
 pub use local_engine::{HostEngineError, LocalHostEngine, Picture};
+pub use pty_manager::PtyAttachmentGuard;
 pub use remote_host_host::{HeadlessAcpHost, validate_external_url};
 pub use workspace_extra::{FileQuery, ReplaceReport, ReplacedFile, SearchHit, next_file_search};
 pub use workspace_ops::{

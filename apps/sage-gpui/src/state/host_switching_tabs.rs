@@ -7,6 +7,28 @@ use sage_host_protocol::rpc::BrowserTabSyncEvent;
 
 use crate::state::WorkbenchState;
 
+const MAX_EXTERNAL_URL_BYTES: usize = 2048;
+
+pub fn validate_desktop_external_url(raw: &str) -> Result<String, &'static str> {
+    if raw.len() > MAX_EXTERNAL_URL_BYTES || raw.chars().any(char::is_control) || raw.contains('\\')
+    {
+        return Err("Blocked unsafe external URL from host.");
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Empty external URL.");
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| "Malformed external URL.")?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.host_str().is_none()
+    {
+        return Err("Only http:// and https:// URLs without credentials are allowed.");
+    }
+    Ok(parsed.to_string())
+}
+
 impl WorkbenchState {
     pub fn remote_browser_lease_host(&self, tab_id: u64) -> Option<HostId> {
         self.remote_browser_leases.get(&tab_id).map(|l| l.host_id)
@@ -63,5 +85,41 @@ impl WorkbenchState {
                 .send_browser_tab_sync(host_id, project_id, chat_id, event)
                 .await;
         });
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "background host draft send handoff"
+    )]
+    pub(in crate::state) fn finish_background_host_draft(
+        &mut self,
+        host_id: HostId,
+        project_id: String,
+        chat_id: String,
+        snap: sage_domain::project::BootstrapSnapshot,
+        page: Option<sage_acp_store::AcpChatPage>,
+        pending_snap: Option<super::super::PendingSendSnapshot>,
+        pending_turn: Option<super::super::PendingSendTurn>,
+        mut req: crate::runtime::SendPromptRequest,
+        intent_id: Option<sage_acp_protocol::contract::ClientIntentId>,
+    ) {
+        let ws = self.hosts.workspaces.entry_mut(host_id);
+        ws.projects = snap.projects;
+        ws.unscoped_chats = snap.unscoped_chats;
+        if let Some(page) = page {
+            let mut cache = sage_ui_model::ChatViewModelCache::new();
+            let view = cache.apply_page(&page).clone();
+            ws.chat_pages.insert(
+                chat_id.clone(),
+                super::super::LoadedChat { page, cache, view },
+            );
+        }
+        if let (Some(snap), Some(turn)) = (pending_snap, pending_turn) {
+            self.insert_pending_send(chat_id.clone(), snap, turn);
+            self.mark_sending(&chat_id, None);
+        }
+        req.project_id = project_id;
+        req.chat_id = chat_id;
+        self.send_when_marked_on_host(host_id, req, intent_id);
     }
 }

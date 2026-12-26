@@ -26,10 +26,11 @@ use uuid::Uuid;
 
 use crate::engine_state_types::{
     ActiveSends, BoundedIntentLedger, BoundedPermissionLedger, HostRunMode, QuotaProbeQueue,
-    RunningClones, TerminalStreamEvent, TerminalStreamManager,
+    RunningClones, TerminalStreamEvent,
 };
 use crate::event_sink::OpenRequestWatch;
 use crate::local_engine_helpers::{BackgroundTokioRuntime, SentOriginals};
+use crate::pty_manager::TerminalStreamManager;
 use crate::staged_uploads::StagedUploadRegistry;
 
 pub use crate::local_engine_helpers::{HostEngineError, Picture, map_app_error};

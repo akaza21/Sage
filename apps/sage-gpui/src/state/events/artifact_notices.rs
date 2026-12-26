@@ -11,7 +11,7 @@ impl WorkbenchState {
         self.overview_artifacts.unsaved.of_chat(chat_id)
     }
 
-    pub(super) fn is_writing_in_hidden_chat(&self, event: &BackendEvent) -> bool {
+    pub(in crate::state) fn is_writing_in_hidden_chat(&self, event: &BackendEvent) -> bool {
         matches!(event, BackendEvent::ArtifactsNotice(notice)
             if matches!(notice.change, ArtifactChange::Writing(_))
                 && self.active_chat_id.as_deref() != Some(&notice.chat_id))

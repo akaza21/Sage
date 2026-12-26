@@ -30,6 +30,7 @@ const CHIP: &str = "chip:";
 const QUEUED: &str = "queued:";
 const SENDING: &str = "sending";
 const TARGET: &str = "target";
+const HOST: &str = "host";
 const COMMIT_MESSAGE: &str = "commit:";
 const UNKNOWN: u64 = 0;
 const TOO_LARGE: &str =
@@ -205,10 +206,28 @@ impl WorkbenchState {
     }
 
     pub(super) fn send_when_marked(&mut self, request: SendPromptRequest) {
-        self.queue_unsent_changes();
         let host_id = self.host_id_for_chat(&request.chat_id);
-        self.runtime
-            .send_prompt_for_host(host_id, request, self.write_waiting());
+        self.send_when_marked_on_host(host_id, request, None);
+    }
+
+    pub(super) fn send_when_marked_on_host(
+        &mut self,
+        host_id: sage_host_protocol::id::HostId,
+        request: SendPromptRequest,
+        explicit_intent: Option<sage_acp_protocol::contract::ClientIntentId>,
+    ) {
+        self.queue_unsent_changes();
+        let intent = explicit_intent.or_else(|| {
+            self.pending_send_turns.get(&request.chat_id).and_then(|t| {
+                sage_acp_protocol::contract::ClientIntentId::parse(&t.client_intent_id).ok()
+            })
+        });
+        self.runtime.send_prompt_for_host_with_intent(
+            host_id,
+            request,
+            intent,
+            self.write_waiting(),
+        );
     }
 
     fn saved_chat(&self, chat_key: &str) -> String {
@@ -374,7 +393,18 @@ impl WorkbenchState {
             if parts.len() > first
                 && let Some(target) = target
             {
-                parts.push(((saved_chat, TARGET.to_owned()), Part::Text(target.into())));
+                parts.push((
+                    (saved_chat.clone(), TARGET.to_owned()),
+                    Part::Text(target.into()),
+                ));
+            }
+            if parts.len() > first
+                && let sage_host_protocol::id::HostId::Remote(iid) = self.host_id_for_chat(chat)
+            {
+                parts.push((
+                    (saved_chat, HOST.to_owned()),
+                    Part::Text(iid.to_string().into()),
+                ));
             }
         }
         parts

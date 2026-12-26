@@ -73,10 +73,11 @@ fn instance_mutex_name(profile_dir: &Path) -> String {
 }
 
 /// Keeps the per-profile OS single-instance lock alive until the process exits.
+/// Holds the shared `sage-instance.lock` file lock on every platform so the desktop
+/// app and `sage-host` daemon never open the same profile databases concurrently.
 pub struct SingleInstanceGuard {
     #[cfg(windows)]
     handle: Option<isize>,
-    #[cfg(not(windows))]
     lock_file: Option<std::fs::File>,
 }
 
@@ -85,30 +86,23 @@ impl SingleInstanceGuard {
         Self {
             #[cfg(windows)]
             handle: None,
-            #[cfg(not(windows))]
             lock_file: None,
         }
     }
 }
 
-#[cfg(windows)]
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
+        if let Some(file) = self.lock_file.take() {
+            let _ = file.unlock();
+        }
+        #[cfg(windows)]
         if let Some(raw) = self.handle.take() {
             use windows::Win32::Foundation::{CloseHandle, HANDLE};
             // SAFETY: `raw` was returned by `CreateMutexW` and is closed at most once on Drop.
             unsafe {
                 let _ = CloseHandle(HANDLE(raw as _));
             }
-        }
-    }
-}
-
-#[cfg(not(windows))]
-impl Drop for SingleInstanceGuard {
-    fn drop(&mut self) {
-        if let Some(file) = self.lock_file.take() {
-            let _ = file.unlock();
         }
     }
 }
@@ -201,7 +195,32 @@ fn open_lock_file(profile_dir: &Path) -> Result<std::fs::File, &'static str> {
 }
 
 #[cfg(windows)]
+fn open_lock_file_windows(profile_dir: &Path) -> Result<std::fs::File, &'static str> {
+    use std::fs::{self, OpenOptions};
+
+    fs::create_dir_all(profile_dir)
+        .map_err(|_| "could not prepare profile directory for single-instance lock")?;
+    let lock_path = profile_dir.join("sage-instance.lock");
+    if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err("refusing symlinked single-instance lockfile");
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|_| "could not open single-instance lockfile")?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return Err("single-instance lock path is not a regular file");
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
 fn acquire_or_activate_windows(profile_dir: &Path) -> SingleInstanceStatus {
+    use std::fs::TryLockError;
+    use std::io::Write as _;
     use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::{
@@ -225,9 +244,39 @@ fn acquire_or_activate_windows(profile_dir: &Path) -> SingleInstanceStatus {
         };
         // SAFETY: `GetLastError` reads the calling thread's error slot set by `CreateMutexW`.
         if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
-            return SingleInstanceStatus::Acquired(SingleInstanceGuard {
-                handle: Some(handle.0 as isize),
-            });
+            match open_lock_file_windows(profile_dir) {
+                Ok(file) => match file.try_lock() {
+                    Ok(()) => {
+                        return SingleInstanceStatus::Acquired(SingleInstanceGuard {
+                            handle: Some(handle.0 as isize),
+                            lock_file: Some(file),
+                        });
+                    }
+                    Err(TryLockError::WouldBlock) => {
+                        // SAFETY: release mutex while waiting for daemon holding `sage-instance.lock`.
+                        unsafe {
+                            let _ = CloseHandle(handle);
+                        }
+                        let _ = std::io::stderr().write_all(
+                            b"Sage daemon (sage-host) is currently using this profile.\n",
+                        );
+                        std::thread::sleep(Duration::from_millis(50));
+                        continue;
+                    }
+                    Err(TryLockError::Error(_)) => {
+                        return SingleInstanceStatus::Acquired(SingleInstanceGuard {
+                            handle: Some(handle.0 as isize),
+                            lock_file: None,
+                        });
+                    }
+                },
+                Err(_) => {
+                    return SingleInstanceStatus::Acquired(SingleInstanceGuard {
+                        handle: Some(handle.0 as isize),
+                        lock_file: None,
+                    });
+                }
+            }
         }
         // SAFETY: `handle` is open and closed once; both buffers are NUL-terminated UTF-16.
         let found = unsafe {

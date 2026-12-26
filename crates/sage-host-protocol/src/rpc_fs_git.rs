@@ -346,6 +346,11 @@ pub enum TerminalOpRequest {
         cols: u16,
         rows: u16,
     },
+    Attach {
+        handle: u64,
+        #[serde(default)]
+        last_stream_seq: u64,
+    },
     Close {
         handle: u64,
     },
@@ -357,6 +362,10 @@ pub enum TerminalOpResponse {
     Opened {
         handle: u64,
         cwd: Option<RemotePath>,
+    },
+    Attached {
+        latest_stream_seq: u64,
+        gap: bool,
     },
     Ack,
 }

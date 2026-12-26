@@ -187,11 +187,20 @@ impl WorkbenchState {
             Default::default()
         };
         let access_mode = read_persisted
-            .then(|| self.persisted_access_mode_for(Ok(meta.session.as_ref()), bid, chat_id))
+            .then(|| {
+                self.persisted_access_mode_for(
+                    meta.session.as_ref().map(Option::as_ref),
+                    bid,
+                    chat_id,
+                )
+            })
             .flatten();
         let (model_id, effort) = super::selection::model_and_effort(
             meta.restored_config.as_ref(),
-            meta.session.and_then(|session| session.model_id),
+            meta.session
+                .ok()
+                .flatten()
+                .and_then(|session| session.model_id),
         );
         Some(super::ChatComposerSelection {
             harness_id: Some(hid),

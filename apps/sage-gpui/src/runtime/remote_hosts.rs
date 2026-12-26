@@ -284,6 +284,8 @@ impl BackendRuntime {
             lock(&self.inner.remote_hosts.by_instance).remove(&entry.instance_id);
             lock(&self.inner.remote_hosts.root_paths_cache)
                 .retain(|(iid, _), _| *iid != entry.instance_id);
+            lock(&self.inner.remote_hosts.repo_snapshots)
+                .retain(|(iid, _), _| *iid != entry.instance_id);
             if let Some(abort) = lock(&entry.event_bridge).take() {
                 abort.abort();
             }

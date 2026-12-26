@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_host_protocol::event::HostEvent;
@@ -19,6 +19,7 @@ use tokio::sync::{Notify, broadcast};
 
 use crate::engine_state_types::{STREAM_CHUNK_BYTES, TerminalStreamEvent};
 use crate::local_engine::LocalHostEngine;
+use crate::pty_manager::PtyReplayRing;
 
 pub(crate) const HOME_TERMINAL_PROJECT_ID: &str = "__home__";
 const HOME_TERMINAL_ROOT_ID: &str = "sage-home-root";
@@ -84,6 +85,7 @@ pub(crate) fn spawn_pty_pump(
     credit_notify: Arc<Notify>,
     closed: Arc<AtomicBool>,
     stream_tx: broadcast::Sender<TerminalStreamEvent>,
+    replay: Arc<Mutex<PtyReplayRing>>,
 ) {
     engine.tokio_handle().spawn(async move {
         let mut cursor = 0_u64;
@@ -129,6 +131,10 @@ pub(crate) fn spawn_pty_pump(
                         credit.fetch_sub(take as u64, Ordering::AcqRel);
                         stream_seq += 1;
                         let chunk = page.bytes[offset..offset + take].to_vec();
+                        replay
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push(stream_seq, chunk.clone());
                         let _ = stream_tx.send(TerminalStreamEvent::Data { stream_seq, chunk });
                         offset += take;
                     }

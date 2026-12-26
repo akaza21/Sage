@@ -1,14 +1,12 @@
 //! Leaf state containers and protocol/mode enums shared across `sage-host-runtime`.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use sage_acp_service::QuotaProbeTrigger;
 use sage_host_protocol::id::RemoteServerKind;
 use sage_host_protocol::rpc::{HostRpcError, WirePermissionDecision};
-use sage_terminal::{TerminalAuthority, TerminalHandle, TerminalScope};
-use tokio::sync::{Notify, broadcast};
 use tokio::task::{AbortHandle, JoinHandle};
 
 pub(crate) const MAX_TRACKED_SENDS: usize = 32;
@@ -215,73 +213,5 @@ impl QuotaProbeQueue {
         self.pending_manual = false;
         self.pending_background = false;
         self.pending_on_demand.clear();
-    }
-}
-
-pub(crate) struct RemotePtyEntry {
-    pub(crate) scope: TerminalScope,
-    pub(crate) handle: TerminalHandle,
-    pub(crate) authority: Arc<dyn TerminalAuthority + Send + Sync>,
-    pub(crate) credit: Arc<AtomicU64>,
-    pub(crate) credit_notify: Arc<Notify>,
-    pub(crate) closed: Arc<AtomicBool>,
-    pub(crate) stream_tx: broadcast::Sender<TerminalStreamEvent>,
-    pub(crate) initial_rx: Mutex<Option<broadcast::Receiver<TerminalStreamEvent>>>,
-}
-
-#[derive(Default)]
-pub(crate) struct TerminalStreamManager {
-    pub(crate) next_id: AtomicU64,
-    pub(crate) sessions: Mutex<HashMap<u64, RemotePtyEntry>>,
-}
-
-impl TerminalStreamManager {
-    pub(crate) fn subscribe(
-        &self,
-        handle: u64,
-    ) -> Option<broadcast::Receiver<TerminalStreamEvent>> {
-        let guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = guard.get(&handle)?;
-        let initial = entry
-            .initial_rx
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        Some(initial.unwrap_or_else(|| entry.stream_tx.subscribe()))
-    }
-
-    pub(crate) fn add_credit(&self, handle: u64, add_bytes: u32) -> Result<(), HostRpcError> {
-        let guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = guard.get(&handle).ok_or_else(|| HostRpcError::NotFound {
-            message: format!("unknown terminal handle {handle}"),
-        })?;
-        let mut cur = entry.credit.load(Ordering::Acquire);
-        loop {
-            let next = cur
-                .saturating_add(u64::from(add_bytes))
-                .min(MAX_CREDIT_BYTES);
-            match entry
-                .credit
-                .compare_exchange(cur, next, Ordering::AcqRel, Ordering::Acquire)
-            {
-                Ok(_) => break,
-                Err(actual) => cur = actual,
-            }
-        }
-        entry.credit_notify.notify_one();
-        Ok(())
-    }
-
-    pub(crate) fn active_count(&self) -> u32 {
-        let guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        u32::try_from(guard.len()).unwrap_or(u32::MAX)
-    }
-
-    pub(crate) fn clear_all(&self) {
-        let mut guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        for (_, entry) in guard.drain() {
-            entry.closed.store(true, Ordering::Release);
-            entry.credit_notify.notify_waiters();
-        }
     }
 }

@@ -9,6 +9,7 @@ use sage_host_protocol::frame::{MAX_IN_FLIGHT_RPCS, RpcLane, WireFrame};
 use sage_host_protocol::rpc::{
     HostRequest, HostResponse, HostRpcError, TerminalOpRequest, TerminalOpResponse,
 };
+use sage_host_runtime::PtyAttachmentGuard;
 use sage_host_runtime::backend::TerminalStreamEvent;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::AbortHandle;
@@ -16,10 +17,18 @@ use tokio::task::AbortHandle;
 use crate::daemon_queue::DaemonState;
 use crate::daemon_tunnels::{ClientTunnels, PendingTunnelRead};
 
-pub(crate) type InFlightRpcs = Arc<std::sync::Mutex<HashMap<u64, (u64, AbortHandle)>>>;
+pub(crate) type InFlightRpcs = Arc<std::sync::Mutex<HashMap<u64, (u64, bool, AbortHandle)>>>;
+
+struct PendingTerminalForward {
+    handle: u64,
+    missed: Vec<(u64, Vec<u8>)>,
+    gap: bool,
+    rx: broadcast::Receiver<TerminalStreamEvent>,
+    guard: PtyAttachmentGuard,
+}
 
 enum PostResponseStream {
-    Terminal(u64, broadcast::Receiver<TerminalStreamEvent>),
+    Terminal(PendingTerminalForward),
     Tunnel(PendingTunnelRead),
 }
 
@@ -40,7 +49,7 @@ impl RpcSlotGuard {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if map
                 .get(&self.req_id)
-                .is_some_and(|(seq, _)| *seq == self.task_seq)
+                .is_some_and(|(seq, _, _)| *seq == self.task_seq)
             {
                 map.remove(&self.req_id);
             }
@@ -92,6 +101,12 @@ pub(crate) async fn dispatch_rpc_request(
             let target_tx = lane_sender(lane, control_tx, reply_tx, data_tx).clone();
             let data_tx_c = data_tx.clone();
             let in_flight_c = Arc::clone(in_flight);
+            let cancel_on_disconnect = !matches!(
+                payload,
+                HostRequest::SendPrompt { .. }
+                    | HostRequest::SteerTurn { .. }
+                    | HostRequest::ResolvePermission { .. }
+            );
             let join = tokio::spawn(async move {
                 let mut slot_guard = RpcSlotGuard {
                     in_flight: in_flight_c,
@@ -107,14 +122,17 @@ pub(crate) async fn dispatch_rpc_request(
                     .send(WireFrame::RpcResponse { req_id, result })
                     .await;
                 match post_stream {
-                    Some(PostResponseStream::Terminal(handle, term_rx)) => {
-                        tokio::spawn(forward_terminal_stream(handle, term_rx, data_tx_c));
+                    Some(PostResponseStream::Terminal(pending)) => {
+                        tokio::spawn(forward_terminal_stream(state_c, pending, data_tx_c));
                     }
                     Some(PostResponseStream::Tunnel(pending)) => pending.start(),
                     None => {}
                 }
             });
-            map.insert(req_id, (task_seq, join.abort_handle()));
+            map.insert(
+                req_id,
+                (task_seq, cancel_on_disconnect, join.abort_handle()),
+            );
             None
         }
     };
@@ -130,7 +148,7 @@ pub(crate) async fn dispatch_rpc_request(
 }
 
 pub(crate) fn cancel_rpc_request(in_flight: &InFlightRpcs, req_id: u64) {
-    if let Some((_, abort)) = in_flight
+    if let Some((_, _, abort)) = in_flight
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&req_id)
@@ -143,8 +161,10 @@ pub(crate) fn cancel_all_rpcs(in_flight: &InFlightRpcs) {
     let mut map = in_flight
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for (_, (_, abort)) in map.drain() {
-        abort.abort();
+    for (_, (_, cancel_on_disconnect, abort)) in map.drain() {
+        if cancel_on_disconnect {
+            abort.abort();
+        }
     }
 }
 
@@ -162,13 +182,49 @@ fn lane_sender<'a>(
 }
 
 async fn forward_terminal_stream(
-    handle: u64,
-    mut term_rx: broadcast::Receiver<TerminalStreamEvent>,
+    state: Arc<DaemonState>,
+    mut pending: PendingTerminalForward,
     term_tx: mpsc::Sender<WireFrame>,
 ) {
+    let _attach_guard = pending.guard;
+    let handle = pending.handle;
+    let mut last_sent_seq = 0_u64;
+    if pending.gap {
+        let notice =
+            b"\r\n\x1b[2m[terminal reconnected; earlier output omitted]\x1b[0m\r\n".to_vec();
+        if term_tx
+            .send(WireFrame::TerminalData {
+                handle,
+                stream_seq: 0,
+                chunk: notice,
+            })
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+    for (stream_seq, chunk) in pending.missed {
+        last_sent_seq = last_sent_seq.max(stream_seq);
+        if term_tx
+            .send(WireFrame::TerminalData {
+                handle,
+                stream_seq,
+                chunk,
+            })
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
     loop {
-        match term_rx.recv().await {
+        match pending.rx.recv().await {
             Ok(TerminalStreamEvent::Data { stream_seq, chunk }) => {
+                if stream_seq <= last_sent_seq {
+                    continue;
+                }
+                last_sent_seq = stream_seq;
                 if term_tx
                     .send(WireFrame::TerminalData {
                         handle,
@@ -183,7 +239,37 @@ async fn forward_terminal_stream(
             }
             Ok(TerminalStreamEvent::Ended) => break,
             Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                tracing::warn!(handle, skipped, "PTY broadcast lagged; continuing stream");
+                tracing::warn!(handle, skipped, "PTY broadcast lagged; resyncing tail");
+                let notice = format!(
+                    "\r\n\x1b[2m[terminal output lagged; {skipped} chunks omitted — redrawing recent output]\x1b[0m\r\n"
+                );
+                if term_tx
+                    .send(WireFrame::TerminalData {
+                        handle,
+                        stream_seq: last_sent_seq,
+                        chunk: notice.into_bytes(),
+                    })
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                if let Some((snap_seq, snap_chunk)) =
+                    state.engine.snapshot_remote_terminal_tail(handle)
+                {
+                    last_sent_seq = last_sent_seq.max(snap_seq);
+                    if term_tx
+                        .send(WireFrame::TerminalData {
+                            handle,
+                            stream_seq: snap_seq,
+                            chunk: snap_chunk,
+                        })
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
             }
             Err(broadcast::error::RecvError::Closed) => break,
         }
@@ -212,15 +298,40 @@ async fn execute_daemon_rpc(
             .open_remote_terminal_with_rx(project_id, cwd, cols, rows, initial_command)
             .await
         {
-            Ok((resp, rx)) => {
+            Ok((resp, rx, guard)) => {
                 let initial = match &resp {
                     TerminalOpResponse::Opened { handle, .. } => {
-                        Some(PostResponseStream::Terminal(*handle, rx))
+                        Some(PostResponseStream::Terminal(PendingTerminalForward {
+                            handle: *handle,
+                            missed: Vec::new(),
+                            gap: false,
+                            rx,
+                            guard,
+                        }))
                     }
                     _ => None,
                 };
                 (Ok(HostResponse::TerminalOp(resp)), initial)
             }
+            Err(err) => (Err(err), None),
+        },
+        HostRequest::TerminalOp(TerminalOpRequest::Attach {
+            handle,
+            last_stream_seq,
+        }) => match state
+            .engine
+            .attach_remote_terminal_with_rx(handle, last_stream_seq)
+        {
+            Ok((resp, missed, gap, rx, guard)) => (
+                Ok(HostResponse::TerminalOp(resp)),
+                Some(PostResponseStream::Terminal(PendingTerminalForward {
+                    handle,
+                    missed,
+                    gap,
+                    rx,
+                    guard,
+                })),
+            ),
             Err(err) => (Err(err), None),
         },
         HostRequest::OpenTunnel {

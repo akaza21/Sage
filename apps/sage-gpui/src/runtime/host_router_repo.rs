@@ -22,14 +22,14 @@ impl BackendRuntime {
     }
 
     pub fn refresh_repo_state(&self, host_id: HostId, project_id: &str, reason: RefreshReason) {
-        if host_id.is_local() {
+        let HostId::Remote(iid) = host_id else {
             self.inner.engine.repo_state().refresh(project_id, reason);
             return;
-        }
+        };
         let rt = self.clone();
         let pid = project_id.to_owned();
         self.tokio_handle().spawn(async move {
-            if let Ok(HostResponse::GitOp(GitOpResponse::Status(_))) = rt
+            if let Ok(HostResponse::GitOp(GitOpResponse::Status(status))) = rt
                 .call_host(
                     host_id,
                     HostRequest::GitOp(GitOpRequest::Status {
@@ -38,6 +38,21 @@ impl BackendRuntime {
                 )
                 .await
             {
+                {
+                    let mut cache =
+                        super::remote_hosts::transport::lock(&rt.inner.remote_hosts.repo_snapshots);
+                    let next_gen = cache
+                        .get(&(iid, pid.clone()))
+                        .map_or(1, |s| s.generation.saturating_add(1));
+                    cache.insert(
+                        (iid, pid.clone()),
+                        Arc::new(ProjectRepoSnapshot::from_status(
+                            pid.clone(),
+                            next_gen,
+                            status,
+                        )),
+                    );
+                }
                 rt.emit_host_event(HostEventEnvelope {
                     host_id,
                     event: HostEvent::RepoStateChanged {
@@ -54,6 +69,8 @@ impl BackendRuntime {
                 .engine
                 .repo_state()
                 .refresh_if_changed(project_id);
+        } else {
+            self.refresh_repo_state(host_id, project_id, RefreshReason::ProjectActivated);
         }
     }
 
@@ -67,6 +84,8 @@ impl BackendRuntime {
             let repo_state = self.inner.engine.repo_state();
             repo_state.refresh_git_on_file_changes(refresh_on_file_changes);
             repo_state.watch_project(project_id);
+        } else if let Some(pid) = project_id {
+            self.refresh_repo_state(host_id, pid, RefreshReason::ProjectActivated);
         }
     }
 
@@ -77,7 +96,11 @@ impl BackendRuntime {
     ) -> Option<Arc<ProjectRepoSnapshot>> {
         match host_id {
             HostId::Local => self.inner.engine.repo_state().snapshot(project_id),
-            HostId::Remote(_) => None,
+            HostId::Remote(iid) => {
+                super::remote_hosts::transport::lock(&self.inner.remote_hosts.repo_snapshots)
+                    .get(&(iid, project_id.to_owned()))
+                    .cloned()
+            }
         }
     }
 

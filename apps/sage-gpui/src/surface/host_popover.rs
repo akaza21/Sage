@@ -1,5 +1,8 @@
 //! Shared Surface host-switcher helpers, status badges, and anchored popover card.
 
+#[path = "host_popover_row.rs"]
+mod row;
+
 use std::rc::Rc;
 
 use gpui::{
@@ -7,10 +10,12 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::HostConnectionState;
+
+use self::row::{host_row, os_hint};
 
 use crate::popover::{
     PopoverDismissRegistry, popover_menu_row_shell, popover_surface, render_anchored_popover,
@@ -147,39 +152,41 @@ pub(in crate::surface) fn host_status_dot_color(
     host_id: &HostId,
     palette: &SagePalette,
 ) -> Hsla {
-    match host_id {
-        HostId::Local => palette.success,
-        HostId::Remote(_) => match state.host_connection_state(host_id) {
-            Some(HostConnectionState::Connected { .. }) => palette.success,
-            Some(
-                HostConnectionState::Connecting { .. }
-                | HostConnectionState::Bootstrapping { .. }
-                | HostConnectionState::Authenticating
-                | HostConnectionState::Reconnecting { .. },
-            ) => palette.warning,
-            Some(HostConnectionState::Failed { .. }) => palette.danger,
-            Some(HostConnectionState::Disconnected) | None => palette.text_dim,
-        },
+    use HostConnectionState as S;
+    if host_id.is_local() {
+        return palette.success;
+    }
+    match state.host_connection_state(host_id) {
+        Some(S::Connected { .. }) => palette.success,
+        Some(
+            S::Connecting { .. }
+            | S::Bootstrapping { .. }
+            | S::Authenticating
+            | S::Reconnecting { .. },
+        ) => palette.warning,
+        Some(S::Failed { .. }) => palette.danger,
+        Some(S::Disconnected) | None => palette.text_dim,
     }
 }
 
 pub(in crate::surface) fn host_status_label(state: &WorkbenchState, host_id: &HostId) -> String {
-    match host_id {
-        HostId::Local => "This computer".to_owned(),
-        HostId::Remote(_) => match state.host_connection_state(host_id) {
-            Some(HostConnectionState::Connected {
-                rtt_ms: Some(ms), ..
-            }) => format!("Connected · {ms} ms"),
-            Some(HostConnectionState::Connected { rtt_ms: None, .. }) => "Connected".to_owned(),
-            Some(
-                HostConnectionState::Connecting { .. }
-                | HostConnectionState::Bootstrapping { .. }
-                | HostConnectionState::Authenticating
-                | HostConnectionState::Reconnecting { .. },
-            ) => "Connecting…".to_owned(),
-            Some(HostConnectionState::Failed { .. }) => "Error · cached".to_owned(),
-            Some(HostConnectionState::Disconnected) | None => "Offline · cached".to_owned(),
-        },
+    use HostConnectionState as S;
+    if host_id.is_local() {
+        return "This computer".to_owned();
+    }
+    match state.host_connection_state(host_id) {
+        Some(S::Connected {
+            rtt_ms: Some(ms), ..
+        }) => format!("Connected · {ms} ms"),
+        Some(S::Connected { rtt_ms: None, .. }) => "Connected".to_owned(),
+        Some(
+            S::Connecting { .. }
+            | S::Bootstrapping { .. }
+            | S::Authenticating
+            | S::Reconnecting { .. },
+        ) => "Connecting…".to_owned(),
+        Some(S::Failed { .. }) => "Error · cached".to_owned(),
+        Some(S::Disconnected) | None => "Offline · cached".to_owned(),
     }
 }
 
@@ -205,32 +212,29 @@ pub(in crate::surface) fn render_host_switcher_card(
         .hosts
         .records
         .iter()
-        .map(|rec| {
-            if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
+        .map(|rec| match HostInstanceId::parse(&rec.host_id) {
+            Ok(iid) => {
                 let hid = HostId::Remote(iid);
                 let sub = format!(
                     "{} · {}",
-                    rec.display_name_hint(),
+                    os_hint(rec.os_kind),
                     host_status_label(snap, &hid)
                 );
-                let dot = host_status_dot_color(snap, &hid, palette);
                 (
                     Some(hid),
                     rec.host_id.clone(),
                     rec.display_name.clone(),
                     sub,
-                    dot,
-                )
-            } else {
-                let sub = "Pending · click to connect".to_owned();
-                (
-                    None,
-                    rec.host_id.clone(),
-                    rec.display_name.clone(),
-                    sub,
-                    palette.text_dim,
+                    host_status_dot_color(snap, &hid, palette),
                 )
             }
+            Err(_) => (
+                None,
+                rec.host_id.clone(),
+                rec.display_name.clone(),
+                "Pending · click to connect".into(),
+                palette.text_dim,
+            ),
         })
         .collect();
 
@@ -297,124 +301,66 @@ pub(in crate::surface) fn render_host_switcher_card(
 
     let add_id = format!("{id_prefix}-add-host");
     let mgr_id = format!("{id_prefix}-manage-hosts");
-    let (add_sel, mgr_sel) = (add_id.clone(), mgr_id.clone());
+    let ren_id = format!("{id_prefix}-rename-computer");
+    let (add_sel, mgr_sel, ren_sel) = (add_id.clone(), mgr_id.clone(), ren_id.clone());
     let (st_add, close_add) = (state.clone(), on_close.clone());
-    let (st_mgr, close_mgr) = (state.clone(), on_close);
+    let (st_mgr, close_mgr) = (state.clone(), on_close.clone());
+    let (st_ren, close_ren) = (state.clone(), on_close);
+    let menu_item = |id: String, sel: String, icon: Icon, label: &'static str, p: &SagePalette| {
+        popover_menu_row_shell(SharedString::from(id), p)
+            .debug_selector(move || sel.clone())
+            .child(icon.size(px(13.0)).text_color(p.text_muted))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.0))
+                    .text_color(p.text_body)
+                    .child(label),
+            )
+    };
     card.child(crate::ui::menu_separator(palette))
         .child(
-            popover_menu_row_shell(SharedString::from(add_id), palette)
-                .debug_selector(move || add_sel.clone())
-                .on_click(move |_, _, cx| {
-                    close_add(cx);
-                    st_add.update(cx, |s, cx| s.open_add_remote_host_settings(cx));
-                })
-                .child(
-                    Icon::new(IconName::Plus)
-                        .size(px(13.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_body)
-                        .child("Add new host…"),
-                ),
+            menu_item(
+                ren_id,
+                ren_sel,
+                Icon::new(AssetIcon::Pencil),
+                "Rename this computer…",
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                close_ren(cx);
+                st_ren.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::Appearance, cx)
+                });
+            }),
         )
         .child(
-            popover_menu_row_shell(SharedString::from(mgr_id), palette)
-                .debug_selector(move || mgr_sel.clone())
-                .on_click(move |_, _, cx| {
-                    close_mgr(cx);
-                    st_mgr.update(cx, |s, cx| {
-                        s.open_settings_section(SettingsSection::RemoteHosts, cx);
-                    });
-                })
-                .child(
-                    Icon::new(IconName::Settings)
-                        .size(px(13.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_body)
-                        .child("Manage hosts…"),
-                ),
+            menu_item(
+                add_id,
+                add_sel,
+                Icon::new(IconName::Plus),
+                "Add new host…",
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                close_add(cx);
+                st_add.update(cx, |s, cx| s.open_add_remote_host_settings(cx));
+            }),
+        )
+        .child(
+            menu_item(
+                mgr_id,
+                mgr_sel,
+                Icon::new(IconName::Settings),
+                "Manage hosts…",
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                close_mgr(cx);
+                st_mgr.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::RemoteHosts, cx)
+                });
+            }),
         )
         .into_any_element()
-}
-
-fn host_row(
-    id: String,
-    icon: AssetIcon,
-    dot_color: Hsla,
-    name: String,
-    sub: String,
-    selected: bool,
-    palette: &SagePalette,
-) -> gpui::Stateful<gpui::Div> {
-    let sel = id.clone();
-    popover_menu_row_shell(SharedString::from(id), palette)
-        .debug_selector(move || sel.clone())
-        .h(px(38.0))
-        .when(selected, |row| row.bg(palette.row_selected))
-        .child(Icon::new(icon).size(px(14.0)).text_color(if selected {
-            palette.text_primary
-        } else {
-            palette.text_muted
-        }))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .items_center()
-                        .child(host_status_dot(dot_color))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.0))
-                                .font_weight(if selected {
-                                    FontWeight::MEDIUM
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(palette.text_primary)
-                                .child(name),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(palette.text_dim)
-                        .truncate()
-                        .child(sub),
-                ),
-        )
-        .when(selected, |row| {
-            row.child(
-                Icon::new(IconName::Check)
-                    .size(px(13.0))
-                    .text_color(palette.accent),
-            )
-        })
-}
-
-trait RemoteRecordHint {
-    fn display_name_hint(&self) -> &'static str;
-}
-
-impl RemoteRecordHint for sage_workbench_store::RemoteHostRecord {
-    fn display_name_hint(&self) -> &'static str {
-        match self.os_kind {
-            Some(sage_workbench_store::RemoteHostOsKind::MacOs) => "macOS",
-            Some(sage_workbench_store::RemoteHostOsKind::Windows) => "Windows",
-            _ => "Linux",
-        }
-    }
 }

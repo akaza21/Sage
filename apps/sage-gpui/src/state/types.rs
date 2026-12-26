@@ -427,11 +427,15 @@ pub enum NavHistoryEntry {
         page: SurfacePage,
     },
     AgentChat {
+        host_id: sage_host_protocol::id::HostId,
         project_id: String,
         chat_id: String,
     },
-    Agent,
+    Agent {
+        host_id: sage_host_protocol::id::HostId,
+    },
     Editor {
+        host_id: sage_host_protocol::id::HostId,
         project_id: Option<String>,
         tab_id: Option<String>,
     },

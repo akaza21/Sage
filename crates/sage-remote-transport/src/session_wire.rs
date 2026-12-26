@@ -50,6 +50,7 @@ pub(crate) struct MuxInner {
     pub(crate) senders: Mutex<Option<ActiveSenders>>,
     pub(crate) events: broadcast::Sender<SequencedHostEvent>,
     pub(crate) terminals: Mutex<HashMap<u64, broadcast::Sender<TerminalStreamEvent>>>,
+    pub(crate) terminal_seqs: Mutex<HashMap<u64, u64>>,
     pub(crate) tunnels: Mutex<HashMap<u64, Arc<TunnelEntry>>>,
     pub(crate) last_event_log_id: Mutex<Option<Uuid>>,
     pub(crate) last_event_seq: AtomicU64,
@@ -75,6 +76,7 @@ impl MuxInner {
             senders: Mutex::new(None),
             events: broadcast::channel(EVENT_BROADCAST_CAP).0,
             terminals: Mutex::new(HashMap::new()),
+            terminal_seqs: Mutex::new(HashMap::new()),
             tunnels: Mutex::new(HashMap::new()),
             last_event_log_id: Mutex::new(None),
             last_event_seq: AtomicU64::new(0),
@@ -337,14 +339,20 @@ pub(crate) fn handle_inbound_frame(
             if prev > 0 && seq > prev + 1 {
                 inner.emit_event(event_log_id, seq, HostEvent::Resync);
             }
-            if let HostEvent::TerminalEnded { handle } = &event
-                && let Some(tx) = inner
+            if let HostEvent::TerminalEnded { handle } = &event {
+                inner
+                    .terminal_seqs
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(handle);
+                if let Some(tx) = inner
                     .terminals
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .remove(handle)
-            {
-                let _ = tx.send(TerminalStreamEvent::Ended);
+                {
+                    let _ = tx.send(TerminalStreamEvent::Ended);
+                }
             }
             inner.emit_event(event_log_id, seq, event);
         }
@@ -353,6 +361,13 @@ pub(crate) fn handle_inbound_frame(
             stream_seq,
             chunk,
         } => {
+            inner
+                .terminal_seqs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(handle)
+                .and_modify(|s| *s = (*s).max(stream_seq))
+                .or_insert(stream_seq);
             if let Some(tx) = inner
                 .terminals
                 .lock()

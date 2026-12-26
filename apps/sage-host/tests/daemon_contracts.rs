@@ -12,7 +12,9 @@ use sage_host_protocol::frame::{
     ClientCapabilities, MAX_IN_FLIGHT_RPCS, PROTOCOL_VERSION, RpcLane, WireFrame,
 };
 use sage_host_protocol::id::RemotePath;
-use sage_host_protocol::rpc::{ArtifactOpRequest, HostRequest, HostResponse, HostRpcError};
+use sage_host_protocol::rpc::{
+    ArtifactOpRequest, GitOpRequest, HostRequest, HostResponse, HostRpcError,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
@@ -354,36 +356,136 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
         };
         assert!(matches!(stop_res, Err(HostRpcError::Conflict { .. })));
 
-        let total_burst = (MAX_IN_FLIGHT_RPCS as u64) + 24;
+        // Create a real local Git repo whose origin points at a test HTTP listener that holds
+        // `GitOpRequest::Pull` open until the test releases it. Because none of the first
+        // `MAX_IN_FLIGHT_RPCS` pulls can complete before the listener releases its sockets,
+        // excess requests above 64 deterministically receive `CapacityExceeded` on Linux,
+        // macOS, and Windows alike.
+        let http_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind git http");
+        let http_port = http_listener.local_addr().unwrap().port();
+        let repo_dir = dir.0.join("repo");
+        std::fs::create_dir_all(&repo_dir).expect("create repo dir");
+        for args in [
+            &["init"][..],
+            &["checkout", "-B", "main"][..],
+            &["config", "user.email", "test@example.com"][..],
+            &["config", "user.name", "Test"][..],
+            &["commit", "--allow-empty", "-m", "init"][..],
+            &["update-ref", "refs/remotes/origin/main", "HEAD"][..],
+            &[
+                "remote",
+                "add",
+                "origin",
+                &format!("http://127.0.0.1:{http_port}/repo.git"),
+            ][..],
+            &["config", "branch.main.remote", "origin"][..],
+            &["config", "branch.main.merge", "refs/heads/main"][..],
+        ] {
+            let st = Command::new("git")
+                .args(args)
+                .current_dir(&repo_dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .expect("run git setup");
+            assert!(st.success(), "git {args:?} failed");
+        }
+        let create_proj = WireFrame::RpcRequest {
+            req_id: 5000,
+            lane: RpcLane::Data,
+            payload: HostRequest::CreateProject {
+                folder: RemotePath::new(repo_dir.to_string_lossy().into_owned()).unwrap(),
+            },
+        };
+        write_wire_frame(&mut s_new, &create_proj, true)
+            .await
+            .unwrap();
+        let (project_id, root_id) = loop {
+            if let WireFrame::RpcResponse {
+                req_id: 5000,
+                result,
+            } = read_wire_frame(&mut s_new, &mut asm_new)
+                .await
+                .unwrap()
+                .unwrap()
+            {
+                let HostResponse::Bootstrap(snap) = result.expect("create project") else {
+                    panic!("expected Bootstrap");
+                };
+                let proj = snap.project.as_ref().expect("active project");
+                let root = proj.roots.first().expect("created root");
+                break (proj.id.clone(), root.id.clone());
+            }
+        };
+
+        let (release_tx, mut release_rx) = tokio::sync::oneshot::channel::<()>();
+        let acceptor = tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                tokio::select! {
+                    _ = &mut release_rx => break,
+                    accepted = http_listener.accept() => {
+                        if let Ok((stream, _)) = accepted {
+                            held.push(stream);
+                        }
+                    }
+                }
+            }
+            drop(http_listener);
+            for mut conn in held {
+                let mut req_buf = [0u8; 512];
+                let _ = tokio::time::timeout(Duration::from_millis(50), conn.read(&mut req_buf))
+                    .await;
+                let _ = conn
+                    .write_all(
+                        b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await;
+                let _ = conn.shutdown().await;
+            }
+        });
+
+        let overflow = 24usize;
+        let total_burst = (MAX_IN_FLIGHT_RPCS + overflow) as u64;
         let batch: Vec<u8> = (1..=total_burst)
             .flat_map(|req_id| {
                 encode_length_prefixed(&WireFrame::RpcRequest {
                     req_id,
                     lane: RpcLane::Data,
-                    payload: HostRequest::ListDevPorts,
+                    payload: HostRequest::GitOp(GitOpRequest::Pull {
+                        project_id: project_id.clone(),
+                        root_id: root_id.clone(),
+                    }),
                 })
                 .unwrap()
             })
             .collect();
         s_new.write_all(&batch).await.unwrap();
-        let (mut cap_errors, mut ok_count) = (0usize, 0usize);
-        while cap_errors + ok_count < total_burst as usize {
-            if let WireFrame::RpcResponse { result, .. } = read_wire_frame(&mut s_new, &mut asm_new)
+
+        let mut cap_errors = 0usize;
+        while cap_errors < overflow {
+            let frame = read_wire_frame(&mut s_new, &mut asm_new)
                 .await
                 .unwrap()
-                .unwrap()
-            {
+                .expect("expected CapacityExceeded response before EOF");
+            if let WireFrame::RpcResponse { result, .. } = frame {
                 match result {
                     Err(HostRpcError::CapacityExceeded { .. }) => cap_errors += 1,
-                    Ok(HostResponse::DevPorts(_)) => ok_count += 1,
-                    other => panic!("unexpected burst response: {other:?}"),
+                    other => panic!("expected CapacityExceeded while 64 pulls are held, got {other:?}"),
                 }
             }
         }
-        assert!(
-            cap_errors >= 1,
-            "expected CapacityExceeded above {MAX_IN_FLIGHT_RPCS}"
+        assert_eq!(
+            cap_errors, overflow,
+            "expected all {overflow} requests above {MAX_IN_FLIGHT_RPCS} to return CapacityExceeded"
         );
+
+        let cancel_held: Vec<u8> = (1..=(MAX_IN_FLIGHT_RPCS as u64))
+            .flat_map(|req_id| encode_length_prefixed(&WireFrame::RpcCancel { req_id }).unwrap())
+            .collect();
+        s_new.write_all(&cancel_held).await.unwrap();
+        let _ = release_tx.send(());
+        let _ = acceptor.await;
 
         let cancel_batch: Vec<u8> = [
             WireFrame::RpcRequest {

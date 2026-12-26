@@ -170,6 +170,16 @@ impl BackendRuntime {
         }
     }
 
+    pub fn remote_client_id(&self) -> &str {
+        &self.inner.remote_hosts.client_id
+    }
+
+    pub fn current_socks_proxy_port(&self, host_id: HostInstanceId) -> Option<u16> {
+        let entry = self.active_remote_by_instance(host_id).ok()?;
+        let guard = entry.socks_proxy.try_lock().ok()?;
+        guard.as_ref().map(|p| p.addr().port())
+    }
+
     pub async fn open_socks_proxy_for_host(&self, host_id: HostInstanceId) -> Result<u16, String> {
         let entry = self.active_remote_by_instance(host_id)?;
         let mut guard = entry.socks_proxy.lock().await;

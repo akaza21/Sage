@@ -4,9 +4,13 @@
 #[path = "host_events_map.rs"]
 mod map;
 
+use std::collections::HashSet;
+
 use gpui::Context;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
+use sage_host_protocol::event::{
+    HostEvent, HostEventEnvelope, WireArtifactChange, WireArtifactsNotice,
+};
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::rpc::BrowserTabSyncEvent;
 
@@ -22,13 +26,53 @@ impl WorkbenchState {
             return;
         }
         let mut redraw = false;
+        let mut seen_proj: HashSet<(HostId, String, String)> = HashSet::new();
         for ev in events {
             match ev {
                 RuntimeEvent::Host(envelope) => {
+                    if envelope.host_id == self.active_host_id()
+                        && matches!(
+                            &envelope.event,
+                            HostEvent::ArtifactsNotice(WireArtifactsNotice {
+                                chat_id,
+                                change: WireArtifactChange::Writing { .. },
+                                ..
+                            }) if self.active_chat_id.as_deref() != Some(chat_id.as_str())
+                        )
+                    {
+                        continue;
+                    }
+                    if let HostEvent::ProjectionChanged {
+                        ref project_id,
+                        ref chat_id,
+                    } = envelope.event
+                        && !seen_proj.insert((
+                            envelope.host_id,
+                            project_id.clone(),
+                            chat_id.clone(),
+                        ))
+                    {
+                        continue;
+                    }
                     redraw |= !matches!(envelope.event, HostEvent::OpenRequestsChanged);
                     self.apply_host_event_envelope(envelope, cx);
                 }
                 RuntimeEvent::Local(backend_ev) => {
+                    if self.is_writing_in_hidden_chat(&backend_ev) {
+                        continue;
+                    }
+                    if let BackendEvent::ProjectionChanged {
+                        ref project_id,
+                        ref chat_id,
+                    } = backend_ev
+                        && !seen_proj.insert((
+                            self.active_host_id(),
+                            project_id.clone(),
+                            chat_id.clone(),
+                        ))
+                    {
+                        continue;
+                    }
                     redraw |= !matches!(backend_ev, BackendEvent::OpenRequestsChanged);
                     self.apply_backend_event(backend_ev, cx);
                 }
@@ -79,16 +123,14 @@ impl WorkbenchState {
                 project_id,
                 chat_id,
             } => {
-                self.hosts
-                    .workspaces
-                    .entry_mut(host_id)
-                    .thread_list
-                    .chat_changed(&chat_id);
+                let ws = self.hosts.workspaces.entry_mut(host_id);
+                ws.thread_list.chat_changed(&chat_id);
+                ws.dirty_chat_pages.insert(chat_id.clone());
+                ws.rail_dirty = true;
                 if let HostId::Remote(iid) = host_id {
                     self.refresh_background_remote_thread(iid, project_id, chat_id, cx);
                 } else {
                     self.async_refresh.threads.all_changed();
-                    self.schedule_rail_refresh(cx);
                 }
             }
             HostEvent::HarnessModelsReady { harness_id, models } => {

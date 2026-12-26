@@ -17,7 +17,7 @@ use sage_host_protocol::rpc::{
     HostBrowserFailure, HostBrowserResult, HostBrowserResultData, RemoteBrowserTabState,
 };
 
-const MAX_EXTERNAL_URL_BYTES: usize = 2048;
+pub use super::host_switching::validate_desktop_external_url;
 
 #[derive(Default)]
 pub(crate) struct BrowserPaneRegistry(HashMap<u64, WeakEntity<BrowserPane>>);
@@ -68,26 +68,6 @@ impl RemoteBrowserLease {
     }
 }
 
-pub fn validate_desktop_external_url(raw: &str) -> Result<String, &'static str> {
-    if raw.len() > MAX_EXTERNAL_URL_BYTES || raw.chars().any(char::is_control) || raw.contains('\\')
-    {
-        return Err("Blocked unsafe external URL from host.");
-    }
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("Empty external URL.");
-    }
-    let parsed = url::Url::parse(trimmed).map_err(|_| "Malformed external URL.")?;
-    if !matches!(parsed.scheme(), "http" | "https")
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.host_str().is_none()
-    {
-        return Err("Only http:// and https:// URLs without credentials are allowed.");
-    }
-    Ok(parsed.to_string())
-}
-
 impl WorkbenchState {
     pub(super) fn handle_host_only_event(
         &mut self,
@@ -113,6 +93,7 @@ impl WorkbenchState {
                     self.hosts
                         .statuses
                         .insert(iid, HostConnectionState::Disconnected);
+                    crate::browser::clear_remote_host_proxy_ports(iid);
                     let _ = self.runtime.disconnect_remote_host(&iid.to_string());
                     if self.active_host_id() == host_id {
                         let name = self.host_display_name(&host_id);
@@ -304,6 +285,9 @@ impl WorkbenchState {
         command: HostBrowserRequest,
         cx: &mut Context<Self>,
     ) {
+        if owner.client_id != self.runtime.remote_client_id() {
+            return;
+        }
         let rt = self.runtime.clone();
         let scope = command.scope.clone();
         if let HostBrowserCommand::OpenTab { url } = command.command {
@@ -369,11 +353,14 @@ impl WorkbenchState {
                             lease.tab_revision = lease.tab_revision.saturating_add(1);
                             lease.url = url.clone();
                             let wire = lease.to_wire(scope.tab_id);
-                            let patch = BrowserTabMetaPatch {
-                                url: Some(url.clone()),
-                                ..Default::default()
-                            };
-                            s.apply_browser_tab_patch(scope.tab_id, patch, cx);
+                            s.apply_browser_tab_patch(
+                                scope.tab_id,
+                                BrowserTabMetaPatch {
+                                    url: Some(url.clone()),
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
                             wire
                         })
                         .ok()

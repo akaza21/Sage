@@ -86,7 +86,7 @@ impl ThreadRow {
         }
     }
 
-    pub(super) fn relisted(&self, listed: ListedThread) -> Self {
+    pub(in crate::state) fn relisted(&self, listed: ListedThread) -> Self {
         let settled_at = match self.rail {
             Some(_) => self.settled_at,
             None => listed.updated_at,

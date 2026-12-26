@@ -9,7 +9,7 @@ use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_protocol::session_config::SessionConfig;
 use sage_acp_service::SubthreadView;
 use sage_acp_store::{
-    AcpChatPage, ChatSession, ListedThread, ThreadChat, ThreadMember, list_threads,
+    AcpChatPage, ChatSession, ListedThread, StoreError, ThreadChat, ThreadMember, list_threads,
     load_first_and_latest_prompts, load_thread_members, turn_started_since,
 };
 use sage_core::error::AppResult;
@@ -37,10 +37,18 @@ pub struct CarriedSummaryInputs {
     pub source: ThreadSummarySource,
 }
 
-#[derive(Default)]
 pub struct ChatSelectionMeta {
-    pub session: Option<ChatSession>,
+    pub session: Result<Option<ChatSession>, StoreError>,
     pub restored_config: Option<SessionConfig>,
+}
+
+impl Default for ChatSelectionMeta {
+    fn default() -> Self {
+        Self {
+            session: Ok(None),
+            restored_config: None,
+        }
+    }
 }
 
 impl BackendRuntime {
@@ -288,11 +296,11 @@ impl BackendRuntime {
             return ChatSelectionMeta::default();
         }
         let db = self.inner.engine.database();
-        let session = sage_acp_store::current_or_last_session(db, project_id, chat_id)
-            .ok()
-            .flatten();
+        let session = sage_acp_store::current_or_last_session(db, project_id, chat_id);
         let restored_config = session
             .as_ref()
+            .ok()
+            .and_then(|s| s.as_ref())
             .and_then(|s| {
                 sage_acp_protocol::contract::SageAgentSessionId::parse(&s.session_id).ok()
             })
@@ -319,12 +327,17 @@ impl BackendRuntime {
         }
     }
 
-    pub fn chat_tab_exists(&self, host_id: HostId, project_id: &str, chat_id: &str) -> bool {
+    pub fn chat_tab_exists(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Option<bool> {
         match host_id {
-            HostId::Local => {
-                chat_tab_exists(self.inner.engine.database(), project_id, chat_id).unwrap_or(false)
-            }
-            HostId::Remote(_) => false,
+            HostId::Local => Some(
+                chat_tab_exists(self.inner.engine.database(), project_id, chat_id).unwrap_or(false),
+            ),
+            HostId::Remote(_) => None,
         }
     }
 

@@ -219,13 +219,17 @@ pub fn remote_stdin_install_script(
     ))
 }
 
-pub async fn ensure_remote_binary<E: RemoteBootstrapExecutor>(
+pub async fn ensure_remote_binary_with_provider<E, F>(
     executor: &E,
     version: &str,
     checksum: Option<&ReleaseChecksum>,
-    local_binary: Option<(&[u8], &str)>,
+    resolve_local: F,
     on_stage: &mut (dyn FnMut(BootstrapStage) + Send),
-) -> Result<BootstrappedBinary, TransportError> {
+) -> Result<BootstrappedBinary, TransportError>
+where
+    E: RemoteBootstrapExecutor,
+    F: FnOnce(RemoteOsKind, RemoteArch) -> Option<(Vec<u8>, String)>,
+{
     on_stage(BootstrapStage::CheckingBinary);
     let probe_script = remote_probe_script(version)?;
     let probe_out = executor.exec_script(&probe_script).await?;
@@ -259,11 +263,11 @@ pub async fn ensure_remote_binary<E: RemoteBootstrapExecutor>(
         }
     }
 
-    if let Some((bytes, expected_hex)) = local_binary {
+    if let Some((bytes, expected_hex)) = resolve_local(probe.os, probe.arch) {
         on_stage(BootstrapStage::UploadingBinary);
-        verify_sha256(bytes, expected_hex)?;
-        let upload_script = remote_stdin_install_script(version, expected_hex)?;
-        executor.upload_and_install(&upload_script, bytes).await?;
+        verify_sha256(&bytes, &expected_hex)?;
+        let upload_script = remote_stdin_install_script(version, &expected_hex)?;
+        executor.upload_and_install(&upload_script, &bytes).await?;
         return Ok(BootstrappedBinary {
             remote_path: probe.binary_path,
             os: probe.os,
@@ -272,7 +276,60 @@ pub async fn ensure_remote_binary<E: RemoteBootstrapExecutor>(
         });
     }
 
-    Err(TransportError::Connect(
-        HostConnectError::BinaryVerifyFailed,
-    ))
+    Err(TransportError::Bootstrap {
+        stage: BootstrapStage::UploadingBinary,
+        detail: format!(
+            "sage-host {version} is not installed on the remote host and no matching local binary was found for {:?}/{:?}. Install sage-host-{version} under ~/.sage/bin/ on the remote host or place sage-host-{}-{} in your local Sage profile remote-bins folder.",
+            probe.os,
+            probe.arch,
+            os_slug(probe.os),
+            arch_slug(probe.arch),
+        ),
+    })
+}
+
+pub fn os_slug(os: RemoteOsKind) -> &'static str {
+    match os {
+        RemoteOsKind::Linux => "linux",
+        RemoteOsKind::MacOs => "macos",
+        RemoteOsKind::Windows => "windows",
+    }
+}
+
+pub fn arch_slug(arch: RemoteArch) -> &'static str {
+    match arch {
+        RemoteArch::X86_64 => "x86_64",
+        RemoteArch::Aarch64 => "aarch64",
+    }
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+pub async fn ensure_remote_binary<E: RemoteBootstrapExecutor>(
+    executor: &E,
+    version: &str,
+    checksum: Option<&ReleaseChecksum>,
+    local_binary: Option<(&[u8], &str)>,
+    on_stage: &mut (dyn FnMut(BootstrapStage) + Send),
+) -> Result<BootstrappedBinary, TransportError> {
+    let local = local_binary.map(|(b, h)| (b.to_vec(), h.to_owned()));
+    match ensure_remote_binary_with_provider(executor, version, checksum, |_, _| local, on_stage)
+        .await
+    {
+        Err(TransportError::Bootstrap {
+            stage: BootstrapStage::UploadingBinary,
+            ..
+        }) => Err(TransportError::Connect(
+            HostConnectError::BinaryVerifyFailed,
+        )),
+        other => other,
+    }
 }

@@ -76,41 +76,48 @@ impl BrowserPane {
             .into_iter()
             .find(|h| h.is_remote())
             .unwrap_or_else(|| self.state.read(cx).active_host_id());
-        if let sage_host_protocol::id::HostId::Remote(iid) = effective_host
-            && iso.proxy_socks5_port.filter(|&p| p > 0).is_none()
-        {
-            let (runtime, tab_id) = (self.state.read(cx).runtime.clone(), self.browser_tab_id);
-            self.worker_task = Some(cx.spawn(async move |this, cx| {
-                let res = runtime.open_socks_proxy_for_host(iid).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.worker_seq != worker_id || this.nav_seq != seq {
-                        return;
-                    }
-                    this.worker_task = None;
-                    let msg = match res {
-                        Ok(port) if port > 0 => {
-                            if let Some(tid) = tab_id {
-                                super::warm_start::set_tab_remote_proxy(
-                                    tid,
-                                    Some(iid.to_string()),
-                                    Some(port),
+        if let sage_host_protocol::id::HostId::Remote(iid) = effective_host {
+            let live_port = self.state.read(cx).runtime.current_socks_proxy_port(iid);
+            let stored_valid = iso
+                .proxy_socks5_port
+                .filter(|&p| p > 0 && live_port == Some(p));
+            if stored_valid.is_none() {
+                if let Some(tid) = self.browser_tab_id {
+                    super::warm_start::set_tab_remote_proxy(tid, Some(iid.to_string()), None);
+                }
+                let (runtime, tab_id) = (self.state.read(cx).runtime.clone(), self.browser_tab_id);
+                self.worker_task = Some(cx.spawn(async move |this, cx| {
+                    let res = runtime.open_socks_proxy_for_host(iid).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.worker_seq != worker_id || this.nav_seq != seq {
+                            return;
+                        }
+                        this.worker_task = None;
+                        let msg = match res {
+                            Ok(port) if port > 0 => {
+                                if let Some(tid) = tab_id {
+                                    super::warm_start::set_tab_remote_proxy(
+                                        tid,
+                                        Some(iid.to_string()),
+                                        Some(port),
+                                    );
+                                }
+                                return this.spawn_worker_now(
+                                    seq,
+                                    mode,
+                                    viewport,
+                                    (effective_host, Some(port)),
+                                    cx,
                                 );
                             }
-                            return this.spawn_worker_now(
-                                seq,
-                                mode,
-                                viewport,
-                                (effective_host, Some(port)),
-                                cx,
-                            );
-                        }
-                        Ok(_) => "Remote browser proxy returned an invalid port.".into(),
-                        Err(err) => format!("Remote browser proxy unavailable: {err}"),
-                    };
-                    this.fail_worker_launch(is_standby, seq, msg, cx);
-                });
-            }));
-            return;
+                            Ok(_) => "Remote browser proxy returned an invalid port.".into(),
+                            Err(err) => format!("Remote browser proxy unavailable: {err}"),
+                        };
+                        this.fail_worker_launch(is_standby, seq, msg, cx);
+                    });
+                }));
+                return;
+            }
         }
         self.spawn_worker_now(
             seq,

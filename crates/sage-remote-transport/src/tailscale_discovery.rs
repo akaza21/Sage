@@ -51,43 +51,52 @@ pub struct TailscaleStatus {
     pub peers: Vec<TailscalePeer>,
 }
 
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct RawTailscaleStatus {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     backend_state: String,
-    #[serde(rename = "Self")]
+    #[serde(rename = "Self", default)]
     self_node: Option<RawNode>,
-    current_tailnet: Option<RawTailnet>,
     #[serde(default)]
+    current_tailnet: Option<RawTailnet>,
+    #[serde(default, deserialize_with = "null_as_default")]
     peer: HashMap<String, RawNode>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct RawTailnet {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct RawNode {
-    #[serde(rename = "ID", default)]
+    #[serde(rename = "ID", default, deserialize_with = "null_as_default")]
     id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     host_name: String,
-    #[serde(rename = "DNSName", default)]
+    #[serde(rename = "DNSName", default, deserialize_with = "null_as_default")]
     dns_name: String,
-    #[serde(rename = "TailscaleIPs", default)]
+    #[serde(rename = "TailscaleIPs", default, deserialize_with = "null_as_default")]
     tailscale_ips: Vec<String>,
-    #[serde(rename = "OS", default)]
+    #[serde(rename = "OS", default, deserialize_with = "null_as_default")]
     os: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     online: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     capabilities: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     cap_map: HashMap<String, serde_json::Value>,
 }
 

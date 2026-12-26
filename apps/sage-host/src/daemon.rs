@@ -101,10 +101,8 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
         let state = Arc::clone(&state);
         let idle_exit_secs = config.idle_exit_secs;
         async move {
-            if idle_exit_secs == 0 {
-                return;
-            }
-            let tick_dur = if idle_exit_secs < 5 {
+            const ORPHAN_PTY_GRACE: Duration = Duration::from_secs(300);
+            let tick_dur = if idle_exit_secs > 0 && idle_exit_secs < 5 {
                 Duration::from_millis(200)
             } else {
                 Duration::from_secs(5)
@@ -114,6 +112,13 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
             let mut idle_since: Option<Instant> = None;
             loop {
                 tick.tick().await;
+                let reaped = state.engine.reap_orphaned_terminals(ORPHAN_PTY_GRACE);
+                if reaped > 0 {
+                    tracing::info!(reaped, "closed orphaned remote terminal session(s)");
+                }
+                if idle_exit_secs == 0 {
+                    continue;
+                }
                 if state.has_activity() {
                     idle_since = None;
                     continue;
@@ -211,6 +216,20 @@ fn cleanup_tailscale_addr_file(profile_dir: &std::path::Path) {
 }
 
 fn dispatch_sequenced_event(state: &DaemonState, seq_ev: SequencedHostEvent) {
+    // Browser MCP commands target a single owning desktop client and must never be
+    // broadcast or replayed to other connected clients.
+    if let HostEvent::BrowserMcpCommand { ref owner, .. } = seq_ev.event {
+        let clients = state.clients.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(client) = clients.get(&owner.client_id) {
+            client
+                .events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(seq_ev);
+            client.event_notify.notify_one();
+        }
+        return;
+    }
     let mut ring = state.ring.lock().unwrap_or_else(PoisonError::into_inner);
     ring.push(seq_ev.clone());
     let clients = state.clients.lock().unwrap_or_else(PoisonError::into_inner);

@@ -1,4 +1,6 @@
-//! Fail-closed single-instance daemon lock (`<profile_dir>/run/sage-host.lock`).
+//! Fail-closed single-instance profile lock (`<profile_dir>/sage-instance.lock`),
+//! shared with the Sage desktop app so daemon and desktop never open the same
+//! SQLite databases concurrently.
 //!
 //! Refuses symlinks and fails closed on `ENOLCK` / `EOPNOTSUPP` / any OS lock error
 //! (never falls back to a noop lock on network filesystems).
@@ -9,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LockError {
-    #[error("another sage-host daemon is already running for this profile")]
+    #[error("Sage desktop app or another sage-host daemon is already running for this profile")]
     AlreadyRunning,
     #[error("refusing symlinked lock path")]
     SymlinkRefused,
@@ -24,13 +26,17 @@ pub struct DaemonLock {
 
 impl DaemonLock {
     pub fn acquire(profile_dir: &Path) -> Result<Self, LockError> {
+        create_private_dir(profile_dir)?;
+        if fs::symlink_metadata(profile_dir)?.file_type().is_symlink() {
+            return Err(LockError::SymlinkRefused);
+        }
         let run_dir = profile_dir.join("run");
         create_private_dir(&run_dir)?;
         if fs::symlink_metadata(&run_dir)?.file_type().is_symlink() {
             return Err(LockError::SymlinkRefused);
         }
 
-        let lock_path = run_dir.join("sage-host.lock");
+        let lock_path = profile_dir.join("sage-instance.lock");
         if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
             return Err(LockError::SymlinkRefused);
         }

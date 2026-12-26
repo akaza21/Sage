@@ -75,6 +75,15 @@ pub(super) struct TabIsolationState {
     pub proxy_socks5_port: Option<u16>,
 }
 
+impl TabIsolationState {
+    fn is_empty(&self) -> bool {
+        !self.agent_controlled
+            && !self.host_id.is_remote()
+            && self.remote_host_id.is_none()
+            && self.proxy_socks5_port.is_none()
+    }
+}
+
 static TAB_ISOLATION: OnceLock<Mutex<HashMap<u64, TabIsolationState>>> = OnceLock::new();
 
 fn tab_isolation_map() -> &'static Mutex<HashMap<u64, TabIsolationState>> {
@@ -99,11 +108,7 @@ pub(crate) fn set_tab_host_context(tab_id: u64, host_id: HostId, agent_controlle
             }
         }
     }
-    if !entry.agent_controlled
-        && !entry.host_id.is_remote()
-        && entry.remote_host_id.is_none()
-        && entry.proxy_socks5_port.is_none()
-    {
+    if entry.is_empty() {
         map.remove(&tab_id);
     }
 }
@@ -112,11 +117,7 @@ pub(super) fn set_tab_agent_controlled(tab_id: u64, agent_controlled: bool) {
     let mut map = super::cdp_wire::lock(tab_isolation_map());
     let entry = map.entry(tab_id).or_default();
     entry.agent_controlled = agent_controlled;
-    if !entry.agent_controlled
-        && !entry.host_id.is_remote()
-        && entry.remote_host_id.is_none()
-        && entry.proxy_socks5_port.is_none()
-    {
+    if entry.is_empty() {
         map.remove(&tab_id);
     }
 }
@@ -137,12 +138,18 @@ pub(super) fn set_tab_remote_proxy(
     }
     entry.remote_host_id = remote_host_id;
     entry.proxy_socks5_port = proxy_socks5_port;
-    if !entry.agent_controlled
-        && !entry.host_id.is_remote()
-        && entry.remote_host_id.is_none()
-        && entry.proxy_socks5_port.is_none()
-    {
+    if entry.is_empty() {
         map.remove(&tab_id);
+    }
+}
+
+pub(crate) fn clear_remote_host_proxy_ports(instance_id: HostInstanceId) {
+    let target = HostId::Remote(instance_id);
+    let mut map = super::cdp_wire::lock(tab_isolation_map());
+    for entry in map.values_mut() {
+        if entry.host_id == target {
+            entry.proxy_socks5_port = None;
+        }
     }
 }
 

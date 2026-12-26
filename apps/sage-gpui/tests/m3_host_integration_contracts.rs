@@ -581,7 +581,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
     );
 
     let owner = BrowserCommandOwner {
-        client_id: "c1".into(),
+        client_id: rt.remote_client_id().to_owned(),
         project_id: pid.clone(),
         chat_id: cid.clone(),
         session_id: SageAgentSessionId::parse("sess-1").unwrap(),

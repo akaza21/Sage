@@ -3,6 +3,8 @@
 #[path = "host_switching_tabs.rs"]
 mod tabs;
 
+pub use self::tabs::validate_desktop_external_url;
+
 use std::collections::HashSet;
 
 use gpui::Context;
@@ -35,6 +37,11 @@ impl WorkbenchState {
     pub fn switch_host(&mut self, target: HostId, cx: &mut Context<Self>) {
         self.refresh_host_registry();
         if self.hosts.active_host_id == target {
+            if let HostId::Remote(iid) = target
+                && !self.runtime.is_remote_host_connected(iid)
+            {
+                self.connect_and_sync_remote_host(iid, cx);
+            }
             cx.notify();
             return;
         }
@@ -46,7 +53,12 @@ impl WorkbenchState {
         self.hosts.workspaces.insert(outgoing_id, outgoing_snap);
 
         self.hosts.active_host_id = target;
-        let incoming = self.hosts.workspaces.take(&target).unwrap_or_default();
+        let mut incoming = self.hosts.workspaces.take(&target).unwrap_or_default();
+        let dirty_pages = std::mem::take(&mut incoming.dirty_chat_pages);
+        let rail_dirty = std::mem::replace(&mut incoming.rail_dirty, false);
+        for cid in &dirty_pages {
+            incoming.chat_pages.remove(cid);
+        }
         self.restore_active_host_workspace(incoming);
 
         self.subagent_stack.clear();
@@ -63,7 +75,7 @@ impl WorkbenchState {
 
         match target {
             HostId::Local => {
-                if !self.bootstrap_loaded {
+                if !self.bootstrap_loaded || rail_dirty {
                     self.reload_bootstrap();
                 } else {
                     self.queue_visible_chat_loads();
@@ -103,8 +115,11 @@ impl WorkbenchState {
             thread_list: std::mem::take(&mut self.async_refresh.threads.list),
             editor_tabs: std::mem::take(&mut self.editor_tabs),
             active_editor_tab_id: self.active_editor_tab_id.take(),
+            editor_folders: std::mem::take(&mut self.editor_folders),
             browser_tabs: std::mem::take(&mut self.browser_tabs),
             chat_right_pane_tabs: std::mem::take(&mut self.chat_right_pane_tabs),
+            dirty_chat_pages: HashSet::new(),
+            rail_dirty: false,
         }
     }
 
@@ -129,6 +144,7 @@ impl WorkbenchState {
         self.async_refresh.threads.list = snap.thread_list;
         self.editor_tabs = snap.editor_tabs;
         self.active_editor_tab_id = snap.active_editor_tab_id;
+        self.editor_folders = snap.editor_folders;
         self.browser_tabs = snap.browser_tabs;
         self.chat_right_pane_tabs = snap.chat_right_pane_tabs;
     }
@@ -238,6 +254,7 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.cache_remote_bootstrap(iid, &snap.bootstrap);
+        self.restore_unsent_work_for_host(iid);
         let target = HostId::Remote(iid);
         let mut open_reqs: Vec<OpenRequest> = Vec::with_capacity(snap.open_requests.len());
         for remote in snap.open_requests {

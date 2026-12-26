@@ -52,6 +52,13 @@ impl ProcessTree {
             root_reaped: AtomicBool::new(false),
         })
     }
+    /// [`Self::contain`] for a child started with `std::process`.
+    pub fn contain_blocking(child: &std::process::Child) -> io::Result<Self> {
+        Ok(Self {
+            group: ProcessGroup::led_by(child.id()).ok(),
+            root_reaped: AtomicBool::new(false),
+        })
+    }
     /// Disarms group signalling once the root process has been reaped so a
     /// recycled PGID can never be signalled.
     pub fn mark_root_reaped(&self) {

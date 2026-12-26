@@ -86,6 +86,12 @@ pub(super) fn render_host_form(
                         ))),
                 )
                 .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(p.text_muted)
+                        .child("Uses SSH agent or IdentityFile key authentication and known_hosts (no interactive password prompts)."),
+                )
+                .child(
                     h_flex()
                         .w_full()
                         .min_w_0()

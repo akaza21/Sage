@@ -230,10 +230,15 @@ pub fn build_chromium_launch_args_for_mode(
             args.push(format!("--force-device-scale-factor={clamped}"));
         }
         if let Some(port) = proxy_socks5_port.filter(|&p| p > 0) {
-            args.extend([
-                format!("--proxy-server=socks5://127.0.0.1:{port}"),
-                "--proxy-bypass-list=<-loopback>".to_owned(),
-            ]);
+            // Route loopback previews exclusively through the host SOCKS5 proxy
+            // (zero DIRECT fallback on loopback) while letting public web pages load directly.
+            let pac = format!(
+                "function FindProxyForURL(u,h){{if(h=='localhost'||h=='127.0.0.1'||h=='::1'||h=='[::1]')return 'SOCKS5 127.0.0.1:{port}';return 'DIRECT';}}"
+            )
+            .replace(' ', "%20");
+            args.push(format!(
+                "--proxy-pac-url=data:application/x-ns-proxy-autoconfig;charset=utf-8,{pac}"
+            ));
         }
     }
     args.extend([

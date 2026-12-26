@@ -12,8 +12,9 @@ use sage_host_protocol::id::{HostId, HostInstanceId, RemoteArch, RemoteOsKind, R
 use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRpcError, HostStatusResponse};
 use sage_remote_transport::TransportError;
-use sage_remote_transport::askpass::{AskpassBroker, AskpassPromptHandler};
-use sage_remote_transport::bootstrap::ensure_remote_binary;
+use sage_remote_transport::bootstrap::{
+    MAX_HOST_BINARY_BYTES, arch_slug, ensure_remote_binary_with_provider, os_slug, sha256_hex,
+};
 use sage_remote_transport::host_manager::HostManager;
 use sage_remote_transport::route_manager::RouteSelector;
 use sage_remote_transport::session_mux::RemoteHostSession;
@@ -62,6 +63,8 @@ impl Drop for ActiveRemoteSession {
 }
 
 pub(crate) type RemoteRootPathsCache = HashMap<(HostInstanceId, String), Vec<(String, RemotePath)>>;
+pub(crate) type RemoteRepoSnapshotsCache =
+    HashMap<(HostInstanceId, String), Arc<sage_repo_state::ProjectRepoSnapshot>>;
 
 pub(crate) struct RemoteHostClientState {
     pub(crate) client_id: String,
@@ -69,6 +72,7 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) by_instance: Mutex<HashMap<HostInstanceId, Arc<ActiveRemoteSession>>>,
     pub(crate) transient: Mutex<HashMap<String, HostConnectionState>>,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
+    pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
 }
 
 impl RemoteHostClientState {
@@ -79,6 +83,7 @@ impl RemoteHostClientState {
             by_instance: Mutex::new(HashMap::new()),
             transient: Mutex::new(HashMap::new()),
             root_paths_cache: Mutex::new(HashMap::new()),
+            repo_snapshots: Mutex::new(HashMap::new()),
         }
     }
 
@@ -86,6 +91,7 @@ impl RemoteHostClientState {
         let entries: Vec<_> = lock(&self.sessions).drain().map(|(_, e)| e).collect();
         lock(&self.by_instance).clear();
         lock(&self.root_paths_cache).clear();
+        lock(&self.repo_snapshots).clear();
         for entry in entries {
             entry.session.shutdown();
         }
@@ -97,15 +103,57 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 static TRANSPORT_NOTICES: Mutex<Option<broadcast::Sender<RuntimeEvent>>> = Mutex::new(None);
-static ASKPASS_HANDLER: Mutex<Option<AskpassPromptHandler>> = Mutex::new(None);
 
 pub(crate) fn register_transport_notice_sink(tx: broadcast::Sender<RuntimeEvent>) {
     *lock(&TRANSPORT_NOTICES) = Some(tx);
 }
 
-#[expect(dead_code, reason = "registered by desktop SSH askpass UI hook")]
-pub(crate) fn register_askpass_handler(handler: Option<AskpassPromptHandler>) {
-    *lock(&ASKPASS_HANDLER) = handler;
+fn find_local_host_binary(
+    profile_dir: &std::path::Path,
+    current_exe: Option<&std::path::Path>,
+    os: RemoteOsKind,
+    arch: RemoteArch,
+) -> Option<(Vec<u8>, String)> {
+    let tag = format!("{}-{}", os_slug(os), arch_slug(arch));
+    let mut candidates = Vec::new();
+    if let Ok(explicit) = std::env::var(format!(
+        "SAGE_HOST_BIN_{}_{}",
+        os_slug(os).to_ascii_uppercase(),
+        arch_slug(arch).to_ascii_uppercase()
+    )) {
+        candidates.push(PathBuf::from(explicit));
+    }
+    candidates.push(
+        profile_dir
+            .join("remote-bins")
+            .join(format!("sage-host-{tag}")),
+    );
+    if let Some(dir) = current_exe.and_then(|p| p.parent()) {
+        candidates.push(dir.join(format!("sage-host-{tag}")));
+        let same_target =
+            os == sage_host_runtime::current_os_kind() && arch == sage_host_runtime::current_arch();
+        if same_target {
+            let local_name = if cfg!(windows) {
+                "sage-host.exe"
+            } else {
+                "sage-host"
+            };
+            candidates.push(dir.join(local_name));
+        }
+    }
+    for path in candidates {
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 || meta.len() as usize > MAX_HOST_BINARY_BYTES {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&path) {
+            let hex = sha256_hex(&bytes);
+            return Some((bytes, hex));
+        }
+    }
+    None
 }
 
 fn emit_transport_notice(host_id: HostId, notice: String) {
@@ -184,31 +232,27 @@ async fn dial_route(
                     emit_transport_notice(notice_host, msg);
                 }
             });
-            let askpass_handler = lock(&ASKPASS_HANDLER).clone();
-            let (askpass, use_askpass) = if let Some(handler) = askpass_handler {
-                (Some(AskpassBroker::bind(handler).await?), true)
-            } else {
-                (None, false)
-            };
             let opts = ControlMasterOptions {
                 connect_timeout_secs: c.timeout,
-                use_askpass,
+                use_askpass: false,
             };
             let master = Arc::new(
                 SshControlMaster::connect(
                     target.clone(),
                     opts,
-                    askpass,
+                    None,
                     current_exe.as_deref(),
                     Some(notice_tx),
                 )
                 .await?,
             );
-            let bin = ensure_remote_binary(
+            let profile_dir = c.profile.clone();
+            let exe_ref = current_exe.clone();
+            let bin = ensure_remote_binary_with_provider(
                 master.as_ref(),
                 env!("CARGO_PKG_VERSION"),
                 None,
-                None,
+                move |os, arch| find_local_host_binary(&profile_dir, exe_ref.as_deref(), os, arch),
                 &mut |_| {},
             )
             .await?;

@@ -95,8 +95,12 @@ impl LocalSocks5Proxy {
             loop {
                 tokio::select! {
                     res = listener.accept() => {
-                        let Ok((stream, peer)) = res else {
-                            break;
+                        let (stream, peer) = match res {
+                            Ok(pair) => pair,
+                            Err(_) => {
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                                continue;
+                            }
                         };
                         let (d, a) = (Arc::clone(&dialer), Arc::clone(&active_c));
                         connections.spawn(async move {
@@ -106,7 +110,6 @@ impl LocalSocks5Proxy {
                     Some(_) = connections.join_next(), if !connections.is_empty() => {}
                 }
             }
-            connections.abort_all();
         });
 
         Ok(Self {

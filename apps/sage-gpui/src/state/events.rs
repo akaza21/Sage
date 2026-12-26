@@ -1,7 +1,5 @@
 //! Bootstrap synchronization, visible-chat reloading, and reactive `BackendEvent` handling.
 
-use std::collections::HashSet;
-
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
 use sage_host_protocol::id::HostId;
@@ -113,7 +111,9 @@ impl WorkbenchState {
             let runtime = &self.runtime;
             let is_open = |chat_id: &str| {
                 rail.iter().any(|chat| chat.id == chat_id)
-                    || runtime.chat_tab_exists(host_id, &project.id, chat_id)
+                    || runtime
+                        .chat_tab_exists(host_id, &project.id, chat_id)
+                        .unwrap_or(true)
             };
             let transient_child = same_project
                 .then(|| {
@@ -205,28 +205,12 @@ impl WorkbenchState {
         self.sync_pull_requests_from_service();
     }
 
-    pub fn handle_backend_events(&mut self, mut events: Vec<BackendEvent>, cx: &mut Context<Self>) {
-        self.flush_pending_chat_loads(cx);
-        events.retain(|event| !self.is_writing_in_hidden_chat(event));
-        if events.is_empty() {
-            return;
-        }
-        let redraw = !matches!(events[..], [BackendEvent::OpenRequestsChanged]);
-        let mut seen_proj: HashSet<(String, String)> = HashSet::new();
-        for event in events {
-            if let BackendEvent::ProjectionChanged {
-                ref project_id,
-                ref chat_id,
-            } = event
-                && !seen_proj.insert((project_id.clone(), chat_id.clone()))
-            {
-                continue;
-            }
-            self.apply_backend_event(event, cx);
-        }
-        if redraw {
-            cx.notify();
-        }
+    pub fn handle_backend_events(&mut self, events: Vec<BackendEvent>, cx: &mut Context<Self>) {
+        let runtime_events = events
+            .into_iter()
+            .map(crate::runtime::RuntimeEvent::Local)
+            .collect();
+        self.handle_runtime_events(runtime_events, cx);
     }
 
     pub fn handle_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {

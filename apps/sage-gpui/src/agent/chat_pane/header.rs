@@ -51,8 +51,9 @@ pub(super) fn render_header(
         .and_then(|chat_id| s.chat_status(chat_id));
     let host_id = s.active_host_id();
     let host_connected = s.is_host_connected(&host_id);
-    let computer =
-        (is_split && !props.narrow).then(|| SharedString::from(s.host_display_name(&host_id)));
+    let show_host = !s.hosts.records.is_empty() || host_id.is_remote();
+    let computer = (show_host && is_split && !props.narrow)
+        .then(|| SharedString::from(s.host_display_name(&host_id)));
     let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
         .filter(|_| props.subagent_stack.is_empty() && (!is_split || is_focused));
     let editor = open_chat_in_editor_button(s, state, chat_id, slot, palette);
