@@ -10,7 +10,7 @@ use std::{
 
 use sage_acp_protocol::{contract::SageChatId, scheduler::RuntimeOwner};
 
-use super::{AcpService, explicit_close_deadline};
+use super::{AcpService, RuntimeHost};
 use crate::service::background_terminals::TerminalsError;
 
 const HIDDEN_IDLE: Duration = Duration::from_secs(2 * 60);
@@ -121,7 +121,7 @@ impl AcpService {
             if release.is_stopped() {
                 break;
             }
-            let deadline = explicit_close_deadline();
+            let deadline = RuntimeHost::close_deadline();
             parked += usize::from(
                 self.park_idle_lane_with(index, &owner, idle_since, now, deadline, limits),
             );

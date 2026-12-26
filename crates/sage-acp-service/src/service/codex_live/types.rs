@@ -2,22 +2,30 @@ use std::sync::Arc;
 
 use crate::{
     bindings::runtime::NativeRuntime,
-    service::{HarnessTurnAccess, load_intent_snapshot, session::PreparedActivation},
+    service::{
+        HarnessTurnAccess, harness_access::HarnessTurnGrant, load_intent_snapshot,
+        session::PreparedActivation,
+    },
 };
-use sage_acp_core::{IntentSnapshot, NativeResourceMapper};
-use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_core::{IntentSnapshot, LaunchRecovery, NativeResourceMapper, ZeroProcessToken};
+use sage_acp_protocol::{access_mode::SessionAccessMode, scheduler::RuntimeOwner};
 use sage_acp_runtime::{
-    ActivationProcessDriver, CoordinatorActivationJournal, LiveRunnerHandle, ProcessOf,
-    ProjectIntentAuthority, RunnerControl, RuntimeHost, SessionTreeLease, ZeroProcessProof,
+    ActivationProcessDriver, ActivationRecovery, CoordinatorActivationJournal, HostCloseIntent,
+    HostOutcome, LiveRunnerHandle, ProcessOf, ProjectIntentAuthority, RunnerControl, RuntimeHost,
+    SessionTreeLease, ZeroProcessProof,
 };
 use sage_acp_store::{AbortActivationCommand, ActivationAbortCategory, PrepareTurnCommand};
+use sage_db::database::Database;
 
-use super::shared::transport::CodexStdin;
+use super::shared::CodexStdin;
 
-pub(super) struct DatabaseAuthority(
-    pub(super) sage_db::database::Database,
-    pub(super) Option<HarnessTurnAccess>,
-);
+pub(super) struct DatabaseAuthority(pub(super) Database, pub(super) Option<HarnessTurnAccess>);
+
+impl DatabaseAuthority {
+    fn grant(&self, owner: &RuntimeOwner) -> Option<HarnessTurnGrant> {
+        self.1.as_ref()?(owner)
+    }
+}
 
 impl ProjectIntentAuthority for DatabaseAuthority {
     fn current_snapshot(&self, command: &PrepareTurnCommand) -> Option<IntentSnapshot> {
@@ -31,24 +39,15 @@ impl ProjectIntentAuthority for DatabaseAuthority {
     }
 
     fn harness_turn_mode(&self, owner: &RuntimeOwner) -> Option<&'static str> {
-        self.1.as_ref().and_then(|access| access(owner)?.1)
+        self.grant(owner)?.1
     }
 
     fn access_chosen_since_message(&self, owner: &RuntimeOwner) -> bool {
-        self.1
-            .as_ref()
-            .and_then(|access| access(owner))
-            .is_none_or(|grant| grant.2)
+        self.grant(owner).is_none_or(|grant| grant.2)
     }
 
-    fn harness_turn_access(
-        &self,
-        owner: &RuntimeOwner,
-    ) -> Option<sage_acp_protocol::access_mode::SessionAccessMode> {
-        self.1
-            .as_ref()
-            .and_then(|access| access(owner))
-            .map(|grant| grant.0)
+    fn harness_turn_access(&self, owner: &RuntimeOwner) -> Option<SessionAccessMode> {
+        self.grant(owner).map(|grant| grant.0)
     }
 }
 
@@ -62,9 +61,10 @@ pub(in crate::service) struct ActivationAbortIntent {
 
 impl ActivationAbortIntent {
     pub(super) fn from_prepared(prepared: &PreparedActivation) -> Self {
+        let digest = prepared.intent.binding_digest.iter();
         Self {
             owner: prepared.owner.clone(),
-            binding_digest: hex_digest(&prepared.intent.binding_digest),
+            binding_digest: digest.map(|byte| format!("{byte:02x}")).collect(),
             artifact_digest: prepared.intent.artifact_digest.clone(),
             category: ActivationAbortCategory::AssemblyFailure,
         }
@@ -97,44 +97,64 @@ pub(super) type CodexProcess =
     ProcessOf<NativeRuntime, NativeResourceMapper, CodexStdin, RunnerControl>;
 pub(super) type CodexActivationDriver = ActivationProcessDriver<CodexProcess>;
 
-pub(in crate::service) struct LiveHostRecovery {
-    pub(in crate::service) owner: RuntimeOwner,
-    pub(in crate::service) host: Arc<RuntimeHost>,
-    pub(in crate::service) phase: LiveHostRecoveryPhase,
+pub(crate) enum Stopped {
+    Token(ZeroProcessToken),
+    Proof(ZeroProcessProof),
 }
 
-pub(in crate::service) enum LiveHostRecoveryPhase {
+impl Stopped {
+    pub(super) fn prove(self, owner: &RuntimeOwner) -> Result<ZeroProcessProof, Self> {
+        match self {
+            Self::Token(token) => ZeroProcessProof::from_supervisor(owner.clone(), &token)
+                .map_err(|_| Self::Token(token)),
+            Self::Proof(proof) => Ok(proof),
+        }
+    }
+}
+
+pub(crate) struct LiveHostRecovery {
+    pub(super) owner: RuntimeOwner,
+    pub(super) host: Arc<RuntimeHost>,
+    pub(super) phase: LiveHostPhase,
+}
+
+impl LiveHostRecovery {
+    pub(super) fn is_for(&self, owner: &RuntimeOwner, host: &Arc<RuntimeHost>) -> bool {
+        self.owner == *owner && Arc::ptr_eq(&self.host, host)
+    }
+
+    pub(super) fn ends_natively(&self) -> bool {
+        matches!(self.phase, LiveHostPhase::NativeEnd)
+    }
+
+    pub(super) fn is_parked(&self) -> bool {
+        matches!(self.phase, LiveHostPhase::ReplacementPark)
+    }
+
+    pub(super) fn in_flight(&self) -> bool {
+        matches!(self.phase, LiveHostPhase::InFlight)
+    }
+
+    /// Stopping and closing the session leave these phases alone.
+    pub(super) fn keeps_host(&self) -> bool {
+        self.is_parked() || self.ends_natively() || self.in_flight()
+    }
+}
+
+pub(crate) enum LiveHostPhase {
+    InFlight,
     SendEffect,
     CancelEffect,
     ConfigEffect,
     ReplacementPark,
     NativeEnd,
-    NativeEndInFlight,
-    CloseEffect {
-        intent: sage_acp_runtime::HostCloseIntent,
-    },
-    Closed {
-        intent: sage_acp_runtime::HostCloseIntent,
-        outcome: sage_acp_runtime::HostOutcome,
-        authority: ClosedShutdownAuthority,
-    },
+    CloseEffect(HostCloseIntent),
+    Closed(HostCloseIntent, HostOutcome, ClosedShutdown),
 }
 
-impl LiveHostRecoveryPhase {
-    pub(super) fn ends_natively(&self) -> bool {
-        matches!(self, Self::NativeEnd | Self::NativeEndInFlight)
-    }
-
-    /// Stopping and closing the session leave these phases alone.
-    pub(super) fn keeps_host(&self) -> bool {
-        matches!(self, Self::ReplacementPark) || self.ends_natively()
-    }
-}
-
-pub(in crate::service) enum ClosedShutdownAuthority {
+pub(crate) enum ClosedShutdown {
     Host,
-    Token(sage_acp_core::ZeroProcessToken),
-    Release(Option<ZeroProcessProof>),
+    Exited(Option<Stopped>),
 }
 
 #[expect(
@@ -142,79 +162,35 @@ pub(in crate::service) enum ClosedShutdownAuthority {
     reason = "short-lived value moved once; boxing would only add an allocation"
 )]
 pub(crate) enum PendingCodexRecovery {
-    Activation {
-        recovery: sage_acp_runtime::ActivationRecovery,
-    },
-    Launch {
-        start: AbortedStart,
-        recovery: sage_acp_core::LaunchRecovery,
-    },
-    PreRunner {
-        start: AbortedStart,
-        control: RunnerControl,
-    },
-    ZeroToken {
-        start: AbortedStart,
-        token: sage_acp_core::ZeroProcessToken,
-    },
-    Abort {
-        start: AbortedStart,
-        proof: ZeroProcessProof,
-    },
-    ActivationCommitted {
-        owner: RuntimeOwner,
-    },
+    Activation(ActivationRecovery),
+    Launch(AbortedStart, LaunchRecovery),
+    PreRunner(AbortedStart, RunnerControl),
+    Abort(AbortedStart, Stopped),
+    ActivationCommitted(RuntimeOwner),
     Journal {
         abort: ActivationAbortIntent,
         journal: CoordinatorActivationJournal,
-        proof: sage_acp_core::ZeroProcessToken,
-        host: Option<(Arc<RuntimeHost>, bool)>,
+        token: ZeroProcessToken,
+        host: Option<Arc<RuntimeHost>>,
     },
-    StartupHost {
-        owner: RuntimeOwner,
-        host: Arc<RuntimeHost>,
-        claimed: bool,
-    },
+    StartupHost(RuntimeOwner, Arc<RuntimeHost>),
     LiveHost(LiveHostRecovery),
-    LiveHostInFlight {
-        owner: RuntimeOwner,
-        host: Arc<RuntimeHost>,
-    },
-    Driver {
-        abort: ActivationAbortIntent,
-        driver: CodexActivationDriver,
-    },
+    Driver(ActivationAbortIntent, CodexActivationDriver),
     Projection {
         owner: RuntimeOwner,
         lease: SessionTreeLease,
-        proof: ZeroProcessProof,
+        stopped: Stopped,
         host: Arc<RuntimeHost>,
     },
-    ProjectionToken {
-        owner: RuntimeOwner,
-        lease: SessionTreeLease,
-        token: sage_acp_core::ZeroProcessToken,
-        host: Arc<RuntimeHost>,
-    },
-    Runner {
-        owner: RuntimeOwner,
-        runner: Arc<LiveRunnerHandle>,
-    },
-    RuntimeZeroToken {
-        owner: RuntimeOwner,
-        token: sage_acp_core::ZeroProcessToken,
-    },
-    RuntimeProjection {
-        owner: RuntimeOwner,
-        proof: ZeroProcessProof,
-    },
+    Runner(RuntimeOwner, Arc<LiveRunnerHandle>),
+    Runtime(RuntimeOwner, Stopped),
 }
 
 impl PendingCodexRecovery {
     pub(super) fn live_host(
         owner: &RuntimeOwner,
         host: &Arc<RuntimeHost>,
-        phase: LiveHostRecoveryPhase,
+        phase: LiveHostPhase,
     ) -> Self {
         Self::LiveHost(LiveHostRecovery {
             owner: owner.clone(),
@@ -225,38 +201,25 @@ impl PendingCodexRecovery {
 
     pub(super) fn startup_host(&self) -> Option<&Arc<RuntimeHost>> {
         match self {
-            Self::Journal {
-                host: Some((host, _)),
-                ..
-            }
-            | Self::StartupHost { host, .. }
-            | Self::Projection { host, .. }
-            | Self::ProjectionToken { host, .. } => Some(host),
+            Self::Journal { host, .. } => host.as_ref(),
+            Self::StartupHost(_, host) | Self::Projection { host, .. } => Some(host),
             _ => None,
         }
     }
 
-    pub(in crate::service) fn owner(&self) -> Option<RuntimeOwner> {
+    pub(in crate::service) fn owner(&self) -> &RuntimeOwner {
         match self {
-            Self::Activation { recovery } => Some(recovery.owner().clone()),
-            Self::Launch { start, .. }
-            | Self::PreRunner { start, .. }
-            | Self::ZeroToken { start, .. }
-            | Self::Abort { start, .. } => Some(start.abort.owner.clone()),
-            Self::Journal { abort, .. } | Self::Driver { abort, .. } => Some(abort.owner.clone()),
-            Self::LiveHost(recovery) => Some(recovery.owner.clone()),
-            Self::ActivationCommitted { owner }
-            | Self::StartupHost { owner, .. }
-            | Self::LiveHostInFlight { owner, .. }
+            Self::Activation(recovery) => recovery.owner(),
+            Self::Launch(start, _) | Self::PreRunner(start, _) | Self::Abort(start, _) => {
+                &start.abort.owner
+            }
+            Self::Journal { abort, .. } | Self::Driver(abort, _) => &abort.owner,
+            Self::LiveHost(recovery) => &recovery.owner,
+            Self::ActivationCommitted(owner)
+            | Self::StartupHost(owner, _)
             | Self::Projection { owner, .. }
-            | Self::ProjectionToken { owner, .. }
-            | Self::Runner { owner, .. }
-            | Self::RuntimeZeroToken { owner, .. }
-            | Self::RuntimeProjection { owner, .. } => Some(owner.clone()),
+            | Self::Runner(owner, _)
+            | Self::Runtime(owner, _) => owner,
         }
     }
-}
-
-fn hex_digest(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

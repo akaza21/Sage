@@ -183,14 +183,14 @@ impl RuntimeSlot {
         })
     }
 
-    pub(super) fn abort_claimed_start(
+    pub(super) fn abort_start_of(
         &self,
         owner: &RuntimeOwner,
         host: &Arc<RuntimeHost>,
     ) -> Result<(), RuntimeSlotError> {
         self.vacate(owner, |phase| match phase.host() {
-            Some(current) if Arc::ptr_eq(current, host) => Ok(()),
-            _ => Err(RuntimeSlotError::Foreign),
+            Some(current) if !Arc::ptr_eq(current, host) => Err(RuntimeSlotError::Foreign),
+            _ => Ok(()),
         })
     }
 

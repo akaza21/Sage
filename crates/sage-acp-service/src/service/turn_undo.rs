@@ -215,7 +215,7 @@ impl AcpService {
         if let Some(lane) = self.lane_for(owner)
             && let Ok(host) = lane.runtime.for_owner(owner)
         {
-            self.retain_config_effect_recovery(owner.clone(), host);
+            self.retain_config_effect_recovery(owner, &host);
         }
     }
 
@@ -248,7 +248,7 @@ impl AcpService {
         self.release_chat_runtime_until(
             &owner.project_id,
             &owner.chat_id,
-            super::explicit_close_deadline(),
+            sage_acp_runtime::RuntimeHost::close_deadline(),
             || self.holds_undone_turn(owner).unwrap_or(true),
         )
         .await

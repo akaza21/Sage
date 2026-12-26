@@ -249,10 +249,9 @@ fn making_room_takes_the_oldest_idle_chat_whose_context_survives() {
 #[test]
 fn retained_recovery_cannot_starve_resumable_idle_capacity() {
     let service = service();
-    *service.lanes[0].codex_recovery.lock().unwrap() =
-        Some(PendingCodexRecovery::ActivationCommitted {
-            owner: owner("broken", 1),
-        });
+    *service.lanes[0].codex_recovery.lock().unwrap() = Some(
+        PendingCodexRecovery::ActivationCommitted(owner("broken", 1)),
+    );
     let _leases: Vec<_> = (1..LIVE_RUNTIME_LANES)
         .map(|index| idle_lane(&service, index))
         .collect();
@@ -268,7 +267,7 @@ fn releasing_a_chat_with_a_reserved_turn_is_refused_and_keeps_its_runtime() {
     let refused = service.release_chat_runtime(
         &owner.project_id,
         &owner.chat_id,
-        explicit_close_deadline(),
+        RuntimeHost::close_deadline(),
         || true,
     );
     assert_eq!(refused, Err(ChatRuntimeRelease::TurnRunning));
@@ -336,7 +335,7 @@ fn an_idle_runtime_answering_a_control_is_neither_evicted_nor_archived() {
     let refusal = service.release_chat_runtime(
         &owner.project_id,
         &owner.chat_id,
-        explicit_close_deadline(),
+        RuntimeHost::close_deadline(),
         || true,
     );
     assert_eq!(refusal, Err(ChatRuntimeRelease::ControlRunning));
@@ -407,7 +406,7 @@ fn send_on_a_failing_session(failure: SessionFailure) -> CodexSessionError {
         .then(|| answering_control(&service, 0, &pending));
     if matches!(failure, SessionFailure::AlreadyFailed) {
         let host = service.lanes[0].runtime.for_owner(&owner).unwrap();
-        service.retain_config_effect_recovery(owner.clone(), host);
+        service.retain_config_effect_recovery(&owner, &host);
     }
 
     let refused = service

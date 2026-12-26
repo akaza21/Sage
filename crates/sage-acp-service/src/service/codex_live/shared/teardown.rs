@@ -1,11 +1,11 @@
-use sage_core::sync::lock;
+use std::sync::PoisonError;
 use std::time::{Duration, Instant};
-
-use serde_json::{Value, json};
 
 use sage_acp_core::{TreeExit, ZeroProcessToken};
 use sage_acp_runtime::shared_host::LeaseSlot;
+use sage_core::sync::lock;
 use sage_process::error::LaunchError;
+use serde_json::json;
 
 use super::host::CodexSharedHost;
 
@@ -16,42 +16,30 @@ impl CodexSharedHost {
         reason: TreeExit,
         grace: Option<Duration>,
     ) -> Result<(), LaunchError> {
-        let (cleanup, is_last, dead) = self.release_slot_inner(slot, Some(reason));
-        self.write_values(cleanup);
-        if !is_last && !dead {
+        if !self.release_slot(slot, reason) {
             return Ok(());
         }
-        self.evict_from_pool();
+        (self.evict)(self);
         self.close_stdin();
-        self.request_stop(reason, grace)
-    }
-
-    fn request_stop(&self, reason: TreeExit, grace: Option<Duration>) -> Result<(), LaunchError> {
         match grace {
-            Some(duration) => self
-                .os_control
-                .request_graceful_termination(reason, duration),
+            Some(grace) => self.os_control.request_graceful_termination(reason, grace),
             None => self.os_control.request_termination(reason),
         }
     }
 
-    pub(super) fn wait_lease_exit(&self, slot: LeaseSlot) -> Result<TreeExit, LaunchError> {
-        let mut inner = lock(&self.inner);
-        loop {
-            if let Some(exit) = inner.os_exit {
-                return Ok(exit);
-            }
-            if let Some(exit) = inner.leases.get(&slot).and_then(|entry| entry.exited) {
-                return Ok(exit);
-            }
-            if !inner.leases.contains_key(&slot) && inner.dead {
-                return Ok(inner.os_exit.unwrap_or(TreeExit::ParentShutdown));
-            }
-            inner = self
-                .cv
-                .wait(inner)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
+    pub(super) fn wait_lease_exit(&self, slot: LeaseSlot) -> TreeExit {
+        let mut exit = None;
+        let still_runs = |inner: &mut super::host::HostInner| {
+            let lease = inner.leases.get(&slot);
+            exit = inner.os_exit.or_else(|| lease?.exited);
+            exit.is_none()
+        };
+        drop(
+            self.cv
+                .wait_while(lock(&self.inner), still_runs)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        exit.unwrap_or(TreeExit::ParentShutdown)
     }
 
     pub(super) fn release_and_wait_zero(
@@ -59,22 +47,17 @@ impl CodexSharedHost {
         slot: LeaseSlot,
         lease_epoch: u64,
         terminate: Option<TreeExit>,
-        grace: Option<Duration>,
         deadline: Instant,
     ) -> Result<(TreeExit, ZeroProcessToken), LaunchError> {
-        let (cleanup, is_last, dead) =
-            self.release_slot_inner(slot, terminate.or(Some(TreeExit::ParentShutdown)));
-        self.write_values(cleanup);
-        if !is_last && !dead {
-            return Ok((
-                terminate.unwrap_or(TreeExit::ParentShutdown),
-                ZeroProcessToken::shared_lease_detached(lease_epoch),
-            ));
+        let detached = |exit| (exit, ZeroProcessToken::shared_lease_detached(lease_epoch));
+        let exit = terminate.unwrap_or(TreeExit::ParentShutdown);
+        if !self.release_slot(slot, exit) {
+            return Ok(detached(exit));
         }
-        self.evict_from_pool();
+        (self.evict)(self);
         self.close_stdin();
         if let Some(reason) = terminate {
-            let _ = self.request_stop(reason, grace);
+            let _ = self.os_control.request_termination(reason);
         }
         if let Some(zero) = self.claim_os_zero(deadline) {
             return zero.map(|(exit, token)| {
@@ -89,25 +72,20 @@ impl CodexSharedHost {
                 deadline.saturating_duration_since(Instant::now()),
                 |inner| inner.os_zero_result.is_none(),
             )
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         inner
             .os_zero_result
             .unwrap_or(Err(LaunchError::Deadline))
-            .map(|exit| (exit, ZeroProcessToken::shared_lease_detached(lease_epoch)))
+            .map(detached)
     }
 
-    pub(super) fn release_slot_inner(
-        &self,
-        slot: LeaseSlot,
-        exit: Option<TreeExit>,
-    ) -> (Vec<Value>, bool, bool) {
+    /// True when no lease needs the process any more.
+    pub(super) fn release_slot(&self, slot: LeaseSlot, exit: TreeExit) -> bool {
         let mut inner = lock(&self.inner);
         let mut outgoing = Vec::new();
         if let Some(entry) = inner.leases.get_mut(&slot) {
             entry.tx = None;
-            if entry.exited.is_none() {
-                entry.exited = exit;
-            }
+            entry.exited.get_or_insert(exit);
         }
         if let Ok((threads, replies)) = inner.router.release(slot) {
             for thread in threads {
@@ -126,8 +104,12 @@ impl CodexSharedHost {
             inner.poolable = false;
             inner.tearing_down_os = true;
         }
-        let dead = inner.dead;
+        let unused = is_last || inner.dead;
         self.cv.notify_all();
-        (outgoing, is_last, dead)
+        drop(inner);
+        for value in &outgoing {
+            self.write_value(value);
+        }
+        unused
     }
 }

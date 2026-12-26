@@ -1,14 +1,12 @@
-use std::time::Instant;
-
 use sage_acp_protocol::contract::SageProjectId;
-use sage_acp_runtime::HostError;
+use sage_acp_runtime::{HostError, RuntimeHost};
 
 use super::AcpService;
 
 impl AcpService {
     pub fn project_switched(&self, active_project: &SageProjectId) -> Result<(), HostError> {
         self.revoke_browser_other_projects(active_project);
-        let deadline = Instant::now() + sage_acp_core::close_budget();
+        let deadline = RuntimeHost::close_deadline();
         for lane in self.lanes() {
             if let Some(runtime) = lane.runtime.active() {
                 runtime.project_switched_until(active_project.clone(), deadline)?;

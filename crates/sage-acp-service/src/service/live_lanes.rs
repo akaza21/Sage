@@ -19,10 +19,6 @@ use super::{
 
 pub const LIVE_RUNTIME_LANES: usize = LIMITS.process.operational_live_trees as usize;
 
-pub fn explicit_close_deadline() -> Instant {
-    Instant::now() + sage_acp_core::close_budget()
-}
-
 pub(crate) use sage_acp_core::ChatRuntimeRelease;
 
 pub(super) type RecoveryCell = Arc<Mutex<Option<PendingCodexRecovery>>>;
@@ -56,7 +52,7 @@ impl LiveLane {
     fn recovery_owner(&self) -> Option<RuntimeOwner> {
         lock(&self.codex_recovery)
             .as_ref()
-            .and_then(PendingCodexRecovery::owner)
+            .map(|recovery| recovery.owner().clone())
     }
 
     fn has_recovery(&self) -> bool {
@@ -291,7 +287,7 @@ impl AcpService {
     }
 
     fn reclaim_replacement_parks(&self, deadline: Instant) {
-        let deadline = deadline.min(explicit_close_deadline());
+        let deadline = deadline.min(RuntimeHost::close_deadline());
         for (index, lane) in self.lanes.iter().enumerate() {
             if Instant::now() >= deadline {
                 break;

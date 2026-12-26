@@ -34,7 +34,7 @@ mod live_routes;
 mod lost_children;
 mod page_bytes;
 pub(crate) use live_lanes::ChatRuntimeRelease;
-pub use live_lanes::{LIVE_RUNTIME_LANES, explicit_close_deadline};
+pub use live_lanes::LIVE_RUNTIME_LANES;
 mod permission;
 mod session;
 pub use chat_fork::ChatForkError;

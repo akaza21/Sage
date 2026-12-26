@@ -192,10 +192,10 @@ impl AcpService {
 
     pub(in crate::service) fn retain_config_effect_recovery(
         &self,
-        owner: RuntimeOwner,
-        host: Arc<RuntimeHost>,
+        owner: &RuntimeOwner,
+        host: &Arc<RuntimeHost>,
     ) {
-        if let Some(lane) = self.lane_for(&owner) {
+        if let Some(lane) = self.lane_for(owner) {
             lane.retain_config_effect_recovery(owner, host);
         }
     }

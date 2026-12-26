@@ -50,7 +50,7 @@ impl AcpService {
             Ok(_) if restoring => self.confirm_restored(&intent.owner, &intent.mutation),
             Ok(_) => remember::remember(&self.database, &intent.owner, &intent.mutation),
             Err(error) if needs_recovery(error, false) => {
-                self.retain_config_effect_recovery(intent.owner, host);
+                self.retain_config_effect_recovery(&intent.owner, &host);
             }
             Err(_) => {}
         }

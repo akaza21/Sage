@@ -91,7 +91,7 @@ pub use service::{
     CodexLaunchSetupError, CodexRunError, CodexSessionError, CustomExecutableRefusal, HostFuture,
     ImportLister, ImportedHistory, LIVE_RUNTIME_LANES, ListedSessions, McpListenerGuard,
     NativeReadError, PermissionDecisionIntent, PreparedCodexDiscovery, QueueError,
-    ServiceHostConfig, SessionDispatchError, explicit_close_deadline,
+    ServiceHostConfig, SessionDispatchError,
 };
 pub use transcript_quote::{QuoteKind, TranscriptQuoteContext};
 

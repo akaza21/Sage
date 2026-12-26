@@ -162,7 +162,6 @@ impl AcpService {
             curated_ceiling: ceiling.clone(),
             sage_policy: ceiling,
         };
-        #[cfg(any(debug_assertions, feature = "diagnostics"))]
         #[cfg(windows)]
         let (mut mcp, browser_mcp_guard) = self.admit_browser_mcp(&owner, &*admitted.agent);
         #[cfg(not(windows))]

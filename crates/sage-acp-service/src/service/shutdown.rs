@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use sage_acp_runtime::{BoundedThread, HostError, ThreadWaitError};
+use sage_acp_runtime::{BoundedThread, HostError, RuntimeHost, ThreadWaitError};
 use sage_binding_codex::CodexDiscoveryRunError;
 use sage_core::sync::lock;
 
@@ -16,7 +16,7 @@ impl AcpService {
     pub fn shutdown_blocking(&self) -> Result<(), HostError> {
         self.delegation.shutdown();
         self.idle_release.stop();
-        let deadline = Instant::now() + sage_acp_core::close_budget();
+        let deadline = RuntimeHost::close_deadline();
         self.close_agent_tabs_for_shutdown(deadline);
         self.clear_lane_channels();
         let discovery = self.stop_discovery(deadline);
@@ -33,7 +33,7 @@ impl AcpService {
             _ => Err(HostError::RecoveryRequired),
         };
         self.codex_shared_hosts
-            .shutdown_all(Instant::now() + sage_acp_core::close_budget());
+            .shutdown_all(RuntimeHost::close_deadline());
         discovery.and(notifier).and(journal).and(lanes)
     }
 
@@ -113,7 +113,7 @@ impl Drop for AcpService {
         self.delegation.shutdown();
         self.browser_attachments.retire_all();
         self.clear_lane_channels();
-        let deadline = Instant::now() + sage_acp_core::close_budget();
+        let deadline = RuntimeHost::close_deadline();
         for _ in 0..2 {
             if Instant::now() >= deadline
                 || !self.has_retained_recovery()

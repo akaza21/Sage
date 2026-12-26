@@ -5,7 +5,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 
-use super::{AcpService, ChatRuntimeRelease, explicit_close_deadline};
+use super::{AcpService, ChatRuntimeRelease, RuntimeHost};
 
 const LANE_BUSY_RETRY: Duration = Duration::from_millis(25);
 
@@ -24,7 +24,7 @@ impl AcpService {
             return Err(ChatRuntimeRelease::TurnRunning);
         }
         for owner in active.iter().cloned().chain(recovering.filter(is_here)) {
-            let deadline = explicit_close_deadline();
+            let deadline = RuntimeHost::close_deadline();
             self.release_chat_runtime_until(project, &owner.chat_id, deadline, || true)
                 .await?;
         }

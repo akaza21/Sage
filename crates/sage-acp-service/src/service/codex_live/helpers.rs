@@ -1,33 +1,30 @@
 use std::{
-    sync::{Arc, Weak},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use crate::service::{
-    AcpHost, CodexSessionError, RuntimeSlot, codex_operation::ActiveCodexOperation,
-    host::retire_preview, runtime_slot::RuntimeSlotError,
-};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostError, LiveRunnerExit, LiveRunnerHandle};
-use sage_core::limits::LIMITS;
-use sage_core::sync::lock;
+use sage_binding_codex::CodexDiscoveryRunError;
+use sage_core::{limits::LIMITS, sync::lock};
 
 use super::types::PendingCodexRecovery;
+use crate::service::{
+    CodexSessionError, codex_operation::ActiveCodexOperation, host::retire_preview,
+    live_lanes::Lane, runtime_slot::RuntimeSlotError,
+};
 
 pub(super) const LAUNCH_ALLOWANCE: Duration = Duration::from_secs(30);
 
 pub(in crate::service) fn deadlines() -> Result<(Instant, Instant), CodexSessionError> {
-    let cleanup = Instant::now() + Duration::from_millis(LIMITS.deadlines_ms.ordinary_rpc);
-    let reserve = Duration::from_millis(
-        LIMITS.deadlines_ms.tree_termination.saturating_mul(2)
-            + LIMITS.deadlines_ms.wal_convergence,
-    );
+    let limits = &LIMITS.deadlines_ms;
+    let cleanup = Instant::now() + Duration::from_millis(limits.ordinary_rpc);
+    let reserve = limits.tree_termination.saturating_mul(2) + limits.wal_convergence;
     let operation = cleanup
-        .checked_sub(reserve)
+        .checked_sub(Duration::from_millis(reserve))
+        .filter(|operation| *operation > Instant::now())
         .ok_or(CodexSessionError::Capacity)?;
-    (operation > Instant::now())
-        .then_some((operation, cleanup))
-        .ok_or(CodexSessionError::Capacity)
+    Ok((operation, cleanup))
 }
 
 pub(super) fn after_launch(
@@ -38,21 +35,24 @@ pub(super) fn after_launch(
     (operation + late, cleanup + late)
 }
 
-pub(super) fn observe_runner(
-    slot: &Arc<RuntimeSlot>,
-    owner: &RuntimeOwner,
-    runner: &Arc<LiveRunnerHandle>,
-    recovery: &Arc<std::sync::Mutex<Option<PendingCodexRecovery>>>,
-    active: Arc<std::sync::Mutex<Option<ActiveCodexOperation>>>,
-    host: Option<Arc<dyn AcpHost>>,
-) {
-    let slot: Weak<RuntimeSlot> = Arc::downgrade(slot);
-    let weak_runner = Arc::downgrade(runner);
-    let recovery = Arc::downgrade(recovery);
-    let owner = owner.clone();
-    runner.observe_exit_once(move |exit| {
-        let preview_retired = retire_preview(host.as_ref(), &owner);
-        if exit == LiveRunnerExit::Failed || !preview_retired {
+impl Lane<'_> {
+    pub(super) fn observe_runner(
+        &self,
+        owner: &RuntimeOwner,
+        runner: &Arc<LiveRunnerHandle>,
+        active: ActiveCodexOperation,
+    ) {
+        let slot = Arc::downgrade(&self.runtime);
+        let weak_runner = Arc::downgrade(runner);
+        let recovery = Arc::downgrade(&self.codex_recovery);
+        let host = self.host.clone();
+        let owner = owner.clone();
+        runner.observe_exit_once(move |exit| {
+            let _active = active;
+            let preview_retired = retire_preview(host.as_ref(), &owner);
+            if exit != LiveRunnerExit::Failed && preview_retired {
+                return;
+            }
             let recovered = slot
                 .upgrade()
                 .is_some_and(|slot| slot.mark_recovery(&owner).is_ok());
@@ -61,19 +61,11 @@ pub(super) fn observe_runner(
             {
                 let mut retained = lock(&recovery);
                 if retained.is_none() {
-                    *retained = Some(PendingCodexRecovery::Runner {
-                        owner: owner.clone(),
-                        runner,
-                    });
+                    *retained = Some(PendingCodexRecovery::Runner(owner, runner));
                 }
             }
-            if let Some(active) = lock(&active).take() {
-                active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-            }
-        } else if let Some(active) = lock(&active).take() {
-            active.settle(Ok(()));
-        }
-    });
+        });
+    }
 }
 
 pub(in crate::service) fn recovery_required(reason: &'static str) -> CodexSessionError {
@@ -81,11 +73,9 @@ pub(in crate::service) fn recovery_required(reason: &'static str) -> CodexSessio
     CodexSessionError::Recovery
 }
 
-pub(super) fn map_gate_error(
-    error: sage_binding_codex::CodexDiscoveryRunError,
-) -> CodexSessionError {
+pub(super) fn map_gate_error(error: CodexDiscoveryRunError) -> CodexSessionError {
     match error {
-        sage_binding_codex::CodexDiscoveryRunError::Busy => CodexSessionError::Capacity,
+        CodexDiscoveryRunError::Busy => CodexSessionError::Capacity,
         _ => recovery_required("the agent operation gate is closed"),
     }
 }

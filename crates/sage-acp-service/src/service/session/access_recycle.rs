@@ -16,7 +16,7 @@ use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 use sage_workbench_store::ProjectRegistryStore;
 
 use crate::service::{
-    AcpService, CodexSessionError, SessionDispatchError, explicit_close_deadline,
+    AcpService, CodexSessionError, SessionDispatchError,
     project_roots::ProjectRoots,
     registry::{AdmittedBindingRecord, BindingProjectRoot},
 };
@@ -52,7 +52,12 @@ impl<'a> Recycle<'a> {
     ) -> Result<RuntimeOwner, SessionDispatchError> {
         let (project, chat) = (&self.owner.project_id, &self.owner.chat_id);
         self.service
-            .release_chat_runtime_until(project, chat, explicit_close_deadline(), || true)
+            .release_chat_runtime_until(
+                project,
+                chat,
+                sage_acp_runtime::RuntimeHost::close_deadline(),
+                || true,
+            )
             .await
             .map_err(|release| super::release_refusal(release, STOP_FIRST))?;
         let (admitted, project_root) = self.admit(project_root)?;

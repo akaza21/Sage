@@ -58,7 +58,7 @@ impl AcpService {
         })
         .inspect_err(|error| {
             if needs_recovery(error, abandons) {
-                self.retain_config_effect_recovery(owner.clone(), Arc::clone(host));
+                self.retain_config_effect_recovery(owner, host);
             }
         })
     }

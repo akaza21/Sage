@@ -1,7 +1,7 @@
 use sage_acp_core::ProjectionChangedV1;
 
 use crate::service::{
-    AcpService, CodexSessionError, explicit_close_deadline,
+    AcpService, CodexSessionError,
     registry::{AdmittedBindingRecord, BindingProjectRoot},
 };
 use sage_acp_store::{
@@ -23,7 +23,7 @@ impl AcpService {
         if let Err(release) = self.release_chat_runtime(
             &command.project_id,
             &command.chat_id,
-            explicit_close_deadline(),
+            sage_acp_runtime::RuntimeHost::close_deadline(),
             || true,
         ) {
             return Err(super::release_refusal(
