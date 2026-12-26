@@ -2,19 +2,16 @@ use sage_acp_core::MessageFields;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
-    contract::BoundedVec,
-    declared_test::CommandActivity,
-    intent::{NormalizedPayload, ToolCategory, ToolExecution},
+    intent::{NormalizedPayload, ToolCategory},
     lifecycle::ItemLifecycle,
 };
 use sage_core::limits::LIMITS;
 
 use super::super::{IngressError, support::safe_text};
 use super::presentation::{
-    ToolPresentationInput, bounded_label, bounded_output_summary, bounded_summary,
-    lenient_tool_state, tool_with_summary_status,
+    ToolRow, bounded_label, bounded_output_summary, bounded_summary, lenient_tool_state,
 };
-use super::{ItemNormalization, sanitize};
+use super::{ItemNormalization, plain, sanitize};
 
 const JOINED_PARTS_MAX: usize = 32;
 
@@ -26,20 +23,12 @@ fn row(
     input_summary: Option<String>,
     output_summary: Option<String>,
 ) -> Result<ItemNormalization, IngressError> {
-    tool_with_summary_status(ToolPresentationInput {
-        category,
-        label,
-        tool_state: lenient_tool_state(item, lifecycle),
+    ToolRow {
         input_summary,
         output_summary,
-        locations: BoundedVec::default(),
-        command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution::default(),
-    })
-}
-
-fn review_text(item: &Map<String, Value>) -> Option<String> {
-    item.text("review").and_then(bounded_summary)
+        ..ToolRow::new(category, label, lenient_tool_state(item, lifecycle))
+    }
+    .build()
 }
 
 pub(super) fn entered_review(
@@ -51,7 +40,7 @@ pub(super) fn entered_review(
         lifecycle,
         ToolCategory::SwitchMode,
         "Entered review mode",
-        review_text(item),
+        item.text("review").and_then(bounded_summary),
         None,
     )
 }
@@ -67,11 +56,7 @@ pub(super) fn exited_review(
         LIMITS.wire.normalized_item_bytes as usize,
         "review",
     )?;
-    Ok(Some((
-        NormalizedPayload::Text { text, phase: None },
-        None,
-        None,
-    )))
+    plain(NormalizedPayload::Text { text, phase: None })
 }
 
 pub(super) fn sleep(

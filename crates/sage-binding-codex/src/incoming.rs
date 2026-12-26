@@ -3,6 +3,7 @@ use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
     contract::RequiredText,
+    declared_test::DeclaredTestCommands,
     intent::NormalizedPayload,
     lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
@@ -14,11 +15,15 @@ use super::{
 };
 
 pub(super) mod support;
-use support::{capability, error_payload, identity, text};
+use support::{capability, error_payload, text};
 pub(crate) use support::{command_output_token, sanitize_hiding_paths, validate_shape};
 
+pub use super::state::IngressError;
+pub(crate) use super::state::ingress_error_note;
+
 mod items;
-use items::{normalize_item, normalize_materialized_command};
+pub(crate) use items::parse_tool_state;
+use items::{command_row, normalize_item};
 
 type NormalizedItemParts = (NormalizedPayload, Option<ToolState>, Option<ItemLifecycle>);
 
@@ -62,6 +67,21 @@ pub(crate) fn record_unprojected(method: &str) {
     if reports_diagnostics() {
         tracing::warn!(codex_method = %sanitize_hiding_paths(method), "{UNPROJECTED_DIAGNOSTIC}");
     }
+}
+
+fn unprojected(method: &str) -> Result<IngressDisposition, IngressError> {
+    record_unprojected(method);
+    Ok(IngressDisposition::IgnoredLate)
+}
+
+fn failed_turn(payload: NormalizedPayload, id: ScopedExternalId) -> IngressDisposition {
+    IngressDisposition::Events(vec![
+        IncomingEvent::Error(payload),
+        IncomingEvent::Turn {
+            id,
+            state: TurnState::Failed,
+        },
+    ])
 }
 
 thread_local! {
@@ -227,76 +247,10 @@ pub enum IngressDisposition {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum IngressError {
-    #[error("incoming frame exceeds its byte limit")]
-    FrameBytes,
-    #[error("incoming JSON is malformed or structurally over limit")]
-    Malformed,
-    #[error("incoming response is not correlated to an outstanding request")]
-    Uncorrelated,
-    #[error("incoming message has a conflicting terminal fact")]
-    TerminalConflict,
-    #[error("incoming message exceeds a normalized collection limit")]
-    CollectionLimit,
-    #[error("incoming message identity is invalid or foreign")]
-    Identity,
-    #[error("incoming normalized content is invalid")]
-    Content,
-    #[error("initialize response lacks the required pinned capability evidence")]
-    CapabilityUnavailable,
-    #[error("incoming server request is unsupported and requires runtime teardown")]
-    UnsupportedServerRequest,
-    #[error("permission decline state is conflicting or over limit and requires runtime teardown")]
-    PermissionTeardownRequired,
-    #[error("Codex took the pending prompt into a Turn running under other access")]
-    TurnAccessRefused,
-    #[error("Codex reports that sign-in is required")]
-    SignInRequired,
-    #[error("Codex reports that the requested thread does not exist or has no rollout")]
-    SessionNotFound,
-}
-
-pub(crate) fn ingress_error_note(error: IngressError) -> &'static str {
-    match error {
-        IngressError::FrameBytes => "incoming frame exceeded maximum byte limit",
-        IngressError::Malformed => "incoming frame failed Codex schema or shape validation",
-        IngressError::Uncorrelated => "incoming JSON-RPC response had no matching pending request",
-        IngressError::TerminalConflict => "incoming turn terminal conflicted with recorded state",
-        IngressError::CollectionLimit => "incoming collection exceeded normalized limit",
-        IngressError::Identity => "incoming frame arrived for a foreign or expired identity",
-        IngressError::Content => "incoming normalized content failed safety or size contract",
-        IngressError::CapabilityUnavailable => {
-            "initialize reply omitted required protocol capability"
-        }
-        IngressError::UnsupportedServerRequest => "harness sent an unsupported server request",
-        IngressError::PermissionTeardownRequired => "permission decline state required teardown",
-        IngressError::TurnAccessRefused => "harness started a turn under mismatched access mode",
-        IngressError::SignInRequired => "harness reported sign-in required on RPC response",
-        IngressError::SessionNotFound => "harness reported requested thread not found on resume",
+impl From<IncomingEvent> for IngressDisposition {
+    fn from(event: IncomingEvent) -> Self {
+        Self::Events(vec![event])
     }
-}
-
-pub(crate) fn ingest<M: ResourceMapper + ?Sized>(
-    adapter: &mut CodexAdapter,
-    bytes: &[u8],
-    mapper: &M,
-) -> Result<IngressDisposition, IngressError> {
-    ingest_inner(
-        adapter,
-        bytes,
-        mapper,
-        &sage_acp_protocol::declared_test::DeclaredTestCommands::default(),
-    )
-}
-
-pub(crate) fn ingest_with_declarations<M: ResourceMapper + ?Sized>(
-    adapter: &mut CodexAdapter,
-    bytes: &[u8],
-    mapper: &M,
-    declarations: &sage_acp_protocol::declared_test::DeclaredTestCommands,
-) -> Result<IngressDisposition, IngressError> {
-    ingest_inner(adapter, bytes, mapper, declarations)
 }
 
 pub(crate) fn ingest_dense_value<M: ResourceMapper + ?Sized>(
@@ -304,61 +258,40 @@ pub(crate) fn ingest_dense_value<M: ResourceMapper + ?Sized>(
     mut value: Value,
     bytes_len: usize,
     mapper: &M,
-    declarations: &sage_acp_protocol::declared_test::DeclaredTestCommands,
+    declarations: &DeclaredTestCommands,
 ) -> Result<IngressDisposition, IngressError> {
     if bytes_len > LIMITS.wire.frame_bytes as usize {
         return Err(IngressError::FrameBytes);
     }
-    match dense::compact_dense_notification(&mut value, adapter) {
-        Some(Ok(dense::DenseOutcome::IgnoreUnprojected)) => Ok(IngressDisposition::IgnoredLate),
-        Some(Ok(dense::DenseOutcome::RefuseRequest(wire_id))) => dense_refusal_disposition(wire_id),
-        Some(Ok(dense::DenseOutcome::Ingest)) => {
-            validate_shape(&value)?;
-            let wire_id = value.get("id").cloned();
-            match ingest_parsed_value(adapter, value, mapper, declarations) {
-                Ok(disposition) => Ok(disposition),
-                Err(_) if wire_id.is_some() => dense_refusal_disposition(wire_id.expect("checked")),
-                Err(error) => Err(error),
-            }
-        }
-        Some(Err(error)) => Err(error),
-        None => Err(IngressError::Malformed),
+    if let Some(settled) = dense::compact_dense_notification(&mut value, adapter)? {
+        return Ok(settled);
+    }
+    validate_shape(&value)?;
+    let wire_id = value.get("id").cloned();
+    match (
+        ingest_parsed_value(adapter, value, mapper, declarations),
+        wire_id,
+    ) {
+        (Err(_), Some(wire_id)) => dense::refuse_dense(&wire_id),
+        (ingested, _) => ingested,
     }
 }
 
-fn dense_refusal_disposition(wire_id: Value) -> Result<IngressDisposition, IngressError> {
-    let bytes = serde_json::to_vec(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": wire_id,
-        "error": {"code": -32000, "message": "Dense request refused"}
-    }))
-    .map_err(|_| IngressError::Malformed)?;
-    Ok(IngressDisposition::AutoDeclineServerRequest { bytes })
-}
-
-fn ingest_inner<M: ResourceMapper + ?Sized>(
+pub(crate) fn ingest<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     bytes: &[u8],
     mapper: &M,
-    declarations: &sage_acp_protocol::declared_test::DeclaredTestCommands,
+    declarations: &DeclaredTestCommands,
 ) -> Result<IngressDisposition, IngressError> {
     let mut value: Value = serde_json::from_slice(bytes).map_err(|_| IngressError::Malformed)?;
-    if let Err(err) = validate_shape(&value).or_else(|_| {
-        support::validate_shape_with_catalog(&value, adapter.command_catalog_path(bytes))
-    }) {
-        match dense::compact_dense_notification(&mut value, adapter) {
-            Some(Ok(dense::DenseOutcome::IgnoreUnprojected)) => {
-                return Ok(IngressDisposition::IgnoredLate);
-            }
-            Some(Ok(dense::DenseOutcome::RefuseRequest(wire_id))) => {
-                return dense_refusal_disposition(wire_id);
-            }
-            Some(Ok(dense::DenseOutcome::Ingest)) => {
-                validate_shape(&value)?;
-            }
-            Some(Err(compaction_err)) => return Err(compaction_err),
-            None => return Err(err),
+    if validate_shape(&value).is_err()
+        && support::validate_shape_with_catalog(&value, adapter.command_catalog_path(bytes))
+            .is_err()
+    {
+        if let Some(settled) = dense::compact_dense_notification(&mut value, adapter)? {
+            return Ok(settled);
         }
+        validate_shape(&value)?;
     }
     ingest_parsed_value(adapter, value, mapper, declarations)
 }
@@ -367,7 +300,7 @@ fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     value: Value,
     mapper: &M,
-    declarations: &sage_acp_protocol::declared_test::DeclaredTestCommands,
+    declarations: &DeclaredTestCommands,
 ) -> Result<IngressDisposition, IngressError> {
     if adapter.provisional_expired() {
         return Err(IngressError::Identity);
@@ -395,9 +328,9 @@ fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
         && matches!(method, "item/started" | "item/completed" | "turn/completed")
     {
         return if method == "turn/completed" {
-            notifications::child_turn_completed(adapter, params)
+            notifications::child_turn_completed(params)
         } else {
-            notifications::child_item_event(adapter, params, method, mapper)
+            notifications::child_item_event(params, method, mapper)
         };
     }
     if method != "serverRequest/resolved"

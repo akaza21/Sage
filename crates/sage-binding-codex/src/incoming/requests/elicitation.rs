@@ -9,12 +9,12 @@ use sage_acp_protocol::{
 };
 
 use super::super::{
-    IncomingEvent, IngressDisposition, IngressError, record_unprojected,
+    IngressDisposition, IngressError, record_unprojected,
     support::{request_id_text, text},
 };
 use super::{
-    CodexAdapter, ELICITATION_METHOD, PendingServerRequest, approval_text, project_server_request,
-    reply,
+    CodexAdapter, ELICITATION_METHOD, PendingServerRequest, answer_now, approval_text,
+    project_server_request, reply,
 };
 
 pub(super) fn request(
@@ -24,23 +24,23 @@ pub(super) fn request(
 ) -> Result<IngressDisposition, IngressError> {
     let id = object.get("id").ok_or(IngressError::Malformed)?;
     if adapter.bound_thread_id().is_none() {
-        return answer_now(id, refused(false));
+        return answer_now(id, "result", refused(false));
     }
     let thread = text(params, "threadId", 512)?;
     let Ok(server) = text(params, "serverName", 512) else {
         record_unprojected(ELICITATION_METHOD);
-        return answer_now(id, refused(true));
+        return answer_now(id, "result", refused(true));
     };
     let asking_turn = (params.text("turnId"))
         .filter(|_| adapter.has_active_turn())
         .and_then(|turn| adapter.turn_that_asks(thread, turn).ok().flatten());
     let Some(turn) = asking_turn else {
-        return answer_now(id, refused(false));
+        return answer_now(id, "result", refused(false));
     };
     let item = format!("mcp-elicitation-{}", request_id_text(id)?);
     if let Some(summary) = approval_text::tool_call(params) {
         if adapter.turn_access() == SessionAccessMode::FullAccess {
-            return answer_now(id, json!({"action": "accept", "content": {}}));
+            return answer_now(id, "result", json!({"action": "accept", "content": {}}));
         }
         let kinds = vec![
             PermissionOptionKind::AllowOnce,
@@ -51,9 +51,7 @@ pub(super) fn request(
             summary,
             always_allow_scopes: Default::default(),
             accepts_deny_reason: false,
-            offered_option_kinds: Some(
-                BoundedVec::new("permissionOptionKinds", kinds).expect("fixed permission choices"),
-            ),
+            offered_option_kinds: Some(BoundedVec::new("permissionOptionKinds", kinds)?),
             reason: approval_text::reason(params, adapter.asks_from_helper(thread)),
             user_input: None,
             is_plan_approval: false,
@@ -95,7 +93,7 @@ pub(super) fn request(
     });
     let Some((payload, request)) = asked else {
         record_unprojected(ELICITATION_METHOD);
-        return answer_now(id, refused(true));
+        return answer_now(id, "result", refused(true));
     };
     project_server_request(
         adapter,
@@ -121,11 +119,4 @@ fn strip_nulls(value: &mut Value) {
         Value::Array(values) => values.iter_mut().for_each(strip_nulls),
         _ => {}
     }
-}
-
-fn answer_now(id: &Value, result: Value) -> Result<IngressDisposition, IngressError> {
-    Ok(IncomingEvent::HostToolReply {
-        bytes: reply(id, "result", result)?,
-    }
-    .into())
 }

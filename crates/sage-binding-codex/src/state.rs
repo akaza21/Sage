@@ -31,14 +31,15 @@ mod skills;
 mod turn_end;
 mod turn_errors;
 mod turn_prompt;
+mod turn_spend;
 mod turn_starts;
 mod turns;
 
-pub use errors::AdapterError;
-pub(crate) use errors::TurnStartedRejection;
+pub use errors::{AdapterError, IngressError};
+pub(crate) use errors::{TurnStartedRejection, ingress_error_note};
 
 use command_snapshots::CommandItemSnapshots;
-pub(crate) use command_snapshots::MaterializedCommandItem;
+pub(crate) use command_snapshots::CommandSnapshot;
 pub(crate) use turn_end::PlanEntries;
 pub(crate) use turn_starts::WarningKind;
 use turn_starts::{CorrelationMatch, TurnStartCorrelations};
@@ -196,8 +197,8 @@ pub struct CodexAdapter {
     forks: fork::ForkLedger,
     revert_target: Option<String>,
     reverted_turn: Option<String>,
-    pub(crate) usage_high_water: (u64, u64, u64),
-    pub(crate) turn_spend_accum: Option<(String, u64, u64, u64)>,
+    usage_high_water: turn_spend::TokenCounts,
+    turn_spend: (String, turn_spend::TokenCounts),
 }
 
 impl CodexAdapter {
@@ -293,7 +294,7 @@ impl CodexAdapter {
         bytes: &[u8],
         mapper: &M,
     ) -> Result<IngressDisposition, AdapterError> {
-        ingest(self, bytes, mapper).map_err(AdapterError::Ingress)
+        self.ingest_with_declarations(bytes, mapper, &Default::default())
     }
 
     pub(crate) fn ingest_with_declarations<M: ResourceMapper + ?Sized>(
@@ -302,8 +303,7 @@ impl CodexAdapter {
         mapper: &M,
         declarations: &sage_acp_protocol::declared_test::DeclaredTestCommands,
     ) -> Result<IngressDisposition, AdapterError> {
-        super::incoming::ingest_with_declarations(self, bytes, mapper, declarations)
-            .map_err(AdapterError::Ingress)
+        ingest(self, bytes, mapper, declarations).map_err(AdapterError::Ingress)
     }
 
     pub(super) fn take_pending(&mut self, id: u64) -> Option<RequestKind> {

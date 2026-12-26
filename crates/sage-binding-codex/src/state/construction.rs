@@ -101,8 +101,8 @@ impl CodexAdapter {
             forks: super::fork::ForkLedger::default(),
             revert_target: None,
             reverted_turn: None,
-            usage_high_water: (0, 0, 0),
-            turn_spend_accum: None,
+            usage_high_water: Default::default(),
+            turn_spend: Default::default(),
         }
     }
 

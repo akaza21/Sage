@@ -1,17 +1,32 @@
-use sage_acp_core::MessageFields;
+use sage_acp_core::{MessageFields, TRUNCATED_PAYLOAD_SUFFIX};
 use serde_json::{Map, Value};
 
-use sage_acp_protocol::intent::ExternalId;
-use sage_acp_protocol::lifecycle::ItemLifecycle;
-use sage_acp_protocol::lifecycle::TurnState;
+use sage_acp_protocol::{
+    codex_protocol::ChildTextRole,
+    contract::SafeText,
+    intent::{ExternalId, NormalizedPayload},
+    lifecycle::{ItemLifecycle, TurnState},
+};
 use sage_core::text::clip_utf8;
 
-use super::super::{files_to_approve, support::text};
+use super::super::{files_to_approve, support::text, unprojected};
 use super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ResourceMapper, normalize_item,
-    record_unprojected,
 };
 use crate::child_transcript::ChildTranscriptError;
+
+pub(in crate::incoming) const CHILD_ITEM_KINDS: [&str; 10] = [
+    "commandExecution",
+    "fileChange",
+    "reasoning",
+    "agentMessage",
+    "userMessage",
+    "mcpToolCall",
+    "webSearch",
+    "plan",
+    "imageView",
+    "collabAgentToolCall",
+];
 
 pub(super) fn native_id(
     item: &Map<String, Value>,
@@ -21,9 +36,7 @@ pub(super) fn native_id(
         return Ok(None);
     }
     let Some(child) = item
-        .get("agentThreadId")
-        .filter(|value| !value.is_null())
-        .and_then(Value::as_str)
+        .text("agentThreadId")
         .filter(|value| !value.is_empty() && value.len() <= 512 && !value.contains('\0'))
     else {
         return Ok(None);
@@ -31,9 +44,7 @@ pub(super) fn native_id(
     if child == text(params, "threadId", 512)? {
         return Err(IngressError::Identity);
     }
-    Ok(Some(
-        ExternalId::new("childThreadId", child.to_owned()).map_err(|_| IngressError::Identity)?,
-    ))
+    Ok(Some(ExternalId::new("childThreadId", child)?))
 }
 
 pub(in crate::incoming) fn note_files_to_approve<M: ResourceMapper + ?Sized>(
@@ -54,45 +65,23 @@ pub(in crate::incoming) fn note_files_to_approve<M: ResourceMapper + ?Sized>(
 }
 
 pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
-    adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
     method: &str,
     mapper: &M,
 ) -> Result<IngressDisposition, IngressError> {
-    let Ok(child) = text(params, "threadId", 512) else {
-        record_unprojected(method);
-        return Ok(IngressDisposition::IgnoredLate);
+    let ids = (
+        id(params, "threadId"),
+        id(params, "turnId"),
+        params.object("item"),
+    );
+    let (Some(child_thread_id), Some(child_turn_id), Some(item)) = ids else {
+        return unprojected(method);
     };
-    if !adapter.is_bound_child_thread(child) {
-        return Ok(IngressDisposition::IgnoredLate);
-    }
-    let Ok(turn) = text(params, "turnId", 512) else {
-        record_unprojected(method);
-        return Ok(IngressDisposition::IgnoredLate);
+    let Some(item_id) = id(item, "id") else {
+        return unprojected(method);
     };
-    let Some(item) = params.object("item") else {
-        record_unprojected(method);
-        return Ok(IngressDisposition::IgnoredLate);
-    };
-    let Ok(item_id) = text(item, "id", 512) else {
-        record_unprojected(method);
-        return Ok(IngressDisposition::IgnoredLate);
-    };
-    if !matches!(
-        item.text("type"),
-        Some(
-            "commandExecution"
-                | "fileChange"
-                | "reasoning"
-                | "agentMessage"
-                | "userMessage"
-                | "mcpToolCall"
-                | "webSearch"
-                | "plan"
-                | "imageView"
-                | "collabAgentToolCall"
-        )
-    ) {
+    let kind = item.text("type").unwrap_or_default();
+    if !CHILD_ITEM_KINDS.contains(&kind) {
         return Ok(IngressDisposition::IgnoredLate);
     }
     let requested = if method == "item/completed" {
@@ -100,48 +89,30 @@ pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
     } else {
         ItemLifecycle::Started
     };
-    let kind = item.text("type");
-    let normalized = if kind == Some("userMessage") {
-        let payload = match super::super::super::normalize_child_user_message(item) {
-            Ok(payload) => payload,
-            Err(ChildTranscriptError::Capacity) => match clipped_child_user_message(item) {
-                Some(payload) => payload,
-                None => {
-                    record_unprojected(method);
-                    return Ok(IngressDisposition::IgnoredLate);
-                }
-            },
-            Err(_) => {
-                record_unprojected(method);
-                return Ok(IngressDisposition::IgnoredLate);
-            }
+    let normalized = if kind == "userMessage" {
+        let payload = match crate::normalize_child_user_message(item) {
+            Err(ChildTranscriptError::Capacity) => clipped_child_user_message(item),
+            payload => payload.ok(),
         };
-        Some((payload, None, None))
+        payload
+            .map(|payload| Some((payload, None, None)))
+            .ok_or(IngressError::Malformed)
     } else {
-        match normalize_item(item, requested, mapper) {
-            Ok(normalized) => normalized,
-            Err(IngressError::Malformed) => {
-                record_unprojected(method);
-                return Ok(IngressDisposition::IgnoredLate);
-            }
-            Err(error) => return Err(error),
-        }
+        normalize_item(item, requested, mapper)
     };
-    let Some((payload, tool_state, terminal)) = normalized else {
-        return Ok(IngressDisposition::IgnoredLate);
+    let (payload, tool_state, terminal) = match normalized {
+        Ok(Some(normalized)) => normalized,
+        Ok(None) => return Ok(IngressDisposition::IgnoredLate),
+        Err(IngressError::Malformed) => return unprojected(method),
+        Err(error) => return Err(error),
     };
     Ok(IncomingEvent::ChildLiveItem {
-        child_thread_id: ExternalId::new("childThreadId", child.to_owned())
-            .map_err(|_| IngressError::Identity)?,
-        child_turn_id: ExternalId::new("childTurnId", turn.to_owned())
-            .map_err(|_| IngressError::Identity)?,
-        item_id: ExternalId::new("childItemId", item_id.to_owned())
-            .map_err(|_| IngressError::Identity)?,
+        child_thread_id,
+        child_turn_id,
+        item_id,
         role: match kind {
-            Some("userMessage") => Some(sage_acp_protocol::codex_protocol::ChildTextRole::User),
-            Some("agentMessage") => {
-                Some(sage_acp_protocol::codex_protocol::ChildTextRole::Assistant)
-            }
+            "userMessage" => Some(ChildTextRole::User),
+            "agentMessage" => Some(ChildTextRole::Assistant),
             _ => None,
         },
         lifecycle: terminal.unwrap_or(requested),
@@ -152,72 +123,46 @@ pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
 }
 
 pub(in crate::incoming) fn turn_completed(
-    adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let Ok(child) = text(params, "threadId", 512) else {
-        record_unprojected("turn/completed");
-        return Ok(IngressDisposition::IgnoredLate);
-    };
-    if !adapter.is_bound_child_thread(child) {
-        return Ok(IngressDisposition::IgnoredLate);
-    }
-    let Some(turn) = params.object("turn") else {
-        record_unprojected("turn/completed");
-        return Ok(IngressDisposition::IgnoredLate);
-    };
-    let status = match text(turn, "status", 32).ok() {
-        Some("completed") => TurnState::Completed,
-        Some("interrupted") => TurnState::Interrupted,
-        Some("failed") => TurnState::Failed,
-        _ => {
-            record_unprojected("turn/completed");
-            return Ok(IngressDisposition::IgnoredLate);
-        }
-    };
-    let Ok(turn_id) = text(turn, "id", 512) else {
-        record_unprojected("turn/completed");
-        return Ok(IngressDisposition::IgnoredLate);
-    };
-    Ok(IncomingEvent::ChildTurnStatus {
-        child_thread_id: ExternalId::new("childThreadId", child.to_owned())
-            .map_err(|_| IngressError::Identity)?,
-        child_turn_id: ExternalId::new("childTurnId", turn_id.to_owned())
-            .map_err(|_| IngressError::Identity)?,
-        status,
-    }
-    .into())
+    turn_status(params).map_or_else(|| unprojected("turn/completed"), |event| Ok(event.into()))
 }
 
-fn clipped_child_user_message(
-    item: &Map<String, Value>,
-) -> Option<sage_acp_protocol::intent::NormalizedPayload> {
-    use sage_acp_core::TRUNCATED_PAYLOAD_SUFFIX;
-    use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
+fn turn_status(params: &Map<String, Value>) -> Option<IncomingEvent> {
+    let turn = params.object("turn")?;
+    Some(IncomingEvent::ChildTurnStatus {
+        child_thread_id: id(params, "threadId")?,
+        child_turn_id: id(turn, "id")?,
+        status: match turn.text("status")? {
+            "completed" => TurnState::Completed,
+            "interrupted" => TurnState::Interrupted,
+            "failed" => TurnState::Failed,
+            _ => return None,
+        },
+    })
+}
 
+fn id(object: &Map<String, Value>, key: &'static str) -> Option<ExternalId> {
+    ExternalId::new(key, text(object, key, 512).ok()?).ok()
+}
+
+fn clipped_child_user_message(item: &Map<String, Value>) -> Option<NormalizedPayload> {
     const MAX_CLIPPED_USER_BYTES: usize = 16_000;
-    let content = item.list("content")?;
+    let chunks = item
+        .list("content")?
+        .iter()
+        .take(64)
+        .filter(|part| part.text("type") == Some("text"))
+        .filter_map(|part| part.text("text").filter(|chunk| !chunk.contains('\0')));
     let mut clipped = String::new();
-    for part in content.iter().take(64) {
-        let Some(object) = part.as_object() else {
-            continue;
-        };
-        if object.text("type") == Some("text") {
-            let Some(chunk) = object.text("text").filter(|chunk| !chunk.contains('\0')) else {
-                continue;
-            };
-            if !clipped.is_empty() && clipped.len() < MAX_CLIPPED_USER_BYTES {
-                clipped.push('\n');
-            }
-            let remaining = MAX_CLIPPED_USER_BYTES.saturating_sub(clipped.len());
-            if remaining == 0 {
-                break;
-            }
-            let end = clip_utf8(chunk, remaining).len();
-            clipped.push_str(&chunk[..end]);
-            if end < chunk.len() {
-                break;
-            }
+    for chunk in chunks {
+        if !clipped.is_empty() && clipped.len() < MAX_CLIPPED_USER_BYTES {
+            clipped.push('\n');
+        }
+        let shown = clip_utf8(chunk, MAX_CLIPPED_USER_BYTES.saturating_sub(clipped.len()));
+        clipped.push_str(shown);
+        if shown.len() < chunk.len() {
+            break;
         }
     }
     if !clipped.ends_with(TRUNCATED_PAYLOAD_SUFFIX) {

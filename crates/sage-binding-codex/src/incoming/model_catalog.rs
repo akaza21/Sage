@@ -1,7 +1,4 @@
-use super::{
-    IngressError, ModelDescriptor, ReasoningEffort,
-    support::{content, text},
-};
+use super::{IngressError, ModelDescriptor, ReasoningEffort, support::text};
 use sage_acp_core::MessageFields;
 use sage_acp_protocol::contract::RequiredText;
 use sage_core::limits::LIMITS;
@@ -59,8 +56,8 @@ pub(super) fn parse_models(
         }
         total = next_total;
         models.push(ModelDescriptor {
-            id: RequiredText::new("modelId", id.to_owned()).map_err(content)?,
-            name: RequiredText::new("modelName", name.to_owned()).map_err(content)?,
+            id: RequiredText::new("modelId", id.to_owned())?,
+            name: RequiredText::new("modelName", name.to_owned())?,
             is_default: model.flag("isDefault").unwrap_or(false),
             supported_efforts,
             default_effort,
@@ -72,7 +69,7 @@ pub(super) fn parse_models(
             if cursor.is_empty() || cursor.len() > LIMITS.wire.page_cursor_bytes as usize {
                 return Err(IngressError::CollectionLimit);
             }
-            RequiredText::new("modelCursor", cursor.to_owned()).map_err(content)
+            Ok(RequiredText::new("modelCursor", cursor.to_owned())?)
         })
         .transpose()?;
     Ok((models, next_cursor))
@@ -100,8 +97,7 @@ pub(crate) fn parse_reasoning_efforts(value: &Value) -> Result<Vec<ReasoningEffo
             id: RequiredText::new(
                 "reasoningEffort",
                 text(effort, "reasoningEffort", 512)?.to_owned(),
-            )
-            .map_err(content)?,
+            )?,
             description,
         });
     }

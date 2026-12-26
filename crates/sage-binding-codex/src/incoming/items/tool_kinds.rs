@@ -15,11 +15,11 @@ use super::super::{
     IngressError,
     support::{is_browse_alias, sanitize, text},
 };
+use super::ItemNormalization;
 use super::presentation::{
-    ToolLocations, ToolPresentationInput, bounded_label, bounded_output_summary, bounded_summary,
-    declared_tool_state, lenient_tool_state, tool_with_summary, tool_with_summary_status,
+    ToolLocations, ToolRow, bounded_label, bounded_output_summary, bounded_summary,
+    declared_tool_state, lenient_tool_state,
 };
-use super::{ItemNormalization, content};
 
 const RESULT_CLIPS: [usize; 2] = [32_768, 8_192];
 const TRUNCATED: &str = "\n\u{2026} truncated";
@@ -28,12 +28,11 @@ pub(super) fn mcp_tool(
     item: &Map<String, Value>,
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
-    let server = safe_name(item.get("server"));
-    let tool = safe_name(item.get("tool"));
+    let server = safe_name(item.text("server"));
+    let tool = safe_name(item.text("tool"));
     let error = item
         .object("error")
-        .and_then(|error| error.get("message"))
-        .and_then(Value::as_str)
+        .and_then(|error| error.text("message"))
         .filter(|message| !message.trim().is_empty());
     let output = match error {
         Some(message) => clipped_output(message),
@@ -43,49 +42,36 @@ pub(super) fn mcp_tool(
             .as_deref()
             .and_then(clipped_output),
     };
-    let input_summary = arguments_summary(item);
     let mcp_server = server
         .filter(|_| tool.is_some())
         .map(|server| SafeText::new("mcpServer", server))
-        .transpose()
-        .map_err(content)?;
+        .transpose()?;
     let display_title = item
-        .get("arguments")
-        .and_then(|a| a.get("title"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|s| {
-            SafeText::<256>::new("mcpDisplayTitle", bounded_label(Some(&sanitize(s)), "")).ok()
-        });
-    let read_only = item.flag("readOnlyHint").unwrap_or(false);
-    let detail = match (&mcp_server, tool) {
-        (Some(srv), Some(tool_name)) => {
-            SafeText::<128>::new("mcpTool", tool_name).ok().map(|tool| {
-                Box::new(ToolDetail::Mcp {
-                    server: srv.clone(),
-                    tool,
-                    display_title,
-                    read_only,
-                })
-            })
-        }
-        _ => None,
-    };
-    tool_with_summary_status(ToolPresentationInput {
-        category: ToolCategory::Mcp,
-        label: tool.unwrap_or("MCP tool"),
-        tool_state: lenient_tool_state(item, lifecycle),
-        input_summary,
+        .object("arguments")
+        .and_then(|arguments| shown_title(arguments, "mcpDisplayTitle"));
+    let detail = mcp_server.clone().zip(tool).and_then(|(server, tool)| {
+        Some(Box::new(ToolDetail::Mcp {
+            server,
+            tool: SafeText::new("mcpTool", tool).ok()?,
+            display_title,
+            read_only: item.flag("readOnlyHint").unwrap_or(false),
+        }))
+    });
+    ToolRow {
+        input_summary: arguments_summary(item),
         output_summary: output,
-        locations: BoundedVec::default(),
-        command_activity: CommandActivity::Ordinary,
         execution: ToolExecution {
             mcp_server: mcp_server.map(Box::new),
             detail,
             ..Default::default()
         },
-    })
+        ..ToolRow::new(
+            ToolCategory::Mcp,
+            tool.unwrap_or("MCP tool"),
+            lenient_tool_state(item, lifecycle),
+        )
+    }
+    .build()
 }
 
 pub(super) fn dynamic_tool(
@@ -96,19 +82,18 @@ pub(super) fn dynamic_tool(
     if raw_tool == CODEX_BROWSE_TOOL_NAME {
         let href = item
             .object("arguments")
-            .and_then(|arguments| arguments.get("url"))
-            .and_then(Value::as_str)
+            .and_then(|arguments| arguments.text("url"))
             .and_then(admit_browse_url)
             .ok_or(IngressError::Malformed)?;
-        return tool_with_summary(
-            item,
-            lifecycle,
-            ToolCategory::Fetch,
-            CURATED_BROWSE_TOOL_NAME,
-            Some(href),
-            None,
-            Default::default(),
-        );
+        return ToolRow {
+            input_summary: Some(href),
+            ..ToolRow::new(
+                ToolCategory::Fetch,
+                CURATED_BROWSE_TOOL_NAME,
+                declared_tool_state(item, lifecycle),
+            )
+        }
+        .build();
     }
     if is_browse_alias(raw_tool) {
         return Err(IngressError::UnsupportedServerRequest);
@@ -122,24 +107,18 @@ pub(super) fn dynamic_tool(
         None => raw_tool.to_owned(),
     };
     let label = bounded_label(Some(&sanitize(&display)), "Tool");
-    let input_summary = arguments_summary(item);
-    let output_summary = dynamic_tool_output(item.get("contentItems"))
-        .as_deref()
-        .and_then(clipped_output);
     let mut tool_state = declared_tool_state(item, lifecycle);
     if item.flag("success") == Some(false) && tool_state == ToolState::Completed {
         tool_state = ToolState::Failed;
     }
-    tool_with_summary_status(ToolPresentationInput {
-        category: ToolCategory::Other,
-        label: &label,
-        tool_state,
-        input_summary,
-        output_summary,
-        locations: BoundedVec::default(),
-        command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution::default(),
-    })
+    ToolRow {
+        input_summary: arguments_summary(item),
+        output_summary: dynamic_tool_output(item)
+            .as_deref()
+            .and_then(clipped_output),
+        ..ToolRow::new(ToolCategory::Other, &label, tool_state)
+    }
+    .build()
 }
 
 pub(super) fn web_search(
@@ -147,103 +126,81 @@ pub(super) fn web_search(
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
     let action = item.object("action");
-    if action.and_then(|a| a.get("type")).and_then(Value::as_str) == Some("openPage") {
-        return web_open_page(item, action, lifecycle);
+    let asked = |key| action.and_then(|action| action.text(key));
+    let results = item.list("results").filter(|results| !results.is_empty());
+    let tool_state = lenient_tool_state(item, lifecycle);
+    if asked("type") == Some("openPage") {
+        let first = results.and_then(|results| results[0].as_object());
+        return web_open_page(item, asked("url"), first, tool_state);
     }
-    let first_action_query = action
-        .and_then(|a| a.get("queries"))
-        .and_then(Value::as_array)
-        .and_then(|queries| queries.iter().find_map(Value::as_str));
     let query = [
         item.text("query"),
-        action.and_then(|a| a.get("query")).and_then(Value::as_str),
-        first_action_query,
-        action.and_then(|a| a.get("url")).and_then(Value::as_str),
+        asked("query"),
         action
-            .and_then(|a| a.get("pattern"))
-            .and_then(Value::as_str),
+            .and_then(|action| action.list("queries"))
+            .and_then(|queries| queries.iter().find_map(Value::as_str)),
+        asked("url"),
+        asked("pattern"),
     ]
     .into_iter()
     .flatten()
     .find(|query| !query.trim().is_empty() && !query.contains('\0'))
     .and_then(bounded_summary)
     .map(|query| bounded_label(Some(query.trim()), "Web search"));
-    let sources = parse_web_sources(item.list("results"));
-    let results = if sources.is_empty() {
-        item.get("results")
-            .filter(|results| {
-                results
-                    .as_array()
-                    .is_some_and(|results| !results.is_empty())
-            })
-            .and_then(|results| serde_json::to_string_pretty(results).ok())
-            .as_deref()
-            .and_then(clipped_output)
-    } else {
-        None
-    };
+    let mut sources = Vec::new();
+    for entry in results.into_iter().flatten() {
+        if let Some(url) = entry.text("url") {
+            WebSource::push_unique(&mut sources, entry.text("title"), url);
+        }
+    }
+    let output_summary = results
+        .filter(|_| sources.is_empty())
+        .and_then(|results| serde_json::to_string_pretty(results).ok())
+        .as_deref()
+        .and_then(clipped_output);
     let detail = if query.is_some() || !sources.is_empty() {
-        query
-            .as_deref()
-            .and_then(|s| SafeText::<512>::new("webQuery", s).ok())
-            .or_else(|| SafeText::new("webQuery", "").ok())
-            .and_then(|q| {
-                BoundedVec::new("webSources", sources)
-                    .ok()
-                    .map(|sources| Box::new(ToolDetail::WebSearch { query: q, sources }))
-            })
+        web_search_detail(query.as_deref(), sources)
     } else {
         None
     };
-    tool_with_summary_status(ToolPresentationInput {
-        category: ToolCategory::WebSearch,
-        label: "Web search",
-        tool_state: lenient_tool_state(item, lifecycle),
+    ToolRow {
         input_summary: query,
-        output_summary: results,
-        locations: BoundedVec::default(),
-        command_activity: CommandActivity::Ordinary,
+        output_summary,
         execution: ToolExecution {
             detail,
             ..Default::default()
         },
-    })
+        ..ToolRow::new(ToolCategory::WebSearch, "Web search", tool_state)
+    }
+    .build()
+}
+
+fn web_search_detail(query: Option<&str>, sources: Vec<WebSource>) -> Option<Box<ToolDetail>> {
+    Some(Box::new(ToolDetail::WebSearch {
+        query: SafeText::new("webQuery", query.unwrap_or_default())
+            .or_else(|_| SafeText::new("webQuery", ""))
+            .ok()?,
+        sources: BoundedVec::new("webSources", sources).ok()?,
+    }))
 }
 
 fn web_open_page(
     item: &Map<String, Value>,
-    action: Option<&Map<String, Value>>,
-    lifecycle: ItemLifecycle,
+    url: Option<&str>,
+    first_result: Option<&Map<String, Value>>,
+    tool_state: ToolState,
 ) -> Result<ItemNormalization, IngressError> {
-    let first_result = item
-        .list("results")
-        .and_then(|arr| arr.first())
-        .and_then(Value::as_object);
-    let raw_url = action
-        .and_then(|a| a.get("url"))
-        .and_then(Value::as_str)
+    let raw_url = url
         .or_else(|| item.text("query"))
-        .or_else(|| {
-            first_result
-                .and_then(|r| r.get("url"))
-                .and_then(Value::as_str)
-        })
+        .or_else(|| first_result?.text("url"))
         .map(str::trim)
-        .filter(|u| !u.is_empty() && !u.contains('\0'));
-    let title = first_result
-        .and_then(|r| r.get("title"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .and_then(|t| {
-            SafeText::<256>::new("fetchTitle", bounded_label(Some(&sanitize(t)), "")).ok()
-        });
+        .filter(|url| !url.is_empty() && !url.contains('\0'));
     let detail = raw_url
-        .and_then(|u| RequiredText::<2048>::new("fetchUrl", u).ok())
+        .and_then(|url| RequiredText::new("fetchUrl", url).ok())
         .map(|url| {
             Box::new(ToolDetail::WebFetch {
                 url,
-                title,
+                title: first_result.and_then(|first| shown_title(first, "fetchTitle")),
                 content_type: None,
             })
         });
@@ -251,42 +208,33 @@ fn web_open_page(
         Some(url) => bounded_label(Some(&format!("Fetch {}", sanitize(url))), "Fetch page"),
         None => "Fetch page".to_owned(),
     };
-    tool_with_summary_status(ToolPresentationInput {
-        category: ToolCategory::Fetch,
-        label: &label,
-        tool_state: lenient_tool_state(item, lifecycle),
+    ToolRow {
         input_summary: raw_url.and_then(bounded_summary),
-        output_summary: None,
-        locations: BoundedVec::default(),
-        command_activity: CommandActivity::Ordinary,
         execution: ToolExecution {
             detail,
             ..Default::default()
         },
-    })
-}
-
-fn parse_web_sources(results: Option<&Vec<Value>>) -> Vec<WebSource> {
-    let mut out = Vec::new();
-    for entry in results.into_iter().flatten() {
-        if let Some(url) = entry.text("url") {
-            WebSource::push_unique(&mut out, entry.text("title"), url);
-        }
+        ..ToolRow::new(ToolCategory::Fetch, &label, tool_state)
     }
-    out
+    .build()
 }
 
-pub(in crate::incoming) fn explore_presentation(
+fn shown_title(from: &Map<String, Value>, field: &'static str) -> Option<SafeText<256>> {
+    let title = from
+        .text("title")
+        .map(str::trim)
+        .filter(|title| !title.is_empty())?;
+    SafeText::new(field, bounded_label(Some(&sanitize(title)), "")).ok()
+}
+
+pub(super) fn explore_presentation(
     explore: Option<&CommandExplore>,
     activity: CommandActivity,
     command: Option<&str>,
     locations: &ToolLocations,
 ) -> (ToolCategory, String) {
     let read_path = read_path(locations);
-    match explore {
-        _ if activity != CommandActivity::Ordinary => {
-            (ToolCategory::Execute, bounded_label(command, "Command"))
-        }
+    match explore.filter(|_| activity == CommandActivity::Ordinary) {
         Some(CommandExplore::Read(name)) => (
             ToolCategory::Read,
             match read_path.or(name.as_deref()) {
@@ -305,7 +253,7 @@ pub(in crate::incoming) fn explore_presentation(
     }
 }
 
-pub(in crate::incoming) fn read_path(locations: &ToolLocations) -> Option<&str> {
+pub(super) fn read_path(locations: &ToolLocations) -> Option<&str> {
     match locations.as_slice() {
         [SafeResourceLocation::Resource { resource }] => Some(resource.relative_path.as_str()),
         _ => None,
@@ -313,14 +261,13 @@ pub(in crate::incoming) fn read_path(locations: &ToolLocations) -> Option<&str> 
     .filter(|path| !path.chars().any(char::is_control))
 }
 
-fn safe_name(value: Option<&Value>) -> Option<&str> {
-    let name = value?.as_str()?;
-    (!name.is_empty()
-        && name.len() <= 128
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')))
-    .then_some(name)
+fn safe_name(name: Option<&str>) -> Option<&str> {
+    name.filter(|name| {
+        (1..=128).contains(&name.len())
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    })
 }
 
 fn mcp_result_text(result: &Value) -> Option<String> {
@@ -331,11 +278,11 @@ fn mcp_result_text(result: &Value) -> Option<String> {
     {
         return serde_json::to_string_pretty(structured).ok();
     }
-    let blocks = result.get("content")?.as_array()?;
-    let parts: Vec<String> = blocks
+    let parts: Vec<String> = result
+        .list("content")?
         .iter()
         .filter_map(|block| {
-            let kind = block.get("type")?.as_str()?;
+            let kind = block.text("type")?;
             Some(match block.text("text") {
                 Some(text) if kind == "text" => text.to_owned(),
                 _ => format!("[{} content]", bounded_label(Some(kind), "unknown")),
@@ -361,9 +308,9 @@ fn arguments_summary(item: &Map<String, Value>) -> Option<String> {
         .and_then(|text| bounded_summary(&text))
 }
 
-fn dynamic_tool_output(items: Option<&Value>) -> Option<String> {
-    let parts: Vec<&str> = items?
-        .as_array()?
+fn dynamic_tool_output(item: &Map<String, Value>) -> Option<String> {
+    let parts: Vec<&str> = item
+        .list("contentItems")?
         .iter()
         .take(32)
         .filter_map(|part| match part.text("type")? {

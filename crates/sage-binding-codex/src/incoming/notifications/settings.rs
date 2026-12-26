@@ -4,42 +4,31 @@ use serde_json::{Map, Value};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::super::{
-    CodexAdapter, IngressDisposition, IngressError, record_unprojected,
-    support::{identity, text},
+    CodexAdapter, IngressDisposition, IngressError, record_unprojected, support::text, unprojected,
 };
+
+const METHOD: &str = "thread/settings/updated";
 
 pub(super) fn thread_settings_updated(
     adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
     let Ok(thread) = text(params, "threadId", 512) else {
-        record_unprojected("thread/settings/updated");
-        return Ok(IngressDisposition::IgnoredLate);
+        return unprojected(METHOD);
     };
-    adapter.expect_thread(thread).map_err(identity)?;
-    let Some(settings) = params.object("threadSettings") else {
-        record_unprojected("thread/settings/updated");
-        return Ok(IngressDisposition::IgnoredLate);
+    adapter.expect_thread(thread)?;
+    let settings = params.object("threadSettings");
+    let named = |key| RequiredText::new(key, text(settings?, key, 512).ok()?).ok();
+    let Some(model) = named("model") else {
+        return unprojected(METHOD);
     };
-    let Some(model) = text(settings, "model", 512)
-        .ok()
-        .and_then(|value| RequiredText::new("model", value).ok())
-    else {
-        record_unprojected("thread/settings/updated");
-        return Ok(IngressDisposition::IgnoredLate);
-    };
-    let effort = match settings.get("effort") {
-        None | Some(Value::Null) => None,
-        Some(_) => match text(settings, "effort", 512)
-            .ok()
-            .and_then(|value| RequiredText::new("reasoningEffort", value).ok())
-        {
-            Some(effort) => Some(effort),
-            None => {
-                record_unprojected("thread/settings/updated");
-                None
-            }
-        },
-    };
+    let effort = named("effort");
+    if effort.is_none()
+        && settings
+            .and_then(|settings| settings.get("effort"))
+            .is_some_and(|effort| !effort.is_null())
+    {
+        record_unprojected(METHOD);
+    }
     Ok(IngressDisposition::SettingsUpdated { model, effort })
 }

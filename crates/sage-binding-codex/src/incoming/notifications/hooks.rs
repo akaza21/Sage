@@ -15,8 +15,7 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::super::{
-    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, record_unprojected,
-    support::{content, identity, text},
+    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, support::text, unprojected,
 };
 use super::status_line::status_line;
 
@@ -74,26 +73,50 @@ pub(super) fn hook_run(
         HookPhase::Completed => "hook/completed",
     };
     let Ok(thread) = text(params, "threadId", 512) else {
-        record_unprojected(method);
-        return Ok(IngressDisposition::IgnoredLate);
+        return unprojected(method);
     };
-    adapter.expect_thread(thread).map_err(identity)?;
-    let turn = match params.get("turnId") {
-        None | Some(Value::Null) => None,
-        Some(_) => text(params, "turnId", 512).ok(),
+    adapter.expect_thread(thread)?;
+    let turn = text(params, "turnId", 512).ok();
+    let Some((run, label, status, state, raw_id)) =
+        params.object("run").and_then(|run| read_run(run, phase))
+    else {
+        return unprojected(method);
     };
-    let Some(run) = params.object("run") else {
-        record_unprojected(method);
-        return Ok(IngressDisposition::IgnoredLate);
+    let ended = turn.is_some_and(|turn| adapter.turn_is_terminal(turn));
+    let row = SessionActivity {
+        id: run_identity(raw_id)?,
+        kind: RequiredText::new("activityKind", "hook")?,
+        label: RequiredText::new("hookLabel", label)?,
+        state,
+        progress: progress(run, status)
+            .map(|line| RequiredText::new("hookProgress", line))
+            .transpose()?,
+        command_line: None,
+        in_previous_turn: ended,
+        stoppable: false,
     };
-    let Some(label) = hook_label(run) else {
-        record_unprojected(method);
-        return Ok(IngressDisposition::IgnoredLate);
-    };
-    let Some(status) = text(run, "status", 32).ok().and_then(run_status) else {
-        record_unprojected(method);
-        return Ok(IngressDisposition::IgnoredLate);
-    };
+    match phase {
+        HookPhase::Started
+            if !ended && turn.is_some_and(|turn| adapter.expect_turn(turn).is_ok()) =>
+        {
+            adapter.track_running_hook(&row);
+        }
+        HookPhase::Started => {}
+        HookPhase::Completed => adapter.forget_running_hook(&row),
+    }
+    Ok(session_event(adapter, thread, row)?.into())
+}
+
+type HookRun<'a> = (
+    &'a Map<String, Value>,
+    String,
+    RunStatus,
+    SessionActivityState,
+    &'a str,
+);
+
+fn read_run(run: &Map<String, Value>, phase: HookPhase) -> Option<HookRun<'_>> {
+    let status = run_status(text(run, "status", 32).ok()?)?;
     let state = match (phase, status) {
         (HookPhase::Started, RunStatus::Running) => SessionActivityState::Running,
         (HookPhase::Completed, RunStatus::Completed | RunStatus::Blocked) => {
@@ -101,37 +124,10 @@ pub(super) fn hook_run(
         }
         (HookPhase::Completed, RunStatus::Failed) => SessionActivityState::Failed,
         (HookPhase::Completed, RunStatus::Stopped) => SessionActivityState::Cancelled,
-        _ => {
-            record_unprojected(method);
-            return Ok(IngressDisposition::IgnoredLate);
-        }
+        _ => return None,
     };
-    let Ok(raw_id) = text(run, "id", HOOK_PATH_BYTES) else {
-        record_unprojected(method);
-        return Ok(IngressDisposition::IgnoredLate);
-    };
-    let progress = progress(run, status)
-        .map(|line| RequiredText::new("hookProgress", line))
-        .transpose()
-        .map_err(content)?;
-    let row = SessionActivity {
-        id: run_identity(raw_id)?,
-        kind: RequiredText::new("activityKind", "hook").map_err(content)?,
-        label: RequiredText::new("hookLabel", label).map_err(content)?,
-        state,
-        progress,
-        command_line: None,
-        in_previous_turn: turn.is_some_and(|turn| adapter.turn_is_terminal(turn)),
-        stoppable: false,
-    };
-    let in_active_turn = turn
-        .is_some_and(|turn| adapter.expect_turn(turn).is_ok() && !adapter.turn_is_terminal(turn));
-    match phase {
-        HookPhase::Started if in_active_turn => adapter.track_running_hook(&row),
-        HookPhase::Started => {}
-        HookPhase::Completed => adapter.forget_running_hook(&row),
-    }
-    Ok(session_event(adapter, thread, row)?.into())
+    let raw_id = text(run, "id", HOOK_PATH_BYTES).ok()?;
+    Some((run, hook_label(run)?, status, state, raw_id))
 }
 
 pub(super) fn cancelled_hooks(
@@ -151,22 +147,16 @@ fn session_event(
     row: SessionActivity,
 ) -> Result<IncomingEvent, IngressError> {
     Ok(IncomingEvent::Session {
-        id: adapter.thread_session_id(thread).map_err(identity)?,
+        id: adapter.thread_session_id(thread)?,
         event: SessionScopedEvent::Activity(row),
     })
 }
 
 fn hook_label(run: &Map<String, Value>) -> Option<String> {
     let event = text(run, "eventName", 64).ok()?;
-    let event_label = EVENT_NAMES
-        .iter()
-        .find(|(wire, _)| *wire == event)
-        .map_or("Codex", |(_, label)| label);
+    let event_label = label_of(&EVENT_NAMES, event).unwrap_or("Codex");
     let source = text(run, "source", 64).unwrap_or("unknown");
-    let source_label = SOURCES
-        .iter()
-        .find(|(wire, _)| *wire == source)
-        .map_or("unknown", |(_, label)| label);
+    let source_label = label_of(&SOURCES, source).unwrap_or("unknown");
     let order = match run.get("displayOrder") {
         None | Some(Value::Null) => 0,
         Some(value) => value.as_i64().filter(|order| *order >= 0)?,
@@ -175,6 +165,13 @@ fn hook_label(run: &Map<String, Value>) -> Option<String> {
         "{event_label} hook #{} ({source_label})",
         order.saturating_add(1)
     ))
+}
+
+fn label_of(names: &[(&str, &'static str)], wire: &str) -> Option<&'static str> {
+    names
+        .iter()
+        .find(|(name, _)| *name == wire)
+        .map(|(_, label)| *label)
 }
 
 fn run_status(value: &str) -> Option<RunStatus> {
@@ -220,7 +217,7 @@ fn progress(run: &Map<String, Value>, status: RunStatus) -> Option<String> {
 fn run_identity(run_id: &str) -> Result<ExternalId, IngressError> {
     let digest = Sha256::digest(run_id.as_bytes());
     let hex = sage_acp_core::hex(&digest[..16]);
-    ExternalId::new("hookRunId", format!("hook-{hex}")).map_err(content)
+    Ok(ExternalId::new("hookRunId", format!("hook-{hex}"))?)
 }
 
 fn bounded_wire_text(value: Option<&Value>) -> Option<&str> {

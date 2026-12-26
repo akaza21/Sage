@@ -2,11 +2,11 @@ use serde_json::Value;
 
 use super::{
     RequestKind, ResourceMapper,
-    support::{command_cwd, sanitized_command_line},
+    support::{mapped_path, sanitized_command_line},
 };
 use sage_acp_core::{
-    BackgroundTerminal, MAX_BACKGROUND_TERMINALS, NativeRpcReply, TERMINAL_COMMAND_BYTES,
-    valid_handle,
+    BackgroundTerminal, MAX_BACKGROUND_TERMINALS, MessageFields, NativeRpcReply,
+    TERMINAL_COMMAND_BYTES, valid_handle,
 };
 use sage_core::text::truncate_utf8;
 
@@ -20,8 +20,7 @@ pub(super) fn reply<M: ResourceMapper + ?Sized>(
     match kind {
         RequestKind::TerminalsList => Some(NativeRpcReply::BackgroundTerminals(
             result
-                .get("data")?
-                .as_array()?
+                .list("data")?
                 .iter()
                 .filter_map(|terminal| listed(terminal, mapper, adapter))
                 .take(MAX_BACKGROUND_TERMINALS)
@@ -43,20 +42,17 @@ fn listed<M: ResourceMapper + ?Sized>(
 ) -> Option<BackgroundTerminal> {
     let terminal = terminal.as_object()?;
     let handle = terminal
-        .get("processId")?
-        .as_str()
+        .text("processId")
         .filter(|handle| valid_handle(handle))?;
     if adapter.is_active_foreground_process(handle) {
         return None;
     }
-    let mut command = sanitized_command_line(terminal.get("command")?.as_str()?).ok()?;
-    if command.len() > TERMINAL_COMMAND_BYTES {
-        truncate_utf8(&mut command, TERMINAL_COMMAND_BYTES);
-    }
+    let mut command = sanitized_command_line(terminal.text("command")?).ok()?;
+    truncate_utf8(&mut command, TERMINAL_COMMAND_BYTES);
     Some(BackgroundTerminal {
         handle: handle.to_owned(),
         command,
-        cwd: command_cwd(terminal, mapper),
+        cwd: mapped_path(terminal.text("cwd"), mapper),
     })
 }
 
