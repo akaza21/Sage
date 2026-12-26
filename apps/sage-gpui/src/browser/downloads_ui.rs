@@ -1,13 +1,13 @@
 //! Browser Downloads toolbar button, anchored popover, and row rendering (`BP-8`, `P3-12`).
 
 use gpui::{
-    AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder as _, px, relative, svg,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, relative, svg,
 };
 use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use crate::later;
 use crate::popover::popover_surface;
 use crate::state::BrowserSettingsTarget;
 use crate::theme::SagePalette;
@@ -220,15 +220,16 @@ fn download_row_subtitle(row: &DownloadRowSnapshot) -> String {
 }
 
 fn run_dl_res(id: u64, f: fn(u64) -> Result<(), String>, cx: &mut Context<BrowserPane>) {
-    cx.spawn(async move |pane, cx| {
-        let res = cx.background_spawn(async move { f(id) }).await;
-        let _ = pane.update(cx, |this, cx| {
+    later::load(
+        cx,
+        move || f(id),
+        move |this, res, cx| {
             if let Err(err) = res {
                 toast(&this.state, err, true, cx);
             }
             cx.notify();
-        });
-    })
+        },
+    )
     .detach();
 }
 

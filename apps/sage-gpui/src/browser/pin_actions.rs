@@ -5,6 +5,7 @@ use std::time::Duration;
 use gpui::{App, AppContext as _, Context, Entity, Window};
 use sage_workbench_store::{PinnedAppRecord, PinnedAppStore};
 
+use crate::later;
 use crate::state::{BrowserTabMetaPatch, WorkbenchState};
 
 use super::BrowserPane;
@@ -82,20 +83,17 @@ impl BrowserPane {
         self.find_seq = self.find_seq.wrapping_add(1);
         self.find_pending_step = 0;
         let seq = self.find_seq;
-        self.find_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(FIND_DEBOUNCE).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.find_seq != seq || !this.find_open {
-                    return;
-                }
-                if let Some(worker) = &this.worker {
-                    this.find_in_flight = true;
-                    worker.submit_command(seq, WorkerCommand::Find { query, step: 0 });
-                } else {
-                    this.find_matches = Some(FindResult::default());
-                    cx.notify();
-                }
-            });
+        self.find_task = Some(later::after(FIND_DEBOUNCE, cx, move |this, cx| {
+            if this.find_seq != seq || !this.find_open {
+                return;
+            }
+            if let Some(worker) = &this.worker {
+                this.find_in_flight = true;
+                worker.submit_command(seq, WorkerCommand::Find { query, step: 0 });
+            } else {
+                this.find_matches = Some(FindResult::default());
+                cx.notify();
+            }
         }));
     }
 
@@ -193,11 +191,10 @@ impl BrowserPane {
     ) {
         let runtime = self.state.read(cx).runtime.clone();
         let expected_pid = project_id.clone();
-        self.pin_refresh_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_spawn(async move { runtime.pinned_apps(project_id.as_deref()) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.pin_refresh_task = Some(later::load(
+            cx,
+            move || runtime.pinned_apps(project_id.as_deref()),
+            move |this, outcome, cx| {
                 this.pin_refresh_task = None;
                 let is_unreadable = outcome.is_err();
                 let was_unreadable = this.state.update(cx, |state, _| {
@@ -218,8 +215,8 @@ impl BrowserPane {
                         }
                     }
                 }
-            });
-        }));
+            },
+        ));
     }
 
     pub(super) fn toggle_pin_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -247,33 +244,23 @@ impl BrowserPane {
         app_id: String,
         cx: &mut App,
     ) {
-        let (runtime, project_id, profile_dir) = state.update(cx, |s, cx| {
+        state.update(cx, |s, cx| {
             s.clear_pinned_app_binding(&app_id, cx);
-            (
-                s.runtime.clone(),
-                s.active_project.as_ref().map(|p| p.id.clone()),
-                s.runtime.profile_dir().to_path_buf(),
-            )
-        });
-        cx.spawn(async move |cx| {
-            let id_for_db = app_id.clone();
-            let outcome = cx
-                .background_spawn(async move {
-                    scrub_pinned_app_snapshot(&profile_dir, &id_for_db);
-                    runtime.delete_pinned_app(&id_for_db, project_id.as_deref())
-                })
-                .await;
-            state.update(cx, |s, cx| {
+            let runtime = s.runtime.clone();
+            let project_id = s.active_project.as_ref().map(|p| p.id.clone());
+            let delete = move || {
+                scrub_pinned_app_snapshot(runtime.profile_dir(), &app_id);
+                runtime.delete_pinned_app(&app_id, project_id.as_deref())
+            };
+            later::load(cx, delete, |s, outcome, cx| {
                 match outcome {
-                    Ok(_) => {
-                        s.pinned_apps_changed("Pinned web app removed.");
-                    }
+                    Ok(_) => s.pinned_apps_changed("Pinned web app removed."),
                     Err(err) => s.push_toast(format!("Could not remove pinned app: {err}"), true),
                 }
                 cx.notify();
-            });
-        })
-        .detach();
+            })
+            .detach();
+        });
     }
 
     /// Single shared Pin / Unpin toggle (`W51-P3-3`): executes one atomic SQLite transaction via
@@ -363,13 +350,10 @@ impl BrowserPane {
         let runtime = self.state.read(cx).runtime.clone();
         let project_id = self.pinned_project_id.clone();
         let expected_pid = project_id.clone();
-        self.pin_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = cx
-                .background_spawn(async move {
-                    runtime.add_pinned_app(&title, &normalized, project_id.as_deref())
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
+        self.pin_task = Some(later::load(
+            cx,
+            move || runtime.add_pinned_app(&title, &normalized, project_id.as_deref()),
+            move |this, outcome, cx| {
                 this.pin_task = None;
                 match outcome {
                     Ok((rev, updated)) => {
@@ -384,7 +368,7 @@ impl BrowserPane {
                     Err(err) => toast(&this.state, err.to_string(), true, cx),
                 }
                 cx.notify();
-            });
-        }));
+            },
+        ));
     }
 }

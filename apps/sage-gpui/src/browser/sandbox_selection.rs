@@ -20,6 +20,7 @@ use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 pub use super::viewport_hygiene::SandboxAnnotationMark;
 use super::viewport_hygiene::{HOVER_MOVE_INTERVAL_MS, HoverMoveDecision, decide_hover_move};
 use super::warm_start::{SelectionIntent, WorkerCommand};
+use crate::later;
 use crate::ui::copy_and_toast;
 
 /// Longest selection (in chars) the bridge forwards to the clipboard or an annotation quote.
@@ -185,11 +186,10 @@ impl BrowserPane {
                 let wait = HOVER_MOVE_INTERVAL_MS
                     .saturating_sub(elapsed.unwrap_or(0))
                     .max(1) as u64;
-                self.hover_flush_task = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(wait))
-                        .await;
-                    let _ = this.update(cx, |p, _| {
+                self.hover_flush_task = Some(later::after(
+                    Duration::from_millis(wait),
+                    cx,
+                    move |p, _| {
                         p.hover_flush_task = None;
                         if let Some(pt) = p.hover_trailing.take()
                             && p.visible
@@ -199,8 +199,8 @@ impl BrowserPane {
                         {
                             p.send_hover_point(Some(pt));
                         }
-                    });
-                }));
+                    },
+                ));
             }
         }
     }
