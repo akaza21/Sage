@@ -1638,13 +1638,16 @@ fn the_first_drag_in_the_other_chat_of_a_split_selects_its_text(cx: &mut TestApp
     let first = page.chat_id.as_str().to_owned();
     let second = rt.create_chat(&project).unwrap();
     let other = rt.load_chat_page(&project, &second).unwrap();
-    let answered = |page: &AcpChatPage| {
+    let answered = |page: &AcpChatPage, ordinal| {
         let said = says(TextRole::Assistant, "Made both files.");
-        turn(page, 1, TurnState::Completed, vec![(None, said)])
+        turn(page, ordinal, TurnState::Completed, vec![(None, said)])
     };
-    let shown = loaded(other.clone(), vec![answered(&other)]);
+    let shown = loaded(
+        other.clone(),
+        vec![answered(&other, 2), answered(&other, 1)],
+    );
     let mut page = page;
-    page.turns = BoundedVec::new("turns", vec![answered(&page)]).unwrap();
+    page.turns = BoundedVec::new("turns", vec![answered(&page, 1)]).unwrap();
     let (state, vcx) = show_chat(cx, rt, page);
     state.update(vcx, |state, cx| {
         state.chat_pages.insert(second.clone(), shown);

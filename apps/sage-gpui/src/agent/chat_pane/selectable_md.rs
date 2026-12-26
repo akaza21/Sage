@@ -16,5 +16,5 @@ pub(crate) use super::md_view::FindHighlight;
 pub use super::md_view::SelectableMarkdown;
 pub use super::selection_scope::{
     ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionCaptureCallback,
-    SelectionScope, scope_container,
+    SelectionScope, pane_scope_container, scope_container,
 };

@@ -302,11 +302,6 @@ pub fn scope_container(
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             ActiveSelectionScope::press(scope, window, cx);
         })
-        .on_mouse_down_out(move |ev, window, cx| {
-            if ev.button == MouseButton::Left {
-                ActiveSelectionScope::press_outside(scope, window, cx);
-            }
-        })
         .on_mouse_up(MouseButton::Left, move |ev, window, cx| {
             ActiveSelectionScope::finish_press(scope, ev.position, on_up.clone(), window, cx);
         })
@@ -319,6 +314,19 @@ pub fn scope_container(
                 cx,
             );
         })
+}
+
+/// The [`scope_container`] around everything a pane shows, which also notices a press beside it.
+pub fn pane_scope_container(
+    id: impl Into<ElementId>,
+    scope: SelectionScope,
+    on_selection: Option<SelectionCaptureCallback>,
+) -> Stateful<Div> {
+    scope_container(id, scope, on_selection).on_mouse_down_out(move |ev, window, cx| {
+        if ev.button == MouseButton::Left {
+            ActiveSelectionScope::press_outside(scope, window, cx);
+        }
+    })
 }
 
 /// Returns the printable text carried by a plain (unmodified or Shift-only) key press
