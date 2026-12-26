@@ -6,6 +6,7 @@ use sage_core::limits::LIMITS;
 use super::{
     StoreError,
     facts::turn_params,
+    rows::Rows,
     store_error::{check_add, require},
 };
 
@@ -14,21 +15,19 @@ pub(super) fn ensure_request_capacity(
     intent: &PermissionIntent,
     bytes: i64,
 ) -> Result<(), StoreError> {
-    let per_session: (i64, i64) = transaction.query_row(
+    let per_session: (i64, i64) = transaction.one(
         "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM (
            SELECT length(CAST(normalized_payload_json AS BLOB)) AS payload_bytes
            FROM server_requests WHERE session_id=?1 LIMIT 513
          )",
         [intent.owner.session_id.as_str()],
-        |row| row.try_into(),
     )?;
-    let global: (i64, i64) = transaction.query_row(
+    let global: (i64, i64) = transaction.one(
         "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM (
            SELECT length(CAST(normalized_payload_json AS BLOB)) AS payload_bytes
            FROM server_requests LIMIT 4097
          )",
         [],
-        |row| row.try_into(),
     )?;
     check_add(
         per_session.0,
@@ -49,21 +48,18 @@ pub(super) fn ensure_request_capacity(
         "durableRequestBytes",
     )?;
 
-    let live_session: i64 = transaction.query_row(
+    let live_session: i64 = transaction.one(
         "SELECT COUNT(*) FROM (
            SELECT 1 FROM server_requests
            WHERE session_id=?1 AND state NOT IN ('resolvedAllowed','resolvedDeclined','cancelled') LIMIT 33
          )",
-        [intent.owner.session_id.as_str()],
-        |row| row.get(0),
-    )?;
-    let live_global: i64 = transaction.query_row(
+        [intent.owner.session_id.as_str()])?;
+    let live_global: i64 = transaction.one(
         "SELECT COUNT(*) FROM (
            SELECT 1 FROM server_requests
            WHERE state NOT IN ('resolvedAllowed','resolvedDeclined','cancelled') LIMIT 129
          )",
         [],
-        |row| row.get(0),
     )?;
     check_add(
         live_session,
@@ -83,7 +79,7 @@ pub(super) fn ensure_absent(
     transaction: &Transaction<'_>,
     intent: &PermissionIntent,
 ) -> Result<(), StoreError> {
-    let count: i64 = transaction.query_row(
+    let count: i64 = transaction.one(
         "SELECT COUNT(*) FROM (
            SELECT 1 FROM items WHERE session_id=?1 AND runtime_epoch=?2
              AND kind='permissionRequest' AND external_item_id=?3 LIMIT 2
@@ -93,7 +89,6 @@ pub(super) fn ensure_absent(
             intent.owner.runtime_epoch.get() as i64,
             intent.external_request_id.as_str()
         ],
-        |row| row.get(0),
     )?;
     require(count == 0, "permissionItemIdentity")
 }
@@ -104,19 +99,12 @@ pub(super) fn verify_pair(
     lifecycle: &str,
     tool_state: &str,
 ) -> Result<(), StoreError> {
-    let mut statement = connection.prepare(
+    let matches: Vec<(String, String, String, Option<String>)> = connection.rows(
         "SELECT payload_json,payload_digest,lifecycle,tool_state FROM items
          WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
            AND runtime_epoch=?5 AND kind='permissionRequest' AND external_item_id=?6 LIMIT 2",
-    )?;
-    let rows = statement.query_map(
         turn_params![intent, intent.external_request_id.as_str()],
-        |row| <(String, String, String, Option<String>)>::try_from(row),
     )?;
-    let mut matches = Vec::with_capacity(2);
-    for row in rows {
-        matches.push(row?);
-    }
     let [row] = matches.as_slice() else {
         return Err(StoreError::Corrupt("permission request item pair"));
     };

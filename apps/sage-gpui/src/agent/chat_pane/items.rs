@@ -11,7 +11,7 @@ use gpui_component::{IconName, h_flex, v_flex};
 
 use super::annotations::ScopedAnnotationMarks;
 use super::format::format_relative_clock;
-use super::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
+use super::selectable_md::{SelectableMarkdown, SelectionScope};
 use super::turn_actions::{TurnMessageActions, retry_turn_button};
 use crate::state::{SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
@@ -126,7 +126,7 @@ pub(super) fn render_assistant_markdown(
     let mut md = SelectableMarkdown::new(
         SharedString::from(format!("md-{}-{}", props.slot_tag, props.item_id)),
         props.text.to_owned(),
-        SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag)),
+        SelectionScope::chat(props.slot_tag),
     )
     .state(st.clone())
     .find_item(props.item_id.to_owned(), 0)
@@ -187,7 +187,7 @@ pub(super) fn render_working_markdown(
     let mut md = SelectableMarkdown::new(
         SharedString::from(format!("wmd-{slot_tag}-{item_id}")),
         props.text.to_owned(),
-        SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag)),
+        SelectionScope::chat(slot_tag),
     )
     .state(st)
     .find_item(item_id.to_owned(), 0)

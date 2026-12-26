@@ -11,10 +11,12 @@ use sage_core::limits::LIMITS;
 
 use super::{
     EntityMutation, StoreError,
-    facts::{SessionWrite, commit, hex_digest, next_revision, turn_params},
+    facts::{SessionWrite, commit, hex_digest, next_revision, parse, turn_params},
+    rows::{Rows, row},
     state::StoredName,
-    store_error::require,
+    store_error::{at_most_one, require},
     terminal::{applied, duplicate as duplicate_entity},
+    turn_admission::turn_is_live,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,10 +78,9 @@ pub(super) fn apply_activity_ingress_in(
     if let Some(existing) = existing_activity(transaction, &command)? {
         return update_existing(transaction, command, existing, provenance);
     }
-    let count: i64 = transaction.query_row(
+    let count: i64 = transaction.one(
         "SELECT COUNT(*) FROM session_activities WHERE turn_id=?1",
         [command.turn_id.as_str()],
-        |r| r.get(0),
     )?;
     if count >= LIMITS.native_thread_projection.activity_groups_per_turn as i64 {
         return Err(StoreError::Capacity {
@@ -87,10 +88,9 @@ pub(super) fn apply_activity_ingress_in(
             limit: LIMITS.native_thread_projection.activity_groups_per_turn,
         });
     }
-    let maximum: i64 = transaction.query_row(
+    let maximum: i64 = transaction.one(
         "SELECT COALESCE(MAX(observed_sequence),0) FROM session_activities WHERE turn_id=?1",
         [command.turn_id.as_str()],
-        |r| r.get(0),
     )?;
     if maximum >= observed_sequence {
         return Err(StoreError::Conflict("activitySequence"));
@@ -137,59 +137,39 @@ pub(super) fn apply_activity_ingress_in(
     })
 }
 
-struct ExistingActivity {
-    id: String,
-    project_id: String,
-    chat_id: String,
-    turn_id: String,
-    parent_activity: Option<String>,
-    parent_item: String,
-    role: String,
-    lifecycle: String,
-    depth: i64,
-    sequence: i64,
-    provenance: String,
-    revision: i64,
+row! {
+    struct ExistingActivity {
+        id: String,
+        project_id: String,
+        chat_id: String,
+        turn_id: String,
+        parent_activity: Option<String>,
+        parent_item: String,
+        role: String,
+        lifecycle: String,
+        depth: i64,
+        sequence: i64,
+        provenance: String,
+        revision: i64,
+    }
 }
 fn existing_activity(
     transaction: &Transaction<'_>,
     command: &ActivityIngressCommand,
 ) -> Result<Option<ExistingActivity>, StoreError> {
-    let mut statement = transaction.prepare(
+    let matches = transaction.rows(
         "SELECT id,project_id,chat_id,turn_id,parent_activity_id,parent_item_id,role,lifecycle,
                 depth,observed_sequence,provenance_json,revision FROM session_activities
          WHERE session_id=?1 AND runtime_epoch=?2 AND activity_kind=?3
            AND external_activity_id=?4 LIMIT 2",
-    )?;
-    let rows = statement.query_map(
         params![
             command.owner.session_id.as_str(),
             command.owner.runtime_epoch.get() as i64,
             command.activity_kind.as_str(),
             command.external_activity_id.as_str()
         ],
-        |r| {
-            Ok(ExistingActivity {
-                id: r.get(0)?,
-                project_id: r.get(1)?,
-                chat_id: r.get(2)?,
-                turn_id: r.get(3)?,
-                parent_activity: r.get(4)?,
-                parent_item: r.get(5)?,
-                role: r.get(6)?,
-                lifecycle: r.get(7)?,
-                depth: r.get(8)?,
-                sequence: r.get(9)?,
-                provenance: r.get(10)?,
-                revision: r.get(11)?,
-            })
-        },
     )?;
-    let mut matches = rows.collect::<Result<Vec<_>, _>>()?;
-    if matches.len() > 1 {
-        return Err(StoreError::Conflict("activityIdentity"));
-    }
-    Ok(matches.pop())
+    at_most_one(matches, "activityIdentity")
 }
 fn update_existing(
     transaction: &Transaction<'_>,
@@ -254,21 +234,13 @@ fn verify_owner(
     transaction: &Transaction<'_>,
     command: &ActivityIngressCommand,
 ) -> Result<(), StoreError> {
-    let valid: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns t JOIN items i ON i.id=?6
-         JOIN agent_sessions s ON s.id=t.session_id
-         JOIN session_runtime_epochs e ON e.session_id=t.session_id
-           AND e.runtime_epoch=t.runtime_epoch
-         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4
-           AND t.runtime_epoch=?5 AND t.state NOT IN (
-             'completed','interrupted','cancelled','failed','deliveryUnknown'
-           ) AND s.state IN ('ready','active') AND e.state='running'
-           AND i.project_id=t.project_id AND i.chat_id=t.chat_id
-           AND i.session_id=t.session_id AND i.turn_id=t.id AND i.runtime_epoch=t.runtime_epoch)",
+    let live = turn_is_live(transaction, &command.owner, command.turn_id.as_str(), None)?;
+    let holds_parent: bool = transaction.one(
+        "SELECT EXISTS(SELECT 1 FROM items WHERE project_id=?1 AND chat_id=?2
+         AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5 AND id=?6)",
         turn_params![command, command.parent_item_id.as_str()],
-        |row| row.get(0),
     )?;
-    require(valid, "activityOwner")?;
+    require(live && holds_parent, "activityOwner")?;
     if let Some(parent) = &command.parent_activity_id {
         require_activity(
             transaction,
@@ -284,11 +256,10 @@ pub(super) fn require_activity(
     activity: &[&dyn rusqlite::ToSql],
     resource: &'static str,
 ) -> Result<(), StoreError> {
-    let owned: bool = transaction.query_row(
+    let owned: bool = transaction.one(
         "SELECT EXISTS(SELECT 1 FROM session_activities WHERE project_id=?1 AND chat_id=?2
          AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5 AND id=?6)",
         activity,
-        |row| row.get(0),
     )?;
     require(owned, resource)
 }
@@ -299,8 +270,7 @@ fn duplicate(
     existing: ExistingActivity,
 ) -> Result<ActivityIngressMutation, StoreError> {
     Ok(ActivityIngressMutation {
-        activity_id: SageActivityId::parse(existing.id)
-            .map_err(|_| StoreError::Corrupt("activity id"))?,
+        activity_id: parse(existing.id, SageActivityId::parse, "activity id")?,
         entity: duplicate_entity(
             transaction,
             command.owner.session_id.as_str(),

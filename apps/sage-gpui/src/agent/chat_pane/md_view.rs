@@ -254,7 +254,7 @@ fn connect_text_view(
         })
         .when_some(reveal_scroll, |tv, handle| {
             tv.on_reveal(move |line_bounds, window, cx| {
-                if !super::resize_anchor::handle_markdown_reveal(
+                if !super::scroll_owner::TranscriptScrollOwner::handle_markdown_reveal(
                     scope,
                     &handle,
                     line_bounds,

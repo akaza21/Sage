@@ -1,4 +1,5 @@
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use crate::store::rows::Rows;
+use rusqlite::{Connection, Transaction};
 
 use crate::store::{
     StoreError,
@@ -44,9 +45,8 @@ pub(super) fn apply(
         i64::try_from(command.input_tokens).map_err(|_| StoreError::CounterExhausted)?;
     let output_tokens =
         i64::try_from(command.output_tokens).map_err(|_| StoreError::CounterExhausted)?;
-    let current: Option<(i64, i64, Option<i64>, i64)> = transaction
-        .query_row(SELECT, turn_params![owner], |row| row.try_into())
-        .optional()?;
+    let current: Option<(i64, i64, Option<i64>, i64)> =
+        transaction.maybe(SELECT, turn_params![owner])?;
     let context_window = command.context_window.map(i64::from);
     let revision = match current {
         Some((current_input, current_output, current_window, _))
@@ -94,12 +94,10 @@ pub(crate) fn collect_provider_turn_spends(
     }
     let owner = command.owner();
     let session_meta: Option<(String, Option<String>)> = connection
-        .query_row(
+        .maybe(
             "SELECT binding_id, model_id FROM agent_sessions WHERE id = ?1",
             [owner.owner.session_id.as_str()],
-            |row| row.try_into(),
         )
-        .optional()
         .ok()
         .flatten();
     let runtime_epoch = i64::try_from(owner.owner.runtime_epoch.get()).unwrap_or(0);

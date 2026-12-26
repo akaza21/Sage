@@ -4,7 +4,7 @@
 //! harness that cannot drop the Turn from its own thread is rewound on its
 //! next launch (see [`pending_thread_rewind`]).
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 
 use sage_acp_protocol::{
     contract::{
@@ -16,6 +16,7 @@ use sage_acp_protocol::{
 use super::{
     StoreError,
     facts::{SessionWrite, commit},
+    rows::Rows,
     store_error::require,
 };
 
@@ -140,14 +141,11 @@ pub(super) fn record_turn_undone_in(
         command.owner.session_id.as_str(),
         command.turn_id.as_str(),
     );
-    let recorded: Option<String> = transaction
-        .query_row(
-            "SELECT json_extract(payload_json,'$.thread') FROM session_facts
+    let recorded: Option<String> = transaction.maybe(
+        "SELECT json_extract(payload_json,'$.thread') FROM session_facts
              WHERE session_id=?1 AND turn_id=?2 AND kind=?3 LIMIT 1",
-            params![session, turn, TURN_UNDONE],
-            |row| row.get(0),
-        )
-        .optional()?;
+        params![session, turn, TURN_UNDONE],
+    )?;
     if let Some(recorded) = recorded {
         return Ok(RecordedUndo {
             thread: UndoneThread::parse(&recorded)
@@ -198,7 +196,7 @@ pub fn undo_withheld(
         .transpose()?;
     database
         .connection()
-        .query_row(
+        .one(
             concat!(
                 "SELECT (?3 IS NOT NULL AND (u.runtime_epoch<>?3 OR EXISTS(
                    SELECT 1 FROM turns later WHERE later.session_id=u.session_id
@@ -208,7 +206,6 @@ pub fn undo_withheld(
                 " FROM turns u WHERE u.session_id=?1 AND u.id=?2"
             ),
             params![session, turn, checkpoint_epoch],
-            |row| row.get(0),
         )
         .map_err(Into::into)
 }
@@ -241,7 +238,7 @@ pub fn pending_thread_rewind(
     session: &str,
 ) -> Result<Option<ThreadRewind>, StoreError> {
     let row: Option<(String, String, Option<i64>, Option<String>)> = connection
-        .query_row(
+        .maybe(
             concat!(
                 "SELECT f.turn_id,json_extract(f.payload_json,'$.thread'),
                         json_extract(f.payload_json,'$.runtimeEpoch'), json_extract(f.payload_json,'$.cutAt')
@@ -253,10 +250,7 @@ pub fn pending_thread_rewind(
                 " ORDER BY t.ordinal DESC LIMIT 1),-1)
                  ORDER BY f.sequence DESC LIMIT 1"
             ),
-            [session],
-            |row| row.try_into(),
-        )
-        .optional()?;
+            [session])?;
     let Some((turn, thread, epoch, cut_at)) = row else {
         return Ok(None);
     };
@@ -265,11 +259,9 @@ pub fn pending_thread_rewind(
     // to hold it: the read fails, and with it every prepare in the session.
     let epoch = epoch.ok_or(StoreError::Corrupt("undo epoch"))?;
     let runtime_epoch = u64::try_from(epoch).map_err(|_| StoreError::Corrupt("undo epoch"))?;
-    let latest_epoch: i64 = connection.query_row(
+    let latest_epoch: i64 = connection.one(
         "SELECT COALESCE(MAX(runtime_epoch),0) FROM turns WHERE session_id=?1 AND delivery_state='correlated'",
-        [session],
-        |row| row.get(0),
-    )?;
+        [session])?;
     if thread == UndoneThread::Reverted || latest_epoch > epoch {
         return Ok(None);
     }

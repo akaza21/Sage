@@ -122,17 +122,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 return Ok(());
             }
         };
-        if egress.token().is_mandatory()
-            && self
-                .adapter
-                .commit_mandatory_egress(egress.token())
-                .is_err()
-        {
-            self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired(
-                super::super::error::TeardownReason::MandatoryCommitFailed,
-            ));
-        }
+        self.commit_mandatory(&egress)?;
         self.enqueue(egress).map(drop)
     }
 

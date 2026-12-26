@@ -2,8 +2,7 @@
 //! forked, then installs the fork's resumable session head and the immutable
 //! `chat_lineage` row in the same transaction that creates the fork Chat.
 
-use crate::store::store_error::require;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use sage_db::database::Database;
 
 use sage_acp_protocol::{
@@ -16,8 +15,10 @@ use sage_acp_protocol::{
 use super::{
     StoreError,
     chat_change::ChatChange,
+    facts::{parse, positive},
+    rows::Rows,
     session_head::{HeadSession, NativeThread, install_head},
-    store_error::ensure_one,
+    store_error::{ensure_one, require},
 };
 
 /// A validated loaded-history target of the Chat's live head session.
@@ -29,7 +30,7 @@ pub struct ForkSource {
 }
 
 pub fn is_temporary(connection: &Connection, chat_id: &str) -> rusqlite::Result<bool> {
-    connection.query_row("SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE id=?1 AND kind='chat' AND json_extract(metadata_json,'$.ephemeral')=1)", [chat_id], |row| row.get(0))
+    connection.one("SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE id=?1 AND kind='chat' AND json_extract(metadata_json,'$.ephemeral')=1)", [chat_id])
 }
 
 /// The offer selects arbitrary prompt targets or a legacy latest-turn fork.
@@ -54,18 +55,15 @@ pub(super) fn fork_source_in(
     {
         return Err(StoreError::Conflict("forkSource"));
     }
-    let head: Option<(String, String, String, String, i64)> = connection
-        .query_row(
-            "SELECT s.id,s.state,s.residency,s.capabilities_json,e.runtime_epoch
+    let head: Option<(String, String, String, String, i64)> = connection.maybe(
+        "SELECT s.id,s.state,s.residency,s.capabilities_json,e.runtime_epoch
              FROM chat_session_heads h
              JOIN agent_sessions s ON s.id=h.session_id AND s.project_id=h.project_id
                AND s.chat_id=h.chat_id
              JOIN session_runtime_epochs e ON e.session_id=s.id AND e.state='running'
              WHERE h.project_id=?1 AND h.chat_id=?2",
-            params![project_id.as_str(), chat_id.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?;
+        params![project_id.as_str(), chat_id.as_str()],
+    )?;
     let Some((session, state, residency, capabilities, epoch)) = head else {
         return Err(StoreError::Conflict("forkRuntime"));
     };
@@ -101,14 +99,11 @@ pub(super) fn fork_source_in(
                 &session,
                 &next_id,
             )?;
-            let inclusive_raw: Option<String> = connection
-                .query_row(
-                    "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
+            let inclusive_raw: Option<String> = connection.maybe(
+                "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
                      WHERE session_id=?1 AND turn_id=?2 AND kind='nativeTurnTarget' LIMIT 1",
-                    params![&session, turn_id.as_str()],
-                    |r| r.get(0),
-                )
-                .optional()?;
+                params![&session, turn_id.as_str()],
+            )?;
             t.inclusive_native_turn_id = inclusive_raw
                 .map(|id| {
                     ExternalId::new("nativeTurnId", id)
@@ -122,12 +117,8 @@ pub(super) fn fork_source_in(
         owner: RuntimeOwner {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
-            session_id: SageAgentSessionId::parse(session)
-                .map_err(|_| StoreError::Corrupt("fork session id"))?,
-            runtime_epoch: u64::try_from(epoch)
-                .ok()
-                .and_then(|value| RuntimeEpoch::new(value).ok())
-                .ok_or(StoreError::Corrupt("fork runtime epoch"))?,
+            session_id: parse(session, SageAgentSessionId::parse, "fork session id")?,
+            runtime_epoch: positive(epoch, RuntimeEpoch::new, "fork runtime epoch")?,
         },
         turn_id: turn_id.clone(),
         target,
@@ -142,32 +133,27 @@ fn next_visible_turn_after_completed(
     session: &str,
     turn_id: &SageTurnId,
 ) -> Result<Option<String>, StoreError> {
-    let current: Option<(i64, String)> = connection
-        .query_row(
-            concat!(
-                "SELECT t.ordinal,t.state FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
-                super::turn_undo::visible_turn!("t.session_id", "t.id"),
-                " LIMIT 1"
-            ),
-            params![session, turn_id.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?;
+    let current: Option<(i64, String)> = connection.maybe(
+        concat!(
+            "SELECT t.ordinal,t.state FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
+            super::turn_undo::visible_turn!("t.session_id", "t.id"),
+            " LIMIT 1"
+        ),
+        params![session, turn_id.as_str()],
+    )?;
     let Some((ordinal, state)) = current else {
         return Err(StoreError::Conflict("forkTurn"));
     };
     require(state == "completed", "forkTurn")?;
     connection
-        .query_row(
+        .maybe(
             concat!(
                 "SELECT t.id FROM turns t WHERE t.session_id=?1 AND t.ordinal>?2 AND ",
                 super::turn_undo::visible_turn!("t.session_id", "t.id"),
                 " ORDER BY t.ordinal ASC LIMIT 1"
             ),
             params![session, ordinal],
-            |row| row.get(0),
         )
-        .optional()
         .map_err(Into::into)
 }
 
@@ -195,11 +181,10 @@ pub fn install_fork(
         Option<String>,
         Option<String>,
         String,
-    ) = transaction.query_row(
+    ) = transaction.one(
         "SELECT binding_id,binding_digest,harness_version,model_id,capabilities_json
          FROM agent_sessions WHERE id=?1",
         [source.owner.session_id.as_str()],
-        |row| row.try_into(),
     )?;
     let change = ChatChange::begin(
         transaction,
@@ -260,17 +245,14 @@ pub(crate) fn forked_from(
     chat_id: &SageChatId,
 ) -> Result<Option<(SageChatId, SageTurnId)>, StoreError> {
     connection
-        .query_row(
+        .maybe::<(String, String)>(
             "SELECT parent_chat_id,source_turn_id FROM chat_lineage
              WHERE child_project_id=?1 AND child_chat_id=?2 AND relation='nativeFork'",
             params![project_id.as_str(), chat_id.as_str()],
-            |row| <(String, String)>::try_from(row),
-        )
-        .optional()?
+        )?
         .map(|(parent, turn)| {
             Ok((
-                SageChatId::parse(parent)
-                    .map_err(|_| StoreError::Corrupt("fork parent chat id"))?,
+                parse(parent, SageChatId::parse, "fork parent chat id")?,
                 SageTurnId::parse(turn).map_err(|_| StoreError::Corrupt("fork source turn id"))?,
             ))
         })

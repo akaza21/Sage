@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use sage_acp_protocol::{
     contract::{
@@ -16,6 +16,8 @@ use super::{
         projection_from_i64,
     },
     owner::Owner,
+    rows::Rows,
+    state::StoredName,
     store_error::ensure_one,
 };
 
@@ -216,6 +218,10 @@ impl<'a> ChatChange<'a> {
         )
     }
 
+    pub(super) fn created(&self, session: &SageAgentSessionId) -> SessionMutation {
+        self.applied(session, None, SessionState::Created, EntityRevision::ZERO)
+    }
+
     pub(super) fn applied(
         &self,
         session: &SageAgentSessionId,
@@ -274,12 +280,10 @@ pub(super) fn validate_chat_revision(
     expected: ProjectionRevision,
 ) -> Result<(), StoreError> {
     let (intent, current): (i64, i64) = transaction
-        .query_row(
+        .maybe(
             "SELECT intent_revision,projection_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![project.as_str(), chat.as_str()],
-            |row| row.try_into(),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("chat"))?;
     if !admits_projection(
         projection_from_i64(intent)?,
@@ -289,4 +293,65 @@ pub(super) fn validate_chat_revision(
         return Err(StoreError::Conflict("projectionRevision"));
     }
     Ok(())
+}
+
+/// The runtime epoch an already recorded `kind` of intent asked for.
+pub(super) fn committed_epoch(
+    transaction: &Transaction<'_>,
+    owner: &RuntimeOwner,
+    kind: &str,
+    intent: &ClientIntentId,
+) -> Result<Option<i64>, StoreError> {
+    Ok(transaction.maybe(
+        "SELECT json_extract(payload_json,'$.runtimeEpoch') FROM session_facts
+         WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND kind=?4
+           AND json_extract(payload_json,'$.clientIntentId')=?5 LIMIT 1",
+        params![
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            kind,
+            intent.as_str()
+        ],
+    )?)
+}
+
+pub(super) struct StoredSession {
+    pub(super) state: SessionState,
+    pub(super) revision: i64,
+    projection_revision: i64,
+}
+
+impl StoredSession {
+    pub(super) fn load(
+        transaction: &Transaction<'_>,
+        owner: &RuntimeOwner,
+    ) -> Result<Self, StoreError> {
+        let (state, revision, projection_revision): (String, i64, i64) = transaction
+            .maybe(
+                "SELECT state,revision,projection_revision FROM agent_sessions
+                 WHERE project_id=?1 AND chat_id=?2 AND id=?3",
+                params![
+                    owner.project_id.as_str(),
+                    owner.chat_id.as_str(),
+                    owner.session_id.as_str()
+                ],
+            )?
+            .ok_or(StoreError::Conflict("session"))?;
+        Ok(Self {
+            state: SessionState::stored(&state)?,
+            revision,
+            projection_revision,
+        })
+    }
+
+    pub(super) fn duplicate(self, owner: &RuntimeOwner) -> Result<SessionMutation, StoreError> {
+        SessionMutation::duplicate(
+            owner.session_id.clone(),
+            Some(owner.runtime_epoch),
+            self.state,
+            self.revision,
+            self.projection_revision,
+        )
+    }
 }

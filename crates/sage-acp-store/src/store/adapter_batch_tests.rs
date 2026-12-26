@@ -1,4 +1,5 @@
 use super::{
+    rows::Rows,
     test_fixtures::{Fixture, batch, chat, fixture, item, project, text},
     *,
 };
@@ -37,10 +38,7 @@ fn page(fixture: &Fixture) -> AcpChatPage {
 }
 
 fn stored(fixture: &Fixture, sql: &str) -> String {
-    fixture
-        .connection
-        .query_row(sql, [], |row| row.get(0))
-        .unwrap()
+    fixture.connection.one(sql, []).unwrap()
 }
 
 #[test]

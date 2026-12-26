@@ -5,13 +5,6 @@ use super::super::{
     batch_journal::AdapterBatchJournal,
 };
 
-#[derive(Clone, Copy)]
-pub(super) enum IngestMode {
-    #[cfg(any(test, feature = "test-support"))]
-    Immediate,
-    Deferred,
-}
-
 fn opens_json_container(frame: &Frame) -> bool {
     frame
         .as_bytes()

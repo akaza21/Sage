@@ -29,8 +29,6 @@ impl<C: ProcessTreeControl> ProcessExitWatcher<C> {
     }
 
     pub(crate) fn run(self, mailbox: &DriverMailbox) {
-        self.control
-            .log_wait_handle_observation("acp.process_exit_watcher.attached");
         match self.control.observe_root_exit() {
             Ok(exit) => {
                 tracing::debug!(

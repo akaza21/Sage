@@ -23,11 +23,6 @@ pub trait RunnerProcessControl:
     fn stderr_diagnostic(&self) -> Result<SafeStderrDiagnostic, LaunchError>;
     fn native_exit_code_if_exited(&self) -> Result<Option<i32>, LaunchError>;
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError>;
-    fn request_graceful_termination_with_grace(
-        &self,
-        reason: TreeExit,
-        grace: Duration,
-    ) -> Result<(), LaunchError>;
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     fn real_tree_control(&self) -> Option<TreeControl> {
         None
@@ -64,14 +59,6 @@ impl RunnerProcessControl for TreeControl {
 
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError> {
         TreeControl::exit_before_termination(self)
-    }
-
-    fn request_graceful_termination_with_grace(
-        &self,
-        reason: TreeExit,
-        grace: Duration,
-    ) -> Result<(), LaunchError> {
-        TreeControl::request_graceful_termination(self, reason, grace)
     }
 
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
@@ -114,16 +101,12 @@ impl ProcessTreeControl for RunnerControl {
         self.0.request_termination(reason)
     }
 
-    fn request_graceful_termination(&self, reason: TreeExit) -> Result<(), LaunchError> {
-        self.0.request_graceful_termination(reason)
-    }
-
-    fn wait_root_exit(&self) -> Result<TreeExit, LaunchError> {
-        self.0.wait_root_exit()
-    }
-
-    fn log_wait_handle_observation(&self, checkpoint: &'static str) {
-        self.0.log_wait_handle_observation(checkpoint);
+    fn request_graceful_termination(
+        &self,
+        reason: TreeExit,
+        grace: Duration,
+    ) -> Result<(), LaunchError> {
+        self.0.request_graceful_termination(reason, grace)
     }
 
     fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
@@ -173,15 +156,6 @@ impl RunnerProcessControl for RunnerControl {
 
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError> {
         self.0.exit_before_termination()
-    }
-
-    fn request_graceful_termination_with_grace(
-        &self,
-        reason: TreeExit,
-        grace: Duration,
-    ) -> Result<(), LaunchError> {
-        self.0
-            .request_graceful_termination_with_grace(reason, grace)
     }
 
     #[cfg(any(debug_assertions, feature = "diagnostics"))]

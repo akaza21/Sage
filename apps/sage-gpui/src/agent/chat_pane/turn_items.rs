@@ -28,7 +28,7 @@ use super::items::{
     render_assistant_markdown, render_info_pill, render_working_markdown,
 };
 use super::rollup::{ThoughtRenderProps, render_thought};
-use super::selectable_md::{ChatScopeSlot, SelectionScope};
+use super::selectable_md::SelectionScope;
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
@@ -287,7 +287,7 @@ pub(super) fn render_final_md(
         let segs = split_mermaid_blocks(props.text);
         if needs_segments(&segs) {
             let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
-            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag));
+            let scope = SelectionScope::chat(props.slot_tag);
             return v_flex()
                 .w_full()
                 .gap(px(6.0))
@@ -335,7 +335,7 @@ pub(super) fn render_working_md(
         let segs = split_mermaid_blocks(text);
         if needs_segments(&segs) {
             let id_pre = format!("wmd-{tag}-{id}");
-            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(tag));
+            let scope = SelectionScope::chat(tag);
             return render_markdown_with_mermaid(
                 &id_pre,
                 segs,

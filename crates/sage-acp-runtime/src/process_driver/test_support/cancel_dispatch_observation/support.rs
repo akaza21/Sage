@@ -75,7 +75,7 @@ impl ProcessTreeControl for NoChildProcessControl {
         Ok(())
     }
 
-    fn wait_root_exit(&self) -> Result<TreeExit, LaunchError> {
+    fn observe_root_exit(&self) -> Result<TreeExit, LaunchError> {
         Err(LaunchError::PlatformUnavailable)
     }
 

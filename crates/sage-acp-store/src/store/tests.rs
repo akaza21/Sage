@@ -1,6 +1,7 @@
 use rusqlite::Connection;
 
 use super::{
+    rows::Rows,
     test_fixtures::{chat, fixture, live_session, project, start},
     *,
 };
@@ -48,9 +49,7 @@ fn turn_command(turn: &str) -> TurnMutationCommand {
 
 fn count(connection: &Connection, table: &str) -> i64 {
     connection
-        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-            row.get(0)
-        })
+        .one(&format!("SELECT COUNT(*) FROM {table}"), [])
         .unwrap()
 }
 
@@ -133,12 +132,10 @@ fn a_harness_turn_runs_without_a_prompt_and_fails_when_the_app_crashes() {
         )
     );
     let stored: (i64, i64, String) = connection
-        .query_row(
+        .one(
             "SELECT ordinal,(SELECT COUNT(*) FROM items WHERE turn_id=turns.id),(SELECT state FROM agent_sessions)
              FROM turns WHERE id='turn-harness'",
-            [],
-            |row| row.try_into(),
-        )
+            [])
         .unwrap();
     assert_eq!(stored, (1, 0, "active".into()));
     let replay = harness_turn::open_harness_turn(&mut connection, &command).unwrap();
@@ -218,11 +215,9 @@ fn a_cancel_that_cannot_record_its_fact_rolls_back() {
     ));
     let stored: (String, i64, i64) = turn
         .connection
-        .query_row(
+        .one(
             "SELECT t.state,t.revision,c.projection_revision FROM turns t JOIN chats c ON c.id=t.chat_id",
-            [],
-            |row| row.try_into(),
-        )
+            [])
         .unwrap();
     let revision = running.revision.get() as i64;
     let projection = running.projection_revision.get() as i64;

@@ -22,25 +22,21 @@ pub(crate) fn poll_title(
         let Some(egress) = adapter.poll_title() else {
             break;
         };
-        let resolution = EgressResolution::from(transport.write(egress.frame()));
-        adapter
-            .resolve_egress(egress.into_token(), resolution)
-            .map_err(|_| HostError::RecoveryRequired)?;
-        if resolution == EgressResolution::DeliveryUnknown {
-            return Err(HostError::DeliveryUnknown);
+        match write_egress(adapter, transport, egress) {
+            Ok(()) | Err(HostError::Unavailable) => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(adapter.title_pending())
 }
 
-fn write_offered(
-    adapter: &mut impl HarnessAdapter,
+pub(crate) fn offer<A: HarnessAdapter>(
+    adapter: &mut A,
     transport: &mut impl EgressTransport,
-    egress: Result<Option<AdapterEgress>, AdapterRuntimeError>,
+    ask: impl FnOnce(&mut A) -> Result<Option<AdapterEgress>, AdapterRuntimeError>,
 ) {
-    if let Ok(Some(egress)) = egress {
-        let resolution = EgressResolution::from(transport.write(egress.frame()));
-        let _ = adapter.resolve_egress(egress.into_token(), resolution);
+    if let Ok(Some(egress)) = ask(adapter) {
+        let _ = write_egress(adapter, transport, egress);
     }
 }
 
@@ -48,33 +44,8 @@ pub(crate) fn hydrate_model_config(
     adapter: &mut impl HarnessAdapter,
     transport: &mut impl EgressTransport,
 ) {
-    write_discovered_commands(adapter, transport);
-    let egress = adapter.model_config_hydration();
-    write_offered(adapter, transport, egress);
-}
-
-pub(crate) fn write_discovered_commands(
-    adapter: &mut impl HarnessAdapter,
-    transport: &mut impl EgressTransport,
-) {
-    let egress = adapter.discover_commands();
-    write_offered(adapter, transport, egress);
-}
-
-pub(crate) fn hydrate_goal(
-    adapter: &mut impl HarnessAdapter,
-    transport: &mut impl EgressTransport,
-) {
-    let egress = adapter.goal_get();
-    write_offered(adapter, transport, egress);
-}
-
-pub(crate) fn write_deferred_fork_release(
-    adapter: &mut impl HarnessAdapter,
-    transport: &mut impl EgressTransport,
-) {
-    let egress = adapter.deferred_fork_release();
-    write_offered(adapter, transport, egress);
+    offer(adapter, transport, HarnessAdapter::discover_commands);
+    offer(adapter, transport, HarnessAdapter::model_config_hydration);
 }
 
 fn write_egress(
@@ -112,33 +83,26 @@ pub(crate) fn write_native_rpc(
         AdapterRuntimeError::BatchCount => HostError::Capacity,
         _ => HostError::Intent,
     };
+    let stale = |_| HostError::Intent;
     let egress = match request {
         NativeRpcRequest::RefreshCommands => return Err(HostError::State),
         NativeRpcRequest::Goal(action) => {
-            if adapter
-                .prepare_goal_command(action)
-                .map_err(|_| HostError::Intent)?
-            {
+            if adapter.prepare_goal_command(action).map_err(stale)? {
                 return Ok(());
             }
-            adapter
-                .mutate_goal(action.clone())
-                .map_err(|_| HostError::Intent)?
+            adapter.mutate_goal(action.clone()).map_err(stale)?
         }
-        NativeRpcRequest::UsageRead => adapter.read_usage().map_err(|_| HostError::Intent)?,
-        NativeRpcRequest::Read(read) => adapter.native_read(read).map_err(|_| HostError::Intent)?,
-        NativeRpcRequest::BackgroundTerminals(action) => adapter
-            .background_terminals(action)
-            .map_err(|_| HostError::Intent)?,
+        NativeRpcRequest::UsageRead => adapter.read_usage().map_err(stale)?,
+        NativeRpcRequest::Read(read) => adapter.native_read(read).map_err(stale)?,
+        NativeRpcRequest::BackgroundTerminals(action) => {
+            adapter.background_terminals(action).map_err(stale)?
+        }
         NativeRpcRequest::ForkSession => adapter.fork_session().map_err(refused)?,
         NativeRpcRequest::ReleaseFork { fork, committed } => {
-            let Some(egress) = adapter
-                .release_fork(fork, *committed)
-                .map_err(|_| HostError::Intent)?
-            else {
-                return Ok(());
-            };
-            egress
+            match adapter.release_fork(fork, *committed).map_err(stale)? {
+                Some(egress) => egress,
+                None => return Ok(()),
+            }
         }
         NativeRpcRequest::Control(control) => {
             if adapter.answered_control(control) {
@@ -170,11 +134,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         if self.teardown {
             return Err(HostError::RecoveryRequired);
         }
-        let result = poll_title(&mut self.adapter, cancel, transport);
-        if result.is_err() {
-            self.teardown = true;
-        }
-        result
+        poll_title(&mut self.adapter, cancel, transport).inspect_err(|_| self.teardown = true)
     }
     pub(crate) fn title_started(&mut self) {
         if !self.teardown {

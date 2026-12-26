@@ -1,4 +1,5 @@
-use rusqlite::{OptionalExtension, params};
+use crate::store::rows::Rows;
+use rusqlite::params;
 
 use crate::store::{
     RecoverRuntimeCommand, RecoveryCandidate, StoreError,
@@ -74,9 +75,8 @@ fn replay_recovered_runtime(
     connection: &rusqlite::Connection,
     command: &RecoverRuntimeCommand,
 ) -> Result<RecoveryReport, StoreError> {
-    let row = connection
-        .query_row(
-            "SELECT s.state,s.residency,s.projection_revision,e.state,e.exit_kind,
+    let row = connection.maybe::<(String, String, i64, String, Option<String>, bool, bool)>(
+        "SELECT s.state,s.residency,s.projection_revision,e.state,e.exit_kind,
                     EXISTS(SELECT 1 FROM chat_session_heads h WHERE h.session_id=s.id),
                     EXISTS(SELECT 1 FROM turns t WHERE t.session_id=s.id
                       AND t.runtime_epoch=e.runtime_epoch AND t.state IN
@@ -84,10 +84,8 @@ fn replay_recovered_runtime(
                        'waitingApproval','waitingUser','cancelling'))
              FROM agent_sessions s JOIN session_runtime_epochs e ON e.session_id=s.id
              WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3 AND e.runtime_epoch=?4",
-            owner_params![command.owner],
-            |row| <(String, String, i64, String, Option<String>, bool, bool)>::try_from(row),
-        )
-        .optional()?;
+        owner_params![command.owner],
+    )?;
     let Some((session, residency, revision, epoch, exit, has_head, has_live_turn)) = row else {
         return Err(StoreError::Conflict("runtimeRecovery"));
     };
@@ -134,7 +132,7 @@ fn recover_candidate(
     let park_undone = !undo_rolled_back
         && live
         && match &rewind {
-            Some(rewind) => transaction.query_row(
+            Some(rewind) => transaction.one::<bool>(
                 "SELECT NOT EXISTS(SELECT 1 FROM turns t
                  JOIN turns undone ON undone.session_id=t.session_id AND undone.id=?3
                  WHERE t.session_id=?1 AND t.runtime_epoch=?2 AND t.ordinal>undone.ordinal
@@ -144,7 +142,6 @@ fn recover_candidate(
                     candidate.owner.runtime_epoch.get() as i64,
                     rewind.turn_id.as_str()
                 ],
-                |row| row.get::<_, bool>(0),
             )?,
             None => false,
         };
@@ -229,13 +226,12 @@ fn resumes_conversation(
     transaction: &rusqlite::Transaction<'_>,
     candidate: &RecoveryCandidate,
 ) -> Result<bool, StoreError> {
-    Ok(transaction.query_row(
+    Ok(transaction.one(
         &format!(
             "SELECT {} FROM agent_sessions WHERE id=?1",
             crate::store::session_head::RESUMABLE
         ),
         [candidate.owner.session_id.as_str()],
-        |row| row.get(0),
     )?)
 }
 

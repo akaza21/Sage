@@ -1,4 +1,5 @@
-use rusqlite::{OptionalExtension, params};
+use crate::store::rows::{Rows, row};
+use rusqlite::params;
 use sage_acp_protocol::contract::SageTurnId;
 use sage_db::database::Database;
 
@@ -14,15 +15,17 @@ pub(crate) type ChatIntentSnapshotRow = (
     Option<i64>,
 );
 
-pub struct DurableSessionRow {
-    pub binding_id: String,
-    pub binding_digest: String,
-    pub harness_version: Option<String>,
-    pub model_id: Option<String>,
-    pub external_session_id: Option<String>,
-    pub state: String,
-    pub residency: String,
-    pub resumed_thread: Option<String>,
+row! {
+    pub struct DurableSessionRow {
+        pub binding_id: String,
+        pub binding_digest: String,
+        pub harness_version: Option<String>,
+        pub model_id: Option<String>,
+        pub external_session_id: Option<String>,
+        pub state: String,
+        pub residency: String,
+        pub resumed_thread: Option<String>,
+    }
 }
 
 pub fn chat_intent_snapshot_row(
@@ -32,7 +35,7 @@ pub fn chat_intent_snapshot_row(
 ) -> Result<Option<ChatIntentSnapshotRow>, StoreError> {
     Ok(database
         .read_connection()
-        .query_row(
+        .maybe(
             "SELECT c.projection_revision,c.intent_revision,h.session_id,e.runtime_epoch,t.id,t.state,t.revision
              FROM chats c
              LEFT JOIN chat_session_heads h
@@ -45,10 +48,7 @@ pub fn chat_intent_snapshot_row(
               AND t.state IN ('queued','sending','running','waitingModel','waitingTool',
                               'waitingApproval','waitingUser','cancelling')
              WHERE c.project_id=?1 AND c.id=?2",
-            params![project_id, chat_id],
-            |row| row.try_into(),
-        )
-        .optional()?)
+            params![project_id, chat_id])?)
 }
 
 pub fn external_session_capabilities_json(
@@ -59,12 +59,9 @@ pub fn external_session_capabilities_json(
 ) -> Result<Option<String>, StoreError> {
     Ok(database
         .connection()
-        .query_row(
+        .maybe(
             "SELECT capabilities_json FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3 AND external_session_id IS NOT NULL",
-            params![project_id, chat_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+            params![project_id, chat_id, session_id])?)
 }
 
 pub fn pending_permission_payload_json(
@@ -78,7 +75,7 @@ pub fn pending_permission_payload_json(
 ) -> Result<Option<String>, StoreError> {
     Ok(database
         .connection()
-        .query_row(
+        .maybe(
             "SELECT normalized_payload_json FROM server_requests WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6 AND kind='permission' AND state IN ('received','asked')",
             params![
                 request_id,
@@ -87,10 +84,7 @@ pub fn pending_permission_payload_json(
                 session_id,
                 turn_id,
                 runtime_epoch
-            ],
-            |row| row.get(0),
-        )
-        .optional()?)
+            ])?)
 }
 
 pub fn chat_projection_revision(
@@ -98,14 +92,10 @@ pub fn chat_projection_revision(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<i64>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT projection_revision FROM chats WHERE project_id=?1 AND id=?2",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+    Ok(database.connection().maybe(
+        "SELECT projection_revision FROM chats WHERE project_id=?1 AND id=?2",
+        params![project_id, chat_id],
+    )?)
 }
 
 pub fn durable_session_row(
@@ -114,57 +104,24 @@ pub fn durable_session_row(
     chat_id: &str,
     session_id: &str,
 ) -> Result<Option<DurableSessionRow>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,
-                    s.external_session_id,s.state,s.residency,earlier.external_session_id
-             FROM agent_sessions s
-             LEFT JOIN agent_sessions earlier ON earlier.id=s.resumes_session_id
-             WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
-            params![project_id, chat_id, session_id],
-            |row| {
-                Ok(DurableSessionRow {
-                    binding_id: row.get(0)?,
-                    binding_digest: row.get(1)?,
-                    harness_version: row.get(2)?,
-                    model_id: row.get(3)?,
-                    external_session_id: row.get(4)?,
-                    state: row.get(5)?,
-                    residency: row.get(6)?,
-                    resumed_thread: row.get(7)?,
-                })
-            },
-        )
-        .optional()?)
-}
-
-pub fn session_capabilities_by_id(
-    database: &Database,
-    session_id: &str,
-) -> Result<Option<String>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT capabilities_json FROM agent_sessions WHERE id=?1",
-            [session_id],
-            |row| row.get(0),
-        )
-        .optional()?)
+    Ok(database.connection().maybe(
+        "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,
+                s.external_session_id,s.state,s.residency,earlier.external_session_id
+         FROM agent_sessions s
+         LEFT JOIN agent_sessions earlier ON earlier.id=s.resumes_session_id
+         WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
+        params![project_id, chat_id, session_id],
+    )?)
 }
 
 pub fn session_binding_and_external(
     database: &Database,
     session_id: &str,
 ) -> Result<Option<(String, String)>, StoreError> {
-    Ok(database
-        .connection()
-        .query_row(
-            "SELECT binding_id,external_session_id FROM agent_sessions WHERE id=?1",
-            [session_id],
-            |row| row.try_into(),
-        )
-        .optional()?)
+    Ok(database.connection().maybe(
+        "SELECT binding_id,external_session_id FROM agent_sessions WHERE id=?1",
+        [session_id],
+    )?)
 }
 
 pub type ColdRewindPlan = (String, String, Vec<SageTurnId>, i64);
@@ -183,14 +140,11 @@ pub fn load_cold_rewind_plan<E>(
         String,
         String,
         String,
-    )> = connection
-        .query_row(
-            "SELECT capabilities_json, binding_id, external_session_id
+    )> = connection.maybe(
+        "SELECT capabilities_json, binding_id, external_session_id
                  FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",
-            params![project_id, chat_id, session_id],
-            |row| row.try_into(),
-        )
-        .optional()?
+        params![project_id, chat_id, session_id],
+    )?
     else {
         return Err(StoreError::Conflict("session"));
     };
@@ -199,15 +153,13 @@ pub fn load_cold_rewind_plan<E>(
     }
     let rewind_turns =
         crate::store::rewind::suffix_in(&connection, project_id, chat_id, session_id, before)?;
-    let latest_epoch: i64 = connection.query_row(
+    let latest_epoch: i64 = connection.one(
         "SELECT MAX(e) FROM (
             SELECT COALESCE(MAX(runtime_epoch), 0) AS e FROM turns WHERE session_id=?1
             UNION ALL
             SELECT COALESCE(MAX(runtime_epoch), 0) AS e FROM session_runtime_epochs WHERE session_id=?1
         )",
-        [session_id],
-        |row| row.get(0),
-    )?;
+        [session_id])?;
     Ok(Ok((
         binding_id,
         external_session_id,
@@ -217,10 +169,9 @@ pub fn load_cold_rewind_plan<E>(
 }
 
 pub fn session_max_runtime_epoch(database: &Database, session_id: &str) -> Result<i64, StoreError> {
-    Ok(database.connection().query_row(
+    Ok(database.connection().one(
         "SELECT COALESCE(MAX(runtime_epoch),0) FROM session_runtime_epochs WHERE session_id=?1",
         [session_id],
-        |row| row.get(0),
     )?)
 }
 
@@ -229,9 +180,8 @@ pub fn session_runtime_has_completed_turn(
     session_id: &str,
     runtime_epoch: i64,
 ) -> Result<bool, StoreError> {
-    Ok(database.connection().query_row(
+    Ok(database.connection().one(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND state='completed')",
         params![session_id, runtime_epoch],
-        |row| row.get::<_, i64>(0),
-    )? != 0)
+    )?)
 }

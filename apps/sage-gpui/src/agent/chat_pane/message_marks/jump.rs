@@ -123,10 +123,11 @@ impl ChatPane {
             let pages = pages.await;
             let _ = pane.update(cx, |pane, cx| {
                 let revision = pane.earlier_turns.revision.wrapping_add(1);
-                if let Some(pages) = pages {
-                    pane.earlier_turns = EarlierTurnsState { revision, ..pages };
+                if let Some(mut pages) = pages {
+                    pages.revision = revision;
+                    pane.earlier_turns = pages;
                 } else {
-                    pane.earlier_turns.loading = false;
+                    pane.earlier_turns.older.is_running = false;
                     pane.earlier_turns.jump_load = None;
                     pane.drop_jump(cx);
                     pane.state.update(cx, |state, cx| {
@@ -137,7 +138,7 @@ impl ChatPane {
                 cx.notify();
             });
         });
-        self.earlier_turns.loading = true;
+        self.earlier_turns.older.is_running = true;
         self.earlier_turns.jump_load = Some((turn_id, task));
         cx.notify();
     }

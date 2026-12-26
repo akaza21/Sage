@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use sage_acp_protocol::contract::{EntityRevision, ProjectionRevision};
 use sage_core::limits::LIMITS;
 use sha2::{Digest, Sha256};
@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use super::{
     StoreError,
     owner::Owner,
+    rows::Rows,
     store_error::ensure_one,
     usage::{self, Growth},
 };
@@ -90,10 +91,9 @@ impl<'a> SessionWrite<'a> {
         }
         let growth = Growth::facts(1, payload_bytes);
         usage::ensure_capacity(self.transaction, session, growth)?;
-        let sequence: i64 = self.transaction.query_row(
+        let sequence: i64 = self.transaction.one(
             "SELECT COALESCE(MAX(sequence),0)+1 FROM session_facts WHERE session_id=?1",
             [session],
-            |row| row.get(0),
         )?;
         if sequence <= 0 {
             return Err(StoreError::CounterExhausted);
@@ -141,10 +141,9 @@ impl<'a> SessionWrite<'a> {
     /// Publishes without making an intent built on an earlier view stale.
     pub(crate) fn publish_send_neutral(&self) -> Result<(), StoreError> {
         let Owner { project, chat, .. } = self.owner;
-        let intent: i64 = self.transaction.query_row(
+        let intent: i64 = self.transaction.one(
             "SELECT intent_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![project, chat],
-            |row| row.get(0),
         )?;
         ensure_one(
             self.transaction.execute(
@@ -183,21 +182,38 @@ pub(crate) fn next_projection_revision(
     chat_id: &str,
 ) -> Result<ProjectionRevision, StoreError> {
     let current: i64 = transaction
-        .query_row(
+        .maybe(
             "SELECT projection_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()?
+        )?
         .ok_or(StoreError::Conflict("chat"))?;
     projection_from_i64(current)?
         .next()
         .map_err(|_| StoreError::CounterExhausted)
 }
 
+pub(crate) fn parse<T, E>(
+    value: String,
+    parse: fn(String) -> Result<T, E>,
+    label: &'static str,
+) -> Result<T, StoreError> {
+    parse(value).map_err(|_| StoreError::Corrupt(label))
+}
+
+pub(crate) fn nonnegative(value: i64, label: &'static str) -> Result<u64, StoreError> {
+    u64::try_from(value).map_err(|_| StoreError::Corrupt(label))
+}
+
+pub(crate) fn positive<T, E>(
+    value: i64,
+    new: fn(u64) -> Result<T, E>,
+    label: &'static str,
+) -> Result<T, StoreError> {
+    new(nonnegative(value, label)?).map_err(|_| StoreError::Corrupt(label))
+}
+
 pub(crate) fn entity_revision_from_i64(value: i64) -> Result<EntityRevision, StoreError> {
-    EntityRevision::new(u64::try_from(value).map_err(|_| StoreError::Corrupt("entity revision"))?)
-        .map_err(|_| StoreError::Corrupt("entity revision"))
+    positive(value, EntityRevision::new, "entity revision")
 }
 
 pub(crate) fn next_revision(stored: i64) -> Result<EntityRevision, StoreError> {
@@ -210,19 +226,15 @@ pub(crate) fn session_projection(
     connection: &Connection,
     session: &str,
 ) -> Result<ProjectionRevision, StoreError> {
-    let stored = connection.query_row(
+    let stored = connection.one(
         "SELECT projection_revision FROM agent_sessions WHERE id=?1",
         [session],
-        |row| row.get(0),
     )?;
     projection_from_i64(stored)
 }
 
 pub(crate) fn projection_from_i64(value: i64) -> Result<ProjectionRevision, StoreError> {
-    ProjectionRevision::new(
-        u64::try_from(value).map_err(|_| StoreError::Corrupt("projection revision"))?,
-    )
-    .map_err(|_| StoreError::Corrupt("projection revision"))
+    positive(value, ProjectionRevision::new, "projection revision")
 }
 
 pub fn hex_digest(bytes: &[u8]) -> String {
