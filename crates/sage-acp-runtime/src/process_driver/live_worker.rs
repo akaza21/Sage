@@ -25,7 +25,7 @@ mod turn_steer;
 mod turn_write;
 
 use closing::ClosingSession;
-pub(super) use retained::{RetainParts, RetainedRecoveryGuard, halted};
+pub(super) use retained::{RetainedRecoveryGuard, halted};
 use turn_write::TurnAttempt;
 
 pub struct FirstTurnWorkerContext<Auth> {

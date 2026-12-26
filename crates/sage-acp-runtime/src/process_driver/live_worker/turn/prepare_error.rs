@@ -5,7 +5,7 @@ use super::super::super::{
     CompletedDriverParts, FirstTurnBindFailure, HarnessProcess, PrepareTurnError,
     PrepareTurnFailure, worker_command::WorkerResponder,
 };
-use super::super::{FirstTurnWorkerRecovery, FirstTurnWorkerState, halted};
+use super::super::{FirstTurnWorkerRecovery, FirstTurnWorkerState, RetainedRecoveryGuard, halted};
 
 pub(super) fn settle_next<H: HarnessProcess>(
     failure: PrepareTurnFailure<CompletedDriverParts<H>>,
@@ -16,7 +16,11 @@ pub(super) fn settle_next<H: HarnessProcess>(
         return FirstTurnWorkerState::Reusable(Box::new(failure.parts));
     }
     responder.respond(Err(HostError::RecoveryRequired));
-    halted("next-turn-prepare", failure)
+    halted(
+        "next-turn-prepare",
+        failure,
+        RetainedRecoveryGuard::from_driver,
+    )
 }
 
 pub(super) fn settle_bind<H: HarnessProcess>(

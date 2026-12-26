@@ -103,7 +103,11 @@ fn degrade_observation_payload(payload: NormalizedPayload) -> Result<Fitted, Ada
                 label: label.clone(),
                 input_summary: clipped("inputSummary", &input_summary)?,
                 output_summary: clipped("outputSummary", &output_summary)?,
-                locations: if whole { locations.clone() } else { BoundedVec::default() },
+                locations: if whole {
+                    locations.clone()
+                } else {
+                    BoundedVec::default()
+                },
                 command_activity,
                 execution: ToolExecution {
                     output_tail: None,
@@ -232,10 +236,18 @@ fn degrade_observation_payload(payload: NormalizedPayload) -> Result<Fitted, Ada
                     message: message
                         .map(|(text, cap)| clip_safe_text("message", text.as_str(), cap))
                         .transpose()?,
-                    receiver_labels: if whole { receiver_labels.clone() } else { BoundedVec::default() },
+                    receiver_labels: if whole {
+                        receiver_labels.clone()
+                    } else {
+                        BoundedVec::default()
+                    },
                     operation: operation.clone(),
                     agent_key: agent_key.clone(),
-                    agent_keys: if whole { agent_keys.clone() } else { BoundedVec::default() },
+                    agent_keys: if whole {
+                        agent_keys.clone()
+                    } else {
+                        BoundedVec::default()
+                    },
                     agent_states: BoundedVec::default(),
                     model: model.clone(),
                     reasoning_effort: reasoning_effort.clone(),

@@ -14,8 +14,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::{
     ActivationDriverError, DriverClock, DriverError, HarnessProcess, PreparedDriverTurn,
-    ProcessAdapterDriver,
-    live_worker::{RetainParts, RetainedRecoveryGuard},
+    ProcessAdapterDriver, live_worker::RetainedRecoveryGuard,
 };
 
 pub struct ActivationRebindFailure<D> {
@@ -70,8 +69,9 @@ impl<H: HarnessProcess> FirstTurnBindFailure<H> {
     ) -> Box<Self> {
         Box::new(Self {
             error,
-            retained: prepared.parts.retain(
+            retained: RetainedRecoveryGuard::from_activation(
                 phase,
+                prepared.parts,
                 Some(PrepareRecovery::Committed(Box::new(prepared.dispatch))),
             ),
         })

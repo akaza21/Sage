@@ -11,7 +11,7 @@ use super::super::{
 };
 use super::turn_write::{TurnAttempt, TurnStep, keep_active};
 use super::{
-    FirstTurnWorkerContext, FirstTurnWorkerState,
+    FirstTurnWorkerContext, FirstTurnWorkerState, RetainedRecoveryGuard,
     closing::{self, EndingSession},
     halted,
 };
@@ -126,7 +126,11 @@ pub(super) async fn handle_idle<H: HarnessProcess, Auth: ProjectIntentAuthority>
                 }
                 Err(failure) => {
                     responder.respond(Err(HostError::RecoveryRequired));
-                    halted("first-turn-prepare", *failure)
+                    halted(
+                        "first-turn-prepare",
+                        *failure,
+                        RetainedRecoveryGuard::from_activation,
+                    )
                 }
             }
         }

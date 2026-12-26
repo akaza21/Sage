@@ -15,7 +15,7 @@ use super::{
 };
 use crate::process_driver::{
     CompletedDriverParts, PrepareTurnError, PrepareTurnFailure, TurnStart,
-    live_worker::{boxed, halted},
+    live_worker::{RetainedRecoveryGuard, boxed, halted},
 };
 
 pub(super) async fn open_started<H: HarnessProcess, Auth: ProjectIntentAuthority>(
@@ -86,7 +86,13 @@ async fn open<H: HarnessProcess, Auth: ProjectIntentAuthority>(
             }
             return Ok((FirstTurnWorkerState::Reusable(parts), None));
         }
-        Err(failure) => return Err(failed(halted("harness-turn-next", *failure))),
+        Err(failure) => {
+            return Err(failed(halted(
+                "harness-turn-next",
+                *failure,
+                RetainedRecoveryGuard::from_driver,
+            )));
+        }
     };
     activate(turn, context, host).await
 }
@@ -124,7 +130,11 @@ async fn open_first<H: HarnessProcess, Auth: ProjectIntentAuthority>(
                 }
                 return Ok((FirstTurnWorkerState::Idle(parts), None));
             }
-            return Err(failed(halted("harness-turn-first", *failure)));
+            return Err(failed(halted(
+                "harness-turn-first",
+                *failure,
+                RetainedRecoveryGuard::from_activation,
+            )));
         }
     };
     let turn = match prepared.bind_harness_driver(

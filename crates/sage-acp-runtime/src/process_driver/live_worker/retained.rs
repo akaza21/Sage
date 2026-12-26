@@ -20,6 +20,39 @@ impl<H: HarnessProcess> RetainedRecoveryGuard<H> {
     pub(crate) fn phase(&self) -> &'static str {
         self.phase
     }
+
+    pub(crate) fn from_activation(
+        phase: &'static str,
+        parts: CompletedActivationDriverParts<H>,
+        turn: Option<PrepareRecovery>,
+    ) -> Self {
+        let (adapter, journal, resources, _) = parts.parts.into_parts();
+        Self {
+            phase,
+            _adapter: Some((adapter, resources)),
+            _completed: None,
+            _turn: turn,
+            _lease: Some(journal.into_lease()),
+            _control: parts.control,
+            transport: parts.transport,
+        }
+    }
+
+    pub(crate) fn from_driver(
+        phase: &'static str,
+        parts: CompletedDriverParts<H>,
+        turn: Option<PrepareRecovery>,
+    ) -> Self {
+        Self {
+            phase,
+            _adapter: None,
+            _completed: Some(Box::new(parts.completed)),
+            _turn: turn,
+            _lease: parts.lease,
+            _control: parts.control,
+            transport: parts.transport,
+        }
+    }
 }
 
 impl<H: HarnessProcess> Drop for RetainedRecoveryGuard<H> {
@@ -28,51 +61,10 @@ impl<H: HarnessProcess> Drop for RetainedRecoveryGuard<H> {
     }
 }
 
-pub(crate) trait RetainParts<H: HarnessProcess> {
-    fn retain(self, phase: &'static str, turn: Option<PrepareRecovery>)
-    -> RetainedRecoveryGuard<H>;
-}
-
-impl<H: HarnessProcess> RetainParts<H> for CompletedActivationDriverParts<H> {
-    fn retain(
-        self,
-        phase: &'static str,
-        turn: Option<PrepareRecovery>,
-    ) -> RetainedRecoveryGuard<H> {
-        let (adapter, journal, resources, _) = self.parts.into_parts();
-        RetainedRecoveryGuard {
-            phase,
-            _adapter: Some((adapter, resources)),
-            _completed: None,
-            _turn: turn,
-            _lease: Some(journal.into_lease()),
-            _control: self.control,
-            transport: self.transport,
-        }
-    }
-}
-
-impl<H: HarnessProcess> RetainParts<H> for CompletedDriverParts<H> {
-    fn retain(
-        self,
-        phase: &'static str,
-        turn: Option<PrepareRecovery>,
-    ) -> RetainedRecoveryGuard<H> {
-        RetainedRecoveryGuard {
-            phase,
-            _adapter: None,
-            _completed: Some(Box::new(self.completed)),
-            _turn: turn,
-            _lease: self.lease,
-            _control: self.control,
-            transport: self.transport,
-        }
-    }
-}
-
-pub(crate) fn halted<H: HarnessProcess>(
+pub(crate) fn halted<H: HarnessProcess, P>(
     phase: &'static str,
-    failure: PrepareTurnFailure<impl RetainParts<H>>,
+    failure: PrepareTurnFailure<P>,
+    retain: fn(&'static str, P, Option<PrepareRecovery>) -> RetainedRecoveryGuard<H>,
 ) -> FirstTurnWorkerState<H> {
     tracing::warn!(
         recovery_phase = phase,
@@ -80,6 +72,6 @@ pub(crate) fn halted<H: HarnessProcess>(
         recovery_kind = failure.recovery.as_ref().map(PrepareRecovery::kind),
         "ACP worker halted after failing to prepare a Turn"
     );
-    let retained = failure.parts.retain(phase, failure.recovery);
+    let retained = retain(phase, failure.parts, failure.recovery);
     FirstTurnWorkerState::Recovery(FirstTurnWorkerRecovery::Halted(Box::new(retained)))
 }
