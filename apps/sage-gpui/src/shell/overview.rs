@@ -166,7 +166,6 @@ impl OverviewPanel {
                     .truncate(),
             );
         focusable_row("overview-heading", &palette)
-            .debug_selector(|| "overview-heading".into())
             .h(px(OVERVIEW_HEADING_H))
             .px(px(8.0))
             .gap(px(7.0))

@@ -2,9 +2,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, BoxShadow, Div, ElementId, Global, InteractiveElement as _, Keystroke,
-    MouseButton, ParentElement, Pixels, Point, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, Toggled, Window, px,
+    App, Bounds, BoxShadow, Div, ElementId, Global, InteractiveElement, Keystroke, MouseButton,
+    ParentElement, Pixels, Point, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Toggled, Window, px, transparent_black,
 };
 
 use crate::popover::bounds_tracker;
@@ -85,10 +85,22 @@ pub fn keyboard_ring(style: StyleRefinement, palette: &SagePalette) -> StyleRefi
     style.border_color(palette.accent).shadow(vec![ring])
 }
 
+pub trait Named: InteractiveElement {
+    fn named(self, id: impl Into<SharedString>) -> Stateful<Self> {
+        let id = id.into();
+        let selector = id.clone();
+        self.debug_selector(move || selector.to_string()).id(id)
+    }
+}
+
+impl Named for Div {}
+
 pub trait KeyboardStop: Sized {
     fn show_when_reached(self) -> Self;
 
     fn keyboard_stop(self, palette: &SagePalette) -> Self;
+
+    fn keyboard_outline(self, palette: &SagePalette) -> Self;
 
     fn button_stop(self, label: impl Into<SharedString>, palette: &SagePalette) -> Self;
 
@@ -117,6 +129,13 @@ impl<T: StatefulInteractiveElement + ParentElement + Styled> KeyboardStop for T 
             .focus_visible(move |style| keyboard_ring(style, &palette))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .show_when_reached()
+    }
+
+    fn keyboard_outline(self, palette: &SagePalette) -> Self {
+        let accent = palette.accent;
+        self.border_1()
+            .border_color(transparent_black())
+            .focus_visible(move |style| style.border_color(accent))
     }
 
     fn button_stop(self, label: impl Into<SharedString>, palette: &SagePalette) -> Self {

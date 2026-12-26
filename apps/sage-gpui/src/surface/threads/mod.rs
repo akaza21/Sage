@@ -19,7 +19,6 @@ mod view;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, Focusable as _, Subscription, Task, Window,
@@ -29,7 +28,7 @@ use gpui_component::input::{InputEvent, InputState};
 use sage_workbench_store::ThreadOrder;
 
 use self::board::{Board, Grouping};
-use self::details::{SubagentLine, ThreadDetails};
+use self::details::{SubagentLine, ThreadDetails, refresh_details};
 pub(super) use self::filter::project_label;
 use self::filter::{ProjectFilter, ThreadFilter};
 pub(super) use self::inputs::Inputs;
@@ -150,22 +149,8 @@ impl ThreadsPage {
         });
 
         let state = self.state.read(cx);
-        let mut changed = opened;
-        self.details.retain(|id, _| {
-            self.expanded.contains(id) || near.iter().any(|row| row.thread.thread_id == *id)
-        });
-        for row in near {
-            let id = &row.thread.thread_id;
-            let Some(summary) = state.thread_summary(id) else {
-                continue;
-            };
-            let known = self.details.get(id);
-            if known.is_none_or(|known| !Arc::ptr_eq(&known.summary, summary)) {
-                let details = ThreadDetails::new(summary.clone());
-                self.details.insert(id.clone(), Rc::new(details));
-                changed = true;
-            }
-        }
+        let expanded = |id: &str| self.expanded.contains(id);
+        let changed = refresh_details(&mut self.details, &near, expanded, state);
         let current = self
             .drawn_from
             .as_ref()
@@ -173,7 +158,7 @@ impl ThreadsPage {
         let loading = !state.thread_list().loaded() && state.thread_list().error().is_none();
         self.loading
             .sync(loading, None, cx, |this| &mut this.loading);
-        if changed || !current {
+        if opened || changed || !current {
             self.rebuild(cx);
             self.sync(cx);
         }
