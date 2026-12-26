@@ -1,9 +1,45 @@
 //! Disk reload synchronization on repository changes for `CodeDocument`.
 
 use gpui::{Context, SharedString};
+use sage_core::error::AppResult;
+use sage_domain::editor::{BufferRebaseRequest, BufferSnapshotRequest, EditorSaveResult};
+use sage_editor::DiskFileStat;
 
-use super::code_document::{CodeDocument, DocumentEvent};
+use crate::runtime::BackendRuntime;
+
+use super::code_document::{CodeDocument, DocumentEvent, SaveReason};
 use super::code_options::{DiskSyncOutcome, inspect_and_chunk_display, rope_eq_str};
+
+pub(super) fn save_outcome_with_stat(
+    runtime: BackendRuntime,
+    project_id: String,
+    request: Result<BufferSnapshotRequest, BufferRebaseRequest>,
+    reason: SaveReason,
+) -> (AppResult<EditorSaveResult>, Option<DiskFileStat>) {
+    let (resource, outcome) = match request {
+        Err(req) => (
+            req.resource.clone(),
+            runtime.rebase_and_save_editor_document(&project_id, req),
+        ),
+        Ok(req) if reason == SaveReason::Auto => (
+            req.resource.clone(),
+            runtime.save_editor_text_as_typed_direct(&project_id, req),
+        ),
+        Ok(req) => (
+            req.resource.clone(),
+            runtime.save_editor_document_direct(&project_id, req),
+        ),
+    };
+    let stat = matches!(&outcome, Ok(saved) if saved.outcome != "conflict")
+        .then(|| {
+            runtime
+                .stat_editor_file_on_disk(&project_id, &resource)
+                .ok()
+                .flatten()
+        })
+        .flatten();
+    (outcome, stat)
+}
 
 impl CodeDocument {
     /// Synchronizes a visible clean File tab against disk on repository changes (e.g. Git
@@ -23,8 +59,7 @@ impl CodeDocument {
             .as_ref()
             .is_some_and(|p| p.id == self.project_id);
         let is_opened_again = st.is_tab_opened_again(&self.tab_id);
-        let own_save = self.doc_revision != self.last_doc_rev
-            && save_rev == self.last_save_rev.wrapping_add(1);
+        let own_save = self.doc_revision != self.last_doc_rev && save_rev != self.last_save_rev;
         (self.last_doc_rev, self.last_save_rev) = (self.doc_revision, save_rev);
         let git_changed = self.last_git_rev != git_rev;
         let self_save_echo = own_save && git_rev == self.last_git_rev.wrapping_add(1);

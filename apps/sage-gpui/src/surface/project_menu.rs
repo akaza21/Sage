@@ -8,8 +8,6 @@ use gpui::{
 };
 use gpui_component::IconName;
 
-use sage_domain::chat::WorkbenchWindowMode;
-
 use crate::agent::{create_chat_in_project, remove_project_with_cleanup};
 use crate::popover::popover_surface;
 use crate::state::WorkbenchState;
@@ -86,15 +84,7 @@ pub(super) fn render_project_menu(
                 .build_focusable(1, &palette)
                 .on_click(move |_, _, cx| {
                     open_st.update(cx, |s, cx| {
-                        match s.runtime.switch_project(&open_pid) {
-                            Ok(_) => {
-                                s.active_chat_id = None;
-                                s.reload_bootstrap();
-                                s.set_window_mode(WorkbenchWindowMode::Agent, cx);
-                            }
-                            Err(err) => s.push_toast(format!("Switch failed: {err}"), true),
-                        }
-                        cx.notify();
+                        s.open_project_in_agent_async(&open_pid, cx);
                     });
                     close_open(cx);
                 }),

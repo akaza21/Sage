@@ -5,9 +5,10 @@ use std::fs;
 use sage_core::error::AppError;
 use sage_domain::editor::TextEncoding;
 use sage_editor::{
-    CHUNKED_DISPLAY_LINE_BYTES, LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, LARGE_FILE_MAX_LINE_BYTES,
-    LargeFileProfile, MAX_SAFE_SINGLE_LINE_BYTES, chunk_long_lines_for_display, open_document,
-    read_disk_baseline, recovered_buffers, save_direct, snapshot_buffer, stat_disk_file,
+    ABSENT_FINGERPRINT, CHUNKED_DISPLAY_LINE_BYTES, LARGE_FILE_DISABLE_HIGHLIGHT_BYTES,
+    LARGE_FILE_MAX_LINE_BYTES, LargeFileProfile, MAX_SAFE_SINGLE_LINE_BYTES,
+    chunk_long_lines_for_display, open_document, read_disk_baseline, recovered_buffers,
+    save_direct, snapshot_buffer, stat_disk_file, version_to_replace,
 };
 use support::Fixture;
 
@@ -105,6 +106,71 @@ fn direct_save_preserves_encodings_clears_stale_recovery_and_bypasses_quota() {
     let kept = fixture.open("direct.txt").unwrap();
     assert!(kept.dirty);
     assert_eq!(kept.buffer.content, "\u{7d42}\n");
+    fixture.assert_no_temps();
+}
+
+#[test]
+fn direct_create_persists_recovery_on_failure_and_conflict() {
+    let fixture = Fixture::new();
+
+    // 1. New-file direct save with UTF-16LE + CRLF writes encoded bytes cleanly.
+    let created_res = fixture.resource("created/new_utf16.txt");
+    let created_base = version_to_replace(&fixture.workspace, &created_res).unwrap();
+    assert_eq!(created_base.fingerprint, ABSENT_FINGERPRINT);
+    let mut create_req = sage_domain::editor::BufferSnapshotRequest {
+        resource: created_res,
+        base: created_base,
+        line_ending: "crlf".into(),
+        encoding: TextEncoding::Utf16Le,
+        content: "hi\n".into(),
+        revision: 1,
+    };
+    let saved = save_direct(&fixture.store, &fixture.workspace, create_req.clone()).unwrap();
+    assert_eq!(saved.outcome, "saved");
+    assert_eq!(
+        fs::read(fixture.root.join("created/new_utf16.txt")).unwrap(),
+        b"\xff\xfeh\0i\0\r\0\n\0"
+    );
+    assert!(
+        recovered_buffers(&fixture.store, fixture.workspace.project_id())
+            .unwrap()
+            .is_empty()
+    );
+
+    // 2. Concurrent create conflict keeps unsaved buffer in recovery.
+    let raced_res = fixture.resource("raced.txt");
+    let raced_base = version_to_replace(&fixture.workspace, &raced_res).unwrap();
+    fs::write(fixture.root.join("raced.txt"), "external\n").unwrap();
+    create_req.resource = raced_res;
+    create_req.base = raced_base;
+    create_req.encoding = TextEncoding::Utf8;
+    create_req.line_ending = "lf".into();
+    create_req.content = "mine\n".into();
+    let conflict = save_direct(&fixture.store, &fixture.workspace, create_req).unwrap();
+    assert_eq!(conflict.outcome, "conflict");
+    let rec = recovered_buffers(&fixture.store, fixture.workspace.project_id()).unwrap();
+    assert_eq!(rec.len(), 1);
+    assert_eq!(rec[0].resource.relative_path, "raced.txt");
+
+    // 3. Create failure (e.g. target replaced by directory) persists unsaved buffer via persist_on_failure.
+    let blocked_res = fixture.resource("blocked/target.txt");
+    let blocked_base = version_to_replace(&fixture.workspace, &blocked_res).unwrap();
+    fs::create_dir_all(fixture.root.join("blocked/target.txt")).unwrap();
+    let blocked_req = sage_domain::editor::BufferSnapshotRequest {
+        resource: blocked_res,
+        base: blocked_base,
+        line_ending: "lf".into(),
+        encoding: TextEncoding::Utf8,
+        content: "unsaved new file\n".into(),
+        revision: 1,
+    };
+    assert!(save_direct(&fixture.store, &fixture.workspace, blocked_req).is_err());
+    let rec = recovered_buffers(&fixture.store, fixture.workspace.project_id()).unwrap();
+    assert!(
+        rec.iter()
+            .any(|row| row.resource.relative_path == "blocked/target.txt"),
+        "create failure must persist recovery buffer"
+    );
     fixture.assert_no_temps();
 }
 

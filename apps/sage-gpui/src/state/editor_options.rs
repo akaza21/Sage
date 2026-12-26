@@ -321,7 +321,8 @@ impl WorkbenchState {
                         state.watch_repo_changes();
                     }
                     cx.notify();
-                } else if !state.editor_setting_layers.pending_writes.is_empty() {
+                }
+                if !state.editor_setting_layers.pending_writes.is_empty() {
                     state.pump_editor_writes(cx);
                 }
             });

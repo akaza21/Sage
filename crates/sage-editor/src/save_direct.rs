@@ -23,6 +23,12 @@ use crate::{
     save::{ensure_folders, remove_folders},
 };
 
+enum DirectWrite {
+    Saved(DocumentVersion),
+    Unchanged(DocumentVersion),
+    Conflict(Option<DiskDocument>),
+}
+
 /// Saves an editor buffer directly to disk via atomic temp-write + swap, bypassing SQLite
 /// `editor_buffers` writes and recovery quota limits, and deleting any stale recovery row
 /// only after the swap is verified on disk.
@@ -42,7 +48,7 @@ pub fn save_direct(
         canonicalize_editor_content(std::mem::take(&mut request.content), &request.line_ending);
     reject_unsupported_content(&request.content)?;
 
-    let (written_fp, text_fp, encoded_len) = {
+    let (text_fp, outcome) = {
         let materialized = materialize_content(&request.content, &request.line_ending);
         let materialized_fp = fingerprint(materialized.as_bytes());
         let encoded = match encode_materialized(&materialized, request.encoding) {
@@ -59,96 +65,87 @@ pub fn save_direct(
         } else {
             materialized_fp
         };
-        if request.base.fingerprint == ABSENT_FINGERPRINT {
-            let encoded_owned = encoded.into_owned();
-            return create_direct(
-                store,
-                workspace,
-                request,
-                &encoded_owned,
-                &written_fp,
-                &text_fp,
-            );
-        }
-        (written_fp, text_fp, encoded.len() as u64)
+        let outcome = if request.base.fingerprint == ABSENT_FINGERPRINT {
+            create_direct_bytes(store, workspace, &request, &encoded, &written_fp, &text_fp)?
+        } else {
+            replace_direct_bytes(store, workspace, &request, &encoded, &written_fp, &text_fp)?
+        };
+        (text_fp, outcome)
     };
 
+    Ok(match outcome {
+        DirectWrite::Conflict(disk) => direct_conflict(request, text_fp, disk),
+        DirectWrite::Unchanged(version) => EditorSaveResult {
+            outcome: "unchanged".into(),
+            document: saved_clean_document(workspace, request, version, text_fp),
+        },
+        DirectWrite::Saved(version) => EditorSaveResult {
+            outcome: "saved".into(),
+            document: saved_clean_document(workspace, request, version, text_fp),
+        },
+    })
+}
+
+fn replace_direct_bytes(
+    store: &dyn EditorPersistence,
+    workspace: &Workspace,
+    request: &BufferSnapshotRequest,
+    encoded: &[u8],
+    written_fp: &str,
+    text_fp: &str,
+) -> AppResult<DirectWrite> {
+    let result = replace_direct_inner(store, workspace, request, encoded, written_fp);
+    if result.is_err() || matches!(result, Ok(DirectWrite::Conflict(_))) {
+        persist_on_failure(store, workspace, request, text_fp);
+    }
+    result
+}
+
+fn replace_direct_inner(
+    store: &dyn EditorPersistence,
+    workspace: &Workspace,
+    request: &BufferSnapshotRequest,
+    encoded: &[u8],
+    written_fp: &str,
+) -> AppResult<DirectWrite> {
+    let encoded_len = encoded.len() as u64;
     let path = request.resource.relative_path.clone();
     let (parent_path, file_name) = split_contract_path(&path);
     let parent = match HeldParent::open(workspace, parent_path) {
         Ok(parent) => parent,
-        Err(error) if is_not_found(&error) => {
-            persist_on_failure(store, workspace, &request, &text_fp);
-            return Ok(direct_conflict(request, text_fp, None));
-        }
-        Err(error) => {
-            persist_on_failure(store, workspace, &request, &text_fp);
-            return Err(error);
-        }
+        Err(error) if is_not_found(&error) => return Ok(DirectWrite::Conflict(None)),
+        Err(error) => return Err(error),
     };
 
-    let pre = match parent.read_pre_swap(file_name, &request.base.fingerprint, &written_fp) {
-        Ok(pre) => pre,
-        Err(error) => {
-            persist_on_failure(store, workspace, &request, &text_fp);
-            return Err(error);
-        }
-    };
-    let (mut identity, permissions, byte_len, modified_nanos) = match pre {
-        PreSwapCheck::Conflict(disk) => {
-            persist_on_failure(store, workspace, &request, &text_fp);
-            return Ok(direct_conflict(request, text_fp, disk));
-        }
-        PreSwapCheck::Unchanged {
-            byte_len,
-            modified_at,
-        } => {
-            store.delete_editor_buffer(workspace.project_id(), &request.resource)?;
-            let version = DocumentVersion {
-                fingerprint: written_fp,
+    let (mut identity, permissions, byte_len, modified_nanos) =
+        match parent.read_pre_swap(file_name, &request.base.fingerprint, written_fp)? {
+            PreSwapCheck::Conflict(disk) => return Ok(DirectWrite::Conflict(disk)),
+            PreSwapCheck::Unchanged {
                 byte_len,
                 modified_at,
-            };
-            return Ok(EditorSaveResult {
-                outcome: "unchanged".into(),
-                document: saved_clean_document(workspace, request, version, text_fp),
-            });
-        }
-        PreSwapCheck::Ready {
-            identity,
-            permissions,
-            byte_len,
-            modified_nanos,
-        } => (identity, permissions, byte_len, modified_nanos),
-    };
-
-    let temp_path = match temporary_contract_path(&path) {
-        Ok(temp_path) => temp_path,
-        Err(error) => {
-            persist_on_failure(store, workspace, &request, &text_fp);
-            return Err(error);
-        }
-    };
-    let (_, temp_name) = split_contract_path(&temp_path);
-    let installed = {
-        let materialized = materialize_content(&request.content, &request.line_ending);
-        let encoded = match encode_materialized(&materialized, request.encoding) {
-            Ok(encoded) => encoded,
-            Err(error) => {
-                drop(materialized);
-                persist_on_failure(store, workspace, &request, &text_fp);
-                return Err(error);
+            } => {
+                store.delete_editor_buffer(workspace.project_id(), &request.resource)?;
+                return Ok(DirectWrite::Unchanged(DocumentVersion {
+                    fingerprint: written_fp.to_owned(),
+                    byte_len,
+                    modified_at,
+                }));
             }
+            PreSwapCheck::Ready {
+                identity,
+                permissions,
+                byte_len,
+                modified_nanos,
+            } => (identity, permissions, byte_len, modified_nanos),
         };
-        match parent.write_temporary_file_hashed(temp_name, permissions, &encoded) {
-            Ok(installed) => installed,
-            Err(error) => {
-                let _ = parent.remove(temp_name);
-                persist_on_failure(store, workspace, &request, &text_fp);
-                return Err(error);
-            }
-        }
-    };
+
+    let temp_path = temporary_contract_path(&path)?;
+    let (_, temp_name) = split_contract_path(&temp_path);
+    let installed = parent
+        .write_temporary_file_hashed(temp_name, permissions, encoded)
+        .inspect_err(|_| {
+            let _ = parent.remove(temp_name);
+        })?;
 
     let swap = wait_while_in_use(|| {
         let Some(stat) = parent.stat_entry(file_name)? else {
@@ -171,59 +168,48 @@ pub fn save_direct(
         Ok(None) => {}
         Ok(Some(conflict)) => {
             let _ = parent.remove(temp_name);
-            persist_on_failure(store, workspace, &request, &text_fp);
-            return Ok(direct_conflict(request, text_fp, conflict));
+            return Ok(DirectWrite::Conflict(conflict));
         }
         Err(error) => {
             let _ = parent.remove(temp_name);
-            persist_on_failure(store, workspace, &request, &text_fp);
             return Err(error);
         }
     }
 
-    if let Err(error) = parent.sync() {
-        persist_on_failure(store, workspace, &request, &text_fp);
-        return Err(error);
-    }
-    let modified_at = match parent.verify_swap_stat(
-        workspace,
-        parent_path,
-        &path,
-        file_name,
-        installed,
-        encoded_len,
-    ) {
-        Ok(modified_at) => modified_at,
-        Err(_) => {
-            persist_on_failure(store, workspace, &request, &text_fp);
-            return Err(AppError::InvalidRequest(
+    parent.sync()?;
+    let modified_at = parent
+        .verify_swap_stat(
+            workspace,
+            parent_path,
+            &path,
+            file_name,
+            installed,
+            encoded_len,
+        )
+        .map_err(|_| {
+            AppError::InvalidRequest(
                 "the content was written, but the file's location changed during the save or \
                  could not be verified; the unsaved buffer is kept"
                     .into(),
-            ));
-        }
-    };
+            )
+        })?;
     store.delete_editor_buffer(workspace.project_id(), &request.resource)?;
 
-    let version = DocumentVersion {
-        fingerprint: written_fp,
+    Ok(DirectWrite::Saved(DocumentVersion {
+        fingerprint: written_fp.to_owned(),
         byte_len: encoded_len,
         modified_at,
-    };
-    Ok(EditorSaveResult {
-        outcome: "saved".into(),
-        document: saved_clean_document(workspace, request, version, text_fp),
-    })
+    }))
 }
 
-fn create_direct(
+fn create_direct_bytes(
     store: &dyn EditorPersistence,
     workspace: &Workspace,
-    request: BufferSnapshotRequest,
+    request: &BufferSnapshotRequest,
     encoded: &[u8],
     written_fp: &str,
     text_fp: &str,
-) -> AppResult<EditorSaveResult> {
+) -> AppResult<DirectWrite> {
     let has_recovery = store
         .editor_buffer(workspace.project_id(), &request.resource)?
         .is_some();
@@ -234,10 +220,23 @@ fn create_direct(
             "snapshot base no longer matches disk and no durable buffer exists".into(),
         ));
     }
+    let result = create_direct_inner(store, workspace, request, encoded, written_fp);
+    if result.is_err() || matches!(result, Ok(DirectWrite::Conflict(_))) {
+        persist_on_failure(store, workspace, request, text_fp);
+    }
+    result
+}
+
+fn create_direct_inner(
+    store: &dyn EditorPersistence,
+    workspace: &Workspace,
+    request: &BufferSnapshotRequest,
+    encoded: &[u8],
+    written_fp: &str,
+) -> AppResult<DirectWrite> {
     let path = request.resource.relative_path.clone();
     if let Some(disk) = read_disk_document_if_present(workspace, &path)? {
-        persist_on_failure(store, workspace, &request, text_fp);
-        return Ok(direct_conflict(request, text_fp.to_owned(), Some(disk)));
+        return Ok(DirectWrite::Conflict(Some(disk)));
     }
     admit_created_path(&path)?;
     let (parent_path, file_name) = split_contract_path(&path);
@@ -246,11 +245,11 @@ fn create_direct(
         store,
         workspace,
         request,
-        (encoded, written_fp, text_fp),
+        (encoded, written_fp),
         parent_path,
         file_name,
     );
-    if !matches!(&result, Ok(saved) if saved.outcome == "saved") {
+    if !matches!(&result, Ok(DirectWrite::Saved(_))) {
         remove_folders(workspace, &created_folders);
     }
     result
@@ -259,11 +258,11 @@ fn create_direct(
 fn create_in_folder_direct(
     store: &dyn EditorPersistence,
     workspace: &Workspace,
-    request: BufferSnapshotRequest,
-    (encoded, written_fp, text_fp): (&[u8], &str, &str),
+    request: &BufferSnapshotRequest,
+    (encoded, written_fp): (&[u8], &str),
     parent_path: &str,
     file_name: &str,
-) -> AppResult<EditorSaveResult> {
+) -> AppResult<DirectWrite> {
     let path = request.resource.relative_path.clone();
     let parent = HeldParent::open(workspace, parent_path)?;
     let temp_path = temporary_contract_path(&path)?;
@@ -271,9 +270,9 @@ fn create_in_folder_direct(
     let created = parent.create_document_hashed(file_name, temp_name, encoded);
     let _ = parent.remove(temp_name);
     if !created? {
-        let disk = read_disk_document_if_present(workspace, &path)?;
-        persist_on_failure(store, workspace, &request, text_fp);
-        return Ok(direct_conflict(request, text_fp.to_owned(), disk));
+        return Ok(DirectWrite::Conflict(read_disk_document_if_present(
+            workspace, &path,
+        )?));
     }
     parent.sync()?;
     let stat = parent.stat_entry(file_name)?.ok_or_else(|| {
@@ -295,15 +294,11 @@ fn create_in_folder_direct(
         encoded.len() as u64,
     )?;
     store.delete_editor_buffer(workspace.project_id(), &request.resource)?;
-    let version = DocumentVersion {
+    Ok(DirectWrite::Saved(DocumentVersion {
         fingerprint: written_fp.to_owned(),
         byte_len: encoded.len() as u64,
         modified_at,
-    };
-    Ok(EditorSaveResult {
-        outcome: "saved".into(),
-        document: saved_clean_document(workspace, request, version, text_fp.to_owned()),
-    })
+    }))
 }
 
 fn persist_on_failure(
