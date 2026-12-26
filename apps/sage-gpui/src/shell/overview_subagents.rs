@@ -7,6 +7,8 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::{SubagentOrigin, SubagentUiState};
 
 use super::super::overview_tasks::count_pill;
@@ -51,6 +53,8 @@ pub(in super::super) fn render_subagents_section(
     parent_chat_id: Option<&str>,
     subagents: &[OverviewSubagent],
     computer: &str,
+    host_id: HostId,
+    host_connected: bool,
     palette: SagePalette,
 ) -> impl IntoElement {
     let hover = palette.row_hover;
@@ -73,7 +77,37 @@ pub(in super::super) fn render_subagents_section(
                         .text_color(palette.text_muted)
                         .child("Subagents"),
                 )
-                .child(count_pill(subagents.len().to_string(), palette)),
+                .child(count_pill(subagents.len().to_string(), palette))
+                .when(host_id.is_remote(), |hdr| {
+                    let dot = if host_connected {
+                        palette.success
+                    } else {
+                        palette.text_dim
+                    };
+                    hdr.child(
+                        h_flex()
+                            .px(px(5.0))
+                            .h(px(16.0))
+                            .gap(px(4.0))
+                            .items_center()
+                            .rounded(px(4.0))
+                            .bg(palette.row_hover)
+                            .child(
+                                Icon::new(AssetIcon::Cpu)
+                                    .size(px(10.0))
+                                    .text_color(palette.text_muted),
+                            )
+                            .child(div().size(px(5.0)).rounded(px(2.5)).bg(dot))
+                            .child(
+                                div()
+                                    .max_w(px(90.0))
+                                    .truncate()
+                                    .text_size(px(10.0))
+                                    .text_color(palette.text_muted)
+                                    .child(computer.to_owned()),
+                            ),
+                    )
+                }),
         );
 
     for (idx, sub) in subagents.iter().take(6).enumerate() {

@@ -129,7 +129,7 @@ impl SettingsView {
                 .background_executor()
                 .spawn(async move {
                     let snap = runtime.sample_resources();
-                    let terminals = runtime.terminals().active_session_count().unwrap_or(0);
+                    let terminals = runtime.active_terminal_count();
                     (snap, terminals)
                 })
                 .await;

@@ -19,7 +19,10 @@ fn normalize_url_key(raw: &str) -> String {
 impl WorkbenchState {
     pub(crate) fn spawn_delete_browser_tab(&mut self, id: u64, cx: &mut Context<Self>) {
         self.async_refresh.dirty_browser_tab_ids.remove(&id);
-        self.send_tab_op(PersistOp::Delete(id), Some(cx));
+        self.sync_desktop_browser_tab_closed(id);
+        if self.active_host_id().is_local() {
+            self.send_tab_op(PersistOp::Delete(id), Some(cx));
+        }
     }
 
     pub(crate) fn update_active_browser_tab_marker(
@@ -36,7 +39,7 @@ impl WorkbenchState {
                 tab.is_active = want;
             }
         }
-        if changed {
+        if changed && self.active_host_id().is_local() {
             self.send_tab_op(PersistOp::SetActive(active_pid, active_tab_id), Some(cx));
         }
     }
@@ -76,8 +79,8 @@ impl WorkbenchState {
     /// Rebuilds visible `RightPaneLens::Browser(_)` tabs for the active project, restores the
     /// persisted active browser tab (`L6`), and prunes removed projects' tabs (`P3-7`).
     pub fn sync_right_pane_browser_tabs_for_active_project(&mut self) {
-        if !self.projects.is_empty() && !self.async_refresh.pruned_removed_project_tabs {
-            self.async_refresh.pruned_removed_project_tabs = true;
+        let host_id = self.active_host_id();
+        if !self.projects.is_empty() && self.pruned_project_tabs_hosts.insert(host_id) {
             let valid: Vec<String> = self.all_chat_containers().map(|p| p.id.clone()).collect();
             let before = self.browser_tabs.len();
             self.browser_tabs.retain(|t| {
@@ -85,7 +88,7 @@ impl WorkbenchState {
                     .as_deref()
                     .is_none_or(|p| valid.iter().any(|v| v == p))
             });
-            if self.browser_tabs.len() != before {
+            if self.browser_tabs.len() != before && host_id.is_local() {
                 self.send_tab_op(PersistOp::PruneMissing(valid), None);
             }
         }
@@ -307,9 +310,14 @@ impl WorkbenchState {
             if self.pending_browser_navs.len() >= MAX_BROWSER_TABS_PER_PROJECT {
                 self.pending_browser_navs.remove(0);
             }
-            self.pending_browser_navs.push((id, u));
+            self.pending_browser_navs.push((id, u.clone()));
+            if self.active_host_id().is_remote() {
+                self.sync_desktop_browser_tab_attach(id, &u);
+            }
         }
-        if let Some(row) = self.persisted_row_for(id) {
+        if self.active_host_id().is_local()
+            && let Some(row) = self.persisted_row_for(id)
+        {
             self.send_tab_op(PersistOp::UpsertBatch(vec![row]), Some(cx));
         }
         if active {
@@ -372,12 +380,13 @@ impl WorkbenchState {
         let Some(meta) = self.browser_tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
-        let (mut changed, mut durable) = (false, false);
+        let (mut changed, mut durable, mut nav_url) = (false, false, None);
         if let Some(u) = patch
             .url
             .filter(|u| meta.url.as_deref() != Some(u.as_str()))
         {
-            meta.url = Some(u);
+            meta.url = Some(u.clone());
+            nav_url = Some(u);
             durable = true;
         }
         if let Some(next_pin) = patch.pinned_app_id
@@ -411,7 +420,10 @@ impl WorkbenchState {
             meta.lifecycle_state = st;
             changed = true;
         }
-        if durable {
+        if let Some(url) = nav_url {
+            self.sync_desktop_browser_tab_navigated(id, &url);
+        }
+        if durable && self.active_host_id().is_local() {
             self.schedule_debounced_tab_persist(id, cx);
         }
         if changed || durable {

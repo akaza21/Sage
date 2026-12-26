@@ -51,7 +51,19 @@ pub(crate) fn render_overview_panel(
     let snap = state.read(cx);
     let active_cid = snap.active_chat_id.as_deref();
     let active_chat = active_cid.and_then(|id| snap.chat_pages.get(id));
-    let device_name = snap.local_device_name().to_owned();
+    let host_id = snap.active_host_id();
+    let device_name = snap.host_display_name(&host_id);
+    let host_connected = snap.is_host_connected(&host_id);
+    let host_icon = if host_id.is_local() {
+        AssetIcon::Laptop
+    } else {
+        AssetIcon::Cpu
+    };
+    let host_dot = if host_connected {
+        palette.success
+    } else {
+        palette.text_dim
+    };
     let model = OverviewModel::collect(snap);
 
     // Collect only genuinely referenced threads (e.g. fork parent), never arbitrary sibling chats.
@@ -120,10 +132,17 @@ pub(crate) fn render_overview_panel(
                         .rounded(px(5.0))
                         .bg(palette.row_hover)
                         .child(
-                            Icon::new(AssetIcon::Laptop)
+                            Icon::new(host_icon)
                                 .size(px(11.0))
                                 .flex_shrink_0()
                                 .text_color(palette.text_dim),
+                        )
+                        .child(
+                            div()
+                                .size(px(5.0))
+                                .rounded(px(2.5))
+                                .flex_shrink_0()
+                                .bg(host_dot),
                         )
                         .child(
                             div()
@@ -193,6 +212,8 @@ pub(crate) fn render_overview_panel(
                         active_cid,
                         &model.subagents,
                         &device_name,
+                        host_id,
+                        host_connected,
                         palette,
                     ))
                 })

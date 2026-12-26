@@ -15,10 +15,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 impl TerminalDock {
     /// Visible terminal tabs for the active project: `(tab_id, display_label, is_active, ended)`.
     pub(crate) fn visible_tab_headers(&self) -> Vec<(usize, String, bool, bool)> {
+        let host_id = self.active_host_id();
         let project_key = self.active_project_key();
-        let active_id = self.registry.active_tab_id(&project_key);
+        let active_id = self.registry.active_tab_id_for_host(host_id, &project_key);
         self.registry
-            .visible_tab_ids(&project_key)
+            .visible_tab_ids_for_host(host_id, &project_key)
             .into_iter()
             .map(|(tab_id, is_pending)| {
                 let (label, ended) = if is_pending {
@@ -169,9 +170,13 @@ fn render_terminal_actions(
     palette: SagePalette,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
+    let host_id = dock.active_host_id();
     let active_project = dock.active_project_key();
-    let capacity = dock.registry.can_spawn_for(&active_project);
-    let other_count = dock.registry.other_project_tabs(&active_project).len();
+    let capacity = dock.registry.can_spawn_for_host(host_id, &active_project);
+    let other_count = dock
+        .registry
+        .other_project_tabs_for_host(host_id, &active_project)
+        .len();
     let global_full = matches!(capacity, Err(TerminalCapacityError::GlobalLimit));
     let new_label = match capacity {
         Ok(()) => with_keys("New Terminal", &TerminalCommand::New, cx),

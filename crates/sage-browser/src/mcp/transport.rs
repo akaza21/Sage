@@ -1,4 +1,3 @@
-#[cfg(windows)]
 use super::BrowserMcpServer;
 use super::{BrowserMcpError, BrowserMcpToken, read_bounded_line};
 use sage_core::limits::BROWSER_LIMITS;
@@ -13,9 +12,35 @@ pub enum BrowserMcpSessionState {
     Ended,
 }
 
-#[cfg(windows)]
 fn now_ms() -> Result<u64, BrowserMcpError> {
     u64::try_from(sage_core::time::now_millis()).map_err(|_| BrowserMcpError::Unavailable)
+}
+
+#[expect(
+    clippy::print_stderr,
+    reason = "the stdio helper process reports its failure on its own stderr before exiting"
+)]
+pub fn run_stdio_helper_if_requested() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() != 1 || args[0] != sage_acp_core::HELPER_ARGUMENT {
+        return;
+    }
+    let result = if std::env::var_os(tcp::ENV_ADDR).is_some() {
+        tcp::run_stdio_helper()
+    } else {
+        #[cfg(windows)]
+        {
+            windows::run_stdio_helper()
+        }
+        #[cfg(not(windows))]
+        {
+            Err(BrowserMcpError::Unauthorized)
+        }
+    };
+    if let Err(error) = &result {
+        eprintln!("sage-browser helper exited with code 1: {error:?}");
+    }
+    std::process::exit(if result.is_ok() { 0 } else { 1 });
 }
 
 pub trait MessagePipe {
@@ -70,5 +95,6 @@ fn read_required(pipe: &mut impl MessagePipe, maximum: usize) -> Result<Vec<u8>,
     }
 }
 
+pub(crate) mod tcp;
 #[cfg(windows)]
 pub(crate) mod windows;

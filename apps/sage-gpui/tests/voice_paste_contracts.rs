@@ -351,7 +351,7 @@ fn the_whole_draft_returns_after_a_failure_and_retry_sends_it_once(cx: &mut Test
     let chats = [false, true].map(|appears| (runtime.create_chat(&pid).unwrap(), appears));
     let shown = runtime.create_chat(&pid).expect("create chat");
 
-    let held_send = runtime.harnesses().lock_rediscovery();
+    let held_send = runtime.engine().harnesses().lock_rediscovery();
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
         s.harnesses = vec![stub_available_harness()];

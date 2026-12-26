@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
-use sage_workbench_store::chat_tab_exists;
+use sage_host_protocol::id::HostId;
 
 use super::{RightPaneLens, WorkbenchState};
 use crate::runtime::BackendEvent;
@@ -15,7 +15,11 @@ impl WorkbenchState {
     }
 
     pub(super) fn reload_bootstrap_selecting(&mut self, preferred_chat_id: Option<String>) {
-        match self.runtime.bootstrap() {
+        let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            return;
+        }
+        match self.runtime.bootstrap_for_host(host_id) {
             Ok(snap) => {
                 self.bootstrap_error = None;
                 self.apply_bootstrap_snapshot(snap, preferred_chat_id);
@@ -46,20 +50,25 @@ impl WorkbenchState {
                 .chain(&self.unscoped_chats)
                 .any(|p| p.rail_chats.iter().any(|c| c.id == *cid))
         });
-        self.harnesses = self.runtime.harness_definitions();
-        let defaults = self.runtime.settings().new_chat_defaults().ok();
-        let preferred = if snap.session_id.is_some() {
-            snap.selected_harness_id
-                .clone()
-                .map(|h| (h, snap.selected_model_id.clone(), None))
-        } else {
-            None
+        let is_local = self.active_host_id().is_local();
+        if is_local {
+            self.harnesses = self.runtime.harness_definitions();
         }
-        .or_else(|| defaults.and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort))))
-        .or_else(|| {
-            snap.selected_harness_id
-                .map(|h| (h, snap.selected_model_id, None))
-        });
+        let defaults = self.runtime.settings().new_chat_defaults().ok();
+        let preferred = snap
+            .session_id
+            .is_some()
+            .then(|| {
+                snap.selected_harness_id
+                    .clone()
+                    .map(|h| (h, snap.selected_model_id.clone(), None))
+            })
+            .flatten()
+            .or_else(|| defaults.and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort))))
+            .or_else(|| {
+                snap.selected_harness_id
+                    .map(|h| (h, snap.selected_model_id, None))
+            });
         self.sync_selected_harness_and_model(preferred);
         let next_project_id = self.active_project.as_ref().map(|p| p.id.clone());
         let same_project = prev_project.as_deref().is_some()
@@ -67,7 +76,9 @@ impl WorkbenchState {
         if !same_project {
             // N-001: save outgoing chat's scoped tabs BEFORE project browser-tab sync alters `right_pane_lens`.
             self.save_right_pane_tabs_for_chat(prev_chat_id.as_deref());
-            self.runtime.sync_active_project_to_acp();
+            if is_local {
+                self.runtime.sync_active_project_to_acp();
+            }
             self.subagent_stack.clear();
             self.return_thread = None;
             self.overview_terminals.clear();
@@ -93,10 +104,11 @@ impl WorkbenchState {
                 .chain(self.unscoped_chats.iter())
                 .find(|p| p.id == project.id)
                 .map_or(&[][..], |p| &p.rail_chats);
+            let host_id = self.active_host_id();
+            let runtime = &self.runtime;
             let is_open = |chat_id: &str| {
                 rail.iter().any(|chat| chat.id == chat_id)
-                    || chat_tab_exists(self.runtime.database(), &project.id, chat_id)
-                        .unwrap_or(false)
+                    || runtime.chat_tab_exists(host_id, &project.id, chat_id)
             };
             let transient_child = same_project
                 .then(|| {
@@ -182,7 +194,9 @@ impl WorkbenchState {
             self.sync_right_pane_tabs_for_chat(prev_chat_id.as_deref(), next_chat_id.as_deref());
         }
         self.queue_visible_chat_loads();
-        self.refresh_visible_delegated_subthreads();
+        if self.active_host_id().is_local() {
+            self.refresh_visible_delegated_subthreads();
+        }
         if !had_selected_harness || next_chat_id.is_none() || next_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
@@ -218,7 +232,7 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    fn apply_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
+    pub(super) fn apply_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
             BackendEvent::ProjectionChanged {
                 project_id,
@@ -259,50 +273,27 @@ impl WorkbenchState {
                 {
                     self.artifacts_revision = self.artifacts_revision.wrapping_add(1);
                     self.projection_revision = self.projection_revision.wrapping_add(1);
-                    let is_active = self.active_chat_id.as_deref() == Some(chat_id.as_str());
-                    if is_active {
+                    if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
                         self.sync_overview_db_artifacts_async(cx);
-                    }
-                    let auto_open = self
-                        .runtime
-                        .settings()
-                        .artifact_preferences()
-                        .ok()
-                        .is_none_or(|p| p.auto_open_artifacts);
-                    if is_active && auto_open {
-                        self.prepare_right_pane_lens(RightPaneLens::Artifacts, cx);
+                        let auto = self
+                            .runtime
+                            .settings()
+                            .artifact_preferences()
+                            .ok()
+                            .is_none_or(|p| p.auto_open_artifacts);
+                        if auto {
+                            self.prepare_right_pane_lens(RightPaneLens::Artifacts, cx);
+                        }
                     }
                 }
             }
             BackendEvent::OpenRequestsChanged => self.refresh_open_requests(cx),
-            BackendEvent::HarnessesUpdated => {
-                self.harnesses = self.runtime.harness_definitions();
-                self.refresh_new_thread_defaults();
-                if !self.apply_default_agent_to_active_untouched_draft() {
-                    let preferred = self
-                        .runtime
-                        .settings()
-                        .new_chat_defaults()
-                        .ok()
-                        .and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort)));
-                    self.sync_selected_harness_and_model(preferred);
-                }
-                if let Some(hid) = self.selected_harness_id.clone()
-                    && self.cached_models_for_harness(&hid).is_empty()
-                {
-                    let known = self.runtime.known_models_for_harness(&hid);
-                    if !known.is_empty() {
-                        self.apply_probed_models_for_harness(hid, known);
-                    } else if !sage_acp_core::known_harness_spec(&hid)
-                        .is_some_and(|spec| spec.usage_probe_on_demand_only)
-                        && self.models_auto_attempted.insert(hid.clone())
-                    {
-                        self.request_harness_models_async(hid, cx);
-                    }
-                }
-            }
+            BackendEvent::HarnessesUpdated => self.on_harnesses_updated(cx),
             BackendEvent::HarnessRefreshFinished { error } => {
-                self.harnesses = self.runtime.harness_definitions();
+                match self.active_host_id() {
+                    HostId::Local => self.harnesses = self.runtime.harness_definitions(),
+                    HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
+                }
                 let id = self.async_refresh.harness_toast_id.take();
                 self.finish_tracked_refresh_toast(id, "Harnesses updated.", error, cx);
             }
@@ -317,13 +308,11 @@ impl WorkbenchState {
             }
             BackendEvent::RepoStateChanged { project_id } => match project_id {
                 Some(project_id) => {
-                    self.apply_repo_snapshot(&project_id);
+                    let _ = self.apply_repo_snapshot(&project_id);
                 }
                 None => self.sync_pull_requests_from_service(),
             },
-            BackendEvent::QuotaUpdated(summary) => {
-                self.provider_usage = Some(summary);
-            }
+            BackendEvent::QuotaUpdated(summary) => self.provider_usage = Some(summary),
             BackendEvent::QuotaProbeFinished { summary, error } => {
                 if let Some(s) = summary {
                     self.provider_usage = Some(s);
@@ -368,8 +357,10 @@ impl WorkbenchState {
                 }
             }
             BackendEvent::SteerFallback { chat_id, queue_id } => {
-                if let Some(list) = self.queued_prompts.get_mut(&chat_id)
-                    && let Some(item) = list.iter_mut().find(|q| q.id == queue_id)
+                if let Some(item) = self
+                    .queued_prompts
+                    .get_mut(&chat_id)
+                    .and_then(|l| l.iter_mut().find(|q| q.id == queue_id))
                 {
                     item.steering = false;
                 }
@@ -383,15 +374,17 @@ impl WorkbenchState {
                 self.pending_send_turns.remove(&chat_id);
                 self.record_failed_send_draft(chat_id, prompt, error);
             }
-            BackendEvent::Toast { message, is_error } => {
-                self.push_toast(message, is_error);
-            }
+            BackendEvent::Toast { message, is_error } => self.push_toast(message, is_error),
             BackendEvent::Resync => {
-                self.runtime.acp().acknowledge_projection_bootstrap();
-                self.reload_bootstrap();
+                let host_id = self.active_host_id();
+                self.runtime.acknowledge_projection_bootstrap(host_id);
+                if let HostId::Remote(iid) = host_id {
+                    self.spawn_remote_resync(iid, cx);
+                } else {
+                    self.reload_bootstrap();
+                }
                 self.refresh_open_requests(cx);
-                let visible = self.visible_chat_ids();
-                for cid in visible {
+                for cid in self.visible_chat_ids() {
                     self.drain_queued_prompt_if_idle(&cid, cx);
                 }
             }

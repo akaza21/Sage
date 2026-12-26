@@ -3,6 +3,8 @@
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::{HostId, RemotePath};
+use sage_repo_state::RefreshReason;
 use sage_workbench_store::SurfacePreferences;
 
 use super::{NavHistoryEntry, SurfacePage, WorkbenchState};
@@ -87,6 +89,10 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> bool {
         self.record_one_nav_step(|s| {
+            let target_host = s.host_id_for_chat(&chat_id);
+            if target_host != s.active_host_id() {
+                s.switch_host(target_host, cx);
+            }
             let opened = s.select_chat_in_project(project_id, chat_id, cx);
             if opened {
                 s.set_window_mode(WorkbenchWindowMode::Agent, cx);
@@ -290,5 +296,96 @@ impl WorkbenchState {
         }
         self.nav_replaying = false;
         cx.notify();
+    }
+
+    pub(super) fn spawn_remote_open_folder(
+        &self,
+        host_id: HostId,
+        remote_folder: RemotePath,
+        display: String,
+        from_surface: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = rt.create_project_on_host(host_id, remote_folder).await;
+            let _ = this.update(cx, |s, cx| {
+                if s.active_host_id() != host_id {
+                    return;
+                }
+                match res {
+                    Ok(snap) => {
+                        let new_pid = snap.project.as_ref().map(|p| p.id.clone());
+                        s.apply_bootstrap_snapshot(snap, None);
+                        if from_surface {
+                            s.choose_new_thread_project(new_pid.as_deref(), cx);
+                        } else if let Some(pid) = &new_pid {
+                            s.refresh_repo_state(pid, RefreshReason::ProjectActivated);
+                        }
+                        s.push_toast(format!("Opened {display}"), false);
+                    }
+                    Err(err) => s.push_toast(format!("Open folder failed: {err}"), true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn spawn_remote_switch_project(
+        &self,
+        host_id: HostId,
+        pid: String,
+        preferred_chat_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = rt.switch_project_on_host(host_id, &pid).await;
+            let _ = this.update(cx, |s, cx| {
+                if s.active_host_id() != host_id {
+                    return;
+                }
+                match res {
+                    Ok(snap) => {
+                        s.apply_bootstrap_snapshot(snap, preferred_chat_id);
+                        s.flush_pending_chat_loads(cx);
+                        if !s.is_active_project_private() {
+                            s.refresh_repo_state(&pid, RefreshReason::ProjectActivated);
+                        }
+                    }
+                    Err(err) => s.push_toast(format!("Switch project failed: {err}"), true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn spawn_remote_restore_archived(
+        &self,
+        host_id: HostId,
+        undo: super::ArchivedUndo,
+        cx: &mut Context<Self>,
+    ) {
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = rt
+                .restore_chat_on_host(host_id, &undo.project_id, &undo.chat_id)
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                match res {
+                    Ok(()) => {
+                        if let HostId::Remote(iid) = host_id {
+                            s.spawn_remote_resync(iid, cx);
+                        }
+                        s.push_toast(format!("Restored {}", undo.title), false);
+                    }
+                    Err(err) => s.push_toast(format!("Restore failed: {err}"), true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }

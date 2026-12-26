@@ -183,7 +183,7 @@ fn s65_plan_projection_updates_never_auto_open_overview(cx: &mut TestAppContext)
         .load_chat_page(&project.id, &chat_id)
         .expect("initial page");
     let started = {
-        let mut conn = runtime.database().write_connection().unwrap();
+        let mut conn = runtime.engine().database().write_connection().unwrap();
         start_session(
             &mut conn,
             StartSessionCommand {
@@ -216,7 +216,7 @@ fn s65_plan_projection_updates_never_auto_open_overview(cx: &mut TestAppContext)
         serde_json::to_string(&serde_json::from_str::<CapabilitySnapshotV1>(&raw_caps).unwrap())
             .unwrap();
     {
-        let mut conn = runtime.database().write_connection().unwrap();
+        let mut conn = runtime.engine().database().write_connection().unwrap();
         let pid = SageProjectId::parse(&project.id).unwrap();
         let cid = SageChatId::parse(&chat_id).unwrap();
         let epoch = RuntimeEpoch::new(1).unwrap();
@@ -341,7 +341,7 @@ fn s52_restored_empty_draft_adopts_configured_default_agent(cx: &mut TestAppCont
         .load_chat_page(&project.id, &older_chat)
         .expect("older page");
     {
-        let mut conn = runtime.database().write_connection().unwrap();
+        let mut conn = runtime.engine().database().write_connection().unwrap();
         start_session(
             &mut conn,
             StartSessionCommand {

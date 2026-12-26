@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
-use sage_workbench_store::{DataCleanupStore, StaleChatStore, stale_scope};
+use sage_workbench_store::stale_scope;
 
 use super::SettingsView;
 use super::data_ops::render_archived_chats_card;
@@ -226,10 +226,7 @@ impl SettingsView {
                     let now = sage_core::time::now_millis();
                     let cutoff = now.saturating_sub(days.saturating_mul(DAY_MS));
                     let scope = stale_scope(cutoff, now).map_err(|e| e.to_string())?;
-                    runtime
-                        .database()
-                        .stale_chat_count(scope)
-                        .map_err(|e| e.to_string())
+                    runtime.stale_chat_count(scope).map_err(|e| e.to_string())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -262,17 +259,9 @@ impl SettingsView {
                     let now = sage_core::time::now_millis();
                     let cutoff = now.saturating_sub(days.saturating_mul(DAY_MS));
                     let scope = stale_scope(cutoff, now).map_err(|e| e.to_string())?;
-                    let projects = runtime
-                        .database()
-                        .stale_projects(scope)
-                        .map_err(|e| e.to_string())?;
-                    let mut deleted = Vec::new();
-                    for project in projects {
-                        if let Ok(outcome) = runtime.database().clean_up(&project, scope) {
-                            deleted.extend(outcome.deleted);
-                        }
-                    }
-                    Ok::<Vec<String>, String>(deleted)
+                    runtime
+                        .cleanup_stale_chats(scope)
+                        .map_err(|e| e.to_string())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

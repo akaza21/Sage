@@ -1,0 +1,241 @@
+//! Agent edit diffs, child subagent transcripts, background terminal/activity controls,
+//! and sent-picture history.
+
+use std::collections::HashSet;
+
+use sage_acp_core::{BackgroundTerminal, TerminalAction};
+use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_protocol::session_control::SessionControl;
+use sage_acp_service::{ChildTranscriptRead, ChildTranscriptReadError, TerminalsError};
+use sage_acp_store::{
+    ChildTranscriptScope, FileEdit, SavedEdit, chat_file_edits, last_edit_of_each_file,
+};
+use sage_core::error::{AppError, AppResult};
+use sage_domain::editor::{DiffHunk, FileDiff};
+use sage_domain::resource::ResourceRef;
+use sage_git::file_history::files_committed_since;
+use similar::TextDiff;
+
+use crate::acp_ops::{ChatTurn, ChildTranscriptRequest, diff_line};
+use crate::local_engine::{LocalHostEngine, Picture};
+
+const MAX_EDITED_FILES: usize = 2000;
+
+fn hunks_of(edit: &SavedEdit, file: &str) -> Vec<DiffHunk> {
+    let [mut old, mut new] =
+        [&edit.old_text, &edit.new_text].map(|text| text.replace("\r\n", "\n"));
+    let is_placed = !new.is_empty() && file.matches(&new).count() == 1;
+    if is_placed {
+        old = file.replacen(&new, &old, 1);
+        new = file.to_owned();
+    }
+    let diff = TextDiff::from_lines(&old, &new);
+    let mut hunks = Vec::new();
+    for hunk in diff.unified_diff().iter_hunks() {
+        let header = is_placed.then(|| hunk.header().to_string());
+        let lines = hunk.iter_changes().map(|line| diff_line(line, is_placed));
+        hunks.push(DiffHunk {
+            header: header.unwrap_or_else(|| "Line numbers unknown".into()),
+            lines: lines.collect(),
+        });
+    }
+    hunks
+}
+
+fn parse_owner(
+    project_id: &str,
+    chat_id: &str,
+    session_id: &str,
+    runtime_epoch: RuntimeEpoch,
+) -> Option<RuntimeOwner> {
+    Some(RuntimeOwner {
+        project_id: SageProjectId::parse(project_id).ok()?,
+        chat_id: SageChatId::parse(chat_id).ok()?,
+        session_id: SageAgentSessionId::parse(session_id).ok()?,
+        runtime_epoch,
+    })
+}
+
+impl LocalHostEngine {
+    pub fn file_edits(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        count: usize,
+    ) -> AppResult<Vec<FileEdit>> {
+        let ResourceRef {
+            root_id,
+            relative_path,
+        } = resource;
+        sage_acp_store::file_edits(self.database(), project_id, root_id, relative_path, count)
+            .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))
+    }
+
+    pub fn chat_diff(
+        &self,
+        project_id: &str,
+        (chat_id, turn_id): &ChatTurn,
+        resource: &ResourceRef,
+        git: AppResult<FileDiff>,
+    ) -> (AppResult<FileDiff>, bool) {
+        let read = || -> AppResult<Vec<SavedEdit>> {
+            let (root_id, path) = (&resource.root_id, &resource.relative_path);
+            let edits = chat_file_edits(
+                self.database(),
+                project_id,
+                root_id,
+                path,
+                chat_id,
+                turn_id.as_deref(),
+            )
+            .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))?;
+            let has_git = matches!(&git, Ok(diff) if diff.binary || !diff.hunks.is_empty());
+            if let Some(first) = edits.first().filter(|_| has_git) {
+                let workspace = self.workspace_for_root(project_id, root_id)?;
+                let since = first.edited_at / 1000;
+                let on_any_branch = ["HEAD", "--branches", "--", path];
+                let committed = files_committed_since(&workspace, since, &on_any_branch);
+                if !self.inner.tokio.block_on(committed)?.contains_key(path) {
+                    return Ok(Vec::new());
+                }
+            }
+            Ok(edits)
+        };
+        let edits = read().unwrap_or_else(|error| {
+            tracing::warn!(%error, "Failed to read the edits saved with a chat");
+            Vec::new()
+        });
+        if edits.is_empty() {
+            return (git, false);
+        }
+        let file = self.read_text_file(project_id, resource);
+        let file = file.map_or_else(|_| String::new(), |file| file.content.replace("\r\n", "\n"));
+        let hunks = edits.iter().flat_map(|edit| hunks_of(edit, &file));
+        let diff = FileDiff {
+            resource: resource.clone(),
+            hunks: hunks.collect(),
+            binary: false,
+            truncated: false,
+        };
+        (Ok(diff), true)
+    }
+
+    pub fn uncommitted_agent_edits(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        changed: &HashSet<String>,
+    ) -> AppResult<Vec<(String, FileEdit)>> {
+        let mut edits =
+            last_edit_of_each_file(self.database(), project_id, root_id, MAX_EDITED_FILES)
+                .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))?;
+        edits.retain(|(path, _)| changed.contains(path));
+        let Some(oldest) = edits.iter().map(|(_, edit)| edit.edited_at).min() else {
+            return Ok(edits);
+        };
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let committed = files_committed_since(&workspace, oldest / 1000, &[]);
+        let committed = self.inner.tokio.block_on(committed)?;
+        edits.retain(|(path, edit)| {
+            let last_commit = committed.get(path);
+            last_commit.is_none_or(|seconds| edit.edited_at > seconds * 1000)
+        });
+        Ok(edits)
+    }
+
+    pub fn read_child_transcript(
+        &self,
+        req: &ChildTranscriptRequest<'_>,
+    ) -> Result<ChildTranscriptRead, ChildTranscriptReadError> {
+        let owner = parse_owner(
+            req.project_id,
+            req.chat_id,
+            req.session_id,
+            req.runtime_epoch,
+        )
+        .ok_or(ChildTranscriptReadError::Unavailable)?;
+        let parent_thread_id = sage_acp_store::child_thread_parent_id(
+            self.database(),
+            req.item_id,
+            req.project_id,
+            req.chat_id,
+            req.session_id,
+            req.runtime_epoch.get() as i64,
+            req.child_thread_id,
+        )
+        .map_err(|_| ChildTranscriptReadError::Unavailable)?
+        .ok_or(ChildTranscriptReadError::Unavailable)?;
+        let scope = ChildTranscriptScope {
+            owner,
+            item_id: req.item_id.to_owned(),
+            parent_thread_id,
+            child_thread_id: req.child_thread_id.to_owned(),
+        };
+        self.inner.acp.read_child_transcript(scope)
+    }
+
+    pub fn stop_session_activity(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        session_id: &str,
+        runtime_epoch: RuntimeEpoch,
+        activity_key: &str,
+    ) -> AppResult<()> {
+        let invalid = |m: String| AppError::InvalidRequest(m);
+        let owner = parse_owner(project_id, chat_id, session_id, runtime_epoch)
+            .ok_or_else(|| invalid("Invalid session owner.".into()))?;
+        let activity_id = sage_acp_store::session_activity_id(
+            self.database(),
+            project_id,
+            chat_id,
+            session_id,
+            activity_key,
+        )
+        .map_err(|e| invalid(e.to_string()))?
+        .ok_or_else(|| invalid("Background activity is no longer running.".into()))?;
+        self.inner
+            .acp
+            .control_session(owner, SessionControl::StopActivity { activity_id })
+            .map_err(|e| invalid(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn background_terminals(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        session_id: &str,
+        runtime_epoch: RuntimeEpoch,
+        action: TerminalAction,
+    ) -> Result<Vec<BackgroundTerminal>, TerminalsError> {
+        let Some(owner) = parse_owner(project_id, chat_id, session_id, runtime_epoch) else {
+            return Ok(Vec::new());
+        };
+        self.inner.acp.background_terminals(owner, action)
+    }
+
+    pub fn pictures_sent_with_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> AppResult<Vec<Picture>> {
+        let gone = || {
+            AppError::InvalidRequest(
+                "Sage no longer has a picture of this message in full size, so it was not sent. \
+                 Attach the picture again and send the message."
+                    .into(),
+            )
+        };
+        sage_acp_store::pictures_sent_with_message(self.database(), session_id, message_id)
+            .map_err(|_| gone())?
+            .into_iter()
+            .map(|sent| {
+                let original = self.inner.sent_originals.of(&sent.bytes);
+                let whole = (!sent.may_be_reduced).then_some((sent.media_type, sent.bytes));
+                original.or(whole).ok_or_else(gone)
+            })
+            .collect()
+    }
+}

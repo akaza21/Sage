@@ -7,7 +7,6 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_protocol::intent::PageCursor;
 use sage_ui_model::project_chat_page;
 
@@ -253,7 +252,10 @@ impl ChatPane {
         }
         self.earlier_turns.loading = true;
         self.earlier_turns.clear_load_older_error();
-        let runtime = self.state.read(cx).runtime.clone();
+        let (host_id, runtime) = {
+            let s = self.state.read(cx);
+            (s.active_host_id(), s.runtime.clone())
+        };
         let expected_chat_id = chat_id.clone();
         let req_cursor = cursor.clone();
         cx.notify();
@@ -262,9 +264,14 @@ impl ChatPane {
             let fetched = cx
                 .background_executor()
                 .spawn(async move {
-                    let pid = SageProjectId::parse(&project_id).ok()?;
-                    let cid = SageChatId::parse(&chat_id).ok()?;
-                    let page = runtime.acp().load_chat_page(pid, cid, Some(cursor)).ok()?;
+                    let page = runtime
+                        .load_chat_page_with_cursor_for_host(
+                            host_id,
+                            &project_id,
+                            &chat_id,
+                            Some(cursor),
+                        )
+                        .ok()?;
                     let vm = project_chat_page(&page);
                     Some((page, vm))
                 })
@@ -324,12 +331,13 @@ impl ChatPane {
         let Some(cid) = self.last_chat_id.clone() else {
             return;
         };
-        let Some((project_id, chat_id, runtime)) = ({
+        let Some((project_id, chat_id, host_id, runtime)) = ({
             let s = self.state.read(cx);
             s.chat_pages.get(&cid).map(|loaded| {
                 (
                     loaded.page.project_id.as_str().to_owned(),
                     loaded.page.chat_id.as_str().to_owned(),
+                    s.active_host_id(),
                     s.runtime.clone(),
                 )
             })
@@ -346,9 +354,14 @@ impl ChatPane {
             let fetched = cx
                 .background_executor()
                 .spawn(async move {
-                    let pid = SageProjectId::parse(&project_id).ok()?;
-                    let cid = SageChatId::parse(&chat_id).ok()?;
-                    let page = runtime.acp().load_chat_page(pid, cid, Some(cursor)).ok()?;
+                    let page = runtime
+                        .load_chat_page_with_cursor_for_host(
+                            host_id,
+                            &project_id,
+                            &chat_id,
+                            Some(cursor),
+                        )
+                        .ok()?;
                     let vm = project_chat_page(&page);
                     Some((page, vm))
                 })

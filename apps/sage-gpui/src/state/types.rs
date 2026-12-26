@@ -6,6 +6,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
+use sage_host_protocol::id::{HostScoped, RemotePath};
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
 use sage_workbench_store::{CommittedChange, EditorPlace};
 
@@ -29,6 +30,7 @@ pub const MAX_CHAT_SELECTIONS: usize = 64;
 pub enum SettingsSection {
     Appearance,
     Surface,
+    RemoteHosts,
     Shortcuts,
     Resources,
     Data,
@@ -250,9 +252,14 @@ pub enum EditorRailTab {
 pub enum Comparison {
     Committed(CommittedChange),
     File(PathBuf),
+    RemoteFile(HostScoped<RemotePath>),
 }
 
 impl Comparison {
+    pub fn remote_file(host_id: sage_host_protocol::id::HostId, path: RemotePath) -> Self {
+        Self::RemoteFile(HostScoped::new(host_id, path))
+    }
+
     pub(crate) fn scope(&self) -> GitDiffScope {
         match self {
             Self::Committed(CommittedChange::Commit(oid)) => GitDiffScope::Commit(oid.clone()),
@@ -263,6 +270,7 @@ impl Comparison {
                 }
             }
             Self::File(original) => GitDiffScope::File(original.clone()),
+            Self::RemoteFile(scoped) => GitDiffScope::File(PathBuf::from(scoped.value.as_str())),
         }
     }
 }

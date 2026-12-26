@@ -175,7 +175,12 @@ fn render_viewport(
                     .child("Choose a project to open a terminal"),
             )
             .into_any_element()
-    } else if dock.registry.project_count(&active_key) == 0 && dock.status.is_none() {
+    } else if dock
+        .registry
+        .project_count_for_host(dock.active_host_id(), &active_key)
+        == 0
+        && dock.status.is_none()
+    {
         v_flex()
             .debug_selector(|| "term-empty-state".to_owned())
             .flex_1()

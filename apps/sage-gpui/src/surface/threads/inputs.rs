@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sage_acp_store::OpenRequest;
+use sage_host_protocol::id::HostId;
 
 use crate::state::WorkbenchState;
 
@@ -14,11 +15,19 @@ pub(in crate::surface) struct Inputs {
     failed_sends: HashMap<String, String>,
     starting: Vec<String>,
     requests: Arc<[OpenRequest]>,
+    active_host_id: HostId,
+    host_records_len: usize,
+    connected_hosts: Vec<(HostId, bool)>,
 }
 
 impl Inputs {
     pub(in crate::surface) fn capture(state: &WorkbenchState) -> Self {
         let list = state.thread_list();
+        let connected_hosts = state
+            .all_known_hosts()
+            .into_iter()
+            .map(|h| (h, state.is_host_connected(&h)))
+            .collect();
         Self {
             revision: list.revision(),
             loaded: list.loaded(),
@@ -28,11 +37,20 @@ impl Inputs {
             failed_sends: state.last_send_errors.clone(),
             starting: starting_chats(state).cloned().collect(),
             requests: state.open_requests.list().clone(),
+            active_host_id: state.active_host_id(),
+            host_records_len: state.hosts.records.len(),
+            connected_hosts,
         }
     }
 
     pub(in crate::surface) fn still_match(&self, state: &WorkbenchState) -> bool {
         let list = state.thread_list();
+        let host_match = self.active_host_id == state.active_host_id()
+            && self.host_records_len == state.hosts.records.len()
+            && self
+                .connected_hosts
+                .iter()
+                .all(|(h, was)| *was == state.is_host_connected(h));
         self.revision == list.revision()
             && self.loaded == list.loaded()
             && self.error.as_deref() == list.error()
@@ -41,6 +59,7 @@ impl Inputs {
             && self.failed_sends == state.last_send_errors
             && self.starting.iter().eq(starting_chats(state))
             && Arc::ptr_eq(&self.requests, state.open_requests.list())
+            && host_match
     }
 }
 

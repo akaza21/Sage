@@ -175,8 +175,12 @@ impl TerminalDock {
         to_tab_id: usize,
         cx: &mut Context<Self>,
     ) {
+        let host_id = self.active_host_id();
         let key = self.active_project_key();
-        if self.registry.reorder_tab(&key, from_tab_id, to_tab_id) {
+        if self
+            .registry
+            .reorder_tab_for_host(host_id, &key, from_tab_id, to_tab_id)
+        {
             cx.notify();
         }
     }

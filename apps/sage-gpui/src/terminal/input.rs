@@ -109,7 +109,7 @@ impl TerminalDock {
                 .active_tab()
                 .and_then(|tab| detect_link_at_cell(&tab.term, pt).map(|t| (t, tab.cwd.clone())))
         {
-            activate_terminal_link(&self.state, target, cwd.as_deref(), cx);
+            activate_terminal_link(&self.state, target, cwd.as_ref(), cx);
             cx.stop_propagation();
             cx.notify();
             return;

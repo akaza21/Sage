@@ -34,6 +34,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_host_protocol::id::{HostId, HostScoped};
 
 use crate::popover::BoundsCell;
 use crate::state::{RightPaneLens, WorkbenchState};
@@ -96,7 +97,7 @@ pub struct TerminalDock {
     pub(super) project_authority: TerminalProjectAuthority,
     pub(super) registry: TerminalTabRegistry,
     sessions: HashMap<usize, TerminalTab>,
-    pub(super) known_project_roots: HashMap<String, Vec<String>>,
+    pub(super) known_project_roots: HashMap<HostScoped<String>, Vec<String>>,
     pub(super) status: Option<TerminalStatus>,
     pub(super) viewport_cols: u16,
     pub(super) viewport_rows: u16,
@@ -121,7 +122,7 @@ pub struct TerminalDock {
     header_menu: Option<HeaderMenu>,
     menu_focus: FocusHandle,
     pub(super) shell_menu_button: BoundsCell,
-    pub(super) auto_started_projects: HashSet<String>,
+    pub(super) auto_started_projects: HashSet<HostScoped<String>>,
     pub(super) ime_marked_text: Option<String>,
     /// Editor-spawned tabs with no user input yet; retired when leaving Editor mode.
     pub(super) sleepable_tabs: HashSet<usize>,
@@ -188,90 +189,10 @@ impl TerminalDock {
             cx.notify();
         });
         let state_sub = cx.observe(&state, |this, state, cx| {
-            let (visible, has_pending_cmd, active_pid, active_roots, live_ids, runtime) = {
-                let snap = state.read(cx);
-                let active_proj = snap.active_project.as_ref().filter(|p| !p.roots.is_empty());
-                let pid = active_proj.map(|p| p.id.clone());
-                let roots =
-                    active_proj.map(|p| p.roots.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
-                let mut live: Vec<String> =
-                    snap.all_chat_containers().map(|p| p.id.clone()).collect();
-                if let Some(ref p) = pid {
-                    live.push(p.clone());
-                }
-                (
-                    is_terminal_visible_in_ui(snap),
-                    snap.pending_terminal_command.is_some(),
-                    pid,
-                    roots,
-                    live,
-                    snap.runtime.clone(),
-                )
-            };
-            let project_switched = this
-                .project_authority
-                .sync_project(active_pid.as_deref())
-                .is_some();
-            if project_switched {
-                this.pending_focus = false;
-                this.status = None;
-                this.header_menu = None;
-                this.context_menu_pos = None;
-                this.pending_paste = None;
-            }
-            if let (Some(pid), Some(roots)) = (active_pid.as_deref(), active_roots) {
-                let roots_changed = this
-                    .known_project_roots
-                    .get(pid)
-                    .is_some_and(|prev| prev != &roots);
-                if roots_changed {
-                    let _ = this.project_authority.reload_project(pid);
-                    this.reap_project_sessions(pid, &runtime);
-                }
-                this.known_project_roots.insert(pid.to_owned(), roots);
-            }
-            for removed_pid in this.project_authority.reconcile_live_projects(&live_ids) {
-                this.auto_started_projects.remove(removed_pid.as_str());
-                this.reap_project_sessions(removed_pid.as_str(), &runtime);
-            }
-            if has_pending_cmd {
-                let taken = state.update(cx, |s, _| s.pending_terminal_command.take());
-                if let Some(pending) = taken {
-                    this.run_command(pending.command, cx);
-                }
-            }
-            let mode = state.read(cx).window_mode;
-            let is_agent = mode == WorkbenchWindowMode::Agent;
-            if mode != WorkbenchWindowMode::Editor && this.last_mode == WorkbenchWindowMode::Editor
-            {
-                this.leave_editor_mode(visible);
-            }
-            this.last_mode = mode;
-            let can_auto_start = active_pid.is_some() || !is_agent;
-            if visible && (!this.was_visible || project_switched) {
-                let focus_after = !project_switched && !this.output_on_top();
-                if can_auto_start {
-                    this.auto_start_session_for_active_project(focus_after, cx);
-                }
-                if focus_after {
-                    this.pending_focus = true;
-                }
-            }
-            if !visible || is_agent {
-                this.output_feed = None;
-            }
-            if !visible && this.was_visible {
-                this.pending_focus = false;
-                this.context_menu_pos = None;
-                this.header_menu = None;
-                this.pending_paste = None;
-                this.find_matches.clear();
-            }
-            this.was_visible = visible;
-            cx.notify();
+            this.sync_from_workbench_state(&state, cx);
         });
 
-        let (was_visible, initial_mode, initial_pid, initial_roots) = {
+        let (was_visible, initial_mode, initial_host, initial_pid, initial_roots) = {
             let snap = state.read(cx);
             let active_proj = snap.active_project.as_ref().filter(|p| !p.roots.is_empty());
             let pid = active_proj.map(|p| p.id.clone());
@@ -284,6 +205,7 @@ impl TerminalDock {
             (
                 is_terminal_visible_in_ui(snap),
                 snap.window_mode,
+                snap.active_host_id(),
                 pid,
                 roots,
             )
@@ -299,12 +221,15 @@ impl TerminalDock {
         }
         let mut known_project_roots = HashMap::new();
         if let Some((pid, roots)) = initial_roots {
-            known_project_roots.insert(pid, roots);
+            known_project_roots.insert(HostScoped::new(initial_host, pid), roots);
         }
         Self {
             state,
             focus_handle,
-            project_authority: TerminalProjectAuthority::new(initial_pid.as_deref()),
+            project_authority: TerminalProjectAuthority::new_for_host(
+                initial_host,
+                initial_pid.as_deref(),
+            ),
             registry: TerminalTabRegistry::new(),
             sessions: HashMap::new(),
             known_project_roots,
@@ -357,6 +282,10 @@ impl TerminalDock {
         self.focus_handle == *handle || self.output.focus_handle(cx) == *handle
     }
 
+    fn active_host_id(&self) -> HostId {
+        self.project_authority.active_host_id()
+    }
+
     fn active_project_key(&self) -> String {
         self.project_authority.active_project_key()
     }
@@ -367,8 +296,7 @@ impl TerminalDock {
     }
 
     fn active_tab(&self) -> Option<&TerminalTab> {
-        let project_key = self.active_project_key();
-        let id = self.registry.active_tab_id(&project_key)?;
+        let id = self.active_tab_id()?;
         self.sessions.get(&id)
     }
 
@@ -385,19 +313,13 @@ impl Render for TerminalDock {
         }
         self.return_focus_from_closed_menu(window, cx);
         if self.pending_find_focus {
-            self.pending_find_focus = false;
-            self.pending_focus = false;
+            (self.pending_find_focus, self.pending_focus) = (false, false);
             let input = self.find_input.clone();
-            window.defer(cx, move |window, cx| {
-                input.update(cx, |s, cx| s.focus(window, cx));
-            });
+            window.defer(cx, move |w, cx| input.update(cx, |s, cx| s.focus(w, cx)));
         } else if self.pending_rename_focus {
-            self.pending_rename_focus = false;
-            self.pending_focus = false;
+            (self.pending_rename_focus, self.pending_focus) = (false, false);
             let input = self.rename_input.clone();
-            window.defer(cx, move |window, cx| {
-                input.update(cx, |s, cx| s.focus(window, cx));
-            });
+            window.defer(cx, move |w, cx| input.update(cx, |s, cx| s.focus(w, cx)));
         } else if self.pending_focus {
             self.pending_focus = false;
             if self.state.read(cx).overlay.is_none()
@@ -406,7 +328,7 @@ impl Render for TerminalDock {
                 && (self.active_shell_is_starting() || self.active_tab().is_some_and(|t| !t.ended))
             {
                 let handle = self.focus_handle.clone();
-                window.defer(cx, move |window, cx| window.focus(&handle, cx));
+                window.defer(cx, move |w, cx| w.focus(&handle, cx));
             }
         }
         render::render_dock(self, window, cx)

@@ -1204,7 +1204,7 @@ fn pr16b_monogram_aa_contrast_turn_binding_and_chat_switch_contracts(cx: &mut Te
     ws.state.update(cx, |s, cx| {
         // Seed a persisted running Antigravity Sage-run child on chat_b while chat_a is active.
         let created = sage_workbench_store::create_delegated_subthread(
-            s.runtime.database(),
+            s.runtime.engine().database(),
             sage_workbench_store::CreateSubthreadInput {
                 project_id: &ws.pid,
                 parent_chat_id: &ws.chat_b,
@@ -1229,7 +1229,7 @@ fn pr16b_monogram_aa_contrast_turn_binding_and_chat_switch_contracts(cx: &mut Te
             _ => panic!("expected Created"),
         };
         let _ = sage_workbench_store::transition_subthread_state(
-            s.runtime.database(),
+            s.runtime.engine().database(),
             sage_workbench_store::TransitionRequest {
                 project_id: &ws.pid,
                 child_chat_id: &child_id,
@@ -1324,7 +1324,7 @@ fn pr16b_monogram_aa_contrast_turn_binding_and_chat_switch_contracts(cx: &mut Te
     // (`sage_list_harnesses` + `sage_spawn_subthread`) is collapsed under ToolTurnDisplay::Collapsed.
     let f1_child_id = ws.state.update(cx, |s, cx| {
         let created = sage_workbench_store::create_delegated_subthread(
-            s.runtime.database(),
+            s.runtime.engine().database(),
             sage_workbench_store::CreateSubthreadInput {
                 project_id: &ws.pid,
                 parent_chat_id: &ws.chat_b,

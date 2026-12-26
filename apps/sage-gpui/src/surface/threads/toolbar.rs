@@ -10,8 +10,8 @@ use super::super::page::search_field;
 use super::ThreadsPage;
 use super::board::Grouping;
 use super::filter::{ProjectFilter, ThreadFilter};
-use super::layout::Layout;
-use super::menus::{MARK_ALL_DONE, OpenMenu};
+use super::layout::{Layout, render_menu_button};
+use super::menus::{MARK_ALL_DONE, OpenMenu, render_host_filter_button};
 use crate::popover::bounds_tracker;
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
 use crate::theme::SagePalette;
@@ -203,14 +203,18 @@ impl ThreadsPage {
                 let (name, label) = if self.has_pull_request {
                     let label = format!("Has pull request, sorted by {}", order.to_lowercase());
                     ("Has pull request", label)
+                } else if self.list_group_by_host && !self.board.shown {
+                    let label = format!("Grouped by host, sorted by {}", order.to_lowercase());
+                    ("By host", label)
                 } else {
                     (order, format!("Sorted by {}", order.to_lowercase()))
                 };
                 let icon = AssetIcon::ListFilter;
                 render_menu_button("threads-order", icon, name.into(), layout, palette)
-                    .when(self.has_pull_request, |button| {
-                        button.text_color(palette.text_primary)
-                    })
+                    .when(
+                        self.has_pull_request || (self.list_group_by_host && !self.board.shown),
+                        |button| button.text_color(palette.text_primary),
+                    )
                     .aria_label(label)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_menu(OpenMenu::Order, window, cx);
@@ -230,6 +234,7 @@ impl ThreadsPage {
                     }))
                     .child(bounds_tracker(self.project_button.clone()))
             })
+            .child(render_host_filter_button(self, layout, palette, cx))
             .child(
                 render_icon_button(
                     "threads-collapse-all",
@@ -307,6 +312,7 @@ impl ThreadsPage {
         let grouped = match self.board.grouping {
             Grouping::Status => "Grouped by status",
             Grouping::Project => "Grouped by project",
+            Grouping::Host => "Grouped by host",
         };
         let keys = self.board_move_hint().unwrap_or_default();
         format!("{grouped} · Space to peek · Enter to open{keys}")
@@ -360,37 +366,4 @@ fn render_icon_button(
         .border_color(transparent_black())
         .hover(move |style| style.bg(palette.row_hover))
         .focus_visible(move |style| style.border_color(palette.accent))
-}
-
-fn render_menu_button(
-    id: &'static str,
-    icon: AssetIcon,
-    name: SharedString,
-    layout: Layout,
-    palette: SagePalette,
-) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .relative()
-        .tab_index(0)
-        .h(px(30.0))
-        .px(px(9.0))
-        .gap(px(7.0))
-        .flex_shrink_0()
-        .items_center()
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(transparent_black())
-        .cursor_pointer()
-        .text_size(px(12.5))
-        .text_color(palette.text_secondary)
-        .hover(move |style| style.bg(palette.row_hover))
-        .focus_visible(move |style| style.border_color(palette.accent))
-        .role(Role::Button)
-        .child(Icon::new(icon).size(px(13.0)))
-        .when(layout != Layout::Narrow, |button| {
-            button.child(div().max_w(px(180.0)).truncate().child(name))
-        })
-        .child(Icon::new(IconName::ChevronDown).size(px(12.0)))
 }

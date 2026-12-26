@@ -35,6 +35,7 @@ pub(crate) mod onboarding_ui;
 mod passwords;
 mod passwords_rows;
 mod probes;
+mod remote_hosts;
 mod resources;
 mod sections;
 mod shortcuts;
@@ -186,6 +187,7 @@ pub struct SettingsView {
     pub(super) passwords_load_task: Option<Task<()>>,
     pub(super) passwords_import_task: Option<Task<()>>,
     pub(super) passwords_op_task: Option<Task<()>>,
+    pub(super) remote_hosts: remote_hosts::RemoteHostsSettingsState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -200,6 +202,7 @@ impl SettingsView {
         crate::theme::apply_sage_theme_preset(init_theme, init_preset, Some(window), cx);
         let inputs = SettingsInputs::new(&snap.device_name, window, cx);
         let browser_data = browser_data::BrowserDataState::new(window, cx);
+        let remote_hosts = remote_hosts::RemoteHostsSettingsState::new(window, cx);
         let mut subscriptions =
             self::init::build_settings_subscriptions(&state, &inputs, window, cx);
         subscriptions.push(cx.subscribe_in(
@@ -321,6 +324,7 @@ impl SettingsView {
             passwords_load_task: None,
             passwords_import_task: None,
             passwords_op_task: None,
+            remote_hosts,
             _subscriptions: subscriptions,
         };
         if snap.visible && snap.section != SettingsSection::Appearance {

@@ -44,7 +44,8 @@ impl WorkbenchState {
     }
 
     pub(super) fn sync_shown_chats(&self) {
-        self.runtime.set_shown_chats(self.shown_chat_ids());
+        self.runtime
+            .set_shown_chats_for_host(self.active_host_id(), self.shown_chat_ids());
     }
 
     pub(super) fn sync_chats_with_level(&mut self) {
@@ -60,7 +61,8 @@ impl WorkbenchState {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             self.chat_pages.clear();
             self.async_refresh.pending_visible_chat_loads.clear();
-            self.runtime.set_shown_chats(std::iter::empty());
+            self.runtime
+                .set_shown_chats_for_host(self.active_host_id(), Vec::new());
             return;
         };
         let visible = self.visible_chat_ids();
@@ -148,8 +150,7 @@ impl WorkbenchState {
                 self.sync_editor_review_for_chat(chat_id, true);
                 self.refresh_repo_state(project_id, RefreshReason::TurnSettled);
                 self.runtime
-                    .repo_state()
-                    .refresh_chat_pull_requests(chat_id);
+                    .refresh_chat_pull_requests(self.active_host_id(), chat_id);
                 let ended_ok = self.chat_pages.get(chat_id).is_some_and(|l| {
                     l.page
                         .turns
@@ -182,6 +183,7 @@ impl WorkbenchState {
         };
         self.chat_load_errors.remove(chat_id);
         let rt = self.runtime.clone();
+        let host_id = self.active_host_id();
         let (pid, cid) = (project_id.to_owned(), chat_id.to_owned());
         let delay = rt.chat_page_load_delay();
         cx.spawn(async move |this, cx| {
@@ -189,12 +191,20 @@ impl WorkbenchState {
                 cx.background_executor().timer(wait).await;
             }
             let (bg_pid, bg_cid) = (pid.clone(), cid.clone());
-            let res = cx
-                .background_executor()
-                .spawn(async move { rt.load_chat_page(&bg_pid, &bg_cid) })
-                .await;
+            let res = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        rt.load_chat_page_with_cursor_for_host(host_id, &bg_pid, &bg_cid, None)
+                    })
+                    .await
+            } else {
+                rt.load_chat_page_with_cursor_on_host(host_id, &bg_pid, &bg_cid, None)
+                    .await
+            };
             let _ = this.update(cx, |s, cx| {
-                if s.async_refresh.chat_page_load_gen.get(&cid).copied() != Some(load_gen) {
+                if s.active_host_id() != host_id
+                    || s.async_refresh.chat_page_load_gen.get(&cid).copied() != Some(load_gen)
+                {
                     return;
                 }
                 if !s.visible_chat_ids().iter().any(|id| id == &cid) {

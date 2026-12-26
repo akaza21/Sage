@@ -395,7 +395,8 @@ pub(super) fn acquire_shared_host_tab(
     };
     let download_staging_dir = profile.dir.join("downloads-staging");
     let (w, h) = (width.clamp(240, 4096), height.clamp(240, 4096));
-    let target = spawn_headless_target(binary, w, h, Some(display_scale), None, Some(profile))?;
+    let target =
+        spawn_headless_target(binary, w, h, Some(display_scale), None, Some(profile), None)?;
     let bus = Arc::clone(&target.bus);
     let version_info = target.version_info.clone();
     let cache_dir = (!target.ephemeral_profile).then_some(target.profile_dir.as_path());

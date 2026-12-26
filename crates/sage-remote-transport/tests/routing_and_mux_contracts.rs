@@ -1,0 +1,467 @@
+//! Routing, deduplication, session mux, askpass, ssh_config, and Tailscale
+//! discovery contracts (Section 8.3 #11-#13 + mux/discovery invariants).
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sage_host_protocol::codec::FramePartAssembler;
+use sage_host_protocol::frame::{
+    HostCapabilities, MAX_IN_FLIGHT_RPCS, PROTOCOL_VERSION, WireFrame,
+};
+use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind, RemoteServerKind};
+use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind, SshTarget};
+use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
+use sage_host_runtime::backend::HostBackend;
+use sage_remote_transport::TransportError;
+use sage_remote_transport::askpass::{ASKPASS_ADDR_ENV, ASKPASS_TOKEN_ENV, AskpassBroker};
+use sage_remote_transport::host_manager::{HandshakeHostInfo, HostManager};
+use sage_remote_transport::route_manager::{
+    RouteDialFuture, RouteDialer, RouteSelector, UPGRADE_HYSTERESIS, UpgradeHysteresis,
+};
+use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
+use sage_remote_transport::session_wire::{
+    LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
+};
+use sage_remote_transport::ssh_config::parse_ssh_config_hosts;
+use sage_remote_transport::ssh_transport::{read_ssh_wire_frame, write_ssh_wire_frame};
+use sage_remote_transport::tailscale_discovery::{
+    parse_tailscale_status_json, redact_tailscale_secrets, verify_tailscale_serve_target,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::runtime::Builder;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+#[test]
+fn host_manager_deduplicates_routes_by_instance_id_and_refuses_mismatch_or_loopback() {
+    let mgr = HostManager::new();
+    let host_a = HostInstanceId::new();
+    let host_b = HostInstanceId::new();
+
+    let ssh_route = RouteKind::DirectSsh {
+        target: SshTarget::new(Some("dev".into()), "workstation.lan", None, None, None).unwrap(),
+    };
+    let ts_ssh_route = RouteKind::TailscaleSsh {
+        target: SshTarget::new(
+            Some("dev".into()),
+            "workstation.tail.ts.net",
+            None,
+            None,
+            None,
+        )
+        .unwrap(),
+    };
+    let wss_route = RouteKind::TailscaleServeWss {
+        url: "wss://workstation.tail.ts.net".into(),
+    };
+
+    mgr.register_host_route(host_a, "workstation", ssh_route.clone())
+        .unwrap();
+    let merged = mgr
+        .merge_on_handshake(HandshakeHostInfo {
+            pending_key: None,
+            expected_host_id: Some(host_a),
+            ack_host_id: host_a,
+            display_name: "workstation".into(),
+            active_route: wss_route.clone(),
+            os: RemoteOsKind::Linux,
+            arch: RemoteArch::X86_64,
+            always_on: true,
+        })
+        .unwrap();
+    assert_eq!(mgr.list_hosts().len(), 1);
+    assert_eq!(merged.routes, vec![wss_route.clone(), ssh_route.clone()]);
+
+    // Identity mismatch aborts immediately.
+    let mismatch = mgr.merge_on_handshake(HandshakeHostInfo {
+        pending_key: None,
+        expected_host_id: Some(host_a),
+        ack_host_id: host_b,
+        display_name: "evil".into(),
+        active_route: ts_ssh_route.clone(),
+        os: RemoteOsKind::Linux,
+        arch: RemoteArch::X86_64,
+        always_on: true,
+    });
+    assert_eq!(mismatch, Err(HostConnectError::HostIdentityMismatch));
+
+    // Loopback routes are refused for remote hosts.
+    let loopback_ssh = RouteKind::DirectSsh {
+        target: SshTarget::new(None, "127.0.0.1", None, None, None).unwrap(),
+    };
+    assert_eq!(
+        mgr.register_host_route(host_a, "bad", loopback_ssh),
+        Err(HostConnectError::LoopbackRefused)
+    );
+    let selector = RouteSelector;
+    assert_eq!(
+        selector.order_routes(
+            &[RouteKind::DirectSsh {
+                target: SshTarget::new(None, "localhost", None, None, None).unwrap(),
+            }],
+            None
+        ),
+        Err(HostConnectError::LoopbackRefused)
+    );
+
+    // Upgrade hysteresis requires 5s continuous health and strictly higher rank.
+    let mut hyst = UpgradeHysteresis::default();
+    let t0 = Instant::now();
+    assert!(!hyst.observe_healthy(&ssh_route, &wss_route, t0));
+    assert!(!hyst.observe_healthy(&ssh_route, &wss_route, t0 + Duration::from_secs(4)));
+    assert!(hyst.observe_healthy(&ssh_route, &wss_route, t0 + UPGRADE_HYSTERESIS));
+}
+
+struct RacingDialer {
+    dead_host: &'static str,
+    returned_id: HostInstanceId,
+}
+
+impl RouteDialer<()> for RacingDialer {
+    fn dial_route<'a>(&'a self, route: &'a RouteKind) -> RouteDialFuture<'a, (HostInstanceId, ())> {
+        let id = self.returned_id;
+        let dead = self.dead_host;
+        Box::pin(async move {
+            let is_dead = route.ssh_target().is_some_and(|t| t.host == dead);
+            if is_dead {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                return Err(TransportError::Timeout);
+            }
+            Ok((id, ()))
+        })
+    }
+}
+
+#[test]
+fn parallel_route_racing_ignores_hung_route_and_aborts_on_identity_mismatch() {
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let selector = RouteSelector;
+        let expected = HostInstanceId::new();
+        let dead = RouteKind::DirectSsh {
+            target: SshTarget::new(None, "dead.lan", None, None, None).unwrap(),
+        };
+        let healthy = RouteKind::TailscaleSsh {
+            target: SshTarget::new(None, "alive.tail.ts.net", None, None, None).unwrap(),
+        };
+        let (chosen, ack_id, _) = selector
+            .race_connect(
+                &[dead.clone(), healthy.clone()],
+                Some(&dead),
+                Some(expected),
+                Arc::new(RacingDialer {
+                    dead_host: "dead.lan",
+                    returned_id: expected,
+                }),
+            )
+            .await
+            .expect("healthy route wins race without waiting 5s on hung route");
+        assert_eq!(chosen, healthy);
+        assert_eq!(ack_id, expected);
+
+        let wrong_id = HostInstanceId::new();
+        let err = selector
+            .race_connect(
+                &[healthy],
+                None,
+                Some(expected),
+                Arc::new(RacingDialer {
+                    dead_host: "dead.lan",
+                    returned_id: wrong_id,
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err, HostConnectError::HostIdentityMismatch);
+    });
+}
+
+struct DuplexConnector {
+    host_id: HostInstanceId,
+    event_log_id: Uuid,
+    hold_rpc: bool,
+}
+
+impl TransportConnector for DuplexConnector {
+    fn connect(
+        &self,
+    ) -> sage_remote_transport::session_wire::BoxFuture<
+        '_,
+        Result<WireTransportStream, TransportError>,
+    > {
+        let host_id = self.host_id;
+        let event_log_id = self.event_log_id;
+        let hold_rpc = self.hold_rpc;
+        Box::pin(async move {
+            let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+            let (mut sr, mut sw) = tokio::io::split(server_io);
+            tokio::spawn(async move {
+                let mut asm = FramePartAssembler::default();
+                let Some(WireFrame::Hello { .. }) =
+                    read_ssh_wire_frame(&mut sr, &mut asm).await.ok().flatten()
+                else {
+                    return;
+                };
+                let ack = WireFrame::HelloAck {
+                    protocol_version: PROTOCOL_VERSION,
+                    host_id,
+                    event_log_id,
+                    host_name: "mux-test".into(),
+                    os: RemoteOsKind::Linux,
+                    arch: RemoteArch::X86_64,
+                    always_on: true,
+                    daemon_owned_by_us: true,
+                    host_version: "0.1.0".into(),
+                    daemon_pid: 1,
+                    remote_server_kind: RemoteServerKind::Daemon,
+                    capabilities: HostCapabilities::default(),
+                    resume_event_seq: 0,
+                    replay_available: true,
+                };
+                let _ = write_ssh_wire_frame(&mut sw, &ack, true).await;
+                let mut held = Vec::new();
+                while let Ok(Some(frame)) = read_ssh_wire_frame(&mut sr, &mut asm).await {
+                    match frame {
+                        WireFrame::Ping { nonce } => {
+                            let _ = write_ssh_wire_frame(&mut sw, &WireFrame::Pong { nonce }, true)
+                                .await;
+                        }
+                        WireFrame::RpcRequest { req_id, .. } => {
+                            if hold_rpc {
+                                held.push(req_id);
+                            } else {
+                                let resp = WireFrame::RpcResponse {
+                                    req_id,
+                                    result: Ok(HostResponse::Ack),
+                                };
+                                let _ = write_ssh_wire_frame(&mut sw, &resp, true).await;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            let (cr, cw) = tokio::io::split(client_io);
+            Ok(WireTransportStream {
+                reader: Box::new(LengthPrefixedReader(cr)),
+                writer: Box::new(LengthPrefixedWriter(cw)),
+                route: RouteKind::DirectSsh {
+                    target: SshTarget::new(None, "mux-host.lan", None, None, None).unwrap(),
+                },
+                guard: None,
+            })
+        })
+    }
+}
+
+#[test]
+fn session_mux_enforces_64_in_flight_cap_askpass_single_use_and_config_discovery_caps() {
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let host_id = HostInstanceId::new();
+        let sess = RemoteHostSession::connect_once(
+            Arc::new(DuplexConnector {
+                host_id,
+                event_log_id: Uuid::new_v4(),
+                hold_rpc: true,
+            }),
+            SessionConfig {
+                client_id: "c1".into(),
+                client_version: "0.1.0".into(),
+                expected_host_id: Some(host_id),
+                auth_proof: None,
+                ping_cohort: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let mut tasks = Vec::new();
+        for _ in 0..MAX_IN_FLIGHT_RPCS {
+            let s = Arc::clone(&sess);
+            tasks.push(tokio::spawn(async move {
+                s.call("c1", HostRequest::ProbeQuota { harness_id: None })
+                    .await
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let overflow = sess
+            .call("c1", HostRequest::ProbeQuota { harness_id: None })
+            .await;
+        assert!(matches!(
+            overflow,
+            Err(HostRpcError::CapacityExceeded { .. })
+        ));
+        sess.shutdown();
+        for t in tasks {
+            let _ = t.await;
+        }
+
+        // AskpassBroker single-use bearer token check.
+        let broker = AskpassBroker::bind(Arc::new(|_prompt| {
+            Box::pin(async { Some(Zeroizing::new("secret-pass".into())) })
+        }))
+        .await
+        .unwrap();
+        let envs = broker.child_env(Path::new("sage-gpui.exe"));
+        assert!(envs.iter().any(|(k, _)| k == ASKPASS_ADDR_ENV));
+        assert!(envs.iter().any(|(k, _)| k == ASKPASS_TOKEN_ENV));
+
+        let mut s1 = TcpStream::connect(broker.addr()).await.unwrap();
+        s1.write_all(format!("{}\nPassphrase?\n", broker.token()).as_bytes())
+            .await
+            .unwrap();
+        let mut resp = String::new();
+        s1.read_to_string(&mut resp).await.unwrap();
+        assert_eq!(resp.trim(), "secret-pass");
+        assert!(broker.is_consumed());
+
+        // Second attempt with same token must yield nothing (rejected).
+        let mut s2 = TcpStream::connect(broker.addr()).await.unwrap();
+        let _ = s2
+            .write_all(format!("{}\nPassphrase?\n", broker.token()).as_bytes())
+            .await;
+        let mut resp2 = String::new();
+        let _ = s2.read_to_string(&mut resp2).await;
+        assert!(resp2.is_empty());
+    });
+
+    // SSH config Include depth <= 4 + tailscale_discovery pinned tailnet & tskey redaction.
+    let dir = std::env::temp_dir().join(format!("sage-sshcfg-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for depth in 0..=6_usize {
+        let next = if depth < 6 {
+            format!("Include level{}.conf\n", depth + 1)
+        } else {
+            String::new()
+        };
+        std::fs::write(
+            dir.join(format!("level{depth}.conf")),
+            format!("{next}Host h{depth}\n  HostName h{depth}.internal\n  User u{depth}\n"),
+        )
+        .unwrap();
+    }
+    let parsed = parse_ssh_config_hosts(&dir.join("level0.conf")).unwrap();
+    assert!(parsed.iter().any(|h| h.alias == "h4"));
+    assert!(!parsed.iter().any(|h| h.alias == "h5"));
+    let _ = std::fs::remove_dir_all(dir);
+
+    let ts_json = br#"{"BackendState":"Running","CurrentTailnet":{"Name":"work.ts.net"},"Self":{"ID":"self-1","DNSName":"me.work.ts.net.","CapMap":{"https":{}}},"Peer":{"k1":{"ID":"p1","HostName":"akaza","DNSName":"akaza.work.ts.net.","TailscaleIPs":["100.64.0.1"],"OS":"linux","Online":true}}}"#;
+    let status = parse_tailscale_status_json(ts_json).unwrap();
+    assert!(verify_tailscale_serve_target(&status, Some("work.ts.net"), Some("self-1")).is_ok());
+    assert!(verify_tailscale_serve_target(&status, Some("personal.ts.net"), None).is_err());
+    assert_eq!(
+        redact_tailscale_secrets("auth failed tskey-auth-k123456-abcdef"),
+        "auth failed [REDACTED_TSKEY]"
+    );
+}
+
+struct WakeBackoffConnector {
+    host_id: HostInstanceId,
+    event_log_id: Uuid,
+    attempts: std::sync::atomic::AtomicUsize,
+}
+
+impl TransportConnector for WakeBackoffConnector {
+    fn connect(
+        &self,
+    ) -> sage_remote_transport::session_wire::BoxFuture<
+        '_,
+        Result<WireTransportStream, TransportError>,
+    > {
+        let attempt = self
+            .attempts
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let host_id = self.host_id;
+        let event_log_id = self.event_log_id;
+        Box::pin(async move {
+            let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+            if attempt == 0 {
+                // Drop server immediately to trigger handshake backoff sleep before retry.
+                drop(server_io);
+            } else {
+                let (mut sr, mut sw) = tokio::io::split(server_io);
+                tokio::spawn(async move {
+                    let mut asm = FramePartAssembler::default();
+                    let Some(WireFrame::Hello { .. }) =
+                        read_ssh_wire_frame(&mut sr, &mut asm).await.ok().flatten()
+                    else {
+                        return;
+                    };
+                    let ack = WireFrame::HelloAck {
+                        protocol_version: PROTOCOL_VERSION,
+                        host_id,
+                        event_log_id,
+                        host_name: "wake-test".into(),
+                        os: RemoteOsKind::Linux,
+                        arch: RemoteArch::X86_64,
+                        always_on: true,
+                        daemon_owned_by_us: true,
+                        host_version: "0.1.0".into(),
+                        daemon_pid: 1,
+                        remote_server_kind: RemoteServerKind::Daemon,
+                        capabilities: HostCapabilities::default(),
+                        resume_event_seq: 0,
+                        replay_available: true,
+                    };
+                    let _ = write_ssh_wire_frame(&mut sw, &ack, true).await;
+                    while let Ok(Some(_)) = read_ssh_wire_frame(&mut sr, &mut asm).await {}
+                });
+            }
+            let (cr, cw) = tokio::io::split(client_io);
+            Ok(WireTransportStream {
+                reader: Box::new(LengthPrefixedReader(cr)),
+                writer: Box::new(LengthPrefixedWriter(cw)),
+                route: RouteKind::DirectSsh {
+                    target: SshTarget::new(None, "wake-host.lan", None, None, None).unwrap(),
+                },
+                guard: None,
+            })
+        })
+    }
+}
+
+#[test]
+fn notify_system_wake_interrupts_handshake_backoff_and_reconnects_immediately() {
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let host_id = HostInstanceId::new();
+        let sess = RemoteHostSession::start_reconnecting(
+            Arc::new(WakeBackoffConnector {
+                host_id,
+                event_log_id: Uuid::new_v4(),
+                attempts: std::sync::atomic::AtomicUsize::new(0),
+            }),
+            SessionConfig {
+                client_id: "c-wake".into(),
+                client_version: "0.1.0".into(),
+                expected_host_id: Some(host_id),
+                auth_proof: None,
+                ping_cohort: None,
+            },
+        );
+        let entered_backoff = Instant::now();
+        while !matches!(
+            sess.connection_state(),
+            HostConnectionState::Reconnecting { .. }
+        ) {
+            assert!(entered_backoff.elapsed() < Duration::from_secs(2));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let wake_at = Instant::now();
+        sess.notify_system_wake();
+        while !matches!(
+            sess.connection_state(),
+            HostConnectionState::Connected { .. }
+        ) {
+            assert!(
+                wake_at.elapsed() < Duration::from_millis(500),
+                "notify_system_wake failed to interrupt >=1s backoff sleep"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        sess.shutdown();
+    });
+}

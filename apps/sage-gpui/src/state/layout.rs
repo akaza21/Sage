@@ -200,10 +200,10 @@ impl WorkbenchState {
         self.record_current_nav_entry();
         self.persist_layout();
         if mode == WorkbenchWindowMode::Editor
-            && !self.is_active_project_private()
-            && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
+            && let Some(pid) = self.active_repo_project()
         {
-            self.runtime.repo_state().refresh_if_changed(&project_id);
+            self.runtime
+                .refresh_repo_state_if_changed(self.active_host_id(), &pid);
         }
         cx.notify();
     }

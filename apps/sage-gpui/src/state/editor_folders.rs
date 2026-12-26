@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use gpui::{Context, Task};
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::{EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab};
+use sage_workbench_store::{EditorPlace, SavedEditorSide, SavedEditorTab};
 
 mod closed_tabs;
 mod moved_files;
@@ -137,11 +137,11 @@ impl WorkbenchState {
             let mut known = folders.parked.iter().map(|(id, _)| id);
             folders.shown.as_deref() == Some(id) || known.any(|known| known.as_deref() == Some(id))
         };
-        let database = self.runtime.database();
+        let host_id = self.active_host_id();
         let waiting: Vec<_> = (self.projects.iter().map(|project| &project.id))
             .filter(|id| !is_known(id))
             .filter(|id| {
-                let unsaved = database.unsaved_editor_files(id);
+                let unsaved = self.runtime.unsaved_editor_files(host_id, id);
                 unsaved.is_ok_and(|files| !files.is_empty())
             })
             .cloned()
@@ -169,7 +169,9 @@ impl WorkbenchState {
             None
         });
         let saved = saved.unwrap_or_default();
-        let unsaved = self.runtime.database().unsaved_editor_files(project_id);
+        let unsaved = self
+            .runtime
+            .unsaved_editor_files(self.active_host_id(), project_id);
         let unsaved = unsaved.unwrap_or_else(|err| {
             tracing::warn!(%err, "failed to read the unsaved files");
             Vec::new()

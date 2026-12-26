@@ -3,6 +3,8 @@
 //! into (PTY process, reader task, `Term` grid); returning to Editor auto-starts a fresh one.
 //! Typed-into, queued-command, and Agent-spawned shells keep running.
 
+use sage_host_protocol::id::HostScoped;
+
 use super::TerminalDock;
 use super::session::TerminalTab;
 
@@ -17,7 +19,9 @@ impl TerminalDock {
 
     /// The active tab as a target for user input: once written to, a tab never sleeps.
     pub(super) fn input_tab_mut(&mut self) -> Option<&mut TerminalTab> {
-        let id = self.registry.active_tab_id(&self.active_project_key())?;
+        let id = self
+            .registry
+            .active_tab_id_for_host(self.active_host_id(), &self.active_project_key())?;
         self.sleepable_tabs.remove(&id);
         self.sessions.get_mut(&id)
     }
@@ -31,11 +35,21 @@ impl TerminalDock {
             else {
                 continue;
             };
-            if let Some(tab) = self.sessions.remove(&tab_id) {
+            let removed_host = self.sessions.remove(&tab_id).map(|tab| {
+                let host_id = tab.host_id;
                 tab.pty.close();
-            }
-            if self.registry.project_count(&project_id) == 0 {
-                self.auto_started_projects.remove(&project_id);
+                host_id
+            });
+            if let Some(host_id) = removed_host {
+                if self.registry.project_count_for_host(host_id, &project_id) == 0 {
+                    self.auto_started_projects
+                        .remove(&HostScoped::new(host_id, project_id));
+                }
+            } else {
+                self.auto_started_projects.retain(|k| {
+                    k.value != project_id
+                        || self.registry.project_count_for_host(k.host_id, &k.value) > 0
+                });
             }
             self.status = None;
         }

@@ -88,11 +88,12 @@ impl Shown {
                 pull_requests.push(linked.clone());
             }
         }
+        let host_name = state.host_display_name(&row.host_id);
         Some(Self {
             title: display_chat_title(&row.thread.title).into(),
             project_id: row.thread.project_id.clone(),
             details,
-            place: details.place(project_label(&row.thread), state.local_device_name()),
+            place: details.place(project_label(&row.thread), &host_name),
             mark: details.mark(thread_mark(state, &row.thread)),
             agent: details.agent(thread_agent(state, &row.thread)),
             updated_at: row.thread.updated_at,

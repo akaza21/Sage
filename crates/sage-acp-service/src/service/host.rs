@@ -110,6 +110,10 @@ impl AcpService {
         self.artifacts_mcp.store(true, Ordering::Release);
     }
 
+    pub fn enable_browser_mcp(&self) {
+        self.browser_enabled.store(true, Ordering::Release);
+    }
+
     pub fn set_artifacts_notice_sink(&self, sink: crate::artifacts_mcp::ArtifactsNoticeSink) {
         *self
             .artifacts_notice_sink
@@ -296,7 +300,7 @@ impl AcpService {
         self.host.as_ref()
     }
 
-    pub(super) fn browser_host(&self) -> Option<&Arc<dyn AcpHost>> {
+    pub fn browser_host(&self) -> Option<&Arc<dyn AcpHost>> {
         self.host
             .as_ref()
             .filter(|_| self.browser_enabled.load(Ordering::Acquire))

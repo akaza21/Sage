@@ -150,6 +150,7 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
         .tokio_handle()
         .block_on(
             runtime
+                .engine()
                 .repo_state()
                 .refresh_and_wait(&project.id, sage_repo_state::RefreshReason::UserRefresh),
         )
@@ -2722,7 +2723,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         use sage_acp_service::ChildTranscriptRead;
         use sage_gpui::runtime::ChildTranscriptRequest;
 
-        let conn = s.runtime.database().connection();
+        let conn = s.runtime.engine().database().connection();
         let now = 1_700_000_000_000_i64;
         let sess_id = "sess-sage-child-1";
         let ext_id = "ext-native-parent-uuid-42";
@@ -2842,6 +2843,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             "an agent that cannot answer leaves the saved text"
         );
         s.runtime
+            .engine()
             .database()
             .connection()
             .execute(
@@ -2850,6 +2852,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             )
             .unwrap();
         s.runtime
+            .engine()
             .database()
             .connection()
             .execute(

@@ -166,6 +166,7 @@ impl ChromiumSession {
         dark_mode: bool,
         sandbox: Option<ArtifactSandboxConfig>,
         persistent_profile_dir: Option<&Path>,
+        proxy_socks5_port: Option<u16>,
     ) -> Result<Self, LaunchError> {
         let binary = detect_chromium_binary().ok_or(LaunchError::NoBrowserEngine)?;
         let allowed = sandbox.as_ref().map(|cfg| cfg.allowed_url.as_str());
@@ -176,6 +177,7 @@ impl ChromiumSession {
             vp.display_scale,
             allowed,
             persistent_profile_dir,
+            proxy_socks5_port,
         )
         .map_err(LaunchError::Failed)?;
         Self::from_target(target, vp, dark_mode, sandbox, ephemeral, false)

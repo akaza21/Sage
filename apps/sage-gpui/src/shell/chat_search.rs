@@ -214,6 +214,7 @@ pub fn search_chats_full_text(
 pub(super) struct PendingChatSearchJob {
     pub search_gen: u64,
     pub runtime: BackendRuntime,
+    pub host_id: sage_host_protocol::id::HostId,
     pub containers: Vec<ProjectListItem>,
     pub query: String,
 }
@@ -250,6 +251,7 @@ impl ChatSearchState {
     pub(super) fn begin_refresh(
         &mut self,
         runtime: BackendRuntime,
+        host_id: sage_host_protocol::id::HostId,
         containers: Vec<ProjectListItem>,
         query: String,
     ) -> Option<PendingChatSearchJob> {
@@ -259,8 +261,8 @@ impl ChatSearchState {
 
         if query.trim().is_empty() {
             self.search_pending = false;
-            self.results = search_chats_full_text(
-                runtime.database(),
+            self.results = runtime.search_chats_full_text_for_host(
+                host_id,
                 &containers,
                 "",
                 MAX_CHAT_SEARCH_RESULTS,
@@ -302,6 +304,7 @@ impl ChatSearchState {
         Some(PendingChatSearchJob {
             search_gen,
             runtime,
+            host_id,
             containers,
             query,
         })
@@ -318,8 +321,8 @@ impl ChatSearchState {
 }
 
 pub(super) fn run_chat_search_job(job: PendingChatSearchJob) -> Vec<ChatSearchHitRow> {
-    search_chats_full_text(
-        job.runtime.database(),
+    job.runtime.search_chats_full_text_for_host(
+        job.host_id,
         &job.containers,
         &job.query,
         MAX_CHAT_SEARCH_RESULTS,

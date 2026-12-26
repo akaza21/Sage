@@ -64,6 +64,43 @@ impl ThreadFilter {
     }
 }
 
+use sage_host_protocol::id::{HostId, HostInstanceId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::surface) enum HostFilter {
+    #[default]
+    All,
+    Host(HostId),
+}
+
+impl HostFilter {
+    pub(super) fn from_saved(saved: Option<&str>) -> Self {
+        match saved {
+            None | Some("") => Self::All,
+            Some("local") => Self::Host(HostId::Local),
+            Some(id) => match HostInstanceId::parse(id) {
+                Ok(iid) => Self::Host(HostId::Remote(iid)),
+                Err(_) => Self::All,
+            },
+        }
+    }
+
+    pub(super) fn to_saved(self) -> Option<String> {
+        match self {
+            Self::All => None,
+            Self::Host(HostId::Local) => Some("local".to_owned()),
+            Self::Host(HostId::Remote(iid)) => Some(iid.to_string()),
+        }
+    }
+
+    pub(super) fn shows(&self, host_id: HostId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Host(target) => *target == host_id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(in crate::surface) enum ProjectFilter {
     #[default]

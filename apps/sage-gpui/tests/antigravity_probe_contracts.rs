@@ -166,7 +166,7 @@ fn antigravity_version_models_and_quota_probes_start_only_when_needed() {
     write_agy_shim("1.5.230");
     let models_cache_path = profile.join("t5-agy-models.json");
     sage_acp_service::configure_antigravity_models_cache_path(models_cache_path.clone());
-    rt.harnesses().apply_discovery_with_sources(vec![(
+    rt.engine().harnesses().apply_discovery_with_sources(vec![(
         sage_acp_core::InstalledHarness {
             id: "antigravity",
             executable: agy_exe.clone(),
@@ -175,7 +175,8 @@ fn antigravity_version_models_and_quota_probes_start_only_when_needed() {
         sage_acp_core::DiscoverySource::Override,
     )]);
     assert!(
-        rt.harnesses()
+        rt.engine()
+            .harnesses()
             .binding_registry()
             .for_harness("antigravity")
             .is_some_and(|r| r.admission_available()),
@@ -212,7 +213,7 @@ fn antigravity_version_models_and_quota_probes_start_only_when_needed() {
     );
     fs::write(&agy_fail_models_flag, "1").unwrap();
     write_agy_shim("1.5.2400");
-    rt.harnesses().apply_discovery_with_sources(vec![(
+    rt.engine().harnesses().apply_discovery_with_sources(vec![(
         sage_acp_core::InstalledHarness {
             id: "antigravity",
             executable: agy_exe,

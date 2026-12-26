@@ -256,8 +256,13 @@ pub(super) fn render_chronological_turn_rows(
                         p.rail_chats.iter().any(|c| c.id == pid.as_str())
                             || p.rail_archived.iter().any(|c| c.id == pid.as_str())
                     });
-                let database = args.state_snap.runtime.database();
-                in_rail || sage_acp_store::chat_exists(database, pid.as_str()).unwrap_or(false)
+                let in_listed = args
+                    .state_snap
+                    .thread_list()
+                    .rows()
+                    .iter()
+                    .any(|r| r.chat_ids.iter().any(|id| id == pid.as_str()));
+                in_rail || in_listed
             });
             let harness_available = h.is_some_and(|def| {
                 def.install_state == sage_domain::harness::HarnessInstallState::Available.as_str()

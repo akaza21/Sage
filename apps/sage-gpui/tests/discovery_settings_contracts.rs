@@ -234,11 +234,13 @@ fn settings_data_browser_and_title_model_persistence_contracts() {
     let now = sage_core::time::now_millis();
     let scope = stale_scope(now - 30 * 24 * 60 * 60 * 1000, now).expect("valid cutoff");
     let count = runtime
+        .engine()
         .database()
         .stale_chat_count(scope)
         .expect("count stale");
     assert_eq!(count, 0);
     let outcome = runtime
+        .engine()
         .database()
         .clean_up(&project.id, scope)
         .expect("clean up");

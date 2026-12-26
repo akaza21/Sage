@@ -1,6 +1,5 @@
 //! Terminal tab session lifecycle: PTY spawning, output reader attachment, resize, and close.
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use alacritty_terminal::Term;
@@ -8,15 +7,16 @@ use alacritty_terminal::term::Config as TermConfig;
 use alacritty_terminal::vte::ansi::Processor;
 use gpui::{Context, Task};
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::{HostId, RemoteOsKind, RemotePath};
 use sage_workbench_store::EditorValue;
 
 use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
 use super::events::{
-    Osc7Scanner, TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write,
-    friendly_shell_name,
+    TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write, friendly_shell_name,
 };
 use super::header_menu::HeaderMenu;
 use super::is_terminal_visible_in_ui;
+use super::links::RemoteOsc7Scanner;
 use super::pty::{
     PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty, terminate_spawned_session,
 };
@@ -26,12 +26,14 @@ use crate::ui::copy_and_toast;
 use crate::ui::toast;
 
 pub(super) struct TerminalTab {
+    pub(super) host_id: HostId,
+    pub(super) os_kind: RemoteOsKind,
     pub(super) default_label: String,
     pub(super) shell_title: Option<String>,
     pub(super) custom_title: Option<String>,
-    pub(super) cwd: Option<PathBuf>,
+    pub(super) cwd: Option<RemotePath>,
     pub(super) is_scratch: bool,
-    pub(super) osc7: Osc7Scanner,
+    pub(super) osc7: RemoteOsc7Scanner,
     pub(super) pty: PtyClient,
     pub(super) term: Term<TerminalEventListener>,
     pub(super) listener: TerminalEventListener,
@@ -51,24 +53,21 @@ impl TerminalTab {
         if self.is_scratch {
             return "Scratch".to_owned();
         }
-        if let Some(title) = self.shell_title.as_deref().filter(|s| !s.is_empty()) {
-            return title.to_owned();
-        }
-        if let Some(folder) = self
-            .cwd
+        self.shell_title
             .as_deref()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
             .filter(|s| !s.is_empty())
-        {
-            return folder.to_owned();
-        }
-        self.default_label.clone()
+            .or_else(|| {
+                self.cwd
+                    .as_ref()
+                    .map(|p| p.basename(self.os_kind))
+                    .filter(|s| !s.is_empty())
+            })
+            .map_or_else(|| self.default_label.clone(), str::to_owned)
     }
 
     pub(super) fn tab_tooltip(&self) -> Option<String> {
         self.is_scratch
-            .then(|| self.cwd.as_deref().map(|p| p.display().to_string()))
+            .then(|| self.cwd.as_ref().map(|p| p.as_str().to_owned()))
             .flatten()
     }
 }
@@ -105,16 +104,42 @@ impl TerminalDock {
             cx.notify();
             return;
         };
+        let host_id = self.active_host_id();
+        let (runtime, host_os, shell_override, mode) = {
+            let snap = self.state.read(cx);
+            let shell = snap
+                .editor_settings
+                .get("terminal.shell")
+                .and_then(|v| match v {
+                    EditorValue::Text(s) => Some((*s).to_owned()),
+                    _ => None,
+                });
+            let shell = chosen_shell.or(shell);
+            (
+                snap.runtime.clone(),
+                snap.active_host_os(),
+                shell,
+                snap.window_mode,
+            )
+        };
         let active_key = scope.project.as_str().to_owned();
-        if self.registry.can_spawn_for(&active_key) == Err(TerminalCapacityError::GlobalLimit) {
-            self.reap_oldest_exited_background_session(&active_key);
+        if self.registry.can_spawn_for_host(host_id, &active_key)
+            == Err(TerminalCapacityError::GlobalLimit)
+        {
+            self.reap_oldest_exited_background_session(host_id, &active_key);
         }
         let idle = queued_command.is_none();
-        let pending = match self.registry.begin_spawn(&scope, queued_command) {
+        let pending = match self
+            .registry
+            .begin_spawn_for_host(host_id, &scope, queued_command)
+        {
             Ok(pending) => pending,
             Err(cap) => {
                 if cap == TerminalCapacityError::GlobalLimit
-                    && !self.registry.other_project_tabs(&active_key).is_empty()
+                    && !self
+                        .registry
+                        .other_project_tabs_for_host(host_id, &active_key)
+                        .is_empty()
                 {
                     self.header_menu = Some(HeaderMenu::OtherProjects);
                 }
@@ -126,18 +151,6 @@ impl TerminalDock {
             }
         };
         let tab_id = pending.tab_id;
-        let (runtime, shell_override, mode) = {
-            let snap = self.state.read(cx);
-            let shell = snap
-                .editor_settings
-                .get("terminal.shell")
-                .and_then(|v| match v {
-                    EditorValue::Text(s) => Some((*s).to_owned()),
-                    _ => None,
-                });
-            let shell = chosen_shell.or(shell);
-            (snap.runtime.clone(), shell, snap.window_mode)
-        };
         if idle && mode == sage_domain::chat::WorkbenchWindowMode::Editor {
             self.note_editor_spawn(tab_id);
         }
@@ -148,6 +161,8 @@ impl TerminalDock {
         let authority = self.project_authority.clone();
         let mut rx = spawn_pty(
             runtime.clone(),
+            host_id,
+            host_os,
             authority,
             scope,
             self.viewport_cols,
@@ -160,7 +175,8 @@ impl TerminalDock {
             let _ = weak.update(cx, |this, cx| {
                 match result {
                     Some(Ok(spawned)) => {
-                        let outcome = this.registry.complete_spawn(
+                        let outcome = this.registry.complete_spawn_for_host(
+                            spawned.host_id,
                             tab_id,
                             &spawned.scope,
                             &this.project_authority,
@@ -186,7 +202,7 @@ impl TerminalDock {
                             CompleteSpawnOutcome::Terminate => {
                                 terminate_spawned_session(
                                     runtime.clone(),
-                                    spawned.scope,
+                                    spawned.host_id,
                                     spawned.handle,
                                 );
                             }
@@ -221,9 +237,7 @@ impl TerminalDock {
         let cols = self.viewport_cols;
         let rows = self.viewport_rows;
         let is_dark = self.state.read(cx).palette().is_dark;
-        let geom = self.viewport_geom.get();
-        let cell_w = geom.cell_width.round().max(1.0) as u16;
-        let cell_h = geom.line_height.round().max(1.0) as u16;
+        let (cell_w, cell_h) = self.cell_px();
         let listener = TerminalEventListener::new(is_dark, cols, rows, cell_w, cell_h);
         let config = TermConfig {
             scrolling_history: SCROLLBACK_HISTORY,
@@ -236,24 +250,20 @@ impl TerminalDock {
         let term = Term::new(config, &dims, listener.clone());
 
         let runtime = self.state.read(cx).runtime.clone();
-        let authority = self.project_authority.clone();
-        let pty = PtyClient::spawn(
-            runtime.clone(),
-            authority.clone(),
-            spawned.scope.clone(),
-            spawned.handle,
-        );
+        let pty = PtyClient::spawn(runtime.clone(), spawned.host_id, spawned.handle);
         if cols != spawned.cols || rows != spawned.rows {
             pty.resize(rows, cols);
         }
 
-        let mut rx = spawn_output_reader(runtime, authority, spawned.scope, spawned.handle);
+        let mut rx = spawn_output_reader(runtime, spawned.host_id, spawned.handle, spawned.stream);
         let reader_task = cx.spawn(async move |weak, cx| {
             while let Some(chunk) = rx.recv().await {
                 let keep = weak
                     .update(cx, |this, cx| {
-                        let is_active =
-                            this.registry.active_tab_id(&this.active_project_key()) == Some(tab_id);
+                        let is_active = this.registry.active_tab_id_for_host(
+                            this.active_host_id(),
+                            &this.active_project_key(),
+                        ) == Some(tab_id);
                         let is_visible = is_terminal_visible_in_ui(this.state.read(cx));
                         let mut pending_clipboard: Option<String> = None;
                         let mut got_bytes = false;
@@ -266,26 +276,20 @@ impl TerminalDock {
                             match chunk {
                                 PtyChunk::Bytes(bytes) => {
                                     got_bytes = true;
-                                    if let Some(cwd) = tab.osc7.push(&bytes) {
+                                    if let Some(cwd) = tab.osc7.push(&bytes, tab.os_kind) {
                                         tab.cwd = Some(cwd);
                                     }
                                     tab.parser.advance(&mut tab.term, &bytes);
                                     for ev in tab.listener.drain_events() {
                                         match ev {
-                                            TerminalUiEvent::PtyWrite(reply) => {
-                                                let _ = tab.pty.write_bytes(reply.into_bytes());
+                                            TerminalUiEvent::PtyWrite(r) => {
+                                                let _ = tab.pty.write_bytes(r.into_bytes());
                                             }
-                                            TerminalUiEvent::Title(title) => {
-                                                tab.shell_title = Some(title);
-                                            }
-                                            TerminalUiEvent::ResetTitle => {
-                                                tab.shell_title = None;
-                                            }
-                                            TerminalUiEvent::Bell => {
-                                                tab.bell_active = true;
-                                            }
-                                            TerminalUiEvent::ClipboardStore(text) => {
-                                                pending_clipboard = Some(text);
+                                            TerminalUiEvent::Title(t) => tab.shell_title = Some(t),
+                                            TerminalUiEvent::ResetTitle => tab.shell_title = None,
+                                            TerminalUiEvent::Bell => tab.bell_active = true,
+                                            TerminalUiEvent::ClipboardStore(t) => {
+                                                pending_clipboard = Some(t)
                                             }
                                         }
                                     }
@@ -298,23 +302,17 @@ impl TerminalDock {
                             header_dirty =
                                 header != (tab.display_label(), tab.bell_active, tab.ended);
                         }
-                        if let Some(text) = pending_clipboard {
-                            let now = Instant::now();
-                            if admit_osc52_clipboard_write(
+                        if let Some(text) = pending_clipboard
+                            && admit_osc52_clipboard_write(
                                 is_visible,
                                 this.terminal_focused,
                                 is_active,
                                 this.last_osc52_write,
-                                now,
-                            ) {
-                                this.last_osc52_write = Some(now);
-                                copy_and_toast(
-                                    &this.state,
-                                    text,
-                                    "Terminal copied to clipboard",
-                                    cx,
-                                );
-                            }
+                                Instant::now(),
+                            )
+                        {
+                            this.last_osc52_write = Some(Instant::now());
+                            copy_and_toast(&this.state, text, "Terminal copied to clipboard", cx);
                         }
                         if got_bytes && is_active && this.find_open {
                             this.schedule_find_refresh(cx);
@@ -336,12 +334,14 @@ impl TerminalDock {
         self.sessions.insert(
             tab_id,
             TerminalTab {
+                host_id: spawned.host_id,
+                os_kind: spawned.os_kind,
                 default_label: friendly_shell_name(&spawned.shell_name),
                 shell_title: None,
                 custom_title: None,
                 cwd: spawned.initial_cwd,
                 is_scratch,
-                osc7: Osc7Scanner::default(),
+                osc7: RemoteOsc7Scanner::default(),
                 pty,
                 term,
                 listener,
@@ -371,14 +371,20 @@ impl TerminalDock {
         }
     }
 
+    fn cell_px(&self) -> (u16, u16) {
+        let geom = self.viewport_geom.get();
+        (
+            geom.cell_width.round().max(1.0) as u16,
+            geom.line_height.round().max(1.0) as u16,
+        )
+    }
+
     /// Resizes ONLY the currently visible active tab so hidden tabs keep their own size (`A9` / N9).
     pub(super) fn apply_viewport_resize(&mut self, rows: u16, cols: u16, cx: &mut Context<Self>) {
         self.viewport_cols = cols;
         self.viewport_rows = rows;
         let is_dark = self.state.read(cx).palette().is_dark;
-        let geom = self.viewport_geom.get();
-        let cell_w = geom.cell_width.round().max(1.0) as u16;
-        let cell_h = geom.line_height.round().max(1.0) as u16;
+        let (cell_w, cell_h) = self.cell_px();
         let dims = TermDimensions {
             cols: usize::from(cols),
             rows: usize::from(rows),
@@ -400,8 +406,10 @@ impl TerminalDock {
     }
 
     pub(super) fn sync_listener_metrics(&self, is_dark: bool, cell_width: f32, line_height: f32) {
-        let cell_w = cell_width.round().max(1.0) as u16;
-        let cell_h = line_height.round().max(1.0) as u16;
+        let (cell_w, cell_h) = (
+            cell_width.round().max(1.0) as u16,
+            line_height.round().max(1.0) as u16,
+        );
         for tab in self.sessions.values() {
             tab.listener
                 .update_theme_and_metrics(is_dark, tab.cols, tab.rows, cell_w, cell_h);

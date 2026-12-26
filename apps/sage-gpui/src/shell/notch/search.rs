@@ -136,11 +136,12 @@ impl Notch {
         let query = self.search.input.read(cx).value().to_string();
         let state = self.state.read(cx);
         let runtime = state.runtime.clone();
+        let host_id = state.active_host_id();
         let projects = state.all_chat_containers().cloned().collect();
         let job = self
             .search
             .chats
-            .begin_refresh(runtime.clone(), projects, query);
+            .begin_refresh(runtime.clone(), host_id, projects, query);
         self.pick(0, cx);
         self.prepare_rows(cx);
         self.search.task = Some(cx.spawn(async move |this, cx| {

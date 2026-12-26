@@ -22,7 +22,6 @@ pub(super) struct RowLook {
     pub(super) layout: Layout,
     pub(super) palette: SagePalette,
     pub(super) details: RowDetails,
-    pub(super) host: SharedString,
     pub(super) now_ms: i64,
     pub(super) selected: bool,
     pub(super) focused: bool,
@@ -42,7 +41,6 @@ impl ThreadsPage {
             layout,
             palette: state.palette(),
             details: RowDetails::new(state),
-            host: state.local_device_name().to_owned().into(),
             now_ms: now_millis(),
             selected,
             focused: selected
@@ -61,7 +59,7 @@ impl ThreadsPage {
         let id = &thread.row.thread.thread_id;
         let details = self.details.get(id);
         let subagents = details.map_or(&[][..], |details| &details.subagents);
-        let place = look.details.place(&thread.project, &look.host);
+        let place = look.details.place(&thread.project, &thread.host_name);
         let age = look.details.age(thread.row.thread.updated_at, look.now_ms);
         let mark = look.details.mark(thread.mark);
         let status = thread
@@ -103,6 +101,17 @@ impl ThreadsPage {
                                     .line_height(px(18.0))
                                     .text_color(palette.text_muted)
                                     .child(div().min_w_0().truncate().child(place))
+                                    .when(thread.row.offline_cached, |line| {
+                                        line.child(
+                                            div()
+                                                .px(px(5.0))
+                                                .rounded(px(4.0))
+                                                .bg(palette.row_hover)
+                                                .text_size(px(10.0))
+                                                .text_color(palette.text_muted)
+                                                .child("Cached"),
+                                        )
+                                    })
                                     .children(mark.map(|mark| harness_mark(&mark, 12.0, &palette))),
                             ),
                     ),

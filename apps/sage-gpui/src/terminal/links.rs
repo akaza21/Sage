@@ -1,5 +1,5 @@
-//! Terminal hyperlink detection (`T7`): OSC 8 hyperlinks, inline `http(s)://` URLs,
-//! and workspace `path:line:col` file targets on `Ctrl+Click` / `Cmd+Click`.
+//! Terminal hyperlink detection (`T7`), host-aware OSC 7 `RemotePath` parsing,
+//! and async `HostId`-scoped workspace file target activation (`M2b`).
 
 use std::path::Path;
 
@@ -7,8 +7,12 @@ use alacritty_terminal::Term;
 use alacritty_terminal::grid::Dimensions as _;
 use alacritty_terminal::index::{Column, Point as GridPoint};
 use alacritty_terminal::term::cell::Flags as CellFlags;
+use sage_host_protocol::id::{RemoteOsKind, RemotePath};
+use sage_host_protocol::rpc::WorkspacePathClass;
 
 use super::events::TerminalEventListener;
+
+const MAX_OSC7_TAIL_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalLinkTarget {
@@ -18,6 +22,111 @@ pub enum TerminalLinkTarget {
         line: Option<usize>,
         col: Option<usize>,
     },
+}
+
+/// Stateful chunk-spanning OSC 7 scanner returning `RemotePath` formatted per `RemoteOsKind`.
+#[derive(Default)]
+pub struct RemoteOsc7Scanner {
+    tail: Vec<u8>,
+}
+
+impl RemoteOsc7Scanner {
+    pub fn push(&mut self, chunk: &[u8], os: RemoteOsKind) -> Option<RemotePath> {
+        let mut buf = std::mem::take(&mut self.tail);
+        buf.extend_from_slice(chunk);
+        let (latest, keep_from) = scan_osc7_remote_buffer(&buf, os);
+        if let Some(start) = keep_from {
+            let rem = &buf[start..];
+            if rem.len() <= MAX_OSC7_TAIL_BYTES {
+                self.tail.extend_from_slice(rem);
+            }
+        }
+        latest
+    }
+}
+
+/// Parses an OSC 7 `file://...` URI into an opaque `RemotePath` using `RemoteOsKind` rules,
+/// rejecting UNC paths and non-`file` schemes.
+pub fn parse_osc7_remote_path(raw_uri: &str, os: RemoteOsKind) -> Option<RemotePath> {
+    let parsed = url::Url::parse(raw_uri.trim()).ok()?;
+    if parsed.scheme() != "file" {
+        return None;
+    }
+    let decoded = parsed.path().replace("%20", " ");
+    if decoded.is_empty() || decoded.starts_with("//") || decoded.starts_with(r"\\") {
+        return None;
+    }
+    let normalized = match os {
+        RemoteOsKind::Windows => {
+            if let Some(host) = parsed.host_str()
+                && !host.is_empty()
+                && !host.eq_ignore_ascii_case("localhost")
+            {
+                return None;
+            }
+            let trimmed = decoded.strip_prefix('/').unwrap_or(&decoded);
+            if trimmed.as_bytes().get(1) != Some(&b':') {
+                return None;
+            }
+            trimmed.replace('/', "\\")
+        }
+        RemoteOsKind::Linux | RemoteOsKind::MacOs => decoded,
+    };
+    RemotePath::new(normalized).ok()
+}
+
+fn scan_osc7_remote_buffer(bytes: &[u8], os: RemoteOsKind) -> (Option<RemotePath>, Option<usize>) {
+    const PREFIX: &[u8] = b"\x1b]7;";
+    let mut latest: Option<RemotePath> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let Some(rel) = bytes[i..].iter().position(|&b| b == 0x1b) else {
+            return (latest, None);
+        };
+        let esc = i + rel;
+        let rem = &bytes[esc..];
+        if rem.len() < PREFIX.len() {
+            if PREFIX.starts_with(rem) {
+                return (latest, Some(esc));
+            }
+            i = esc + 1;
+            continue;
+        }
+        if !rem.starts_with(PREFIX) {
+            i = esc + 1;
+            continue;
+        }
+        let start = esc + PREFIX.len();
+        let mut end = start;
+        let mut term_len = 0usize;
+        while end < bytes.len() {
+            if bytes[end] == 0x07 {
+                term_len = 1;
+                break;
+            }
+            if bytes[end] == 0x1b {
+                if end + 1 == bytes.len() {
+                    return (latest, Some(esc));
+                }
+                if bytes[end + 1] == b'\\' {
+                    term_len = 2;
+                    break;
+                }
+            }
+            end += 1;
+        }
+        if term_len == 0 {
+            return (latest, Some(esc));
+        }
+        if end > start
+            && let Ok(raw_uri) = std::str::from_utf8(&bytes[start..end])
+            && let Some(rp) = parse_osc7_remote_path(raw_uri, os)
+        {
+            latest = Some(rp);
+        }
+        i = end + term_len;
+    }
+    (latest, None)
 }
 
 /// Inspects the terminal cell at `point` for an OSC 8 hyperlink, inline HTTP(S) URL, or
@@ -175,33 +284,74 @@ pub fn resolve_relative_path_with_cwd(
     shell_cwd: Option<&Path>,
     relative: &str,
 ) -> Vec<String> {
+    let root_rp = RemotePath::new(root_path.to_string_lossy().into_owned()).ok();
+    let cwd_rp = shell_cwd.and_then(|p| RemotePath::new(p.to_string_lossy().into_owned()).ok());
+    let os = if root_path.to_string_lossy().contains('\\')
+        || root_path.to_string_lossy().as_bytes().get(1) == Some(&b':')
+    {
+        RemoteOsKind::Windows
+    } else {
+        RemoteOsKind::Linux
+    };
+    resolve_remote_relative_path_with_cwd(root_rp.as_ref(), cwd_rp.as_ref(), os, relative)
+}
+
+/// Pure `RemotePath` version of relative link candidate expansion (`A6`, `M2b`).
+pub fn resolve_remote_relative_path_with_cwd(
+    root_path: Option<&RemotePath>,
+    shell_cwd: Option<&RemotePath>,
+    os: RemoteOsKind,
+    relative: &str,
+) -> Vec<String> {
     let norm_rel = relative.replace('\\', "/");
-    if norm_rel.is_empty() || norm_rel.split('/').any(|seg| seg == "..") {
+    let clean_rel = norm_rel.strip_prefix("./").unwrap_or(&norm_rel);
+    if clean_rel.is_empty() || clean_rel.split('/').any(|seg| seg == "..") {
         return Vec::new();
     }
     let mut candidates = Vec::new();
-    if let Some(cwd) = shell_cwd
-        && let Ok(rel_cwd) = cwd.strip_prefix(root_path)
-    {
-        let joined = rel_cwd.join(relative);
-        let norm = joined.to_string_lossy().replace('\\', "/");
-        let clean = norm.trim_start_matches("./");
-        if !clean.is_empty() && !clean.split('/').any(|seg| seg == "..") {
-            candidates.push(clean.to_owned());
+    if let (Some(root), Some(cwd)) = (root_path, shell_cwd) {
+        let norm = |s: &str| {
+            let slash = s.replace('\\', "/");
+            let trimmed = slash.trim_end_matches('/');
+            if os == RemoteOsKind::Windows {
+                trimmed.to_ascii_lowercase()
+            } else {
+                trimmed.to_owned()
+            }
+        };
+        let r_norm = norm(root.as_str());
+        let c_slash = cwd.as_str().replace('\\', "/");
+        let c_norm = norm(&c_slash);
+        if let Some(sub) = c_norm
+            .strip_prefix(&r_norm)
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+        {
+            let rel_prefix = c_slash
+                .get(root.as_str().trim_end_matches(['/', '\\']).len()..)
+                .unwrap_or(sub)
+                .trim_matches('/');
+            let combined = if rel_prefix.is_empty() {
+                clean_rel.to_owned()
+            } else {
+                format!("{rel_prefix}/{clean_rel}")
+            };
+            if !combined.is_empty() && !combined.split('/').any(|seg| seg == "..") {
+                candidates.push(combined);
+            }
         }
     }
-    if !candidates.iter().any(|c| c == relative) {
-        candidates.push(relative.to_owned());
+    if !candidates.iter().any(|c| c == clean_rel) {
+        candidates.push(clean_rel.to_owned());
     }
     candidates
 }
 
-/// Opens a detected terminal link: URLs open in the in-app browser Preview tab, and verified
-/// workspace file paths open at `line` as an Editor File tab (`F1`).
+/// Opens a detected terminal link: URLs open in the in-app browser Preview tab, and workspace
+/// file paths resolve asynchronously via `BackendRuntime::classify_workspace_paths_for_host`.
 pub(super) fn activate_terminal_link(
     state: &gpui::Entity<crate::state::WorkbenchState>,
     target: TerminalLinkTarget,
-    shell_cwd: Option<&Path>,
+    shell_cwd: Option<&RemotePath>,
     cx: &mut gpui::App,
 ) {
     match target {
@@ -209,37 +359,73 @@ pub(super) fn activate_terminal_link(
             state.update(cx, |s, cx| s.open_or_focus_browser_url(url, cx));
         }
         TerminalLinkTarget::FilePath { path, line, .. } => {
-            let resolved = {
+            let (host_id, host_os, proj_id, roots, runtime) = {
                 let s = state.read(cx);
-                s.active_project.as_ref().and_then(|proj| {
-                    for root in &proj.roots {
-                        let root_path = s
-                            .runtime
-                            .project_root_path(&proj.id, &root.id)
-                            .unwrap_or_default();
-                        for candidate in
-                            resolve_relative_path_with_cwd(&root_path, shell_cwd, &path)
-                        {
-                            let res = sage_domain::resource::ResourceRef {
-                                root_id: root.id.clone(),
-                                relative_path: candidate,
-                            };
-                            if s.runtime
-                                .resolve_resource_path_checked(&proj.id, &res, false)
-                                .is_ok()
-                            {
-                                return Some(res);
-                            }
-                        }
-                    }
-                    None
-                })
+                let Some(proj) = s.active_project.as_ref() else {
+                    return;
+                };
+                let roots: Vec<(String, Option<RemotePath>)> =
+                    proj.roots
+                        .iter()
+                        .map(|r| {
+                            let rp = s.runtime.project_root_path(&proj.id, &r.id).and_then(|p| {
+                                RemotePath::new(p.to_string_lossy().into_owned()).ok()
+                            });
+                            (r.id.clone(), rp)
+                        })
+                        .collect();
+                (
+                    s.active_host_id(),
+                    s.active_host_os(),
+                    proj.id.clone(),
+                    roots,
+                    s.runtime.clone(),
+                )
             };
-            if let Some(res) = resolved {
-                state.update(cx, |s, cx| {
-                    s.open_file_in_editor_at_line(res, line, cx);
-                });
+            let mut candidates: Vec<(String, String)> = Vec::new();
+            for (root_id, root_rp) in &roots {
+                for cand in resolve_remote_relative_path_with_cwd(
+                    root_rp.as_ref(),
+                    shell_cwd,
+                    host_os,
+                    &path,
+                ) {
+                    candidates.push((root_id.clone(), cand));
+                }
             }
+            if candidates.is_empty() {
+                return;
+            }
+            let raw_paths: Vec<String> = candidates.iter().map(|(_, p)| p.clone()).collect();
+            let st = state.clone();
+            cx.spawn(async move |cx| {
+                let Ok(classified) = runtime
+                    .classify_workspace_paths_for_host(host_id, &proj_id, raw_paths)
+                    .await
+                else {
+                    return;
+                };
+                let matched = candidates.into_iter().find(|(_, cand)| {
+                    classified
+                        .iter()
+                        .any(|(p, cls)| p == cand && *cls == WorkspacePathClass::File)
+                });
+                if let Some((root_id, rel_path)) = matched {
+                    cx.update(|cx| {
+                        st.update(cx, |s, cx| {
+                            s.open_file_in_editor_at_line(
+                                sage_domain::resource::ResourceRef {
+                                    root_id,
+                                    relative_path: rel_path,
+                                },
+                                line,
+                                cx,
+                            );
+                        });
+                    });
+                }
+            })
+            .detach();
         }
     }
 }

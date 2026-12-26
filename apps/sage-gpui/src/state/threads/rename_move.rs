@@ -3,6 +3,7 @@ use sage_acp_core::MAX_CHAT_TITLE_BYTES;
 use sage_core::error::AppResult;
 use sage_core::text::clip_utf8;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_host_protocol::id::HostId;
 
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
@@ -19,9 +20,10 @@ impl WorkbenchState {
         if title.is_empty() {
             return;
         }
+        let host_id = self.host_id_for_chat(thread_id);
         let (project_id, thread_id) = (project_id.to_owned(), thread_id.to_owned());
         self.change_thread(
-            move |runtime| runtime.rename_chat(&project_id, &thread_id, &title),
+            move |runtime| runtime.rename_chat_for_host(host_id, &project_id, &thread_id, &title),
             |state, renamed, _| match renamed {
                 Ok(()) => state.reload_bootstrap(),
                 Err(error) => {
@@ -41,12 +43,12 @@ impl WorkbenchState {
         thread_id: &str,
         cx: &Context<Self>,
     ) {
+        let host_id = self.host_id_for_chat(thread_id);
         let (from, to, name) = (from.to_owned(), to.to_owned(), name.to_owned());
         let thread_id = thread_id.to_owned();
         let (source, target, moved_id) = (from.clone(), to.clone(), thread_id.clone());
-        self.change_thread(
-            move |runtime| runtime.move_chat(&source, &target, &moved_id),
-            move |state, moved, cx| match moved {
+        let finish_move =
+            move |state: &mut Self, moved: AppResult<()>, cx: &mut Context<Self>| match moved {
                 Ok(()) => {
                     let row = state.thread_of_chat(&thread_id);
                     let row = row.filter(|row| row.thread.thread_id == thread_id);
@@ -58,23 +60,53 @@ impl WorkbenchState {
                     let active = active.filter(|chat_id| moved.contains(chat_id));
                     state.keep_new_thread_project();
                     let project = state.active_project.as_ref().map(|open| open.id.clone());
-                    match (active, project) {
-                        (Some(chat_id), _) if state.window_mode == WorkbenchWindowMode::Agent => {
-                            state.reload_bootstrap();
+                    if let HostId::Remote(iid) = host_id {
+                        state.spawn_remote_resync(iid, cx);
+                        if let Some(chat_id) = active
+                            && state.window_mode == WorkbenchWindowMode::Agent
+                        {
                             state.select_chat_in_project(&to, chat_id, cx);
                         }
-                        (None, Some(project)) => match state.runtime.switch_project(&project) {
-                            Ok(unmoved) => state.apply_bootstrap_snapshot(unmoved, None),
-                            Err(_) => state.reload_bootstrap(),
-                        },
-                        (active, _) => state.reload_bootstrap_selecting(active),
+                    } else {
+                        match (active, project) {
+                            (Some(chat_id), _)
+                                if state.window_mode == WorkbenchWindowMode::Agent =>
+                            {
+                                state.reload_bootstrap();
+                                state.select_chat_in_project(&to, chat_id, cx);
+                            }
+                            (None, Some(project)) => {
+                                match state.runtime.switch_project_for_host(host_id, &project) {
+                                    Ok(unmoved) => state.apply_bootstrap_snapshot(unmoved, None),
+                                    Err(_) => state.reload_bootstrap(),
+                                }
+                            }
+                            (active, _) => state.reload_bootstrap_selecting(active),
+                        }
                     }
                     state.push_toast(format!("Moved to {name}"), false);
                 }
                 Err(error) => state.push_toast(error.public_message(), true),
-            },
-            cx,
-        );
+            };
+        if host_id.is_remote() {
+            let runtime = self.runtime.clone();
+            cx.spawn(async move |state, cx| {
+                let moved = runtime
+                    .move_chat_on_host(host_id, &source, &target, &moved_id)
+                    .await;
+                let _ = state.update(cx, |state, cx| {
+                    finish_move(state, moved, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            self.change_thread(
+                move |runtime| runtime.move_chat_for_host(host_id, &source, &target, &moved_id),
+                finish_move,
+                cx,
+            );
+        }
     }
 
     fn change_thread(
@@ -93,5 +125,109 @@ impl WorkbenchState {
             });
         })
         .detach();
+    }
+
+    pub(in crate::state) fn spawn_remote_chat_creation(
+        &self,
+        host_id: HostId,
+        project_id: Option<String>,
+        from_draft: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = async {
+                let chat_id = rt
+                    .create_chat_on_host(host_id, project_id.as_deref(), None)
+                    .await?;
+                let snap = rt
+                    .resync_snapshot_for_host(host_id, project_id, vec![chat_id.clone()])
+                    .await
+                    .ok();
+                Ok::<_, sage_core::error::AppError>((chat_id, snap))
+            }
+            .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.active_host_id() != host_id {
+                    return;
+                }
+                match res {
+                    Ok((chat_id, snap)) => {
+                        if let (HostId::Remote(iid), Some(snap)) = (host_id, snap) {
+                            s.apply_remote_resync_snapshot(iid, snap, cx);
+                        }
+                        s.finish_created_chat(from_draft, chat_id, cx);
+                    }
+                    Err(err) => s.push_toast(format!("Could not create chat: {err}"), true),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::state) fn spawn_remote_attach_chat(
+        &self,
+        host_id: HostId,
+        src_pid: String,
+        target_pid: String,
+        move_cid: String,
+        cx: &mut Context<Self>,
+    ) {
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = async {
+                rt.move_chat_on_host(host_id, &src_pid, &target_pid, &move_cid)
+                    .await?;
+                rt.resync_snapshot_for_host(
+                    host_id,
+                    Some(target_pid.clone()),
+                    vec![move_cid.clone()],
+                )
+                .await
+            }
+            .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.active_host_id() != host_id {
+                    return;
+                }
+                match res {
+                    Ok(snap) => {
+                        if let HostId::Remote(iid) = host_id {
+                            s.apply_remote_resync_snapshot(iid, snap, cx);
+                        }
+                        s.select_chat_in_project(&target_pid, move_cid, cx);
+                    }
+                    Err(err) => {
+                        s.push_toast(format!("Couldn't attach chat to project: {err}"), true)
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::state) fn resolve_draft_project(
+        snap: &sage_domain::project::BootstrapSnapshot,
+        chat_id: &str,
+    ) -> AppResult<String> {
+        snap.projects
+            .iter()
+            .chain(snap.unscoped_chats.iter())
+            .find(|p| p.rail_chats.iter().any(|c| c.id == chat_id))
+            .or(snap.project.as_ref().and_then(|ap| {
+                snap.projects
+                    .iter()
+                    .chain(snap.unscoped_chats.iter())
+                    .find(|p| p.id == ap.id)
+            }))
+            .map(|p| p.id.clone())
+            .or_else(|| snap.project.as_ref().map(|p| p.id.clone()))
+            .ok_or_else(|| {
+                sage_core::error::AppError::InvalidRequest(
+                    "Open a project folder before sending a prompt.".into(),
+                )
+            })
     }
 }

@@ -483,7 +483,7 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
     // P3-11: targeted set_active_tab_id must NEVER delete chat_tabs rows.
     use sage_workbench_store::WorkbenchStore as _;
     let (db_check, rt_check) = state.read_with(vcx, |s, _| {
-        (s.runtime.database().clone(), s.runtime.clone())
+        (s.runtime.engine().database().clone(), s.runtime.clone())
     });
     db_check
         .set_active_tab_id(&proj.id, &chat_id)

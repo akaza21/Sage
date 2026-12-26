@@ -1,0 +1,69 @@
+//! Headless Sage host engine and `HostBackend` implementation shared by local `sage-gpui`
+//! and remote `sage-host`.
+
+pub mod acp_ops;
+pub mod artifact_ops;
+pub mod backend;
+pub mod delegation_ops;
+pub mod git_ops;
+pub mod harness_ops;
+pub mod local_engine;
+pub mod port_probe;
+pub mod project_ops;
+pub mod remote_host_host;
+pub mod resync;
+pub mod terminal_ops;
+pub mod workspace_ops;
+
+mod acp_config;
+mod acp_control;
+mod acp_edits;
+mod acp_fork;
+mod acp_fork_lineage;
+mod acp_permission;
+mod acp_prompts;
+mod acp_send;
+mod acp_session;
+mod acp_session_launch;
+mod acp_turn_access;
+mod dispatch;
+mod dispatch_acp;
+mod dispatch_workspace;
+mod engine_dto_types;
+mod engine_open;
+mod engine_state_types;
+mod event_sink;
+mod git_remotes;
+mod git_wire;
+mod git_worktrees;
+mod harness_catalog_ops;
+mod harness_catalog_wire;
+mod harness_discovery;
+mod local_engine_helpers;
+mod project_ops_extra;
+mod quota_ops;
+mod remote_browser_bridge;
+mod staged_uploads;
+mod terminal_stream;
+mod workspace_extra;
+mod workspace_unsaved;
+
+pub use acp_ops::{
+    ChatTurn, ChildTranscriptRequest, SendPromptRequest, SteerTurnRequest, diff_line,
+};
+pub use acp_prompts::{build_command_prompt, build_goal_command_prompt};
+pub use acp_session::{
+    EffortSelection, FORGETS_EARLIER_MESSAGES, ModelSelection, SaveFirst, SessionReusePlan,
+    plan_session_reuse, same_binding, select_effort_option, select_model_option,
+};
+pub use backend::{HostBackend, HostRunMode, InProcessHostBackend, TerminalStreamEvent};
+pub use dispatch::{current_arch, current_os_kind};
+pub use git_worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
+pub use harness_discovery::{HarnessSignInAction, VerifiedHarnessBinary};
+pub use harness_ops::SlashCommandEntry;
+pub use local_engine::{HostEngineError, LocalHostEngine, Picture};
+pub use remote_host_host::{HeadlessAcpHost, validate_external_url};
+pub use workspace_extra::{FileQuery, ReplaceReport, ReplacedFile, SearchHit, next_file_search};
+pub use workspace_ops::{
+    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, validate_safe_svg_bytes,
+};

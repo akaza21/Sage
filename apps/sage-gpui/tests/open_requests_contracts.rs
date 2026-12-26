@@ -53,7 +53,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, state: &str, at: i64) -> [String; 2] {
     let (session, turn) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     let digest = "a".repeat(64);
-    let mut conn = rt.database().write_connection().unwrap();
+    let mut conn = rt.engine().database().write_connection().unwrap();
     let tx = conn.transaction().unwrap();
     tx.execute(
         "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
@@ -108,7 +108,7 @@ fn seed_item(
     at: i64,
 ) -> String {
     let id = Uuid::new_v4().to_string();
-    let conn = rt.database().write_connection().unwrap();
+    let conn = rt.engine().database().write_connection().unwrap();
     conn.execute(
         "UPDATE acp_session_usage SET item_count=item_count+1 WHERE session_id=?1",
         [session],
@@ -138,7 +138,7 @@ fn seed_item(
 }
 
 fn seed_edit_texts(rt: &BackendRuntime, item: &str, file: &ResourceRef, [old, new]: [&str; 2]) {
-    let connection = rt.database().write_connection().unwrap();
+    let connection = rt.engine().database().write_connection().unwrap();
     connection
         .execute(
             "INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,turn_id,
@@ -180,7 +180,8 @@ fn seed_request_in(
     at: i64,
 ) {
     let request = seed_item(rt, chat, ids, "started", payload, at);
-    rt.database()
+    rt.engine()
+        .database()
         .write_connection()
         .unwrap()
         .execute(
@@ -204,7 +205,8 @@ fn seed_request_in(
 }
 
 fn seed_subagent(rt: &BackendRuntime, project: &str, parent: &str, child: &str) {
-    rt.database()
+    rt.engine()
+        .database()
         .write_connection()
         .unwrap()
         .execute(
@@ -275,6 +277,7 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
     state.update(cx, |s, cx| {
         assert_eq!(listed(s), [&*asks_question, &*other_project, &*child]);
         s.runtime
+            .engine()
             .database()
             .write_connection()
             .unwrap()
@@ -360,6 +363,7 @@ impl NowBench<'_> {
         let chat = self.chats[chat].clone();
         self.state.update(self.cx, |s, cx| {
             s.runtime
+                .engine()
                 .database()
                 .write_connection()
                 .unwrap()
@@ -649,7 +653,7 @@ fn install_every_agent(now: &mut NowBench) {
 }
 
 fn only_chat(rt: &BackendRuntime) -> String {
-    let database = rt.database().connection();
+    let database = rt.engine().database().connection();
     database
         .query_row("SELECT id FROM chats", [], |row| row.get(0))
         .unwrap()
@@ -671,6 +675,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     let old = only_chat(&rt);
     let ids = seed_turn(&rt, &project, &old, "completed", 10);
     let folder: String = rt
+        .engine()
         .database()
         .connection()
         .query_row("SELECT id FROM project_roots", [], |row| row.get(0))
@@ -690,7 +695,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
            client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
          SELECT ?2,project_id,chat_id,session_id,1,2,?2,state,delivery_state,1,13,13,13
          FROM turns WHERE id=?1";
-    let database = rt.database().write_connection().unwrap();
+    let database = rt.engine().database().write_connection().unwrap();
     database.execute(turn, [&ids[1], &second[1]]).unwrap();
     drop(database);
     for (at, turn, payload) in [
@@ -706,7 +711,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     let stored = || -> String {
         let chat = "SELECT (SELECT group_concat(id||payload_json||revision) FROM items
              WHERE chat_id=?1)||projection_revision||'/'||updated_at FROM chats WHERE id=?1";
-        let database = rt.database().connection();
+        let database = rt.engine().database().connection();
         database.query_row(chat, [&old], |row| row.get(0)).unwrap()
     };
     let before = stored();
@@ -820,7 +825,7 @@ fn a_thread_continued_in_surface_carries_an_editable_summary(cx: &mut TestAppCon
     assert_eq!(planning.len(), 2, "the box and the new chat");
 
     let run = |sql| {
-        let database = rt.database().write_connection().unwrap();
+        let database = rt.engine().database().write_connection().unwrap();
         database.execute_batch(sql).unwrap();
     };
     run("CREATE TRIGGER full BEFORE INSERT ON chats BEGIN SELECT RAISE(ABORT, 'full'); END");
@@ -1056,6 +1061,7 @@ fn finished_chat(now: &mut NowBench, answer: &str) -> (String, [String; 2]) {
     let chat = only_chat(&rt);
     let ids = seed_turn(&rt, &project, &chat, "completed", 10);
     let folder: String = rt
+        .engine()
         .database()
         .connection()
         .query_row("SELECT id FROM project_roots", [], |row| row.get(0))
@@ -1193,6 +1199,7 @@ fn the_status_bar_opens_the_chat_that_works_in_the_folder(cx: &mut TestAppContex
 
     let finish = "UPDATE turns SET state='completed',terminal_at=11,updated_at=11 WHERE id=?1";
     let changed = rt
+        .engine()
         .database()
         .write_connection()
         .unwrap()
@@ -1349,7 +1356,7 @@ fn a_pin_waits_for_the_new_first_message_after_a_rewind(cx: &mut TestAppContext)
     let (rt, project) =
         (now.state).read_with(now.cx, |s, _| (s.runtime.clone(), s.projects[0].id.clone()));
     let undone = r#"{"cutAt":null}"#;
-    rt.database()
+    rt.engine().database()
         .write_connection()
         .unwrap()
         .execute(
@@ -1369,7 +1376,8 @@ fn a_pin_waits_for_the_new_first_message_after_a_rewind(cx: &mut TestAppContext)
     });
 
     let next = [ids[0].clone(), Uuid::new_v4().to_string()];
-    rt.database()
+    rt.engine()
+        .database()
         .write_connection()
         .unwrap()
         .execute(
@@ -1490,7 +1498,10 @@ fn unsent_text_on_now_keeps_its_project_and_agent(cx: &mut TestAppContext) {
     assert_eq!(agent(&reopened).as_deref(), Some("antigravity"));
     assert_eq!(reopened.new_thread_target_gone(), None);
 
-    let removed = runtime.database().clean_up(&chosen, CleanupScope::Project);
+    let removed = runtime
+        .engine()
+        .database()
+        .clean_up(&chosen, CleanupScope::Project);
     assert!(removed.unwrap().refusal.is_none());
     now.state.update(now.cx, |s, cx| {
         *s = WorkbenchState::new(runtime.clone());
@@ -1636,6 +1647,7 @@ fn an_answer_is_held_for_undo_and_sent_once(cx: &mut TestAppContext) {
         assert!(s.undo_answer(id, cx).is_none());
         assert!(hold(s, cx));
         s.runtime
+            .engine()
             .database()
             .write_connection()
             .unwrap()
@@ -1664,7 +1676,8 @@ fn instructions_for_a_chat_outside_the_sidebar_keep_its_own_agent(cx: &mut TestA
     let project = rt.create_project(&repo).unwrap().project.unwrap().id;
     let [chat, never_started] = [(); 2].map(|()| rt.create_chat(&project).unwrap());
     seed_turn(&rt, &project, &chat, "running", 1);
-    rt.database()
+    rt.engine()
+        .database()
         .write_connection()
         .unwrap()
         .execute("DELETE FROM chat_tabs", [])
@@ -1706,7 +1719,7 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     let archived_ids = seed_turn(&rt, &project, &archived, "completed", 90);
     let fork_ids = seed_turn(&rt, &project, &fork, "completed", 30);
     let folder: String = {
-        let conn = rt.database().write_connection().unwrap();
+        let conn = rt.engine().database().write_connection().unwrap();
         for (child, parent, [session, turn]) in [
             (&archived, &root, &root_ids),
             (&fork, &archived, &archived_ids),
@@ -1803,7 +1816,8 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
         chat_id: chat.to_owned(),
     };
     let finish = |[_, turn]: &[String; 2], ordinal: i64, started_at: i64| {
-        rt.database()
+        rt.engine()
+            .database()
             .write_connection()
             .unwrap()
             .execute(
@@ -1933,6 +1947,7 @@ impl NotchBench<'_> {
 
     fn end_first_request(&mut self) {
         self.rt
+            .engine()
             .database()
             .write_connection()
             .unwrap()
@@ -2584,7 +2599,7 @@ fn change_settings_file(bench: &NotchBench, sql: &str) -> (BackendRuntime, PathB
     let outside = BackendRuntime::open_in(dir.clone()).expect("open runtime");
     let settings = bench.dirs[0].join("settings.db");
     let attach = format!("ATTACH '{}' AS kept; {sql}", settings.display());
-    let connection = outside.database().write_connection().unwrap();
+    let connection = outside.engine().database().write_connection().unwrap();
     connection.execute_batch(&attach).unwrap();
     drop(connection);
     (outside, dir)
@@ -2615,7 +2630,7 @@ fn a_thread_with_a_message_on_its_way_is_not_archived(cx: &mut TestAppContext) {
     bench.send(0, "ship it");
     let refused = bench.rt.archive_chat(&bench.project, &bench.chats[1]);
     assert!(refused.is_err(), "a side thread is still sending");
-    let connection = outside.database().write_connection().unwrap();
+    let connection = outside.engine().database().write_connection().unwrap();
     connection.execute_batch("ROLLBACK").unwrap();
     drop(connection);
     let _ = std::fs::remove_dir_all(dir);
@@ -2916,7 +2931,7 @@ fn all_finished_threads_can_be_marked_done_and_brought_back(cx: &mut TestAppCont
     assert!(bench.shows(solo), "the rows are filled in again");
 
     let change = |bench: &NotchBench, sql: &str| {
-        let conn = bench.rt.database().write_connection().unwrap();
+        let conn = bench.rt.engine().database().write_connection().unwrap();
         conn.execute(sql, (&bench.chats[0], now_millis())).unwrap();
     };
     change(
@@ -3719,7 +3734,7 @@ fn closing_the_terminal_never_focuses_a_card_that_came_meanwhile(cx: &mut TestAp
     vcx.simulate_keystrokes("enter");
     settle(vcx);
     state.read_with(vcx, |s, _| {
-        s.runtime.terminals().shutdown().unwrap();
+        s.runtime.engine().terminals().shutdown().unwrap();
         assert!(s.toasts.is_empty(), "the new card was answered");
     });
 }
@@ -3838,6 +3853,7 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     let (chat, ids) = finished_chat(&mut now, "Fixed");
     let rt = now.state.read_with(now.cx, |s, _| s.runtime.clone());
     let (payload, root_id): (String, String) = rt
+        .engine()
         .database()
         .connection()
         .query_row(
@@ -3876,7 +3892,7 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     let shown_lines = |now: &mut NowBench| {
         let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());
         let refresh = sage_repo_state::RefreshReason::UserRefresh;
-        let refreshed = rt.repo_state().refresh_and_wait(&project, refresh);
+        let refreshed = rt.engine().repo_state().refresh_and_wait(&project, refresh);
         rt.tokio_handle().block_on(refreshed);
         now.state.update(now.cx, |s, cx| {
             let project_id = Some(project);

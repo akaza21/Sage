@@ -230,3 +230,142 @@ pub fn with_session_owner_guards<C: BrowserSessionContext, P, D>(
     })
     .with_owner_witness(move || context.service().browser_owner_witness_matches(&owner))
 }
+
+impl AcpService {
+    pub fn sync_remote_browser_attach(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+        tab_label: &str,
+        url: &str,
+        tab_revision: u64,
+        user_control: bool,
+    ) -> Result<(), crate::error::BrowserAttachmentError> {
+        if let Some(existing) = self.browser_attachments.resolve(project, chat)
+            && existing.tab_label == tab_label
+        {
+            if existing.url != url || existing.tab_revision != tab_revision {
+                self.browser_attachments
+                    .navigation_settled(tab_label, url, tab_revision);
+            }
+            if user_control != existing.user_controls() {
+                if user_control {
+                    let _ = self.browser_attachments.take_over(tab_label);
+                } else {
+                    let _ = self.browser_attachments.hand_back(tab_label);
+                }
+            }
+            return Ok(());
+        }
+        self.browser_attachments.attach(
+            project.clone(),
+            chat.clone(),
+            tab_label,
+            url,
+            tab_revision,
+        )?;
+        if user_control {
+            let _ = self.browser_attachments.take_over(tab_label);
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors RemoteBrowserTabState lease fields"
+    )]
+    pub fn sync_remote_browser_agent_attach(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+        session_id: &str,
+        tab_label: &str,
+        url: &str,
+        tab_revision: u64,
+        user_control: bool,
+    ) -> Result<(), crate::error::BrowserAttachmentError> {
+        let tab_number = tab_label
+            .strip_prefix("browser-")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        if let Some(existing) = self
+            .browser_attachments
+            .agent_resolve(project, chat, session_id, tab_number)
+            && existing.tab_label == tab_label
+        {
+            if existing.url != url || existing.tab_revision != tab_revision {
+                self.browser_attachments
+                    .navigation_settled(tab_label, url, tab_revision);
+            }
+            if user_control != existing.user_controls() {
+                if user_control {
+                    let _ = self.browser_attachments.take_over(tab_label);
+                } else {
+                    let _ = self.browser_attachments.hand_back(tab_label);
+                }
+            }
+            return Ok(());
+        }
+        self.browser_attachments.attach_agent(
+            project.clone(),
+            chat.clone(),
+            session_id,
+            tab_label,
+            url,
+            tab_revision,
+        )?;
+        if user_control {
+            let _ = self.browser_attachments.take_over(tab_label);
+        }
+        Ok(())
+    }
+
+    pub fn sync_remote_browser_detach(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+        tab_label: &str,
+    ) {
+        let _ = self.browser_attachments.detach(project, chat);
+        self.browser_attachments.revoke_tab(tab_label);
+    }
+
+    pub fn sync_remote_browser_take_over(&self, tab_label: &str) -> bool {
+        self.browser_attachments.take_over(tab_label)
+    }
+
+    pub fn sync_remote_browser_hand_back(&self, tab_label: &str) -> bool {
+        self.browser_attachments.hand_back(tab_label)
+    }
+
+    pub fn sync_remote_browser_closed(&self, tab_label: &str) {
+        self.browser_attachments.revoke_tab(tab_label);
+    }
+
+    pub fn sync_remote_browser_navigated(&self, tab_label: &str, url: &str, tab_revision: u64) {
+        self.browser_attachments
+            .navigation_settled(tab_label, url, tab_revision);
+    }
+
+    pub fn agent_latest_browser_attachment(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+        session_id: &str,
+    ) -> Option<AttachmentLease> {
+        self.browser_attachments
+            .agent_latest(project, chat, session_id)
+    }
+
+    pub fn browser_attachment_for_tab(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+        session_id: &str,
+        tab_number: u64,
+    ) -> Option<AttachmentLease> {
+        self.browser_attachment(project, chat)
+            .filter(|lease| lease.tab_number == tab_number)
+            .or_else(|| self.agent_browser_attachment(project, chat, session_id, tab_number))
+    }
+}

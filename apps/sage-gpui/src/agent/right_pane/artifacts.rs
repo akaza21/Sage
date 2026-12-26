@@ -6,7 +6,6 @@ use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 use sage_acp_store::{ItemContent, TextRole};
 
 use sage_core::time::now_millis;
-use sage_repo_state::RefreshReason;
 
 use crate::agent::chat_pane::annotations::{
     compose_annotations_feedback, stage_annotations_feedback_in_composer,
@@ -16,8 +15,8 @@ use crate::mermaid::{MarkdownSegment, is_supported_mermaid_header, split_mermaid
 
 use super::AgentRightPane;
 use super::artifact_model::{
-    ArtifactOrigin, SaveOutcome, compose_revision_prompt, mermaid_artifact_title, plan_title,
-    suggest_artifact_path_for, validate_relative_artifact_path, write_artifact_file,
+    ArtifactOrigin, compose_revision_prompt, mermaid_artifact_title, plan_title,
+    suggest_artifact_path_for, validate_relative_artifact_path,
 };
 use crate::ui::toast;
 
@@ -344,9 +343,10 @@ impl AgentRightPane {
             .draft_for(&chat_id, &art.id)
             .map(|d| d.edited.clone())
             .unwrap_or(art.markdown);
-        let (project_id, runtime) = {
+        let (host_id, project_id, runtime) = {
             let s = self.state.read(cx);
             (
+                s.active_host_id(),
                 s.active_project.as_ref().map(|p| p.id.clone()),
                 s.runtime.clone(),
             )
@@ -365,18 +365,13 @@ impl AgentRightPane {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    let ws = runtime
-                        .primary_workspace(&project_id)
-                        .map_err(|e| e.to_string())?;
-                    match write_artifact_file(ws.root(), &rel_path, &content, overwrite)? {
-                        SaveOutcome::AlreadyExists => Ok::<_, String>(false),
-                        SaveOutcome::Written => {
-                            runtime
-                                .repo_state()
-                                .refresh(&project_id, RefreshReason::WorkspaceEdit);
-                            Ok(true)
-                        }
-                    }
+                    runtime.save_artifact_file_for_host(
+                        host_id,
+                        &project_id,
+                        &rel_path,
+                        &content,
+                        overwrite,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {

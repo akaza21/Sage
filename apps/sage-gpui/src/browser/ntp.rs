@@ -13,15 +13,22 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_browser::BrowsingHistory;
+use sage_host_protocol::id::HostId;
 
 use crate::loading::{
     DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner_unfocused,
 };
 use crate::theme::SagePalette;
 
-use super::BrowserPane;
-use super::favicons::{hydrate_favicons_from_history, render_site_favicon};
-use super::omnibox::format_display_url;
+use super::{
+    BrowserPane,
+    favicons::render_site_favicon,
+    omnibox::format_display_url,
+    omnibox_rules::{
+        dev_server_empty_message, dev_server_section_title, logical_dev_server_url,
+        remote_omnibox_badge_label,
+    },
+};
 
 pub const MAX_NTP_RECENT_ORIGINS: usize = 8;
 
@@ -38,34 +45,32 @@ pub fn load_recent_origins(history: &BrowsingHistory) -> Vec<RecentOriginEntry> 
     let Ok(hl) = history.highlights(MAX_NTP_RECENT_ORIGINS as u32, 32) else {
         return Vec::new();
     };
-    let mut seen_origins = HashSet::new();
-    let mut out = Vec::with_capacity(MAX_NTP_RECENT_ORIGINS);
-    for visit in hl.recent {
-        let Some(origin_key) = super::omnibox_rules::origin_of_url(&visit.url) else {
-            continue;
-        };
-        if !seen_origins.insert(origin_key.clone()) {
-            continue;
-        }
-        let host = format_display_url(&origin_key, false);
-        let label = visit
-            .title
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| host.clone());
-        out.push(RecentOriginEntry {
-            origin_url: origin_key,
-            label,
-            host,
-        });
-        if out.len() >= MAX_NTP_RECENT_ORIGINS {
-            break;
-        }
-    }
-    out
+    let mut seen = HashSet::new();
+    hl.recent
+        .into_iter()
+        .filter_map(|v| {
+            let origin_url = super::omnibox_rules::origin_of_url(&v.url)?;
+            seen.insert(origin_url.clone()).then(|| {
+                let host = format_display_url(&origin_url, false);
+                let label = v
+                    .title
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| host.clone());
+                RecentOriginEntry {
+                    origin_url,
+                    label,
+                    host,
+                }
+            })
+        })
+        .take(MAX_NTP_RECENT_ORIGINS)
+        .collect()
 }
 
 /// Disposable New Tab Page state owned by `BrowserPane` (`BP-3`).
 pub(super) struct NtpState {
+    pub(super) host_id: HostId,
+    pub(super) host_label: Option<String>,
     pub(super) dev_ports: Vec<u16>,
     pub(super) dev_probe_loaded: bool,
     pub(super) dev_probe_delay: DelayedLoadTracker,
@@ -78,6 +83,8 @@ impl NtpState {
     pub(super) fn new(sandbox: bool) -> Self {
         let cached = super::fetch::cached_dev_servers_snapshot();
         Self {
+            host_id: HostId::Local,
+            host_label: None,
             dev_probe_loaded: sandbox || !cached.is_empty(),
             dev_ports: cached,
             dev_probe_delay: DelayedLoadTracker::default(),
@@ -93,8 +100,27 @@ impl BrowserPane {
         if self.mode.is_artifact_sandbox() {
             return;
         }
-        let history = self.state.read(cx).runtime.browsing_history();
-        let svg = cx.svg_renderer();
+        let s = self.state.read(cx);
+        let (active_host, runtime) = (s.active_host_id(), s.runtime.clone());
+        let tab_iso = self
+            .browser_tab_id
+            .map(super::warm_start::get_tab_isolation);
+        let host_id = tab_iso
+            .as_ref()
+            .filter(|i| i.host_id.is_remote())
+            .map_or(active_host, |i| i.host_id);
+        if self.ntp.host_id != host_id {
+            self.ntp.host_id = host_id;
+            self.ntp.host_label = None;
+            self.ntp.dev_ports = super::fetch::cached_dev_servers_snapshot_for_host(host_id);
+            self.ntp.dev_probe_loaded = !self.ntp.dev_ports.is_empty();
+            if !host_id.is_remote() {
+                self.set_remote_proxy_session(None, None, cx);
+            } else if let Some(tid) = self.browser_tab_id {
+                let agent = tab_iso.as_ref().is_some_and(|i| i.agent_controlled);
+                super::warm_start::set_tab_host_context(tid, host_id, agent);
+            }
+        }
         if force && self.ntp.dev_ports.is_empty() {
             self.ntp.dev_probe_loaded = false;
         }
@@ -103,24 +129,22 @@ impl BrowserPane {
                 .dev_probe_delay
                 .start(cx, |pane| &mut pane.ntp.dev_probe_delay);
         }
+        let svg = cx.svg_renderer();
         self.ntp.refresh_task = Some(cx.spawn(async move |this, cx| {
-            let (ports, recent) = cx
-                .background_executor()
-                .spawn(async move {
-                    hydrate_favicons_from_history(&history, &svg);
-                    let ports = super::fetch::cached_local_dev_servers(
-                        super::fetch::COMMON_DEV_PORTS,
-                        force,
-                    );
-                    let recent = load_recent_origins(&history);
-                    (ports, recent)
-                })
-                .await;
+            let bg = cx.background_executor();
+            let (ports, label, proxy_port, recent) =
+                super::fetch::fetch_ntp_refresh_data(host_id, &runtime, force, svg, bg).await;
             let _ = this.update(cx, |pane, cx| {
                 super::favicons::flush_dropped_favicons(cx);
-                pane.ntp.dev_ports = ports;
-                pane.ntp.dev_probe_loaded = true;
-                pane.ntp.dev_probe_delay.reset();
+                if pane.ntp.host_id == host_id {
+                    pane.ntp.host_label = label;
+                    if let (HostId::Remote(iid), Some(port)) = (host_id, proxy_port) {
+                        pane.set_remote_proxy_session(Some(iid.to_string()), Some(port), cx);
+                    }
+                    pane.ntp.dev_ports = ports;
+                    pane.ntp.dev_probe_loaded = true;
+                    pane.ntp.dev_probe_delay.reset();
+                }
                 pane.ntp.recent_origins = recent;
                 cx.notify();
             });
@@ -128,15 +152,19 @@ impl BrowserPane {
     }
 }
 
+fn sel_div(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    div().id(id).debug_selector(move || id.into())
+}
+
+fn sel_row(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    h_flex().id(id).debug_selector(move || id.into())
+}
+
 pub(super) fn render_ntp(
     pane: &BrowserPane,
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let dev_ports = &pane.ntp.dev_ports;
-    let recent = &pane.ntp.recent_origins;
-    let pinned = &pane.pinned_apps;
-
     let search_box = div()
         .relative()
         .w_full()
@@ -145,14 +173,11 @@ pub(super) fn render_ntp(
             this.on_omnibox_nav_key_down(ev, window, cx);
         }))
         .child(
-            h_flex()
-                .id("browser-ntp-search")
-                .debug_selector(|| "browser-ntp-search".into())
+            sel_row("browser-ntp-search")
                 .w_full()
                 .h(px(38.0))
                 .px(px(12.0))
                 .gap(px(8.0))
-                .items_center()
                 .rounded(px(10.0))
                 .bg(p.composer)
                 .border_1()
@@ -176,122 +201,78 @@ pub(super) fn render_ntp(
             |wrap| wrap.child(super::omnibox::render_ntp_suggestions_overlay(pane, p, cx)),
         );
 
-    let dev_section = v_flex()
-        .id("browser-ntp-dev-section")
-        .debug_selector(|| "browser-ntp-dev-section".into())
-        .w_full()
-        .max_w(px(520.0))
-        .gap(px(6.0))
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .child(section_heading("Running on this machine", p))
-                .child(
-                    Button::new("browser-ntp-refresh-dev")
-                        .debug_selector(|| "browser-ntp-refresh-dev".into())
-                        .xsmall()
-                        .ghost()
-                        .icon(IconName::RefreshCw)
-                        .label("Refresh")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.refresh_ntp_dev_servers(true, cx);
-                        })),
-                ),
-        )
-        .child(if !pane.ntp.dev_probe_loaded && dev_ports.is_empty() {
-            // EE7a (false empty state #3): wait 300 ms before showing skeletons; never show
-            // "No local dev servers detected…" before the first probe finishes.
-            match pane.ntp.dev_probe_delay.phase() {
-                DelayedPhase::Hidden => div()
-                    .id("browser-ntp-dev-pending")
-                    .debug_selector(|| "browser-ntp-dev-pending".into())
-                    .h(px(26.0))
-                    .into_any_element(),
-                DelayedPhase::Active | DelayedPhase::Slow => h_flex()
-                    .id("browser-ntp-dev-skeleton")
-                    .debug_selector(|| "browser-ntp-dev-skeleton".into())
-                    .gap(px(6.0))
-                    .child(render_skeleton(
-                        "ntp-dev-sk-1",
-                        px(96.0),
-                        px(26.0),
-                        px(7.0),
-                        &p,
-                        pane.visible,
-                    ))
-                    .child(render_skeleton(
-                        "ntp-dev-sk-2",
-                        px(110.0),
-                        px(26.0),
-                        px(7.0),
-                        &p,
-                        pane.visible,
-                    ))
-                    .into_any_element(),
-            }
-        } else if dev_ports.is_empty() {
-            div()
-                .id("browser-ntp-dev-empty")
-                .debug_selector(|| "browser-ntp-dev-empty".into())
-                .text_xs()
-                .text_color(p.text_muted)
-                .child("No local dev servers detected on common ports.")
-                .into_any_element()
-        } else {
-            h_flex()
-                .flex_wrap()
+    let mut recent = Vec::with_capacity(pane.ntp.recent_origins.len());
+    for (i, e) in pane.ntp.recent_origins.iter().enumerate() {
+        let id = format!("browser-ntp-recent-{i}");
+        recent.push(ntp_link_row(id, &e.origin_url, &e.label, None, p, cx));
+    }
+    let mut pinned = Vec::with_capacity(pane.pinned_apps.len().min(8));
+    for (i, a) in pane.pinned_apps.iter().take(8).enumerate() {
+        let id = format!("browser-ntp-pin-{i}");
+        let hint = format_display_url(&a.url, false);
+        pinned.push(ntp_link_row(id, &a.url, &a.title, Some(hint), p, cx));
+    }
+    let dev_ports = &pane.ntp.dev_ports;
+    let dev_body = if !pane.ntp.dev_probe_loaded && dev_ports.is_empty() {
+        match pane.ntp.dev_probe_delay.phase() {
+            DelayedPhase::Hidden => sel_div("browser-ntp-dev-pending")
+                .h(px(26.0))
+                .into_any_element(),
+            DelayedPhase::Active | DelayedPhase::Slow => sel_row("browser-ntp-dev-skeleton")
                 .gap(px(6.0))
-                .children(dev_ports.iter().map(|&port| {
-                    let target = format!("http://localhost:{port}");
-                    Button::new(SharedString::from(format!("browser-ntp-dev-{port}")))
-                        .debug_selector(move || format!("browser-ntp-dev-{port}"))
-                        .small()
-                        .secondary()
-                        .icon(IconName::Globe)
-                        .label(format!("localhost:{port}"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.load_url(target.clone(), window, cx);
-                        }))
-                }))
-                .into_any_element()
-        });
-
-    let recent_section = (!recent.is_empty()).then(|| {
-        ntp_section("browser-ntp-recent", "Recent", p).child(
-            h_flex()
-                .flex_wrap()
-                .gap(px(6.0))
-                .children(recent.iter().enumerate().map(|(idx, entry)| {
-                    ntp_link_row(
-                        format!("browser-ntp-recent-{idx}"),
-                        &entry.origin_url,
-                        entry.label.clone(),
-                        None,
-                        true,
-                        p,
-                        cx,
-                    )
-                })),
-        )
-    });
-
-    let pinned_section = (!pinned.is_empty()).then(|| {
-        ntp_section("browser-ntp-pinned", "Pinned apps", p).child(v_flex().gap(px(3.0)).children(
-            pinned.iter().take(8).enumerate().map(|(idx, app)| {
-                ntp_link_row(
-                    format!("browser-ntp-pin-{idx}"),
-                    &app.url,
-                    app.title.clone(),
-                    Some(format_display_url(&app.url, false)),
-                    false,
-                    p,
-                    cx,
+                .children(
+                    [("ntp-dev-sk-1", 96.0), ("ntp-dev-sk-2", 110.0)]
+                        .into_iter()
+                        .map(|(id, w)| {
+                            render_skeleton(id, px(w), px(26.0), px(7.0), &p, pane.visible)
+                        }),
                 )
-            }),
-        ))
-    });
-
+                .into_any_element(),
+        }
+    } else if dev_ports.is_empty() {
+        sel_div("browser-ntp-dev-empty")
+            .text_xs()
+            .text_color(p.text_muted)
+            .child(dev_server_empty_message(pane.ntp.host_id))
+            .into_any_element()
+    } else {
+        let dev_buttons: Vec<_> = dev_ports
+            .iter()
+            .map(|&port| {
+                let target = logical_dev_server_url(port);
+                Button::new(SharedString::from(format!("browser-ntp-dev-{port}")))
+                    .debug_selector(move || format!("browser-ntp-dev-{port}"))
+                    .small()
+                    .secondary()
+                    .icon(IconName::Globe)
+                    .label(format!("localhost:{port}"))
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| this.load_url(target.clone(), w, cx)),
+                    )
+            })
+            .collect();
+        h_flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .children(dev_buttons)
+            .into_any_element()
+    };
+    let refresh = Button::new("browser-ntp-refresh-dev")
+        .debug_selector(|| "browser-ntp-refresh-dev".into())
+        .xsmall()
+        .ghost()
+        .icon(IconName::RefreshCw)
+        .label("Refresh")
+        .on_click(cx.listener(|this, _, _, cx| this.refresh_ntp_dev_servers(true, cx)))
+        .into_any_element();
+    let dev_section = ntp_section(
+        "browser-ntp-dev-section",
+        dev_server_section_title(pane.ntp.host_id, pane.ntp.host_label.as_deref()),
+        remote_omnibox_badge_label(pane.ntp.host_id, pane.ntp.host_label.as_deref()),
+        Some(refresh),
+        p,
+    )
+    .child(dev_body);
     v_flex()
         .id("browser-ntp")
         .debug_selector(|| "browser-ntp".into())
@@ -303,39 +284,81 @@ pub(super) fn render_ntp(
         .justify_center()
         .child(search_box)
         .child(dev_section)
-        .when_some(recent_section, |col, sec| col.child(sec))
-        .when_some(pinned_section, |col, sec| col.child(sec))
+        .when(!recent.is_empty(), |col| {
+            col.child(
+                ntp_section("browser-ntp-recent", "Recent", None, None, p)
+                    .child(h_flex().flex_wrap().gap(px(6.0)).children(recent)),
+            )
+        })
+        .when(!pinned.is_empty(), |col| {
+            col.child(
+                ntp_section("browser-ntp-pinned", "Pinned apps", None, None, p)
+                    .child(v_flex().gap(px(3.0)).children(pinned)),
+            )
+        })
         .into_any_element()
 }
 
-fn ntp_section(id: &'static str, title: &'static str, p: SagePalette) -> gpui::Stateful<gpui::Div> {
+fn ntp_section(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    badge: Option<String>,
+    right: Option<AnyElement>,
+    p: SagePalette,
+) -> gpui::Stateful<gpui::Div> {
+    let label = div()
+        .text_size(px(11.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.text_muted)
+        .child(title.into());
     v_flex()
         .id(id)
         .debug_selector(move || id.into())
         .w_full()
         .max_w(px(520.0))
         .gap(px(6.0))
-        .child(section_heading(title, p))
+        .child(
+            h_flex()
+                .justify_between()
+                .child(h_flex().gap(px(8.0)).child(label).children(badge.map(|b| {
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.5))
+                        .rounded(px(99.0))
+                        .bg(p.accent_surface)
+                        .text_size(px(10.0))
+                        .text_color(p.accent_text)
+                        .child(b)
+                })))
+                .children(right),
+        )
 }
 
 fn ntp_link_row(
     id: String,
     url: &str,
-    label: String,
+    label: &str,
     host_hint: Option<String>,
-    pill: bool,
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> gpui::Stateful<gpui::Div> {
-    let target = url.to_owned();
-    let dbg = id.clone();
+    let (pill, target, dbg, txt) = (
+        host_hint.is_none(),
+        url.to_owned(),
+        id.clone(),
+        label.to_owned(),
+    );
+    let (h, gap, col) = if pill {
+        (30.0, 6.0, p.text_primary)
+    } else {
+        (32.0, 8.0, p.text_body)
+    };
     h_flex()
         .id(SharedString::from(id))
         .debug_selector(move || dbg.clone())
-        .h(px(if pill { 30.0 } else { 32.0 }))
+        .h(px(h))
         .px(px(10.0))
-        .gap(px(if pill { 6.0 } else { 8.0 }))
-        .items_center()
+        .gap(px(gap))
         .rounded(px(8.0))
         .cursor_pointer()
         .hover(|h| h.bg(p.row_hover))
@@ -345,7 +368,7 @@ fn ntp_link_row(
                 .border_1()
                 .border_color(p.hairline)
         })
-        .on_click(cx.listener(move |this, _, window, cx| this.load_url(target.clone(), window, cx)))
+        .on_click(cx.listener(move |this, _, w, cx| this.load_url(target.clone(), w, cx)))
         .child(render_site_favicon(Some(url), 14.0, p.text_muted))
         .child(
             div()
@@ -353,28 +376,17 @@ fn ntp_link_row(
                 .min_w_0()
                 .truncate()
                 .text_size(px(12.0))
-                .text_color(if pill { p.text_primary } else { p.text_body })
-                .child(label),
+                .text_color(col)
+                .child(txt),
         )
-        .when_some(host_hint, |d, hint| {
-            d.child(
-                div()
-                    .max_w(px(160.0))
-                    .truncate()
-                    .text_size(px(11.0))
-                    .text_color(p.text_muted)
-                    .child(hint),
-            )
-        })
-}
-
-fn section_heading(title: &'static str, p: SagePalette) -> AnyElement {
-    div()
-        .text_size(px(11.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_muted)
-        .child(title)
-        .into_any_element()
+        .children(host_hint.map(|hint| {
+            div()
+                .max_w(px(160.0))
+                .truncate()
+                .text_size(px(11.0))
+                .text_color(p.text_muted)
+                .child(hint)
+        }))
 }
 
 /// Renders a browser tab pill's leading icon: ChatGPT-style 16 px ring (full dim track +
@@ -387,23 +399,21 @@ pub(crate) fn render_browser_tab_icon(
     fg: gpui::Hsla,
     p: &SagePalette,
 ) -> AnyElement {
-    if loading {
-        let sel = format!("browser-tab-spin-{tab_id}");
-        return div()
-            .id(SharedString::from(sel.clone()))
-            .debug_selector(move || sel.clone())
-            .size(px(16.0))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(render_spinner_unfocused(
-                SharedString::from(format!("browser-tab-ring-{tab_id}")),
-                SpinnerSize::Md,
-                p.text_primary,
-                visible,
-            ))
-            .into_any_element();
+    if !loading {
+        return render_site_favicon(url, 15.0, fg);
     }
-    render_site_favicon(url, 15.0, fg)
+    let sel = format!("browser-tab-spin-{tab_id}");
+    h_flex()
+        .id(SharedString::from(sel.clone()))
+        .debug_selector(move || sel.clone())
+        .size(px(16.0))
+        .flex_shrink_0()
+        .justify_center()
+        .child(render_spinner_unfocused(
+            SharedString::from(format!("browser-tab-ring-{tab_id}")),
+            SpinnerSize::Md,
+            p.text_primary,
+            visible,
+        ))
+        .into_any_element()
 }

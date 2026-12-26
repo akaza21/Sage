@@ -16,7 +16,6 @@ use crate::native_dialog::{FileFilter, pick_single_file};
 use crate::shell::DismissOverlay;
 use crate::state::MAX_ATTACHMENTS;
 use crate::ui::toast;
-use sage_workbench_store::ProjectRegistryStore as _;
 
 impl ComposerView {
     pub(super) fn toggle_plan_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -35,10 +34,10 @@ impl ComposerView {
         self.close_popover(window, cx);
         let (chat_key, attach_id, initial_dir) = self.state.update(cx, |s, _| {
             let key = slot_chat_key(s, self.slot);
-            let dir = slot_project(s, self.slot)
-                .and_then(|project| s.runtime.database().root_records(&project.id).ok())
-                .and_then(|roots| roots.into_iter().next())
-                .map(|r| r.absolute_path);
+            let dir = slot_project(s, self.slot).and_then(|project| {
+                s.runtime
+                    .project_root_display_dir(s.active_host_id(), &project.id)
+            });
             (key, s.next_attachment_id(), dir)
         });
         prompt_and_load_attachment(

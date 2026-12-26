@@ -204,8 +204,9 @@ impl WorkbenchState {
 
     pub(super) fn send_when_marked(&mut self, request: SendPromptRequest) {
         self.queue_unsent_changes();
+        let host_id = self.host_id_for_chat(&request.chat_id);
         self.runtime
-            .send_prompt_async(request, self.write_waiting());
+            .send_prompt_for_host(host_id, request, self.write_waiting());
     }
 
     fn saved_chat(&self, chat_key: &str) -> String {

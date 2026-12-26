@@ -152,7 +152,7 @@ impl Bench<'_> {
     }
 
     fn seed_chats(&mut self, project_id: &str, prefix: &str, count: i64) {
-        let conn = self.rt.database().write_connection().unwrap();
+        let conn = self.rt.engine().database().write_connection().unwrap();
         for sql in [
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?3)
              INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at)
@@ -619,6 +619,7 @@ fn escape_after_deleting_old_chats_never_opens_a_deleted_chat(cx: &mut TestAppCo
     let mut bench = open_bench(cx);
     bench
         .rt
+        .engine()
         .database()
         .connection()
         .execute("UPDATE chats SET updated_at = 1", [])
@@ -740,7 +741,7 @@ fn threads_shows_subagents_and_moves_done_threads_away(cx: &mut TestAppContext) 
     let project_id = bench.project_id.clone();
     let [gone, below, parent, agent] = [(); 4].map(|()| bench.rt.create_chat(&project_id).unwrap());
     {
-        let conn = bench.rt.database().write_connection().unwrap();
+        let conn = bench.rt.engine().database().write_connection().unwrap();
         for (at, chat) in [(1, &gone), (2, &below), (3, &parent)] {
             conn.execute(
                 "UPDATE chats SET title='Thread '||?1,updated_at=?1 WHERE id=?2",
@@ -897,7 +898,7 @@ fn threads_can_show_pull_requests_only_and_sort_by_date_created(cx: &mut TestApp
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
     bench.seed_chats(&project_id, "t", 3);
-    let conn = bench.rt.database().write_connection().unwrap();
+    let conn = bench.rt.engine().database().write_connection().unwrap();
     let newest = "UPDATE chats SET updated_at=9 WHERE id='t-1'";
     conn.execute(newest, []).unwrap();
     drop(conn);
@@ -1225,6 +1226,7 @@ fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
             name: "p/[1 s".into(),
             status: "All".into(),
             project: None,
+            host_filter: None,
             query: "pear".into(),
             layout: "By project".into(),
             has_pull_request: false,
@@ -1375,7 +1377,7 @@ fn row_detail_switches_change_threads_and_peek_after_a_restart(cx: &mut TestAppC
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
     bench.seed_chats(&project_id, "t", 2);
-    let conn = bench.rt.database().write_connection().unwrap();
+    let conn = bench.rt.engine().database().write_connection().unwrap();
     conn.execute_batch(
         "PRAGMA foreign_keys=OFF;
          INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
@@ -1432,7 +1434,7 @@ fn turns_of_hidden_chats_notify_and_the_outline_and_preview_can_be_off(cx: &mut 
     let project_id = bench.project_id.clone();
     bench.seed_chats(&project_id, "t", 2);
     let finish = |bench: &mut Bench<'_>, chat_id: &str, turns: std::ops::RangeInclusive<u32>| {
-        let conn = bench.rt.database().write_connection().unwrap();
+        let conn = bench.rt.engine().database().write_connection().unwrap();
         conn.execute_batch(&format!(
             "PRAGMA foreign_keys=OFF;
              INSERT OR IGNORE INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,
@@ -1569,6 +1571,7 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
     bench.seed_chats(&project_id, "t", 5);
     bench
         .rt
+        .engine()
         .database()
         .write_connection()
         .unwrap()
@@ -1695,7 +1698,7 @@ fn new_side_threads_stay_in_their_thread_after_a_restart(cx: &mut TestAppContext
         .rt
         .rename_chat(&project_id, &opened[0], "Offline access");
     renamed.unwrap();
-    bench.rt.database().purge_side_chats().unwrap();
+    bench.rt.engine().database().purge_side_chats().unwrap();
     bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
     bench.chat_changed(&project_id, "t-1");
     assert_eq!(side_threads(&mut bench), opened);
@@ -1814,7 +1817,11 @@ fn new_chat_leaves_an_empty_side_thread_alone(cx: &mut TestAppContext) {
 fn leaving_a_project_that_cannot_be_read_keeps_its_chats(cx: &mut TestAppContext) {
     let bench = open_bench(cx);
     let chats = || {
-        let layout = bench.rt.database().project_layout(&bench.project_id);
+        let layout = bench
+            .rt
+            .engine()
+            .database()
+            .project_layout(&bench.project_id);
         layout.unwrap().tabs.len()
     };
     let opened = chats();
@@ -1822,7 +1829,7 @@ fn leaving_a_project_that_cannot_be_read_keeps_its_chats(cx: &mut TestAppContext
     std::fs::create_dir_all(&other).unwrap();
     let other = bench.rt.create_project(&other).unwrap().project.unwrap();
     bench.rt.switch_project(&bench.project_id).unwrap();
-    let connection = bench.rt.database().write_connection().unwrap();
+    let connection = bench.rt.engine().database().write_connection().unwrap();
     connection
         .execute_batch(
             "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
@@ -1863,7 +1870,7 @@ fn archive_undo_restore_and_delete_take_the_whole_thread(cx: &mut TestAppContext
     bench.seed_chats(&project_id, "t", 3);
     let create = || bench.rt.create_side_thread(&project_id, "t-1").unwrap();
     let [kept, archived_before] = [create(), create()];
-    let connection = bench.rt.database().write_connection().unwrap();
+    let connection = bench.rt.engine().database().write_connection().unwrap();
     let fork = format!(
         "INSERT INTO chat_lineage VALUES('{project_id}','t-2','{project_id}','t-1','s','t',
            'nativeFork',NULL,1);"
@@ -1924,7 +1931,7 @@ fn archive_undo_restore_and_delete_take_the_whole_thread(cx: &mut TestAppContext
     bench.rt.archive_chat(&project_id, "t-1").unwrap();
     let left = |bench: &Bench<'_>| {
         ["t-1", "t-2", &kept, &archived_before, "t-3"]
-            .map(|id| sage_acp_store::chat_exists(bench.rt.database(), id).unwrap())
+            .map(|id| sage_acp_store::chat_exists(bench.rt.engine().database(), id).unwrap())
     };
     let refused = bench.rt.delete_archived_chat(&project_id, "t-1");
     assert!(refused.is_err(), "its fork was archived by itself");

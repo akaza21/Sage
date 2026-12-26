@@ -13,8 +13,8 @@ use sage_workbench_store::{
 
 use super::nav::{ALL_SECTIONS, SettingsSection, section_matches_query};
 use super::{
-    SettingsView, browser, chats_page, data_page, harnesses, passwords, resources, sections,
-    surface_page, voice,
+    SettingsView, browser, chats_page, data_page, harnesses, passwords, remote_hosts, resources,
+    sections, surface_page, voice,
 };
 use crate::runtime::ExternalVaultProvider;
 use crate::state::WorkbenchState;
@@ -29,6 +29,7 @@ pub(super) fn render_section_body(
     match display_section {
         Some(SettingsSection::Appearance) => sections::render_appearance(view, palette, cx),
         Some(SettingsSection::Surface) => surface_page::render_surface(view, palette, cx),
+        Some(SettingsSection::RemoteHosts) => remote_hosts::render_remote_hosts(view, palette, cx),
         Some(SettingsSection::Editor) => view.editor_options.clone().into_any_element(),
         Some(SettingsSection::Shortcuts) => view.shortcuts.clone().into_any_element(),
         Some(SettingsSection::Harnesses) => harnesses::render_harnesses(view, palette, cx),

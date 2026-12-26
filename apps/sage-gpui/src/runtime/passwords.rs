@@ -62,11 +62,8 @@ impl BackendRuntime {
             .vault_provider
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = provider;
-        std::fs::write(
-            self.inner.profile_dir.join(VAULT_PROVIDER_FILE),
-            provider.id(),
-        )
-        .map_err(|err| format!("Failed to save password provider preference: {err}"))
+        std::fs::write(self.profile_dir().join(VAULT_PROVIDER_FILE), provider.id())
+            .map_err(|err| format!("Failed to save password provider preference: {err}"))
     }
 
     fn local_credentials_for_exact_origin(

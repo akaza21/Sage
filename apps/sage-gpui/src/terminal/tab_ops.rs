@@ -3,16 +3,17 @@
 use std::path::Path;
 
 use alacritty_terminal::grid::Scroll;
-use gpui::{Action, ClickEvent, Context, Window};
-use sage_acp_protocol::contract::SageProjectId;
+use gpui::{Action, ClickEvent, Context, Entity, Window};
 use sage_core::win32_path::simplified;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_host_protocol::id::{HostId, HostScoped};
 
 use crate::runtime::BackendRuntime;
-use crate::state::RightPaneLens;
+use crate::state::{RightPaneLens, WorkbenchState};
 
 use super::TerminalDock;
 use super::header_menu::HeaderMenu;
+use super::is_terminal_visible_in_ui;
 use super::registry::TerminalCapacityError;
 use crate::ui::toast;
 
@@ -28,6 +29,94 @@ pub enum TerminalCommand {
 }
 
 impl TerminalDock {
+    pub(super) fn sync_from_workbench_state(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<Self>,
+    ) {
+        let (visible, has_pending_cmd, active_host, active_pid, active_roots, live_ids, runtime) = {
+            let s = state.read(cx);
+            let ap = s.active_project.as_ref().filter(|p| !p.roots.is_empty());
+            let pid = ap.map(|p| p.id.clone());
+            let roots = ap.map(|p| p.roots.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+            let mut live: Vec<String> = s.all_chat_containers().map(|p| p.id.clone()).collect();
+            if let Some(ref p) = pid {
+                live.push(p.clone());
+            }
+            (
+                is_terminal_visible_in_ui(s),
+                s.pending_terminal_command.is_some(),
+                s.active_host_id(),
+                pid,
+                roots,
+                live,
+                s.runtime.clone(),
+            )
+        };
+        let project_switched = self
+            .project_authority
+            .sync_host_project(active_host, active_pid.as_deref())
+            .is_some();
+        if project_switched {
+            self.pending_focus = false;
+            self.status = None;
+            self.header_menu = None;
+            self.context_menu_pos = None;
+            self.pending_paste = None;
+        }
+        if let (Some(pid), Some(roots)) = (active_pid.as_deref(), active_roots) {
+            let key = HostScoped::new(active_host, pid.to_owned());
+            if self
+                .known_project_roots
+                .get(&key)
+                .is_some_and(|p| p != &roots)
+            {
+                let _ = self.project_authority.reload_host_project(active_host, pid);
+                self.reap_project_sessions(active_host, pid, &runtime);
+            }
+            self.known_project_roots.insert(key, roots);
+        }
+        for removed in self
+            .project_authority
+            .reconcile_live_host_projects(active_host, &live_ids)
+        {
+            self.auto_started_projects
+                .remove(&HostScoped::new(active_host, removed.as_str().to_owned()));
+            self.reap_project_sessions(active_host, removed.as_str(), &runtime);
+        }
+        if has_pending_cmd
+            && let Some(pending) = state.update(cx, |s, _| s.pending_terminal_command.take())
+        {
+            self.run_command(pending.command, cx);
+        }
+        let mode = state.read(cx).window_mode;
+        let is_agent = mode == WorkbenchWindowMode::Agent;
+        if mode != WorkbenchWindowMode::Editor && self.last_mode == WorkbenchWindowMode::Editor {
+            self.leave_editor_mode(visible);
+        }
+        self.last_mode = mode;
+        if visible && (!self.was_visible || project_switched) {
+            let focus_after = !project_switched && !self.output_on_top();
+            if active_pid.is_some() || !is_agent {
+                self.auto_start_session_for_active_project(focus_after, cx);
+            }
+            if focus_after {
+                self.pending_focus = true;
+            }
+        }
+        if !visible || is_agent {
+            self.output_feed = None;
+        }
+        if !visible && self.was_visible {
+            self.pending_focus = false;
+            self.context_menu_pos = None;
+            self.header_menu = None;
+            self.pending_paste = None;
+            self.find_matches.clear();
+        }
+        self.was_visible = visible;
+        cx.notify();
+    }
     pub(crate) fn run_terminal_command(
         &mut self,
         command: &TerminalCommand,
@@ -80,8 +169,8 @@ impl TerminalDock {
         focus_after: bool,
         cx: &mut Context<Self>,
     ) {
-        let active_key = self.active_project_key();
-        if !self.auto_started_projects.insert(active_key) {
+        let scoped_key = self.project_authority.active_scope_key();
+        if !self.auto_started_projects.insert(scoped_key) {
             return;
         }
         self.ensure_session_for_active_project(focus_after, false, cx);
@@ -93,17 +182,23 @@ impl TerminalDock {
         allow_cap_menu: bool,
         cx: &mut Context<Self>,
     ) {
+        let host_id = self.active_host_id();
         let active_key = self.active_project_key();
-        if self.registry.project_count(&active_key) == 0 {
-            if self.registry.can_spawn_for(&active_key) == Err(TerminalCapacityError::GlobalLimit) {
-                self.reap_oldest_exited_background_session(&active_key);
+        if self.registry.project_count_for_host(host_id, &active_key) == 0 {
+            if self.registry.can_spawn_for_host(host_id, &active_key)
+                == Err(TerminalCapacityError::GlobalLimit)
+            {
+                self.reap_oldest_exited_background_session(host_id, &active_key);
             }
-            match self.registry.can_spawn_for(&active_key) {
+            match self.registry.can_spawn_for_host(host_id, &active_key) {
                 Ok(()) => self.spawn_session(None, focus_after, cx),
                 Err(cap) => {
                     if allow_cap_menu
                         && cap == TerminalCapacityError::GlobalLimit
-                        && !self.registry.other_project_tabs(&active_key).is_empty()
+                        && !self
+                            .registry
+                            .other_project_tabs_for_host(host_id, &active_key)
+                            .is_empty()
                     {
                         self.header_menu = Some(HeaderMenu::OtherProjects);
                     }
@@ -114,15 +209,19 @@ impl TerminalDock {
     }
 
     pub(crate) fn open_or_spawn_tab(&mut self, spawn_new: bool, cx: &mut Context<Self>) {
+        let host_id = self.active_host_id();
         let active_key = self.active_project_key();
-        if self.registry.project_count(&active_key) == 0 || spawn_new {
-            if self.registry.can_spawn_for(&active_key).is_ok()
-                || self.reap_oldest_exited_background_session(&active_key)
+        if self.registry.project_count_for_host(host_id, &active_key) == 0 || spawn_new {
+            if self
+                .registry
+                .can_spawn_for_host(host_id, &active_key)
+                .is_ok()
+                || self.reap_oldest_exited_background_session(host_id, &active_key)
             {
                 self.spawn_session(None, true, cx);
                 return;
             }
-            if self.registry.project_count(&active_key) == 0 {
+            if self.registry.project_count_for_host(host_id, &active_key) == 0 {
                 self.ensure_session_for_active_project(true, true, cx);
                 return;
             }
@@ -150,8 +249,12 @@ impl TerminalDock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let host_id = self.active_host_id();
         let project_key = self.active_project_key();
-        if self.registry.select_tab(&project_key, tab_id) {
+        if self
+            .registry
+            .select_tab_for_host(host_id, &project_key, tab_id)
+        {
             self.header_menu = None;
             self.context_menu_pos = None;
             self.pending_paste = None;
@@ -167,14 +270,19 @@ impl TerminalDock {
         if let Some(tab) = self.sessions.remove(&tab_id) {
             tab.pty.close();
         }
+        let host_id = self.active_host_id();
         let active_key = self.active_project_key();
-        if self.registry.other_project_tabs(&active_key).is_empty() {
+        if self
+            .registry
+            .other_project_tabs_for_host(host_id, &active_key)
+            .is_empty()
+        {
             self.header_menu = None;
         }
         self.context_menu_pos = None;
         self.pending_paste = None;
         self.status = None;
-        if self.registry.project_count(&active_key) == 0 {
+        if self.registry.project_count_for_host(host_id, &active_key) == 0 {
             self.state.update(cx, |s, cx| {
                 if s.window_mode == WorkbenchWindowMode::Agent {
                     if s.right_pane_tabs.contains(&RightPaneLens::Terminal)
@@ -192,8 +300,11 @@ impl TerminalDock {
     }
 
     pub(super) fn close_all_other_project_tabs(&mut self, cx: &mut Context<Self>) {
+        let host_id = self.active_host_id();
         let active_key = self.active_project_key();
-        let others = self.registry.other_project_tabs(&active_key);
+        let others = self
+            .registry
+            .other_project_tabs_for_host(host_id, &active_key);
         for (tab_id, _, _, _) in others {
             if self.registry.close_tab(tab_id).is_some()
                 && let Some(tab) = self.sessions.remove(&tab_id)
@@ -206,8 +317,15 @@ impl TerminalDock {
         cx.notify();
     }
 
-    pub(super) fn reap_oldest_exited_background_session(&mut self, active_key: &str) -> bool {
-        let Some(tab_id) = self.registry.reap_oldest_exited_background(active_key) else {
+    pub(super) fn reap_oldest_exited_background_session(
+        &mut self,
+        host_id: HostId,
+        active_key: &str,
+    ) -> bool {
+        let Some(tab_id) = self
+            .registry
+            .reap_oldest_exited_background_for_host(host_id, active_key)
+        else {
             return false;
         };
         if let Some(tab) = self.sessions.remove(&tab_id) {
@@ -216,16 +334,20 @@ impl TerminalDock {
         true
     }
 
-    pub(super) fn reap_project_sessions(&mut self, project_id: &str, runtime: &BackendRuntime) {
-        for tab_id in self.registry.reap_project(project_id) {
+    pub(super) fn reap_project_sessions(
+        &mut self,
+        host_id: HostId,
+        project_id: &str,
+        runtime: &BackendRuntime,
+    ) {
+        for tab_id in self.registry.reap_project_for_host(host_id, project_id) {
             if let Some(tab) = self.sessions.remove(&tab_id) {
                 tab.pty.close();
             }
         }
-        self.known_project_roots.remove(project_id);
-        if let Ok(pid) = SageProjectId::parse(project_id.to_owned()) {
-            let _ = runtime.terminals().close_project(&pid);
-        }
+        self.known_project_roots
+            .remove(&HostScoped::new(host_id, project_id.to_owned()));
+        runtime.close_terminal_project(host_id, project_id);
     }
 
     pub(crate) fn is_in_folder(&self, folder: &Path, project_ids: &[String]) -> bool {
@@ -233,15 +355,20 @@ impl TerminalDock {
         let mut tabs = self.sessions.values();
         project_ids
             .iter()
-            .any(|id| self.registry.project_count(id) > 0)
+            .any(|id| self.registry.project_count_for_host(HostId::Local, id) > 0)
             || tabs.any(|tab| {
-                let shell_folder = tab.cwd.as_deref().filter(|_| !tab.ended);
-                shell_folder.is_some_and(|shell| simplified(shell).starts_with(&folder))
+                let shell_folder = tab
+                    .cwd
+                    .as_ref()
+                    .filter(|_| !tab.ended && tab.host_id.is_local());
+                shell_folder
+                    .is_some_and(|shell| simplified(Path::new(shell.as_str())).starts_with(&folder))
             })
     }
 
     pub(crate) fn active_tab_id(&self) -> Option<usize> {
-        self.registry.active_tab_id(&self.active_project_key())
+        self.registry
+            .active_tab_id_for_host(self.active_host_id(), &self.active_project_key())
     }
 
     pub(crate) fn clear_active(&mut self, cx: &mut Context<Self>) {

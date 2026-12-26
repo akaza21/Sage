@@ -181,6 +181,7 @@ fn multi_root_commit_targets_root_two_and_search_respects_gitignore() {
         .tokio_handle()
         .block_on(
             runtime
+                .engine()
                 .repo_state()
                 .refresh_and_wait(&project.id, sage_repo_state::RefreshReason::UserRefresh),
         )

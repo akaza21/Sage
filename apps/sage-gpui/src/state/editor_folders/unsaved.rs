@@ -3,7 +3,6 @@ use std::collections::HashSet;
 use gpui::Context;
 use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::EditorBufferStore as _;
 
 use crate::state::{EditorTab, WorkbenchState};
 
@@ -70,7 +69,9 @@ impl WorkbenchState {
         if in_a_tab.is_some() {
             return Ok(in_a_tab);
         }
-        let mut stored = self.runtime.database().unsaved_editor_files(project_id)?;
+        let mut stored = self
+            .runtime
+            .unsaved_editor_files(self.active_host_id(), project_id)?;
         Ok(stored.pop())
     }
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gpui::{Context, ListAlignment, ListOffset, ListState, Pixels, SharedString, point, px};
 use gpui_component::VirtualListScrollHandle;
+use sage_host_protocol::id::HostId;
 
 use super::ThreadsPage;
 use super::filter::{ProjectFilter, ThreadFilter};
@@ -24,15 +25,17 @@ pub(super) enum Grouping {
     #[default]
     Status,
     Project,
+    Host,
 }
 
 impl Grouping {
-    pub(super) const EACH: [Self; 2] = [Self::Status, Self::Project];
+    pub(super) const EACH: [Self; 3] = [Self::Status, Self::Project, Self::Host];
 
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Status => "By status",
             Self::Project => "By project",
+            Self::Host => "By host",
         }
     }
 
@@ -46,6 +49,7 @@ enum LaneKey {
     Status(ThreadFilter),
     NotStarted,
     Project(ProjectFilter),
+    Host(HostId),
 }
 
 impl LaneKey {
@@ -53,13 +57,14 @@ impl LaneKey {
         match self {
             Self::Status(filter) => filter.shows(status),
             Self::NotStarted => status.is_none(),
-            Self::Project(_) => false,
+            Self::Project(_) | Self::Host(_) => false,
         }
     }
 
     fn holds(&self, thread: &TableThread) -> bool {
         match self {
             Self::Project(project) => project.shows(&thread.row.thread),
+            Self::Host(host_id) => thread.row.host_id == *host_id,
             _ => self.takes(thread.status),
         }
     }
@@ -68,6 +73,7 @@ impl LaneKey {
 struct Lane {
     key: LaneKey,
     title: SharedString,
+    offline_cached: bool,
     threads: Vec<usize>,
     ids: Vec<String>,
     cards: ListState,
@@ -205,6 +211,13 @@ impl Board {
                 .map(|(project, _)| LaneKey::Project(project.clone()))
                 .collect();
         }
+        if self.grouping == Grouping::Host {
+            return table
+                .hosts
+                .iter()
+                .map(|(host_id, _, _)| LaneKey::Host(*host_id))
+                .collect();
+        }
         if !matches!(filter, Open | All) {
             return vec![LaneKey::Status(filter)];
         }
@@ -242,14 +255,24 @@ impl ThreadsPage {
                 let cards = ListState::new(ids.len(), ListAlignment::Top, px(USUAL_CARD_PX));
                 (cards, px(0.0))
             };
-            let title = match &key {
-                LaneKey::Status(filter) => filter.label().into(),
-                LaneKey::NotStarted => "Not started".into(),
-                LaneKey::Project(project) => self.table.project_name(project),
+            let (title, offline_cached) = match &key {
+                LaneKey::Status(filter) => (filter.label().into(), false),
+                LaneKey::NotStarted => ("Not started".into(), false),
+                LaneKey::Project(project) => (self.table.project_name(project), false),
+                LaneKey::Host(host_id) => {
+                    let connected = self
+                        .table
+                        .hosts
+                        .iter()
+                        .find(|(id, _, _)| id == host_id)
+                        .is_none_or(|(_, _, conn)| *conn);
+                    (self.table.host_display_name(host_id), !connected)
+                }
             };
             self.board.lanes.push(Lane {
                 key,
                 title,
+                offline_cached,
                 threads,
                 ids,
                 cards,

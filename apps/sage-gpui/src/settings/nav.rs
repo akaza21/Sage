@@ -30,9 +30,10 @@ impl SettingsGroup {
     }
 }
 
-pub(super) const ALL_SECTIONS: [SettingsSection; 11] = [
+pub(super) const ALL_SECTIONS: [SettingsSection; 12] = [
     SettingsSection::Appearance,
     SettingsSection::Surface,
+    SettingsSection::RemoteHosts,
     SettingsSection::Shortcuts,
     SettingsSection::Resources,
     SettingsSection::Data,
@@ -48,6 +49,7 @@ pub(super) const fn section_group(section: SettingsSection) -> SettingsGroup {
     match section {
         SettingsSection::Appearance
         | SettingsSection::Surface
+        | SettingsSection::RemoteHosts
         | SettingsSection::Shortcuts
         | SettingsSection::Resources
         | SettingsSection::Data => SettingsGroup::General,
@@ -64,6 +66,7 @@ pub(super) const fn section_id(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Appearance => "settings-nav-appearance",
         SettingsSection::Surface => "settings-nav-surface",
+        SettingsSection::RemoteHosts => "settings-nav-remote-hosts",
         SettingsSection::Editor => "settings-nav-editor",
         SettingsSection::Shortcuts => "settings-nav-shortcuts",
         SettingsSection::Harnesses => "settings-nav-harnesses",
@@ -80,6 +83,7 @@ pub(super) const fn section_label(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Appearance => "Appearance",
         SettingsSection::Surface => "Surface",
+        SettingsSection::RemoteHosts => "Remote Hosts",
         SettingsSection::Editor => "Editor",
         SettingsSection::Shortcuts => "Keyboard Shortcuts",
         SettingsSection::Harnesses => "Harnesses",
@@ -95,6 +99,7 @@ pub(super) const fn section_label(section: SettingsSection) -> &'static str {
 fn section_icon(section: SettingsSection) -> Icon {
     let icon = match section {
         SettingsSection::Surface => return Icon::new(AssetIcon::House),
+        SettingsSection::RemoteHosts => IconName::Globe,
         SettingsSection::Appearance => IconName::Palette,
         SettingsSection::Editor => IconName::File,
         SettingsSection::Shortcuts => IconName::SquareTerminal,
@@ -118,6 +123,9 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
         }
         SettingsSection::Surface => {
             "surface sidebar labels names usage rings limits now recent results since you left new thread notifications notice request needs you"
+        }
+        SettingsSection::RemoteHosts => {
+            "remote hosts ssh tailscale daemon server connect import route pairing"
         }
         SettingsSection::Editor => {
             "editor font size family line height tab spaces word wrap line numbers indent guides \

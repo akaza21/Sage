@@ -1,0 +1,252 @@
+//! Multiplexed `RemoteHostSession` implementing `HostBackend`.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use sage_host_protocol::event::SequencedHostEvent;
+use sage_host_protocol::frame::{HostCapabilities, MAX_IN_FLIGHT_RPCS, RpcLane, WireFrame};
+use sage_host_protocol::id::{HostId, HostInstanceId};
+use sage_host_protocol::route::HostConnectionState;
+use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
+use sage_host_runtime::backend::{HostBackend, HostBackendFuture, TerminalStreamEvent};
+use tokio::sync::{broadcast, oneshot};
+
+use crate::TransportError;
+use crate::session_driver::{activate_connection_channels, perform_handshake, run_session_loop};
+use crate::session_wire::{
+    MuxInner, TERMINAL_BROADCAST_CAP, TransportConnector, lane_for_request, shared_default_cohort,
+};
+
+pub use crate::session_wire::SessionConfig;
+
+pub struct RemoteHostSession {
+    inner: Arc<MuxInner>,
+    driver_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl RemoteHostSession {
+    pub async fn connect_once(
+        connector: Arc<dyn TransportConnector>,
+        config: SessionConfig,
+    ) -> Result<Arc<Self>, TransportError> {
+        let stream = connector.connect().await?;
+        let inner = MuxInner::new(config.expected_host_id, HostConnectionState::Authenticating);
+        let cohort = config
+            .ping_cohort
+            .clone()
+            .unwrap_or_else(shared_default_cohort);
+        let first_conn = perform_handshake(&inner, &config, stream).await?;
+        let first_channels = activate_connection_channels(&inner, &first_conn);
+        let session = Arc::new(Self {
+            inner: Arc::clone(&inner),
+            driver_handle: Mutex::new(None),
+        });
+        let task = tokio::spawn(run_session_loop(
+            Arc::clone(&inner),
+            connector,
+            config,
+            cohort,
+            Some((first_conn, first_channels)),
+        ));
+        *session
+            .driver_handle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(task);
+        Ok(session)
+    }
+
+    pub fn start_reconnecting(
+        connector: Arc<dyn TransportConnector>,
+        config: SessionConfig,
+    ) -> Arc<Self> {
+        let inner = MuxInner::new(config.expected_host_id, HostConnectionState::Disconnected);
+        let cohort = config
+            .ping_cohort
+            .clone()
+            .unwrap_or_else(shared_default_cohort);
+        let session = Arc::new(Self {
+            inner: Arc::clone(&inner),
+            driver_handle: Mutex::new(None),
+        });
+        let task = tokio::spawn(run_session_loop(
+            Arc::clone(&inner),
+            connector,
+            config,
+            cohort,
+            None,
+        ));
+        *session
+            .driver_handle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(task);
+        session
+    }
+
+    pub fn connection_state(&self) -> HostConnectionState {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn capabilities(&self) -> HostCapabilities {
+        *self
+            .inner
+            .capabilities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn daemon_owned_by_us(&self) -> bool {
+        self.inner.daemon_owned_by_us.load(Ordering::Acquire)
+    }
+
+    pub fn notify_system_wake(&self) {
+        self.inner.wake_notify.notify_one();
+        self.inner.reconnect_now.notify_waiters();
+    }
+
+    pub fn shutdown(&self) {
+        self.inner.closed.store(true, Ordering::Release);
+        self.inner.reconnect_now.notify_waiters();
+        if let Some(h) = self
+            .driver_handle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            h.abort();
+        }
+        *self
+            .inner
+            .senders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        self.inner.fail_all_in_flight(&HostRpcError::Disconnected {
+            message: "session shut down".into(),
+        });
+    }
+}
+
+impl Drop for RemoteHostSession {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl HostBackend for RemoteHostSession {
+    fn host_id(&self) -> HostId {
+        HostId::Remote(self.host_instance_id())
+    }
+
+    fn host_instance_id(&self) -> HostInstanceId {
+        *self
+            .inner
+            .host_instance_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<SequencedHostEvent> {
+        self.inner.events.subscribe()
+    }
+
+    fn call<'a>(
+        &'a self,
+        _client_id: &'a str,
+        req: HostRequest,
+    ) -> HostBackendFuture<'a, Result<HostResponse, HostRpcError>> {
+        Box::pin(async move {
+            let senders = self
+                .inner
+                .senders
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .map(|s| (s.control_tx.clone(), s.reply_tx.clone(), s.data_tx.clone()));
+            let Some((control_tx, reply_tx, data_tx)) = senders else {
+                return Err(HostRpcError::Disconnected {
+                    message: "remote host not connected".into(),
+                });
+            };
+            let req_id = self.inner.next_req_id.fetch_add(1, Ordering::Relaxed);
+            let (tx, rx) = oneshot::channel();
+            {
+                let mut map = self
+                    .inner
+                    .in_flight
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if map.len() >= MAX_IN_FLIGHT_RPCS {
+                    return Err(HostRpcError::CapacityExceeded {
+                        message: format!("max {MAX_IN_FLIGHT_RPCS} in-flight RPCs exceeded"),
+                    });
+                }
+                map.insert(req_id, tx);
+            }
+            let lane = lane_for_request(&req);
+            let frame = WireFrame::RpcRequest {
+                req_id,
+                lane,
+                payload: req,
+            };
+            let target = match lane {
+                RpcLane::Control => &control_tx,
+                RpcLane::Reply => &reply_tx,
+                RpcLane::Data => &data_tx,
+            };
+            if target.send(frame).await.is_err() {
+                self.inner
+                    .in_flight
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&req_id);
+                return Err(HostRpcError::Disconnected {
+                    message: "transport outbound queue closed".into(),
+                });
+            }
+            match rx.await {
+                Ok(res) => res,
+                Err(_) => Err(HostRpcError::Disconnected {
+                    message: "RPC response channel dropped".into(),
+                }),
+            }
+        })
+    }
+
+    fn disconnect_client<'a>(&'a self, _client_id: &'a str) -> HostBackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.shutdown();
+        })
+    }
+
+    fn subscribe_terminal(&self, handle: u64) -> Option<broadcast::Receiver<TerminalStreamEvent>> {
+        let mut map = self
+            .inner
+            .terminals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let tx = map
+            .entry(handle)
+            .or_insert_with(|| broadcast::channel(TERMINAL_BROADCAST_CAP).0);
+        Some(tx.subscribe())
+    }
+
+    fn add_terminal_credit(&self, handle: u64, add_bytes: u32) -> Result<(), HostRpcError> {
+        let tx = self
+            .inner
+            .senders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|s| s.control_tx.clone())
+            .ok_or_else(|| HostRpcError::Disconnected {
+                message: "remote host not connected".into(),
+            })?;
+        tx.try_send(WireFrame::TerminalCredit { handle, add_bytes })
+            .map_err(|_| HostRpcError::HostBusy {
+                message: "control queue full".into(),
+            })
+    }
+}

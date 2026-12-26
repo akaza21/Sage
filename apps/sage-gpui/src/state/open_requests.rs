@@ -34,6 +34,10 @@ impl OpenRequests {
         &self.list
     }
 
+    pub(super) fn replace_list(&mut self, list: Arc<[OpenRequest]>) {
+        self.list = list;
+    }
+
     pub(crate) fn question_in(&self, chat_ids: &[impl AsRef<str>]) -> Option<&str> {
         let request = self.list.iter().find(|request| {
             let (chat, thread) = (&request.item.chat_id, &request.thread_chat_id);
@@ -166,13 +170,23 @@ impl WorkbenchState {
         self.open_requests.refresh_gen = self.open_requests.refresh_gen.wrapping_add(1);
         let refresh_gen = self.open_requests.refresh_gen;
         let runtime = self.runtime.clone();
+        let host_id = self.active_host_id();
         cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move { runtime.open_requests().or_else(|_| runtime.open_requests()) })
-                .await;
+            let loaded = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        runtime
+                            .open_requests_for_host(host_id)
+                            .or_else(|_| runtime.open_requests_for_host(host_id))
+                    })
+                    .await
+            } else {
+                runtime.open_requests_on_host(host_id).await
+            };
             let _ = this.update(cx, |state, cx| {
-                if state.open_requests.refresh_gen != refresh_gen {
+                if state.open_requests.refresh_gen != refresh_gen
+                    || state.active_host_id() != host_id
+                {
                     return;
                 }
                 match loaded {
@@ -214,14 +228,18 @@ impl WorkbenchState {
         .filter(|_| target.is_plan_approval);
         let intent = target.intent(decision);
         let runtime = self.runtime.clone();
+        let host_id = self.host_id_for_chat(target.chat_id.as_str());
         let project_id = target.project_id.as_str().to_owned();
         let chat_id = target.chat_id.as_str().to_owned();
         let (accepted, answer) = tokio::sync::oneshot::channel();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { runtime.resolve_permission(intent) })
-                .await;
+            let result = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move { runtime.resolve_permission_for_host(host_id, intent) })
+                    .await
+            } else {
+                runtime.resolve_permission_on_host(host_id, intent).await
+            };
             let _ = accepted.send(result.is_ok());
             let _ = this.update(cx, |state, cx| {
                 state.open_requests.answering.remove(&request_id);

@@ -5,7 +5,7 @@ use sage_acp_protocol::session_config::{ConfigId, ConfigMutation};
 use sage_core::error::AppResult;
 use sage_db::{database::Database, error::SqliteResultExt};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionConfigNotice {
     pub config_id: ConfigId,
@@ -14,7 +14,7 @@ pub struct SessionConfigNotice {
     pub reason: NoticeReason,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NoticeReason {
     NotOffered,

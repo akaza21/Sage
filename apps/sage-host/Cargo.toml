@@ -1,0 +1,53 @@
+[package]
+name = "sage-host"
+description = "Headless Sage host daemon and stdio proxy for remote SSH and Tailscale workflows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sage_host"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "sage-host"
+path = "src/main.rs"
+
+[dependencies]
+futures-util.workspace = true
+sage-acp-core.workspace = true
+sage-acp-service.workspace = true
+sage-browser.workspace = true
+sage-core.workspace = true
+sage-host-protocol.workspace = true
+sage-host-runtime.workspace = true
+sage-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+rustls.workspace = true
+sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-acp-store = { workspace = true, features = ["test-support"] }
+sage-remote-transport.workspace = true
+
+[lints]
+workspace = true

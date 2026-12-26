@@ -1,8 +1,9 @@
-//! Bounded per-project terminal tab and in-flight spawn registry.
+//! Bounded `HostScoped<String>` (`(HostId, project_id)`) terminal tab and in-flight spawn registry.
 
 use std::collections::HashMap;
 
 use sage_acp_protocol::contract::ProjectGeneration;
+use sage_host_protocol::id::{HostId, HostScoped};
 use sage_terminal::TerminalScope;
 
 use super::authority::TerminalProjectAuthority;
@@ -32,6 +33,7 @@ impl TerminalCapacityError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingSpawn {
     pub tab_id: usize,
+    pub host_id: HostId,
     pub project_id: String,
     pub generation: ProjectGeneration,
     pub queued_command: Option<String>,
@@ -40,6 +42,7 @@ pub struct PendingSpawn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveTabSlot {
     pub tab_id: usize,
+    pub host_id: HostId,
     pub project_id: String,
     pub generation: ProjectGeneration,
     pub ended: bool,
@@ -49,6 +52,7 @@ pub struct LiveTabSlot {
 pub enum CompleteSpawnOutcome {
     Attach {
         tab_id: usize,
+        host_id: HostId,
         project_id: String,
         generation: ProjectGeneration,
         queued_command: Option<String>,
@@ -56,12 +60,12 @@ pub enum CompleteSpawnOutcome {
     Terminate,
 }
 
-/// Pure-Rust per-project terminal tab and in-flight spawn registry.
+/// Pure-Rust `(HostId, project_id)`-scoped terminal tab and in-flight spawn registry.
 #[derive(Debug, Default)]
 pub struct TerminalTabRegistry {
     live_tabs: Vec<LiveTabSlot>,
     pending_spawns: Vec<PendingSpawn>,
-    active_tab_by_project: HashMap<String, usize>,
+    active_tab_by_scope: HashMap<HostScoped<String>, usize>,
     next_tab_id: usize,
 }
 
@@ -70,7 +74,7 @@ impl TerminalTabRegistry {
         Self {
             live_tabs: Vec::new(),
             pending_spawns: Vec::new(),
-            active_tab_by_project: HashMap::new(),
+            active_tab_by_scope: HashMap::new(),
             next_tab_id: 1,
         }
     }
@@ -80,24 +84,36 @@ impl TerminalTabRegistry {
     }
 
     pub fn project_count(&self, project_id: &str) -> usize {
+        self.project_count_for_host(HostId::Local, project_id)
+    }
+
+    pub fn project_count_for_host(&self, host_id: HostId, project_id: &str) -> usize {
         let live = self
             .live_tabs
             .iter()
-            .filter(|t| t.project_id == project_id)
+            .filter(|t| t.host_id == host_id && t.project_id == project_id)
             .count();
         let pending = self
             .pending_spawns
             .iter()
-            .filter(|p| p.project_id == project_id)
+            .filter(|p| p.host_id == host_id && p.project_id == project_id)
             .count();
         live + pending
     }
 
     pub fn can_spawn_for(&self, project_id: &str) -> Result<(), TerminalCapacityError> {
+        self.can_spawn_for_host(HostId::Local, project_id)
+    }
+
+    pub fn can_spawn_for_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+    ) -> Result<(), TerminalCapacityError> {
         if self.total_count() >= MAX_TERMINAL_TABS {
             return Err(TerminalCapacityError::GlobalLimit);
         }
-        if self.project_count(project_id) >= MAX_TERMINALS_PER_PROJECT {
+        if self.project_count_for_host(host_id, project_id) >= MAX_TERMINALS_PER_PROJECT {
             return Err(TerminalCapacityError::PerProjectLimit);
         }
         Ok(())
@@ -108,25 +124,44 @@ impl TerminalTabRegistry {
         scope: &TerminalScope,
         queued_command: Option<String>,
     ) -> Result<PendingSpawn, TerminalCapacityError> {
+        self.begin_spawn_for_host(HostId::Local, scope, queued_command)
+    }
+
+    pub fn begin_spawn_for_host(
+        &mut self,
+        host_id: HostId,
+        scope: &TerminalScope,
+        queued_command: Option<String>,
+    ) -> Result<PendingSpawn, TerminalCapacityError> {
         let project_id = scope.project.as_str().to_owned();
-        self.can_spawn_for(&project_id)?;
+        self.can_spawn_for_host(host_id, &project_id)?;
         let tab_id = self.next_tab_id;
         self.next_tab_id = self.next_tab_id.saturating_add(1);
         let pending = PendingSpawn {
             tab_id,
+            host_id,
             project_id: project_id.clone(),
             generation: scope.generation,
             queued_command,
         };
         self.pending_spawns.push(pending.clone());
-        self.active_tab_by_project.insert(project_id, tab_id);
+        self.active_tab_by_scope
+            .insert(HostScoped::new(host_id, project_id), tab_id);
         Ok(pending)
     }
 
-    /// Resolves a finished spawn. If the tab was closed or its project authority
-    /// was revoked/bumped while spawning was in flight, returns `Terminate`.
     pub fn complete_spawn(
         &mut self,
+        tab_id: usize,
+        scope: &TerminalScope,
+        authority: &TerminalProjectAuthority,
+    ) -> CompleteSpawnOutcome {
+        self.complete_spawn_for_host(HostId::Local, tab_id, scope, authority)
+    }
+
+    pub fn complete_spawn_for_host(
+        &mut self,
+        host_id: HostId,
         tab_id: usize,
         scope: &TerminalScope,
         authority: &TerminalProjectAuthority,
@@ -135,26 +170,29 @@ impl TerminalTabRegistry {
             return CompleteSpawnOutcome::Terminate;
         };
         let pending = self.pending_spawns.remove(pos);
-        if pending.project_id != scope.project.as_str()
+        if pending.host_id != host_id
+            || pending.project_id != scope.project.as_str()
             || pending.generation != scope.generation
             || authority
-                .authorize(&scope.project, scope.generation)
+                .authorize_host(host_id, &scope.project, scope.generation)
                 .is_err()
         {
-            self.repair_active_tab(&pending.project_id, tab_id);
+            self.repair_active_tab(pending.host_id, &pending.project_id, tab_id);
             return CompleteSpawnOutcome::Terminate;
         }
         self.live_tabs.push(LiveTabSlot {
             tab_id,
+            host_id,
             project_id: pending.project_id.clone(),
             generation: pending.generation,
             ended: false,
         });
-        self.active_tab_by_project
-            .entry(pending.project_id.clone())
+        self.active_tab_by_scope
+            .entry(HostScoped::new(host_id, pending.project_id.clone()))
             .or_insert(tab_id);
         CompleteSpawnOutcome::Attach {
             tab_id,
+            host_id,
             project_id: pending.project_id,
             generation: pending.generation,
             queued_command: pending.queued_command,
@@ -164,94 +202,119 @@ impl TerminalTabRegistry {
     pub fn fail_spawn(&mut self, tab_id: usize) {
         if let Some(pos) = self.pending_spawns.iter().position(|p| p.tab_id == tab_id) {
             let removed = self.pending_spawns.remove(pos);
-            self.repair_active_tab(&removed.project_id, tab_id);
+            self.repair_active_tab(removed.host_id, &removed.project_id, tab_id);
         }
     }
 
-    /// Closes a live or pending tab and updates the owning project's active tab.
     pub fn close_tab(&mut self, tab_id: usize) -> Option<String> {
         if let Some(pos) = self.live_tabs.iter().position(|t| t.tab_id == tab_id) {
-            let project_id = self.live_tabs.remove(pos).project_id;
-            self.repair_active_tab(&project_id, tab_id);
-            return Some(project_id);
+            let slot = self.live_tabs.remove(pos);
+            self.repair_active_tab(slot.host_id, &slot.project_id, tab_id);
+            return Some(slot.project_id);
         }
         if let Some(pos) = self.pending_spawns.iter().position(|p| p.tab_id == tab_id) {
-            let project_id = self.pending_spawns.remove(pos).project_id;
-            self.repair_active_tab(&project_id, tab_id);
-            return Some(project_id);
+            let pending = self.pending_spawns.remove(pos);
+            self.repair_active_tab(pending.host_id, &pending.project_id, tab_id);
+            return Some(pending.project_id);
         }
         None
     }
 
     pub fn select_tab(&mut self, project_id: &str, tab_id: usize) -> bool {
-        let belongs = self
-            .live_tabs
-            .iter()
-            .any(|t| t.tab_id == tab_id && t.project_id == project_id)
-            || self
-                .pending_spawns
+        self.select_tab_for_host(HostId::Local, project_id, tab_id)
+    }
+
+    pub fn select_tab_for_host(
+        &mut self,
+        host_id: HostId,
+        project_id: &str,
+        tab_id: usize,
+    ) -> bool {
+        let belongs =
+            self.live_tabs
                 .iter()
-                .any(|p| p.tab_id == tab_id && p.project_id == project_id);
+                .any(|t| t.tab_id == tab_id && t.host_id == host_id && t.project_id == project_id)
+                || self.pending_spawns.iter().any(|p| {
+                    p.tab_id == tab_id && p.host_id == host_id && p.project_id == project_id
+                });
         if belongs {
-            self.active_tab_by_project
-                .insert(project_id.to_owned(), tab_id);
+            self.active_tab_by_scope
+                .insert(HostScoped::new(host_id, project_id.to_owned()), tab_id);
         }
         belongs
     }
 
     pub fn active_tab_id(&self, project_id: &str) -> Option<usize> {
-        if let Some(&id) = self.active_tab_by_project.get(project_id) {
-            let exists = self
-                .live_tabs
-                .iter()
-                .any(|t| t.tab_id == id && t.project_id == project_id)
-                || self
-                    .pending_spawns
+        self.active_tab_id_for_host(HostId::Local, project_id)
+    }
+
+    pub fn active_tab_id_for_host(&self, host_id: HostId, project_id: &str) -> Option<usize> {
+        let key = HostScoped::new(host_id, project_id.to_owned());
+        if let Some(&id) = self.active_tab_by_scope.get(&key) {
+            let exists =
+                self.live_tabs
                     .iter()
-                    .any(|p| p.tab_id == id && p.project_id == project_id);
+                    .any(|t| t.tab_id == id && t.host_id == host_id && t.project_id == project_id)
+                    || self.pending_spawns.iter().any(|p| {
+                        p.tab_id == id && p.host_id == host_id && p.project_id == project_id
+                    });
             if exists {
                 return Some(id);
             }
         }
-        self.visible_tab_ids(project_id).first().map(|&(id, _)| id)
+        self.visible_tab_ids_for_host(host_id, project_id)
+            .first()
+            .map(|&(id, _)| id)
     }
 
     pub fn is_pending(&self, tab_id: usize) -> bool {
         self.pending_spawns.iter().any(|p| p.tab_id == tab_id)
     }
 
-    /// Returns ordered `(tab_id, is_pending)` entries visible for `project_id` in display order.
     pub fn visible_tab_ids(&self, project_id: &str) -> Vec<(usize, bool)> {
+        self.visible_tab_ids_for_host(HostId::Local, project_id)
+    }
+
+    pub fn visible_tab_ids_for_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+    ) -> Vec<(usize, bool)> {
         self.live_tabs
             .iter()
-            .filter(|t| t.project_id == project_id)
+            .filter(|t| t.host_id == host_id && t.project_id == project_id)
             .map(|t| (t.tab_id, false))
             .chain(
                 self.pending_spawns
                     .iter()
-                    .filter(|p| p.project_id == project_id)
+                    .filter(|p| p.host_id == host_id && p.project_id == project_id)
                     .map(|p| (p.tab_id, true)),
             )
             .collect()
     }
 
-    /// Reorders live tab `from_tab_id` before/at `to_tab_id` within `project_id` (`T8`).
     pub fn reorder_tab(&mut self, project_id: &str, from_tab_id: usize, to_tab_id: usize) -> bool {
+        self.reorder_tab_for_host(HostId::Local, project_id, from_tab_id, to_tab_id)
+    }
+
+    pub fn reorder_tab_for_host(
+        &mut self,
+        host_id: HostId,
+        project_id: &str,
+        from_tab_id: usize,
+        to_tab_id: usize,
+    ) -> bool {
         if from_tab_id == to_tab_id {
             return false;
         }
-        let Some(from_idx) = self
-            .live_tabs
-            .iter()
-            .position(|t| t.tab_id == from_tab_id && t.project_id == project_id)
-        else {
+        let Some(from_idx) = self.live_tabs.iter().position(|t| {
+            t.tab_id == from_tab_id && t.host_id == host_id && t.project_id == project_id
+        }) else {
             return false;
         };
-        let Some(to_idx) = self
-            .live_tabs
-            .iter()
-            .position(|t| t.tab_id == to_tab_id && t.project_id == project_id)
-        else {
+        let Some(to_idx) = self.live_tabs.iter().position(|t| {
+            t.tab_id == to_tab_id && t.host_id == host_id && t.project_id == project_id
+        }) else {
             return false;
         };
         let moved = self.live_tabs.remove(from_idx);
@@ -259,25 +322,30 @@ impl TerminalTabRegistry {
         true
     }
 
-    /// Marks `tab_id` as exited so it can be reaped once in the background.
     pub fn mark_ended(&mut self, tab_id: usize) {
         if let Some(slot) = self.live_tabs.iter_mut().find(|t| t.tab_id == tab_id) {
             slot.ended = true;
         }
     }
 
-    /// Returns ordered `(tab_id, project_id, is_pending, ended)` entries for all projects
-    /// other than `active_project_id` so users can inspect and close hidden background terminals.
     pub fn other_project_tabs(&self, active_project_id: &str) -> Vec<(usize, String, bool, bool)> {
+        self.other_project_tabs_for_host(HostId::Local, active_project_id)
+    }
+
+    pub fn other_project_tabs_for_host(
+        &self,
+        host_id: HostId,
+        active_project_id: &str,
+    ) -> Vec<(usize, String, bool, bool)> {
         let mut items: Vec<(usize, String, bool, bool)> = self
             .live_tabs
             .iter()
-            .filter(|t| t.project_id != active_project_id)
+            .filter(|t| t.host_id != host_id || t.project_id != active_project_id)
             .map(|t| (t.tab_id, t.project_id.clone(), false, t.ended))
             .chain(
                 self.pending_spawns
                     .iter()
-                    .filter(|p| p.project_id != active_project_id)
+                    .filter(|p| p.host_id != host_id || p.project_id != active_project_id)
                     .map(|p| (p.tab_id, p.project_id.clone(), true, false)),
             )
             .collect();
@@ -285,56 +353,66 @@ impl TerminalTabRegistry {
         items
     }
 
-    /// Reaps only the oldest background-project tab whose child process has already exited (`S-105`).
-    /// Exited background tabs are otherwise kept so finished build/test output stays readable until
-    /// closed; live background terminals are never auto-killed.
     pub fn reap_oldest_exited_background(&mut self, active_project_id: &str) -> Option<usize> {
+        self.reap_oldest_exited_background_for_host(HostId::Local, active_project_id)
+    }
+
+    pub fn reap_oldest_exited_background_for_host(
+        &mut self,
+        host_id: HostId,
+        active_project_id: &str,
+    ) -> Option<usize> {
         let pos = self
             .live_tabs
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.project_id != active_project_id && t.ended)
+            .filter(|(_, t)| (t.host_id != host_id || t.project_id != active_project_id) && t.ended)
             .min_by_key(|(_, t)| t.tab_id)
             .map(|(idx, _)| idx)?;
         let evicted = self.live_tabs.remove(pos);
-        self.repair_active_tab(&evicted.project_id, evicted.tab_id);
+        self.repair_active_tab(evicted.host_id, &evicted.project_id, evicted.tab_id);
         Some(evicted.tab_id)
     }
 
-    /// Reaps all live and pending tabs belonging to `project_id`, returning
-    /// the removed live tab IDs. Other projects remain untouched.
     pub fn reap_project(&mut self, project_id: &str) -> Vec<usize> {
+        self.reap_project_for_host(HostId::Local, project_id)
+    }
+
+    pub fn reap_project_for_host(&mut self, host_id: HostId, project_id: &str) -> Vec<usize> {
         let mut removed_live = Vec::new();
         self.live_tabs.retain(|t| {
-            if t.project_id == project_id {
+            if t.host_id == host_id && t.project_id == project_id {
                 removed_live.push(t.tab_id);
                 false
             } else {
                 true
             }
         });
-        self.pending_spawns.retain(|p| p.project_id != project_id);
-        self.active_tab_by_project.remove(project_id);
+        self.pending_spawns
+            .retain(|p| !(p.host_id == host_id && p.project_id == project_id));
+        self.active_tab_by_scope
+            .remove(&HostScoped::new(host_id, project_id.to_owned()));
         removed_live
     }
 
-    fn repair_active_tab(&mut self, project_id: &str, closed_tab_id: usize) {
-        if self.active_tab_by_project.get(project_id) != Some(&closed_tab_id) {
+    fn repair_active_tab(&mut self, host_id: HostId, project_id: &str, closed_tab_id: usize) {
+        let key = HostScoped::new(host_id, project_id.to_owned());
+        if self.active_tab_by_scope.get(&key) != Some(&closed_tab_id) {
             return;
         }
-        let next = self
-            .visible_tab_ids(project_id)
-            .into_iter()
-            .map(|(id, _)| id)
+        let visible = self.visible_tab_ids_for_host(host_id, project_id);
+        let next = visible
+            .iter()
+            .map(|&(id, _)| id)
             .rev()
             .find(|&id| id < closed_tab_id)
-            .or_else(|| self.visible_tab_ids(project_id).first().map(|&(id, _)| id));
+            .or_else(|| visible.first().map(|&(id, _)| id));
         match next {
             Some(id) => {
-                self.active_tab_by_project.insert(project_id.to_owned(), id);
+                self.active_tab_by_scope.insert(key, id);
             }
             None => {
-                self.active_tab_by_project.remove(project_id);
+                self.active_tab_by_scope.remove(&key);
             }
         }
     }

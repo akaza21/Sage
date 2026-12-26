@@ -27,7 +27,7 @@ pub struct GoalCommand {
     pub input: sage_acp_protocol::contract::RequiredText<16384>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalProgress {
     pub iterations: u64,
@@ -187,7 +187,7 @@ impl NativeRpcIntent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GoalState {
     Unsupported,
@@ -220,7 +220,7 @@ impl GoalState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalSnapshot {
     pub objective: String,
@@ -234,7 +234,7 @@ pub struct GoalSnapshot {
     pub progress: Option<GoalProgress>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GoalStatus {
     Active,

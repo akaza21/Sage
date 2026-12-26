@@ -34,6 +34,7 @@ pub(crate) mod notifications;
 mod onboarding;
 mod project_editor_settings;
 pub(crate) mod pull_requests;
+pub(crate) mod remote_hosts;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
 pub(crate) mod saved_thread_views;
@@ -136,6 +137,7 @@ impl SettingsStore {
             archived_threads::migrate(&migration)?;
             window_placement::migrate(&migration)?;
             pull_requests::migrate(&migration, legacy_pull_requests_backed_up)?;
+            remote_hosts::migrate(&migration)?;
             device_preferences::migrate(&migration)?;
             sidebar_enrichment::migrate(&migration)?;
             surface_preferences::migrate(&migration)?;

@@ -1,10 +1,7 @@
-use std::collections::{HashMap, HashSet};
-
-use sage_acp_store::{chat_exists, turn_started_since};
+use std::collections::HashMap;
 
 use super::{
-    ATTACHMENT, CHIP, COMMIT_MESSAGE, QUEUED, SENDING, TARGET, TEXT, TEXT_TYPED_DURING_SEND,
-    UNKNOWN, body,
+    ATTACHMENT, CHIP, COMMIT_MESSAGE, QUEUED, TARGET, TEXT, TEXT_TYPED_DURING_SEND, UNKNOWN, body,
 };
 use crate::state::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
 
@@ -26,30 +23,17 @@ impl WorkbenchState {
                 messages.insert(root.to_owned(), (row.chat_id.clone(), message));
             }
         }
-        let database = self.runtime.database();
-        let is_kept = |chat: &str| {
-            [DRAFT_CHAT_KEY, NEW_THREAD_KEY]
-                .iter()
-                .any(|box_key| chat.starts_with(box_key))
-                || chat_exists(database, chat).unwrap_or(true)
-        };
-        let chats: HashSet<_> = rows.iter().map(|row| row.chat_id.as_str()).collect();
-        let kept: HashSet<_> = chats.into_iter().filter(|chat| is_kept(chat)).collect();
-        let mut sent = HashSet::new();
-        for row in rows.iter().filter(|row| row.part == SENDING) {
-            let mark = row.body.as_deref().and_then(body::read_sending);
-            if let Some((since, parts)) = mark
-                && turn_started_since(database, &row.chat_id, since).unwrap_or(true)
-            {
-                sent.extend(parts.into_iter().map(|part| (row.chat_id.as_str(), part)));
-            }
-        }
+        let (kept, sent) = self.runtime.filter_existing_unsent_chats(
+            self.active_host_id(),
+            &rows,
+            &[DRAFT_CHAT_KEY, NEW_THREAD_KEY],
+        );
         let mut images: HashMap<_, Vec<_>> = HashMap::new();
         let mut restored = Vec::new();
         for row in &rows {
             let chat = row.chat_id.as_str();
             let body = row.body.as_deref().unwrap_or_default();
-            if !kept.contains(chat) || sent.contains(&(chat, row.part.clone())) {
+            if !kept.contains(chat) || sent.contains(&(chat.to_owned(), row.part.clone())) {
                 continue;
             }
             match row

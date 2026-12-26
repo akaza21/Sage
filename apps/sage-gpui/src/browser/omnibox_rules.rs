@@ -2,6 +2,7 @@
 //! and history suggestion querying. Single source of truth shared with New Tab launcher.
 
 use sage_browser::BrowsingHistory;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::SearchEngine;
 use url::Url;
 
@@ -308,6 +309,49 @@ pub fn resolve_omnibox_input(
         };
     }
     OmniboxDecision::Navigate(search_url(engine, trimmed))
+}
+
+/// Omnibox host badge shown when browsing through a remote host SOCKS5 tunnel (`M2b`).
+pub(crate) fn remote_omnibox_badge_label(
+    host_id: HostId,
+    host_name: Option<&str>,
+) -> Option<String> {
+    let HostId::Remote(iid) = host_id else {
+        return None;
+    };
+    let name = host_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| iid.short_fingerprint(), str::to_owned);
+    Some(format!("Remote · {name}"))
+}
+
+/// Logical dev-server URL stored in history/tabs for both local and remote hosts (`M2b`).
+pub(crate) fn logical_dev_server_url(port: u16) -> String {
+    format!("http://localhost:{port}")
+}
+
+/// Section heading for New Tab dev-server chips scoped to the active host (`M2b`).
+pub(crate) fn dev_server_section_title(host_id: HostId, host_name: Option<&str>) -> String {
+    match host_id {
+        HostId::Local => "Running on this machine".to_owned(),
+        HostId::Remote(iid) => {
+            let name = host_name
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| iid.short_fingerprint(), str::to_owned);
+            format!("Running on {name}")
+        }
+    }
+}
+
+/// Empty-state message for New Tab dev-server chips scoped to the active host (`M2b`).
+pub(crate) fn dev_server_empty_message(host_id: HostId) -> &'static str {
+    if host_id.is_remote() {
+        "No listening dev ports detected on this remote host."
+    } else {
+        "No local dev servers detected on common ports."
+    }
 }
 
 /// Queries up to 6 distinct history suggestions matching `query` (runs off UI thread).

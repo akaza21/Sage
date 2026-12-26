@@ -218,7 +218,8 @@ impl RecentsPage {
         let id = &listed.thread_id;
         let update = thread.latest_update(state, self.details.get(id));
         let details = RowDetails::new(state);
-        let place = details.place(&thread.project, state.local_device_name());
+        let host_name = state.host_display_name(&thread.row.host_id);
+        let place = details.place(&thread.project, &host_name);
         let mark = details.mark(thread.mark);
         let age = details.age(listed.updated_at, now_millis());
         let detail = h_flex()

@@ -8,7 +8,8 @@ use sage_core::error::AppResult;
 use sage_core::profile_dir::profile_dir_from_env;
 use sage_gpui::logging;
 use sage_gpui::runtime::{
-    BackendEvent, BackendRuntime, coalesce_backend_events, default_os_sage_profile_dir,
+    BackendEvent, BackendRuntime, RuntimeEvent, coalesce_runtime_events,
+    default_os_sage_profile_dir,
 };
 use sage_gpui::shell::close_guard::{
     ensure_window_visible_on_launch_with_state, handle_explicit_quit, handle_window_should_close,
@@ -43,7 +44,7 @@ fn resolve_profile_dir() -> AppResult<PathBuf> {
 }
 
 fn main() {
-    #[cfg(windows)]
+    sage_remote_transport::askpass::run_askpass_helper_if_requested();
     sage_browser::run_stdio_helper_if_requested();
     sage_acp_service::run_agents_mcp_bridge_if_requested();
     sage_acp_service::run_artifacts_mcp_bridge_if_requested();
@@ -125,7 +126,7 @@ fn main() {
             // Bridge live Tokio broadcast events into GPUI's foreground executor
             // BEFORE spawning background discovery so early HarnessesUpdated events
             // are never missed.
-            let mut rx = runtime.subscribe();
+            let mut rx = runtime.subscribe_runtime_events();
             let runtime_quit = runtime.clone();
             cx.on_app_quit(move |_| {
                 let rt = runtime_quit.clone();
@@ -134,40 +135,31 @@ fn main() {
                 }
             })
             .detach();
-            let runtime_idle = runtime.clone();
-            runtime.tokio_handle().spawn(async move {
-                let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
-                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                tick.tick().await;
-                loop {
-                    tick.tick().await;
-                    runtime_idle
-                        .acp()
-                        .release_idle_runtimes(std::time::Instant::now());
-                }
-            });
             runtime.spawn_harness_discovery();
+            state.update(cx, |s, cx| s.start_auto_connect_saved_hosts(cx));
             let weak_state = state.downgrade();
             cx.spawn(async move |cx| {
                 loop {
                     let first = match rx.recv().await {
                         Ok(ev) => ev,
-                        Err(RecvError::Lagged(_)) => BackendEvent::Resync,
+                        Err(RecvError::Lagged(_)) => RuntimeEvent::Local(BackendEvent::Resync),
                         Err(RecvError::Closed) => break,
                     };
                     let mut batch = vec![first];
                     while batch.len() < 128 {
                         match rx.try_recv() {
                             Ok(ev) => batch.push(ev),
-                            Err(TryRecvError::Lagged(_)) => batch.push(BackendEvent::Resync),
+                            Err(TryRecvError::Lagged(_)) => {
+                                batch.push(RuntimeEvent::Local(BackendEvent::Resync));
+                            }
                             Err(TryRecvError::Empty | TryRecvError::Closed) => break,
                         }
                     }
-                    let coalesced = coalesce_backend_events(batch);
+                    let coalesced = coalesce_runtime_events(batch);
                     let keep_going = cx.update(|cx| {
                         if let Some(entity) = weak_state.upgrade() {
                             entity
-                                .update(cx, |state, cx| state.handle_backend_events(coalesced, cx));
+                                .update(cx, |state, cx| state.handle_runtime_events(coalesced, cx));
                             true
                         } else {
                             false

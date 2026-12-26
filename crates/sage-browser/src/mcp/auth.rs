@@ -38,19 +38,14 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
             return Err(BrowserMcpError::Expired);
         }
         let candidate: [u8; 32] = Sha256::digest(token.0.as_bytes()).into();
-        if self
-            .token_digest
-            .iter()
-            .zip(candidate)
-            .fold(0_u8, |acc, (a, b)| acc | (a ^ b))
-            != 0
-        {
-            return Err(BrowserMcpError::Unauthorized);
+        if ct_eq_digest(&self.token_digest, &candidate) {
+            self.connected = true;
+            self.accepted_connections = 1;
+            self.token_digest.fill(0);
+            Ok(())
+        } else {
+            Err(BrowserMcpError::Unauthorized)
         }
-        self.connected = true;
-        self.accepted_connections = 1;
-        self.token_digest.fill(0);
-        Ok(())
     }
 
     pub fn reconnect(
@@ -68,20 +63,22 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
             return Err(BrowserMcpError::Unauthorized);
         };
         let candidate: [u8; 32] = Sha256::digest(token.0.as_bytes()).into();
-        if digest
-            .iter()
-            .zip(candidate)
-            .fold(0_u8, |acc, (a, b)| acc | (a ^ b))
-            != 0
-        {
+        if !ct_eq_digest(&digest, &candidate) {
             return Err(BrowserMcpError::Unauthorized);
         }
         self.accepted_connections += 1;
         Ok(())
     }
 
-    #[cfg(windows)]
     pub(crate) fn supports_reconnect(&self) -> bool {
         self.reconnect_digest.is_some()
     }
+}
+
+fn ct_eq_digest(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0_u8;
+    for (&lhs, &rhs) in a.iter().zip(b.iter()) {
+        diff |= std::hint::black_box(lhs ^ rhs);
+    }
+    std::hint::black_box(diff) == 0
 }

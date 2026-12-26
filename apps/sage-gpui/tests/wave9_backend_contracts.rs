@@ -43,7 +43,7 @@ fn lowering_chat_access_mode_immediately_governs_harness_started_turns_and_curso
     let proj = SageProjectId::parse(&project_id).unwrap();
     let chat = SageChatId::parse(&chat_id).unwrap();
     let started = {
-        let mut conn = rt.database().write_connection().unwrap();
+        let mut conn = rt.engine().database().write_connection().unwrap();
         start_session(
             &mut conn,
             StartSessionCommand {
@@ -177,7 +177,7 @@ fn overlapping_project_changes_leave_agents_on_the_newest_project() {
         });
         assert_eq!(
             rt.synced_acp_project_id(),
-            ProjectRegistryStore::active_project_id(rt.database()).unwrap()
+            ProjectRegistryStore::active_project_id(rt.engine().database()).unwrap()
         );
     }
     for dir in repos.into_iter().chain([profile]) {
@@ -197,7 +197,7 @@ fn seed_parent_session(rt: &BackendRuntime, project_id: &str, chat_id: &str, bin
     let page = rt
         .load_chat_page_with_cursor(project_id, chat_id, None)
         .expect("load parent page");
-    let mut conn = rt.database().write_connection().unwrap();
+    let mut conn = rt.engine().database().write_connection().unwrap();
     start_session(
         &mut conn,
         StartSessionCommand {
@@ -232,7 +232,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         // TS4: bind valid parent to non-curated custom id so test is 100% CLI-independent.
         seed_parent_session(&rt, &project_id, &parent_id, "custom-acp-valid");
         let child_id = seed_delegated_subthread(
-            rt.database(),
+            rt.engine().database(),
             &project_id,
             &parent_id,
             "Neon Audit",
@@ -243,7 +243,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         // TS5: Running sentinel with no live turn lets us observe pure SQLite startup reconcile
         // (`Running -> Failed("appClosed")`) without triggering runner heal or discovery.
         let sentinel_id = seed_delegated_subthread(
-            rt.database(),
+            rt.engine().database(),
             &project_id,
             &parent_id,
             "Crash Sentinel",
@@ -261,7 +261,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         let missing_parent_id = rt.create_chat(&project_id).expect("create missing parent");
         seed_parent_session(&rt, &project_id, &missing_parent_id, "opencode-acp");
         let missing_child = seed_delegated_subthread(
-            rt.database(),
+            rt.engine().database(),
             &project_id,
             &missing_parent_id,
             "Pi Worker",
@@ -269,7 +269,8 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
             None,
             Some(SubthreadState::Completed),
         );
-        rt.database()
+        rt.engine()
+            .database()
             .append_chat_queued_prompt(
                 &project_id,
                 &missing_child,
@@ -332,6 +333,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
                     && mrows[0].state == SubthreadState::Orphaned
                     && mrows[0].state_reason.as_deref() == Some("bindingMissing");
                 let queue_cleared = !rt_pre
+                    .engine()
                     .database()
                     .project_chat_queued_prompts(&project_id)
                     .unwrap()
@@ -349,7 +351,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
 
         // Mid-session rediscovery (RC1) MUST NOT cancel pending F1 approvals or Starting children.
         let approval_child = seed_delegated_subthread(
-            rt_pre.database(),
+            rt_pre.engine().database(),
             &project_id,
             &parent_id,
             "Pending Approval",
@@ -358,7 +360,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
             None,
         );
         let starting_child = seed_delegated_subthread(
-            rt_pre.database(),
+            rt_pre.engine().database(),
             &project_id,
             &parent_id,
             "In-Flight Starting",
@@ -385,7 +387,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
         // Seed an approved Queued child under the non-curated valid parent right before dropping
         // `rt_pre` (its one-time discovery pass already ran, so this row stays Queued until `rt2`).
         let rc3 = seed_delegated_subthread(
-            rt_pre.database(),
+            rt_pre.engine().database(),
             &project_id,
             &parent_id,
             "RC3 Race Child",
@@ -506,7 +508,7 @@ fn startup_reconcile_before_discovery_does_not_orphan_delegated_subthreads() {
 }
 
 fn attached_chats(rt: &BackendRuntime) -> i64 {
-    let conn = rt.database().write_connection().unwrap();
+    let conn = rt.engine().database().write_connection().unwrap();
     conn.query_row("SELECT COUNT(*) FROM chat_tabs", [], |row| row.get(0))
         .unwrap()
 }
@@ -520,7 +522,7 @@ fn creating_a_chat_never_archives_the_others_when_saved_state_is_damaged() {
     let open = attached_chats(&rt);
     seed_parent_session(&rt, &project, &chat, "claude-code-sdk");
     let damage = |sql: &str| {
-        let conn = rt.database().write_connection().unwrap();
+        let conn = rt.engine().database().write_connection().unwrap();
         conn.execute(sql, [&chat]).unwrap();
     };
 
@@ -545,7 +547,7 @@ fn a_project_with_a_damaged_tab_list_can_still_be_left() {
     let damaged = rt.create_project(&profile).unwrap().project.unwrap().id;
     rt.create_chat(&damaged).unwrap();
     let damage = "UPDATE workbench_tabs SET metadata_json='{\"resource\":1}' WHERE project_id=?1";
-    let conn = rt.database().write_connection().unwrap();
+    let conn = rt.engine().database().write_connection().unwrap();
     conn.execute(damage, [&damaged]).unwrap();
     drop(conn);
     let open = attached_chats(&rt);
@@ -602,8 +604,9 @@ fn creating_a_chat_keeps_one_that_appeared_after_the_last_refresh() {
     let rt = BackendRuntime::open_in(profile.clone()).unwrap();
     let project = rt.create_project(&repo).unwrap().project.unwrap().id;
     let open = attached_chats(&rt);
-    let layout = rt.database().project_layout(&project).unwrap();
-    rt.database()
+    let layout = rt.engine().database().project_layout(&project).unwrap();
+    rt.engine()
+        .database()
         .create_chat_with_parent(&project, &layout, None)
         .unwrap();
     rt.create_chat(&project).unwrap();
@@ -617,7 +620,7 @@ fn creating_a_chat_keeps_one_that_appeared_after_the_last_refresh() {
 fn quitting_does_not_wait_for_an_open_read() {
     let profile = temp_dir("busy-quit-profile");
     let rt = BackendRuntime::open_in(profile.clone()).unwrap();
-    let reader = rt.database().read_connection();
+    let reader = rt.engine().database().read_connection();
     reader.execute_batch("BEGIN").unwrap();
     let count = "SELECT COUNT(*) FROM chat_tabs";
     let _: i64 = reader.query_row(count, [], |row| row.get(0)).unwrap();

@@ -253,6 +253,36 @@ fn open_profile_lock_file(lock_path: &Path) -> std::io::Result<File> {
         .open(lock_path)
 }
 
+/// Returns the Chromium `--user-data-dir` for `host_instance_id` (`None` = local browser
+/// profile, `Some(id)` = isolated `<profile_dir>/browser-profiles/<id>`).
+pub fn host_browser_profile_dir(
+    profile_dir: &Path,
+    host_instance_id: Option<&str>,
+) -> Result<PathBuf, String> {
+    let Some(host_id) = host_instance_id else {
+        return Ok(profile_dir.join("browser-profile"));
+    };
+    let valid = !host_id.is_empty()
+        && host_id.len() <= 128
+        && host_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !valid {
+        return Err("Invalid remote host profile identifier".to_owned());
+    }
+    Ok(profile_dir.join("browser-profiles").join(host_id))
+}
+
+/// Acquires an exclusive per-host `.sage-browser-profile.lock` under
+/// `<profile_dir>/browser-profiles/<host_instance_id>` (or local `browser-profile` when `None`).
+pub fn prepare_host_browser_profile(
+    profile_dir: &Path,
+    host_instance_id: Option<&str>,
+) -> Result<(PreparedProfile, bool), String> {
+    let dir = host_browser_profile_dir(profile_dir, host_instance_id)?;
+    prepare_browser_profile(&dir)
+}
+
 /// Acquires an exclusive lock on `preferred/.sage-browser-profile.lock` for persistent cookies,
 /// seeds hardened password-manager/autofill-disabled preferences, or falls back to a clean
 /// ephemeral temp profile (`ephemeral_fallback == true`) if locked by another Sage window.

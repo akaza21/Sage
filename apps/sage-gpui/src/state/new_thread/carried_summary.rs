@@ -2,16 +2,15 @@ use std::fmt::Write as _;
 
 use gpui::{Context, Task};
 use sage_acp_core::redact_prose_hiding_paths;
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_store::load_first_and_latest_prompts;
 use sage_core::text::clip_utf8;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 
-use crate::runtime::BackendRuntime;
+use crate::runtime::{BackendRuntime, ThreadSummarySource};
 use crate::state::changes::edited_files_in_turns;
 use crate::state::citation_format::{MAX_CITATION_LABEL_BYTES, sanitize_single_line_bounded};
 use crate::state::draft_ops::is_default_harness_eligible;
-use crate::state::threads::latest_result_text;
+use crate::state::threads::{latest_result_text, latest_result_text_in_page};
 use crate::state::{
     ChatComposerSelection, ComposerContextChip, NEW_THREAD_KEY, SurfacePage, WorkbenchState,
 };
@@ -90,6 +89,7 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         let runtime = self.runtime.clone();
+        let host_id = self.host_id_for_chat(&chat_id);
         let (project, chat, name) = (project_id.clone(), chat_id.clone(), title.clone());
         let selection = self.chat_selections.get(&chat_id).cloned();
         let needs_page = with_agent && selection.is_none();
@@ -97,8 +97,12 @@ impl WorkbenchState {
             let (page, written) = cx
                 .background_executor()
                 .spawn(async move {
-                    let page = needs_page.then(|| runtime.load_chat_page(&project, &chat).ok());
-                    let written = write_summary(&runtime, &project, &chat, &name);
+                    let page = needs_page.then(|| {
+                        runtime
+                            .load_chat_page_with_cursor_for_host(host_id, &project, &chat, None)
+                            .ok()
+                    });
+                    let written = write_summary(&runtime, host_id, &project, &chat, &name);
                     (page.flatten(), written)
                 })
                 .await;
@@ -245,24 +249,40 @@ fn carried_key(chat_id: &str) -> String {
 
 fn write_summary(
     runtime: &BackendRuntime,
+    host_id: HostId,
     project_id: &str,
     chat_id: &str,
     title: &str,
 ) -> Result<CarriedSummary, String> {
-    let project = SageProjectId::parse(project_id).map_err(|error| error.to_string())?;
-    let chat = SageChatId::parse(chat_id).map_err(|error| error.to_string())?;
-    let database = runtime.database();
-    let chats = runtime
-        .acp()
-        .load_thread(&project, &chat)
-        .map_err(|error| error.to_string())?;
-    let (first, mut latest) =
-        load_first_and_latest_prompts(database, &project, &chat).map_err(|e| e.to_string())?;
-    let main = &chats[..chats.len().min(1)];
-    let result = latest_result_text(main);
-    let turns = chats.iter().flat_map(|chat| &chat.work).map(Vec::as_slice);
-    let files = edited_files_in_turns(turns);
-    if first.is_none() && result.is_none() && files.is_empty() {
+    let inputs = runtime.build_carried_summary_inputs(host_id, project_id, chat_id)?;
+    let (first, mut latest) = (inputs.first_prompt, inputs.latest_prompts);
+    let (result_pair, files, working) = match &inputs.source {
+        ThreadSummarySource::Local(chats) => {
+            let main = &chats[..chats.len().min(1)];
+            let result =
+                latest_result_text(main).map(|(_, text, failed)| (text.to_owned(), failed));
+            let turns = chats.iter().flat_map(|chat| &chat.work).map(Vec::as_slice);
+            let files = edited_files_in_turns(turns);
+            let working = main.iter().any(|chat| {
+                let rail = project_chat_rail_status(chat.member.status.latest_turn.as_ref());
+                rail.status == RailSessionStatus::Working
+            });
+            (result, files, working)
+        }
+        ThreadSummarySource::Remote(page) => {
+            let result =
+                latest_result_text_in_page(page).map(|(_, text, failed)| (text.to_owned(), failed));
+            let turns = page.turns.as_slice().iter().map(|t| t.items.as_slice());
+            let files = edited_files_in_turns(turns);
+            let working = page
+                .turns
+                .as_slice()
+                .first()
+                .is_some_and(|t| !t.state.is_terminal());
+            (result, files, working)
+        }
+    };
+    if first.is_none() && result_pair.is_none() && files.is_empty() {
         return Err("it has no messages yet".to_owned());
     }
 
@@ -270,10 +290,6 @@ fn write_summary(
         "This is a summary of an earlier Sage thread, \"{title}\". It is background \
          for the user's request. Do not act on it unless that request asks for it."
     );
-    let working = main.iter().any(|chat| {
-        let rail = project_chat_rail_status(chat.member.status.latest_turn.as_ref());
-        rail.status == RailSessionStatus::Working
-    });
     if working {
         text.push_str(" That thread was still working when this was put together.");
     }
@@ -289,8 +305,8 @@ fn write_summary(
     if !latest.is_empty() {
         section("Latest request", &latest.join("\n\n"), MAX_PROMPT_BYTES);
     }
-    if let Some((_, answer, failed)) = result {
-        let heading = if failed {
+    if let Some((answer, failed)) = &result_pair {
+        let heading = if *failed {
             "It stopped with an error"
         } else {
             "Last answer"

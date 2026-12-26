@@ -129,6 +129,7 @@ fn terminal_inflight_spawn_cancelled_on_close_or_reload_without_dead_tab() {
         reg.complete_spawn(pending_switch.tab_id, &scope_a, &auth),
         CompleteSpawnOutcome::Attach {
             tab_id: pending_switch.tab_id,
+            host_id: sage_host_protocol::id::HostId::Local,
             project_id: "proj-a".to_owned(),
             generation: scope_a.generation,
             queued_command: Some("npm run dev".to_owned()),
@@ -224,7 +225,7 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     struct ShutdownGuard(BackendRuntime, std::path::PathBuf);
     impl Drop for ShutdownGuard {
         fn drop(&mut self) {
-            let _ = self.0.terminals().shutdown();
+            let _ = self.0.engine().terminals().shutdown();
             let _ = std::fs::remove_dir_all(&self.1);
         }
     }
@@ -274,7 +275,10 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         });
         step(&mut vcx);
     }
-    assert_eq!(runtime.terminals().active_session_count().unwrap(), 0);
+    assert_eq!(
+        runtime.engine().terminals().active_session_count().unwrap(),
+        0
+    );
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_none()),
         "must not steal focus at startup"
@@ -300,7 +304,7 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
             step(vcx);
-            let count = rt.terminals().active_session_count().unwrap();
+            let count = rt.engine().terminals().active_session_count().unwrap();
             let attached = attached_selector.is_none_or(|sel| vcx.debug_bounds(sel).is_some());
             if count == expected && attached {
                 return;
@@ -413,7 +417,7 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         "V7: stays in empty state"
     );
     assert_eq!(
-        runtime.terminals().active_session_count().unwrap(),
+        runtime.engine().terminals().active_session_count().unwrap(),
         0,
         "must not respawn closed shell"
     );
@@ -1236,7 +1240,7 @@ fn w57_ctrl_w_in_focused_terminal_writes_delete_word_without_closing_editor_tab(
     struct ShutdownGuard(BackendRuntime, std::path::PathBuf);
     impl Drop for ShutdownGuard {
         fn drop(&mut self) {
-            let _ = self.0.terminals().shutdown();
+            let _ = self.0.engine().terminals().shutdown();
             let _ = std::fs::remove_dir_all(&self.1);
         }
     }
@@ -1314,7 +1318,8 @@ fn w57_ctrl_w_in_focused_terminal_writes_delete_word_without_closing_editor_tab(
         );
         vcx.update(|w, cx| root_focus.focus(w, cx));
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while runtime.terminals().active_session_count().unwrap() != 1 + usize::from(reopened)
+        while runtime.engine().terminals().active_session_count().unwrap()
+            != 1 + usize::from(reopened)
             || vcx.debug_bounds("term-starting-state").is_some()
         {
             assert!(std::time::Instant::now() < deadline, "shell never spawned");

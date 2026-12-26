@@ -245,11 +245,7 @@ impl WorkbenchState {
             chat_id: chat_id.to_owned(),
             read_through: sage_core::time::now_millis(),
         };
-        let _ = sage_workbench_store::mark_read(
-            self.runtime.database(),
-            self.runtime.settings(),
-            &mark,
-        );
+        self.runtime.mark_chat_read(self.active_host_id(), &mark);
         self.drop_turn_notice(chat_id);
         self.async_refresh.threads.list.chat_changed(chat_id);
         self.rail_revision = self.rail_revision.wrapping_add(1);

@@ -151,10 +151,7 @@ impl Render for ComposerView {
             .map_or(&[][..], |h| h.access_modes.as_slice());
         let project = slot_project(s, self.slot);
         let repositories = slot_repositories(s, self.slot);
-        let branch_name = project
-            .as_ref()
-            .and_then(|_| repositories.roots.first()?.branch.clone());
-        let device_name = s.local_device_name().to_owned();
+        let device_name = s.host_display_name(&s.active_host_id());
         let chat_prs = chat_id
             .as_deref()
             .and_then(|cid| s.chat_pull_requests.get(cid))
@@ -177,16 +174,6 @@ impl Render for ComposerView {
         } else {
             Default::default()
         };
-        let (voice_partial, voice_stable_partial, voice_unstable_tail) = if dictating {
-            (
-                s.voice_state.partial_text.as_str(),
-                s.voice_state.stable_partial_text.as_str(),
-                s.voice_state.unstable_tail_text.as_str(),
-            )
-        } else {
-            ("", "", "")
-        };
-
         let popover_el = self.active_popover.map(|kind| {
             let browse_hid = self
                 .browsing_harness_id
@@ -232,6 +219,7 @@ impl Render for ComposerView {
                     mention_loading: self.mention_loading,
                     inline_selected_idx: self.inline_selected_idx,
                     usage: &usage,
+                    workbench: s,
                     device_prefs: &s.device_prefs,
                     projects: &s.projects,
                     active_project: s
@@ -271,9 +259,21 @@ impl Render for ComposerView {
                 dictate_label: with_keys("Dictate", &ToggleDictation, cx),
                 voice_metrics,
                 draft_text: &draft,
-                voice_partial_text: voice_partial,
-                voice_stable_partial_text: voice_stable_partial,
-                voice_unstable_tail_text: voice_unstable_tail,
+                voice_partial_text: if dictating {
+                    &s.voice_state.partial_text
+                } else {
+                    ""
+                },
+                voice_stable_partial_text: if dictating {
+                    &s.voice_state.stable_partial_text
+                } else {
+                    ""
+                },
+                voice_unstable_tail_text: if dictating {
+                    &s.voice_state.unstable_tail_text
+                } else {
+                    ""
+                },
                 has_content: !composed.trim().is_empty() || has_images,
                 send_ok,
                 disabled_reason: vm.disabled_reason,
@@ -311,7 +311,9 @@ impl Render for ComposerView {
                 project_name: project
                     .as_ref()
                     .map_or("Choose project", |p| p.name.as_str()),
-                branch_name: branch_name.as_deref(),
+                branch_name: project
+                    .as_ref()
+                    .and_then(|_| repositories.roots.first()?.branch.as_deref()),
                 access_mode: s.effective_access_mode_for(&chat_key, self.plan_mode),
                 access_label: &access_label,
                 active_turn,

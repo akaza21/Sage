@@ -304,7 +304,7 @@ fn s87_sage_close_recovery_projects_neutral_interrupted_while_crash_stays_failed
     let cid_crash = rt.create_chat(&pid).unwrap();
 
     {
-        let conn = rt.database().connection();
+        let conn = rt.engine().database().connection();
         for (cid, sid, tid, kind, msg) in [
             (
                 &cid_quit,
@@ -349,7 +349,7 @@ fn s87_sage_close_recovery_projects_neutral_interrupted_while_crash_stays_failed
         }
     }
 
-    let conn = rt.database().connection();
+    let conn = rt.engine().database().connection();
     let quit_status = load_chat_status(
         &conn,
         SageProjectId::parse(&pid).unwrap(),

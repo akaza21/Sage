@@ -8,10 +8,11 @@ mod pinned_ux;
 pub(super) use pinned_ux::RailHoverPrewarmState;
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Context, Entity, Window};
 
+use crate::browser::lifecycle::KeepAliveTabRef;
 use crate::browser::{BrowserPane, BrowserTabState, LifecycleAction, shared_host_memory_bytes};
 use crate::state::{BrowserTabMetaPatch, RightPaneLens};
 
@@ -36,6 +37,8 @@ impl AgentRightPane {
             None => {
                 let state = self.state.clone();
                 let b = cx.new(|cx| BrowserPane::new_for_tab(state, id, window, cx));
+                self.state
+                    .update(cx, |s, _| s.browser_panes.register(id, b.downgrade()));
                 self.browsers.insert(id, b.clone());
                 if meta.as_ref().is_some_and(|m| m.muted) {
                     b.update(cx, |pane, cx| pane.set_muted(true, cx));
@@ -96,7 +99,7 @@ impl AgentRightPane {
         ) = self.state.update(cx, |s, _| {
             let navs = std::mem::take(&mut s.pending_browser_navs);
             let unloads = s.take_pending_browser_unloads();
-            let tabs: Vec<(u64, bool, bool)> = s
+            let tabs: Vec<_> = s
                 .browser_tabs
                 .iter()
                 .map(|t| (t.id, t.audible, t.muted))
@@ -107,15 +110,16 @@ impl AgentRightPane {
             let in_agent = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
                 && s.right_pane_open
                 && s.overlay.is_none();
-            let active = in_agent.then_some(s.right_pane_lens).and_then(|l| match l {
-                RightPaneLens::Browser(id) => Some(id),
+            let active = match s.right_pane_lens {
+                RightPaneLens::Browser(id) if in_agent => Some(id),
                 _ => None,
-            });
+            };
+            let active_url = active.and_then(|id| s.browser_tab_meta(id)?.url.clone());
             let sig = (
                 in_agent,
                 s.active_chat_id.clone(),
                 s.right_pane_lens,
-                active.and_then(|id| s.browser_tab_meta(id)?.url.clone()),
+                active_url,
             );
             (
                 navs,
@@ -138,8 +142,9 @@ impl AgentRightPane {
         // drop hidden unloaded panes so re-selecting them wakes cleanly from meta.url.
         for dead_id in pending_unloads {
             self.browser_lifecycle.mark_unloaded(dead_id);
-            if Some(dead_id) != active_visible_id {
-                self.browsers.remove(&dead_id);
+            if Some(dead_id) != active_visible_id && self.browsers.remove(&dead_id).is_some() {
+                self.state
+                    .update(cx, |s, _| s.browser_panes.unregister(dead_id));
             }
         }
         let open_ids: HashSet<u64> = tabs_snapshot.iter().map(|(id, _, _)| *id).collect();
@@ -172,9 +177,14 @@ impl AgentRightPane {
             self.browser_hover.last_active_tab = active_visible_id;
         }
         self.browsers.retain(|id, _| {
-            open_ids.contains(id)
+            let keep = open_ids.contains(id)
                 && (Some(*id) == active_visible_id
-                    || self.browser_lifecycle.state(*id) != BrowserTabState::Unloaded)
+                    || self.browser_lifecycle.state(*id) != BrowserTabState::Unloaded);
+            if !keep {
+                self.state
+                    .update(cx, |s, _| s.browser_panes.unregister(*id));
+            }
+            keep
         });
         self.browser_lifecycle.retain_ids(&open_ids);
         for &(id, audible, muted) in &tabs_snapshot {
@@ -187,13 +197,13 @@ impl AgentRightPane {
             self.browser_lifecycle
                 .set_audio_state(id, audible, muted, now);
         }
-        let desc_refs: Vec<crate::browser::lifecycle::KeepAliveTabRef<'_>> = tab_descriptors
+        let desc_refs: Vec<KeepAliveTabRef<'_>> = tab_descriptors
             .iter()
             .map(|(id, pid, url, orig)| (*id, pid.as_deref(), url.as_deref(), orig.as_deref()))
             .collect();
         let pinned_refs: Vec<(u64, &str)> = tab_pinned_ids
             .iter()
-            .map(|(id, aid)| (*id, aid.as_str()))
+            .map(|(id, a)| (*id, a.as_str()))
             .collect();
         self.browser_lifecycle
             .resolve_keep_alive_tabs_with_pinned(&desc_refs, &pinned_refs);
@@ -207,9 +217,8 @@ impl AgentRightPane {
             .browser_lifecycle
             .set_visible_tab(active_visible_id, now);
         for (&id, b) in &self.browsers {
-            b.update(cx, |pane, cx| {
-                pane.set_visible(Some(id) == active_visible_id, cx)
-            });
+            let vis = Some(id) == active_visible_id;
+            b.update(cx, |pane, cx| pane.set_visible(vis, cx));
         }
         // Y6 (P2-5): never reuse a stale RSS reading on every render — pass `0` here and apply
         // fresh RSS samples exactly once from the dedicated bounded `schedule_memory_sample_timer`.
@@ -220,16 +229,12 @@ impl AgentRightPane {
     }
 
     fn set_tab_state(&self, id: u64, st: BrowserTabState, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.apply_browser_tab_patch(
-                id,
-                BrowserTabMetaPatch {
-                    lifecycle_state: Some(st),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let patch = BrowserTabMetaPatch {
+            lifecycle_state: Some(st),
+            ..Default::default()
+        };
+        self.state
+            .update(cx, |s, cx| s.apply_browser_tab_patch(id, patch, cx));
     }
 
     fn apply_lifecycle_actions(
@@ -271,7 +276,8 @@ impl AgentRightPane {
                         lifecycle_state: Some(BrowserTabState::Unloaded),
                         ..Default::default()
                     };
-                    if let Some(browser) = self.browsers.remove(&id) {
+                    let removed = self.browsers.remove(&id);
+                    if let Some(ref browser) = removed {
                         let b = browser.read(cx);
                         changed = true;
                         patch.url = b.current_url().map(str::to_owned);
@@ -279,8 +285,12 @@ impl AgentRightPane {
                         patch.audible = Some(false);
                         patch.loading = Some(false);
                     }
-                    self.state
-                        .update(cx, |s, cx| s.apply_browser_tab_patch(id, patch, cx));
+                    self.state.update(cx, |s, cx| {
+                        if removed.is_some() {
+                            s.browser_panes.unregister(id);
+                        }
+                        s.apply_browser_tab_patch(id, patch, cx);
+                    });
                 }
                 LifecycleAction::PreThaw(id) => {
                     if let Some(browser) = self.browsers.get(&id) {
@@ -333,7 +343,7 @@ impl AgentRightPane {
         }
         self.browser_mem_sample_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_secs(15))
+                .timer(Duration::from_secs(15))
                 .await;
             let mem_bytes = cx
                 .background_executor()
@@ -386,11 +396,8 @@ impl AgentRightPane {
     }
 
     pub(super) fn toggle_browser_tab_mute(&mut self, id: u64, cx: &mut Context<Self>) {
-        let (was_muted, audible) = self
-            .state
-            .read(cx)
-            .browser_tab_meta(id)
-            .map_or((false, false), |m| (m.muted, m.audible));
+        let meta = self.state.read(cx).browser_tab_meta(id);
+        let (was_muted, audible) = meta.map_or((false, false), |m| (m.muted, m.audible));
         let next_muted = !was_muted;
         if let Some(browser) = self.browsers.get(&id) {
             browser.update(cx, |b, cx| b.set_muted(next_muted, cx));
@@ -402,12 +409,9 @@ impl AgentRightPane {
         };
         self.state
             .update(cx, |s, cx| s.apply_browser_tab_patch(id, patch, cx));
-        self.browser_lifecycle.set_audio_state(
-            id,
-            audible && !next_muted,
-            next_muted,
-            Instant::now(),
-        );
+        let now = Instant::now();
+        self.browser_lifecycle
+            .set_audio_state(id, audible && !next_muted, next_muted, now);
         self.schedule_lifecycle_timer(cx);
         cx.notify();
     }

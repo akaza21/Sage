@@ -205,6 +205,7 @@ fn full_text_chat_search_finds_transcript_body_and_strips_prefix() {
         .expect("rename chat");
 
     runtime
+        .engine()
         .database()
         .chat_search_index()
         .upsert_item(&IndexedChatItem {
@@ -234,7 +235,12 @@ fn full_text_chat_search_finds_transcript_body_and_strips_prefix() {
         rail_archived: Vec::new(),
     }];
 
-    let hits = search_chats_full_text(runtime.database(), &containers, "mermaid flowchart", 20);
+    let hits = search_chats_full_text(
+        runtime.engine().database(),
+        &containers,
+        "mermaid flowchart",
+        20,
+    );
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].chat_id, chat_id);
     assert_eq!(hits[0].title, "Architecture Diagram");

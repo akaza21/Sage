@@ -1,6 +1,7 @@
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, Window, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -9,8 +10,34 @@ use super::super::page_menu::{PageMenu, menu_item};
 use super::super::thread_menu::{MENU_EDGE, MENU_ROW_H, MENU_W, THREAD_MENU_SIZE, thread_menu};
 use super::ThreadsPage;
 use super::board::Grouping;
-use super::filter::ProjectFilter;
+use super::filter::{HostFilter, ProjectFilter};
+use super::layout::{Layout, render_menu_button};
 use super::order::ThreadOrder;
+use crate::popover::bounds_tracker;
+use crate::surface::host_popover::host_icon_for;
+
+pub(super) fn render_host_filter_button(
+    page: &ThreadsPage,
+    layout: Layout,
+    palette: SagePalette,
+    cx: &Context<ThreadsPage>,
+) -> impl gpui::IntoElement + use<> {
+    let name = page.table.host_filter_name(&page.host);
+    let label = format!("Host: {name}");
+    let icon = match page.host {
+        HostFilter::All => AssetIcon::Network,
+        HostFilter::Host(ref h) => host_icon_for(h),
+    };
+    render_menu_button("threads-host", icon, name, layout, palette)
+        .when(page.host != HostFilter::All, |button| {
+            button.text_color(palette.text_primary)
+        })
+        .aria_label(label)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.toggle_menu(OpenMenu::Hosts, window, cx);
+        }))
+        .child(bounds_tracker(page.host_button.clone()))
+}
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, popover_surface,
 };
@@ -26,6 +53,7 @@ pub(super) enum OpenMenu {
     Grouping,
     Order,
     Projects,
+    Hosts,
     Thread {
         thread_id: String,
         anchor: PopoverAnchor,
@@ -39,6 +67,7 @@ impl OpenMenu {
             Self::Grouping => "threads-pop-grouping".to_owned(),
             Self::Order => "threads-pop-order".to_owned(),
             Self::Projects => "threads-pop-projects".to_owned(),
+            Self::Hosts => "threads-pop-hosts".to_owned(),
             Self::Thread { thread_id, .. } => format!("threads-pop-{thread_id}"),
         }
     }
@@ -121,7 +150,7 @@ impl ThreadsPage {
                     popover_surface(palette)
                         .w(px(MENU_W))
                         .child(self.render_order_rows(palette, cx)),
-                    (ThreadOrder::EACH.len() + 1) as f32 * MENU_ROW_H + MENU_EDGE,
+                    (ThreadOrder::EACH.len() + 2) as f32 * MENU_ROW_H + MENU_EDGE + 6.0,
                     anchor_from_button_bounds(&self.order_button, bounds.center()),
                 )
             }
@@ -134,6 +163,17 @@ impl ThreadsPage {
                         .child(self.render_project_rows(palette, cx)),
                     (rows as f32 * MENU_ROW_H).min(MAX_PROJECTS_H) + MENU_EDGE,
                     anchor_from_button_bounds(&self.project_button, bounds.center()),
+                )
+            }
+            OpenMenu::Hosts => {
+                let rows = self.table.hosts.len() + 1;
+                let bounds = self.host_button.get()?;
+                (
+                    popover_surface(palette)
+                        .w(px(MENU_W))
+                        .child(self.render_host_rows(palette, cx)),
+                    (rows as f32 * MENU_ROW_H).min(MAX_PROJECTS_H) + MENU_EDGE,
+                    anchor_from_button_bounds(&self.host_button, bounds.center()),
                 )
             }
             OpenMenu::Thread { thread_id, anchor } => {
@@ -200,14 +240,26 @@ impl ThreadsPage {
             })
         });
         let only_linked = self.has_pull_request;
+        let group_host = self.list_group_by_host;
         let linked =
             MenuRow::new("threads-has-pull-request", "Has pull request").checked(only_linked);
+        let by_host = MenuRow::new("threads-group-by-host", "Group by host").checked(group_host);
         v_flex()
             .children(orders)
             .child(menu_separator(palette))
             .child(menu_item(
-                linked,
+                by_host,
                 ThreadOrder::EACH.len(),
+                palette,
+                cx,
+                move |this: &mut Self, cx| {
+                    this.close_menu(cx);
+                    this.set_list_group_by_host(!group_host, cx);
+                },
+            ))
+            .child(menu_item(
+                linked,
+                ThreadOrder::EACH.len() + 1,
                 palette,
                 cx,
                 move |this: &mut Self, cx| {
@@ -243,6 +295,42 @@ impl ThreadsPage {
             .max_h(px(MAX_PROJECTS_H))
             .overflow_y_scrollbar()
             .children(rows)
+            .into_any_element()
+    }
+
+    fn render_host_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
+        let all_row =
+            MenuRow::new("threads-host-all", "All hosts").checked(self.host == HostFilter::All);
+        let mut items = vec![menu_item(all_row, 0, palette, cx, |this: &mut Self, cx| {
+            this.close_menu(cx);
+            this.set_host(HostFilter::All, cx);
+        })];
+        for (idx, (host_id, name, connected)) in self.table.hosts.iter().enumerate() {
+            let filter = HostFilter::Host(*host_id);
+            let label = if *connected {
+                name.to_string()
+            } else {
+                format!("{name} (offline · cached)")
+            };
+            let row = MenuRow::new(format!("threads-host-{host_id}"), label)
+                .icon(host_icon_for(host_id))
+                .checked(self.host == filter);
+            items.push(menu_item(
+                row,
+                idx + 1,
+                palette,
+                cx,
+                move |this: &mut Self, cx| {
+                    this.close_menu(cx);
+                    this.set_host(filter, cx);
+                },
+            ));
+        }
+        v_flex()
+            .id("threads-host-rows")
+            .max_h(px(MAX_PROJECTS_H))
+            .overflow_y_scrollbar()
+            .children(items)
             .into_any_element()
     }
 }

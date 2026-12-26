@@ -39,14 +39,12 @@ impl BrowserPane {
 
     /// Probes off-thread whether a saved login exists for the active origin so the key icon only
     /// renders when relevant (`T1`/`T9`, `P2-4`).
-    pub(super) fn probe_autofill_for_current_origin(&mut self, cx: &mut Context<Self>) {
-        let Some(origin) = (!self.mode.is_artifact_sandbox() && self.is_live())
+    pub fn probe_autofill_for_current_origin(&mut self, cx: &mut Context<Self>) {
+        let Some(origin) = (!self.is_autofill_blocked(cx) && self.is_live())
             .then(|| self.current_autofill_origin())
             .flatten()
         else {
-            self.autofill_has_saved = false;
-            self.autofill_probe_origin = None;
-            self.autofill_probe_task = None;
+            self.clear_autofill_state();
             return;
         };
         let runtime = self.state.read(cx).runtime.clone();
@@ -76,13 +74,10 @@ impl BrowserPane {
         }));
     }
 
-    pub(super) fn toggle_autofill_popover(
-        &mut self,
-        window: &gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.mode.is_artifact_sandbox() {
+    pub fn toggle_autofill_popover(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        if self.is_autofill_blocked(cx) {
             self.clear_autofill_state();
+            cx.notify();
             return;
         }
         self.menu_open = false;
@@ -136,9 +131,10 @@ impl BrowserPane {
         }));
     }
 
-    fn trigger_autofill(&mut self, cred: OriginCredential, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() {
+    pub fn trigger_autofill(&mut self, cred: OriginCredential, cx: &mut Context<Self>) {
+        if self.is_autofill_blocked(cx) {
             self.clear_autofill_state();
+            cx.notify();
             return;
         }
         self.autofill_open = false;
@@ -170,6 +166,10 @@ impl BrowserPane {
             };
             let (tx, rx) = oneshot::channel();
             let submitted = this.update(cx, |this, cx| {
+                if this.is_autofill_blocked(cx) {
+                    this.clear_autofill_state();
+                    return false;
+                }
                 if this.current_autofill_origin().as_deref() != Some(expected_origin.as_str()) {
                     this.autofill_task = None;
                     toast(

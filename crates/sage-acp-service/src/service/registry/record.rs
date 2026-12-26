@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 mod admission;
-#[cfg(windows)]
 mod browser_mcp;
 mod models;
 mod title;

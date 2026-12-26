@@ -12,7 +12,7 @@ mod artifact_explorer_row;
 mod artifact_export_menu;
 mod artifact_list;
 mod artifact_menus;
-pub(super) mod artifact_model;
+pub(crate) mod artifact_model;
 mod artifact_render;
 mod artifact_store;
 pub(super) mod artifact_sync;

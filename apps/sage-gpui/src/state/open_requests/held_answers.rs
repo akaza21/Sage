@@ -138,12 +138,21 @@ impl WorkbenchState {
             };
             let typed = held.typed_text().map(str::to_owned);
             let answer = target.intent(held.decision);
-            let unsent = match self.runtime.resolve_permission(answer) {
-                Ok(_) => held.follow_up,
-                Err(error) => {
-                    tracing::warn!(%error, "an answer could not be sent before closing");
-                    typed
+            let host_id = self.host_id_for_chat(target.chat_id.as_str());
+            let unsent = if host_id.is_local() {
+                match self.runtime.resolve_permission_for_host(host_id, answer) {
+                    Ok(_) => held.follow_up,
+                    Err(error) => {
+                        tracing::warn!(%error, "an answer could not be sent before closing");
+                        typed
+                    }
                 }
+            } else {
+                let rt = self.runtime.clone();
+                rt.tokio_handle().spawn(async move {
+                    let _ = rt.resolve_permission_on_host(host_id, answer).await;
+                });
+                held.follow_up
             };
             if let Some(text) = unsent {
                 self.merge_restored_draft(target.chat_id.as_str().to_owned(), text);

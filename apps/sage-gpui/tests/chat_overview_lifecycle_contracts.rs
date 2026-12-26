@@ -171,7 +171,7 @@ fn closing_the_terminal_returns_the_focus_to_the_field_used_before(cx: &mut Test
     let find_field = bench.vcx.update(|w, cx| w.focused(cx));
     open_and_close_terminal(bench.vcx);
     assert_eq!(bench.vcx.update(|w, cx| w.focused(cx)), find_field);
-    bench.rt.terminals().shutdown().unwrap();
+    bench.rt.engine().terminals().shutdown().unwrap();
 }
 
 #[gpui::test]
@@ -585,5 +585,5 @@ fn a_terminal_opened_from_the_command_palette_takes_the_focus(cx: &mut TestAppCo
             "{mode:?}"
         );
     }
-    bench.rt.terminals().shutdown().unwrap();
+    bench.rt.engine().terminals().shutdown().unwrap();
 }

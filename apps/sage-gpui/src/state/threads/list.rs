@@ -3,9 +3,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{AsyncApp, Context, Task, WeakEntity};
-use sage_acp_protocol::contract::SageProjectId;
 use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::{ListedThread, ThreadMember, list_threads, load_thread_members};
+use sage_acp_store::{ListedThread, ThreadMember};
+use sage_host_protocol::id::HostId;
 
 use super::{ChatWork, SideChat, ThreadRow};
 use crate::runtime::BackendRuntime;
@@ -94,7 +94,7 @@ impl ThreadList {
         before != drafts
     }
 
-    pub(super) fn all_changed(&mut self) {
+    pub(in crate::state) fn all_changed(&mut self) {
         self.stale = Stale::All;
     }
 
@@ -109,20 +109,32 @@ impl ThreadList {
         }
     }
 
-    fn apply_listed(&mut self, only: Option<&[String]>, listed: Vec<ListedThread>) -> bool {
-        let (known, mut rows): (Vec<_>, Vec<_>) = self
-            .rows
-            .iter()
-            .cloned()
-            .partition(|row| only.is_none_or(|ids| ids.contains(&row.thread.thread_id)));
+    fn apply_listed(
+        &mut self,
+        active_host: HostId,
+        only: Option<&[String]>,
+        listed: Vec<ListedThread>,
+        other_rows: Option<Vec<Arc<ThreadRow>>>,
+    ) -> bool {
+        let (known, mut rows): (Vec<_>, Vec<_>) = self.rows.iter().cloned().partition(|row| {
+            row.host_id == active_host && only.is_none_or(|ids| ids.contains(&row.thread.thread_id))
+        });
+        if let Some(extra) = other_rows {
+            rows.retain(|row| row.host_id == active_host);
+            rows.extend(extra);
+        }
         let known: HashMap<&str, &Arc<ThreadRow>> = known
             .iter()
             .map(|row| (row.thread.thread_id.as_str(), row))
             .collect();
         rows.extend(listed.into_iter().map(|thread| {
             Arc::new(match known.get(thread.thread_id.as_str()) {
-                Some(row) => row.relisted(thread),
-                None => ThreadRow::unloaded(thread),
+                Some(row) => {
+                    let mut updated = row.relisted(thread);
+                    updated.offline_cached = false;
+                    updated
+                }
+                None => ThreadRow::unloaded_for_host(active_host, thread),
             })
         }));
         let first = !std::mem::replace(&mut self.loaded, true);
@@ -237,24 +249,76 @@ async fn load_threads(
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     let closed = |_| "Sage closed".to_owned();
-    let only = state
+    let (only, active_host, active_connected, known_hosts, cached_map) = state
         .update(cx, |state, cx| {
             let list = &mut state.async_refresh.threads.list;
             list.started_at = Some(cx.background_executor().now());
-            list.take_stale()
+            let only = list.take_stale();
+            let active = state.active_host_id();
+            let active_conn = state.is_host_connected(&active);
+            let known: Vec<(HostId, bool)> = state
+                .all_known_hosts()
+                .into_iter()
+                .map(|h| (h, state.is_host_connected(&h)))
+                .collect();
+            let cached = state.hosts.cached_threads.clone();
+            (only, active, active_conn, known, cached)
         })
         .map_err(closed)?;
     let (rt, ids) = (runtime.clone(), only.clone());
-    let mut listed = cx
-        .background_executor()
-        .spawn(async move { list_threads(rt.database(), ids.as_deref()) })
-        .await
-        .map_err(|error| error.to_string())?;
+    let mut listed = if active_connected {
+        cx.background_executor()
+            .spawn(async move { rt.list_threads_for_host(active_host, ids.as_deref()) })
+            .await?
+    } else {
+        Vec::new()
+    };
+    let mut extra_rows: Option<Vec<Arc<ThreadRow>>> = if only.is_none() {
+        let rt_extra = runtime.clone();
+        Some(
+            cx.background_executor()
+                .spawn(async move {
+                    let mut out = Vec::new();
+                    for (host, connected) in known_hosts {
+                        let include_cached = host != active_host || !active_connected;
+                        if !include_cached {
+                            continue;
+                        }
+                        if connected {
+                            if let Ok(rows) = rt_extra.list_threads_for_host(host, None) {
+                                for thread in rows {
+                                    out.push(Arc::new(ThreadRow::unloaded_for_host(host, thread)));
+                                }
+                            }
+                        } else if let HostId::Remote(iid) = host
+                            && let Some(cached) = cached_map.get(&iid)
+                        {
+                            for row in cached {
+                                let mut cached_row = (**row).clone();
+                                cached_row.host_id = host;
+                                cached_row.offline_cached = true;
+                                out.push(Arc::new(cached_row));
+                            }
+                        }
+                    }
+                    out
+                })
+                .await,
+        )
+    } else {
+        None
+    };
     state
         .read_with(cx, |state, _| {
             listed.retain(|thread| {
                 !is_untouched_draft(thread) || state.holds_unsent_content(&thread.thread_id)
             });
+            if let Some(extra) = extra_rows.as_mut() {
+                extra.retain(|row| {
+                    !is_untouched_draft(&row.thread)
+                        || state.holds_unsent_content(&row.thread.thread_id)
+                });
+            }
         })
         .map_err(closed)?;
     let threads: Vec<(String, String)> = listed
@@ -263,7 +327,9 @@ async fn load_threads(
         .collect();
     state
         .update(cx, |state, cx| {
-            state.update_thread_list(cx, |list| list.apply_listed(only.as_deref(), listed));
+            state.update_thread_list(cx, |list| {
+                list.apply_listed(active_host, only.as_deref(), listed, extra_rows)
+            });
         })
         .map_err(closed)?;
     let mut failed = None;
@@ -271,7 +337,7 @@ async fn load_threads(
         let (rt, page) = (runtime.clone(), page.to_vec());
         let loaded = cx
             .background_executor()
-            .spawn(async move { load_page(&rt, &page) })
+            .spawn(async move { load_page(&rt, active_host, &page) })
             .await;
         let (members, reopened, unread) = match loaded {
             Ok(page) => page,
@@ -300,18 +366,18 @@ fn is_untouched_draft(thread: &ListedThread) -> bool {
 
 type LoadedPage = (Vec<ThreadMember>, Vec<String>, HashSet<String>);
 
-fn load_page(runtime: &BackendRuntime, threads: &[(String, String)]) -> Result<LoadedPage, String> {
+fn load_page(
+    runtime: &BackendRuntime,
+    host_id: HostId,
+    threads: &[(String, String)],
+) -> Result<LoadedPage, String> {
     let mut by_project: HashMap<&str, Vec<&str>> = HashMap::new();
     for (project_id, thread_id) in threads {
         by_project.entry(project_id).or_default().push(thread_id);
     }
     let mut members = Vec::new();
     for (project_id, thread_ids) in by_project {
-        let project = SageProjectId::parse(project_id).map_err(|error| error.to_string())?;
-        members.extend(
-            load_thread_members(runtime.database(), &project, &thread_ids)
-                .map_err(|error| error.to_string())?,
-        );
+        members.extend(runtime.load_thread_members_for_host(host_id, project_id, &thread_ids)?);
     }
     let results = members.iter().filter_map(newest_result);
     let reopened = runtime.settings().reopen_done_before(results);

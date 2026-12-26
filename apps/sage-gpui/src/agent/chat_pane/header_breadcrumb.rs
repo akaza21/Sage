@@ -11,6 +11,37 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_host_protocol::id::HostId;
+
+pub(super) fn render_header_host_chip(
+    host_id: HostId,
+    host_connected: bool,
+    computer: SharedString,
+    palette: &SagePalette,
+) -> AnyElement {
+    let dot = if host_connected {
+        palette.success
+    } else {
+        palette.text_dim
+    };
+    let host_icon = if host_id.is_local() {
+        AssetIcon::Laptop
+    } else {
+        AssetIcon::Cpu
+    };
+    h_flex()
+        .flex_shrink_0()
+        .max_w(px(160.0))
+        .gap(px(5.0))
+        .items_center()
+        .text_size(px(12.0))
+        .text_color(palette.text_muted)
+        .child(Icon::new(host_icon).size(px(12.0)).flex_shrink_0())
+        .child(div().size(px(5.0)).rounded(px(2.5)).flex_shrink_0().bg(dot))
+        .child(div().min_w_0().truncate().child(computer))
+        .into_any_element()
+}
 
 use crate::popover::{
     PopoverDismissRegistry, popover_menu_row_shell, popover_surface, render_anchored_popover,

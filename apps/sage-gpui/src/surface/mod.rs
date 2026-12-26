@@ -1,5 +1,6 @@
 mod apps;
 mod archive;
+mod host_popover;
 mod now;
 mod page;
 mod page_menu;
@@ -26,6 +27,7 @@ use gpui_component::h_flex;
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::{SurfacePreferences, UiTheme};
 
 use self::apps::AppsPage;
@@ -63,6 +65,7 @@ pub struct SurfaceView {
     archive: Entity<ArchivePage>,
     apps: Entity<AppsPage>,
     open_usage: Option<HarnessBrand>,
+    host_popover_open: bool,
     _ages: Task<()>,
     last_sig: Option<SurfaceRenderSig>,
     _subscriptions: [Subscription; 3],
@@ -75,6 +78,9 @@ struct SurfaceRenderSig {
     theme: UiTheme,
     dark_preset: DarkThemePreset,
     device_name: String,
+    active_host_id: HostId,
+    host_connected: bool,
+    host_records_len: usize,
     harnesses: Vec<(Option<HarnessBrand>, String, bool, bool)>,
     provider_usage: Option<ProviderUsageSummaryDto>,
     in_inbox: usize,
@@ -96,7 +102,10 @@ impl SurfaceRenderSig {
             prefs: s.surface_prefs,
             theme: s.theme,
             dark_preset: s.dark_preset,
-            device_name: s.local_device_name().to_owned(),
+            device_name: s.host_display_name(&s.active_host_id()),
+            active_host_id: s.active_host_id(),
+            host_connected: s.is_host_connected(&s.active_host_id()),
+            host_records_len: s.hosts.records.len(),
             harnesses: s
                 .harnesses
                 .iter()
@@ -160,6 +169,7 @@ impl SurfaceView {
             apps,
             state,
             open_usage: None,
+            host_popover_open: false,
             _ages: cx.spawn(async move |view, cx| {
                 loop {
                     cx.background_executor().timer(AGES_CHANGE_AFTER).await;
@@ -247,5 +257,6 @@ impl Render for SurfaceView {
                     }),
             )
             .children(self.render_usage_popover(window, cx))
+            .children(self.render_host_popover(cx))
     }
 }

@@ -26,9 +26,13 @@ impl InboxCard {
         self.item.headline().into()
     }
 
-    fn render_header(&self, palette: &SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn render_header(
+        &self,
+        palette: &SagePalette,
+        _cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let thread = self.item.thread();
-        let device = self.state.read(cx).local_device_name();
+        let device = &thread.host_name;
         h_flex()
             .gap(px(9.0))
             .items_center()

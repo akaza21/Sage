@@ -39,6 +39,7 @@ impl Slot {
 
 pub(super) struct SessionWorker {
     id: u64,
+    proxy_socks5_port: Option<u16>,
     shared: Arc<(Mutex<Slot>, Condvar)>,
     bus_slot: LiveBusSlot,
 }
@@ -57,6 +58,7 @@ impl SessionWorker {
         let ts = shared.clone();
         let bs = bus_slot.clone();
         let id = launch.id;
+        let proxy_socks5_port = launch.proxy_socks5_port;
         let ctx = WorkerCtx {
             svg: launch.svg.clone(),
             out: out.clone(),
@@ -73,6 +75,7 @@ impl SessionWorker {
         Ok((
             Self {
                 id,
+                proxy_socks5_port,
                 shared,
                 bus_slot,
             },
@@ -82,6 +85,14 @@ impl SessionWorker {
 
     pub(super) const fn id(&self) -> u64 {
         self.id
+    }
+
+    pub(super) const fn proxy_socks5_port(&self) -> Option<u16> {
+        self.proxy_socks5_port
+    }
+
+    pub(super) fn live_bus_and_session(&self) -> Option<(Arc<CdpPipeBus>, String)> {
+        lock(&self.bus_slot).clone()
     }
 
     fn wake(&self) {
@@ -219,6 +230,7 @@ fn run_worker(
                 launch.dark_mode,
                 launch.sandbox,
                 launch.persistent_profile_dir.as_deref(),
+                launch.proxy_socks5_port,
             );
             (other, res.map(|s| (s, false)))
         }

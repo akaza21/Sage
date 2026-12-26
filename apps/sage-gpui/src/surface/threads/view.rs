@@ -6,7 +6,7 @@ use gpui::{
     px,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{IconName, h_flex, v_flex, v_virtual_list};
+use gpui_component::{Icon, IconName, h_flex, v_flex, v_virtual_list};
 
 use super::super::peek::width_beside_page;
 use super::super::row_details::RowDetails;
@@ -15,11 +15,12 @@ use super::ThreadsPage;
 use super::filter::ProjectFilter;
 use super::layout::Layout;
 use super::subagent_row::render_subagent;
-use super::table::{Item, THREAD_ROW_PX};
+use super::table::{HOST_HEADER_PX, Item, THREAD_ROW_PX};
 use crate::loading::{render_delayed_loading_box, render_load_error_box};
 use crate::popover::bounds_tracker;
 use crate::shell::MarkAllDone;
 use crate::state::ActiveOverlay;
+use crate::surface::host_popover::host_icon_for;
 use crate::theme::SagePalette;
 use crate::ui::action_button;
 
@@ -33,10 +34,65 @@ impl ThreadsPage {
     ) -> AnyElement {
         let look = self.row_look(self.table.key(index), layout, window, cx);
         match &self.table.items[index] {
+            Item::HostHeader {
+                host_id,
+                label,
+                connected,
+                count,
+            } => h_flex()
+                .h(px(HOST_HEADER_PX))
+                .px(px(8.0))
+                .gap(px(8.0))
+                .items_center()
+                .border_b_1()
+                .border_color(look.palette.hairline)
+                .child(
+                    Icon::new(host_icon_for(host_id))
+                        .size(px(14.0))
+                        .text_color(look.palette.text_secondary),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(look.palette.text_primary)
+                        .child(label.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(look.palette.text_muted)
+                        .child(count.to_string()),
+                )
+                .when(!*connected, |hdr| {
+                    hdr.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .bg(look.palette.row_hover)
+                            .text_size(px(10.5))
+                            .text_color(look.palette.text_muted)
+                            .child("Offline · cached"),
+                    )
+                })
+                .into_any_element(),
             Item::Thread(thread) => self.render_thread(&self.table.threads[*thread], &look, cx),
-            Item::Subagent { details, line, .. } => {
+            Item::Subagent {
+                thread,
+                details,
+                line,
+            } => {
                 let last = line + 1 == details.subagents.len();
-                render_subagent(&details.subagents[*line], last, &look, cx)
+                let owner = &self.table.threads[*thread];
+                render_subagent(
+                    &details.subagents[*line],
+                    owner.row.host_id,
+                    &owner.host_name,
+                    last,
+                    &look,
+                    cx,
+                )
             }
         }
     }

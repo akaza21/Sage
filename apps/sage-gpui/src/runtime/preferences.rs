@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 /// Returns the platform-default Sage profile directory (`%APPDATA%/Sage/profile` on Windows,
 /// `$HOME/Library/Application Support/Sage/profile` on macOS, `$XDG_DATA_HOME/sage/profile`
@@ -45,254 +44,73 @@ use uuid::Uuid;
 
 use super::{BackendEvent, BackendRuntime};
 
-/// Bounded coalescing queue for provider quota probes (`T4`/`V1`).
-/// Keeps at most one probe thread in flight and a bounded pending set of at most
-/// `KNOWN_HARNESS_SPECS.len()` distinct `OnDemand` harness IDs plus optional `Background`
-/// or `ManualRefresh`. Distinct `OnDemand` harnesses NEVER escalate to `ManualRefresh`, so
-/// `usage_probe_on_demand_only` harnesses (Antigravity) are never probed unasked.
-#[derive(Debug, Default)]
-pub(super) struct QuotaProbeQueue {
-    in_flight: bool,
-    pending_manual: bool,
-    pending_background: bool,
-    pending_on_demand: Vec<String>,
-}
-
-impl QuotaProbeQueue {
-    /// Admits `trigger`. Returns `Some(trigger)` when the caller should start the worker thread;
-    /// returns `None` when a worker is already running and `trigger` has been queued in the
-    /// bounded pending set.
-    pub(super) fn enqueue(&mut self, trigger: QuotaProbeTrigger) -> Option<QuotaProbeTrigger> {
-        if !self.in_flight {
-            self.in_flight = true;
-            return Some(trigger);
-        }
-        if self.pending_manual {
-            return None;
-        }
-        match trigger {
-            QuotaProbeTrigger::ManualRefresh => {
-                self.pending_manual = true;
-                self.pending_background = false;
-                self.pending_on_demand.clear();
-            }
-            QuotaProbeTrigger::Background => {
-                self.pending_background = true;
-            }
-            QuotaProbeTrigger::OnDemand { harness_id } => {
-                if !self.pending_on_demand.contains(&harness_id)
-                    && self.pending_on_demand.len() < sage_acp_core::KNOWN_HARNESS_SPECS.len()
-                {
-                    self.pending_on_demand.push(harness_id);
-                }
-            }
-        }
-        None
-    }
-
-    /// Called by the worker after each probe pass completes. Drains explicit `ManualRefresh`,
-    /// then each queued `OnDemand` harness ID individually, then `Background`.
-    pub(super) fn finish_and_take_next(&mut self) -> Option<QuotaProbeTrigger> {
-        if self.pending_manual {
-            self.pending_manual = false;
-            return Some(QuotaProbeTrigger::ManualRefresh);
-        }
-        if !self.pending_on_demand.is_empty() {
-            let harness_id = self.pending_on_demand.remove(0);
-            return Some(QuotaProbeTrigger::OnDemand { harness_id });
-        }
-        if self.pending_background {
-            self.pending_background = false;
-            return Some(QuotaProbeTrigger::Background);
-        }
-        self.in_flight = false;
-        None
-    }
-
-    fn reset(&mut self) {
-        self.in_flight = false;
-        self.pending_manual = false;
-        self.pending_background = false;
-        self.pending_on_demand.clear();
-    }
-}
-
 impl BackendRuntime {
-    /// Instant persisted/cached provider usage read (0ms CLI stall, safe on UI init).
     pub fn provider_usage(&self) -> Option<ProviderUsageSummaryDto> {
-        self.inner.acp.cached_provider_quotas().ok()
+        self.inner.engine.provider_usage()
     }
 
-    /// Probes real usage/quotas and records probed slash commands across admitted harnesses
-    /// on a background thread for an explicit manual refresh.
     pub fn spawn_quota_probe(&self) {
-        self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::ManualRefresh);
+        self.inner.engine.spawn_quota_probe();
     }
 
-    /// Probes real usage/quotas according to `trigger` and window focus state (`W4`/`V5`/`T4`).
-    /// Never spawns any background probe while unfocused, queues at most one strongest-priority
-    /// rerun if a probe is already in flight (never dropping user `OnDemand` requests during a
-    /// startup `Background` probe), and skips `usage_probe_on_demand_only` harnesses on startup.
     pub fn spawn_quota_probe_with_trigger(&self, trigger: QuotaProbeTrigger) {
-        if sage_acp_core::visibility::is_window_minimized() {
-            if matches!(trigger, QuotaProbeTrigger::ManualRefresh) {
-                self.emit(BackendEvent::QuotaProbeFinished {
-                    summary: None,
-                    error: Some("Window is minimized; usage refresh skipped.".into()),
-                });
-            }
-            return;
-        }
-        let initial = {
-            let mut q = self
-                .inner
-                .quota_probe_queue
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            q.enqueue(trigger)
-        };
-        let Some(initial) = initial else {
-            return;
-        };
-        struct QueueGuard {
-            inner: Arc<super::RuntimeInner>,
-            disarmed: bool,
-        }
-        impl Drop for QueueGuard {
-            fn drop(&mut self) {
-                if !self.disarmed {
-                    self.inner
-                        .quota_probe_queue
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .reset();
-                }
-            }
-        }
-        let guard = QueueGuard {
-            inner: self.inner.clone(),
-            disarmed: false,
-        };
-        let rt = self.clone();
-        let is_manual_initial = matches!(initial, QuotaProbeTrigger::ManualRefresh);
-        let spawned = std::thread::Builder::new()
-            .name("sage-quota-probe".into())
-            .spawn(move || {
-                let mut guard = guard;
-                let mut current = initial;
-                loop {
-                    for h in rt.harness_definitions() {
-                        rt.record_probed_commands(&h.id);
-                    }
-                    let is_manual = matches!(current, QuotaProbeTrigger::ManualRefresh);
-                    let probe_res = rt.inner.acp.probe_provider_quotas_with_trigger(&current);
-                    let next = rt
-                        .inner
-                        .quota_probe_queue
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .finish_and_take_next();
-                    // P3-20: if a repeat `/usage` queued another manual run, keep the progress
-                    // toast live until that newer manual run finishes instead of settling early.
-                    let another_manual_follows =
-                        matches!(next, Some(QuotaProbeTrigger::ManualRefresh));
-                    match probe_res {
-                        Ok(summary) => {
-                            if is_manual && !another_manual_follows {
-                                rt.emit(BackendEvent::QuotaProbeFinished {
-                                    summary: Some(summary),
-                                    error: None,
-                                });
-                            } else {
-                                rt.emit(BackendEvent::QuotaUpdated(summary));
-                            }
-                        }
-                        Err(err) => {
-                            if is_manual && !another_manual_follows {
-                                rt.emit(BackendEvent::QuotaProbeFinished {
-                                    summary: None,
-                                    error: Some(format!("Usage refresh failed: {err}")),
-                                });
-                            }
-                        }
-                    }
-                    match next {
-                        Some(next_trigger) => current = next_trigger,
-                        None => {
-                            guard.disarmed = true;
-                            break;
-                        }
-                    }
-                }
-            });
-        if spawned.is_err() && is_manual_initial {
-            self.emit(BackendEvent::QuotaProbeFinished {
-                summary: None,
-                error: Some("Couldn't start usage refresh.".into()),
-            });
-        }
+        self.inner.engine.spawn_quota_probe_with_trigger(trigger);
     }
 
-    /// Persists newly probed slash commands for a harness off the render path.
     pub fn record_probed_commands(&self, harness_id: &str) {
-        let _ = self
-            .inner
-            .harnesses
-            .record_probed_commands(&self.inner.settings, harness_id);
+        self.inner.engine.record_probed_commands(harness_id);
     }
 
     /// Auto-detects (if uncustomized) and returns local + remote device preferences.
     pub fn device_preferences(&self) -> DevicePreferences {
-        self.inner
-            .settings
+        self.settings()
             .device_preferences()
             .unwrap_or_else(|_| DevicePreferences::detected_default())
     }
 
     /// Persists a custom local device name (`Some`) or resets to the auto-detected OS name (`None`).
     pub fn set_local_device_name(&self, name: Option<&str>) -> AppResult<DevicePreferences> {
-        self.inner.settings.set_local_device_name(name)
+        self.settings().set_local_device_name(name)
     }
 
     pub fn sidebar_enrichment(&self) -> SidebarEnrichment {
-        self.inner.settings.sidebar_enrichment().unwrap_or_default()
+        self.settings().sidebar_enrichment().unwrap_or_default()
     }
 
     pub fn set_sidebar_enrichment(&self, value: SidebarEnrichment) -> AppResult<SidebarEnrichment> {
-        self.inner.settings.set_sidebar_enrichment(value)
+        self.settings().set_sidebar_enrichment(value)
     }
 
     pub fn done_chat_ids(&self) -> HashSet<String> {
-        self.inner.settings.done_chat_ids().unwrap_or_default()
+        self.settings().done_chat_ids().unwrap_or_default()
     }
 
     pub fn set_chat_done(&self, chat_id: &str, done: bool) -> AppResult<()> {
-        self.inner.settings.set_chat_done(chat_id, done)
+        self.settings().set_chat_done(chat_id, done)
     }
 
     pub fn keep_in_tray(&self) -> bool {
-        self.inner.settings.keep_in_tray().unwrap_or(true)
+        self.settings().keep_in_tray().unwrap_or(true)
     }
 
     pub fn set_keep_in_tray(&self, enabled: bool) -> AppResult<bool> {
-        self.inner.settings.set_keep_in_tray(enabled)
+        self.settings().set_keep_in_tray(enabled)
     }
 
     /// Returns distinct chat IDs with non-terminal turns across all projects (including inactive ones).
     pub fn active_turn_chat_ids(&self) -> Vec<String> {
-        sage_workbench_store::active_turn_chat_ids(&self.inner.database).unwrap_or_default()
+        self.inner.engine.active_turn_chat_ids()
     }
 
     /// Ground-truth count of chats with an active non-terminal turn across all projects.
     pub fn active_turn_count(&self) -> usize {
-        self.active_turn_chat_ids().len()
+        self.inner.engine.active_turn_count() as usize
     }
 
     fn pinned_app_store(&self) -> AppResult<PinnedAppStore> {
         PinnedAppStore::open(
             &self
-                .inner
-                .profile_dir
+                .profile_dir()
                 .join(sage_workbench_store::PINNED_APPS_FILE_NAME),
         )
         .map_err(|e| AppError::InvalidRequest(e.to_string()))

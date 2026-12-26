@@ -5,14 +5,55 @@ use gpui::{
 use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use sage_host_protocol::id::HostId;
+
 use super::ThreadsPage;
 use super::details::SubagentLine;
 use super::rows::{RowLook, age_cell, row_shell, update_cell};
 use super::table::SUBAGENT_ROW_PX;
+use crate::state::SubagentTranscriptRequest;
+use crate::surface::host_popover::host_icon_for;
 use crate::ui::status_label;
+
+pub(super) fn open_thread_subagent(
+    page: &ThreadsPage,
+    project_id: &str,
+    thread_id: &str,
+    line: &SubagentLine,
+    cx: &mut Context<ThreadsPage>,
+) {
+    let delegated = line.delegated.as_ref();
+    let parent = delegated
+        .filter(|agent| agent.depth <= 1)
+        .map_or(thread_id, |agent| agent.parent_chat_id.as_str());
+    page.state.update(cx, |state, cx| {
+        if !state.open_chat_in_agent(project_id, parent.to_owned(), cx) {
+            return;
+        }
+        let Some(agent) = delegated else {
+            return;
+        };
+        let request = SubagentTranscriptRequest {
+            parent_chat_id: agent.parent_chat_id.clone(),
+            item_id: agent.subthread_id.clone(),
+            child_thread_id: agent.subthread_id.clone(),
+            role_label: agent.title.clone(),
+            identity: state.resolve_sagerun_subagent_identity(agent),
+            ui_state: sage_ui_model::SubagentUiState::from_sagerun(
+                agent.state.as_str(),
+                agent.wait_reason.map(|reason| reason.as_str()),
+            ),
+            state_reason: agent.state_reason.clone(),
+            stalled: agent.stalled,
+        };
+        state.open_subagent(request, cx);
+    });
+}
 
 pub(super) fn render_subagent(
     line: &SubagentLine,
+    host_id: HostId,
+    host_name: &SharedString,
     last: bool,
     look: &RowLook,
     cx: &Context<ThreadsPage>,
@@ -68,8 +109,12 @@ pub(super) fn render_subagent(
                 .text_size(px(12.0))
                 .text_color(palette.text_muted)
                 .when(look.details.computer, |cell| {
-                    cell.child(Icon::new(AssetIcon::Laptop).size(px(13.0)).flex_shrink_0())
-                        .child(div().min_w_0().truncate().child(look.host.clone()))
+                    cell.child(
+                        Icon::new(host_icon_for(&host_id))
+                            .size(px(13.0))
+                            .flex_shrink_0(),
+                    )
+                    .child(div().min_w_0().truncate().child(host_name.clone()))
                 })
         }))
         .children(columns.update.map(|width| {

@@ -128,7 +128,7 @@ pub(super) struct ProfileAttachmentNames(OnceLock<Mutex<AttachmentNameStore>>);
 
 impl super::BackendRuntime {
     fn attachment_names_path(&self) -> PathBuf {
-        self.inner.profile_dir.join(ATTACHMENT_NAMES_FILE)
+        self.profile_dir().join(ATTACHMENT_NAMES_FILE)
     }
 
     fn attachment_names(&self) -> &Mutex<AttachmentNameStore> {

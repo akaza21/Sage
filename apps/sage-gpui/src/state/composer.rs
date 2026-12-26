@@ -3,7 +3,6 @@
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
-use sage_acp_protocol::contract::SageAgentSessionId;
 use sage_domain::harness::HarnessDefinition;
 use sage_domain::project::ProjectSummary;
 use sage_domain::resource::ResourceRef;
@@ -196,28 +195,18 @@ impl WorkbenchState {
             .find(|(_, c)| c.id == chat_id)?;
         let bid = chat.last_binding_id.as_deref()?;
         let hid = resolve_harness_id_for_binding(&self.harnesses, bid)?;
-        let session = if read_persisted {
-            sage_acp_store::current_or_last_session(self.runtime.database(), project_id, chat_id)
+        let meta = if read_persisted {
+            self.runtime
+                .saved_chat_selection_meta(self.active_host_id(), project_id, chat_id)
         } else {
-            Ok(None)
+            Default::default()
         };
         let access_mode = read_persisted
-            .then(|| {
-                self.persisted_access_mode_for(session.as_ref().map(Option::as_ref), bid, chat_id)
-            })
+            .then(|| self.persisted_access_mode_for(Ok(meta.session.as_ref()), bid, chat_id))
             .flatten();
-        let session = session.ok().flatten();
-        let config = session
-            .as_ref()
-            .and_then(|session| SageAgentSessionId::parse(&session.session_id).ok())
-            .and_then(|session| {
-                sage_acp_store::restored_session_config(self.runtime.database(), &session)
-                    .ok()
-                    .flatten()
-            });
         let (model_id, effort) = super::selection::model_and_effort(
-            config.as_ref(),
-            session.and_then(|session| session.model_id),
+            meta.restored_config.as_ref(),
+            meta.session.and_then(|session| session.model_id),
         );
         Some(super::ChatComposerSelection {
             harness_id: Some(hid),

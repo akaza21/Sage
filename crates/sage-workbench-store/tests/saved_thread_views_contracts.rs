@@ -8,6 +8,7 @@ fn view(name: &str, status: &str) -> SavedThreadView {
         query: "cart".into(),
         layout: "By project".into(),
         has_pull_request: status == "Done",
+        host_filter: None,
     }
 }
 
@@ -29,6 +30,15 @@ fn saved_views_survive_a_restart_replace_by_name_and_stay_bounded() {
         store.save_thread_view(&view(&name, "All")).unwrap();
     }
     assert!(store.save_thread_view(&view("One more", "All")).is_err());
+    let mut tagged = view("Mine", "All");
+    tagged.host_filter = Some("host-abc".into());
+    store.save_thread_view(&tagged).unwrap();
+    assert_eq!(
+        store.saved_thread_views().unwrap()[0]
+            .host_filter
+            .as_deref(),
+        Some("host-abc")
+    );
     store.save_thread_view(&view("Mine", "All")).unwrap();
     assert!(store.rename_saved_thread_view("Mine", "View 1").is_err());
     store.rename_saved_thread_view("Mine", " Yours ").unwrap();

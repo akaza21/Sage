@@ -2,11 +2,13 @@
 //! All tab lifecycle transitions (freeze, unload, wake, crash recovery) are owned solely by
 //! `BrowserTabLifecycle`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::SvgRenderer;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 
 use super::LiveFrame;
 use super::cdp_input::KeyInputSpec;
@@ -58,9 +60,190 @@ pub(super) struct WorkerLaunch {
     pub visible: bool,
     pub sandbox: Option<ArtifactSandboxConfig>,
     pub persistent_profile_dir: Option<PathBuf>,
+    pub proxy_socks5_port: Option<u16>,
     pub svg: SvgRenderer,
     /// The owning pane's `Page.captureScreenshot` RPC counter (`W57-P2-2`).
     pub capture_count: Arc<AtomicU64>,
+}
+
+#[derive(Default, Clone)]
+pub(super) struct TabIsolationState {
+    pub host_id: HostId,
+    pub agent_controlled: bool,
+    pub remote_host_id: Option<String>,
+    pub proxy_socks5_port: Option<u16>,
+}
+
+static TAB_ISOLATION: OnceLock<Mutex<HashMap<u64, TabIsolationState>>> = OnceLock::new();
+
+fn tab_isolation_map() -> &'static Mutex<HashMap<u64, TabIsolationState>> {
+    TAB_ISOLATION.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn set_tab_host_context(tab_id: u64, host_id: HostId, agent_controlled: bool) {
+    let mut map = super::cdp_wire::lock(tab_isolation_map());
+    let entry = map.entry(tab_id).or_default();
+    let prev_host = entry.host_id;
+    entry.host_id = host_id;
+    entry.agent_controlled = agent_controlled;
+    match host_id {
+        HostId::Local => {
+            entry.remote_host_id = None;
+            entry.proxy_socks5_port = None;
+        }
+        HostId::Remote(iid) => {
+            entry.remote_host_id = Some(iid.to_string());
+            if prev_host != host_id {
+                entry.proxy_socks5_port = None;
+            }
+        }
+    }
+    if !entry.agent_controlled
+        && !entry.host_id.is_remote()
+        && entry.remote_host_id.is_none()
+        && entry.proxy_socks5_port.is_none()
+    {
+        map.remove(&tab_id);
+    }
+}
+
+pub(super) fn set_tab_agent_controlled(tab_id: u64, agent_controlled: bool) {
+    let mut map = super::cdp_wire::lock(tab_isolation_map());
+    let entry = map.entry(tab_id).or_default();
+    entry.agent_controlled = agent_controlled;
+    if !entry.agent_controlled
+        && !entry.host_id.is_remote()
+        && entry.remote_host_id.is_none()
+        && entry.proxy_socks5_port.is_none()
+    {
+        map.remove(&tab_id);
+    }
+}
+
+pub(super) fn set_tab_remote_proxy(
+    tab_id: u64,
+    remote_host_id: Option<String>,
+    proxy_socks5_port: Option<u16>,
+) {
+    let mut map = super::cdp_wire::lock(tab_isolation_map());
+    let entry = map.entry(tab_id).or_default();
+    if let Some(ref raw) = remote_host_id
+        && let Ok(iid) = HostInstanceId::parse(raw)
+    {
+        entry.host_id = HostId::Remote(iid);
+    } else if remote_host_id.is_none() {
+        entry.host_id = HostId::Local;
+    }
+    entry.remote_host_id = remote_host_id;
+    entry.proxy_socks5_port = proxy_socks5_port;
+    if !entry.agent_controlled
+        && !entry.host_id.is_remote()
+        && entry.remote_host_id.is_none()
+        && entry.proxy_socks5_port.is_none()
+    {
+        map.remove(&tab_id);
+    }
+}
+
+pub(super) fn get_tab_isolation(tab_id: u64) -> TabIsolationState {
+    super::cdp_wire::lock(tab_isolation_map())
+        .get(&tab_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub(super) fn is_tab_isolation_blocked(tab_id: u64) -> bool {
+    super::cdp_wire::lock(tab_isolation_map())
+        .get(&tab_id)
+        .is_some_and(|s| {
+            s.agent_controlled
+                || s.host_id.is_remote()
+                || s.remote_host_id.is_some()
+                || s.proxy_socks5_port.is_some()
+        })
+}
+
+impl super::BrowserPane {
+    pub fn set_agent_controlled(&mut self, agent_controlled: bool, cx: &mut gpui::Context<Self>) {
+        if let Some(tab_id) = self.browser_tab_id {
+            set_tab_agent_controlled(tab_id, agent_controlled);
+        }
+        if self.is_autofill_blocked(cx) {
+            self.clear_autofill_state();
+        }
+        cx.notify();
+    }
+
+    pub fn set_remote_proxy_session(
+        &mut self,
+        remote_host_id: Option<String>,
+        proxy_socks5_port: Option<u16>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(tab_id) = self.browser_tab_id {
+            set_tab_remote_proxy(tab_id, remote_host_id, proxy_socks5_port);
+        }
+        if self.is_autofill_blocked(cx) {
+            self.clear_autofill_state();
+        }
+        cx.notify();
+    }
+
+    pub fn is_autofill_blocked(&self, cx: &gpui::App) -> bool {
+        self.mode.is_artifact_sandbox()
+            || self.ntp.host_id.is_remote()
+            || self.state.read(cx).active_host_id().is_remote()
+            || self
+                .worker
+                .as_ref()
+                .is_some_and(|w| w.proxy_socks5_port().is_some())
+            || self.browser_tab_id.is_some_and(is_tab_isolation_blocked)
+    }
+
+    pub fn can_autofill(&self) -> bool {
+        !self.mode.is_artifact_sandbox()
+            && !self.ntp.host_id.is_remote()
+            && self.is_live()
+            && self.current_autofill_origin().is_some()
+            && !self
+                .worker
+                .as_ref()
+                .is_some_and(|w| w.proxy_socks5_port().is_some())
+            && !self.browser_tab_id.is_some_and(is_tab_isolation_blocked)
+    }
+
+    pub(super) fn measured_container_px(&self) -> Option<(f32, f32)> {
+        self.frame_bounds
+            .get()
+            .or_else(|| self.surface_bounds.get())
+            .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+    }
+
+    pub(super) fn effective_viewport(&self) -> ViewportSpec {
+        let vp = super::viewport_hygiene::compute_physical_browser_viewport(
+            self.viewport == DeviceViewport::Desktop,
+            self.viewport.dimensions(self.rotated),
+            self.measured_container_px(),
+            self.zoom_pct,
+            self.display_scale,
+        );
+        ViewportSpec {
+            css_width: vp.css_width,
+            css_height: vp.css_height,
+            device_scale: vp.device_scale,
+            display_scale: vp.display_scale,
+            zoom: vp.zoom,
+            mobile: self.viewport.is_mobile(),
+        }
+    }
+
+    pub fn autofill_has_saved(&self) -> bool {
+        self.autofill_has_saved
+    }
+
+    pub fn autofill_is_open(&self) -> bool {
+        self.autofill_open
+    }
 }
 
 /// Why the host asked for the page selection.

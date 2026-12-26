@@ -92,10 +92,11 @@ fn thread_row(
     now_ms: i64,
     palette: &SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
+    let meta = format!("{} · {}", thread.project, thread.host_name);
     let line = if thread.line.is_empty() {
-        thread.project.clone()
+        meta
     } else {
-        format!("{} · {}", thread.project, thread.line)
+        format!("{meta} · {}", thread.line)
     };
     let (hover, focus) = (palette.row_hover, palette.accent);
     let row = h_flex()
@@ -193,7 +194,11 @@ pub(super) fn only_thread(
                                 .truncate()
                                 .text_size(px(13.0))
                                 .text_color(palette.text_secondary)
-                                .child(thread.line.clone()),
+                                .child(if thread.line.is_empty() {
+                                    thread.host_name.clone()
+                                } else {
+                                    format!("{} · {}", thread.host_name, thread.line)
+                                }),
                         ),
                 )
                 .children(brand_mark(thread, 14.0, palette))

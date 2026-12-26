@@ -7,6 +7,7 @@ use sage_acp_service::SubthreadView;
 use sage_acp_store::OpenRequest;
 use sage_domain::harness::HarnessBrand;
 use sage_domain::project::AgentRailChat;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::{HarnessMark, RailSessionStatus, SubagentUiState};
 
 use super::super::threads::filter::ThreadFilter;
@@ -24,6 +25,8 @@ pub(super) struct ThreadRow {
     pub id: String,
     pub project_id: Option<String>,
     pub project: String,
+    pub host_id: HostId,
+    pub host_name: String,
     pub title: String,
     pub line: String,
     pub brand: Option<HarnessBrand>,
@@ -109,6 +112,8 @@ pub(super) struct NowModel {
     pub error: Option<String>,
     pub scope: String,
     pub device: String,
+    pub host_id: HostId,
+    pub host_connected: bool,
     pub in_inbox: Option<usize>,
     pub inbox: Vec<InboxItem>,
     pub running: Vec<ThreadRow>,
@@ -117,6 +122,7 @@ pub(super) struct NowModel {
 
 impl NowModel {
     pub(super) fn build(s: &WorkbenchState, read_marks: Option<&HashMap<String, i64>>) -> Self {
+        let host_id = s.active_host_id();
         let mut model = Self {
             ready: s.bootstrap_loaded && read_marks.is_some(),
             has_threads: s.has_threads(),
@@ -125,7 +131,9 @@ impl NowModel {
                 [project] => project.name.clone(),
                 _ => "All projects".to_owned(),
             },
-            device: s.local_device_name().to_owned(),
+            device: s.host_display_name(&host_id),
+            host_id,
+            host_connected: s.is_host_connected(&host_id),
             in_inbox: threads_in_inbox(s),
             ..Self::default()
         };
@@ -165,10 +173,13 @@ impl NowModel {
                     rail.is_none_or(|rail| rail.status != RailSessionStatus::Idle)
                         && chat.finished_at.is_some_and(|at| read_through < at)
                 });
+            let thread_host = s.host_id_for_thread(&chat.id);
             let row = ThreadRow {
                 id: chat.id.clone(),
                 project_id: Some(project.to_owned()),
                 project: project_name(s, project),
+                host_id: thread_host,
+                host_name: s.host_display_name(&thread_host),
                 title: match unsent {
                     Some(prompt) if !started => first_line(prompt),
                     _ => display_chat_title(&chat.title),
@@ -232,6 +243,8 @@ impl NowModel {
                 id: key.clone(),
                 project_id: None,
                 project: "New thread".to_owned(),
+                host_id,
+                host_name: s.host_display_name(&host_id),
                 title: first_line(&pending.display_text),
                 line: "Starting…".to_owned(),
                 brand: None,
@@ -248,10 +261,13 @@ impl NowModel {
             .sort_by_key(|item| (item.order(), Reverse(item.at())));
         let waiting = s.open_requests.waiting().filter_map(|request| {
             let card = RequestCard::new(s, request)?;
+            let thread_host = s.host_id_for_thread(request.thread_chat_id.as_str());
             let thread = ThreadRow {
                 id: request.thread_chat_id.as_str().to_owned(),
                 project_id: Some(request.item.project_id.as_str().to_owned()),
                 project: card.project.clone().unwrap_or_else(no_project),
+                host_id: thread_host,
+                host_name: s.host_display_name(&thread_host),
                 title: card.title.clone(),
                 line: String::new(),
                 brand: None,

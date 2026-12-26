@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub(crate) mod browser_operation;
 pub(crate) mod item_roles;
@@ -24,7 +24,7 @@ use sage_acp_protocol::{
     },
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PlanEntryState {
     Pending,
@@ -34,14 +34,14 @@ pub enum PlanEntryState {
     Skipped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanEntry {
     pub label: SafeText<512>,
     pub state: PlanEntryState,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FileOperation {
     Created,
@@ -49,7 +49,7 @@ pub enum FileOperation {
     Deleted,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FilePairState {
     Available,
@@ -60,13 +60,13 @@ pub enum FilePairState {
     SummaryTruncated,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChangeProjection {
     pub resource: SafeResourceLocation,
     pub operation: FileOperation,
     pub original_resource: Option<SafeResourceLocation>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_command: bool,
     pub summary: SafeText<65536>,
     pub additions: Option<u32>,
@@ -82,7 +82,7 @@ pub struct FileChangeProjection {
     pub content_digest: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     content = "payload",
@@ -185,12 +185,12 @@ pub enum ItemContent {
         agent_states: BoundedVec<(SafeText<512>, SafeText<32>), 32>,
         /// Children this row settled from their recorded state after its
         /// turn ended with no known end time, so no time is claimed for them.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         untimed_agents: Vec<SafeText<512>>,
         /// Children this row shows in their recorded current state. That
         /// state is authoritative: no other row's earlier report of them
         /// overrides it.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         current_agents: Vec<SafeText<512>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<SafeText<256>>,
@@ -205,7 +205,7 @@ impl ItemContent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemProjection {
     pub id: SageItemId,
@@ -227,7 +227,7 @@ pub struct ItemProjection {
     pub content: ItemContent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityProjection {
     pub id: SageActivityId,
@@ -241,11 +241,11 @@ pub struct ActivityProjection {
     pub revision: EntityRevision,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnProjection {
     pub conversation_target: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attached_context: Vec<serde_json::Value>,
     /// The session action this Turn ran, as stored. The client decodes it to
     /// run it again on Retry and offers no Retry for one it cannot run.
@@ -273,11 +273,11 @@ pub struct TurnProjection {
     pub browser_operations: BoundedVec<BrowserOperationProjection, 32>,
     pub browser_operations_collapsed: u64,
     /// At most the session surface's activity cap.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_activities: Vec<TurnSessionActivityProjection>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnUsageProjection {
     pub input_tokens: u64,
@@ -287,7 +287,7 @@ pub struct TurnUsageProjection {
     pub context_window: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnTerminalReasonProjection {
     pub kind: TurnTerminalReason,
@@ -299,7 +299,7 @@ pub struct TurnTerminalReasonProjection {
     pub resets_at_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionProjection {
     pub id: SageAgentSessionId,
@@ -319,7 +319,7 @@ pub struct SessionProjection {
     pub legacy: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpChatPage {
     pub session_config: Option<sage_acp_protocol::session_config::SessionConfigOverlay>,
@@ -331,7 +331,7 @@ pub struct AcpChatPage {
     pub session_config_notice: Option<super::session_config::notices::SessionConfigNotice>,
     pub goal: sage_acp_core::GoalState,
     /// The current session's live runtime reports usage limits.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub usage: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_surface: Option<sage_acp_protocol::intent::session_event::SessionSurfaceView>,
@@ -350,16 +350,16 @@ pub struct AcpChatPage {
     pub forked_from_turn_id: Option<SageTurnId>,
     /// The Chat continues a session imported from outside Sage, whose
     /// history is read separately (`read_imported_history`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub imported_history: bool,
     /// Child-transcript invalidation epoch: advances on every live child
     /// change and never moves `projection_revision` (see
     /// `store::child_transcript::child_projection_epoch`).
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub child_projection_epoch: u64,
     /// The current session's newest notices (at most `SESSION_NOTICES_MAX`),
     /// oldest first, from its durable session surface.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_notices: Vec<sage_acp_protocol::intent::session_event::SessionNotice>,
 }
 

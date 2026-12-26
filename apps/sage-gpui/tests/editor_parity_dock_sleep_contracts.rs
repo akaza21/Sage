@@ -56,7 +56,7 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
             state.update(vcx, |s, cx| s.set_window_mode(m, cx));
         }
         let deadline = Instant::now() + Duration::from_secs(10);
-        while rt.terminals().active_session_count().unwrap() != want {
+        while rt.engine().terminals().active_session_count().unwrap() != want {
             assert!(Instant::now() < deadline, "{why}: expected {want} shells");
             settle(vcx);
             std::thread::sleep(Duration::from_millis(25));
@@ -105,7 +105,7 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     });
     settle(vcx);
     step(vcx, None, 2, "the menu's first key press closes one shell");
-    let _ = rt.terminals().shutdown();
+    let _ = rt.engine().terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -259,7 +259,7 @@ fn panel_fills_the_center_until_a_file_opens_and_its_edge_resizes_it(cx: &mut Te
     assert_eq!(side_bar(vcx), (300.0, false), "a double click resets it");
     click_edge(vcx, 1);
     assert_eq!(side_bar(vcx), (300.0, true), "one click hides it");
-    let _ = rt.terminals().shutdown();
+    let _ = rt.engine().terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -338,7 +338,7 @@ fn output_tab_lists_git_commands_and_the_terminal_gets_the_keyboard_back(cx: &mu
         settle(vcx);
         std::thread::sleep(Duration::from_millis(25));
     }
-    let _ = rt.terminals().shutdown();
+    let _ = rt.engine().terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -363,7 +363,7 @@ fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestApp
     let terminal = view.read_with(vcx, |view, cx| view.terminal_focus_handle(cx));
     let wait_for = |vcx: &mut VisualTestContext, shells: usize, active: &'static str| {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while rt.terminals().active_session_count().unwrap() != shells
+        while rt.engine().terminals().active_session_count().unwrap() != shells
             || vcx.debug_bounds(active).is_none()
         {
             assert!(Instant::now() < deadline, "{shells} shells with {active}");
@@ -445,6 +445,6 @@ fn terminals_are_listed_beside_the_shell_from_the_second_one_on(cx: &mut TestApp
     click(vcx, "term-tab-close-3");
     assert!(!state.read_with(vcx, |s, _| s.terminal_open));
 
-    let _ = rt.terminals().shutdown();
+    let _ = rt.engine().terminals().shutdown();
     let _ = fs::remove_dir_all(&base);
 }

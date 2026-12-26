@@ -204,6 +204,7 @@ pub(super) struct ActivePopoverCtx<'a> {
     pub mention_loading: bool,
     pub inline_selected_idx: usize,
     pub usage: &'a ContextUsage,
+    pub workbench: &'a WorkbenchState,
     pub device_prefs: &'a DevicePreferences,
     pub projects: &'a [ProjectListItem],
     pub active_project: Option<&'a ProjectSummary>,
@@ -287,9 +288,14 @@ pub(super) fn render_active_popover(
             composer,
         ),
         ComposerPopover::Context => render_context_popover(ctx.usage, palette),
-        ComposerPopover::Device => {
-            render_device_popover(ctx.device_prefs, ctx.slot_tag, palette, state, composer)
-        }
+        ComposerPopover::Device => render_device_popover(
+            ctx.workbench,
+            ctx.device_prefs,
+            ctx.slot_tag,
+            palette,
+            state,
+            composer,
+        ),
         ComposerPopover::Project => render_project_popover(
             &ProjectPopoverProps {
                 projects: ctx.projects,

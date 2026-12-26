@@ -7,11 +7,12 @@ use gpui::{
     Div, FontWeight, ParentElement as _, Pixels, SharedString, Size, Styled as _, div, px, size,
 };
 use gpui_component::h_flex;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
 
 use super::super::row_details::RowDetails;
 use super::details::{ThreadDetails, one_line};
-use super::filter::{ProjectFilter, ThreadFilter, project_label};
+use super::filter::{HostFilter, ProjectFilter, ThreadFilter, project_label};
 use super::order::ThreadOrder;
 use super::{Status, WorkbenchState};
 use crate::agent::thread_mark;
@@ -22,6 +23,7 @@ use crate::ui::unread_dot;
 
 pub(super) const THREAD_ROW_PX: f32 = 63.0;
 pub(super) const SUBAGENT_ROW_PX: f32 = 45.0;
+pub(super) const HOST_HEADER_PX: f32 = 34.0;
 
 #[derive(Default)]
 pub(super) struct ThreadTable {
@@ -30,12 +32,14 @@ pub(super) struct ThreadTable {
     pub(super) sizes: Rc<Vec<Size<Pixels>>>,
     pub(super) counts: [usize; ThreadFilter::EACH.len()],
     pub(super) projects: Vec<(ProjectFilter, SharedString)>,
+    pub(super) hosts: Vec<(HostId, SharedString, bool)>,
 }
 
 pub(in crate::surface) struct TableThread {
     pub(in crate::surface) row: Arc<ThreadRow>,
     pub(in crate::surface) title: SharedString,
     pub(in crate::surface) project: SharedString,
+    pub(in crate::surface) host_name: SharedString,
     pub(in crate::surface) mark: Option<HarnessMark>,
     pub(in crate::surface) status: Option<Status>,
     pub(in crate::surface) status_after_move: Option<Status>,
@@ -50,6 +54,7 @@ impl TableThread {
         Self {
             title: display_chat_title(&thread.title).into(),
             project: project_label(thread).to_owned().into(),
+            host_name: state.host_display_name(&row.host_id).into(),
             mark: thread_mark(state, thread),
             status,
             status_after_move: state.status_after_done_toggle(row),
@@ -126,12 +131,20 @@ pub(in crate::surface) fn thread_title(
 pub(super) struct Listing<'a> {
     pub(super) filter: ThreadFilter,
     pub(super) project: &'a ProjectFilter,
+    pub(super) host: HostFilter,
+    pub(super) group_by_host: bool,
     pub(super) has_pull_request: bool,
     pub(super) query: &'a str,
     pub(super) order: ThreadOrder,
 }
 
 pub(super) enum Item {
+    HostHeader {
+        host_id: HostId,
+        label: SharedString,
+        connected: bool,
+        count: usize,
+    },
     Thread(usize),
     Subagent {
         thread: usize,
@@ -141,14 +154,23 @@ pub(super) enum Item {
 }
 
 impl Item {
+    pub(super) const fn thread_opt(&self) -> Option<usize> {
+        match self {
+            Self::HostHeader { .. } => None,
+            Self::Thread(thread) | Self::Subagent { thread, .. } => Some(*thread),
+        }
+    }
+
     pub(super) const fn thread(&self) -> usize {
         match self {
+            Self::HostHeader { .. } => 0,
             Self::Thread(thread) | Self::Subagent { thread, .. } => *thread,
         }
     }
 
     const fn height(&self) -> f32 {
         match self {
+            Self::HostHeader { .. } => HOST_HEADER_PX,
             Self::Thread(_) => THREAD_ROW_PX,
             Self::Subagent { .. } => SUBAGENT_ROW_PX,
         }
@@ -163,6 +185,27 @@ impl ThreadTable {
         details: &HashMap<String, Rc<ThreadDetails>>,
     ) -> Self {
         let rows = state.thread_list().rows();
+        let mut host_ids = vec![HostId::Local];
+        for h in state.all_known_hosts() {
+            if !host_ids.contains(&h) {
+                host_ids.push(h);
+            }
+        }
+        for row in rows {
+            if !host_ids.contains(&row.host_id) {
+                host_ids.push(row.host_id);
+            }
+        }
+        let hosts: Vec<(HostId, SharedString, bool)> = host_ids
+            .into_iter()
+            .map(|h| {
+                (
+                    h,
+                    SharedString::from(state.host_display_name(&h)),
+                    state.is_host_connected(&h),
+                )
+            })
+            .collect();
         let mut table = Self {
             projects: rows
                 .iter()
@@ -182,11 +225,13 @@ impl ThreadTable {
                     (project, name.to_owned().into())
                 })
                 .collect(),
+            hosts,
             ..Self::default()
         };
         let query = listing.query;
         let mut rows: Vec<_> = rows.iter().collect();
         listing.order.arrange(&mut rows);
+        let mut filtered: Vec<(&Arc<ThreadRow>, Option<Status>)> = Vec::new();
         for row in rows {
             let thread = &row.thread;
             let title = display_chat_title(&thread.title);
@@ -196,7 +241,11 @@ impl ThreadTable {
                 || name.to_lowercase().contains(query);
             let linked = !listing.has_pull_request
                 || state.thread_pull_requests(&row.chat_ids).next().is_some();
-            if !found || !linked || !listing.project.shows(thread) {
+            if !found
+                || !linked
+                || !listing.project.shows(thread)
+                || !listing.host.shows(row.host_id)
+            {
                 continue;
             }
             let status = state.listed_thread_status(row);
@@ -206,19 +255,44 @@ impl ThreadTable {
             if !listing.filter.shows(status) {
                 continue;
             }
-            let index = table.threads.len();
-            table.items.push(Item::Thread(index));
-            if expanded.contains(&thread.thread_id)
-                && let Some(details) = details.get(&thread.thread_id)
-            {
-                let lines = 0..details.subagents.len();
-                table.items.extend(lines.map(|line| Item::Subagent {
-                    thread: index,
-                    details: details.clone(),
-                    line,
-                }));
+            filtered.push((row, status));
+        }
+
+        if listing.group_by_host {
+            let mut order_hosts: Vec<HostId> = table.hosts.iter().map(|(h, _, _)| *h).collect();
+            for (row, _) in &filtered {
+                if !order_hosts.contains(&row.host_id) {
+                    order_hosts.push(row.host_id);
+                }
             }
-            table.threads.push(TableThread::new(state, row));
+            for host_id in order_hosts {
+                let count = filtered
+                    .iter()
+                    .filter(|(r, _)| r.host_id == host_id)
+                    .count();
+                if count == 0 {
+                    continue;
+                }
+                let label = table.host_display_name(&host_id);
+                let connected = table
+                    .hosts
+                    .iter()
+                    .find(|(h, _, _)| *h == host_id)
+                    .is_none_or(|(_, _, c)| *c);
+                table.items.push(Item::HostHeader {
+                    host_id,
+                    label,
+                    connected,
+                    count,
+                });
+                for (row, _) in filtered.iter().filter(|(r, _)| r.host_id == host_id) {
+                    push_thread_item(&mut table, state, row, expanded, details);
+                }
+            }
+        } else {
+            for (row, _) in filtered {
+                push_thread_item(&mut table, state, row, expanded, details);
+            }
         }
         table.sizes = Rc::new(
             table
@@ -228,6 +302,23 @@ impl ThreadTable {
                 .collect(),
         );
         table
+    }
+
+    pub(super) fn host_display_name(&self, host_id: &HostId) -> SharedString {
+        self.hosts
+            .iter()
+            .find(|(id, _, _)| id == host_id)
+            .map_or_else(
+                || SharedString::from(host_id.to_string()),
+                |(_, n, _)| n.clone(),
+            )
+    }
+
+    pub(super) fn host_filter_name(&self, host: &HostFilter) -> SharedString {
+        match host {
+            HostFilter::All => "All hosts".into(),
+            HostFilter::Host(host_id) => self.host_display_name(host_id),
+        }
     }
 
     pub(super) fn project_name(&self, project: &ProjectFilter) -> SharedString {
@@ -243,6 +334,7 @@ impl ThreadTable {
 
     pub(super) fn key(&self, index: usize) -> &str {
         match &self.items[index] {
+            Item::HostHeader { label, .. } => label.as_str(),
             Item::Thread(thread) => &self.threads[*thread].row.thread.thread_id,
             Item::Subagent { details, line, .. } => &details.subagents[*line].id,
         }
@@ -273,7 +365,7 @@ impl ThreadTable {
         let end = items.end.min(self.items.len());
         let mut threads: Vec<usize> = self.items[items.start.min(end)..end]
             .iter()
-            .map(Item::thread)
+            .filter_map(Item::thread_opt)
             .collect();
         threads.dedup();
         threads
@@ -281,4 +373,26 @@ impl ThreadTable {
             .map(|thread| self.threads[thread].row.clone())
             .collect()
     }
+}
+
+fn push_thread_item(
+    table: &mut ThreadTable,
+    state: &WorkbenchState,
+    row: &Arc<ThreadRow>,
+    expanded: &HashSet<String>,
+    details: &HashMap<String, Rc<ThreadDetails>>,
+) {
+    let index = table.threads.len();
+    table.items.push(Item::Thread(index));
+    if expanded.contains(&row.thread.thread_id)
+        && let Some(details) = details.get(&row.thread.thread_id)
+    {
+        let lines = 0..details.subagents.len();
+        table.items.extend(lines.map(|line| Item::Subagent {
+            thread: index,
+            details: details.clone(),
+            line,
+        }));
+    }
+    table.threads.push(TableThread::new(state, row));
 }

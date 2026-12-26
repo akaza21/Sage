@@ -1,0 +1,241 @@
+//! `HostId`-scoped workspace, dev-port, SOCKS5, and terminal operations on `BackendRuntime`.
+
+use std::sync::Arc;
+
+use sage_core::error::{AppError, AppResult};
+use sage_domain::resource::ResourceRef;
+use sage_host_protocol::event::ListeningPort;
+use sage_host_protocol::id::{HostId, HostInstanceId, RemotePath};
+use sage_host_protocol::rpc::{
+    HostRequest, HostResponse, TerminalOpRequest, TerminalOpResponse, WorkspaceOpRequest,
+    WorkspaceOpResponse, WorkspacePathClass,
+};
+use sage_host_runtime::backend::{HostBackend, TerminalStreamEvent};
+use sage_remote_transport::socks_proxy::LocalSocks5Proxy;
+use tokio::sync::broadcast;
+
+use super::transport::{ActiveRemoteSession, SshTunnelDialer, lock, map_rpc_err};
+use crate::runtime::BackendRuntime;
+
+impl BackendRuntime {
+    pub(crate) fn active_remote_by_instance(
+        &self,
+        host_id: HostInstanceId,
+    ) -> Result<Arc<ActiveRemoteSession>, String> {
+        lock(&self.inner.remote_hosts.by_instance)
+            .get(&host_id)
+            .cloned()
+            .ok_or_else(|| "remote host is not connected".to_owned())
+    }
+
+    pub(crate) async fn call_host(
+        &self,
+        host_id: HostId,
+        req: HostRequest,
+    ) -> AppResult<HostResponse> {
+        let client_id = self.inner.remote_hosts.client_id.clone();
+        match host_id {
+            HostId::Local => self
+                .inner
+                .backend
+                .call(&client_id, req)
+                .await
+                .map_err(map_rpc_err),
+            HostId::Remote(iid) => {
+                let entry = self
+                    .active_remote_by_instance(iid)
+                    .map_err(AppError::InvalidRequest)?;
+                self.tokio_handle()
+                    .spawn(async move { entry.session.call(&client_id, req).await })
+                    .await
+                    .map_err(|e| AppError::InvalidRequest(e.to_string()))?
+                    .map_err(map_rpc_err)
+            }
+        }
+    }
+
+    pub async fn classify_workspace_paths_for_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        paths: Vec<String>,
+    ) -> AppResult<Vec<(String, WorkspacePathClass)>> {
+        let req = HostRequest::WorkspaceOp(WorkspaceOpRequest::ClassifyWorkspacePaths {
+            project_id: project_id.to_owned(),
+            paths,
+        });
+        match self.call_host(host_id, req).await? {
+            HostResponse::WorkspaceOp(WorkspaceOpResponse::ClassifiedPaths { results }) => {
+                Ok(results)
+            }
+            _ => Err(AppError::InvalidRequest(
+                "unexpected classify response".into(),
+            )),
+        }
+    }
+
+    pub async fn read_workspace_file_for_download(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        resource: ResourceRef,
+    ) -> AppResult<Vec<u8>> {
+        let text_req = HostRequest::WorkspaceOp(WorkspaceOpRequest::ReadText {
+            project_id: project_id.to_owned(),
+            resource: resource.clone(),
+        });
+        if let Ok(HostResponse::WorkspaceOp(WorkspaceOpResponse::ReadText(file))) =
+            self.call_host(host_id, text_req).await
+        {
+            return Ok(file.content.into_bytes());
+        }
+        let img_req = HostRequest::WorkspaceOp(WorkspaceOpRequest::ReadImage {
+            project_id: project_id.to_owned(),
+            resource,
+        });
+        match self.call_host(host_id, img_req).await? {
+            HostResponse::WorkspaceOp(WorkspaceOpResponse::ReadImage { bytes }) => Ok(bytes),
+            _ => Err(AppError::InvalidRequest(
+                "failed to read remote file".into(),
+            )),
+        }
+    }
+
+    pub async fn list_dev_ports_for_host(&self, host_id: HostId) -> AppResult<Vec<ListeningPort>> {
+        match self.call_host(host_id, HostRequest::ListDevPorts).await? {
+            HostResponse::DevPorts(ports) => Ok(ports),
+            _ => Err(AppError::InvalidRequest(
+                "unexpected dev ports response".into(),
+            )),
+        }
+    }
+
+    pub async fn open_socks_proxy_for_host(&self, host_id: HostInstanceId) -> Result<u16, String> {
+        let entry = self.active_remote_by_instance(host_id)?;
+        let mut guard = entry.socks_proxy.lock().await;
+        if let Some(proxy) = guard.as_ref() {
+            return Ok(proxy.addr().port());
+        }
+        let dialer = Arc::new(SshTunnelDialer {
+            ssh_master: Arc::clone(&entry.ssh_master),
+        });
+        let proxy = self
+            .tokio_handle()
+            .spawn(async move { LocalSocks5Proxy::bind(dialer).await })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let port = proxy.addr().port();
+        *guard = Some(Arc::new(proxy));
+        Ok(port)
+    }
+
+    pub async fn open_terminal_for_host(
+        &self,
+        host_id: HostId,
+        project_id: String,
+        cwd: Option<RemotePath>,
+        cols: u16,
+        rows: u16,
+        initial_command: Option<String>,
+    ) -> Result<
+        (
+            u64,
+            Option<RemotePath>,
+            Option<broadcast::Receiver<TerminalStreamEvent>>,
+        ),
+        String,
+    > {
+        let req = HostRequest::TerminalOp(TerminalOpRequest::Open {
+            project_id,
+            cwd,
+            cols,
+            rows,
+            initial_command,
+        });
+        match self
+            .call_host(host_id, req)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            HostResponse::TerminalOp(TerminalOpResponse::Opened { handle, cwd }) => {
+                let stream = match host_id {
+                    HostId::Local => {
+                        HostBackend::subscribe_terminal(self.inner.backend.as_ref(), handle)
+                    }
+                    HostId::Remote(iid) => self
+                        .active_remote_by_instance(iid)
+                        .ok()
+                        .and_then(|e| e.session.subscribe_terminal(handle)),
+                };
+                Ok((handle, cwd, stream))
+            }
+            _ => Err("unexpected terminal open response".into()),
+        }
+    }
+
+    pub async fn write_terminal_for_host(
+        &self,
+        host_id: HostId,
+        handle: u64,
+        data: Vec<u8>,
+    ) -> Result<(), String> {
+        self.call_host(
+            host_id,
+            HostRequest::TerminalOp(TerminalOpRequest::Write { handle, data }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    pub async fn resize_terminal_for_host(
+        &self,
+        host_id: HostId,
+        handle: u64,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), String> {
+        self.call_host(
+            host_id,
+            HostRequest::TerminalOp(TerminalOpRequest::Resize { handle, cols, rows }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    pub async fn close_terminal_for_host(
+        &self,
+        host_id: HostId,
+        handle: u64,
+    ) -> Result<(), String> {
+        self.call_host(
+            host_id,
+            HostRequest::TerminalOp(TerminalOpRequest::Close { handle }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn add_terminal_credit_for_host(
+        &self,
+        host_id: HostId,
+        handle: u64,
+        add_bytes: u32,
+    ) -> Result<(), String> {
+        match host_id {
+            HostId::Local => self
+                .inner
+                .backend
+                .add_terminal_credit(handle, add_bytes)
+                .map_err(|e| e.to_string()),
+            HostId::Remote(iid) => self
+                .active_remote_by_instance(iid)?
+                .session
+                .add_terminal_credit(handle, add_bytes)
+                .map_err(|e| e.to_string()),
+        }
+    }
+}

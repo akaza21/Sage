@@ -153,6 +153,9 @@ impl SettingsView {
                 }
                 cx.notify();
             }
+            SettingsSection::RemoteHosts => {
+                self.refresh_remote_hosts_section(cx);
+            }
             SettingsSection::Surface
             | SettingsSection::Editor
             | SettingsSection::Shortcuts
@@ -192,6 +195,14 @@ impl SettingsView {
                 if target == SettingsSection::Browser {
                     self.apply_browser_settings_target(req_browser_target);
                 }
+                if target == SettingsSection::RemoteHosts {
+                    let open_add = self
+                        .state
+                        .update(cx, |s, _| std::mem::take(&mut s.hosts.open_add_host_form));
+                    if open_add {
+                        self.remote_hosts.open_add_form(window, cx);
+                    }
+                }
                 self.select_section(target, cx);
                 return;
             }
@@ -199,6 +210,14 @@ impl SettingsView {
         if just_opened {
             if self.active_section == SettingsSection::Browser && req_browser_target.is_some() {
                 self.apply_browser_settings_target(req_browser_target);
+            }
+            if self.active_section == SettingsSection::RemoteHosts {
+                let open_add = self
+                    .state
+                    .update(cx, |s, _| std::mem::take(&mut s.hosts.open_add_host_form));
+                if open_add {
+                    self.remote_hosts.open_add_form(window, cx);
+                }
             }
             self.select_section(self.active_section, cx);
             return;
@@ -253,6 +272,9 @@ impl SettingsView {
                 self.refresh_voice_status(cx);
                 return;
             }
+            SettingsSection::RemoteHosts => {
+                self.reload_remote_hosts_snapshot(cx);
+            }
             _ => {}
         }
         self.sync_resources_auto_poll(cx);
@@ -265,7 +287,7 @@ impl SettingsView {
             Ok(saved) => {
                 self.harness_update_check = saved;
                 if !saved {
-                    runtime.harnesses().forget_published_releases();
+                    runtime.forget_published_harness_releases();
                 }
                 cx.notify();
             }

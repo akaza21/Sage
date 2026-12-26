@@ -31,7 +31,9 @@ struct Compared {
 impl Compared {
     fn of_open_branch(state: &WorkbenchState) -> Option<Self> {
         let project_id = state.active_project.as_ref()?.id.clone();
-        let found = state.runtime.repo_state().branch_pull_requests(&project_id);
+        let found = state
+            .runtime
+            .branch_pull_requests(state.active_host_id(), &project_id);
         let record = pull_request_of_branch(&found)?;
         let (base, head) = record.base_ref.as_ref().zip(record.head_ref.as_ref())?;
         let mut roots = state.repositories.roots.iter();

@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use sage_acp_store::{ListedThread, ThreadMember};
+use sage_host_protocol::id::HostId;
 use sage_ui_model::{
     ChatRailStatusViewModel, RailAttention, RailSessionStatus, SubagentUiState,
     project_chat_rail_status,
@@ -8,6 +9,8 @@ use sage_ui_model::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadRow {
+    pub host_id: HostId,
+    pub offline_cached: bool,
     pub thread: ListedThread,
     pub chat_ids: Vec<String>,
     pub side_chats: Vec<SideChat>,
@@ -68,8 +71,10 @@ impl ThreadRow {
         side_chats.any(|side| side.chat_id == chat_id && side.work.rail.is_some())
     }
 
-    pub(super) fn unloaded(thread: ListedThread) -> Self {
+    pub(crate) fn unloaded_for_host(host_id: HostId, thread: ListedThread) -> Self {
         Self {
+            host_id,
+            offline_cached: false,
             settled_at: thread.updated_at,
             chat_ids: vec![thread.thread_id.clone()],
             side_chats: Vec::new(),
@@ -112,6 +117,8 @@ impl ThreadRow {
             .collect();
         side_chats.sort_by_key(|member| (member.created_at, member.status.chat_id.as_str()));
         Self {
+            host_id: self.host_id,
+            offline_cached: self.offline_cached,
             thread: ListedThread {
                 updated_at: updated_at.max(Some(self.thread.updated_at)).unwrap_or(0),
                 ..self.thread.clone()

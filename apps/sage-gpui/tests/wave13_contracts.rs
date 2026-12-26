@@ -351,7 +351,7 @@ fn s103_typed_app_closed_reason_distinguishes_quit_from_other_failures() {
     let cid_unknown_kind = rt.create_chat(&pid).unwrap();
 
     {
-        let conn = rt.database().connection();
+        let conn = rt.engine().database().connection();
         let hex64 = "0".repeat(64);
         for (cid, sid, tid, kind, msg) in [
             (
@@ -418,7 +418,7 @@ fn s103_typed_app_closed_reason_distinguishes_quit_from_other_failures() {
         }
     }
 
-    let conn = rt.database().connection();
+    let conn = rt.engine().database().connection();
     for (cid, want_status, want_reason, desc) in [
         (
             &cid_app_closed,
@@ -526,7 +526,7 @@ fn a_chat_comes_back_with_its_choices_and_asks_when_access_was_forgotten(cx: &mu
     let [(used, session), (fork, _)] = [(); 2].map(|()| {
         let chat = rt.create_chat(&pid).unwrap();
         let page = rt.load_chat_page(&pid, &chat).unwrap();
-        let connection = &mut rt.database().write_connection().unwrap();
+        let connection = &mut rt.engine().database().write_connection().unwrap();
         let command = StartSessionCommand {
             project_id: page.project_id,
             chat_id: page.chat_id,
@@ -570,7 +570,7 @@ fn a_chat_comes_back_with_its_choices_and_asks_when_access_was_forgotten(cx: &mu
         }
     };
     let write = |sql: String| {
-        let connection = rt.database().write_connection().unwrap();
+        let connection = rt.engine().database().write_connection().unwrap();
         connection.execute_batch(&sql).unwrap();
     };
     let digest = "a".repeat(64);
