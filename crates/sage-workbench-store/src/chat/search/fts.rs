@@ -140,7 +140,7 @@ pub(super) fn add_text_matches(
     found: &mut Vec<FoundChat>,
     deadline: Deadline,
 ) -> AppResult<()> {
-    sync_fts_index(database, connection, project_id, deadline)?;
+    let synced = sync_fts_index(database, connection, project_id, deadline);
     deadline.check()?;
     let hits = database
         .chat_search_index()
@@ -202,5 +202,5 @@ pub(super) fn add_text_matches(
         };
         found[index].chat.snippet = Some(snippet(&hit.content, position));
     }
-    Ok(())
+    synced
 }
