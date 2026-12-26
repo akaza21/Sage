@@ -24,6 +24,7 @@ mod config;
 mod config_reply;
 mod delivery;
 mod dialog;
+pub(crate) use dialog::ui_response;
 mod errors;
 mod fork;
 pub(super) use fork::{Fork, ForkCopy};

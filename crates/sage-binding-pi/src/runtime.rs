@@ -19,7 +19,8 @@ mod request_types;
 mod support;
 
 pub(crate) use launch::PiLaunch;
-use request_types::{Reservation, ThinkingRequest};
+use request_types::{DenyIntent, DenyStage, Reservation, ThinkingRequest};
+pub(crate) use support::ui_response;
 
 pub(super) struct TurnIntent {
     external_id: ExternalId,
@@ -47,21 +48,6 @@ impl TurnIntent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DenyStage {
-    Prepared,
-    Committed,
-    Queued,
-    Written,
-}
-
-pub(super) struct DenyIntent {
-    pub(super) request_id: ExternalId,
-    pub(super) command_id: String,
-    pub(super) stage: DenyStage,
-    pub(super) releases: bool,
-}
-
 pub struct PiRuntime {
     pub(super) bridge: Option<super::bridge::Bridge>,
     pub(super) translator: PiTranslator,
@@ -73,7 +59,7 @@ pub struct PiRuntime {
     session_file: Option<RequiredText<3072>>,
     pub(super) active_turn: Option<TurnIntent>,
     steering: support::Steering,
-    pub(super) deny: Option<DenyIntent>,
+    deny: Option<DenyIntent>,
     cancelled_dialogs: BTreeMap<String, DenyStage>,
     recent_cancelled_dialogs: VecDeque<String>,
     questions: support::Questions,
@@ -384,24 +370,21 @@ impl HarnessAdapter for PiRuntime {
         if token.cancelled_permission_request().is_some() {
             return self.resolve_dialog_cancel(token, resolution);
         }
-        if token.deny_request().is_some() {
+        if let Some((id, _)) = token.deny_request() {
             if resolution == EgressResolution::Written {
-                self.question_reply_written(token.deny_request().expect("deny token").0);
+                self.question_reply_written(id);
             }
-            return self.resolve_deny(token, resolution);
+            return self.resolve_deny(&token, resolution);
         }
-        if token.allow_request().is_some() {
-            return match resolution {
-                EgressResolution::Queued => Ok(()),
-                EgressResolution::Written => {
-                    self.question_reply_written(token.allow_request().expect("allow token"));
-                    self.deny = None;
-                    Ok(())
-                }
-                EgressResolution::QueueRejected
-                | EgressResolution::WriteZeroBytes
-                | EgressResolution::DeliveryUnknown => Err(AdapterRuntimeError::EgressIntent),
-            };
+        if let Some(id) = token.allow_request() {
+            if resolution.is_undelivered() {
+                return Err(AdapterRuntimeError::EgressIntent);
+            }
+            if resolution == EgressResolution::Written {
+                self.question_reply_written(id);
+                self.deny = None;
+            }
+            return Ok(());
         }
         self.resolve_request(&token, resolution)
     }

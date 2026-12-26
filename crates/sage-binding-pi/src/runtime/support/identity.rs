@@ -48,8 +48,16 @@ impl PiRuntime {
 
     pub(super) fn turn_identity(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
         let turn = self.active_turn.as_ref().or_operation()?;
+        self.item_identity(turn.external_id.clone())
+    }
+
+    pub(super) fn item_identity(
+        &self,
+        id: ExternalId,
+    ) -> Result<AdapterIdentity, AdapterRuntimeError> {
+        let turn = self.active_turn.as_ref().or_operation()?;
         Ok(self.identity(
-            turn.external_id.clone(),
+            id,
             Some(turn.external_id.clone()),
             Some(turn.client_message_id.clone()),
         ))
@@ -62,13 +70,8 @@ impl PiRuntime {
         tool_state: Option<ToolState>,
         payload: NormalizedPayload,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        let turn = self.active_turn.as_ref().or_operation()?;
         Ok(AdapterEvent::Item {
-            id: self.identity(
-                id,
-                Some(turn.external_id.clone()),
-                Some(turn.client_message_id.clone()),
-            ),
+            id: self.item_identity(id)?,
             lifecycle,
             tool_state,
             payload,

@@ -3,7 +3,7 @@ use sage_acp_core::{
     OutboundFrame,
 };
 
-use super::super::{DenyStage, PiRuntime};
+use super::super::{DenyIntent, DenyStage, PiRuntime};
 use crate::Request;
 
 impl PiRuntime {
@@ -90,46 +90,36 @@ impl PiRuntime {
         )))
     }
 
-    pub(crate) fn commit_deny(&mut self, token: &EgressToken) -> Result<(), AdapterRuntimeError> {
+    fn denied(&mut self, token: &EgressToken) -> Result<&mut DenyIntent, AdapterRuntimeError> {
         let (request, replay) = token.deny_request().or_egress_intent()?;
-        if replay {
-            return Err(AdapterRuntimeError::EgressIntent);
-        }
-        let deny = self.deny.as_mut().or_egress_intent()?;
-        if deny.request_id.as_str() != request {
-            return Err(AdapterRuntimeError::EgressIntent);
-        }
-        match deny.stage {
-            DenyStage::Prepared => deny.stage = DenyStage::Committed,
-            DenyStage::Committed | DenyStage::Queued | DenyStage::Written => {}
-        }
+        self.deny
+            .as_mut()
+            .filter(|deny| !replay && deny.request_id.as_str() == request)
+            .or_egress_intent()
+    }
+
+    pub(in crate::runtime) fn commit_deny(
+        &mut self,
+        token: &EgressToken,
+    ) -> Result<(), AdapterRuntimeError> {
+        self.denied(token)?.stage.commit();
         Ok(())
     }
 
-    pub(crate) fn resolve_deny(
+    pub(in crate::runtime) fn resolve_deny(
         &mut self,
-        token: EgressToken,
+        token: &EgressToken,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        let (request, replay) = token.deny_request().or_egress_intent()?;
-        if replay {
-            return Err(AdapterRuntimeError::EgressIntent);
-        }
-        if resolution.is_undelivered() {
+        if resolution.is_undelivered() && token.deny_request().is_some_and(|(_, replay)| !replay) {
             self.poison();
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
         }
-        let deny = self.deny.as_mut().or_egress_intent()?;
-        if deny.request_id.as_str() != request {
-            return Err(AdapterRuntimeError::EgressIntent);
-        }
-        match (deny.stage, resolution) {
-            (DenyStage::Committed, EgressResolution::Queued) => deny.stage = DenyStage::Queued,
-            (DenyStage::Queued, EgressResolution::Written) if deny.releases => self.deny = None,
-            (DenyStage::Queued, EgressResolution::Written) => deny.stage = DenyStage::Written,
-            (DenyStage::Queued, EgressResolution::Queued)
-            | (DenyStage::Written, EgressResolution::Written) => {}
-            _ => return Err(AdapterRuntimeError::EgressIntent),
+        let deny = self.denied(token)?;
+        let first = deny.stage != DenyStage::Written;
+        deny.stage.resolve(resolution)?;
+        if deny.releases && first && deny.stage == DenyStage::Written {
+            self.deny = None;
         }
         Ok(())
     }

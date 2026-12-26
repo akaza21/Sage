@@ -8,7 +8,7 @@ use sage_acp_protocol::{
 };
 
 use super::{
-    super::{DenyIntent, DenyStage, PiRuntime},
+    super::{DenyIntent, PiRuntime},
     identity::external,
     tool_output::tool_start_payload,
 };
@@ -31,12 +31,7 @@ impl PiRuntime {
                 .or_frame()?,
             );
         }
-        self.deny = Some(DenyIntent {
-            request_id: id.clone(),
-            command_id: String::new(),
-            stage: DenyStage::Prepared,
-            releases: false,
-        });
+        self.deny = Some(DenyIntent::new(id.clone(), false));
         let event = self.item(
             id,
             ItemLifecycle::Cancelled,

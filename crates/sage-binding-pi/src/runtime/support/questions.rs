@@ -1,4 +1,7 @@
-use super::super::{PiRuntime, TurnIntent};
+use super::{
+    super::{PiRuntime, TurnIntent},
+    Step,
+};
 use crate::{AdapterError, AdapterOutput, decode::Record, translator::PendingUiRequest};
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, OrAdapterError,
@@ -176,10 +179,8 @@ impl PiRuntime {
             return Ok(None);
         }
         let pending = self.translator.take_pending_ui().or_operation()?;
-        self.questions.visible = None;
         self.questions.cancel();
-        self.questions.reply_pending = true;
-        self.questions.settling = Some(pending.id.clone());
+        self.questions.settle(&pending.id);
         self.cancel_dialog_reply(pending.id).map(Some)
     }
 
@@ -193,10 +194,8 @@ impl PiRuntime {
         self.translator.take_pending_ui();
         self.discard_bridge_edit();
         self.deny = None;
-        self.questions.visible = None;
         self.questions.cancel();
-        self.questions.reply_pending = true;
-        self.questions.settling = Some(id.to_owned());
+        self.questions.settle(id);
         self.cancel_dialog_reply(id.to_owned())
     }
 
@@ -215,16 +214,9 @@ impl PiRuntime {
     }
 
     pub(in crate::runtime) fn question_reply_written(&mut self, id: &str) {
-        if self.questions.settling.as_deref() != Some(id) {
-            return;
+        if let Some(id) = self.questions.settling.take_if(|settling| settling == id) {
+            self.remember_cancelled(id);
         }
-        let id = self.questions.settling.take().expect("matched question");
-        if self.recent_cancelled_dialogs.len()
-            == sage_core::limits::LIMITS.queues.outstanding_rpc_per_session as usize
-        {
-            self.recent_cancelled_dialogs.pop_front();
-        }
-        self.recent_cancelled_dialogs.push_back(id);
     }
 
     pub(in crate::runtime) fn cancelled_questions(
@@ -247,10 +239,7 @@ impl PiRuntime {
         AdapterBatch::new(events, egress).map(Some)
     }
 
-    pub(super) fn refuse_dialog(
-        &mut self,
-        id: String,
-    ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
+    pub(super) fn refuse_dialog(&mut self, id: String) -> Result<Step, AdapterRuntimeError> {
         let reply = self.cancel_dialog_reply(id)?;
         let event = if self.questions.notices < 8 {
             self.questions.notices += 1;

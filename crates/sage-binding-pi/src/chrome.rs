@@ -165,6 +165,33 @@ fn widget(key: Key, placement: ChromePlacement, values: &[Value]) -> Option<Chro
     })
 }
 
+fn place<T: PartialEq>(
+    rows: &mut Vec<T>,
+    dirty: &mut bool,
+    at: Option<usize>,
+    row: Option<T>,
+    (max, full): (usize, ChromeNote),
+) -> Option<ChromeNote> {
+    *dirty |= match (at, row) {
+        (Some(at), None) => {
+            rows.remove(at);
+            true
+        }
+        (Some(at), Some(row)) => {
+            let changed = rows[at] != row;
+            rows[at] = row;
+            changed
+        }
+        (None, None) => false,
+        (None, Some(_)) if rows.len() == max => return Some(full),
+        (None, Some(row)) => {
+            rows.push(row);
+            true
+        }
+    };
+    None
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct PiChrome {
     statuses: Vec<ChromeStatus>,
@@ -184,52 +211,15 @@ impl PiChrome {
     pub(crate) fn apply(&mut self, update: ChromeUpdate) -> Option<ChromeNote> {
         let note = match update {
             ChromeUpdate::Status { key, text } => {
-                let index = self.statuses.iter().position(|row| row.key == key);
-                match (index, text) {
-                    (Some(index), None) => {
-                        self.statuses.remove(index);
-                        self.dirty = true;
-                        None
-                    }
-                    (Some(index), Some(text)) => {
-                        self.dirty |= self.statuses[index].text != text;
-                        self.statuses[index].text = text;
-                        None
-                    }
-                    (None, None) => None,
-                    (None, Some(_)) if self.statuses.len() == CHROME_STATUSES_MAX => {
-                        Some(ChromeNote::StatusLimit)
-                    }
-                    (None, Some(text)) => {
-                        self.statuses.push(ChromeStatus { key, text });
-                        self.dirty = true;
-                        None
-                    }
-                }
+                let at = self.statuses.iter().position(|row| row.key == key);
+                let row = text.map(|text| ChromeStatus { key, text });
+                let limit = (CHROME_STATUSES_MAX, ChromeNote::StatusLimit);
+                place(&mut self.statuses, &mut self.dirty, at, row, limit)
             }
             ChromeUpdate::Widget { key, widget } => {
-                let index = self.widgets.iter().position(|row| row.key == key);
-                match (index, widget) {
-                    (Some(index), None) => {
-                        self.widgets.remove(index);
-                        self.dirty = true;
-                        None
-                    }
-                    (Some(index), Some(widget)) => {
-                        self.dirty |= self.widgets[index] != widget;
-                        self.widgets[index] = widget;
-                        None
-                    }
-                    (None, None) => None,
-                    (None, Some(_)) if self.widgets.len() == CHROME_WIDGETS_MAX => {
-                        Some(ChromeNote::WidgetLimit)
-                    }
-                    (None, Some(widget)) => {
-                        self.widgets.push(widget);
-                        self.dirty = true;
-                        None
-                    }
-                }
+                let at = self.widgets.iter().position(|row| row.key == key);
+                let limit = (CHROME_WIDGETS_MAX, ChromeNote::WidgetLimit);
+                place(&mut self.widgets, &mut self.dirty, at, widget, limit)
             }
             ChromeUpdate::EditorText(None) => {
                 self.clear_offer();

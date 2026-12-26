@@ -110,8 +110,6 @@ pub(crate) struct PiTranslator {
 
 pub(crate) const ANSWER_ID: &str = "answer";
 
-pub(crate) const BRIDGE_WRITE_METHOD: &str = "sage-write";
-
 impl PiTranslator {
     pub(crate) fn accept_oversized_response(
         &self,

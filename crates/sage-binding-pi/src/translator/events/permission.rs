@@ -51,14 +51,12 @@ impl PiTranslator {
                 return Ok(vec![AdapterOutput::DialogRefused { external_id: id }]);
             }
         }
-        let form = match question(method, value) {
-            Some(form) => Some(Box::new(form)),
-            None => return Ok(vec![AdapterOutput::DialogCancelled { external_id: id }]),
+        let Some(form) = question(method, value) else {
+            return Ok(vec![AdapterOutput::DialogCancelled { external_id: id }]);
         };
         self.remember_pending_ui(PendingUiRequest {
             id: id.clone(),
-            method: method.to_owned(),
-            form,
+            form: Some(Box::new(form)),
             received_at: self.question_now(),
             timeout_ms: value.number("timeout").map(|timeout| {
                 timeout
