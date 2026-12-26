@@ -157,12 +157,17 @@ impl ChatSearchIndex {
             let phrase = fts5_literal_phrase(query);
             let mut stmt = conn
                 .prepare_cached(
-                    "SELECT i.chat_id, i.session_id, i.turn_id, i.content
-                     FROM chat_search_fts f
-                     JOIN chat_search_items i ON i.rowid = f.rowid
-                     WHERE chat_search_fts MATCH ?1 AND i.project_id = ?2
-                     ORDER BY i.created_at DESC, i.ordinal DESC, i.item_id ASC
-                     LIMIT ?3",
+                    "SELECT chat_id, session_id, turn_id, content
+                     FROM chat_search_items
+                     WHERE rowid IN (
+                       SELECT f.rowid
+                       FROM chat_search_fts f
+                       JOIN chat_search_items i ON i.rowid = f.rowid
+                       WHERE chat_search_fts MATCH ?1 AND i.project_id = ?2
+                       ORDER BY f.rowid DESC
+                       LIMIT ?3
+                     )
+                     ORDER BY created_at DESC, ordinal DESC, item_id ASC",
                 )
                 .db()?;
             let rows = stmt
@@ -314,6 +319,8 @@ mod tests {
         for query in queries {
             assert!(index.query("p1", query, 64).unwrap().is_empty(), "{query}");
         }
-        assert_eq!(index.query("p1", "routine reply", 8).unwrap().len(), 8);
+        let newest = index.query("p1", "routine reply", 3).unwrap();
+        let newest: Vec<_> = newest.iter().map(|hit| hit.turn_id.as_str()).collect();
+        assert_eq!(newest, ["turn-4999", "turn-4998", "turn-4997"]);
     }
 }
