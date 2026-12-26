@@ -120,9 +120,8 @@ pub use command_list::{
 pub use command_summary::{
     CommandSummaryError, collapse_windows_path_backslashes, command_with_note,
     escape_hidden_format, hide_piped_secrets, is_hidden_format, rewrite_workspace_command_paths,
-    sanitize_command_summary, sanitize_command_summary_with_roots,
-    sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
-    sanitize_permission_cwd,
+    sanitize_command_summary_with_roots, sanitize_permission_command_with_cwd,
+    sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 pub use config_channel::{ChoiceRecorder, ConfigChannel, ConfigChannelError, SnapshotRecorder};
 pub use custom_agent::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_id, custom_acp_number};
@@ -230,9 +229,7 @@ pub use redaction::text::{
     Mode, ReplyStream, clip_display, neutralized, redact, redact_complete_arguments,
     redact_prose_hiding_paths, redact_reply, reply_text,
 };
-pub use redaction::{
-    DiagnosticCode, SafeDiagnostic, SafeStderrDiagnostic, StderrRing, sanitize_diagnostic_text,
-};
+pub use redaction::{SafeDiagnostic, SafeStderrDiagnostic, StderrRing, sanitize_diagnostic_text};
 pub use release_version::{ReleaseVersion, characterise_against, characterise_floor};
 pub use resource_mapper::{
     ConfiguredResourceRoot, ContentProbe, ContentState, NativeResourceMapper, ResourceMapError,

@@ -1,12 +1,10 @@
-#[path = "sanitize/prose.rs"]
-mod prose;
-pub use prose::{sanitized_content_output, sanitized_read_output};
-
 #[cfg(test)]
 #[path = "sanitize/hardening_tests.rs"]
 mod hardening_tests;
 
-use crate::redaction::text::{Mode, clip_display, neutralized, redact, redact_reply};
+use crate::redaction::text::{
+    Mode, clip_display, neutralized, redact, redact_prose_hiding_paths, redact_reply,
+};
 use sage_acp_protocol::contract::{ContractError, SafeText};
 use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};
 use sage_core::text::{clip_utf8, truncate_utf8};
@@ -28,10 +26,11 @@ pub fn normalized_label_text<const MAX: usize>(
     input: &str,
 ) -> Result<SafeText<MAX>, ContractError> {
     let input = neutralized(input, true);
-    let redacted = prose::redact_prose(
+    let redacted = redact(
         field,
         &input,
         input.len().saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES),
+        Mode::Prose,
     )?;
     SafeText::new(field, clip_display(&redacted, MAX))
 }
@@ -68,6 +67,18 @@ pub fn sanitized_command_output(input: &str) -> Result<String, ContractError> {
     )
 }
 
+pub fn sanitized_content_output(input: &str) -> Result<String, ContractError> {
+    let input = checked_output(input)?;
+    redact_prose_hiding_paths("toolOutput", &input, MAX_REDACTED_OUTPUT)
+}
+
+/// File-read tool content keeps full credential/secret redaction and home-path
+/// shortening without replacing slash-prefixed source literals (e.g. `/api/...`).
+pub fn sanitized_read_output(input: &str) -> Result<String, ContractError> {
+    let input = checked_output(input)?;
+    redact("toolOutput", &input, MAX_REDACTED_OUTPUT, Mode::Prose)
+}
+
 /// Redacts secrets and neutralizes control characters *before* clipping to `cap`
 /// UTF-8 bytes, so secret expansion (`token=x` -> `token=[redacted]`) can never
 /// overflow a downstream `SafeText<MAX>` cap and a secret straddling `cap` is
@@ -76,28 +87,13 @@ pub fn bounded_redacted_output(input: &str, cap: usize) -> String {
     if cap == 0 || input.is_empty() {
         return String::new();
     }
-    let max_raw = LIMITS.wire.frame_bytes as usize;
-    let raw_slice = if input.len() <= max_raw {
-        input
-    } else {
-        clip_utf8(input, max_raw)
-    };
-    let no_nul = if raw_slice.contains('\0') {
-        std::borrow::Cow::Owned(raw_slice.replace('\0', " "))
-    } else {
-        std::borrow::Cow::Borrowed(raw_slice)
-    };
-    let clean = neutralized(&no_nul, false);
-    let max_redacted = clean
-        .len()
-        .saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES)
-        .max(COMMAND_OUTPUT_REDACTION_BYTES);
-    let redacted = redact("toolOutput", &clean, max_redacted, Mode::CommandOutput)
+    let raw = clip_utf8(input, LIMITS.wire.frame_bytes as usize).replace('\0', " ");
+    let clean = neutralized(&raw, false);
+    let maximum = clean.len().saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES);
+    let redacted = redact("toolOutput", &clean, maximum, Mode::CommandOutput)
         .unwrap_or_else(|_| "[redacted]".to_owned());
     let mut clipped = clip_display(&redacted, cap);
-    if clipped.len() > cap {
-        truncate_utf8(&mut clipped, cap);
-    }
+    truncate_utf8(&mut clipped, cap);
     clipped
 }
 

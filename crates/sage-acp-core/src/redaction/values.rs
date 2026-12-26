@@ -3,11 +3,11 @@ use super::credentials::{
 };
 use super::paths::PathMode;
 use super::prose::is_non_secret_prose_literal;
-use super::secrets::{REDACTED, append};
+use super::secrets::{Bounded, REDACTED};
+use super::spans::{MAX_VALUE_BYTES, MAX_VALUE_NEWLINES, newline_count, skip_whitespace};
 use sage_acp_protocol::contract::ContractError;
 use std::borrow::Cow;
 
-use super::spans::{MAX_VALUE_BYTES as MAX_QUOTED_BYTES, MAX_VALUE_NEWLINES as MAX_QUOTED_LINES};
 pub(crate) const SECRET_LIMIT: &str = "[secret limit]";
 
 #[derive(Default)]
@@ -24,8 +24,8 @@ impl ValueBudget {
             .saturating_add(whitespace.len());
         self.newlines = self
             .newlines
-            .saturating_add(whitespace.bytes().filter(|byte| *byte == b'\n').count());
-        self.bytes > MAX_QUOTED_BYTES || self.newlines >= MAX_QUOTED_LINES
+            .saturating_add(newline_count(whitespace.as_bytes()));
+        self.bytes > MAX_VALUE_BYTES || self.newlines >= MAX_VALUE_NEWLINES
     }
 }
 
@@ -41,175 +41,126 @@ pub(crate) fn redact_values<'a>(
     mode: PathMode,
 ) -> Result<RedactedValues<'a>, ContractError> {
     let bytes = input.as_bytes();
-    let mut output = String::new();
+    let mut output = Bounded::new(field, maximum);
     let mut copied = 0;
     let mut index = 0;
     while index < bytes.len() {
-        let assignment = matches!(bytes[index], b'=' | b':')
-            .then(|| assignment_start(input, index, mode != PathMode::Permission, mode))
-            .flatten();
-        let flag = (bytes[index] == b'-'
-            && input[..index]
+        let found = match bytes[index] {
+            b'=' | b':' => assignment_start(input, index, mode),
+            b'-' if input[..index]
                 .chars()
                 .next_back()
-                .is_none_or(super::breaks_a_token))
-        .then(|| quoted_flag(input, index))
-        .flatten();
-        let Some((start, value)) = assignment.or(flag) else {
-            index += 1;
+                .is_none_or(super::breaks_a_token) =>
+            {
+                quoted_flag(input, index)
+            }
+            _ => None,
+        };
+        index += 1;
+        let Some((start, value)) = found else {
             continue;
         };
         if start < copied || value >= bytes.len() || bytes[value..].starts_with(b"$(") {
-            index += 1;
             continue;
         }
         let (mut end, exhausted, closed) = value_end(input, value, mode);
         if super::credentials::auth_scheme(&input[value..end]) {
-            let following = end + input[end..].len()
-                - input[end..].trim_start_matches(char::is_whitespace).len();
-            end = value_end(input, following, mode).0;
+            end = value_end(input, skip_whitespace(input, end), mode).0;
         }
-        if quote_at(bytes, value).is_none()
-            && quoted_fragment(bytes, value)
-            && !closed
-            && !exhausted
-        {
-            index = end.max(index + 1);
+        index = end.max(index);
+        let is_open = !closed && quote_at(bytes, value).is_none() && has_quote(input, value);
+        let is_literal =
+            || mode == PathMode::Prose && is_non_secret_prose_literal(&input[value..end]);
+        if !exhausted && (is_open || is_literal()) {
             continue;
         }
-        if mode == PathMode::Prose && !exhausted && is_non_secret_prose_literal(&input[value..end])
-        {
-            index = end.max(index + 1);
-            continue;
-        }
-        append(&mut output, &input[copied..start], maximum, field)?;
-        let wrapped = start == value;
-        if wrapped {
-            append(&mut output, "\"", maximum, field)?;
-        }
-        append(&mut output, REDACTED, maximum, field)?;
-        if wrapped {
-            append(&mut output, "\"", maximum, field)?;
-        }
-        if wrapped
-            && mode == PathMode::CommandOutput
-            && matches!(bytes.get(end), Some(b',' | b';' | b'}' | b']'))
-        {
-            append(&mut output, " ", maximum, field)?;
+        output.push(&input[copied..start])?;
+        if start != value {
+            output.push(REDACTED)?;
+        } else {
+            output.push("\"[redacted]\"")?;
+            if mode == PathMode::CommandOutput
+                && matches!(bytes.get(end), Some(b',' | b';' | b'}' | b']'))
+            {
+                output.push(" ")?;
+            }
         }
         if exhausted {
             return Ok(RedactedValues {
-                text: Cow::Owned(output),
-                exhausted: true,
+                text: Cow::Owned(output.text),
+                exhausted,
             });
         }
         copied = end;
-        index = end.max(index + 1);
     }
-    if copied == 0 && input.len() <= maximum {
-        return Ok(RedactedValues {
-            text: Cow::Borrowed(input),
-            exhausted: false,
-        });
-    }
-    append(&mut output, &input[copied..], maximum, field)?;
+    let text = if copied == 0 && input.len() <= maximum {
+        Cow::Borrowed(input)
+    } else {
+        output.push(&input[copied..])?;
+        Cow::Owned(output.text)
+    };
     Ok(RedactedValues {
-        text: Cow::Owned(output),
+        text,
         exhausted: false,
     })
 }
 
-fn assignment_start(
-    input: &str,
-    separator: usize,
-    preserve_spaced_key: bool,
-    mode: PathMode,
-) -> Option<(usize, usize)> {
+fn assignment_start(input: &str, separator: usize, mode: PathMode) -> Option<(usize, usize)> {
     let bytes = input.as_bytes();
-    let mut key_end = separator;
-    while key_end > 0
-        && (bytes[key_end - 1].is_ascii_whitespace() || is_wrapper(bytes[key_end - 1]))
-    {
-        key_end -= 1;
-    }
-    let mut key_start = key_end;
-    while key_start > 0 && is_key_byte(bytes[key_start - 1]) {
-        key_start -= 1;
-    }
-    if key_start == key_end {
+    let before = &input[..separator];
+    let key_end = before
+        .trim_end_matches(|character: char| {
+            character.is_ascii_whitespace() || is_wrapper(character)
+        })
+        .len();
+    let key_start = before[..key_end].trim_end_matches(is_key_character).len();
+    let key = &before[key_start..key_end];
+    let previous = before[..key_start].bytes().next_back();
+    if key.is_empty() || previous == Some(b'/') {
         return None;
     }
-    let mut value = separator + 1;
-    while value < bytes.len() && bytes[value].is_ascii_whitespace() {
-        value += 1;
-    }
-    let key = &input[key_start..key_end];
-    if key_start > 0 && bytes[key_start - 1] == b'/' {
-        return None;
-    }
-    let literal_end = bytes[value..]
-        .iter()
-        .position(is_value_boundary)
-        .unwrap_or(bytes.len() - value)
-        + value;
-    let structured = bytes[separator] == b':'
-        && bytes[key_end..separator]
-            .iter()
-            .any(|byte| matches!(byte, b'"' | b'\''));
-    if mode == PathMode::Prose
-        && super::credentials::is_non_secret_prose_session_id(key, &input[value..literal_end])
+    let after = &input[separator + 1..];
+    let value = input.len() - after.trim_ascii_start().len();
+    let literal = first_word(&input[value..]);
+    let structured = bytes[separator] == b':' && before[key_end..].contains(['"', '\'']);
+    let is_session_id = || super::credentials::is_non_secret_prose_session_id(key, literal);
+    let is_test_count = || {
+        previous.is_none_or(|byte| byte.is_ascii_whitespace())
+            && value > separator + 1
+            && input[key_start..=separator].eq_ignore_ascii_case("pass:")
+            && super::credentials::is_test_count(literal)
+    };
+    if (mode == PathMode::Prose && is_session_id())
+        || is_test_count()
+        || !((structured && sensitive_key(key))
+            || sensitive_assignment(key, char::from(bytes[separator]), literal))
     {
         return None;
     }
-    let starts_word = key_start == 0 || bytes[key_start - 1].is_ascii_whitespace();
-    if starts_word
-        && value > separator + 1
-        && input[key_start..=separator].eq_ignore_ascii_case("pass:")
-        && super::credentials::is_test_count(&input[value..literal_end])
-    {
-        return None;
-    }
-    if !(structured && sensitive_key(key))
-        && !sensitive_assignment(
-            key,
-            char::from(bytes[separator]),
-            &input[value..literal_end],
-        )
-    {
-        return None;
-    }
+    let next = bytes.get(value).copied();
+    let is_quoted_operator = key_end == separator
+        && matches!(previous, Some(b'\'' | b'"'))
+        && next == previous
+        && bytes.get(value + 1).is_none_or(u8::is_ascii_whitespace);
     let compound = structured
-        || (key_start > 0 && matches!(bytes[key_start - 1], b'=' | b',' | b';' | b'{' | b':'))
-        || matches!(bytes.get(literal_end), Some(b',' | b';'))
-        || matches!(bytes.get(value), Some(b'{' | b'['));
-    if key_start > 0
-        && key_end == separator
-        && matches!(bytes[key_start - 1], b'\'' | b'"')
-        && bytes.get(value) == Some(&bytes[key_start - 1])
-        && bytes.get(value + 1).is_none_or(u8::is_ascii_whitespace)
+        || matches!(previous, Some(b'=' | b',' | b';' | b'{' | b':'))
+        || matches!(bytes.get(value + literal.len()), Some(b',' | b';'))
+        || matches!(next, Some(b'{' | b'['));
+    if is_quoted_operator
+        || !(compound || quote_at(bytes, value).is_some() || has_quote(input, value))
     {
         return None;
     }
-    if quote_at(bytes, value).is_none() && !quoted_fragment(bytes, value) && !compound {
-        return None;
-    }
-    while key_start > 0 && is_wrapper(bytes[key_start - 1]) {
-        key_start -= 1;
-    }
-    let spaced = bytes[separator + 1..value]
-        .iter()
-        .any(u8::is_ascii_whitespace)
+    let spaced = value > separator + 1
         || bytes[key_end..separator]
             .iter()
             .any(u8::is_ascii_whitespace);
-    Some((
-        if spaced && preserve_spaced_key {
-            value
-        } else {
-            key_start
-        },
-        value,
-    ))
+    let start = if spaced && mode != PathMode::Permission {
+        value
+    } else {
+        before[..key_start].trim_end_matches(is_wrapper).len()
+    };
+    Some((start, value))
 }
 
 pub(crate) fn attached_flag_end(input: &str, mode: PathMode) -> Option<usize> {
@@ -218,72 +169,49 @@ pub(crate) fn attached_flag_end(input: &str, mode: PathMode) -> Option<usize> {
 }
 
 fn quoted_flag(input: &str, start: usize) -> Option<(usize, usize)> {
-    let bytes = input.as_bytes();
-    let mut end = start;
-    while end < bytes.len()
-        && !bytes[end].is_ascii_whitespace()
-        && !matches!(bytes[end], b'=' | b'\'' | b'"')
-    {
-        end += 1;
-    }
-    let attached = (end == start + 2
-        && matches!(&bytes[start..end], b"-p" | b"-P" | b"-u" | b"-U"))
-        || attached_short_value(&input[start..end]);
-    let mut value = end;
-    while value < bytes.len() && bytes[value].is_ascii_whitespace() {
-        value += 1;
-    }
-    let attached_here = attached && end == value;
-    if !attached_here && !is_sensitive_prose_flag(&input[start..end]) {
+    let flag = input[start..]
+        .split(|character: char| {
+            character.is_ascii_whitespace() || matches!(character, '=' | '\'' | '"')
+        })
+        .next()?;
+    let end = start + flag.len();
+    let value = input.len() - input[end..].trim_ascii_start().len();
+    let attached =
+        end == value && (matches!(flag, "-p" | "-P" | "-u" | "-U") || attached_short_value(flag));
+    if !attached && !is_sensitive_prose_flag(flag) {
         return None;
     }
-    let _ = quote_at(bytes, value)?;
-    Some((if attached_here { start } else { value }, value))
+    quote_at(input.as_bytes(), value)?;
+    Some((if attached { start } else { value }, value))
 }
 
 fn value_end(input: &str, start: usize, mode: PathMode) -> (usize, bool, bool) {
     let bytes = input.as_bytes();
-    if bytes
-        .get(start)
-        .is_some_and(|byte| matches!(byte, b'{' | b'['))
-        && !input[start..].starts_with(REDACTED)
-    {
+    let fragment = &input[start..];
+    if fragment.starts_with(['{', '[']) && !fragment.starts_with(REDACTED) {
         return match super::spans::container_end(input, start, mode) {
             Some(end) => (end, false, true),
             None => (input.len(), true, false),
         };
     }
-    if quote_at(bytes, start).is_none() && !quoted_fragment(bytes, start) {
+    if quote_at(bytes, start).is_none() && !has_quote(input, start) {
         return (super::scalars::value_end(input, start), false, false);
     }
+    let limit = start.saturating_add(super::spans::byte_limit(mode));
     let mut index = start;
     let mut newlines = 0;
-    let quoted = quote_at(bytes, start).is_some() || quoted_fragment(bytes, start);
     let mut closed = false;
     while index < bytes.len() {
-        if let Some((quote, escaped_quote)) = quote_at(bytes, index).filter(|_| quoted) {
-            let cursor = index + 1 + usize::from(escaped_quote);
-            let limit = start
-                .saturating_add(super::spans::byte_limit(mode))
-                .min(bytes.len());
-            let Some(end) =
-                super::spans::quote_end(input, cursor, quote, escaped_quote, limit, mode)
+        if let Some((quote, escaped)) = quote_at(bytes, index) {
+            let content = index + 1 + usize::from(escaped);
+            let Some(end) = super::spans::quote_end(input, content, quote, escaped, limit, mode)
             else {
-                let fragment = &input[start..];
-                let exhausted = fragment.len() >= MAX_QUOTED_BYTES
-                    || fragment
-                        .bytes()
-                        .filter(|byte| *byte == b'\n')
-                        .take(MAX_QUOTED_LINES)
-                        .count()
-                        >= MAX_QUOTED_LINES;
+                let exhausted = fragment.len() >= MAX_VALUE_BYTES
+                    || fragment.split('\n').nth(MAX_VALUE_NEWLINES).is_some();
                 return (input.len(), exhausted, false);
             };
-            newlines += bytes[index..end]
-                .iter()
-                .filter(|byte| **byte == b'\n')
-                .count();
-            if mode != PathMode::Diagnostic && newlines >= MAX_QUOTED_LINES {
+            newlines += newline_count(&bytes[index..end]);
+            if mode != PathMode::Diagnostic && newlines >= MAX_VALUE_NEWLINES {
                 return (input.len(), true, false);
             }
             index = end;
@@ -299,11 +227,14 @@ fn value_end(input: &str, start: usize, mode: PathMode) -> (usize, bool, bool) {
     (index, false, closed)
 }
 
-fn quoted_fragment(bytes: &[u8], start: usize) -> bool {
-    bytes[start..]
-        .iter()
-        .take_while(|byte| !is_value_boundary(byte))
-        .any(|byte| matches!(byte, b'\'' | b'"'))
+fn first_word(input: &str) -> &str {
+    let word = input
+        .split(|character: char| character.is_ascii_whitespace() || "=:,;}]".contains(character));
+    word.into_iter().next().unwrap_or(input)
+}
+
+fn has_quote(input: &str, start: usize) -> bool {
+    first_word(&input[start..]).contains(['\'', '"'])
 }
 
 fn quote_at(bytes: &[u8], index: usize) -> Option<(u8, bool)> {
@@ -314,14 +245,10 @@ fn quote_at(bytes: &[u8], index: usize) -> Option<(u8, bool)> {
     }
 }
 
-fn is_key_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'$' | b'\\' | b'[' | b']')
+fn is_key_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || r"_-.$\[]".contains(character)
 }
 
-fn is_value_boundary(byte: &u8) -> bool {
-    byte.is_ascii_whitespace() || matches!(byte, b'=' | b':' | b',' | b';' | b'}' | b']')
-}
-
-fn is_wrapper(byte: u8) -> bool {
-    matches!(byte, b'\'' | b'"' | b'\x60' | b'\\')
+fn is_wrapper(character: char) -> bool {
+    matches!(character, '\'' | '"' | '`' | '\\')
 }
