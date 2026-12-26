@@ -32,6 +32,9 @@ fn has_lines(diff: &FileDiff) -> bool {
 pub(crate) struct LineComment {
     pub(crate) row: usize,
     pub(crate) line: u32,
+    lines_before: u32,
+    code_before: Vec<String>,
+    lines_before_changed: bool,
     lines_changed: bool,
     side: DiffSide,
     code: String,
@@ -42,14 +45,32 @@ pub(crate) struct LineComment {
 
 impl LineComment {
     pub(crate) fn at_row(prepared: &PreparedDiff, row: usize) -> Option<Self> {
+        Self::at_rows(prepared, row, row)
+    }
+
+    /// Takes in every line from the commented ones to `row`.
+    pub(crate) fn extended_to(&self, prepared: &PreparedDiff, row: usize) -> Option<Self> {
+        let mut rows = prepared.rows.iter();
+        let top = rows.position(|shown| self.is_about(shown))?;
+        Self::at_rows(prepared, top.min(row), self.row.max(row))
+    }
+
+    fn at_rows(prepared: &PreparedDiff, top: usize, row: usize) -> Option<Self> {
         let (side, line) = prepared.rows.get(row)?.comment_target()?;
-        let first = row.saturating_sub(LINES_AROUND);
+        let before = prepared.rows.get(top..row)?.iter();
+        let before = before.filter_map(|shown| shown.code_on(side));
+        let (numbers, code_before): (Vec<_>, Vec<_>) =
+            before.map(|(line, code)| (line, code.to_string())).unzip();
+        let lines_before = numbers
+            .first()
+            .map_or(0, |first| line.saturating_sub(*first));
+        let first = top.saturating_sub(LINES_AROUND);
         let mut seen = String::new();
         for (ix, shown) in prepared.rows.iter().enumerate().skip(first) {
             if ix > row + LINES_AROUND {
                 break;
             }
-            let mark = if ix == row { '>' } else { ' ' };
+            let mark = if (top..=row).contains(&ix) { '>' } else { ' ' };
             for (sign, text) in shown.signed_lines() {
                 let _ = writeln!(seen, "{mark} {sign}{text}");
             }
@@ -57,6 +78,9 @@ impl LineComment {
         Some(Self {
             row,
             line,
+            lines_before,
+            code_before,
+            lines_before_changed: false,
             lines_changed: false,
             side,
             code: prepared.row_raw_text(row)?,
@@ -64,6 +88,23 @@ impl LineComment {
             last_diff: None,
             followed: false,
         })
+    }
+
+    pub(crate) fn is_about(&self, row: &PreparedDiffRow) -> bool {
+        let line = row.line_on(self.side);
+        line.is_some_and(|line| (self.first_line()..=self.line).contains(&line))
+    }
+
+    const fn first_line(&self) -> u32 {
+        self.line.saturating_sub(self.lines_before)
+    }
+
+    /// `6`, or `6-8` for several lines.
+    pub(crate) fn lines(&self) -> String {
+        match self.lines_before {
+            0 => self.line.to_string(),
+            _ => format!("{}-{}", self.first_line(), self.line),
+        }
     }
 
     /// Finds the commented line of `old` in `new`. A line that is gone leaves the comment where
@@ -104,6 +145,12 @@ impl LineComment {
         } else {
             self.line = line.old_line.unwrap_or(self.line);
         }
+        let commented = self.first_line()..self.line;
+        let before = after.iter().filter(|line| {
+            number_on(self.side, line).is_some_and(|line| commented.contains(&line))
+        });
+        let before = before.map(|line| &line.text);
+        self.lines_before_changed = !before.eq(&self.code_before);
         self.lines_changed = line.text != self.code || is_kept == self.lines_changed;
         self.followed = true;
     }
@@ -135,7 +182,7 @@ impl LineComment {
     }
 
     pub(crate) fn lines_changed(&self) -> bool {
-        self.lines_changed || self.last_diff.is_some()
+        self.lines_changed || self.lines_before_changed || self.last_diff.is_some()
     }
 
     /// The text to send, with the lines the person saw when these are no longer there.

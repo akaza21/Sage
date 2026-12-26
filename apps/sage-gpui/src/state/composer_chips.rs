@@ -8,8 +8,8 @@ use sage_acp_protocol::intent::ImageMediaType;
 
 use super::citation_format::{
     CITATION_CHIP_PREVIEW_CHARS, MAX_CITATION_COMMENT_BYTES, MAX_CITATION_LABEL_BYTES,
-    MAX_CITATION_QUOTE_BYTES, format_citation_payload, quote_preview, sanitize_multiline_bounded,
-    sanitize_single_line_bounded,
+    MAX_CITATION_QUOTE_BYTES, format_citation_payload, line_comment_text, quote_preview,
+    sanitize_multiline_bounded, sanitize_single_line_bounded,
 };
 use super::composer::{MAX_ATTACHMENTS, MAX_DRAFT_CHATS, retain_nonempty};
 use super::{
@@ -83,6 +83,18 @@ pub(super) fn drop_chip_thumbnails(chip: &mut ComposerContextChip, cx: &mut App)
 }
 
 impl WorkbenchState {
+    pub(crate) fn send_line_comment(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        place: &str,
+        comment: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let message = line_comment_text(place, comment);
+        self.reply_to_thread(project_id, chat_id, message, cx);
+    }
+
     pub fn push_context_chip(
         &mut self,
         chat_key: &str,

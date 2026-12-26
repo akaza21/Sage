@@ -20,14 +20,16 @@ use crate::runtime::BackendRuntime;
 use crate::state::{EditorTab, WorkbenchState, short_oid};
 
 use super::code_options::{CodeOptions, shows_side_by_side};
+use super::comment_box::{CommentDestination, NoteReader, comment_enter_subscription};
 use super::diff_blocks::Undo;
 use super::diff_inline::render_diff_path_line;
 use super::diff_render::{DiffListChrome, render_diff_body};
-use super::diff_surface::{CommentDestination, DiffHost, DiffSurface, comment_enter_subscription};
+use super::diff_surface::{DiffHost, DiffSurface};
 use super::diff_syntax::{LoadedDiff, load_diff};
 use super::git_rules::is_safe_discard;
 use super::path_bar::PathBar;
 use super::rail_git_graph_rows::ref_name;
+use super::rail_pull_request::thread_of_branch;
 use super::review_bar::{ReviewedChat, reviewed_chat};
 use crate::shell::DismissOverlay;
 use crate::theme::SagePalette;
@@ -58,6 +60,7 @@ pub(super) struct DiffTabView {
     pub(super) side_by_side_setting: bool,
     last_revisions: (u64, u64),
     reviewed: Option<ReviewedChat>,
+    note_reader: Option<NoteReader>,
     pub(super) shows_saved_edits: bool,
     code_theme: Arc<HighlightTheme>,
     diff_task: Option<Task<()>>,
@@ -130,6 +133,7 @@ impl DiffTabView {
             side_by_side_setting,
             last_revisions,
             reviewed,
+            note_reader: None,
             shows_saved_edits: false,
             code_theme: cx.theme().highlight_theme.clone(),
             diff_task: None,
@@ -304,6 +308,10 @@ impl DiffHost for DiffTabView {
         CommentDestination::ReviewChat
     }
 
+    fn note_reader(&self) -> Option<&NoteReader> {
+        self.note_reader.as_ref()
+    }
+
     fn open_fold(&mut self, first_line: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.surface.open_folds.insert(first_line);
@@ -345,6 +353,16 @@ impl DiffHost for DiffTabView {
 impl Render for DiffTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.surface.focus_pending_comment(window, cx);
+        self.note_reader = self
+            .surface
+            .comment
+            .as_ref()
+            .and_then(|_| match &self.scope {
+                Some(GitDiffScope::SinceBase { head, .. }) => {
+                    thread_of_branch(self.state.read(cx), &self.project_id, ref_name(head))
+                }
+                _ => None,
+            });
         let state = self.state.read(cx);
         let palette = state.palette();
         let options = CodeOptions::read(&state.editor_settings, cx);

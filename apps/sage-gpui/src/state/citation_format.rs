@@ -76,6 +76,10 @@ pub fn format_citation_payload(meta: &ComposerCitationMeta) -> String {
     out
 }
 
+pub(crate) fn line_comment_text(place: &str, comment: &str) -> String {
+    format!("{comment}\n(Comment on `{place}`)")
+}
+
 /// Composes user prompt text with attached text files, citation chips, and context chips.
 pub fn compose_prompt(
     body: &str,
@@ -105,7 +109,7 @@ pub fn compose_prompt(
         } else if c.label.starts_with(LINE_COMMENT_LABEL)
             && let Some((place, comment)) = c.payload.split_once('\n')
         {
-            Some(format!("{comment}\n(Comment on `{place}`)"))
+            Some(line_comment_text(place, comment))
         } else if c.label.starts_with(PAGE_LABEL) {
             Some(c.payload.clone())
         } else {
