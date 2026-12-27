@@ -5,7 +5,7 @@ use gpui::{
     RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, h_flex};
+use gpui_component::{Icon, h_flex, tooltip::Tooltip};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::{FileChangeProjection, FileOperation};
 use sage_core::text::counted;
@@ -154,7 +154,11 @@ impl RenderOnce for FileEditRow {
                     .map(|n| words(11.5, palette.danger, format!("−{n}"))),
             );
         let Some(file) = file else {
-            return row;
+            let reason = match change.resource.named() {
+                Some(_) => "This file no longer exists",
+                None => "Sage opens only files inside the project",
+            };
+            return row.tooltip(move |window, cx| Tooltip::new(reason).build(window, cx));
         };
         let button = open_review_in_editor_button_for_turn(
             format!("fedit-open-{place}"),

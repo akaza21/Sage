@@ -44,18 +44,21 @@ use sage_remote_transport::session_wire::{
     BoxFuture, LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
 };
 use sage_remote_transport::ssh_transport::{read_ssh_wire_frame, write_ssh_wire_frame};
+use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
     CleanupScope, IdleShutdownPolicy, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
     RemoteHostSshTarget, SavedThreadView,
 };
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    Comparison, NEW_THREAD_KEY, PendingSendTurn, PermissionTarget, RightPaneLens, SettingsSection,
-    SurfacePage, WorkbenchState, validate_desktop_external_url,
+    Comparison, EditorRailTab, NEW_THREAD_KEY, PendingSendTurn, PermissionTarget, RightPaneLens,
+    SettingsSection, SurfacePage, WorkbenchState, validate_desktop_external_url,
 };
+use sage_gpui::ui::Status;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sage-m3-{tag}-{}", Uuid::new_v4()));
@@ -404,6 +407,7 @@ struct MockRemoteConnector {
     snap: ResyncSnapshot,
     active_tabs: Arc<Mutex<Vec<RemoteBrowserTabState>>>,
     engine: Option<Arc<LocalHostEngine>>,
+    online: watch::Sender<bool>,
 }
 
 impl TransportConnector for MockRemoteConnector {
@@ -413,7 +417,9 @@ impl TransportConnector for MockRemoteConnector {
         let snap = self.snap.clone();
         let active_tabs = Arc::clone(&self.active_tabs);
         let engine = self.engine.clone();
+        let mut online = self.online.subscribe();
         Box::pin(async move {
+            let _ = online.wait_for(|online| *online).await;
             let (client_io, server_io) = tokio::io::duplex(256 * 1024);
             let (mut sr, mut sw) = tokio::io::split(server_io);
             tokio::spawn(async move {
@@ -443,7 +449,14 @@ impl TransportConnector for MockRemoteConnector {
                     replay_available: true,
                 };
                 let _ = write_ssh_wire_frame(&mut sw, &ack, true).await;
-                while let Ok(Some(frame)) = read_ssh_wire_frame(&mut sr, &mut asm).await {
+                loop {
+                    let frame = tokio::select! {
+                        frame = read_ssh_wire_frame(&mut sr, &mut asm) => frame,
+                        _ = online.wait_for(|online| !online) => return,
+                    };
+                    let Ok(Some(frame)) = frame else {
+                        return;
+                    };
                     match frame {
                         WireFrame::Ping { nonce } => {
                             let _ = write_ssh_wire_frame(&mut sw, &WireFrame::Pong { nonce }, true)
@@ -576,6 +589,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
         snap,
         active_tabs,
         engine: None,
+        online: watch::Sender::new(true),
     });
     rt.tokio_handle()
         .block_on(rt.connect_test_remote_session(rec, conn))
@@ -812,10 +826,78 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, binding: &str, stat
          INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
            client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
          VALUES('t-{chat}','{project}','{chat}','s-{chat}',1,1,'t-{chat}','{state}',
-           'correlated',1,5,5,IIF('{state}'='running',NULL,5));
+           'correlated',1,5,5,IIF('{state}'='completed',5,NULL));
          PRAGMA foreign_keys=ON;"
     ))
     .unwrap();
+}
+
+struct TwoComputers {
+    rt: BackendRuntime,
+    far: BackendRuntime,
+    iid: HostInstanceId,
+    project: String,
+    far_project: String,
+    far_repo: PathBuf,
+    chat: String,
+    snap: ResyncSnapshot,
+    recorded: Arc<Mutex<Vec<HostRequest>>>,
+    online: watch::Sender<bool>,
+    _guards: [RuntimeGuard; 2],
+}
+
+fn two_computers(remote_agents: &[HarnessDefinition]) -> TwoComputers {
+    let [dir, far_dir] = ["here", "there"].map(temp_dir);
+    let [repo, far_repo] = [dir.join("repo"), far_dir.join("repo")];
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&far_repo).unwrap();
+    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+    let far = BackendRuntime::open_in(far_dir.clone()).unwrap();
+    let guards = [(&rt, dir), (&far, far_dir)].map(|(rt, dir)| RuntimeGuard(rt.clone(), dir));
+    let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+    let far_project = far.create_project(&far_repo).unwrap().project.unwrap().id;
+    let chat = far.create_chat(&far_project).unwrap();
+    seed_turn(&far, &far_project, &chat, "second-acp", "completed");
+
+    let iid = HostInstanceId::new();
+    let rec = sample_record(iid, "Linux box");
+    rt.upsert_remote_host(rec.clone()).unwrap();
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let snap = ResyncSnapshot {
+        bootstrap: far.bootstrap().unwrap(),
+        open_requests: Vec::new(),
+        visible_pages: Vec::new(),
+        harnesses: remote_agents.to_vec(),
+        repo_state: None,
+        active_browser_tabs: Vec::new(),
+        event_log_id: Uuid::new_v4(),
+        event_seq: 1,
+    };
+    let online = watch::Sender::new(true);
+    let conn = Arc::new(MockRemoteConnector {
+        host_id: iid,
+        recorded: Arc::clone(&recorded),
+        snap: snap.clone(),
+        active_tabs: Arc::default(),
+        engine: Some(far.engine().clone()),
+        online: online.clone(),
+    });
+    rt.tokio_handle()
+        .block_on(rt.connect_test_remote_session(rec, conn))
+        .unwrap();
+    TwoComputers {
+        rt,
+        far,
+        iid,
+        project,
+        far_project,
+        far_repo,
+        chat,
+        snap,
+        recorded,
+        online,
+        _guards: guards,
+    }
 }
 
 fn let_time_pass(cx: &mut TestAppContext) {
@@ -860,43 +942,13 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
     ];
     for (remote_agents, sends) in cases {
         for (opened_before, stays_open) in [(false, false), (true, false), (true, true)] {
-            let [dir, far_dir] = ["here", "there"].map(temp_dir);
-            let [repo, far_repo] = [dir.join("repo"), far_dir.join("repo")];
-            fs::create_dir_all(&repo).unwrap();
-            fs::create_dir_all(&far_repo).unwrap();
-            let rt = BackendRuntime::open_in(dir.clone()).unwrap();
-            let _guard = RuntimeGuard(rt.clone(), dir);
-            let far = BackendRuntime::open_in(far_dir.clone()).unwrap();
-            let _far_guard = RuntimeGuard(far.clone(), far_dir);
-            rt.create_project(&repo).unwrap();
-            let far_project = far.create_project(&far_repo).unwrap().project.unwrap().id;
-            let chat = far.create_chat(&far_project).unwrap();
-            seed_turn(&far, &far_project, &chat, "second-acp", "completed");
-
-            let iid = HostInstanceId::new();
-            let rec = sample_record(iid, "Linux box");
-            rt.upsert_remote_host(rec.clone()).unwrap();
-            let recorded = Arc::new(Mutex::new(Vec::new()));
-            let snap = ResyncSnapshot {
-                bootstrap: far.bootstrap().unwrap(),
-                open_requests: Vec::new(),
-                visible_pages: Vec::new(),
-                harnesses: remote_agents.clone(),
-                repo_state: None,
-                active_browser_tabs: Vec::new(),
-                event_log_id: Uuid::new_v4(),
-                event_seq: 1,
-            };
-            let conn = Arc::new(MockRemoteConnector {
-                host_id: iid,
-                recorded: Arc::clone(&recorded),
-                snap: snap.clone(),
-                active_tabs: Arc::default(),
-                engine: Some(far.engine().clone()),
-            });
-            rt.tokio_handle()
-                .block_on(rt.connect_test_remote_session(rec, conn))
-                .unwrap();
+            let computers = two_computers(&remote_agents);
+            let TwoComputers {
+                rt, far, iid, snap, ..
+            } = &computers;
+            let (iid, snap) = (*iid, snap.clone());
+            let (far_project, chat) = (computers.far_project.clone(), computers.chat.clone());
+            let recorded = &computers.recorded;
             let state = cx.new(|_| WorkbenchState::new(rt.clone()));
             state.update(cx, |s, cx| {
                 s.refresh_host_registry();
@@ -928,13 +980,11 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
             }
             if opened_before && !stays_open {
                 let started_there = far.create_chat(&far_project).unwrap();
-                seed_turn(&far, &far_project, &started_there, "second-acp", "running");
+                seed_turn(far, &far_project, &started_there, "second-acp", "running");
                 state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
                 wait_for(cx, &state, "the new thread is listed as running", |s| {
                     let row = s.thread_of_chat(&started_there);
-                    row.is_some_and(|row| {
-                        s.listed_thread_status(row) == Some(sage_gpui::ui::Status::Running)
-                    })
+                    row.is_some_and(|row| s.listed_thread_status(row) == Some(Status::Running))
                 });
                 state.read_with(cx, |s, _| {
                     assert!(s.new_thread_project().is_none(), "no project was chosen");
@@ -975,4 +1025,192 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
             }
         }
     }
+}
+
+#[gpui::test]
+fn threads_of_this_computer_keep_their_state_beside_a_remote_one(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let computers = two_computers(&[]);
+    let (rt, iid) = (&computers.rt, computers.iid);
+    let states = ["completed", "waitingUser", "running"];
+    let chats = states.map(|state| {
+        let chat = rt.create_chat(&computers.project).unwrap();
+        seed_turn(rt, &computers.project, &chat, "second-acp", state);
+        chat
+    });
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let shown = |s: &WorkbenchState| {
+        let row = |chat: &String| s.listed_thread_status(s.thread_of_chat(chat)?);
+        chats.each_ref().map(row)
+    };
+    let known = [Status::Review, Status::NeedsInput, Status::Running].map(Some);
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.apply_remote_resync_snapshot(iid, computers.snap.clone(), cx);
+    });
+    wait_for(cx, &state, "the states are read", |s| shown(s) == known);
+
+    state.update(cx, |s, cx| {
+        s.switch_host(HostId::Remote(iid), cx);
+        assert_eq!(shown(s), known, "no state is lost on the way");
+    });
+    for _ in 0..40 {
+        let_time_pass(cx);
+        assert_eq!(state.read_with(cx, |s, _| shown(s)), known);
+    }
+    let conn = rt.engine().database().write_connection().unwrap();
+    conn.execute(
+        "UPDATE turns SET state='completed',terminal_at=9,updated_at=9 WHERE chat_id=?1",
+        [&chats[2]],
+    )
+    .unwrap();
+    drop(conn);
+    computers.online.send_replace(false);
+    state.update(cx, |s, cx| {
+        let event = HostEvent::ProjectionChanged {
+            project_id: computers.project.clone(),
+            chat_id: chats[2].clone(),
+        };
+        let host_id = HostId::Local;
+        s.handle_host_event_envelope(HostEventEnvelope { host_id, event }, cx);
+    });
+    let known = [Status::Review, Status::NeedsInput, Status::Review].map(Some);
+    wait_for(cx, &state, "a turn here ends", |s| shown(s) == known);
+    assert_eq!(state.read_with(cx, |s, _| shown(s)), known);
+}
+
+#[gpui::test]
+fn a_cut_connection_shows_at_once_and_in_plain_words(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let (rt, iid, chat) = (&computers.rt, computers.iid, &computers.chat);
+    let mut events = rt.subscribe_runtime_events();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let (_view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    state.update(vcx, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(iid, &computers.snap.bootstrap);
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+        s.open_surface_page(SurfacePage::Threads, cx);
+    });
+    for _ in 0..20 {
+        let_time_pass(vcx);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let at = vcx.debug_bounds("threads-as-board").unwrap().center();
+    vcx.simulate_click(at, Modifiers::default());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(vcx.debug_bounds("lane-Not loaded").is_none());
+
+    computers.online.send_replace(false);
+    let cut = std::time::Instant::now();
+    while vcx.debug_bounds("lane-Not loaded").is_none() {
+        assert!(cut.elapsed() < Duration::from_secs(60), "never shown");
+        while let Ok(event) = events.try_recv() {
+            state.update(vcx, |s, cx| s.handle_runtime_events(vec![event], cx));
+        }
+        let_time_pass(vcx);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+
+    let plain = "The remote computer is not connected. Connect it, then try again.";
+    state.update(vcx, |s, cx| {
+        s.ensure_threads([(computers.far_project.as_str(), chat.as_str())], cx);
+    });
+    wait_for(vcx, &state, "the peek has its answer", |s| {
+        s.thread_load_error(chat).is_some()
+    });
+    state.update(vcx, |s, cx| {
+        assert_eq!(s.thread_load_error(chat), Some(plain));
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.switch_host(HostId::Remote(iid), cx);
+        s.select_chat(chat.clone(), cx);
+        s.reload_chat_page(&computers.far_project, chat, cx);
+    });
+    wait_for(vcx, &state, "the chat has its answer", |s| {
+        s.chat_load_errors.contains_key(chat)
+    });
+    let shown = state.read_with(vcx, |s, _| s.chat_load_errors[chat].clone());
+    assert_eq!(shown, plain);
+}
+
+#[gpui::test]
+fn a_conflict_on_a_remote_computer_offers_no_side(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let repo = &computers.far_repo;
+    let git = |args: &str| {
+        let identity = ["-c", "user.name=Sage", "-c", "user.email=sage@example.com"];
+        let mut git = std::process::Command::new("git");
+        git.args(identity).args(args.split(' ')).current_dir(repo);
+        git.output().unwrap().status.success()
+    };
+    let write = |text: &str| fs::write(repo.join("a.txt"), text).unwrap();
+    write("one\n");
+    assert!(git("init -q -b main") && git("add a.txt") && git("commit -qm one"));
+    write("theirs\n");
+    assert!(git("checkout -qb other") && git("commit -qam theirs"));
+    assert!(git("checkout -q main"));
+    write("ours\n");
+    assert!(git("commit -qam ours") && !git("merge -q other"));
+
+    let state = cx.new(|_| WorkbenchState::new(computers.rt.clone()));
+    let (_view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    state.update(vcx, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(computers.iid, &computers.snap.bootstrap);
+        s.switch_host(HostId::Remote(computers.iid), cx);
+    });
+    let_time_pass(vcx);
+    let mut events = computers.rt.subscribe_runtime_events();
+    let there = computers.far.engine().repo_state();
+    let far_project = &computers.far_project;
+    let _ = (computers.far.tokio_handle())
+        .block_on(there.refresh_and_wait(far_project, RefreshReason::UserRefresh));
+    state.update(vcx, |s, cx| {
+        let event = HostEvent::RepoStateChanged {
+            project_id: Some(far_project.clone()),
+        };
+        let host_id = HostId::Remote(computers.iid);
+        s.handle_host_event_envelope(HostEventEnvelope { host_id, event }, cx);
+    });
+    let listed = std::time::Instant::now();
+    let is_conflicted = |s: &WorkbenchState| {
+        let mut changes = s.repositories.roots.iter().flat_map(|root| &root.changes);
+        changes.any(|change| change.index_status == "conflicted")
+    };
+    while !state.read_with(vcx, |s, _| is_conflicted(s)) {
+        assert!(listed.elapsed() < Duration::from_secs(60), "never listed");
+        while let Ok(event) = events.try_recv() {
+            state.update(vcx, |s, cx| s.handle_runtime_events(vec![event], cx));
+        }
+        let_time_pass(vcx);
+    }
+    state.update(vcx, |s, cx| {
+        s.editor_rail_tab = EditorRailTab::Git;
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+    });
+    let_time_pass(vcx);
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let root = state.read_with(vcx, |s, _| s.repositories.roots[0].root_id.clone());
+    let row = &*format!("scm-conflicts-{root}:a.txt").leak();
+    let over = vcx.debug_bounds(row).unwrap().center();
+    vcx.simulate_mouse_move(over, None, Modifiers::default());
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let resolved = vcx.debug_bounds(format!("{row}-resolved").leak()).unwrap();
+    vcx.simulate_click(resolved.center(), Modifiers::default());
+    for _ in 0..40 {
+        let_time_pass(vcx);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(vcx.debug_bounds("scm-question-ok").is_none());
+    }
+    state.read_with(vcx, |s, _| {
+        assert!(s.toasts.is_empty(), "nothing is refused")
+    });
 }

@@ -92,6 +92,7 @@ impl AgentRightPane {
                 id: i.id,
                 quote: i.quote,
                 comment: i.comment,
+                spans_parts: false,
             })
             .collect();
         if let Some(pending) = self.artifact_annotations.pending_mark_for(artifact_id, cx) {

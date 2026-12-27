@@ -41,6 +41,7 @@ struct RootLook<'a> {
     filter: &'a str,
     active_res: Option<&'a ResourceRef>,
     trash_name: &'static str,
+    is_remote: bool,
     palette: SagePalette,
 }
 
@@ -91,6 +92,7 @@ impl GitRailState {
                 filter: &filter,
                 active_res: active_res.as_ref(),
                 trash_name: rail.state.read(cx).trash_name(),
+                is_remote: rail.state.read(cx).active_host_id().is_remote(),
                 palette,
             };
             body = body.child(self.render_root(root_idx, root, &look, window, cx));
@@ -234,6 +236,7 @@ impl GitRailState {
                 filter_active,
                 active_res: look.active_res,
                 trash_name: look.trash_name,
+                is_remote: look.is_remote,
                 palette: p,
             };
             section = section.child(render_group(&rows, title, &shown, count, cx));

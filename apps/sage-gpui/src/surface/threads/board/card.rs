@@ -144,7 +144,7 @@ impl ThreadsPage {
                 status_label(id, status, &palette)
             }),
             (Grouping::Project, None) => {
-                (details.status).then(|| div().child(thread.row.words_without_status()))
+                (details.status).then(|| div().child(thread.words_without_status))
             }
         };
         let show_host = details.computer && self.board.grouping != Grouping::Host;

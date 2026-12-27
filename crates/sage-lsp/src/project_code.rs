@@ -11,6 +11,10 @@ use crate::manager_types::{Launch, ServerKey};
 use crate::spawn::run_contained_command;
 
 const TOOLCHAIN: &str = "RUSTUP_TOOLCHAIN";
+const NO_DOWNLOAD: [(&str, &str); 2] = [
+    ("RUSTUP_AUTO_INSTALL", "0"),
+    ("RUSTUP_DIST_SERVER", "file:///nonexistent"),
+];
 const TOOLCHAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const TOOLCHAIN_BYTES: usize = 4096;
 
@@ -40,7 +44,7 @@ pub(crate) async fn limit_launch(launch: &mut Launch, key: &ServerKey) -> Result
         "procMacro": { "enable": false },
         "checkOnSave": false,
     }));
-    launch.env = vec![(TOOLCHAIN.into(), toolchain_outside_project(&root).await)];
+    launch.env = installed_toolchain(&root).await;
     Ok(())
 }
 
@@ -55,22 +59,29 @@ fn cargo_manifests(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-async fn toolchain_outside_project(root: &Path) -> OsString {
+pub(crate) async fn installed_toolchain(project: &Path) -> Vec<(OsString, OsString)> {
+    let mut env = NO_DOWNLOAD.map(|(k, v)| (k.into(), v.into())).to_vec();
+    let toolchain = toolchain_outside_project(&simplified(project), &env).await;
+    env.push((TOOLCHAIN.into(), toolchain));
+    env
+}
+
+async fn toolchain_outside_project(root: &Path, env: &[(OsString, OsString)]) -> OsString {
     if let Some(chosen) = std::env::var_os(TOOLCHAIN) {
         return chosen;
     }
     for dir in [root, &std::env::temp_dir()] {
-        if let Some(name) = named_toolchain(dir).await {
+        if let Some(name) = named_toolchain(dir, env).await {
             return name.into();
         }
     }
     "stable".into()
 }
 
-async fn named_toolchain(dir: &Path) -> Option<String> {
+async fn named_toolchain(dir: &Path, env: &[(OsString, OsString)]) -> Option<String> {
     let args = ["show", "active-toolchain"].map(OsString::from);
-    let (rustup, limit) = (Path::new("rustup"), TOOLCHAIN_BYTES);
-    let run = run_contained_command(rustup, &args, dir, TOOLCHAIN_TIMEOUT, limit, limit, None);
+    let (rustup, limits) = (Path::new("rustup"), (TOOLCHAIN_BYTES, TOOLCHAIN_BYTES));
+    let run = run_contained_command(rustup, &args, dir, env, TOOLCHAIN_TIMEOUT, limits, None);
     let output = run.await.ok().filter(|output| output.success)?;
     let printed = String::from_utf8(output.stdout).ok()?;
     let name = printed.split_whitespace().next()?;

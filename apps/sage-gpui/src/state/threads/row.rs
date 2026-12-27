@@ -17,6 +17,7 @@ pub struct ThreadRow {
     pub rail: Option<ChatRailStatusViewModel>,
     pub main_chat: ChatWork,
     pub loaded: bool,
+    pub(crate) ever_loaded: bool,
     pub unread: bool,
     pub settled_at: i64,
 }
@@ -66,18 +67,6 @@ fn member_chat_id(member: &ThreadMember) -> String {
 }
 
 impl ThreadRow {
-    pub(crate) const fn words_without_status(&self) -> &'static str {
-        if self.is_out_of_reach() {
-            "Not loaded"
-        } else {
-            "Not started"
-        }
-    }
-
-    pub(crate) const fn is_out_of_reach(&self) -> bool {
-        self.offline_cached && !self.loaded
-    }
-
     pub(crate) fn side_chat_has_run(&self, chat_id: &str) -> bool {
         let mut side_chats = self.side_chats.iter();
         side_chats.any(|side| side.chat_id == chat_id && side.work.rail.is_some())
@@ -93,6 +82,7 @@ impl ThreadRow {
             rail: None,
             main_chat: ChatWork::default(),
             loaded: false,
+            ever_loaded: false,
             unread: false,
             thread,
         }
@@ -158,6 +148,7 @@ impl ThreadRow {
             rail: thread_rail(members.iter().copied()),
             main_chat: ChatWork::of_refs(&self.thread.thread_id, members, unread),
             loaded: true,
+            ever_loaded: true,
             unread: members
                 .iter()
                 .any(|member| unread.contains(member.status.chat_id.as_str())),

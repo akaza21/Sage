@@ -187,7 +187,6 @@ impl WorkbenchState {
             chat_load_errors: std::mem::take(&mut self.chat_load_errors),
             repositories: std::mem::replace(&mut self.repositories, empty_repo_status()),
             open_requests: std::mem::take(&mut self.open_requests),
-            thread_list: std::mem::take(&mut self.async_refresh.threads.list),
             editor_tabs: std::mem::take(&mut self.editor_tabs),
             active_editor_tab_id: self.active_editor_tab_id.take(),
             editor_folders: std::mem::take(&mut self.editor_folders),
@@ -217,8 +216,6 @@ impl WorkbenchState {
         self.chat_load_errors = snap.chat_load_errors;
         self.repositories = snap.repositories;
         self.open_requests = snap.open_requests;
-        self.async_refresh.threads.list = snap.thread_list;
-        self.async_refresh.threads.list.cancel_in_flight_load();
         self.editor_tabs = snap.editor_tabs;
         self.active_editor_tab_id = snap.active_editor_tab_id;
         self.editor_folders = snap.editor_folders;

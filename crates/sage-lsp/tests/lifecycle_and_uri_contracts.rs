@@ -237,7 +237,7 @@ async fn contract_idle_ttl_and_editor_leave_shutdown() {
     c.0.set_shown_workspaces(std::slice::from_ref(&ws1));
     c.open(&ws1, &f1, Mode::Auto, false).await;
     let pid2 = c.pid0().await;
-    c.0.set_editor_active(false).await;
+    c.0.set_editor_active(false);
     tokio::time::sleep(Duration::from_millis(90)).await;
     assert_eq!(c.0.reap_idle_servers().await, 1);
     wait_pid_dead(pid2);
@@ -502,6 +502,7 @@ async fn contract_project_code_needs_permission() {
         let toolchain = told.split("toolchain:").nth(1).unwrap();
         assert_eq!(toolchain.starts_with("none"), allowed, "{told}");
         assert!(!toolchain.contains("tools"), "{told}");
+        assert_eq!(told.contains("downloads:off"), !allowed, "{told}");
     }
     std::fs::remove_file(&manifest).unwrap();
     c.0.stop_server(&c.1, RA).await.unwrap();
@@ -634,10 +635,15 @@ fn run_fixture_lsp_server() {
                     let settings = plain(&r["result"][0]);
                     let toolchain =
                         std::env::var("RUSTUP_TOOLCHAIN").unwrap_or_else(|_| "none".into());
+                    let is_off =
+                        std::env::var("RUSTUP_DIST_SERVER").is_ok_and(|at| at.starts_with("file:"));
+                    let downloads = if is_off { "off" } else { "on" };
                     rmd(
                         &mut w,
                         &id,
-                        format!("options:{options} settings:{settings} toolchain:{toolchain}"),
+                        format!(
+                            "options:{options} settings:{settings} toolchain:{toolchain} downloads:{downloads}"
+                        ),
                     );
                 }
                 77 => {
