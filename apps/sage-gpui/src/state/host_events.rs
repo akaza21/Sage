@@ -4,17 +4,17 @@
 #[path = "host_events_map.rs"]
 mod map;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use gpui::{AsyncApp, Context, WeakEntity};
+use gpui::Context;
 use sage_host_protocol::event::{
     HostEvent, HostEventEnvelope, WireArtifactChange, WireArtifactsNotice,
 };
-use sage_host_protocol::id::{HostId, HostInstanceId};
+use sage_host_protocol::id::HostId;
 
 use self::map::{is_host_only_event, map_host_event_to_backend};
-use super::{MAX_THREADS_PER_CALL, WorkbenchState};
-use crate::runtime::{BackendEvent, BackendRuntime, RuntimeEvent};
+use super::WorkbenchState;
+use crate::runtime::{BackendEvent, RuntimeEvent};
 
 impl WorkbenchState {
     pub fn handle_runtime_events(&mut self, events: Vec<RuntimeEvent>, cx: &mut Context<Self>) {
@@ -208,53 +208,11 @@ impl WorkbenchState {
         }
     }
 
-    fn refresh_background_remote_thread(
+    pub(super) fn schedule_background_host_rail_refresh(
         &mut self,
-        iid: HostInstanceId,
-        project_id: String,
-        chat_id: String,
+        host_id: HostId,
         cx: &mut Context<Self>,
     ) {
-        let known_thread_id = self.hosts.cached_threads.get(&iid).and_then(|rows| {
-            rows.iter()
-                .find(|r| r.thread.thread_id == chat_id || r.chat_ids.iter().any(|c| c == &chat_id))
-                .map(|r| r.thread.thread_id.clone())
-        });
-        let Some(thread_id) = known_thread_id else {
-            self.spawn_remote_resync(iid, cx);
-            return;
-        };
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            if read_remote_threads(&this, cx, &rt, iid, &project_id, vec![thread_id]).await {
-                let _ = this.update(cx, |s, cx| {
-                    s.schedule_background_host_rail_refresh(HostId::Remote(iid), cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub(super) fn load_unread_remote_threads(&self, iid: HostInstanceId, cx: &mut Context<Self>) {
-        let mut unread: HashMap<String, Vec<String>> = HashMap::new();
-        for row in self.hosts.cached_threads.get(&iid).into_iter().flatten() {
-            if !row.loaded {
-                let threads = unread.entry(row.thread.project_id.clone()).or_default();
-                threads.push(row.thread.thread_id.clone());
-            }
-        }
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            for (project_id, threads) in unread {
-                for page in threads.chunks(MAX_THREADS_PER_CALL) {
-                    read_remote_threads(&this, cx, &rt, iid, &project_id, page.to_vec()).await;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn schedule_background_host_rail_refresh(&mut self, host_id: HostId, cx: &mut Context<Self>) {
         let min_interval = super::async_refresh::RAIL_REFRESH_MIN_INTERVAL;
         let slot = self
             .async_refresh
@@ -415,29 +373,4 @@ impl WorkbenchState {
         })
         .detach();
     }
-}
-
-async fn read_remote_threads(
-    state: &WeakEntity<WorkbenchState>,
-    cx: &mut AsyncApp,
-    runtime: &BackendRuntime,
-    iid: HostInstanceId,
-    project_id: &str,
-    thread_ids: Vec<String>,
-) -> bool {
-    let host_id = HostId::Remote(iid);
-    let members = runtime.load_thread_members_on_host(host_id, project_id, thread_ids);
-    let Ok(members) = members.await else {
-        return false;
-    };
-    let updated = state.update(cx, |s, cx| {
-        let changed = s.update_cached_remote_thread_members(iid, &members);
-        if changed {
-            s.async_refresh.threads.all_changed();
-            s.ensure_thread_list(cx);
-            cx.notify();
-        }
-        changed
-    });
-    updated.unwrap_or(false)
 }

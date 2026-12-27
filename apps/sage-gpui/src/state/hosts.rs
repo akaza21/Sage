@@ -10,7 +10,6 @@ pub(super) use self::initial_prefs::InitialPrefs;
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_store::ThreadMember;
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::{BootstrapSnapshot, ProjectListItem, ProjectSummary};
@@ -314,37 +313,6 @@ impl WorkbenchState {
         self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
         self.hosts.open_requests_revision = self.hosts.open_requests_revision.wrapping_add(1);
         self.async_refresh.threads.all_changed();
-    }
-
-    pub(crate) fn update_cached_remote_thread_members(
-        &mut self,
-        iid: HostInstanceId,
-        members: &[ThreadMember],
-    ) -> bool {
-        let Some(rows) = self.hosts.cached_threads.get_mut(&iid) else {
-            return false;
-        };
-        let thread_ids: HashSet<&str> = members.iter().map(|m| m.thread_id.as_str()).collect();
-        let unread = HashSet::new();
-        let mut changed = false;
-        for row in rows.iter_mut() {
-            if !thread_ids.contains(row.thread.thread_id.as_str()) {
-                continue;
-            }
-            let matching: Vec<&ThreadMember> = members
-                .iter()
-                .filter(|m| m.thread_id == row.thread.thread_id)
-                .collect();
-            if matching.is_empty() {
-                continue;
-            }
-            let updated = row.with_member_refs(&matching, &unread);
-            if updated != **row {
-                *row = Arc::new(updated);
-                changed = true;
-            }
-        }
-        changed
     }
 
     pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {

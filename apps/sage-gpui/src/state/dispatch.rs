@@ -303,17 +303,12 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
         let host_id = self.host_id_for_chat(chat_key);
-        let chats_own = preferred_harness_id.is_some() || host_id != self.active_host_id();
-        let harness = self
-            .harness_of_chat(chat_key, preferred_harness_id)
-            .filter(|harness| !chats_own || Some(harness.id.as_str()) == preferred_harness_id)
-            .cloned();
-        let Some(harness) = harness else {
-            let msg = if chats_own {
-                let host = self.host_display_name(&host_id);
-                format!(
-                    "The agent of this chat is not available on {host}. Open the chat to choose another one."
-                )
+        let is_chosen = preferred_harness_id.is_some() || host_id != self.active_host_id();
+        let harness = (self.harness_of_chat(chat_key, preferred_harness_id))
+            .filter(|it| !is_chosen || Some(it.id.as_str()) == preferred_harness_id);
+        let Some(harness) = harness.cloned() else {
+            let msg = if is_chosen {
+                self.agent_missing_message(host_id)
             } else {
                 "Choose an available harness before sending.".to_owned()
             };

@@ -5,6 +5,7 @@ use gpui::Context;
 use sage_acp_protocol::session_config::{ConfigKind, SessionConfig};
 use sage_acp_store::AcpChatPage;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
+use sage_host_protocol::id::HostId;
 
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
@@ -99,6 +100,13 @@ impl WorkbenchState {
             self.selected_harness()
                 .filter(|_| host_id == self.active_host_id())
         })
+    }
+
+    pub(super) fn agent_missing_message(&self, host_id: HostId) -> String {
+        let host = self.host_display_name(&host_id);
+        format!(
+            "The agent of this chat is not available on {host}. Open the chat to choose another one."
+        )
     }
 
     pub(super) fn seed_chat_selection_from_page(&mut self, chat_id: &str) {

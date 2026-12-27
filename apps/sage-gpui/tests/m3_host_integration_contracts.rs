@@ -813,6 +813,7 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
     cx.background_executor.allow_parking();
     let scripted = || agent("scripted", "scripted-acp");
     let second = || agent("second", "second-acp");
+    let here = || vec![scripted(), agent("third", "third-acp")];
     let cases = [
         (vec![second()], true),
         (vec![scripted(), second()], true),
@@ -828,7 +829,7 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
             let _guard = RuntimeGuard(rt.clone(), dir);
             let far = BackendRuntime::open_in(far_dir.clone()).unwrap();
             let _far_guard = RuntimeGuard(far.clone(), far_dir);
-            let project = rt.create_project(&repo).unwrap().project.unwrap().id;
+            rt.create_project(&repo).unwrap();
             let far_project = far.create_project(&far_repo).unwrap().project.unwrap().id;
             let chat = far.create_chat(&far_project).unwrap();
             finish_turn(&far, &far_project, &chat, "second-acp");
@@ -868,10 +869,10 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
             let state = cx.new(|_| WorkbenchState::new(rt.clone()));
             state.update(cx, |s, cx| {
                 s.refresh_host_registry();
-                s.harnesses = vec![scripted()];
+                s.harnesses = here();
                 s.selected_harness_id = Some("scripted".into());
-                s.choose_new_thread_project(Some(&project), cx);
-                s.select_harness_for_chat(NEW_THREAD_KEY, "scripted".into(), cx);
+                s.choose_new_thread_project(None, cx);
+                s.select_harness_for_chat(NEW_THREAD_KEY, "third".into(), cx);
                 s.apply_remote_resync_snapshot(iid, snap, cx);
             });
             settle(cx);
@@ -897,14 +898,13 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
                 state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
                 settle(cx);
                 state.read_with(cx, |s, _| {
-                    let chosen = s.new_thread_project().map(|chosen| &chosen.id);
-                    assert_eq!(chosen, Some(&project));
+                    assert!(s.new_thread_project().is_none(), "no project was chosen");
                     let agent = s.selection_for_chat(NEW_THREAD_KEY).harness_id;
-                    assert_eq!(agent.as_deref(), Some("scripted"));
+                    assert_eq!(agent.as_deref(), Some("third"));
                 });
             }
             state.update(cx, |s, cx| {
-                s.harnesses = vec![scripted()];
+                s.harnesses = here();
                 s.selected_harness_id = Some("scripted".into());
                 s.reply_to_thread(&far_project, &chat, "Go on".into(), cx);
             });
