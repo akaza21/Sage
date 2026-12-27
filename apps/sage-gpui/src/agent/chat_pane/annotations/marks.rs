@@ -12,7 +12,7 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use sage_core::text::clip_utf8;
 
 use super::quote_places::{QuotePlace, is_free, places_in_parts, quote_places};
-use crate::state::{CitationSource, ComposerCitationMeta, WorkbenchState};
+use crate::state::{CitationSource, WorkbenchState};
 use crate::theme::ui_px;
 
 const MARK_LINK: &str = "](sage-annotation:";
