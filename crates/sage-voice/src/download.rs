@@ -48,6 +48,9 @@ fn download_all_artifacts_inner(
     let total_bytes = total_download_bytes(Some(ort));
     let mut completed_base = 0u64;
 
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Download cancelled.".into());
+    }
     let ort_final = paths.ort_library_path(ort);
     if file_matches_size(&ort_final, ort.expected_bytes)
         && verify_file_digest(&ort_final, ort.expected_bytes, ort.sha256).is_ok()

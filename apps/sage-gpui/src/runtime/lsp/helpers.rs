@@ -14,7 +14,7 @@ use sage_lsp::{
 };
 use tokio::sync::broadcast::{self, error::RecvError};
 
-use super::super::BackendEvent;
+use super::super::{BackendEvent, RuntimeEvent};
 use super::MAX_PROBLEMS_ROWS;
 use super::snapshot::{
     LspUiSnapshot, ProbeGate, collect_installed_map, record_workspace_mode, update_snapshot,
@@ -53,7 +53,7 @@ pub(super) fn spawn_manager_event_loop(
     manager: &Arc<LspManager>,
     snapshot: &Arc<Mutex<Arc<LspUiSnapshot>>>,
     events_tx: &broadcast::Sender<LspRuntimeEvent>,
-    backend_events: &broadcast::Sender<BackendEvent>,
+    runtime_events: &broadcast::Sender<RuntimeEvent>,
     shutting_down: &Arc<AtomicBool>,
     tokio: &tokio::runtime::Handle,
 ) {
@@ -61,7 +61,7 @@ pub(super) fn spawn_manager_event_loop(
         Arc::clone(manager),
         Arc::clone(snapshot),
         events_tx.clone(),
-        backend_events.clone(),
+        runtime_events.clone(),
         Arc::clone(shutting_down),
     );
     let mut rx = mgr.subscribe();
@@ -81,10 +81,10 @@ pub(super) fn spawn_manager_event_loop(
                                 });
                             }
                             LspEvent::ServerError { key, message } => {
-                                let _ = toast_tx.send(BackendEvent::Toast {
+                                let _ = toast_tx.send(RuntimeEvent::Local(BackendEvent::Toast {
                                     message: message.clone(),
                                     is_error: true,
-                                });
+                                }));
                                 let _ = tx.send(LspRuntimeEvent::ServerError(
                                     key.clone(),
                                     message.clone(),

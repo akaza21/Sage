@@ -73,8 +73,8 @@ pub(super) const ENOSPC_RESYNC_INTERVAL: Duration = Duration::from_secs(5);
 const ENOSPC_MAX_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_UNWATCHED_ROOTS: usize = 256;
 const MAX_UNWATCHED_STAMPS: usize = 1024;
-const POLL_DIRS_PER_TICK: usize = 64;
-const MAX_DIR_CHILDREN_HASHED: usize = 128;
+const POLL_DIRS_PER_TICK: usize = 128;
+const MAX_DIR_CHILDREN_HASHED: usize = 512;
 
 pub(super) fn next_enospc_interval(current: Duration) -> Duration {
     if current < Duration::from_secs(15) {
@@ -242,8 +242,7 @@ impl UnwatchedTracker {
 
     pub(super) fn reset(&mut self, root: &Path, mut roots: Vec<String>) {
         self.clear();
-        roots.sort();
-        roots.dedup();
+        prune_covered_roots(&mut roots);
         roots.truncate(MAX_UNWATCHED_ROOTS);
         for rel in &roots {
             let full = if rel.is_empty() {
@@ -260,18 +259,9 @@ impl UnwatchedTracker {
     }
 
     pub(super) fn sync_roots(&mut self, root: &Path, mut incoming: Vec<String>) {
-        incoming.sort();
-        incoming.dedup();
+        prune_covered_roots(&mut incoming);
         incoming.truncate(MAX_UNWATCHED_ROOTS);
-        let under_any = |path: &str| {
-            incoming.iter().any(|r| {
-                r.is_empty()
-                    || path == r
-                    || path
-                        .strip_prefix(r.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
-        };
+        let under_any = |path: &str| incoming.iter().any(|r| is_under_root(path, r));
         self.stamps.retain(|path, _| under_any(path));
         self.frontier.retain(|path| under_any(path));
         let prev = std::mem::take(&mut self.roots);
@@ -279,13 +269,19 @@ impl UnwatchedTracker {
         self.add_roots(root, incoming);
     }
 
-    pub(super) fn add_roots(&mut self, root: &Path, incoming: Vec<String>) {
+    pub(super) fn add_roots(&mut self, root: &Path, mut incoming: Vec<String>) {
+        prune_covered_roots(&mut incoming);
         for rel in incoming {
+            if self
+                .roots
+                .iter()
+                .any(|existing| is_under_root(&rel, existing))
+            {
+                continue;
+            }
+            self.roots.retain(|existing| !is_under_root(existing, &rel));
             if self.roots.len() >= MAX_UNWATCHED_ROOTS {
                 break;
-            }
-            if self.roots.iter().any(|existing| existing == &rel) {
-                continue;
             }
             let full = if rel.is_empty() {
                 root.to_path_buf()
@@ -354,6 +350,26 @@ impl UnwatchedTracker {
         }
         changed
     }
+}
+
+fn is_under_root(path: &str, root: &str) -> bool {
+    root.is_empty()
+        || path == root
+        || path
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn prune_covered_roots(roots: &mut Vec<String>) {
+    roots.sort();
+    roots.dedup();
+    let mut kept: Vec<String> = Vec::with_capacity(roots.len());
+    for rel in roots.drain(..) {
+        if !kept.iter().any(|anc| is_under_root(&rel, anc)) {
+            kept.push(rel);
+        }
+    }
+    *roots = kept;
 }
 
 fn dir_stamp(dir: &Path, collect_subdirs: bool) -> Option<(u64, Vec<String>)> {
@@ -486,6 +502,29 @@ mod tests {
         assert!(
             tracker.poll_changed(&dir),
             "sync_roots must preserve stamps for persistently unwatched dirs under ENOSPC"
+        );
+        assert!(!tracker.poll_changed(&dir));
+    }
+
+    #[test]
+    fn unwatched_tracker_detects_change_in_last_of_sixty_sibling_folders() {
+        let dir = TestTempDir::new("sage-linux-enospc-60-dirs");
+        for idx in 0..60 {
+            fs::create_dir_all(dir.join(format!("dir_{idx:02}"))).unwrap();
+        }
+        let mut tracker = UnwatchedTracker::default();
+        let mut roots = vec![String::new()];
+        roots.extend((0..29).map(|idx| format!("dir_{idx:02}")));
+        tracker.reset(&dir, roots);
+        assert_eq!(tracker.roots, vec![""]);
+
+        assert!(!tracker.poll_changed(&dir));
+        assert!(!tracker.poll_changed(&dir));
+
+        fs::write(dir.join("dir_59/added.rs"), "pub fn last() {}\n").unwrap();
+        assert!(
+            tracker.poll_changed(&dir),
+            "polling truncated root must detect changes in the last sibling folder"
         );
         assert!(!tracker.poll_changed(&dir));
     }

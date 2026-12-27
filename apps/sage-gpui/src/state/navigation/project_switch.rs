@@ -1,7 +1,9 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::Context;
 use sage_domain::project::ProjectSummary;
+use sage_host_protocol::id::HostId;
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::ProjectRegistryStore as _;
 
@@ -67,6 +69,9 @@ impl WorkbenchState {
             cx.notify();
             return;
         }
+        self.async_refresh.local_project_switch_gen =
+            self.async_refresh.local_project_switch_gen.wrapping_add(1);
+        let local_gen = self.async_refresh.local_project_switch_gen;
         let pid = project_id.to_owned();
         let rt = self.runtime.clone();
         let ticket = Arc::new(rt.begin_project_switch());
@@ -80,7 +85,24 @@ impl WorkbenchState {
                 .spawn(async move { rt_bg.switch_project_if_current(&pid_bg, &ticket_bg) })
                 .await;
             let _ = this.update(cx, |state, cx| {
+                if state.active_host_id() != HostId::Local {
+                    if state.async_refresh.local_project_switch_gen == local_gen
+                        && let Ok(Some(snap)) = res
+                    {
+                        state.store_background_bootstrap_snapshot(HostId::Local, snap);
+                        state.ensure_thread_list(cx);
+                        cx.notify();
+                    }
+                    return;
+                }
                 if state.project_switch_gen != generation {
+                    if state.async_refresh.local_project_switch_gen == local_gen
+                        && let Ok(Some(snap)) = res
+                    {
+                        state.apply_bootstrap_snapshot_with_cx(snap, None, cx);
+                        state.flush_pending_chat_loads(cx);
+                        cx.notify();
+                    }
                     return;
                 }
                 match res {
@@ -122,7 +144,10 @@ impl WorkbenchState {
             return;
         }
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        self.async_refresh.local_project_switch_gen =
+            self.async_refresh.local_project_switch_gen.wrapping_add(1);
         let generation = self.project_switch_gen;
+        let local_gen = self.async_refresh.local_project_switch_gen;
         let pid = project_id.to_owned();
         let rt = self.runtime.clone();
         let ticket = Arc::new(rt.begin_project_switch());
@@ -141,7 +166,19 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
-                if state.project_switch_gen != generation {
+                if state.active_host_id() != HostId::Local {
+                    if state.async_refresh.local_project_switch_gen == local_gen
+                        && let Ok(Some(snap)) = res
+                    {
+                        state.store_background_bootstrap_snapshot(HostId::Local, snap);
+                        state.ensure_thread_list(cx);
+                        cx.notify();
+                    }
+                    return;
+                }
+                if state.project_switch_gen != generation
+                    && state.async_refresh.local_project_switch_gen != local_gen
+                {
                     return;
                 }
                 match res {
@@ -189,6 +226,8 @@ impl WorkbenchState {
             return true;
         }
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        self.async_refresh.local_project_switch_gen =
+            self.async_refresh.local_project_switch_gen.wrapping_add(1);
         match self.runtime.switch_project_if_not_superseded(project_id) {
             Ok(Some(snap)) => {
                 self.apply_bootstrap_snapshot_with_cx(snap, preferred_chat_id, cx);
@@ -250,6 +289,16 @@ impl WorkbenchState {
                 .spawn(async move { rt.bootstrap() })
                 .await;
             let _ = this.update(cx, |state, cx| {
+                if state.active_host_id() != HostId::Local {
+                    if let Ok(snap) = res
+                        && !state.runtime.has_project_switch_in_flight()
+                    {
+                        state.store_background_bootstrap_snapshot(HostId::Local, snap);
+                        state.ensure_thread_list(cx);
+                        cx.notify();
+                    }
+                    return;
+                }
                 if state.project_switch_gen != switch_gen
                     || state.runtime.has_project_switch_in_flight()
                 {
@@ -274,6 +323,57 @@ impl WorkbenchState {
             self.projects = projects;
             self.rail_revision = self.rail_revision.wrapping_add(1);
         }
+    }
+
+    pub(super) fn open_folder_context(&self) -> (bool, Option<String>, Option<String>) {
+        let from_surface = self.window_mode == WorkbenchWindowMode::Surface;
+        let attach_private = (!from_surface && self.is_active_project_private())
+            .then(|| self.active_chat_id.clone())
+            .flatten()
+            .filter(|cid| {
+                self.chat_pages
+                    .get(cid)
+                    .is_none_or(|l| l.page.sessions.as_slice().is_empty())
+            });
+        (
+            from_surface,
+            attach_private,
+            self.active_project.as_ref().map(|p| p.id.clone()),
+        )
+    }
+
+    pub(super) fn finish_open_new_folder(
+        &mut self,
+        folder: &Path,
+        from_surface: bool,
+        attach_private: Option<String>,
+        shown: Option<&str>,
+        result: sage_core::error::AppResult<(
+            sage_domain::project::BootstrapSnapshot,
+            Option<String>,
+        )>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let (snap, new_pid) = match result {
+            Ok(res) => res,
+            Err(err) => {
+                self.push_toast(format!("Open folder failed: {err}"), true);
+                return None;
+            }
+        };
+        if let (Some(cid), Some(_)) = (attach_private, new_pid.as_deref()) {
+            self.apply_bootstrap_snapshot_with_cx(snap, Some(cid), cx);
+        } else if new_pid.as_deref() != shown {
+            self.active_chat_id = None;
+            self.apply_bootstrap_snapshot_with_cx(snap, None, cx);
+        }
+        if from_surface {
+            self.choose_new_thread_project(new_pid.as_deref(), cx);
+        } else if let Some(pid) = &new_pid {
+            self.refresh_repo_state(pid, RefreshReason::ProjectActivated);
+        }
+        self.push_toast(format!("Opened {}", folder.display()), false);
+        new_pid
     }
 
     fn remote_placeholder_project(&self, project_id: &str) -> ProjectSummary {

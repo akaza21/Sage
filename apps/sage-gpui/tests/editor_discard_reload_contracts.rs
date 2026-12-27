@@ -11,7 +11,7 @@ use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::editor::EditorCommand;
-use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::shell::close_guard::{confirm_quit_text, handle_explicit_quit};
 use sage_gpui::state::{
@@ -78,7 +78,7 @@ fn setup_repo_workbench(
         .project
         .expect("project record");
     let (pid, root_id) = (proj.id.clone(), proj.roots[0].id.clone());
-    let mut rx = rt.subscribe();
+    let mut rx = rt.subscribe_runtime_events();
     let state = cx.new(|_| {
         let mut s = WorkbenchState::new(rt.clone());
         s.window_mode = Editor;
@@ -92,12 +92,12 @@ fn setup_repo_workbench(
             loop {
                 let ev = match rx.recv().await {
                     Ok(ev) => ev,
-                    Err(RecvError::Lagged(_)) => BackendEvent::Resync,
+                    Err(RecvError::Lagged(_)) => RuntimeEvent::Local(BackendEvent::Resync),
                     Err(RecvError::Closed) => break,
                 };
                 let keep_going = cx.update(|cx| {
                     if let Some(entity) = weak_state.upgrade() {
-                        entity.update(cx, |state, cx| state.handle_backend_event(ev, cx));
+                        entity.update(cx, |state, cx| state.handle_runtime_events(vec![ev], cx));
                         true
                     } else {
                         false

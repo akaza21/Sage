@@ -175,7 +175,6 @@ struct RuntimeInner {
     vault_provider: Mutex<ExternalVaultProvider>,
     voice: Arc<voice::VoiceManager>,
     pub(in crate::runtime) lsp: Arc<lsp::LspRuntime>,
-    events: broadcast::Sender<BackendEvent>,
     runtime_events: broadcast::Sender<RuntimeEvent>,
     bridge_abort: Mutex<Option<AbortHandle>>,
 }
@@ -201,7 +200,6 @@ impl BackendRuntime {
             HostRunMode::InProcess,
         )?);
         let backend = Arc::new(InProcessHostBackend::new(Arc::clone(&engine)));
-        let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         let (runtime_events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
         let browsing_history = sage_browser::BrowsingHistory::open(
@@ -209,17 +207,18 @@ impl BackendRuntime {
         );
         let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
         let attachment_names = attachment_names::ProfileAttachmentNames::default();
-        let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
+        let voice = Arc::new(voice::VoiceManager::new(
+            &profile_dir,
+            runtime_events.clone(),
+        ));
         let lsp = lsp::LspRuntime::new(
             &profile_dir,
             engine.settings(),
             &engine.tokio_handle(),
-            &events,
+            &runtime_events,
         );
 
         let bridge = engine.tokio_handle().spawn({
-            let engine = Arc::clone(&engine);
-            let tx = events.clone();
             let rtx = runtime_events.clone();
             let mut rx = engine.subscribe();
             async move {
@@ -228,18 +227,14 @@ impl BackendRuntime {
                         Ok(seq_ev) => {
                             let _ = rtx.send(RuntimeEvent::Host(HostEventEnvelope {
                                 host_id: HostId::Local,
-                                event: seq_ev.event.clone(),
+                                event: seq_ev.event,
                             }));
-                            if let Some(mapped) = map_host_event(&engine, seq_ev.event) {
-                                let _ = tx.send(mapped);
-                            }
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             let _ = rtx.send(RuntimeEvent::Host(HostEventEnvelope {
                                 host_id: HostId::Local,
                                 event: HostEvent::Resync,
                             }));
-                            let _ = tx.send(BackendEvent::Resync);
                         }
                         Err(broadcast::error::RecvError::Closed) => break,
                     }
@@ -263,7 +258,6 @@ impl BackendRuntime {
                 vault_provider,
                 voice,
                 lsp,
-                events,
                 runtime_events,
                 bridge_abort: Mutex::new(Some(bridge.abort_handle())),
             }),
@@ -278,9 +272,6 @@ impl BackendRuntime {
         &self.inner.backend
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<BackendEvent> {
-        self.inner.events.subscribe()
-    }
     pub fn subscribe_runtime_events(&self) -> broadcast::Receiver<RuntimeEvent> {
         self.inner.runtime_events.subscribe()
     }
@@ -288,11 +279,7 @@ impl BackendRuntime {
         self.inner.browsing_history.clone()
     }
     pub fn emit(&self, event: BackendEvent) {
-        let _ = self
-            .inner
-            .runtime_events
-            .send(RuntimeEvent::Local(event.clone()));
-        let _ = self.inner.events.send(event);
+        let _ = self.inner.runtime_events.send(RuntimeEvent::Local(event));
     }
     pub fn emit_host_event(&self, envelope: HostEventEnvelope) {
         let _ = self.inner.runtime_events.send(RuntimeEvent::Host(envelope));
@@ -348,48 +335,4 @@ impl BackendRuntime {
     pub fn primary_workspace(&self, project_id: &str) -> AppResult<Workspace> {
         self.inner.engine.primary_workspace(project_id)
     }
-}
-
-fn map_host_event(engine: &LocalHostEngine, event: HostEvent) -> Option<BackendEvent> {
-    macro_rules! same {
-        ($($v:ident { $($f:ident),* }),* $(,)?) => {
-            match event {
-                $(HostEvent::$v { $($f),* } => Some(BackendEvent::$v { $($f),* }),)*
-                HostEvent::ArtifactsNotice(wire) => Some(BackendEvent::ArtifactsNotice(wire_to_artifacts_notice(wire))),
-                HostEvent::OpenRequestsChanged => Some(BackendEvent::OpenRequestsChanged),
-                HostEvent::Resync => Some(BackendEvent::Resync),
-                HostEvent::HarnessesUpdated => Some(BackendEvent::HarnessesUpdated),
-                HostEvent::CommandsChanged => Some(BackendEvent::CommandsChanged),
-                HostEvent::PinnedAppsChanged => Some(BackendEvent::PinnedAppsChanged),
-                HostEvent::QuotaUpdated(_) => engine.provider_usage().map(BackendEvent::QuotaUpdated),
-                HostEvent::QuotaProbeFinished { summary, error } => Some(BackendEvent::QuotaProbeFinished { summary: summary.and_then(|_| engine.provider_usage()), error }),
-                HostEvent::OpenExternalUrl { .. } | HostEvent::RemotePortsChanged { .. } | HostEvent::TerminalEnded { .. } | HostEvent::CloneProgress { .. } | HostEvent::BrowserMcpCommand { .. } | HostEvent::BrowserTabLifecycle { .. } | HostEvent::HostShuttingDown { .. } => None,
-            }
-        };
-    }
-    same!(
-        ProjectionChanged {
-            project_id,
-            chat_id
-        },
-        ArtifactsChanged {
-            project_id,
-            chat_id
-        },
-        SubthreadsChanged {
-            project_id,
-            parent_chat_id
-        },
-        HarnessRefreshFinished { error },
-        HarnessModelsReady { harness_id, models },
-        RepoStateChanged { project_id },
-        SteerAccepted { chat_id, queue_id },
-        SteerFallback { chat_id, queue_id },
-        SendFailed {
-            chat_id,
-            prompt,
-            error
-        },
-        Toast { message, is_error },
-    )
 }

@@ -36,7 +36,7 @@ use self::snapshot::{
     resolve_installed_pair, update_snapshot,
 };
 pub use self::snapshot::{LspCatalogEntry, LspDownloadState, LspUiSnapshot, parse_lsp_mode};
-use super::BackendEvent;
+use super::{BackendEvent, RuntimeEvent};
 
 const LSP_RUNTIME_EVENTS_CAP: usize = 256;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -48,7 +48,7 @@ pub struct LspRuntime {
     settings: SettingsStore,
     pub(super) tokio: tokio::runtime::Handle,
     pub(super) events_tx: broadcast::Sender<LspRuntimeEvent>,
-    backend_events: broadcast::Sender<BackendEvent>,
+    runtime_events: broadcast::Sender<RuntimeEvent>,
     pub(super) snapshot: Arc<Mutex<Arc<LspUiSnapshot>>>,
     pub(super) downloads: Mutex<HashMap<ServerId, Arc<AtomicBool>>>,
     diag_counts_cache: Mutex<DiagCountsCache>,
@@ -63,7 +63,7 @@ impl LspRuntime {
         profile_dir: &Path,
         settings: &SettingsStore,
         tokio: &tokio::runtime::Handle,
-        backend_events: &broadcast::Sender<BackendEvent>,
+        runtime_events: &broadcast::Sender<RuntimeEvent>,
     ) -> Arc<Self> {
         let paths = LspPaths::new(profile_dir);
         let (overrides, disabled_servers) = load_manager_overrides(settings);
@@ -82,7 +82,7 @@ impl LspRuntime {
             &manager,
             &snapshot,
             &events_tx,
-            backend_events,
+            runtime_events,
             &shutting_down,
             tokio,
         );
@@ -92,7 +92,7 @@ impl LspRuntime {
             settings: settings.clone(),
             tokio: tokio.clone(),
             events_tx,
-            backend_events: backend_events.clone(),
+            runtime_events: runtime_events.clone(),
             snapshot,
             downloads: Mutex::default(),
             diag_counts_cache: Mutex::default(),
@@ -296,7 +296,7 @@ impl LspRuntime {
             .events_tx
             .send(LspRuntimeEvent::ServerStarting(key.clone()));
         let (mgr, snap) = (Arc::clone(&self.manager), Arc::clone(&self.snapshot));
-        let (ev_tx, toast_tx) = (self.events_tx.clone(), self.backend_events.clone());
+        let (ev_tx, toast_tx) = (self.events_tx.clone(), self.runtime_events.clone());
         self.tokio.spawn(async move {
             if stop_first {
                 let _ = mgr.stop_server(&ws, id).await;
@@ -311,10 +311,10 @@ impl LspRuntime {
                 let msg = err.to_string();
                 let _ = ev_tx.send(LspRuntimeEvent::ServerError(key, msg.clone()));
                 if user {
-                    let _ = toast_tx.send(BackendEvent::Toast {
+                    let _ = toast_tx.send(RuntimeEvent::Local(BackendEvent::Toast {
                         message: msg,
                         is_error: true,
-                    });
+                    }));
                 }
             }
         });

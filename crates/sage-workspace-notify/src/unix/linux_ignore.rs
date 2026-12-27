@@ -7,7 +7,7 @@ use sage_workspace::ignore_rules::{FolderChain, IgnoreRules, RuleFiles, global_e
 pub(super) enum DirWatchMode {
     Skip,
     Shallow,
-    Recursive(FolderChain),
+    Recursive(FolderChain, bool),
 }
 
 pub(super) struct WatchIgnoreFilter {
@@ -50,12 +50,24 @@ impl WatchIgnoreFilter {
         )
     }
 
-    pub(super) fn is_dir_ignored(&self, chain: &FolderChain, relative: &str) -> bool {
-        self.rules.is_ignored(chain, relative, true)
+    fn has_tracked_under(&self, relative: &str) -> bool {
+        self.tracked_dirs.contains(relative)
     }
 
-    pub(super) fn has_tracked_under(&self, relative: &str) -> bool {
-        self.tracked_dirs.contains(relative)
+    pub(super) fn child_watch_decision(
+        &self,
+        chain: &FolderChain,
+        inside_ignored: bool,
+        child_rel: &str,
+    ) -> (bool, bool, bool) {
+        if inside_ignored {
+            (!self.has_tracked_under(child_rel), false, true)
+        } else if self.rules.is_ignored(chain, child_rel, true) {
+            let has_tracked = self.has_tracked_under(child_rel);
+            (false, !has_tracked, has_tracked)
+        } else {
+            (false, false, false)
+        }
     }
 
     pub(super) fn exclude_dir(&self) -> Option<PathBuf> {
@@ -75,10 +87,14 @@ impl WatchIgnoreFilter {
             }
             prefix.push_str(seg);
             let is_last = idx + 1 == parts.len();
-            if self.rules.is_ignored(&chain, &prefix, true) {
+            if ignored_ancestor {
+                if !self.has_tracked_under(&prefix) {
+                    return DirWatchMode::Skip;
+                }
+            } else if self.rules.is_ignored(&chain, &prefix, true) {
                 if self.has_tracked_under(&prefix) {
                     ignored_ancestor = true;
-                } else if is_last && !ignored_ancestor {
+                } else if is_last {
                     return DirWatchMode::Shallow;
                 } else {
                     return DirWatchMode::Skip;
@@ -86,7 +102,7 @@ impl WatchIgnoreFilter {
             }
             chain = self.enter_dir(&chain, &prefix);
         }
-        DirWatchMode::Recursive(chain)
+        DirWatchMode::Recursive(chain, ignored_ancestor)
     }
 }
 
@@ -143,4 +159,57 @@ pub(super) fn apply_dir_events(
         }
     }
     enospc_hit
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::process::Command;
+
+    use sage_test_support::temp_dir::TestTempDir;
+
+    use super::{DirWatchMode, WatchIgnoreFilter};
+
+    #[test]
+    fn dir_watch_mode_below_ignored_dir_only_recurses_into_tracked_ancestors() {
+        let dir = TestTempDir::new("sage-linux-ignore-vendor-tracked");
+        fs::create_dir_all(dir.join("vendor/keep/sub")).unwrap();
+        fs::create_dir_all(dir.join("vendor/untracked/deep")).unwrap();
+        fs::write(dir.join(".gitignore"), "vendor/\n").unwrap();
+        fs::write(dir.join("vendor/keep/sub/a.rs"), "pub fn a() {}\n").unwrap();
+        fs::write(dir.join("vendor/untracked/deep/b.rs"), "pub fn b() {}\n").unwrap();
+
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .current_dir(&dir)
+                .args(args)
+                .status()
+                .expect("run git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "test@sage.dev"]);
+        git(&["config", "user.name", "Sage Test"]);
+        git(&["add", ".gitignore"]);
+        git(&["add", "-f", "vendor/keep/sub/a.rs"]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        let filter = WatchIgnoreFilter::load(&dir);
+        assert!(matches!(
+            filter.dir_watch_mode("vendor"),
+            DirWatchMode::Recursive(_, true)
+        ));
+        assert!(matches!(
+            filter.dir_watch_mode("vendor/keep"),
+            DirWatchMode::Recursive(_, true)
+        ));
+        assert!(matches!(
+            filter.dir_watch_mode("vendor/untracked"),
+            DirWatchMode::Skip
+        ));
+        assert!(matches!(
+            filter.dir_watch_mode("vendor/untracked/deep"),
+            DirWatchMode::Skip
+        ));
+    }
 }

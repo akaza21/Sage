@@ -67,6 +67,11 @@ pub(super) struct AsyncRefreshState {
     pub harness_toast_id: Option<u64>,
     pub quota_toast_id: Option<u64>,
     pub(super) archive_restore_gen: u64,
+    pub(in crate::state) local_project_switch_gen: u64,
+    pub(in crate::state) remote_project_ops: std::collections::HashMap<
+        sage_host_protocol::id::HostId,
+        super::navigation::RemoteProjectOpQueue,
+    >,
 }
 
 impl AsyncRefreshState {

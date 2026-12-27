@@ -1084,3 +1084,225 @@ fn round8_switch_during_thread_refresh_and_background_remote_turn_notification_c
 
     let _ = fs::remove_dir_all(&proj_dir);
 }
+
+#[gpui::test]
+fn round10_local_switch_or_open_racing_host_switch_and_rapid_remote_folder_opens(
+    cx: &mut TestAppContext,
+) {
+    cx.background_executor.allow_parking();
+    let local_dir = temp_dir("r10-local");
+    let local_rt = BackendRuntime::open_in(local_dir.clone()).expect("open local runtime");
+    let _local_guard = RuntimeGuard(local_rt.clone(), local_dir.clone());
+
+    let remote_dir = temp_dir("r10-remote");
+    let remote_engine = Arc::new(
+        LocalHostEngine::open_in(
+            remote_dir.clone(),
+            HostRunMode::Daemon {
+                idle_exit_secs: 0,
+                started_by_us: true,
+                server_kind: RemoteServerKind::Daemon,
+            },
+        )
+        .expect("open remote engine"),
+    );
+    let _remote_guard = EngineGuard(Arc::clone(&remote_engine), remote_dir.clone());
+
+    let local_a = local_dir.join("local-a");
+    let local_b = local_dir.join("local-b");
+    let local_c = local_dir.join("local-c");
+    let rem_a = remote_dir.join("rem-a");
+    let rem_b = remote_dir.join("rem-b");
+    for d in [&local_a, &local_b, &local_c, &rem_a, &rem_b] {
+        fs::create_dir_all(d).expect("mkdir");
+    }
+
+    let proj_a_id = local_rt
+        .create_project(&local_a)
+        .expect("create local-a")
+        .project
+        .unwrap()
+        .id;
+    let proj_b_id = local_rt
+        .create_project(&local_b)
+        .expect("create local-b")
+        .project
+        .unwrap()
+        .id;
+    local_rt
+        .switch_project(&proj_a_id)
+        .expect("start on local-a");
+
+    let rem_proj_a = remote_engine
+        .create_project(&rem_a)
+        .expect("create rem-a")
+        .project
+        .unwrap();
+
+    let iid = remote_engine.host_instance_id();
+    let remote = HostId::Remote(iid);
+    let rec = sample_record(iid, "Remote-R10");
+    local_rt
+        .upsert_remote_host(rec.clone())
+        .expect("save remote host");
+    let conn = Arc::new(RealEngineConnector {
+        engine: Arc::clone(&remote_engine),
+        host_name: "Remote-R10".into(),
+        status_calls: Arc::new(AtomicUsize::new(0)),
+    });
+    local_rt
+        .tokio_handle()
+        .block_on(local_rt.connect_test_remote_session(rec, conn))
+        .expect("connect remote");
+
+    let state = cx.new(|_| WorkbenchState::new(local_rt.clone()));
+    let wait_until = |cx: &mut TestAppContext, cond: &dyn Fn(&WorkbenchState) -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            cx.run_until_parked();
+            if state.read_with(cx, |s, _| cond(s)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        cx.run_until_parked();
+        state.read_with(cx, |s, _| cond(s))
+    };
+
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.reload_bootstrap();
+        s.switch_host(remote, cx);
+    });
+    assert!(
+        wait_until(cx, &|s| {
+            s.active_project.as_ref().map(|p| p.id.as_str()) == Some(rem_proj_a.id.as_str())
+        }),
+        "initial remote resync must load rem-a"
+    );
+    // Switch back to Local so both workspaces are initialized.
+    state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        state.read_with(cx, |s, _| s.active_project.as_ref().map(|p| p.id.clone())),
+        Some(proj_a_id.clone())
+    );
+
+    // 1. Click another local project, then switch to Remote before it finishes.
+    state.update(cx, |s, cx| {
+        s.open_project_folder(&proj_b_id, cx);
+        s.switch_host(remote, cx);
+    });
+    assert!(wait_until(cx, &|s| {
+        s.runtime
+            .bootstrap()
+            .ok()
+            .and_then(|b| b.project.map(|p| p.id))
+            .as_deref()
+            == Some(proj_b_id.as_str())
+            && s.active_project.as_ref().map(|p| p.id.as_str()) == Some(rem_proj_a.id.as_str())
+    }));
+    // Give the UI callback one more settle cycle after DB switch finished.
+    std::thread::sleep(Duration::from_millis(50));
+    cx.run_until_parked();
+    let (shown_host, rem_names, rem_active) = state.read_with(cx, |s, _| {
+        (
+            s.active_host_id(),
+            s.projects
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>(),
+            s.active_project.as_ref().map(|p| p.id.clone()),
+        )
+    });
+    assert_eq!(shown_host, remote);
+    assert!(
+        !rem_names.iter().any(|n| n.starts_with("local-")),
+        "remote host must not show local projects after racing switch: {rem_names:?}"
+    );
+    assert_eq!(rem_active.as_deref(), Some(rem_proj_a.id.as_str()));
+
+    // Switching back to Local must show proj-b (matching DB).
+    state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        state.read_with(cx, |s, _| s.active_project.as_ref().map(|p| p.id.clone())),
+        Some(proj_b_id)
+    );
+
+    // 2. Open a new local folder, then switch to Remote before it finishes.
+    state.update(cx, |s, cx| {
+        s.open_new_folder_async(local_c.clone(), cx);
+        s.switch_host(remote, cx);
+    });
+    assert!(wait_until(cx, &|s| {
+        s.runtime
+            .bootstrap()
+            .ok()
+            .and_then(|b| b.project.map(|p| p.name))
+            .as_deref()
+            == Some("local-c")
+            && s.active_project.as_ref().map(|p| p.id.as_str()) == Some(rem_proj_a.id.as_str())
+    }));
+    std::thread::sleep(Duration::from_millis(50));
+    cx.run_until_parked();
+    let (rem_names_after_open, rem_active_after_open) = state.read_with(cx, |s, _| {
+        (
+            s.projects
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>(),
+            s.active_project.as_ref().map(|p| p.id.clone()),
+        )
+    });
+    assert!(
+        !rem_names_after_open.iter().any(|n| n.starts_with("local-")),
+        "remote host must not show local projects after racing open_folder: {rem_names_after_open:?}"
+    );
+    assert_eq!(
+        rem_active_after_open.as_deref(),
+        Some(rem_proj_a.id.as_str())
+    );
+
+    // Switching back to Local must show local-c.
+    state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        state.read_with(cx, |s, _| s.active_project.as_ref().map(|p| p.name.clone())),
+        Some("local-c".to_owned())
+    );
+
+    // 3. Rapidly alternate opening two remote folders six times, 30 ms apart; UI and helper must both end on rem-b.
+    state.update(cx, |s, cx| s.switch_host(remote, cx));
+    assert!(wait_until(cx, &|s| {
+        s.active_project.as_ref().map(|p| p.id.as_str()) == Some(rem_proj_a.id.as_str())
+    }));
+    for step in 0..6 {
+        let folder = if step % 2 == 0 {
+            rem_a.clone()
+        } else {
+            rem_b.clone()
+        };
+        state.update(cx, |s, cx| s.open_new_folder_async(folder, cx));
+        if step + 1 < 6 {
+            std::thread::sleep(Duration::from_millis(30));
+            cx.run_until_parked();
+        }
+    }
+    assert!(
+        wait_until(cx, &|s| {
+            s.active_project.as_ref().map(|p| p.name.as_str()) == Some("rem-b")
+        }),
+        "UI must end on the last clicked remote folder (rem-b), got {:?}",
+        state.read_with(cx, |s, _| s.active_project.as_ref().map(|p| p.name.clone()))
+    );
+    assert_eq!(
+        remote_engine
+            .bootstrap()
+            .expect("remote bootstrap")
+            .project
+            .map(|p| p.name),
+        Some("rem-b".to_owned()),
+        "remote helper must also end on the last clicked remote folder"
+    );
+}

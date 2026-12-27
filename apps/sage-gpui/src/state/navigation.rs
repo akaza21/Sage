@@ -6,19 +6,20 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity};
 use sage_domain::resource::ResourceRef;
-use sage_host_protocol::id::RemotePath;
-use sage_repo_state::RefreshReason;
+use sage_host_protocol::id::{HostId, RemotePath};
 
 mod clone_repository;
 mod project_switch;
 mod remote_folders;
+mod remote_ops;
 
 pub use clone_repository::prompt_clone_folder;
 pub use remote_folders::{prompt_add_project_root, prompt_open_project_folder};
+pub(in crate::state) use remote_ops::RemoteProjectOpQueue;
 
 use crate::native_dialog::ask_for_path;
 
-use super::{LoadedChat, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
+use super::{LoadedChat, RightPaneLens, WorkbenchState};
 
 pub(super) fn pick_folder(
     state: Entity<WorkbenchState>,
@@ -179,7 +180,10 @@ impl WorkbenchState {
             return;
         }
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        self.async_refresh.local_project_switch_gen =
+            self.async_refresh.local_project_switch_gen.wrapping_add(1);
         let generation = self.project_switch_gen;
+        let local_gen = self.async_refresh.local_project_switch_gen;
         let rt = self.runtime.clone();
         let ticket = Arc::new(rt.begin_project_switch());
         let ticket_bg = Arc::clone(&ticket);
@@ -195,17 +199,32 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
-                if state.project_switch_gen == generation
-                    && let Some(res) = result.transpose()
+                if state.active_host_id() != HostId::Local {
+                    if state.async_refresh.local_project_switch_gen == local_gen
+                        && let Ok(Some((snap, _))) = result
+                    {
+                        state.store_background_bootstrap_snapshot(HostId::Local, snap);
+                        state.ensure_thread_list(cx);
+                        cx.notify();
+                    }
+                    return;
+                }
+                if state.project_switch_gen == generation {
+                    if let Some(res) = result.transpose() {
+                        state.finish_open_new_folder(
+                            &folder,
+                            from_surface,
+                            attach_private,
+                            shown.as_deref(),
+                            res,
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                } else if state.async_refresh.local_project_switch_gen == local_gen
+                    && let Ok(Some((snap, _))) = result
                 {
-                    state.finish_open_new_folder(
-                        &folder,
-                        from_surface,
-                        attach_private,
-                        shown.as_deref(),
-                        res,
-                        cx,
-                    );
+                    state.apply_bootstrap_snapshot_with_cx(snap, None, cx);
                     cx.notify();
                 }
             });
@@ -236,6 +255,8 @@ impl WorkbenchState {
             return None;
         }
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        self.async_refresh.local_project_switch_gen =
+            self.async_refresh.local_project_switch_gen.wrapping_add(1);
         cx.notify();
         let ticket = self.runtime.begin_project_switch();
         let result = self
@@ -250,57 +271,6 @@ impl WorkbenchState {
             result,
             cx,
         )
-    }
-
-    fn open_folder_context(&self) -> (bool, Option<String>, Option<String>) {
-        let from_surface = self.window_mode == WorkbenchWindowMode::Surface;
-        let attach_private = (!from_surface && self.is_active_project_private())
-            .then(|| self.active_chat_id.clone())
-            .flatten()
-            .filter(|cid| {
-                self.chat_pages
-                    .get(cid)
-                    .is_none_or(|l| l.page.sessions.as_slice().is_empty())
-            });
-        (
-            from_surface,
-            attach_private,
-            self.active_project.as_ref().map(|p| p.id.clone()),
-        )
-    }
-
-    fn finish_open_new_folder(
-        &mut self,
-        folder: &Path,
-        from_surface: bool,
-        attach_private: Option<String>,
-        shown: Option<&str>,
-        result: sage_core::error::AppResult<(
-            sage_domain::project::BootstrapSnapshot,
-            Option<String>,
-        )>,
-        cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let (snap, new_pid) = match result {
-            Ok(res) => res,
-            Err(err) => {
-                self.push_toast(format!("Open folder failed: {err}"), true);
-                return None;
-            }
-        };
-        if let (Some(cid), Some(_)) = (attach_private, new_pid.as_deref()) {
-            self.apply_bootstrap_snapshot_with_cx(snap, Some(cid), cx);
-        } else if new_pid.as_deref() != shown {
-            self.active_chat_id = None;
-            self.apply_bootstrap_snapshot_with_cx(snap, None, cx);
-        }
-        if from_surface {
-            self.choose_new_thread_project(new_pid.as_deref(), cx);
-        } else if let Some(pid) = &new_pid {
-            self.refresh_repo_state(pid, RefreshReason::ProjectActivated);
-        }
-        self.push_toast(format!("Opened {}", folder.display()), false);
-        new_pid
     }
 
     pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
@@ -340,7 +310,14 @@ impl WorkbenchState {
                 match res {
                     Ok((snap, title)) => {
                         let switch_in_flight = state.runtime.has_project_switch_in_flight();
-                        if !switch_in_flight {
+                        if state.active_host_id() != HostId::Local {
+                            if !switch_in_flight {
+                                state.store_background_bootstrap_snapshot(HostId::Local, snap);
+                            } else {
+                                state.hosts.workspaces.entry_mut(HostId::Local).rail_dirty = true;
+                            }
+                            state.ensure_thread_list(cx);
+                        } else if !switch_in_flight {
                             if started_during_switch || state.project_switch_gen != switch_gen {
                                 state.reload_bootstrap_async(None, cx);
                             } else {

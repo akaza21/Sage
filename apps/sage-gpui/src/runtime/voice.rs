@@ -31,7 +31,7 @@ use tokio::sync::broadcast;
 use self::telemetry::LiveVoiceTelemetry;
 pub(crate) use self::telemetry::VoiceLiveSnapshot;
 use self::worker::{IdleWorker, Worker};
-use super::BackendEvent;
+use super::{BackendEvent, RuntimeEvent};
 
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
 #[cfg(windows)]
@@ -86,7 +86,7 @@ fn launch_worker_process() -> Result<Child, String> {
 
 pub(super) struct VoiceManager {
     voice_root: PathBuf,
-    events: broadcast::Sender<BackendEvent>,
+    events: broadcast::Sender<RuntimeEvent>,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
     dictation: Mutex<Option<ActiveDictation>>,
     ending: Mutex<HashMap<String, Worker>>,
@@ -99,7 +99,7 @@ pub(super) struct VoiceManager {
 impl VoiceManager {
     pub(super) fn new(
         profile_dir: &std::path::Path,
-        events: broadcast::Sender<BackendEvent>,
+        events: broadcast::Sender<RuntimeEvent>,
     ) -> Self {
         Self {
             voice_root: profile_dir.join("voice"),
@@ -146,11 +146,15 @@ impl VoiceManager {
                 let paths = mgr.paths();
                 let ev = mgr.events.clone();
                 let res = download_all_artifacts(&paths, ort, &cancel, |progress| {
-                    let _ = ev.send(BackendEvent::VoiceProgress(progress));
+                    let _ = ev.send(RuntimeEvent::Local(BackendEvent::VoiceProgress(progress)));
                 })
                 .map_err(|err| err.to_string());
                 *lock_or_recover(&mgr.download_cancel) = None;
-                let _ = mgr.events.send(BackendEvent::VoiceDownloadFinished(res));
+                let _ = mgr
+                    .events
+                    .send(RuntimeEvent::Local(BackendEvent::VoiceDownloadFinished(
+                        res,
+                    )));
             })
             .map_err(|err| format!("Failed to start download thread: {err}"))?;
         Ok(())
@@ -221,7 +225,10 @@ impl VoiceManager {
     fn send_ended(&self, session_id: String, error: Option<String>) {
         let _ = self
             .events
-            .send(BackendEvent::VoiceDictationEnded { session_id, error });
+            .send(RuntimeEvent::Local(BackendEvent::VoiceDictationEnded {
+                session_id,
+                error,
+            }));
     }
 
     fn admit_worker(
@@ -383,7 +390,12 @@ impl super::BackendRuntime {
             .as_ref()
             .and_then(Weak::upgrade)
         {
-            let _ = inner.events.send(BackendEvent::Toast { message, is_error });
+            let _ = inner
+                .runtime_events
+                .send(RuntimeEvent::Local(BackendEvent::Toast {
+                    message,
+                    is_error,
+                }));
         }
     }
 

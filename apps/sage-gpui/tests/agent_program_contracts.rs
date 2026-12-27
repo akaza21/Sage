@@ -7,8 +7,9 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::AcpChatPage;
 use sage_domain::harness::ModelOption;
-use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
+use sage_gpui::runtime::{BackendRuntime, RuntimeEvent, SendPromptRequest};
 use sage_gpui::state::{ChatComposerSelection, WorkbenchState};
+use sage_host_protocol::event::HostEvent;
 use sage_test_support::TestTempDir;
 use sage_workbench_store::CustomAcpAgentDraft;
 
@@ -147,7 +148,7 @@ fn answered_by(
     turns: usize,
     model: Option<&str>,
 ) -> AcpChatPage {
-    let mut events = runtime.subscribe();
+    let mut events = runtime.subscribe_runtime_events();
     let prompt = SendPromptRequest {
         project_id: project.into(),
         chat_id: chat.into(),
@@ -162,7 +163,9 @@ fn answered_by(
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         assert!(Instant::now() < deadline, "message {turns} got no answer");
-        if let Ok(BackendEvent::SendFailed { error, .. }) = events.try_recv() {
+        if let Ok(RuntimeEvent::Host(env)) = events.try_recv()
+            && let HostEvent::SendFailed { error, .. } = env.event
+        {
             panic!("message {turns}: {error}");
         }
         let page = runtime.load_chat_page(project, chat).unwrap();
@@ -228,7 +231,7 @@ fn the_models_an_own_agent_reports_can_be_picked_and_each_project_keeps_its_own_
     let second = folder.join("second");
     std::fs::create_dir(&second).unwrap();
     let second = runtime.create_project(&second).unwrap().project.unwrap().id;
-    let mut events = runtime.subscribe();
+    let mut events = runtime.subscribe_runtime_events();
     let sent = |project: &str, chat: &str, turns, model: Option<&str>| {
         let page = answered_by(&runtime, project, chat, turns, model);
         let running = page.session_config.unwrap().config.confirmed_model.unwrap();
@@ -241,10 +244,12 @@ fn the_models_an_own_agent_reports_can_be_picked_and_each_project_keeps_its_own_
     let (harness, models) = loop {
         assert!(Instant::now() < deadline, "no models were listed");
         match events.try_recv() {
-            Ok(BackendEvent::HarnessModelsReady { harness_id, models })
-                if harness_id.starts_with("custom") =>
-            {
-                break (harness_id, models);
+            Ok(RuntimeEvent::Host(env)) => {
+                if let HostEvent::HarnessModelsReady { harness_id, models } = env.event
+                    && harness_id.starts_with("custom")
+                {
+                    break (harness_id, models);
+                }
             }
             _ => std::thread::sleep(Duration::from_millis(5)),
         }

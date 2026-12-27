@@ -382,14 +382,10 @@ fn linux_watches_ignored_dir_with_tracked_files_and_reloads_on_git_info_exclude(
     )
     .unwrap();
     let tracked_notices = collect(&rx, Duration::from_secs(3), |ns| {
-        has_n(ns, "ignored_tracked/sub/pinned.rs", "repository")
+        has_n(ns, "ignored_tracked", "repository")
     });
     assert!(
-        has_n(
-            &tracked_notices,
-            "ignored_tracked/sub/pinned.rs",
-            "repository"
-        ),
+        has_n(&tracked_notices, "ignored_tracked", "repository"),
         "tracked file inside ignored dir must still trigger repository notice: {tracked_notices:?}"
     );
 

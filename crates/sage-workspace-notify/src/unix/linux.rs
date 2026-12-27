@@ -51,15 +51,15 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 type FolderId = (u64, u64);
 
 pub struct Prepared {
-    pub(super) fd: c_int,
-    pub(super) root: PathBuf,
+    fd: c_int,
+    root: PathBuf,
     root_id: Option<FolderId>,
-    pub(super) folders: unix_events::InotifyFolders,
+    folders: unix_events::InotifyFolders,
     subfolders: Option<SkipFolder>,
     ignore_filter: Option<WatchIgnoreFilter>,
     exclude_watch: Option<c_int>,
-    pub(super) truncation: Truncation,
-    pub(super) unwatched: UnwatchedTracker,
+    truncation: Truncation,
+    unwatched: UnwatchedTracker,
 }
 
 impl Prepared {
@@ -138,7 +138,7 @@ fn watch_tree(
         .as_ref()
         .map(WatchIgnoreFilter::root_chain)
         .unwrap_or_default();
-    let mut queue = VecDeque::from([(root, Some(String::new()), root_chain)]);
+    let mut queue = VecDeque::from([(root, Some(String::new()), (root_chain, false))]);
     let mut examined = 0_u64;
     let mut unwatched = Vec::new();
     let truncation = walk_children(
@@ -158,11 +158,11 @@ fn walk_children(
     skip: SkipFolder,
     ignore_filter: Option<&WatchIgnoreFilter>,
     folders: &mut unix_events::InotifyFolders,
-    queue: &mut VecDeque<(File, Option<String>, FolderChain)>,
+    queue: &mut VecDeque<(File, Option<String>, (FolderChain, bool))>,
     examined: &mut u64,
     unwatched: &mut Vec<String>,
 ) -> Truncation {
-    while let Some((folder, relative, chain)) = queue.pop_front() {
+    while let Some((folder, relative, (chain, inside_ignored))) = queue.pop_front() {
         let Some(mut listing) = Listing::open(folder) else {
             continue;
         };
@@ -182,21 +182,21 @@ fn walk_children(
             }
             let child_relative =
                 unix_events::inotify_child_relative(relative.as_deref(), name.to_bytes());
-            let shallow_only = matches!(
-                (ignore_filter, child_relative.as_deref()),
-                (Some(filter), Some(child_rel))
-                    if filter.is_dir_ignored(&chain, child_rel)
-                        && !filter.has_tracked_under(child_rel)
-            );
+            let (skip_child, shallow_only, child_inside_ignored) =
+                match (ignore_filter, child_relative.as_deref()) {
+                    (Some(filter), Some(rel)) => {
+                        filter.child_watch_decision(&chain, inside_ignored, rel)
+                    }
+                    _ => (false, false, false),
+                };
+            if skip_child {
+                continue;
+            }
             let Some(child) = listing.open_folder(&name) else {
                 continue;
             };
             if folders.len() >= unix_events::MAX_UNIX_WATCH_DIRECTORIES {
-                drain_unwatched(
-                    child_relative.as_deref().or(relative.as_deref()),
-                    queue,
-                    unwatched,
-                );
+                drain_unwatched(relative.as_deref(), queue, unwatched);
                 return Truncation::Cap;
             }
             match add_watch_on(inotify_fd, &child, IN_TREE_MASK) {
@@ -204,18 +204,18 @@ fn walk_children(
                     folders.record(watch, child_relative.clone());
                     if !shallow_only {
                         let child_chain = match (ignore_filter, child_relative.as_deref()) {
-                            (Some(filter), Some(child_rel)) => filter.enter_dir(&chain, child_rel),
+                            (Some(filter), Some(rel)) => filter.enter_dir(&chain, rel),
                             _ => FolderChain::default(),
                         };
-                        queue.push_back((child, child_relative, child_chain));
+                        queue.push_back((
+                            child,
+                            child_relative,
+                            (child_chain, child_inside_ignored),
+                        ));
                     }
                 }
                 Err(err) if err.raw_os_error() == Some(libc::ENOSPC) => {
-                    drain_unwatched(
-                        child_relative.as_deref().or(relative.as_deref()),
-                        queue,
-                        unwatched,
-                    );
+                    drain_unwatched(relative.as_deref(), queue, unwatched);
                     return Truncation::Enospc;
                 }
                 Err(_) => continue,
@@ -225,19 +225,19 @@ fn walk_children(
     Truncation::None
 }
 
-pub(super) fn add_subdir_tree(
+fn add_subdir_tree(
     prepared: &mut Prepared,
     rel: &str,
     skip: SkipFolder,
 ) -> (Truncation, Vec<String>) {
     let mode = match &prepared.ignore_filter {
         Some(filter) => filter.dir_watch_mode(rel),
-        None => DirWatchMode::Recursive(FolderChain::default()),
+        None => DirWatchMode::Recursive(FolderChain::default(), false),
     };
-    let (shallow_only, chain) = match mode {
+    let (shallow_only, chain, inside_ignored) = match mode {
         DirWatchMode::Skip => return (Truncation::None, Vec::new()),
-        DirWatchMode::Shallow => (true, FolderChain::default()),
-        DirWatchMode::Recursive(chain) => (false, chain),
+        DirWatchMode::Shallow => (true, FolderChain::default(), false),
+        DirWatchMode::Recursive(chain, inside) => (false, chain, inside),
     };
     let Some(current) = open_subdir(&prepared.root, rel, skip) else {
         return (Truncation::None, Vec::new());
@@ -256,7 +256,7 @@ pub(super) fn add_subdir_tree(
     if shallow_only {
         return (Truncation::None, Vec::new());
     }
-    let mut queue = VecDeque::from([(current, Some(rel.to_owned()), chain)]);
+    let mut queue = VecDeque::from([(current, Some(rel.to_owned()), (chain, inside_ignored))]);
     let mut examined = 0_u64;
     let mut unwatched = Vec::new();
     let truncation = walk_children(

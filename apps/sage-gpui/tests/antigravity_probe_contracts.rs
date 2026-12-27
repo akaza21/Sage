@@ -130,15 +130,22 @@ fn antigravity_model_and_quota_probes_start_only_when_needed() {
         "failed agy models must persist backoff across restart with 0 extra launches"
     );
 
-    let mut rx = rt.subscribe();
+    let mut rx = rt.subscribe_runtime_events();
     let wait_quota_events =
-        |rx: &mut tokio::sync::broadcast::Receiver<sage_gpui::runtime::BackendEvent>,
+        |rx: &mut tokio::sync::broadcast::Receiver<sage_gpui::runtime::RuntimeEvent>,
          want: usize| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             let mut seen = 0usize;
             while seen < want && std::time::Instant::now() < deadline {
                 match rx.try_recv() {
-                    Ok(sage_gpui::runtime::BackendEvent::QuotaUpdated(_)) => seen += 1,
+                    Ok(sage_gpui::runtime::RuntimeEvent::Host(env))
+                        if matches!(
+                            env.event,
+                            sage_host_protocol::event::HostEvent::QuotaUpdated(_)
+                        ) =>
+                    {
+                        seen += 1;
+                    }
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
                     Err(_) => std::thread::sleep(std::time::Duration::from_millis(15)),

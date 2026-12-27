@@ -48,10 +48,11 @@ use sage_gpui::agent::transcript_format::{
 use sage_gpui::agent::{
     RenderedFindRegistry, TurnActionInput, TurnMessageActions, resolve_turn_message_actions,
 };
-use sage_gpui::runtime::{BackendEvent, BackendRuntime, SendPromptRequest};
+use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent, SendPromptRequest};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{PermissionTarget, SentPrompt, SubagentTranscriptRequest, WorkbenchState};
 use sage_gpui::theme::SagePalette;
+use sage_host_protocol::event::HostEvent;
 use sage_test_support::TestTempDir;
 
 #[test]
@@ -1315,12 +1316,13 @@ rl.on('line', (line) => {{
             }
             std::thread::sleep(Duration::from_millis(100));
         };
-        let mut events = rt.subscribe();
+        let mut events = rt.subscribe_runtime_events();
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline
             && !matches!(
                 events.try_recv(),
-                Ok(BackendEvent::HarnessRefreshFinished { .. })
+                Ok(RuntimeEvent::Host(env))
+                    if matches!(env.event, HostEvent::HarnessRefreshFinished { .. })
             )
         {
             std::thread::sleep(Duration::from_millis(20));
@@ -1435,11 +1437,12 @@ rl.on('line', (line) => {{
         cid: &str,
         want_turns: usize,
     ) -> AcpChatPage {
-        let mut rx = rt.subscribe();
+        let mut rx = rt.subscribe_runtime_events();
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
             while let Ok(ev) = rx.try_recv() {
-                if let BackendEvent::SendFailed { chat_id, error, .. } = ev
+                if let RuntimeEvent::Host(env) = ev
+                    && let HostEvent::SendFailed { chat_id, error, .. } = env.event
                     && chat_id == cid
                 {
                     panic!("SendFailed on {cid}: {error}; rpc={}", self.rpc_log());
@@ -1559,12 +1562,17 @@ fn latest_turn(rt: &BackendRuntime, project: &str, chat: &str) -> TurnProjection
     page.turns.as_slice()[0].clone()
 }
 
-fn send_error(events: &mut tokio::sync::broadcast::Receiver<BackendEvent>) -> String {
+fn send_error(events: &mut tokio::sync::broadcast::Receiver<RuntimeEvent>) -> String {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         assert!(Instant::now() < deadline, "the send did not fail");
         match events.try_recv() {
-            Ok(BackendEvent::SendFailed { error, .. }) => break error,
+            Ok(RuntimeEvent::Host(env)) => {
+                if let HostEvent::SendFailed { error, .. } = env.event {
+                    break error;
+                }
+            }
+            Ok(RuntimeEvent::Local(BackendEvent::SendFailed { error, .. })) => break error,
             _ => std::thread::sleep(Duration::from_millis(10)),
         }
     }
@@ -2490,7 +2498,7 @@ fn an_agent_that_ignores_stop_or_dies_never_holds_the_chat() {
 
     drop(rt);
     let rt = codex.open_runtime();
-    let mut events = rt.subscribe();
+    let mut events = rt.subscribe_runtime_events();
     let lists = codex.count_rpc("model/list");
     codex.set_mode("silent_models");
     send(&rt, &project, &chat, "lost");
@@ -2499,7 +2507,10 @@ fn an_agent_that_ignores_stop_or_dies_never_holds_the_chat() {
     });
     codex.set_mode("stopped");
     wait_while("the message failed at once", || {
-        !matches!(events.try_recv(), Ok(BackendEvent::SendFailed { .. }))
+        !matches!(
+            events.try_recv(),
+            Ok(RuntimeEvent::Host(env)) if matches!(env.event, HostEvent::SendFailed { .. })
+        )
     });
     codex.set_mode("ok");
     send(&rt, &project, &chat, "later");
@@ -2517,7 +2528,7 @@ fn a_chat_waits_for_an_update_when_its_agent_is_older_than_before() {
     let current = sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
     codex.set_version(current, "0.147.0");
     let rt = codex.open_runtime();
-    let mut events = rt.subscribe();
+    let mut events = rt.subscribe_runtime_events();
     send(&rt, &project, &chat, "second");
     let error = send_error(&mut events);
     let used = format!("was last used with version {current} of its agent");
@@ -2546,7 +2557,7 @@ fn a_chat_that_never_started_begins_with_the_agent_installed_now() {
         let project = project.project.unwrap().id;
         let chat = rt.create_chat(&project).unwrap();
         codex.set_mode("signed_out");
-        let mut events = rt.subscribe();
+        let mut events = rt.subscribe_runtime_events();
         send(&rt, &project, &chat, "first");
         assert!(send_error(&mut events).contains("needs sign-in"));
         drop(rt);
@@ -2571,7 +2582,7 @@ fn a_chat_waits_for_the_config_directory_it_was_used_with() {
 
     let rt = codex.open_runtime();
     codex.choose_config_dir(&rt, "other-home");
-    let mut events = rt.subscribe();
+    let mut events = rt.subscribe_runtime_events();
     send(&rt, &project, &chat, "second");
     let error = send_error(&mut events);
     assert!(error.contains("another config directory"), "{error}");
@@ -2591,7 +2602,7 @@ fn a_conversation_that_cannot_be_reopened_says_so_and_keeps_trying() {
         codex.stop_agent(&rt, &project, &chat);
 
         codex.set_mode(failure);
-        let mut events = rt.subscribe();
+        let mut events = rt.subscribe_runtime_events();
         send(&rt, &project, &chat, "second");
         let error = send_error(&mut events);
         assert!(
@@ -2724,11 +2735,13 @@ fn a_fork_continues_after_a_restart_and_is_not_repeated_when_signed_out() {
     let forks_before_auth = codex.count_rpc("thread/fork");
     {
         let rt = codex.open_runtime();
-        let mut rx = rt.subscribe();
+        let mut rx = rt.subscribe_runtime_events();
         send(&rt, &proj_id, &child2_id, "while signed out");
         let mut error = String::new();
         wait_while("the message was refused", || {
-            if let Ok(BackendEvent::SendFailed { error: failed, .. }) = rx.try_recv() {
+            if let Ok(RuntimeEvent::Host(env)) = rx.try_recv()
+                && let HostEvent::SendFailed { error: failed, .. } = env.event
+            {
                 error = failed;
             }
             error.is_empty()
@@ -3262,7 +3275,7 @@ fn a_plan_message_reaches_a_running_turn_only_while_that_turn_plans(cx: &mut Tes
         let mut prompt = codex_prompt(&project, &chat, Some("high"), "look around");
         prompt.access_mode = running;
         let page = codex.half_answered(&rt, &project, &chat, prompt);
-        let mut events = rt.subscribe();
+        let mut events = rt.subscribe_runtime_events();
         let (state, vcx) = show_chat(cx, rt.clone(), page);
         state.update(vcx, |s, cx| {
             assert!(s.queue_prompt_with_plan(&chat, "tests too".into(), true, cx));
@@ -3270,8 +3283,13 @@ fn a_plan_message_reaches_a_running_turn_only_while_that_turn_plans(cx: &mut Tes
         let mut answered = None;
         wait_while("the message is accepted or held", || {
             answered = match events.try_recv() {
-                Ok(BackendEvent::SteerAccepted { .. }) => Some(true),
-                Ok(BackendEvent::SteerFallback { .. }) => Some(false),
+                Ok(RuntimeEvent::Host(env)) => match env.event {
+                    HostEvent::SteerAccepted { .. } => Some(true),
+                    HostEvent::SteerFallback { .. } => Some(false),
+                    _ => None,
+                },
+                Ok(RuntimeEvent::Local(BackendEvent::SteerAccepted { .. })) => Some(true),
+                Ok(RuntimeEvent::Local(BackendEvent::SteerFallback { .. })) => Some(false),
                 _ => None,
             };
             answered.is_none()
@@ -3480,7 +3498,7 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
     let rt = codex.open_runtime();
     let (project, chat) = codex.chat_with_one_turn(&rt);
     let page = rt.load_chat_page(&project, &chat).unwrap();
-    let mut events = rt.subscribe();
+    let mut events = rt.subscribe_runtime_events();
     let (state, vcx) = show_chat(cx, rt.clone(), page);
     let mut wait_for_turns = |vcx: &mut VisualTestContext, turns| {
         codex.wait_turn_complete(&rt, &project, &chat, turns);
@@ -3490,7 +3508,7 @@ fn a_codex_plan_changes_nothing_until_its_button_sends_it_once(cx: &mut TestAppC
         }) {
             assert!(Instant::now() < deadline, "the window shows turn {turns}");
             while let Ok(event) = events.try_recv() {
-                state.update(vcx, |s, cx| s.handle_backend_event(event, cx));
+                state.update(vcx, |s, cx| s.handle_runtime_events(vec![event], cx));
             }
             settle(vcx);
             std::thread::sleep(Duration::from_millis(20));

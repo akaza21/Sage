@@ -28,12 +28,16 @@ impl WorkbenchState {
             return;
         }
         let outgoing_id = self.hosts.active_host_id;
+        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
         if let Some(outgoing_chat_id) = self.active_chat_id.clone() {
             self.save_right_pane_tabs(outgoing_chat_id);
         }
         self.flush_editor_tabs();
         self.cancel_editor_tabs_save_task();
-        let outgoing_snap = self.take_active_host_workspace();
+        let mut outgoing_snap = self.take_active_host_workspace();
+        if outgoing_id == HostId::Local && self.runtime.has_project_switch_in_flight() {
+            outgoing_snap.rail_dirty = true;
+        }
         self.hosts.workspaces.insert(outgoing_id, outgoing_snap);
 
         self.hosts.active_host_id = target;
@@ -77,6 +81,24 @@ impl WorkbenchState {
         }
         self.ensure_thread_list(cx);
         cx.notify();
+    }
+
+    pub(in crate::state) fn store_background_bootstrap_snapshot(
+        &mut self,
+        host_id: HostId,
+        snap: sage_domain::project::BootstrapSnapshot,
+    ) {
+        if let HostId::Remote(iid) = host_id {
+            self.cache_remote_bootstrap(iid, &snap);
+        }
+        let entry = self.hosts.workspaces.entry_mut(host_id);
+        entry.projects = snap.projects;
+        entry.unscoped_chats = snap.unscoped_chats;
+        entry.active_project = snap.project;
+        entry.bootstrap_loaded = true;
+        entry.bootstrap_error = None;
+        entry.rail_dirty = true;
+        self.async_refresh.threads.all_changed();
     }
 
     pub fn select_or_connect_saved_host(&mut self, host_id: String, cx: &mut Context<Self>) {
@@ -149,28 +171,36 @@ impl WorkbenchState {
 
     pub(crate) fn spawn_remote_resync(&mut self, iid: HostInstanceId, cx: &mut Context<Self>) {
         let rt = self.runtime.clone();
-        let active_pid = if self.active_host_id() == HostId::Remote(iid) {
+        let target = HostId::Remote(iid);
+        let switch_gen = self.project_switch_gen;
+        let active_pid = if self.active_host_id() == target {
             self.active_project.as_ref().map(|p| p.id.clone())
         } else {
             self.hosts
                 .workspaces
-                .get(&HostId::Remote(iid))
+                .get(&target)
                 .and_then(|w| w.active_project.as_ref().map(|p| p.id.clone()))
         };
-        let visible_chats = if self.active_host_id() == HostId::Remote(iid) {
+        let visible_chats = if self.active_host_id() == target {
             self.visible_chat_ids()
         } else {
             Vec::new()
         };
         cx.spawn(async move |this, cx| {
             let res = rt
-                .resync_snapshot_for_host(HostId::Remote(iid), active_pid, visible_chats)
+                .resync_snapshot_for_host(target, active_pid, visible_chats)
                 .await;
             let _ = this.update(cx, |s, cx| {
+                if s.active_host_id() == target
+                    && (s.project_switch_gen != switch_gen
+                        || s.has_remote_project_op_in_flight(target))
+                {
+                    return;
+                }
                 match res {
                     Ok(snap) => s.apply_remote_resync_snapshot(iid, snap, cx),
                     Err(err) => {
-                        if s.active_host_id() == HostId::Remote(iid) {
+                        if s.active_host_id() == target {
                             s.bootstrap_error = Some(err.to_string());
                             s.bootstrap_loaded = true;
                         }
