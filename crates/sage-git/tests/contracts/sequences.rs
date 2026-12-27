@@ -7,6 +7,8 @@ use sage_git::conflict::{continue_cherry_pick, continue_rebase};
 
 use crate::support::{Repository, refusal};
 
+type Continue = fn(&Repository) -> AppResult<()>;
+
 /// `main` and `side` both changed `a.txt`, `side` in two commits.
 fn diverged() -> Repository {
     let repository = Repository::with(&[("a.txt", b"base\n"), ("b.txt", b"base\n")]);
@@ -62,7 +64,7 @@ fn continue_goes_on_until_the_next_conflict_and_drops_a_commit_with_nothing_left
 
 #[test]
 fn work_that_was_started_with_signing_is_refused_before_it_changes_anything() {
-    let checks: [(&[&str], fn(&Repository) -> AppResult<()>); 3] = [
+    let checks: [(&[&str], Continue); 3] = [
         (&["rebase", "-S", "main"], |repository| {
             repository.run(continue_rebase(&repository.workspace))
         }),
