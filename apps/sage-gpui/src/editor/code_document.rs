@@ -302,7 +302,7 @@ impl CodeDocument {
         let (text, path, target, rt, is_typing) = (
             self.text.0.clone(),
             self.resource.relative_path.clone(),
-            self.lsp.target(),
+            self.lsp.target().map(|target| (target, self.lsp.sync())),
             st.runtime.clone(),
             self.symbols.is_some(),
         );

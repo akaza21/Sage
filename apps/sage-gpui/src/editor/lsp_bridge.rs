@@ -7,6 +7,8 @@ pub(crate) mod completions;
 pub(crate) mod definitions;
 #[path = "lsp_bridge/providers.rs"]
 mod providers;
+#[path = "lsp_bridge/squiggles.rs"]
+mod squiggles;
 #[path = "lsp_bridge/status_menu.rs"]
 pub(in crate::editor) mod status_menu;
 #[path = "lsp_bridge/stream.rs"]
@@ -24,8 +26,8 @@ use lsp_types::DiagnosticSeverity;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_lsp::{CancelHandle, ServerKey};
 
-use self::definitions::{utf16_position_to_offset, utf16_range_to_char_range};
 use self::providers::{attach_lsp_providers, clear_lsp_providers};
+use self::squiggles::Squiggles;
 pub(crate) use self::stream::{LspDocStream, LspDocSync};
 use super::{DocumentSymbol, document_symbols, symbols_from_lsp};
 use crate::editor::active_code::LspDocTarget;
@@ -43,20 +45,26 @@ impl Drop for CancelOnDrop {
 
 pub(crate) async fn lsp_doc_symbols(
     rt: BackendRuntime,
-    target: Option<LspDocTarget>,
+    target: Option<(LspDocTarget, LspDocSync)>,
     text: Rope,
     path: String,
 ) -> Vec<DocumentSymbol> {
-    if let Some(t) = target {
+    if let Some((t, sync)) = target {
         let cancel = CancelHandle::new();
         let _guard = CancelOnDrop(cancel.clone());
         let mgr = Arc::clone(rt.lsp().manager());
         let task = rt.tokio_handle().spawn(async move {
+            if !sync.flush_once_open().await {
+                return Ok(None);
+            }
             mgr.document_symbol(&t.workspace_root, t.server_id, &t.file_path, Some(&cancel))
                 .await
         });
         if let Ok(Ok(Some(resp))) = task.await {
-            return symbols_from_lsp(resp);
+            let symbols = symbols_from_lsp(resp);
+            if !symbols.is_empty() {
+                return symbols;
+            }
         }
     }
     document_symbols(&text.to_string(), &path)
@@ -131,14 +139,18 @@ pub(crate) fn tab_state_sig(st: &WorkbenchState, tab_id: &str) -> CodeTabStateSi
 
 pub(crate) struct LspTabState {
     ruler: OverviewRulerDecorationCollection,
-    applied: (u64, u64, bool),
+    attached: (u64, bool),
+    drawn: (u64, (u64, u64)),
+    squiggles: Squiggles,
 }
 
 impl LspTabState {
     pub(crate) fn new(ed: &mut EditorState, cx: &mut Context<EditorState>) -> Self {
         Self {
             ruler: ed.create_overview_ruler_decorations_collection(Vec::new(), cx),
-            applied: (0, u64::MAX, false),
+            attached: (0, false),
+            drawn: (u64::MAX, (0, 0)),
+            squiggles: Squiggles::default(),
         }
     }
 }
@@ -187,12 +199,17 @@ pub(crate) fn spawn_lsp_watcher<T: 'static>(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one editor's text, server and marks are brought together here"
+)]
 pub(crate) fn sync_editor_lsp_and_diagnostics(
     editor: &Entity<EditorState>,
     lsp_state: &mut LspTabState,
     target: Option<(LspDocTarget, LspDocSync)>,
     doc_gen: &Arc<AtomicU64>,
     plain: bool,
+    text_stamp: (u64, u64),
     state: &Entity<WorkbenchState>,
     cx: &mut App,
 ) {
@@ -201,20 +218,26 @@ pub(crate) fn sync_editor_lsp_and_diagnostics(
         let st = state.read(cx);
         (st.runtime.clone(), st.palette())
     };
-    let next = (gen_val, rt.lsp().diagnostics().revision(), plain);
-    if lsp_state.applied == next {
+    let next = (rt.lsp().diagnostics().revision(), text_stamp);
+    let is_attached =
+        std::mem::replace(&mut lsp_state.attached, (gen_val, plain)) == (gen_val, plain);
+    let drawn = std::mem::replace(&mut lsp_state.drawn, next);
+    if is_attached && drawn == next {
         return;
     }
-    let changed = (lsp_state.applied.0, lsp_state.applied.2) != (gen_val, plain);
-    lsp_state.applied = next;
     let weak = state.downgrade();
-    let diags = target.as_ref().map(|(t, _)| {
-        rt.lsp()
-            .diagnostics()
-            .file_diagnostics(&t.workspace_root, &t.uri)
-    });
-    let marks = editor.update(cx, |ed, _| {
-        if changed {
+    let squiggles = &mut lsp_state.squiggles;
+    editor.update(cx, |ed, _| {
+        let text = ed.text().clone();
+        let is_placed = squiggles.follow_text(&text);
+        if !is_attached || !is_placed || drawn.0 != next.0 {
+            let stored = target.as_ref().map(|(t, _)| {
+                let store = rt.lsp().diagnostics();
+                store.file_diagnostics(&t.workspace_root, &t.uri)
+            });
+            squiggles.take(stored.unwrap_or_default());
+        }
+        if !is_attached {
             if let (false, Some((target, sync))) = (plain, target) {
                 attach_lsp_providers(
                     ed.lsp_mut(),
@@ -229,36 +252,27 @@ pub(crate) fn sync_editor_lsp_and_diagnostics(
                 clear_lsp_providers(ed.lsp_mut());
             }
         }
-        let text = ed.text().clone();
-        let slice = diags.as_deref().unwrap_or(&[]);
         if let Some(set) = ed.diagnostics_mut() {
             set.reset(&text);
-            set.extend(slice.iter().map(|i| {
-                let mut d = i.diagnostic.clone();
-                d.range = utf16_range_to_char_range(&text, d.range);
-                d
-            }));
+            set.extend(squiggles.diagnostics());
         }
-        (!slice.is_empty()).then(|| {
-            slice
-                .iter()
-                .map(|i| {
-                    let s = utf16_position_to_offset(&text, &i.diagnostic.range.start);
-                    let e = utf16_position_to_offset(&text, &i.diagnostic.range.end).max(s);
-                    let c = match i.diagnostic.severity {
-                        Some(DiagnosticSeverity::ERROR) | None => pal.danger,
-                        Some(DiagnosticSeverity::WARNING) => pal.warning,
-                        _ => pal.accent,
-                    };
-                    OverviewRulerDecoration::new(s..e)
-                        .with_lane(OverviewRulerLane::Right)
-                        .with_color(c)
-                })
-                .collect()
-        })
     });
-    match marks {
-        Some(marks) => lsp_state.ruler.set(marks, cx),
-        None => lsp_state.ruler.clear(cx),
+    let marks: Vec<_> = squiggles
+        .marks()
+        .map(|(at, severity)| {
+            let color = match severity {
+                Some(DiagnosticSeverity::ERROR) | None => pal.danger,
+                Some(DiagnosticSeverity::WARNING) => pal.warning,
+                _ => pal.accent,
+            };
+            OverviewRulerDecoration::new(at)
+                .with_lane(OverviewRulerLane::Right)
+                .with_color(color)
+        })
+        .collect();
+    if marks.is_empty() {
+        lsp_state.ruler.clear(cx);
+    } else {
+        lsp_state.ruler.set(marks, cx);
     }
 }

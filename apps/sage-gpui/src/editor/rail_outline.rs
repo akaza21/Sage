@@ -154,7 +154,7 @@ impl Outline {
         let line = symbol.line;
         let is_current = self.current == Some(index);
         h_flex()
-            .id(("outline-sym", line))
+            .id(("outline-sym", index))
             .debug_selector(move || {
                 let mark = if is_current { "-current" } else { "" };
                 format!("outline-sym-L{line}{mark}")

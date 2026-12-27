@@ -7,7 +7,7 @@ use gpui::{
     AppContext as _, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
     VisualContext as _, VisualTestContext, px, size,
 };
-use gpui_base::input::{GoToDefinition, RopeExt as _, ShowCompletions};
+use gpui_base::input::{CodeActionItem, GoToDefinition, RopeExt as _, ShowCompletions};
 use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
 use sage_domain::chat::WorkbenchWindowMode as WinMode;
 use sage_domain::resource::ResourceRef;
@@ -69,6 +69,7 @@ fn main() {
         contract_on_demand_single_server_start_keeps_other_tabs_unspawned,
         contract_utf16_astral_positions_and_squiggles,
         contract_completion_knows_the_text_just_typed,
+        contract_squiggles_wait_for_the_text_and_move_with_it,
         contract_stand_in_is_not_installed_and_offers_install,
         contract_redraws_leave_the_server_alone_until_the_project_returns,
         contract_unsaved_tab_is_sent_again_when_the_editor_returns,
@@ -707,11 +708,15 @@ fn contract_utf16_astral_positions_and_squiggles() {
     let txt = |u: &Ui| ed.read_with(&u.5, |e, _| e.text().to_string());
     let before = txt(&u);
     for i in [1, 0] {
-        let (e, p, act) = (ed.clone(), prov.clone(), actions[i].clone());
-        let t = u.5.update_window(win, move |_, w, cx| {
-            p.perform_code_action(e, act, false, w, cx)
-        });
-        let _ = u.block(t.unwrap());
+        let (provider_id, action) = (prov.id(), actions[i].clone());
+        let item = CodeActionItem {
+            provider_id,
+            action,
+        };
+        u.5.update_window(win, |_, w, cx| {
+            ed.update(cx, |ed, cx| ed.perform_code_action(&item, w, cx))
+        })
+        .unwrap();
         u.settle();
         if i == 1 {
             assert_eq!(txt(&u), before, "overlap rejected");
@@ -761,8 +766,13 @@ fn contract_completion_knows_the_text_just_typed() {
         })
     };
     for (line, typed, text) in [
-        (0, "echo", "echo_KNOWNmain();\n\n"),
-        (1, "d.Qu", "echo_KNOWNmain();\nd.Qu_KNOWN\n"),
+        (1, "Imp", "use x;\nmain();\nImp_KNOWN\n"),
+        (1, "echo", "use x;\necho_KNOWNmain();\nImp_KNOWN\n"),
+        (
+            3,
+            "d.Qu",
+            "use x;\necho_KNOWNmain();\nImp_KNOWN\nd.Qu_KNOWN",
+        ),
     ] {
         ed.update_in(&mut u.5, |e, w, cx| {
             e.set_cursor_position(Position::new(line, 0), w, cx);
@@ -785,7 +795,7 @@ fn contract_completion_knows_the_text_just_typed() {
         });
     }
     ed.update_in(&mut u.5, |e, w, cx| {
-        e.set_cursor_position(Position::new(1, 4), w, cx);
+        e.set_cursor_position(Position::new(3, 4), w, cx);
     });
     u.5.simulate_keystrokes("ctrl-space");
     u.wait("Ctrl+Space asks", |v| offered(v) == ["Qu_KNOWN"]);
@@ -793,6 +803,45 @@ fn contract_completion_knows_the_text_just_typed() {
     std::thread::sleep(Duration::from_millis(300));
     u.settle();
     assert!(offered(&mut u.5).is_empty());
+}
+
+fn contract_squiggles_wait_for_the_text_and_move_with_it() {
+    let files = [("src/marks.ts", "const a = 1;\nconst b = 2;\n")];
+    let p = Ui::prep("sage-gpui-lsp-marks", &files, &[]);
+    let mark = |line, from, to, severity| Diagnostic {
+        range: Range::new(Position::new(line, from), Position::new(line, to)),
+        severity,
+        ..Default::default()
+    };
+    let marks = vec![
+        mark(1, 6, 7, Some(DiagnosticSeverity::ERROR)),
+        mark(0, 12, 12, None),
+        mark(0, 6, 7, Some(DiagnosticSeverity::WARNING)),
+    ];
+    let uri = path_to_uri(&p.1.join("src/marks.ts")).unwrap();
+    let source = DiagnosticSource::Lint(Srv::Oxlint);
+    let store = p.2.lsp().diagnostics();
+    store.replace_file_diagnostics(&p.1, &uri, source, marks);
+    let mut u = Ui::mount(p);
+    u.open("src/marks.ts");
+    let win = u.5.window_handle().downcast::<WorkbenchView>().unwrap();
+    let ev = win.read_with(&u.5, |v, _| v.editor_view().clone()).unwrap();
+    let ed = ev
+        .read_with(&u.5, |e, cx| e.active_editor_state(cx))
+        .unwrap();
+    let drawn = |v: &mut Vcx| -> Vec<_> {
+        ed.read_with(v, |e, _| {
+            let set = e.diagnostics().unwrap();
+            set.iter().map(|d| d.range.clone()).collect()
+        })
+    };
+    u.wait("known problems", |v| drawn(v) == [6..7, 11..12, 19..20]);
+    u.click(BODY);
+    ed.update_in(&mut u.5, |e, w, cx| {
+        e.set_cursor_position(Position::new(0, 0), w, cx);
+    });
+    u.5.simulate_input("é");
+    u.wait("moved along", |v| drawn(v) == [8..9, 13..14, 21..22]);
 }
 
 fn contract_redraws_leave_the_server_alone_until_the_project_returns() {
@@ -985,7 +1034,9 @@ fn run_fixture_lsp_server() {
                     .rsplit(|c: char| !c.is_alphanumeric())
                     .next()
                     .unwrap_or("");
-                let c = json!([{"label": "unrelated"}, {"label": format!("{word}_KNOWN"), "documentation": {"kind": "markdown", "value": "\n"}}]);
+                let imports =
+                    (word == "Imp").then(|| json!([{"range":rng(0, 0),"newText":"use x;\n"}]));
+                let c = json!([{"label": "unrelated"}, {"label": format!("{word}_KNOWN"), "additionalTextEdits": imports, "documentation": {"kind": "markdown", "value": "\n"}}]);
                 rjson(&mut w, &id, &c.to_string());
             }
             "textDocument/completion" => {
@@ -999,6 +1050,11 @@ fn run_fixture_lsp_server() {
                 let ca = json!([
                     {"title":"multi-edit-fix","edit":{"changes":{uri:[ed(0,0,"// TOP\n"),ed(s,s+12,"FIXED")]}}},
                     {"title":"overlapping-fix","edit":{"changes":{uri:[ed(0,5,"A"),ed(3,7,"B")]}}},
+                    {"title":"does-nothing-here","command":{"title":"x","command":"x"}},
+                    {"title":"move-to-new-file","edit":{"documentChanges":[
+                        {"kind":"create","uri":"file:///new.ts"},
+                        {"textDocument":{"uri":uri,"version":1},"edits":[ed(0,5,"")]},
+                    ]}},
                 ]);
                 rjson(&mut w, &id, &ca.to_string());
             }
