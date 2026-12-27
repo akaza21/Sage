@@ -24,7 +24,6 @@ use super::{BackendRuntime, ChatTurn};
 
 pub(crate) type ChatTextMatches = (Vec<ProjectChatSearchResult>, SearchedTexts);
 
-/// Files edited in the oldest turn of a loaded page, and files edited before it.
 pub(crate) type EarlierFiles = (Vec<FileChange>, Vec<FileChange>);
 
 fn invalid(error: impl std::fmt::Display) -> AppError {

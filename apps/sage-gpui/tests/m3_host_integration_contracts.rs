@@ -1484,8 +1484,7 @@ fn a_remote_project_brings_what_its_computer_knows(cx: &mut TestAppContext) {
         relative_path: "a.txt".into(),
     };
     fs::write(computers.far_repo.join("a.txt"), "new\n").unwrap();
-    let prompt =
-        r#"{"schemaVersion":1,"kind":"userPrompt","payload":{"text":"Find the marmalade"}}"#;
+    let prompt = r#"{"kind":"text","payload":{"text":"Find the marmalade"}}"#;
     let conn = far.engine().database().write_connection().unwrap();
     conn.execute_batch(&format!(
         "PRAGMA foreign_keys=OFF;
