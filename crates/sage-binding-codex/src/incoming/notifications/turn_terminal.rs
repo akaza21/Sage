@@ -6,7 +6,7 @@ use sage_acp_protocol::lifecycle::{ItemLifecycle, ServerRequestState, TerminalUp
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError,
     error_info::{failure_reason, fallback_failure_reason},
-    support::{error_payload, identity, text},
+    support::{error_payload, identity, shown_text, text},
 };
 use super::{hooks::cancelled_hooks, plan};
 
@@ -31,7 +31,7 @@ pub(super) fn turn_completed(
             .filter(|value| !value.is_null())
             .map(|value| {
                 let error = value.as_object().ok_or(IngressError::Malformed)?;
-                let message = text(
+                let message = &shown_text(
                     error,
                     "message",
                     sage_core::limits::LIMITS.wire.error_bytes as usize,

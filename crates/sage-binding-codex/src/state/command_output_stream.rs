@@ -77,6 +77,7 @@ impl CommandOutputStream {
     }
 
     pub(crate) fn append(&mut self, delta: &str) -> Result<(), CommandOutputStreamError> {
+        let delta = &delta.replace('\0', "");
         let mut token_start = 0;
         for (index, character) in delta.char_indices() {
             if !character.is_whitespace() {

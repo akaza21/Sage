@@ -296,3 +296,57 @@ fn a_generated_image_shows_once_it_exists_and_a_failure_is_named() {
         } if label.as_str() == "Image generation failed"
     ));
 }
+
+#[test]
+fn zero_characters_are_left_out_of_shown_text_and_never_end_a_session() {
+    let mut adapter = live_adapter();
+    let command = |status: &str, output: &str| {
+        json!({"item":{"type":"commandExecution","id":"cmd","command":"ls","status":status,
+            "aggregatedOutput":output}})
+    };
+    let output = "a\0b T\0O\0K\0E\0N\0=\0a\0b\0c\0d\n";
+    for (method, params, shown) in [
+        ("item/started", command("inProgress", ""), ""),
+        (
+            "item/commandExecution/outputDelta",
+            json!({"itemId":"cmd","delta":output}),
+            "ab [redacted]",
+        ),
+        (
+            "item/completed",
+            command("completed", output),
+            "ab [redacted]",
+        ),
+        (
+            "item/agentMessage/delta",
+            json!({"itemId":"msg","delta":"do\0ne"}),
+            "done",
+        ),
+        (
+            "item/completed",
+            json!({"item":{"type":"agentMessage","id":"msg","text":"do\0ne"}}),
+            "done",
+        ),
+        (
+            "error",
+            json!({"error":{"message":"bro\0ken"},"willRetry":true}),
+            "broken",
+        ),
+        (
+            "turn/completed",
+            json!({"turn":{"id":"turn-par04","status":"failed","error":{"message":"bro\0ken"}}}),
+            "broken",
+        ),
+    ] {
+        let events = format!("{:?}", events(&mut adapter, &turn_frame(method, &params)));
+        assert!(events.contains(shown), "{method}: {events}");
+        assert!(!events.contains("\\0"), "{method}: {events}");
+    }
+
+    let row = normalize_transcript_item(
+        command("completed", output)["item"].as_object().unwrap(),
+        ItemLifecycle::Completed,
+        &NoResources,
+    );
+    assert!(format!("{row:?}").contains("ab [redacted]"));
+}

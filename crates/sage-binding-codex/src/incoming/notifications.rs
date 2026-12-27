@@ -10,7 +10,7 @@ use super::{
     record_unprojected,
     support::{
         error_payload, expect_thread_and_turn, identity, parse_turn_spend, parse_usage,
-        request_id_text, started_turn_id, text,
+        request_id_text, shown_text, started_turn_id, text,
     },
 };
 
@@ -280,7 +280,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             let turn = expect_thread_and_turn(adapter, params)?;
             let will_retry = params.flag("willRetry").ok_or(IngressError::Malformed)?;
             let error = params.object("error").ok_or(IngressError::Malformed)?;
-            let message = text(
+            let message = &shown_text(
                 error,
                 "message",
                 sage_core::limits::LIMITS.wire.error_bytes as usize,

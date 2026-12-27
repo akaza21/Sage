@@ -109,6 +109,12 @@ pub(super) fn bounded_string(
     value: Option<&Value>,
     limit: usize,
 ) -> Result<Option<String>, AdapterError> {
+    if value
+        .and_then(Value::as_str)
+        .is_some_and(|text| text.contains('\0'))
+    {
+        return Err(AdapterError::Limit("text bytes"));
+    }
     Ok(bounded_text(value, limit)?.map(|text| redact_structured_text(&text)))
 }
 
@@ -118,10 +124,10 @@ pub(super) fn bounded_text(
 ) -> Result<Option<String>, AdapterError> {
     let Some(value) = value else { return Ok(None) };
     let text = value.as_str().ok_or(AdapterError::Malformed)?;
-    if text.len() > limit || text.contains('\0') {
+    if text.len() > limit {
         return Err(AdapterError::Limit("text bytes"));
     }
-    Ok(Some(text.to_owned()))
+    Ok(Some(text.replace('\0', "")))
 }
 
 pub(super) fn external_id(value: Option<&Value>) -> Result<Option<String>, AdapterError> {

@@ -24,7 +24,7 @@ pub(crate) fn sanitized_command_output(value: &str) -> Result<String, IngressErr
         return Err(IngressError::Content);
     }
     sanitize_with_limit(
-        value,
+        &value.replace('\0', ""),
         maximum_input.saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES),
         Mode::CommandOutput,
     )

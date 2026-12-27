@@ -107,13 +107,13 @@ pub(super) fn parse_collaboration_input(
     let raw_model = pick(&["Model", "model"]).or_else(|| output_model_id(update));
     Ok(Some(CollaborationInput {
         label: raw_label
-            .map(|text| normalized_label_text::<512>("label", &text.replace('\0', "")))
+            .map(|text| normalized_label_text::<512>("label", text))
             .transpose()?,
         message: raw_prompt
-            .map(|text| normalized_label_text::<16384>("message", &text.replace('\0', "")))
+            .map(|text| normalized_label_text::<16384>("message", text))
             .transpose()?,
         model: raw_model
-            .map(|text| normalized_label_text::<256>("model", &text.replace('\0', "")))
+            .map(|text| normalized_label_text::<256>("model", text))
             .transpose()?,
     }))
 }

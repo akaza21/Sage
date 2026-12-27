@@ -155,8 +155,9 @@ Each harness stays native to its official SDK/CLI protocol and maps directly int
 
 Because all four bindings decode inbound upstream frames via manual `serde_json::Value` walks (and **zero** inbound upstream wire structs use `#[serde(deny_unknown_fields)]` today), we drop the unnecessary `deny_unknown_fields` policy lint and the high-churn `HarnessAdapter` trait split (currently 73 methods, only 6 required, with `NativeRuntime<T: TitleLane, C: CatalogLane>` already separating lanes) from Phase 1. Instead, WS-2-lite focuses strictly on the **high-ROI wire resilience rule**:
 
-1. **Fail Closed (Security, Memory & Identity Invariants):** Frame size limit, NUL bytes, UTF-8, JSON syntax, batch rejection, session/turn/request correlation & identity mismatch, mandatory permission-deny egress failure (`MandatoryDenyTeardown`), and unexpected turn access (`TurnAccessRefused`).
+1. **Fail Closed (Security, Memory & Identity Invariants):** Frame size limit, NUL bytes in a frame, an id or a path, UTF-8, JSON syntax, batch rejection, session/turn/request correlation & identity mismatch, mandatory permission-deny egress failure (`MandatoryDenyTeardown`), and unexpected turn access (`TurnAccessRefused`).
 2. **Degrade Cleanly to `IgnoredLate` / `Unsupported` (Additive & Ignored Upstream Drift):** Unknown notification methods (already handled in Codex `notifications.rs:328-331` and Claude `inbound.rs:47`), malformed optional fields inside **known-but-ignored** notifications (e.g., Codex `remoteControl/status/changed`, `thread/status/changed` `activeFlags`), and drifted optional discovery catalogs (e.g., Claude `initialize` `available_commands`).
+3. **Drop from Shown Text:** NUL characters in output, answers, plans, labels and error messages, before secrets are redacted, so a secret in UTF-16 text is still found.
 
 *(Optional doc-only grouping comments inside `crates/sage-acp-core/src/adapter/model.rs` are allowed if helpful, but zero trait-splitting churn across 10 `impl HarnessAdapter` types in Phase 1.)*
 

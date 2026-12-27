@@ -191,7 +191,8 @@ fn labels_lose_control_and_bidi_characters_that_message_text_keeps() {
     assert_eq!(text.as_str(), message);
     let label = normalized_label_text::<512>("toolLabel", message).unwrap();
     assert_eq!(label.as_str(), "\u{1f469}\u{1f4bb}\tab\ntail");
-    assert!(normalized_text::<512>("text", "a\u{0}b").is_err());
+    let text = normalized_text::<512>("text", "to\u{0}ken=ab\u{0}cd").unwrap();
+    assert_eq!(text.as_str(), "[redacted]");
 }
 
 #[test]

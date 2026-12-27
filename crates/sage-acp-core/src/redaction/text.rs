@@ -325,19 +325,20 @@ pub fn clip_display(value: &str, max: usize) -> String {
     )
 }
 
-/// Replaces control characters (other than tab and line breaks) with a
-/// space and, when `strip_format` is set, drops bidi, zero-width and other
-/// invisible format characters, so harness text cannot reorder or hide
-/// what the user sees.
+/// Drops zero characters, so a secret in UTF-16 text is still found, and
+/// replaces other control characters (except tab and line breaks) with a
+/// space. When `strip_format` is set, it also drops bidi, zero-width and other
+/// invisible format characters, so harness text cannot reorder or hide what
+/// the user sees.
 pub fn neutralized(input: &str, strip_format: bool) -> Cow<'_, str> {
-    if !input.chars().any(|character| {
-        (strip_format && is_stripped_format(character)) || is_neutralized_control(character)
-    }) {
+    let dropped = |character| character == '\0' || strip_format && is_stripped_format(character);
+    if !input
+        .chars()
+        .any(|character| dropped(character) || is_neutralized_control(character))
+    {
         return Cow::Borrowed(input);
     }
-    let kept = input
-        .chars()
-        .filter(|character| !(strip_format && is_stripped_format(*character)));
+    let kept = input.chars().filter(|character| !dropped(*character));
     let shown = kept.map(|character| {
         if is_neutralized_control(character) {
             ' '

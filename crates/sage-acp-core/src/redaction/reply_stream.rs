@@ -63,22 +63,25 @@ pub struct ReplyStream {
 impl ReplyStream {
     pub fn new(text: &str) -> Self {
         let mut stream = Self::default();
-        stream.raw.push_str(text);
-        stream.track(0);
+        stream.take(text);
         stream
     }
 
-    /// Bytes as sent so far.
+    /// Bytes as sent so far, without zero characters.
     pub fn len(&self) -> usize {
         self.raw.len()
     }
 
     pub fn push(&mut self, delta: &str) -> Result<(), std::collections::TryReserveError> {
         self.raw.try_reserve(delta.len())?;
-        let from = self.raw.len();
-        self.raw.push_str(delta);
-        self.track(from);
+        self.take(delta);
         Ok(())
+    }
+
+    fn take(&mut self, text: &str) {
+        let from = self.raw.len();
+        self.raw.extend(text.split('\0'));
+        self.track(from);
     }
 
     /// The reply while it streams: redacted, without the word still arriving.
