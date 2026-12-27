@@ -397,6 +397,16 @@ fn every_settings_page_opens(cx: &mut TestAppContext) {
         bench.click(page);
         assert!(bench.read(|s| s.settings_page_open()), "{page}");
     }
+    bench.click("settings-search");
+    bench.vcx.simulate_input("voice");
+    bench.press("escape");
+    assert!(bench.read(|s| s.settings_page_open()));
+    assert!(
+        bench.shows("settings-nav-data"),
+        "Escape clears the search first"
+    );
+    bench.press("escape");
+    assert!(!bench.read(|s| s.settings_page_open()));
 }
 
 #[gpui::test]

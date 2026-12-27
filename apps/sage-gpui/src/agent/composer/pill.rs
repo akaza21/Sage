@@ -252,7 +252,9 @@ fn render_tools(
             |pct| format!("Context window usage ({pct}% used)"),
         );
         round_tool(format!("comp-ctx-{slot_tag}"))
-            .size(px(26.0))
+            .w_auto()
+            .min_w(px(26.0))
+            .h(px(26.0))
             .flex_shrink(1.0)
             .when(is_open(ComposerPopover::Context), |tool| {
                 tool.bg(palette.row_selected)

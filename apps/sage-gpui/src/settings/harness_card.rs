@@ -275,6 +275,7 @@ pub(super) fn render_harness_row(
                                                 | HarnessCardState::NeedsSetup
                                         );
                                         let sw_on = !unavailable && enabled;
+                                        let toggled_name = harness.name.clone();
                                         let sw = switch_control(
                                             format!("hc-enable-{}", harness.id),
                                             format!("Use {}", harness.name),
@@ -284,6 +285,7 @@ pub(super) fn render_harness_row(
                                                 if !unavailable {
                                                     this.toggle_harness_enabled(
                                                         toggle_hid.clone(),
+                                                        &toggled_name,
                                                         cx,
                                                     );
                                                 }

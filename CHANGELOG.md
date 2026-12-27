@@ -115,6 +115,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `Alt+Left` and `Alt+Right` in the browser go back and forward on the page. Before, they left the chat.
+- `Ctrl/Cmd` with `+`, `-` and `0` zoom the page in the browser.
+- A web address that cannot be reached keeps Sage's error page when you zoom, and a click beside the address goes into the address bar.
+- Back returns to a chat you started from an empty Agent page.
+- A card on the board that is dropped where it cannot go disappears at once.
+- `Escape` clears the search in Settings before it closes Settings. A double click on Peek opens it instead of opening and closing it.
+- The same notice shows once, not several times below each other, and a switched off agent is named in words.
 - Closing a browser tab that a link opened closes it. Before, a tab with "This site can't be reached" could take its place.
 - `Ctrl+W` closes a browser tab that a link just opened, without a click in the page first.
 - A thread that you stopped is called Interrupted in Threads, Now and the sidebar, and no longer waits in the Inbox for a review.

@@ -223,21 +223,24 @@ impl ThreadsPage {
             return div().into_any_element();
         };
         let palette = self.state.read(cx).palette();
-        let key = lane.key.clone();
+        let (key, dropped_on) = (lane.key.clone(), lane.key.clone());
         let title = format!("{}, {}", lane.title, lane.threads.len());
         v_flex()
             .named(lane.key.selector())
             .w(px(width))
             .h_full()
             .rounded(px(12.0))
-            .can_drop(move |dragged, _, _| {
-                dragged
-                    .downcast_ref::<DraggedCard>()
-                    .is_some_and(|card| card.to == key)
+            .drag_over::<DraggedCard>(move |style, card, _, _| {
+                if card.to == key {
+                    style.bg(palette.accent_surface)
+                } else {
+                    style
+                }
             })
-            .drag_over::<DraggedCard>(move |style, _, _, _| style.bg(palette.accent_surface))
-            .on_drop(cx.listener(|this, card: &DraggedCard, _, cx| {
-                this.move_card(&card.thread_id, &card.to, cx);
+            .on_drop(cx.listener(move |this, card: &DraggedCard, _, cx| {
+                if card.to == dropped_on {
+                    this.move_card(&card.thread_id, &card.to, cx);
+                }
             }))
             .child(
                 h_flex()

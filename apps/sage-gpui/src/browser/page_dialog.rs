@@ -122,10 +122,10 @@ impl PageDialogs {
             "Page.frameStartedNavigating" if asked.is_top_frame(event) => {
                 asked.is_loading_next = true;
             }
-            "Page.frameStoppedLoading" if asked.is_top_frame(event) => {
-                if std::mem::take(&mut asked.is_loading_next) {
-                    asked.leaving_since = None;
-                }
+            "Page.frameStoppedLoading"
+                if asked.is_top_frame(event) && std::mem::take(&mut asked.is_loading_next) =>
+            {
+                asked.leaving_since = None;
             }
             _ => {}
         }

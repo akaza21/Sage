@@ -328,7 +328,8 @@ impl Render for BrowserPane {
             .bg(palette.card)
             .text_color(palette.text_primary)
             .when(!sandbox, |el| {
-                el.track_focus(&self.pane_focus)
+                keys::with_page_commands(el, cx)
+                    .track_focus(&self.pane_focus)
                     .key_context(keys::BROWSER_TAB_KEY_CONTEXT)
                     .on_action(cx.listener(|this, _: &keys::BrowserNewTab, _, cx| {
                         this.state

@@ -15,7 +15,7 @@ use super::graph::subagent_graph;
 use super::layout::Layout;
 use super::table::{THREAD_ROW_PX, TableThread, thread_title};
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{fold_icon, icon_button, status_label, status_mark, tinted_icon};
+use crate::ui::{first_click, fold_icon, icon_button, status_label, status_mark, tinted_icon};
 
 pub(super) struct RowLook {
     pub(super) layout: Layout,
@@ -223,10 +223,10 @@ pub(super) fn render_peek_button(
         look.selected,
         look.palette,
     )
-    .on_click(cx.listener(move |this, _, window, cx| {
+    .on_click(first_click(cx.listener(move |this, _, window, cx| {
         cx.stop_propagation();
         this.toggle_peek(&id, window, cx);
-    }))
+    })))
 }
 
 pub(super) fn row_group(key: &str) -> SharedString {

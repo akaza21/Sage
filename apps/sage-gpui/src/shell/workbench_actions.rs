@@ -139,9 +139,9 @@ impl WorkbenchView {
         }
         if !covered
             && in_settings
-            && self
-                .surface_view
-                .update(cx, |surface, cx| surface.close_open_settings_part(cx))
+            && self.surface_view.update(cx, |surface, cx| {
+                surface.close_open_settings_part(window, cx)
+            })
         {
             window.focus(&self.focus_handle, cx);
             return;

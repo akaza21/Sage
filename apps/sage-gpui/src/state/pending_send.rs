@@ -329,6 +329,7 @@ impl WorkbenchState {
                                 state.active_project = snap.project;
                                 state.show_active_folder_tabs();
                                 state.active_chat_id = Some(chat_id.clone());
+                                state.record_current_nav_entry();
                             }
                             state.give_browser_tabs(draft_tabs, &chat_id, &project_id);
                             state

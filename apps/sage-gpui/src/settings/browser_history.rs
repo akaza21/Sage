@@ -91,7 +91,7 @@ pub(super) fn render_browser_history_section(
     section_with_right(
         "Browsing History",
         "Search, reopen, or remove visited pages from Sage's in-app browser.",
-        count_badge(format!("{} shown", bd.history_rows.len()), palette),
+        count_badge(format!("{} shown", bd.history_groups.len()), palette),
         rows_card(rows, palette),
         palette,
     )

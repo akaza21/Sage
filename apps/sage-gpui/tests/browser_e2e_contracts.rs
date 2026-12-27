@@ -860,7 +860,12 @@ fn the_address_follows_the_page_and_a_download_keeps_the_page(cx: &mut TestAppCo
         address(vcx) == url("page")
     });
     assert_eq!(title(vcx, &pane), "/page");
-    vcx.simulate_keystrokes("alt-left");
+    vcx.update(|_, cx| register_keybindings(cx));
+    vcx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-["
+    } else {
+        "alt-left"
+    });
     wait_for_title(vcx, &pane, "/before");
 
     load(vcx, &pane, &url("dl.exe"));
