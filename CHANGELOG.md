@@ -123,7 +123,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A save in the Editor holds everything typed before it. On Windows, `Ctrl+S` right after a word could leave its last letters out of the file.
 - `Edit Anyway` no longer draws a frame around the whole file.
 - A large file in the Editor uses less of the processor while nobody types.
-- The caret stops blinking, and stays visible, after five seconds without typing or moving it.
+- The caret stops blinking, and stays visible, after five seconds without typing or moving it. So a large file no longer keeps the processor busy at rest while a screen reader or a similar tool is on.
 - The suggestion list shows no empty box beside it when a suggestion has no description, and its selected row is clear in dark and light.
 - Removing a language server in Settings > Editor > Languages no longer freezes the window while the server stops.
 - After a language server failed to start, the Editor offers to start it again. It offers to install it only when the program is missing or unusable. A project whose Rust toolchain has no rust-analyzer is told so when a Rust file opens, not only at the start.
