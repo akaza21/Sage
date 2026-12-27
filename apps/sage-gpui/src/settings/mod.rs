@@ -105,7 +105,6 @@ pub struct SettingsView {
     pub(super) harness_signature: Vec<HarnessSignatureKey>,
     pub(super) harness_models_loaded: bool,
     pub(super) harness_models_loading: bool,
-    pub(super) rediscovering_harnesses: bool,
     pub(super) configured_default_harness_id: Option<String>,
     pub(super) configured_default_model_id: Option<String>,
     pub(super) configured_default_effort: Option<String>,

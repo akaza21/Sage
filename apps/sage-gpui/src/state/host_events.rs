@@ -200,6 +200,9 @@ impl WorkbenchState {
                         self.runtime.harness_definitions();
                 }
             },
+            HostEvent::HarnessRefreshFinished { error } if host_id.is_local() => {
+                self.finish_harness_refresh(error, cx);
+            }
             HostEvent::RepoStateChanged { project_id } => match host_id {
                 HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
                 HostId::Local => {

@@ -10,7 +10,7 @@ use gpui_component::{IconName, h_flex, v_flex};
 use sage_host_protocol::id::HostId;
 use sage_ui_model::{SubagentOrigin, SubagentUiState};
 
-use super::super::overview_parts::{counted_section, row_label, small_button};
+use super::super::overview_parts::{beside_name, counted_section, row_label, small_button};
 use super::OverviewSubagent;
 use crate::agent::chat_pane::subagent_tooltip;
 use crate::state::{SubagentTranscriptRequest, WorkbenchState};
@@ -121,7 +121,7 @@ fn render_subagent(
         .aria_label(format!("{}, {status}", sub.role_label))
         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
         .child(status_mark(Status::of_subagent(sub.ui_state), &palette))
-        .child(row_label(sub.role_label.clone(), palette))
+        .child(row_label(sub.role_label.clone(), palette).flex_auto())
         .when(host_id.is_remote() && !is_stalled, |r| {
             let dot = if host_connected {
                 palette.success
@@ -131,7 +131,7 @@ fn render_subagent(
             r.child(div().size(px(5.0)).rounded(px(2.5)).flex_shrink_0().bg(dot))
         })
         .child(
-            words(11.0, place_color, place.to_owned())
+            beside_name(words(11.0, place_color, place.to_owned()), place)
                 .max_w(px(110.0))
                 .truncate(),
         )

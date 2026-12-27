@@ -165,6 +165,14 @@ fn a_refresh_notice_ends_with_the_refresh_and_shows_its_failure(cx: &mut TestApp
         s.handle_backend_event(BackendEvent::HarnessRefreshFinished { error: None }, cx);
         assert_eq!(running(s), 0);
 
+        s.recheck_harnesses(cx);
+        assert!(s.is_rechecking_harnesses() && running(s) == 1);
+        let failed = BackendEvent::HarnessRefreshFinished {
+            error: Some("check failed".into()),
+        };
+        s.handle_backend_event(failed, cx);
+        assert!(!s.is_rechecking_harnesses() && running(s) == 0);
+
         s.start_quota_refresh_with_toast(cx);
         assert_eq!(running(s), 1);
         let failed = BackendEvent::QuotaProbeFinished {

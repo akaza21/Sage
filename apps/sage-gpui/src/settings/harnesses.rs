@@ -19,6 +19,7 @@ use super::rows::{
 };
 use super::ui::{action_button, card_row, icon_action_button};
 use crate::theme::SagePalette;
+use crate::ui::picks;
 
 pub(super) fn render_harnesses(
     view: &SettingsView,
@@ -107,17 +108,18 @@ fn render_local_agents_card(
             this.state.update(cx, |s, cx| s.open_onboarding(cx));
         }),
     );
+    let is_rechecking = view.state.read(cx).is_rechecking_harnesses();
     let recheck = icon_action_button(
         "rediscover-harnesses",
         IconName::RefreshCw,
-        if view.rediscovering_harnesses {
+        if is_rechecking {
             "Checking installed harnesses…"
         } else {
             "Recheck installed harnesses"
         },
-        view.rediscovering_harnesses,
+        is_rechecking,
         palette,
-        cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
+        picks(&view.state, |s, _, cx| s.recheck_harnesses(cx)),
     );
     let icon = Icon::new(IconName::Bot).size(px(15.0));
     let icon = h_flex()

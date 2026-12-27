@@ -16,7 +16,7 @@ use sage_acp_protocol::intent::session_event::SessionActivityState as ActivitySt
 use sage_ui_model::{SubagentIdentity, SubagentUiState};
 
 use super::overview_actions::{BgTaskStopAction, execute_stop_bg_task};
-use super::overview_parts::{counted_section, row_label, small_button};
+use super::overview_parts::{beside_name, counted_section, row_label, small_button};
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::{Status, status_mark, tinted_icon, words};
@@ -107,9 +107,8 @@ pub(super) fn render_bg_tasks_section(
                 .text_color(palette.danger)
                 .on_click(move |_, _, cx| execute_stop_bg_task(&state, action.clone(), cx))
         });
-        let status = h_flex()
+        let status = beside_name(h_flex(), &task.status_words)
             .debug_selector(move || format!("ov-bg-status-{idx}"))
-            .flex_shrink_0()
             .max_w(relative(0.4))
             .gap(px(5.0))
             .child(status_mark(task.status, &palette))
@@ -125,6 +124,7 @@ pub(super) fn render_bg_tasks_section(
             .child(tinted_icon(AssetIcon::Terminal, 12.0, palette.text_muted))
             .child(
                 row_label(task.label.clone(), palette)
+                    .flex_auto()
                     .font_family(MONO_FONT_FAMILY)
                     .text_size(ui_px(11.5)),
             )
