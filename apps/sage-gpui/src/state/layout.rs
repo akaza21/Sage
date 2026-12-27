@@ -419,7 +419,7 @@ impl WorkbenchState {
     pub fn set_keep_in_tray(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.keep_in_tray = enabled;
         if let Err(err) = self.runtime.set_keep_in_tray(enabled) {
-            self.push_toast(format!("Failed to save system tray setting: {err}"), true);
+            self.push_toast(format!("Could not save system tray setting: {err}"), true);
         }
         cx.notify();
     }

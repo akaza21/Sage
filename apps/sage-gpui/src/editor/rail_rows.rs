@@ -26,7 +26,7 @@ use crate::ui::{outlined_button, panel_icon_button, words};
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
     div()
         .p_3()
-        .text_xs()
+        .text_size(ui_px(12.0))
         .text_color(color)
         .child(text)
         .into_any_element()

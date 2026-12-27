@@ -15,7 +15,7 @@ use super::{
     remote_hosts, resources, sections, surface_page, voice,
 };
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) fn render_section_body(
     view: &SettingsView,
@@ -40,7 +40,7 @@ pub(super) fn render_section_body(
         Some(SettingsSection::Data) => data_page::render_data(view, palette, cx),
         None => div()
             .p_4()
-            .text_sm()
+            .text_size(ui_px(12.0))
             .text_color(palette.text_muted)
             .child("No settings match your filter."),
     };

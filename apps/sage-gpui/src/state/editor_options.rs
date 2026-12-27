@@ -400,7 +400,7 @@ impl WorkbenchState {
         match self.runtime.settings().set_transcript_display_prefs(prefs) {
             Ok(saved) => self.transcript_display = saved,
             Err(err) => self.push_toast(
-                format!("Failed to save transcript display setting: {err}"),
+                format!("Could not save transcript display setting: {err}"),
                 true,
             ),
         }

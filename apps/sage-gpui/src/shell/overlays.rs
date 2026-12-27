@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Task, Window,
-    div, hsla, prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _, px,
 };
 
 use crate::settings::OnboardingView;
@@ -136,7 +136,6 @@ impl OverlayHost {
             ActiveOverlay::ConfirmQuit | ActiveOverlay::RemoteFolderPicker
         );
         // S-012: dim the full window (including title bar and left rail) beneath modals.
-        let scrim_alpha = if palette.is_dark { 0.80 } else { 0.50 };
         div()
             .id("overlay-backdrop")
             .absolute()
@@ -146,7 +145,7 @@ impl OverlayHost {
             .justify_center()
             .when(centered, |d| d.items_center().py(px(16.0)))
             .when(!centered, |d| d.items_start().pt(px(72.0)))
-            .bg(hsla(0.0, 0.0, 0.0, scrim_alpha))
+            .bg(palette.dialog_shade())
             .when(overlay != ActiveOverlay::Onboarding, |backdrop| {
                 backdrop.on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     backdrop_state.update(cx, |s, cx| s.close_overlay(cx));

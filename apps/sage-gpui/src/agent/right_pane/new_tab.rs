@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::input::Input;
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::browser::keys::{BROWSER_TAB_KEY_CONTEXT, BrowserNewTab};
 use crate::browser::{COMMON_DEV_PORTS, cached_local_dev_servers};
@@ -61,7 +62,7 @@ pub(super) fn render_new_tab(
     window: &Window,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let tile = |id: &'static str, icon: IconName, label: &'static str, lens| {
+    let tile = |id: &'static str, icon: AssetIcon, label: &'static str, lens| {
         v_flex()
             .id(id)
             .debug_selector(move || id.into())
@@ -88,23 +89,28 @@ pub(super) fn render_new_tab(
     let artifacts = Some(RightPaneLens::Artifacts);
     let columns = tile_columns(pane.state.read(cx), f32::from(window.viewport_size().width));
     let tiles = div().grid().grid_cols(columns).gap(px(TILE_GAP)).children([
-        tile("rp-nt-term", IconName::SquareTerminal, "Terminal", terminal),
+        tile(
+            "rp-nt-term",
+            AssetIcon::SquareTerminal,
+            "Terminal",
+            terminal,
+        ),
         tile(
             "rp-nt-files",
-            IconName::FolderOpen,
+            AssetIcon::FolderOpen,
             "Files",
             Some(RightPaneLens::Files),
         ),
         tile(
             "rp-nt-changes",
-            IconName::Replace,
+            AssetIcon::FileDiff,
             "Changes",
             Some(RightPaneLens::Changes),
         ),
-        tile("rp-nt-browser", IconName::Globe, "Browser", None),
+        tile("rp-nt-browser", AssetIcon::Globe, "Browser", None),
         tile(
             "rp-nt-art",
-            IconName::LayoutDashboard,
+            AssetIcon::LayoutDashboard,
             "Artifacts",
             artifacts,
         ),

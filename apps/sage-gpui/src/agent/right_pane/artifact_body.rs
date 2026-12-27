@@ -16,7 +16,7 @@ use crate::mermaid::{
     MarkdownSegment, needs_segments, render_diagram_canvas, split_mermaid_blocks,
 };
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::AgentRightPane;
 use super::artifacts::ChatArtifact;
@@ -73,7 +73,7 @@ pub(super) fn render_artifact_body(
                 .pb(px(6.0))
                 .border_b_1()
                 .border_color(p.hairline)
-                .text_xs()
+                .text_size(ui_px(12.0))
                 .text_color(p.text_muted)
                 .child(summary.to_owned()),
         )

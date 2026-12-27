@@ -99,7 +99,7 @@ impl WorkbenchState {
             && let Err(err) = self.runtime.settings().set_chat_planning(chat_key, on)
         {
             self.push_toast(
-                format!("Couldn't save Plan mode for this chat: {err}"),
+                format!("Could not save Plan mode for this chat: {err}"),
                 true,
             );
         }
@@ -265,7 +265,7 @@ impl WorkbenchState {
                 .await;
             if let Err(err) = res {
                 let _ = weak.update(cx, |s, cx| {
-                    s.push_toast(format!("Failed to save access mode: {err}"), true);
+                    s.push_toast(format!("Could not save access mode: {err}"), true);
                     cx.notify();
                 });
             }

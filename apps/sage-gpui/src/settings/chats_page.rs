@@ -16,6 +16,7 @@ use super::harness_card::harness_pill;
 use super::harness_readiness::default_selector_harnesses;
 use super::rows::{choice_row, muted_text, page, row_title, rows_card, switch_row};
 use super::ui::{card_row, card_section};
+use crate::agent::cap_effort;
 use crate::loading::loading_line;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -212,7 +213,7 @@ fn render_new_chat_defaults_card(
         let levels = (levels.iter()).map(|level| {
             (
                 format!("chats-effort-{level}"),
-                level.clone(),
+                cap_effort(level),
                 Some(level.clone()),
             )
         });

@@ -8,6 +8,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::FileChange;
 
 use crate::agent::widgets::open_in_editor_button;
@@ -123,7 +124,7 @@ pub(super) fn render_changes_view(
             ))
             .into_any_element()
     } else if changes.is_empty() {
-        empty_state(IconName::Replace, pane.scope.empty_message(), p)
+        empty_state(AssetIcon::FileDiff, pane.scope.empty_message(), p)
             .child(
                 Button::new("rp-empty-refresh")
                     .icon(IconName::RefreshCw)

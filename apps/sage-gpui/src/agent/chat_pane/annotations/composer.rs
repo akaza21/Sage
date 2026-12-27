@@ -4,7 +4,7 @@ use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px, rgb,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
@@ -73,8 +73,8 @@ impl AnnotationComposerView {
         cx: &mut Context<Self>,
     ) -> Self {
         let placeholder = match anchor.source {
-            SelectionSource::ChatTranscript => "Add an optional comment...",
-            SelectionSource::ArtifactPreview => "Add a comment...",
+            SelectionSource::ChatTranscript => "Add an optional comment…",
+            SelectionSource::ArtifactPreview => "Add a comment…",
         };
         let input = cx.new(|cx| {
             let mut input = InputState::new(window, cx).placeholder(placeholder);
@@ -210,11 +210,7 @@ impl AnnotationComposerView {
         } else {
             (p.text_secondary, hover)
         };
-        let (save_bg, save_fg) = if p.is_dark {
-            (rgb(0xF4F4F5), rgb(0x111113))
-        } else {
-            (rgb(0x18181B), rgb(0xFFFFFF))
-        };
+        let (save_bg, save_fg) = (p.text_primary, p.card);
         let pill = |id: &'static str, label| {
             h_flex()
                 .id(id)

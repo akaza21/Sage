@@ -306,7 +306,7 @@ impl Render for ProblemsPanel {
         let body = if self.rows.is_empty() {
             div()
                 .p_3()
-                .text_xs()
+                .text_size(ui_px(12.0))
                 .text_color(pal.text_muted)
                 .child("No problems detected.")
                 .into_any_element()

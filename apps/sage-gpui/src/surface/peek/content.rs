@@ -87,7 +87,7 @@ impl Peek {
             };
             let (peek, message) = (
                 cx.weak_entity(),
-                format!("Couldn't load this thread: {error}"),
+                format!("Could not load this thread: {error}"),
             );
             let retry = render_load_error_box(
                 "peek-error",

@@ -4,7 +4,7 @@ use gpui::{Image, ImageFormat, SvgRenderer};
 use sage_browser::{ElementRect, ElementViewport, PageElement, admit_screenshot, mask_bgra_boxes};
 use serde_json::Value;
 
-pub(super) const CAPTURE_SAFE_NOTICE: &str = "Couldn't capture this area safely";
+pub(super) const CAPTURE_SAFE_NOTICE: &str = "Could not capture this area safely";
 const MAX_CAPTURE_DIM: u32 = 1280;
 const MAX_CAPTURE_PIXELS: u64 = 1_000_000;
 const MAX_CAPTURE_BGRA_BYTES: usize = (MAX_CAPTURE_PIXELS as usize) * 4;

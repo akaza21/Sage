@@ -13,6 +13,7 @@ use super::ArtifactFile;
 use crate::agent::chat_pane::decode_data_url_image;
 use crate::editor::image_tab::{image_dimensions, image_facts, render_checkerboard_backdrop};
 use crate::state::LightboxImageItem;
+use crate::theme::ui_px;
 use crate::ui::ghost_icon_button;
 
 const STAGE: (f32, f32) = (640.0, 380.0);
@@ -113,7 +114,7 @@ impl RenderOnce for ImageViewer {
                 picture.into_any_element()
             }
             None => div()
-                .text_xs()
+                .text_size(ui_px(12.0))
                 .text_color(p.text_muted)
                 .child("Image preview unavailable.")
                 .into_any_element(),

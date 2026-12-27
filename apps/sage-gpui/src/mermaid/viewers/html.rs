@@ -14,7 +14,7 @@ use super::html_thumb_cache::{HtmlThumbKey, decode_jpeg_render_image};
 use crate::browser::{BrowserPane, SandboxAnnotationMark, SandboxSelectionHandler};
 use crate::editor::image_tab::drop_render_image;
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 pub struct HtmlLivePreview {
     browser: Entity<BrowserPane>,
     _server: EphemeralHtmlServer,
@@ -162,7 +162,7 @@ pub fn render_html_preview(
         Ok(preview) => preview,
         Err(reason) => {
             let title = div()
-                .text_xs()
+                .text_size(ui_px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.danger)
                 .child("Sandboxed HTML Preview Blocked");
@@ -172,7 +172,12 @@ pub fn render_html_preview(
                 .p(px(14.0))
                 .gap(px(6.0))
                 .child(title)
-                .child(div().text_xs().text_color(p.text_muted).child(reason))
+                .child(
+                    div()
+                        .text_size(ui_px(12.0))
+                        .text_color(p.text_muted)
+                        .child(reason),
+                )
                 .into_any_element();
         }
     };

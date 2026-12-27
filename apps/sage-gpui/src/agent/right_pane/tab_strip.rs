@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui::{
     App, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, ScrollEvent,
-    ScrollHandle, Stateful, StatefulInteractiveElement, Styled, div, hsla, point, prelude::*, px,
+    ScrollHandle, Stateful, StatefulInteractiveElement, Styled, div, point, prelude::*, px,
 };
 use gpui_component::button::Button;
 use gpui_component::{Icon, IconName, h_flex};
@@ -33,9 +33,8 @@ fn strip_icon_btn(id: &'static str, icon: impl Into<Icon>, tip: &'static str) ->
 
 /// Running, waiting or stalled, as the color of the dot in a subagent's tab.
 fn subagent_dot(view: &SubagentTranscriptView, p: &SagePalette) -> Option<Hsla> {
-    let amber = hsla(0.11, 0.85, if p.is_dark { 0.64 } else { 0.42 }, 1.0);
     if view.stalled && view.ui_state.is_active() || view.ui_state.is_waiting() {
-        Some(amber)
+        Some(p.warning)
     } else {
         view.ui_state.is_running_pulse().then_some(p.accent)
     }
@@ -231,21 +230,21 @@ fn render_tab_pill(
 ) -> Stateful<Div> {
     let state = pane.state.read(cx);
     let fg = if active { p.text_primary } else { p.text_muted };
-    let plain = |name: &str, icon: IconName| {
+    let plain = |name: &str, icon: AssetIcon| {
         let icon = tinted_icon(icon, 13.0, fg).into_any_element();
         (format!("rp-tab-{lens:?}"), name.to_owned(), icon)
     };
     let mut browser = None;
     let mut subagent = None;
     let (tag, label, icon) = match lens {
-        RightPaneLens::Changes => plain("Changes", IconName::Replace),
-        RightPaneLens::Files => plain("Files", IconName::FolderOpen),
-        RightPaneLens::Artifacts => plain("Artifacts", IconName::LayoutDashboard),
-        RightPaneLens::Terminal => plain("Terminal", IconName::SquareTerminal),
-        RightPaneLens::NewTab => plain("New tab", IconName::Plus),
+        RightPaneLens::Changes => plain("Changes", AssetIcon::FileDiff),
+        RightPaneLens::Files => plain("Files", AssetIcon::FolderOpen),
+        RightPaneLens::Artifacts => plain("Artifacts", AssetIcon::LayoutDashboard),
+        RightPaneLens::Terminal => plain("Terminal", AssetIcon::SquareTerminal),
+        RightPaneLens::NewTab => plain("New tab", AssetIcon::Plus),
         RightPaneLens::Browser(id) => {
             browser = state.browser_tab_meta(id);
-            let (_, new_tab, globe) = plain("New tab", IconName::Globe);
+            let (_, new_tab, globe) = plain("New tab", AssetIcon::Globe);
             let title = browser.map(|meta| pane.browser_label_for_tab(meta, cx));
             let icon = browser.map_or(globe, |meta| {
                 render_browser_tab_icon(id, meta.loading, true, meta.url.as_deref(), fg, p)

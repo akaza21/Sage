@@ -346,7 +346,7 @@ impl Render for RecentsPage {
             threads_error
         } else if let Some(error) = &self.opened_error {
             let page = cx.weak_entity();
-            let message = format!("Couldn't read which threads you opened last: {error}");
+            let message = format!("Could not read which threads you opened last: {error}");
             Some(page_error(
                 "surface-recents-opened",
                 message,

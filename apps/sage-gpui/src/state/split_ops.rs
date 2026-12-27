@@ -127,7 +127,7 @@ impl WorkbenchState {
                 && !self.is_transient_delegated_child(&pair.secondary_chat_id)
                 && let Err(err) = self.runtime.settings().set_agent_chat_split(pair)
             {
-                self.push_toast(format!("Failed to persist split: {err}"), true);
+                self.push_toast(format!("Could not persist split: {err}"), true);
             }
             self.set_right_pane(self.right_pane_open, false, cx);
             self.reload_visible_chats(cx);
@@ -152,7 +152,7 @@ impl WorkbenchState {
                 && !self.is_transient_delegated_child(&pair.secondary_chat_id)
                 && let Err(err) = self.runtime.settings().set_agent_chat_split(pair)
             {
-                self.push_toast(format!("Failed to persist split: {err}"), true);
+                self.push_toast(format!("Could not persist split: {err}"), true);
             }
             cx.notify();
         }
@@ -174,7 +174,7 @@ impl WorkbenchState {
         if transition.changed {
             self.split_chats = transition.pair;
             if let Err(err) = self.runtime.settings().clear_agent_chat_split(&project.id) {
-                self.push_toast(format!("Failed to clear split: {err}"), true);
+                self.push_toast(format!("Could not clear split: {err}"), true);
             }
             if let Some(survivor) = transition.survivor {
                 self.reset_per_chat_transients(&survivor);

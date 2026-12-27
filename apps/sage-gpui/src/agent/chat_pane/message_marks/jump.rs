@@ -136,7 +136,7 @@ impl ChatPane {
                     pane.earlier_turns.jump_load = None;
                     pane.drop_jump(cx);
                     pane.state.update(cx, |state, cx| {
-                        state.push_toast("Couldn't load that message. Try again.", true);
+                        state.push_toast("Could not load that message. Try again.", true);
                         cx.notify();
                     });
                 }

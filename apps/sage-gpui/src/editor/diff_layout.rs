@@ -8,7 +8,7 @@ use sage_git::diff::GitDiffScope;
 
 use crate::runtime::BackendRuntime;
 use crate::state::{EditorTab, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::code_options::{CodeOptions, shows_side_by_side};
 use super::comment_box::with_open_comment;
@@ -39,7 +39,7 @@ pub(crate) fn render_diff_notice<V: DiffHost>(
                     .into_any_element(),
             );
         }
-        Some(Err(err)) => (format!("Unable to load diff: {err}"), true),
+        Some(Err(err)) => (format!("Could not load diff: {err}"), true),
         Some(Ok(d)) if d.binary => ("Binary file — inline diff unavailable.".to_owned(), false),
         Some(Ok(d)) if d.hunks.is_empty() => (empty_msg.to_owned(), false),
         Some(Ok(_)) => return None,
@@ -92,7 +92,7 @@ pub(super) fn empty_notice(message: String, palette: SagePalette, is_error: bool
                 .bg(bg)
                 .border_1()
                 .border_color(border)
-                .text_sm()
+                .text_size(ui_px(12.0))
                 .text_color(fg)
                 .child(message),
         )
@@ -386,7 +386,7 @@ impl DiffTabView {
                     .bg(palette.subcard)
                     .border_t_1()
                     .border_color(palette.hairline)
-                    .text_xs()
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .child(format!("Showing first {} diff lines.", self.max_lines))
                     .child(

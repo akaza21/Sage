@@ -269,7 +269,7 @@ impl WorkbenchState {
                     return;
                 }
                 Err(err) if !is_unstarted => {
-                    self.push_toast(format!("Couldn't attach chat to project: {err}"), true);
+                    self.push_toast(format!("Could not attach chat to project: {err}"), true);
                     cx.notify();
                     return;
                 }

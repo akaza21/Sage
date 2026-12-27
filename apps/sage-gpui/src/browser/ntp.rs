@@ -228,7 +228,7 @@ pub(super) fn render_ntp(
         }
     } else if dev_ports.is_empty() {
         sel_div("browser-ntp-dev-empty")
-            .text_xs()
+            .text_size(ui_px(12.0))
             .text_color(p.text_muted)
             .child(dev_server_empty_message(pane.ntp.host_id))
             .into_any_element()

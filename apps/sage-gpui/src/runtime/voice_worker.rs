@@ -50,13 +50,13 @@ impl Worker {
             device_id,
         };
         write_frame(&mut self.stdin, &start)
-            .map_err(|err| format!("Failed to start voice capture: {err}"))?;
+            .map_err(|err| format!("Could not start voice capture: {err}"))?;
         let load = WorkerCommand::Load {
             model_dir: paths.model_dir(),
             ort_lib_path: paths.ort_library_path(ort),
         };
         write_frame(&mut self.stdin, &load)
-            .map_err(|err| format!("Failed to load voice model: {err}"))
+            .map_err(|err| format!("Could not load voice model: {err}"))
     }
 
     pub(super) fn kill(&mut self) {

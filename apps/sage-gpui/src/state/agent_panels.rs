@@ -47,7 +47,7 @@ impl WorkbenchState {
     pub fn set_agent_panel_prefs(&mut self, prefs: AgentPanelPreferences, cx: &mut Context<Self>) {
         match self.runtime.settings().set_agent_panel_preferences(prefs) {
             Ok(saved) => self.agent_panel_prefs = saved,
-            Err(err) => self.push_toast(format!("Failed to save thread setting: {err}"), true),
+            Err(err) => self.push_toast(format!("Could not save thread setting: {err}"), true),
         }
         cx.notify();
     }

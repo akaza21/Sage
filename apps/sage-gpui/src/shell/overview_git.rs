@@ -40,7 +40,11 @@ pub(super) fn render_artifacts_section(
             .on_click(picks(state, |state, _, cx| {
                 state.open_artifact_in_right_pane(Some(PendingArtifactFocus::All), cx);
             }))
-            .child(tinted_icon(AssetIcon::LayoutGrid, 12.5, palette.text_muted))
+            .child(tinted_icon(
+                AssetIcon::LayoutDashboard,
+                12.5,
+                palette.text_muted,
+            ))
             .child(row_label(label, palette))
     });
     counted_section("Artifacts", total_count, rows.chain(all), palette)

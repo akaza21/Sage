@@ -13,9 +13,10 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::Visit;
 
 use super::SettingsView;
-use super::rows::{choice_chips, muted_text, row_title};
+use super::rows::{choice_pills, muted_text, row_title, wrapped_pills};
 use super::ui::{action_button, card_row, card_section, divider, linear_card, setting_row};
 use crate::browser::ClearTimeRange;
+use crate::loading::{SpinnerSize, render_spinner};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, ReadAsDisabled as _, tinted_icon, words};
 
@@ -99,19 +100,19 @@ pub(super) fn render_browser_privacy_section(
     ));
 
     if bd.clear_modal_open {
-        let ranges = choice_chips(
+        let ranges = wrapped_pills(choice_pills(
             ClearTimeRange::ALL.map(|range| {
                 let id = format!("browser-clear-range-{}", range.id());
                 (id, range.label(), range)
             }),
-            bd.clear_range,
+            &bd.clear_range,
             palette,
             cx,
-            |this, range, cx| {
+            |this, range, _, cx| {
                 this.browser_data.clear_range = range;
                 cx.notify();
             },
-        );
+        ));
         let (btn_bg, btn_border, btn_fg) = if can_clear {
             (palette.danger_surface, palette.danger, palette.danger)
         } else {
@@ -209,7 +210,7 @@ pub(super) fn render_browser_privacy_section(
                         }),
                     ))
                     .child(
-                        div()
+                        h_flex()
                             .id("browser-confirm-clear-data")
                             .debug_selector(|| "browser-confirm-clear-data".into())
                             .px(px(12.0))
@@ -229,6 +230,15 @@ pub(super) fn render_browser_privacy_section(
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.run_clear_browsing_data(cx);
                                     }))
+                            })
+                            .gap(px(6.0))
+                            .when(bd.clear_busy, |button| {
+                                button.child(render_spinner(
+                                    "browser-clear-spinner",
+                                    SpinnerSize::Xs,
+                                    btn_fg,
+                                    true,
+                                ))
                             })
                             .child(if bd.clear_busy { "Clearing…" } else { "Clear data" })
                             .read_as_disabled(!can_clear),

@@ -17,7 +17,7 @@ use super::raster::DiagramRasterSpec;
 use crate::agent::chat_pane::selectable_md::SelectionScope;
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
 use crate::state::{LightboxImageItem, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ghost_icon_button, words};
 
 pub(super) const HOVER_GUTTER_H: f32 = 26.0;
@@ -254,7 +254,12 @@ impl DiagramCard<'_> {
             .gap(px(10.0))
             .items_center()
             .justify_center()
-            .child(div().text_xs().text_color(p.text_muted).child(message))
+            .child(
+                div()
+                    .text_size(ui_px(12.0))
+                    .text_color(p.text_muted)
+                    .child(message),
+            )
             .child(
                 h_flex().gap(px(8.0)).children(retry).child(
                     button("show-code-fb", "Show code")

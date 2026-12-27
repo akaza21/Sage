@@ -200,6 +200,11 @@ impl SagePalette {
         if self.is_dark { self.card } else { self.window }
     }
 
+    /// What a dialog puts over everything behind it.
+    pub fn dialog_shade(&self) -> Hsla {
+        gpui::black().opacity(if self.is_dark { 0.80 } else { 0.50 })
+    }
+
     /// Default dark theme: crisp neutral Linear Charcoal.
     pub fn dark() -> Self {
         Self::linear_charcoal()

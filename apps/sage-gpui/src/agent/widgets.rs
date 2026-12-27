@@ -218,7 +218,7 @@ pub(crate) fn render_calm_banner_strip(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_xs()
+                        .text_size(ui_px(12.0))
                         .text_color(palette.text_primary)
                         .child(message),
                 ),

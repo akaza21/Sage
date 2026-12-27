@@ -158,7 +158,7 @@ impl SettingsView {
                 let (_, apps) = store.list_for_project(project_id)?;
                 Ok::<_, PinnedAppError>(apps)
             },
-            ("Updated pinned web app.", "Failed to update pinned app"),
+            ("Updated pinned web app.", "Could not update pinned app"),
             cx,
         );
     }
@@ -166,7 +166,7 @@ impl SettingsView {
     pub(super) fn delete_pinned_app(&mut self, app_id: String, cx: &mut Context<Self>) {
         self.change_pinned_apps(
             move |runtime, project_id| runtime.delete_pinned_app(&app_id, project_id),
-            ("Removed pinned web app.", "Failed to delete pinned app"),
+            ("Removed pinned web app.", "Could not delete pinned app"),
             cx,
         );
     }

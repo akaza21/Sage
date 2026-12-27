@@ -354,7 +354,7 @@ impl Render for ThreadSidebar {
         let workspace_error = self.shown.workspace_error.as_ref().map(|error| {
             load_box(render_load_error_box(
                 "workspace-error",
-                format!("Couldn't load workspace: {error}"),
+                format!("Could not load workspace: {error}"),
                 palette,
                 reload(),
             ))
@@ -362,7 +362,7 @@ impl Render for ThreadSidebar {
         let thread_error = self.shown.error.as_ref().map(|error| {
             load_box(render_load_error_box(
                 "thread-sidebar-error",
-                format!("Couldn't load this thread's chats: {error}"),
+                format!("Could not load this thread's chats: {error}"),
                 palette,
                 retry_with(&self.state, WorkbenchState::ensure_thread_list),
             ))

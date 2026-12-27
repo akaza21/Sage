@@ -37,7 +37,7 @@ pub(super) fn render_code_body(
                     .w_full()
                     .max_w(px(460.0))
                     .child(render_calm_error_card(
-                        "Unable to open file",
+                        "Could not open file",
                         Some(err.as_str()),
                         &palette,
                     )),

@@ -74,14 +74,14 @@ struct ActiveDictation {
 
 fn launch_worker_process() -> Result<Child, String> {
     let exe = std::env::current_exe()
-        .map_err(|err| format!("Failed to resolve Sage executable: {err}"))?;
+        .map_err(|err| format!("Could not resolve Sage executable: {err}"))?;
     let mut cmd = Command::new(exe);
     cmd.arg(VOICE_WORKER_ARG)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     sage_process::spawn::spawn_std(&mut cmd)
-        .map_err(|err| format!("Failed to launch sage-voice worker: {err}"))
+        .map_err(|err| format!("Could not launch sage-voice worker: {err}"))
 }
 
 pub(super) struct VoiceManager {
@@ -156,7 +156,7 @@ impl VoiceManager {
                         res,
                     )));
             })
-            .map_err(|err| format!("Failed to start download thread: {err}"))?;
+            .map_err(|err| format!("Could not start download thread: {err}"))?;
         Ok(())
     }
 
@@ -217,7 +217,7 @@ impl VoiceManager {
             })
             .map_err(|err| {
                 self.stop_dictation(false);
-                format!("Failed to start voice dictation: {err}")
+                format!("Could not start voice dictation: {err}")
             })?;
         Ok(started)
     }
@@ -347,7 +347,7 @@ impl super::BackendRuntime {
         self.cancel_voice_download();
         self.inner.voice.free_all_workers();
         delete_all_artifacts(&self.inner.voice.paths())
-            .map_err(|err| format!("Failed to remove voice models: {err}"))
+            .map_err(|err| format!("Could not remove voice models: {err}"))
     }
 
     fn start_dictation_target(&self, target: RuntimeVoiceTarget) -> Result<String, String> {

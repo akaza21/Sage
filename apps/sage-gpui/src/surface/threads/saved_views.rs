@@ -155,7 +155,7 @@ impl ThreadsPage {
                         }
                     }
                     Err(error) => {
-                        known.error = Some(format!("Couldn't {verb}. {}", error.public_message()));
+                        known.error = Some(format!("Could not {verb}. {}", error.public_message()));
                     }
                 }
                 cx.notify();

@@ -162,7 +162,7 @@ impl OnboardingView {
                 this.state.update(cx, |state, cx| {
                     let defaults = state.new_chat_defaults_for(&chosen);
                     if let Err(err) = state.change_new_chat_defaults(defaults, cx) {
-                        state.push_toast(format!("Failed to save default harness: {err}"), true);
+                        state.push_toast(format!("Could not save default harness: {err}"), true);
                     }
                 });
             });

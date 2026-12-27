@@ -91,7 +91,7 @@ pub(super) fn empty_hint(text: &'static str, palette: &SagePalette) -> Div {
     div()
         .px(px(10.0))
         .py(px(8.0))
-        .text_xs()
+        .text_size(ui_px(12.0))
         .text_color(palette.text_muted)
         .child(text)
 }

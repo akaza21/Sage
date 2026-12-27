@@ -38,7 +38,7 @@ pub(super) fn menu_row_hover(palette: &SagePalette) -> gpui::Hsla {
     }
 }
 
-pub(super) fn cap_effort(raw: &str) -> String {
+pub(crate) fn cap_effort(raw: &str) -> String {
     if raw.eq_ignore_ascii_case("xhigh") {
         return "Extra".to_owned();
     }

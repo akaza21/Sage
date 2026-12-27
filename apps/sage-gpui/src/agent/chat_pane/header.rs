@@ -137,12 +137,16 @@ pub(super) fn render_header(
         })
         .when(is_split, |d| {
             let chat_id = chat_id.map(str::to_owned);
-            let button = |name: &str, icon, label| {
+            let button = |name: &str, icon: Icon, label| {
                 ghost_icon_button(format!("{name}-split-{slot_tag}"), icon, label).small()
             };
-            let swap = button("swap", IconName::Replace, "Swap split chat panes")
-                .on_click(acts(state, |st, cx| st.swap_split_chats(cx)));
-            let close = button("close", IconName::Close, "Close from split").on_click(acts(
+            let swap = button(
+                "swap",
+                AssetIcon::ArrowLeftRight.into(),
+                "Swap split chat panes",
+            )
+            .on_click(acts(state, |st, cx| st.swap_split_chats(cx)));
+            let close = button("close", IconName::Close.into(), "Close from split").on_click(acts(
                 state,
                 move |st, cx| {
                     if let Some(chat_id) = &chat_id {

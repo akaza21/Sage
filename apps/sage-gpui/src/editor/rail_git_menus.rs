@@ -11,7 +11,7 @@ use sage_domain::repository::RootRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 
 use crate::popover::{closing, popover_surface, render_anchored_popover};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::git_rules::{
     Transport, can_change_last_commit, current_local_branch, has_conflicts, is_safe_discard,
@@ -201,7 +201,7 @@ pub(super) fn render_recent_commits(
                 .items_center()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(ui_px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text_secondary)
                         .child("Recent commits"),
@@ -222,7 +222,7 @@ pub(super) fn render_recent_commits(
     if root.recent_commits.is_empty() {
         panel = panel.child(
             div()
-                .text_xs()
+                .text_size(ui_px(12.0))
                 .text_color(p.text_muted)
                 .child("No commits yet."),
         );
@@ -249,7 +249,7 @@ pub(super) fn render_recent_commits(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_xs()
+                            .text_size(ui_px(12.0))
                             .text_color(p.text_secondary)
                             .truncate()
                             .child(c.subject.clone()),

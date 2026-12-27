@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ui::search_box;
@@ -42,31 +42,22 @@ const GROUPS: [(&str, &[SettingsSection]); 3] = [
 fn section_face(section: SettingsSection) -> (&'static str, &'static str, Icon) {
     use SettingsSection::*;
     let (id, label, icon) = match section {
-        Surface => {
-            let icon = Icon::new(AssetIcon::House);
-            return ("settings-nav-surface", "Surface", icon);
-        }
-        RemoteHosts => {
-            let icon = Icon::new(AssetIcon::Cpu);
-            return ("settings-nav-remote-hosts", "Remote Hosts", icon);
-        }
-        Resources => {
-            let icon = Icon::new(AssetIcon::Gauge);
-            return ("settings-nav-resources", "Resources", icon);
-        }
-        Appearance => ("settings-nav-appearance", "Appearance", IconName::Palette),
-        Editor => ("settings-nav-editor", "Editor", IconName::File),
+        Surface => ("settings-nav-surface", "Surface", AssetIcon::House),
+        RemoteHosts => ("settings-nav-remote-hosts", "Remote Hosts", AssetIcon::Cpu),
+        Resources => ("settings-nav-resources", "Resources", AssetIcon::Gauge),
+        Appearance => ("settings-nav-appearance", "Appearance", AssetIcon::Palette),
+        Editor => ("settings-nav-editor", "Editor", AssetIcon::CodeXml),
         Shortcuts => (
             "settings-nav-shortcuts",
             "Keyboard Shortcuts",
-            IconName::SquareTerminal,
+            AssetIcon::Keyboard,
         ),
-        Harnesses => ("settings-nav-harnesses", "Harnesses", IconName::Bot),
-        Chats => ("settings-nav-chats", "Chats", IconName::Inbox),
-        Voice => ("settings-nav-voice", "Voice", IconName::Mic),
-        Browser => ("settings-nav-browser", "Browser", IconName::Globe),
-        Passwords => ("settings-nav-passwords", "Passwords", IconName::EyeOff),
-        Data => ("settings-nav-data", "Data", IconName::FolderOpen),
+        Harnesses => ("settings-nav-harnesses", "Harnesses", AssetIcon::Bot),
+        Chats => ("settings-nav-chats", "Chats", AssetIcon::Inbox),
+        Voice => ("settings-nav-voice", "Voice", AssetIcon::Mic),
+        Browser => ("settings-nav-browser", "Browser", AssetIcon::Globe),
+        Passwords => ("settings-nav-passwords", "Passwords", AssetIcon::EyeOff),
+        Data => ("settings-nav-data", "Data", AssetIcon::Database),
     };
     (id, label, Icon::new(icon))
 }
