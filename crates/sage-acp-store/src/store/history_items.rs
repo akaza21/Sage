@@ -133,7 +133,7 @@ fn load_turn_items(
          ORDER BY i.ordinal DESC,i.id DESC LIMIT ?6",
         super::item_rows::item_columns_sql("i")
     );
-    let mut statement = connection.prepare(&sql)?;
+    let mut statement = connection.prepare_cached(&sql)?;
     let mut rows = statement.query(params![
         turn.project_id,
         turn.chat_id,

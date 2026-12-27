@@ -276,7 +276,14 @@ impl WorkbenchState {
 
     pub fn remove_attachment(&mut self, chat_key: &str, id: &str, cx: &mut Context<Self>) {
         if retain_nonempty(&mut self.composer_attachments, chat_key, |a| a.id != id) {
+            self.give_up_place_when_empty(chat_key);
             cx.notify();
+        }
+    }
+
+    pub(super) fn give_up_place_when_empty(&mut self, chat_key: &str) {
+        if !self.holds_unsent_content(chat_key) {
+            self.async_refresh.unsent.edited_places.remove(chat_key);
         }
     }
 
@@ -284,9 +291,7 @@ impl WorkbenchState {
         self.save_unsent_work_soon(cx);
         if text.is_empty() {
             self.composer_drafts.remove(chat_key);
-            if !self.holds_unsent_content(chat_key) {
-                self.async_refresh.unsent.edited_places.remove(chat_key);
-            }
+            self.give_up_place_when_empty(chat_key);
             return;
         }
         if self.composer_drafts.len() >= MAX_PER_CHAT_DRAFTS

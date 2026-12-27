@@ -3418,6 +3418,12 @@ fn the_button_says_whether_the_agent_reads_the_message_now_or_later(cx: &mut Tes
         ("busy", true, "/hi", "Queue: sends after the agent's answer"),
         ("busy", true, "/plan", "Run: a command of Sage, at once"),
         ("busy", true, "/model", "Run: a command of Sage, at once"),
+        (
+            "busy",
+            true,
+            "/access",
+            "Wait for the current turn to finish before changing access mode.",
+        ),
         ("busy", false, "hi", "Queue: sends after the agent's answer"),
         ("asks", true, "hi", "Send: declines the open request first"),
         (

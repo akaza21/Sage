@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Window, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, prelude::FluentBuilder as _, px,
 };
 use sage_acp_store::{ItemContent, ItemProjection};
 
@@ -84,10 +84,6 @@ pub(super) fn render_request_card(
         ..frame
     };
     let summary = (!summary.is_empty()).then(|| {
-        let (pane, view) = (pane.clone(), pane.entity_id());
-        let show_all = move |_: &mut Window, cx: &mut App| {
-            pane.update(cx, |pane, cx| pane.show_all(cx));
-        };
         let summary = Summary {
             slot_tag,
             item_id,
@@ -99,7 +95,7 @@ pub(super) fn render_request_card(
         pane_ref
             .answering
             .summary
-            .render(&summary, view, palette, show_all)
+            .render(&summary, pane.entity_id(), palette)
     });
     let reply = &pane_ref.approval_input;
     let replying = !reply.read(cx).value().trim().is_empty();
