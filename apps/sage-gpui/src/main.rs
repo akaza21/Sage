@@ -64,6 +64,16 @@ fn main() {
             std::process::exit(1);
         }
     };
+    #[cfg(target_os = "linux")]
+    if !["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+    {
+        logging::show_startup_error(
+            "Sage did not start.\n\nIt found no Wayland or X11 display. Start it from a desktop session.\n",
+        );
+        std::process::exit(1);
+    }
     let _instance_guard = match try_acquire_or_activate(&profile_dir) {
         SingleInstanceStatus::Acquired(guard) => guard,
         SingleInstanceStatus::ActivatedExisting => return,
