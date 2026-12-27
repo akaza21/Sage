@@ -156,24 +156,13 @@ pub(super) fn ambiguous_component(part: &str) -> bool {
         .as_bytes()
         .windows(2)
         .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit());
-    let win32_rewrites = part.ends_with('.') || short_name || reserved_device_name(part);
+    let win32_rewrites = part.ends_with('.')
+        || short_name
+        || sage_core::win32_path::windows_reserved_device_name(part);
     matches!(part, "" | "." | "..")
         || part.trim() != part
         || (cfg!(windows) && win32_rewrites)
         || part
             .chars()
             .any(|c| c.is_control() || matches!(c, '\\' | ':') || ignorable(c))
-}
-
-pub(super) fn reserved_device_name(part: &str) -> bool {
-    let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
-    match stem.as_str() {
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" => true,
-        _ => ["COM", "LPT"].iter().any(|prefix| {
-            stem.strip_prefix(prefix).is_some_and(|digit| {
-                (digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit())
-                    || matches!(digit, "\u{b9}" | "\u{b2}" | "\u{b3}")
-            })
-        }),
-    }
 }
