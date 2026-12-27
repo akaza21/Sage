@@ -10,7 +10,7 @@ use gpui::{
 use super::super::composer::ComposerView;
 use super::super::resolve_slot_chat_id;
 use super::ChatPane;
-use super::annotations::marks::PENDING_MARK;
+use super::annotations::marks::{AnnotationMark, PENDING_MARK, PendingMark};
 use super::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, ScopedAnnotationMarks, SelectionSource,
     TextSelectionAnchor, comment_card, pane_size, point_in_pane, render_selection_popover,
@@ -29,7 +29,7 @@ pub(super) struct ChatSelectionState {
     body_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) transcript_focus: gpui::FocusHandle,
     pub(super) composer: Option<Entity<AnnotationComposerView>>,
-    pub(super) pending: Option<ComposerCitationMeta>,
+    pub(super) pending: Option<PendingMark>,
     opened_scroll_y: Option<f32>,
 }
 
@@ -97,7 +97,7 @@ pub(super) fn wire_composer_citation_edit(
 pub(super) fn transcript_citation_marks(
     state: &WorkbenchState,
     chat_key: &str,
-    pending: Option<&ComposerCitationMeta>,
+    pending: Option<&PendingMark>,
     pane: &Entity<ChatPane>,
 ) -> Option<ScopedAnnotationMarks> {
     let weak = pane.downgrade();
@@ -152,8 +152,10 @@ impl ChatPane {
     ) {
         self.clear_selection(cx);
         let cited = self.selection.citation(capture, self.scroll_y());
-        let marked = cited.message_id.is_some().then(|| cited.clone());
-        self.selection.pending = marked;
+        self.selection.pending = cited.message_id.clone().map(|block| PendingMark {
+            block,
+            mark: AnnotationMark::pending(cited.quote.clone(), cited.occurrence),
+        });
         self.selection.opened_scroll_y = cited.anchor_scroll_y;
         self.open_comment_card(cited, None, window, cx);
     }

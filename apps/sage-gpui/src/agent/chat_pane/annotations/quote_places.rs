@@ -27,7 +27,7 @@ pub(crate) fn places_in_parts<T: AsRef<str>>(parts: &[T], quote: &str) -> Vec<(u
 /// formatting, code or a link in them. Saved comments count in this order.
 pub(super) fn quote_places(source: &str, quote: &str) -> Vec<QuotePlace> {
     let quote = quote.trim();
-    if quote.is_empty() {
+    if quote.is_empty() || quote.len() > source.len() {
         return Vec::new();
     }
     let can_link = is_linkable(quote);
