@@ -131,3 +131,25 @@ fn macos_and_windows_use_their_own_keys_and_text_boxes_keep_theirs(cx: &mut gpui
         assert_eq!(top(chord, stack), want, "{chord}");
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_dead_wayland_display_gives_way_to_x11_and_no_display_is_named() {
+    use std::os::linux::net::SocketAddrExt as _;
+    use std::os::unix::net::{SocketAddr, UnixListener};
+
+    let number = 20_000 + std::process::id() % 10_000;
+    let environment = gpui::GraphicalEnvironment {
+        wayland_display: Some("wayland-9".into()),
+        x11_display: Some(format!(":{number}.0").into()),
+        xdg_runtime_dir: Some("/nonexistent".into()),
+        ..Default::default()
+    };
+    let problem = sage_gpui::linux_display::reachable(environment.clone()).unwrap_err();
+    assert!(problem.contains("wayland-9") && problem.contains(&number.to_string()));
+
+    let address = SocketAddr::from_abstract_name(format!("/tmp/.X11-unix/X{number}")).unwrap();
+    let _server = UnixListener::bind_addr(&address).unwrap();
+    let found = sage_gpui::linux_display::reachable(environment).unwrap();
+    assert_eq!(found.guess_compositor(), "X11");
+}

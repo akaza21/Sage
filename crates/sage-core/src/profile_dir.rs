@@ -1,6 +1,7 @@
 //! The profile folder chosen with `SAGE_PROFILE_DIR`.
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
 
@@ -25,4 +26,42 @@ pub fn profile_dir_from_env() -> AppResult<Option<PathBuf>> {
         )));
     }
     Ok(Some(dir))
+}
+
+pub fn create_profile_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(dir)
+}
+
+#[cfg(unix)]
+pub fn close_profile_to_others(dir: &Path) -> io::Result<()> {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    const SHARED_BY_ALL: u32 = 0o1000;
+    const OTHERS: u32 = 0o077;
+    let restrict = |path: &Path, mode: u32| {
+        if mode & OTHERS == 0 {
+            return Ok(());
+        }
+        fs::set_permissions(path, Permissions::from_mode(mode & !OTHERS))
+    };
+    let folder = fs::metadata(dir)?.permissions().mode();
+    if folder & SHARED_BY_ALL == 0 {
+        restrict(dir, folder)?;
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let is_database = [".db", ".db-wal", ".db-shm"]
+            .iter()
+            .any(|end| name.as_encoded_bytes().ends_with(end.as_bytes()));
+        let metadata = entry.metadata()?;
+        if is_database && metadata.is_file() {
+            restrict(&entry.path(), metadata.permissions().mode())?;
+        }
+    }
+    Ok(())
 }

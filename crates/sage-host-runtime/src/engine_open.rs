@@ -9,6 +9,7 @@ use sage_acp_core::DisplayVersionCache;
 use sage_acp_service::{AcpService, BindingRegistry, ServiceHostConfig};
 use sage_acp_store::open_migrated_database;
 use sage_core::error::{AppError, AppResult};
+use sage_core::profile_dir::create_profile_dir;
 use sage_db::database::DatabaseOptions;
 use sage_db::physical_storage::StorageLimits;
 use sage_harness_catalog::HarnessCatalog;
@@ -34,7 +35,7 @@ use crate::remote_host_host::HeadlessAcpHost;
 
 impl LocalHostEngine {
     pub fn open_in(profile_dir: PathBuf, mode: HostRunMode) -> AppResult<Self> {
-        std::fs::create_dir_all(&profile_dir)?;
+        create_profile_dir(&profile_dir)?;
         let host_instance_id = read_or_create_host_id(&profile_dir)?;
         let tokio = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -54,6 +55,10 @@ impl LocalHostEngine {
         sage_workbench_store::cleanup_empty_private_chats(&database);
 
         let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;
+        #[cfg(unix)]
+        if let Err(error) = sage_core::profile_dir::close_profile_to_others(&profile_dir) {
+            tracing::warn!(%error, "other users of this computer may be able to read the profile");
+        }
         if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
             let kept =
                 settings.keep_saved_codex_chats_read_only(&database, sage_core::time::now_millis());
@@ -210,6 +215,10 @@ impl LocalHostEngine {
         let cmd_emit = Arc::clone(&inner.emit);
         inner.acp.set_commands_notice_sink(Arc::new(move |_| {
             cmd_emit(HostEvent::CommandsChanged);
+        }));
+        let mcp_emit = Arc::clone(&inner.emit);
+        inner.acp.set_mcp_notice_sink(Arc::new(move |_| {
+            mcp_emit(HostEvent::McpServersChanged);
         }));
         install_harness_turn_access(&inner);
         wire_agents_mcp(&inner, reconcile_ready_tx);

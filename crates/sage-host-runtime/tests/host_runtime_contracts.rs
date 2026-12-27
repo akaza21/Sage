@@ -1060,3 +1060,25 @@ fn shard1_runtime_contracts_max_access_uploads_ask_resync_and_roots() {
         });
     engine.shutdown_blocking();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_profile_is_closed_to_other_users_also_when_it_was_open_before() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let scratch = TempDir::new("private-profile");
+    let profile = scratch.0.join("profile");
+    let databases = ["sage.db", "settings.db"].map(|name| profile.join(name));
+    let mode = |path: &PathBuf| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    for _ in 0..2 {
+        let engine = LocalHostEngine::open_in(profile.clone(), HostRunMode::InProcess).unwrap();
+        assert_eq!(mode(&profile), 0o700);
+        for database in &databases {
+            assert_eq!(mode(database), 0o600, "{}", database.display());
+        }
+        engine.shutdown_blocking();
+        for (path, open) in [(&profile, 0o755), (&databases[0], 0o644)] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(open)).unwrap();
+        }
+    }
+}

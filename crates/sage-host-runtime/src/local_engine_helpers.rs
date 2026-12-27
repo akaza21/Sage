@@ -102,6 +102,7 @@ pub(crate) fn build_repo_state(
         events: Arc::new(move |event| {
             let project_id = match event {
                 RepoStateEvent::GitChanged { project_id, .. }
+                | RepoStateEvent::GitUnavailable { project_id }
                 | RepoStateEvent::FilesChanged { project_id } => Some(project_id),
                 RepoStateEvent::PullRequestsChanged => None,
             };

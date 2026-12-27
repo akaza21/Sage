@@ -49,6 +49,7 @@ pub(super) struct AsyncRefreshState {
     /// The active project and generation of the Git snapshot held in `repositories`.
     pub repo_project: Option<String>,
     pub repo_generation: u64,
+    pub mcp_servers_rev: u64,
     pub threads: super::threads::Threads,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
     pub earlier_edits: std::collections::HashMap<String, EarlierEdits>,
@@ -404,5 +405,11 @@ impl EarlierEdits {
 
     pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
         turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
+    }
+}
+
+impl super::WorkbenchState {
+    pub(crate) fn mcp_servers_rev(&self) -> u64 {
+        self.async_refresh.mcp_servers_rev
     }
 }

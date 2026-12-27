@@ -1,8 +1,8 @@
 //! The MCP servers of an agent, as its running chat reports them.
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, Render, Styled, Task, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task,
+    Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, h_flex, v_flex};
 use sage_acp_core::{McpActions, McpAuth, McpConnection, McpInventory, McpServer, NativeRpcReply};
@@ -22,6 +22,8 @@ pub(super) struct McpServers {
     listed: McpInventory,
     note: Option<String>,
     asking: Option<Task<()>>,
+    asked_at_rev: u64,
+    _state_changed: Subscription,
 }
 
 impl McpServers {
@@ -30,19 +32,30 @@ impl McpServers {
         harness_id: String,
         cx: &mut Context<Self>,
     ) -> Self {
+        let state_changed = cx.observe(&state, |this, _, cx| this.follow_changes(cx));
         let mut servers = Self {
             state,
             harness_id,
             listed: McpInventory::default(),
             note: None,
             asking: None,
+            asked_at_rev: 0,
+            _state_changed: state_changed,
         };
         servers.ask(SessionControl::ReadMcpServers, cx);
         servers
     }
 
+    fn follow_changes(&mut self, cx: &mut Context<Self>) {
+        if self.asking.is_none() && self.asked_at_rev != self.state.read(cx).mcp_servers_rev() {
+            self.ask(SessionControl::ReadMcpServers, cx);
+        }
+    }
+
     fn ask(&mut self, control: SessionControl, cx: &mut Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
+        let state = self.state.read(cx);
+        self.asked_at_rev = state.mcp_servers_rev();
+        let runtime = state.runtime.clone();
         let harness_id = self.harness_id.clone();
         let reconnects = matches!(control, SessionControl::ReconnectMcpServer { .. });
         let answer = cx.background_executor().spawn(async move {
@@ -75,6 +88,7 @@ impl McpServers {
                     Ok(_) => {}
                     Err(problem) => this.note = Some(failed.unwrap_or(problem)),
                 }
+                this.follow_changes(cx);
                 cx.notify();
             });
         }));
