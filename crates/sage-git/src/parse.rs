@@ -116,14 +116,19 @@ pub(crate) fn parse_status(
         if changes.len() == max_changes {
             truncated = true;
             overflowed = true;
-            if !record.starts_with("u ") {
+            let need = record_need(record);
+            if need == Need::Other {
                 continue;
             }
-            let Some(least_needed) = changes.iter().rposition(|change| !is_conflicted(change))
-            else {
-                break;
+            let least_needed = changes
+                .iter()
+                .enumerate()
+                .map(|(place, change)| (change_need(change), place))
+                .max();
+            let Some((_, place)) = least_needed.filter(|(least, _)| need < *least) else {
+                continue;
             };
-            changes.remove(least_needed);
+            changes.remove(place);
         }
 
         let change = if let Some(path) = record.strip_prefix("? ") {
@@ -170,6 +175,33 @@ pub(crate) fn parse_status(
         truncated,
         overflowed,
     })
+}
+
+/// Which changes a cut list keeps first: a conflict must be resolved, and what is staged goes into
+/// the next commit.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Need {
+    Conflict,
+    Staged,
+    Other,
+}
+
+pub(crate) fn change_need(change: &FileChange) -> Need {
+    if is_conflicted(change) {
+        Need::Conflict
+    } else if change.index_status != "unchanged" {
+        Need::Staged
+    } else {
+        Need::Other
+    }
+}
+
+fn record_need(record: &str) -> Need {
+    match record.as_bytes() {
+        [b'u', ..] => Need::Conflict,
+        [b'1' | b'2', b' ', index, ..] if *index != b'.' => Need::Staged,
+        _ => Need::Other,
+    }
 }
 
 pub(crate) fn is_conflicted(change: &FileChange) -> bool {

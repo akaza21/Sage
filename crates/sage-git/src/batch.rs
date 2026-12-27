@@ -11,12 +11,15 @@ use sage_workspace::Workspace;
 
 use crate::{
     GitProcessPolicy, budget,
-    mutation::{mutation_paths, validate_resource_identity},
+    mutation::{is_submodule, mutation_paths, validate_resource_identity},
 };
 
 pub const MAX_BATCH_PATHS: usize = 300;
 
-fn is_behind_folder_link(workspace: &Workspace, resource: &ResourceRef) -> bool {
+fn is_out_of_reach(workspace: &Workspace, resource: &ResourceRef) -> bool {
+    if resource.relative_path.contains('\\') {
+        return true;
+    }
     let folders = Path::new(&resource.relative_path).ancestors().skip(1);
     folders
         .map(|folder| workspace.root().join(folder))
@@ -53,18 +56,12 @@ pub async fn mutate_paths(
         ));
     }
     let is_listed = |file: &ResourceRef| projected.changes.iter().any(|c| c.resource == *file);
-    if (projected.truncated || projected.changes_overflowed) && !resources.iter().all(is_listed) {
-        return Err(AppError::InvalidRequest(
-            "there are too many changes to find all of these files among them".into(),
-        ));
-    }
-    mutate_listed(
-        workspace,
-        resources.iter().collect(),
-        &projected.changes,
-        action,
-    )
-    .await
+    let changes = if projected.changes_overflowed && !resources.iter().all(is_listed) {
+        crate::status::all_changes(workspace).await?
+    } else {
+        projected.changes
+    };
+    mutate_listed(workspace, resources.iter().collect(), &changes, action).await
 }
 
 /// Stages or unstages every change, however many there are. Conflicts stay as they are.
@@ -116,9 +113,16 @@ async fn mutate_listed(
     changes: &[FileChange],
     action: GitFileMutationAction,
 ) -> AppResult<usize> {
+    let submodules: HashSet<_> = changes
+        .iter()
+        .filter(|change| {
+            action == GitFileMutationAction::Discard && is_submodule(workspace, change)
+        })
+        .map(|change| &change.resource)
+        .collect();
     let (mut left_out, mut resources): (HashSet<_>, HashSet<_>) = resources
         .into_iter()
-        .partition(|resource| is_behind_folder_link(workspace, resource));
+        .partition(|file| submodules.contains(file) || is_out_of_reach(workspace, file));
     if resources.is_empty() {
         std::mem::swap(&mut left_out, &mut resources);
     }

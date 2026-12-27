@@ -4,6 +4,7 @@
 use std::fs;
 
 use sage_domain::file_operations::GitFileMutationAction::{self, Discard, Stage, Unstage};
+use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::last_commit::{amend_last_commit, undo_last_commit};
 use sage_git::public_error::{commit, pull, remote_transport};
@@ -27,7 +28,10 @@ fn project_status_shares_one_change_budget_across_roots() {
             repository.write(&format!("u{i:03}.txt"), "x\n");
         }
     }
-    let roots = [("root-a", &first), ("root-b", &second)]
+    let small = Repository::unborn();
+    small.write("only.txt", "x\n");
+    second.git(&["add", "u199.txt"]);
+    let roots = [("root-a", &first), ("root-b", &second), ("root-c", &small)]
         .map(|(id, repository)| (id.to_owned(), Ok(open(repository.root()))));
     let status = first.run(sage_git::project_status(roots.into()));
     let listed = status
@@ -36,8 +40,11 @@ fn project_status_shares_one_change_budget_across_roots() {
         .map(|root| (root.changes.len(), root.truncated, root.changes_overflowed));
     assert_eq!(
         listed.collect::<Vec<_>>(),
-        [(200, false, false), (MAX_STATUS_CHANGES - 200, true, true)]
+        [(150, true, true), (149, true, true), (1, false, false)]
     );
+    assert_eq!(150 + 149 + 1, MAX_STATUS_CHANGES);
+    let staged = |change: &FileChange| change.index_status == "added";
+    assert!(status.roots[1].changes.iter().any(staged));
     assert!(status.truncated);
 }
 
@@ -111,17 +118,20 @@ fn more_changes_than_the_list_shows_are_all_staged_unstaged_and_committed() {
     let same_folder_twice = ["r", "again"].map(|id| (id.to_owned(), Ok(open(repository.root()))));
     let status = repository.run(sage_git::project_status(same_folder_twice.into()));
     let listed: Vec<_> = status.roots.iter().map(|root| root.changes.len()).collect();
-    assert_eq!(listed, [MAX_STATUS_CHANGES - 1, 1]);
+    assert_eq!(listed, [MAX_STATUS_CHANGES / 2; 2]);
     for root in &status.roots {
         let mut listed = root.changes.iter();
         assert!(listed.any(|change| change.resource.relative_path == "z.txt"));
     }
     let past_the_list = [resource("f000.txt"), resource("f300.txt")];
-    assert!(
-        repository
-            .run(mutate_paths(ws, &past_the_list, Stage))
-            .is_err()
-    );
+    repository
+        .run(mutate_paths(ws, &past_the_list, Stage))
+        .unwrap();
+    assert!(staged().contains(&"f300.txt".to_owned()));
+    repository
+        .run(mutate_file(ws, &past_the_list[1], Unstage))
+        .unwrap();
+    assert!(!staged().contains(&"f300.txt".to_owned()));
     let two = [resource("f000.txt"), resource("f001.txt")];
     repository.run(mutate_paths(ws, &two, Discard)).unwrap();
     repository.run(mutate_all(ws, Stage)).unwrap();
@@ -198,6 +208,52 @@ fn stage_unstage_discard_and_commit_round_trip() {
     repository.run(commit_staged(ws, "Update a")).unwrap();
     assert!(statuses().is_empty(), "the commit holds the staged edit");
     refusal(mutate("../outside.txt", Stage));
+}
+
+#[test]
+fn a_renamed_file_that_is_edited_again_can_be_staged() {
+    let repository = Repository::with(&[("old.txt", b"one\ntwo\nthree\nfour\nfive\n")]);
+    let ws = &repository.workspace;
+    repository.git(&["mv", "old.txt", "new.txt"]);
+    for (number, stage) in ["file", "all"].into_iter().enumerate() {
+        repository.write("new.txt", format!("one\ntwo\nthree\nfour\n{number}\n"));
+        assert_eq!(repository.status(), "RM old.txt -> new.txt\n");
+        match stage {
+            "file" => repository.run(mutate_file(ws, &resource("new.txt"), Stage)),
+            _ => repository.run(mutate_all(ws, Stage)).map(|_| ()),
+        }
+        .unwrap();
+        assert_eq!(repository.status(), "R  old.txt -> new.txt\n", "{stage}");
+    }
+    repository.run(mutate_all(ws, Unstage)).unwrap();
+    assert_eq!(repository.status(), " D old.txt\n?? new.txt\n");
+}
+
+#[test]
+fn names_that_only_git_allows_do_not_hide_the_repository() {
+    let repository = Repository::with(&[("a.txt", b"x\n")]);
+    repository.git(&["branch", "v1"]);
+    repository.git(&["tag", "v1"]);
+    repository.git(&["remote", "add", "team@work", "/no/such/place"]);
+    repository.git(&["remote", "add", "origin", "/no/such/place"]);
+    let status = repository.run(sage_git::status(&repository.workspace));
+    let status = status.unwrap();
+    assert_eq!(status.branches, ["main", "v1"]);
+    assert_eq!(status.remotes, ["origin"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_name_with_a_backslash_is_left_out_of_all_and_named_alone() {
+    let repository = Repository::with(&[("a.txt", b"one\n")]);
+    let ws = &repository.workspace;
+    repository.write("a.txt", "two\n");
+    repository.write("odd\\name.txt", "new\n");
+    assert_eq!(repository.run(mutate_all(ws, Stage)).unwrap(), 1);
+    assert!(repository.status().starts_with("M  a.txt\n??"));
+    let odd = resource("odd\\name.txt");
+    let alone = mutate_file(ws, &odd, Stage);
+    assert!(refusal(repository.run(alone)).contains("odd\\name.txt"));
 }
 
 #[test]

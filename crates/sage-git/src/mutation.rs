@@ -64,12 +64,16 @@ pub async fn mutate_file_with_process_policy(
         return crate::conflict::resolve_conflicted_file(workspace, change, action, process_policy)
             .await;
     }
-    if changes.peek().is_none() && (projected.truncated || projected.changes_overflowed) {
-        return Err(AppError::InvalidRequest(
-            "there are too many changes to find this file among them".into(),
-        ));
-    }
+    let everything = if changes.peek().is_none() && projected.changes_overflowed {
+        crate::status::all_changes(workspace).await?
+    } else {
+        Vec::new()
+    };
+    let hidden = everything
+        .iter()
+        .filter(|change| change.resource == *resource);
     let paths = changes
+        .chain(hidden)
         .map(|change| mutation_paths(workspace, change, action))
         .collect::<AppResult<Vec<_>>>()?
         .concat();
@@ -90,6 +94,15 @@ pub async fn mutate_file_with_process_policy(
     crate::ensure_success(&output)
 }
 
+pub(crate) fn is_submodule(workspace: &Workspace, change: &FileChange) -> bool {
+    change.worktree_status == "modified"
+        && workspace
+            .root()
+            .join(&change.resource.relative_path)
+            .symlink_metadata()
+            .is_ok_and(|found| found.is_dir())
+}
+
 const HAS_CONFLICT: &str = "This file has a conflict. Resolve it first.";
 
 /// Empty when the file already is as `action` would leave it, because the list that a person sees
@@ -103,7 +116,11 @@ pub(crate) fn mutation_paths(
         return Err(AppError::InvalidRequest(HAS_CONFLICT.into()));
     }
     let mut paths = vec![change.resource.relative_path.clone()];
-    if let Some(original) = &change.original_resource {
+    // The old name of a staged rename has already left the index, and `git add` refuses it.
+    let is_renamed_in_folder = matches!(change.worktree_status.as_str(), "renamed" | "copied");
+    if let Some(original) = &change.original_resource
+        && (action != GitFileMutationAction::Stage || is_renamed_in_folder)
+    {
         validate_resource_identity(workspace, original)?;
         paths.push(original.relative_path.clone());
     }
@@ -131,6 +148,12 @@ pub(crate) fn mutation_paths(
         GitFileMutationAction::Discard => {
             if change.worktree_status == "unchanged" {
                 return Ok(Vec::new());
+            }
+            if is_submodule(workspace, change) {
+                return Err(AppError::InvalidRequest(format!(
+                    "“{}” is a submodule. Check out the commit you want in its own folder.",
+                    change.resource.relative_path
+                )));
             }
             if !matches!(
                 change.worktree_status.as_str(),
@@ -199,6 +222,12 @@ pub(crate) fn validate_resource_identity(
         return Err(AppError::InvalidRequest(
             "Git mutation resource identity exceeds its bounded contract".into(),
         ));
+    }
+    if resource.relative_path.contains('\\') {
+        return Err(AppError::InvalidRequest(format!(
+            "“{}” has a “\\” in its name, which Sage can't use. Use Git itself for it.",
+            resource.relative_path
+        )));
     }
     let canonical = workspace.git_resource_identity(resource)?;
     if canonical != *resource {
