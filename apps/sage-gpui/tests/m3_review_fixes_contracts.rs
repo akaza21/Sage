@@ -627,6 +627,7 @@ fn remote_repo_event_for_other_project_does_not_loop_and_archived_draft_and_host
                 id: "rem-arch-1".into(),
                 title: "Archived Chat".into(),
                 other_chats: 0,
+                updated_at: None,
             });
         boot.project = Some(sage_domain::project::ProjectSummary {
             is_internal: false,

@@ -358,7 +358,10 @@ impl WorkbenchState {
         let (snap, new_pid) = match result {
             Ok(res) => res,
             Err(err) => {
-                self.push_toast(format!("Open folder failed: {err}"), true);
+                self.push_toast(
+                    format!("Could not open the folder: {}", err.public_message()),
+                    true,
+                );
                 return None;
             }
         };

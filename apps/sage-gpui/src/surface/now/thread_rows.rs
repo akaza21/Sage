@@ -139,6 +139,8 @@ fn thread_row(
         .child(
             div()
                 .flex_shrink_0()
+                .min_w(ui_px(28.0))
+                .text_right()
                 .text_size(ui_px(12.0))
                 .text_color(palette.text_muted)
                 .child(format_relative_age(thread.at, now_ms)),

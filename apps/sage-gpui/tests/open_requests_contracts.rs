@@ -41,7 +41,7 @@ use uuid::Uuid;
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
 const PERMISSION: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
 const LASTING: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once","allow_always"],"alwaysAllowScopes":[]}}"#;
-const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Which one?","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
+const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Answer the agent's questions","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
 
 const RESULT: &str = r#"{"kind":"text","payload":{"text":"All tests pass"}}"#;
 
@@ -260,6 +260,8 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
         ] {
             assert_eq!(open_request_attention(&list, chat), expected, "{chat}");
         }
+        let asked = s.open_requests_question_in(HostId::Local, &[&asks_question]);
+        assert_eq!(asked, Some("Which one?"), "not the agent's general words");
 
         for chat in [&other_project, &other_project, &parent] {
             s.set_done(chat, true, cx);

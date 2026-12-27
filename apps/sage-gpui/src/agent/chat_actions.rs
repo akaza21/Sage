@@ -61,7 +61,10 @@ pub(crate) fn toggle_pin_chat(state: &Entity<WorkbenchState>, pid: &str, cid: &s
                 s.flip_listed_pin(cid);
                 s.reload_bootstrap();
             }
-            Err(err) => s.push_toast(format!("Pin failed: {err}"), true),
+            Err(err) => s.push_toast(
+                format!("Could not pin the thread: {}", err.public_message()),
+                true,
+            ),
         }
         cx.notify();
     });
@@ -77,7 +80,10 @@ pub(crate) fn archive_chat_with_undo(
     state.update(cx, |s, cx| {
         let host_id = s.host_id_for_chat(cid);
         match s.runtime.archive_chat_for_host(host_id, pid, cid) {
-            Err(err) => s.push_toast(format!("Archive failed: {err}"), true),
+            Err(err) => s.push_toast(
+                format!("Could not archive the thread: {}", err.public_message()),
+                true,
+            ),
             Ok(archived) => {
                 for chat_id in &archived {
                     if s.active_chat_id.as_ref() == Some(chat_id) {
@@ -166,7 +172,10 @@ pub(crate) fn delete_archived_chat_confirmed(
                     }
                     Err(err) => {
                         s.reload_bootstrap();
-                        s.push_toast(format!("Delete failed: {err}"), true);
+                        s.push_toast(
+                            format!("Could not delete the thread: {}", err.public_message()),
+                            true,
+                        );
                     }
                 }
                 cx.notify();
@@ -197,7 +206,10 @@ pub(crate) fn remove_project_with_cleanup(
                 return;
             }
             Err(err) => {
-                s.push_toast(format!("Remove failed: {err}"), true);
+                s.push_toast(
+                    format!("Could not remove the project: {}", err.public_message()),
+                    true,
+                );
                 cx.notify();
                 return;
             }

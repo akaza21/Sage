@@ -1399,6 +1399,31 @@ fn archive_undo_restore_and_delete_take_the_whole_thread(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn the_only_thread_of_a_project_is_archived_and_brought_back(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 1);
+    for chat in [bench.chat_a.clone(), bench.chat_b.clone()] {
+        bench.rt.archive_chat(&project_id, &chat).unwrap();
+    }
+    bench.open_threads();
+    bench.click_on_thread("t-1", "surface-more");
+    bench.click("threads-menu-archive");
+    bench.press(label("cmd-2", "ctrl-2"));
+    let shown = |s: &WorkbenchState| {
+        let project = s.active_project.as_ref().map(|project| project.id.clone());
+        (project, s.active_chat_id.clone())
+    };
+    assert_eq!(bench.read(shown), (Some(project_id.clone()), None));
+
+    bench
+        .state
+        .update(bench.vcx, |s, cx| s.restore_last_archived(cx));
+    bench.chat_changed(&project_id, "t-1");
+    assert_eq!(bench.listed("t-1").1, project_id);
+}
+
+#[gpui::test]
 fn the_keyboard_reaches_the_message_box_buttons_and_the_project_list(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let here = bench.project_id.clone();

@@ -71,11 +71,21 @@ impl OpenRequests {
             label,
             summary,
             category,
+            user_input,
             ..
         } = &request.item.content
         else {
             return None;
         };
+        let asked = user_input
+            .as_deref()
+            .filter(|input| !input.is_confirmation())
+            .and_then(|input| input.questions.as_slice().first())
+            .map(|question| question.question.as_str().trim())
+            .filter(|question| !question.is_empty());
+        if asked.is_some() {
+            return asked;
+        }
         if is_file_change(*category) {
             return summary.as_str().lines().next();
         }

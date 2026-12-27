@@ -51,7 +51,7 @@ fn archive_and_restore_keep_history_across_restarts() {
 }
 
 #[test]
-fn archiving_the_open_chat_shows_the_next_then_the_previous_and_keeps_the_last() {
+fn archiving_the_open_chat_shows_the_next_then_the_previous_then_none() {
     let store = TestProject::new();
     let first = store.chat_id.clone();
     let second = store.add_chat();
@@ -63,10 +63,12 @@ fn archiving_the_open_chat_shows_the_next_then_the_previous_and_keeps_the_last()
     archive(&store, &third).unwrap();
     assert_eq!(store.snapshot().active_tab_id.as_ref(), Some(&first));
 
-    let before = store.snapshot_json();
-    let error = archive(&store, &first).unwrap_err();
-    assert!(error.to_string().contains("last attached chat"));
-    assert_eq!(store.snapshot_json(), before);
+    archive(&store, &first).unwrap();
+    let store = store.reopen();
+    let empty = store.snapshot();
+    assert_eq!((empty.tabs.len(), empty.active_tab_id), (0, None));
+    restore(&store, &first).unwrap();
+    assert_eq!(store.snapshot().active_tab_id.as_ref(), Some(&first));
 }
 
 #[test]
@@ -105,7 +107,9 @@ fn many_archived_chats_take_one_more() {
         );
     }
     archive(&store, &open).unwrap();
-    assert_eq!(store.snapshot().projects[0].rail_archived.len(), 65);
+    let archived = &store.snapshot().projects[0].rail_archived;
+    assert_eq!(archived.len(), 65);
+    assert_eq!(archived[0].id, open, "the newest is first");
 }
 
 #[test]
@@ -149,10 +153,9 @@ fn chats_of_a_project_in_the_background_change_without_opening_it() {
     let seeded = store.chat_id.clone();
     let open = store.add_project("open");
     let before = store.snapshot();
-    assert!(matches!(
-        archive(&store, &seeded),
-        Err(AppError::InvalidRequest(_))
-    ));
+    archive(&store, &seeded).unwrap();
+    assert!(store.listed(&store.id).rail_chats.is_empty());
+    restore(&store, &seeded).unwrap();
 
     let created = store
         .database

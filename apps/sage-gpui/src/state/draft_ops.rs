@@ -179,7 +179,10 @@ impl WorkbenchState {
                 self.apply_new_chat_defaults_to_chat(&created, cx);
                 self.request_composer_focus();
             }
-            Err(err) => self.push_toast(format!("New chat failed: {err}"), true),
+            Err(err) => self.push_toast(
+                format!("Could not start a chat: {}", err.public_message()),
+                true,
+            ),
         }
         cx.notify();
     }
@@ -269,7 +272,10 @@ impl WorkbenchState {
                     return;
                 }
                 Err(err) if !is_unstarted => {
-                    self.push_toast(format!("Could not attach chat to project: {err}"), true);
+                    self.push_toast(
+                        format!("Could not attach chat to project: {}", err.public_message()),
+                        true,
+                    );
                     cx.notify();
                     return;
                 }

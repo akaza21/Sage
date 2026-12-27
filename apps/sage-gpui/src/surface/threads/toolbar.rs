@@ -106,6 +106,15 @@ impl ThreadsPage {
         palette: SagePalette,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let has_hosts =
+            !self.state.read(cx).hosts.records.is_empty() || self.host != HostFilter::All;
+        let extra_menus = usize::from(self.board.shown) + usize::from(has_hosts);
+        let is_tight = layout == Layout::Narrow || (layout == Layout::Mid && extra_menus > 0);
+        let layout = if layout == Layout::Mid && extra_menus > 1 {
+            Layout::Narrow
+        } else {
+            layout
+        };
         let tabs = ThreadFilter::EACH.into_iter().zip(self.table.counts);
         let tabs = tabs.map(|(filter, count)| {
             let active = filter == self.filter;
@@ -116,8 +125,8 @@ impl ThreadsPage {
             .role(Role::Tab)
             .aria_label(format!("{}, {count}", filter.as_str()))
             .aria_selected(active)
-            .px(px(if layout == Layout::Narrow { 7.0 } else { 10.0 }))
-            .gap(px(if layout == Layout::Narrow { 5.0 } else { 7.0 }))
+            .px(px(if is_tight { 7.0 } else { 10.0 }))
+            .gap(px(if is_tight { 5.0 } else { 7.0 }))
             .font_weight(FontWeight::MEDIUM)
             .when(active, |tab| {
                 tab.bg(palette.row_selected)
@@ -153,7 +162,7 @@ impl ThreadsPage {
                 let keys = keys_of(&MarkAllDone, cx);
                 let (id, name) = ("threads-mark-all-done", format!("{MARK_ALL_DONE} ({keys})"));
                 let run = cx.listener(|this, _, _, cx| this.mark_all_done(cx));
-                if layout == Layout::Narrow {
+                if is_tight {
                     render_icon_button(id, IconName::Check, name, palette.text_secondary, palette)
                         .on_click(run)
                         .into_any_element()
@@ -204,23 +213,20 @@ impl ThreadsPage {
                     .aria_label(label);
                 opens_menu(button, PROJECTS, &self.project_button, cx)
             })
-            .when(
-                !self.state.read(cx).hosts.records.is_empty() || self.host != HostFilter::All,
-                |filters| {
-                    let name = self.table.host_filter_name(&self.host);
-                    let label = format!("Host: {name}");
-                    let icon = match self.host {
-                        HostFilter::All => AssetIcon::Network,
-                        HostFilter::Host(ref h) => host_icon_for(h),
-                    };
-                    let button = render_menu_button("threads-host", icon, name, layout, palette)
-                        .when(self.host != HostFilter::All, |button| {
-                            button.text_color(palette.text_primary)
-                        })
-                        .aria_label(label);
-                    filters.child(opens_menu(button, HOSTS, &self.host_button, cx))
-                },
-            )
+            .when(has_hosts, |filters| {
+                let name = self.table.host_filter_name(&self.host);
+                let label = format!("Host: {name}");
+                let icon = match self.host {
+                    HostFilter::All => AssetIcon::Network,
+                    HostFilter::Host(ref h) => host_icon_for(h),
+                };
+                let button = render_menu_button("threads-host", icon, name, layout, palette)
+                    .when(self.host != HostFilter::All, |button| {
+                        button.text_color(palette.text_primary)
+                    })
+                    .aria_label(label);
+                filters.child(opens_menu(button, HOSTS, &self.host_button, cx))
+            })
             .child(
                 render_icon_button(
                     "threads-collapse-all",

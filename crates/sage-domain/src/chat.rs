@@ -92,6 +92,8 @@ pub struct ArchivedChatSummary {
     pub id: String,
     pub title: String,
     pub other_chats: usize,
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 pub const MIN_SPLIT_PERCENT: u8 = 30;
