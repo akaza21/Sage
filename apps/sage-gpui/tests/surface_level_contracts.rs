@@ -335,6 +335,49 @@ fn settings_open_from_every_level_and_escape_goes_back(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn the_welcome_setup_keeps_the_keyboard_and_survives_stray_clicks(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    bench.press(label("cmd-1", "ctrl-1"));
+    let state = bench.state.clone();
+    bench.vcx.update(|w, _| w.activate_window());
+    let mut reached_continue = false;
+    for tabs in 1..=16 {
+        state.update(bench.vcx, |s, cx| s.open_onboarding(cx));
+        bench.settle();
+        for _ in 0..tabs {
+            bench.vcx.update(|w, cx| w.focus_next(cx));
+            bench.settle();
+        }
+        bench.press_enter();
+        reached_continue |= bench.shows("onboard-back");
+        let page = bench.place().1;
+        let is_own_button = page == SurfacePage::Settings;
+        assert!(
+            is_own_button || page == SurfacePage::Now,
+            "{tabs} tabs: {page:?}"
+        );
+        state.update(bench.vcx, |s, cx| {
+            s.overlay = None;
+            s.open_surface_page(SurfacePage::Now, cx);
+        });
+        bench.settle();
+    }
+    assert!(reached_continue);
+
+    state.update(bench.vcx, |s, cx| {
+        s.onboarding_completed = false;
+        s.open_onboarding(cx);
+    });
+    bench.settle();
+    bench.double_click("onboard-next");
+    let outside = gpui::point(px(20.0), px(450.0));
+    bench.vcx.simulate_click(outside, Modifiers::default());
+    bench.settle();
+    assert!(bench.shows("onboard-back") && bench.shows("onboard-next"));
+    assert!(!bench.read(|s| s.onboarding_completed));
+}
+
+#[gpui::test]
 fn every_settings_page_opens(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     bench.press(label("cmd-,", "ctrl-,"));
@@ -411,6 +454,10 @@ fn threads_lists_every_chat_and_keeps_its_place_after_agent(cx: &mut TestAppCont
     assert_eq!(listed, 120, "untouched drafts are not listed");
     assert_eq!(bench.row_top("there-1"), None);
 
+    let page = bench.vcx.debug_bounds("surface-page-threads").unwrap();
+    let empty_part = page.top_right() + gpui::point(px(-30.0), px(50.0));
+    bench.vcx.simulate_click(empty_part, Modifiers::default());
+    bench.settle();
     bench.press("/");
     bench.vcx.simulate_input("there");
     bench.settle();

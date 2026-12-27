@@ -30,6 +30,7 @@ pub(crate) struct NoteReader {
     pub(crate) project_id: String,
     pub(crate) chat_id: String,
     pub(crate) title: String,
+    pub(crate) other_project: Option<String>,
     pub(crate) agent: SharedString,
     pub(crate) mark: HarnessMark,
 }

@@ -13,7 +13,7 @@ use crate::state::citation_format::line_comment_text;
 use crate::theme::{SagePalette, harness_mark};
 
 use super::diff_render::GUTTER_PX;
-use super::diff_surface::{DiffHost, DiffSurface};
+use super::diff_surface::{DiffHost, DiffSurface, NoteReader};
 use super::line_comment::LineComment;
 
 pub(super) fn comment_gutter_btn<V: DiffHost>(
@@ -95,7 +95,8 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
     let reader = host.note_reader().cloned();
     let is_taken = host.workbench().clone().update(cx, |state, cx| {
         if let Some(reader) = reader {
-            state.push_toast(format!("Note goes to “{}”.", reader.title), false);
+            let project = in_other_project(&reader);
+            state.push_toast(format!("Note goes to “{}”{project}.", reader.title), false);
             let message = line_comment_text(&place, body);
             state.reply_to_thread(&reader.project_id, &reader.chat_id, message, cx);
         } else {
@@ -119,6 +120,11 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
     if is_taken {
         drop_comment(host, window, cx);
     }
+}
+
+fn in_other_project(reader: &NoteReader) -> String {
+    let name = reader.other_project.as_ref();
+    name.map_or_else(String::new, |name| format!(" in project {name}"))
 }
 
 fn drop_comment<V: DiffHost>(host: &mut V, window: &mut Window, cx: &mut Context<V>) {
@@ -159,7 +165,10 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
     let reader = host.note_reader();
     let hint = match reader {
         _ if lines_changed => format!("{lines} · these lines changed"),
-        Some(reader) => format!("Note for {} · {lines} · {}", reader.agent, reader.title),
+        Some(reader) => {
+            let (agent, project) = (&reader.agent, in_other_project(reader));
+            format!("Note for {agent}{project} · {lines} · {}", reader.title)
+        }
         None if V::IS_REVIEWED => format!("{lines} · review"),
         None => format!("{lines} · agent"),
     };

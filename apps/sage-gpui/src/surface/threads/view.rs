@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, prelude::FluentBuilder as _,
-    px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
 use super::super::page::threads_error;
+use super::super::page_keyboard::keep_keyboard;
 use super::super::peek::width_beside_page;
 use super::super::row_details::RowDetails;
 use super::super::row_list::ListPage as _;
@@ -197,6 +198,7 @@ impl Render for ThreadsPage {
             .relative()
             .size_full()
             .on_key_down(cx.listener(Self::on_page_key))
+            .on_mouse_down(MouseButton::Left, cx.listener(keep_keyboard))
             .on_action(cx.listener(|this, _: &MarkAllDone, _, cx| this.mark_all_done(cx)))
             .on_click(cx.listener(|this, _, window, cx| this.close_peek(window, cx)))
             .child(bounds_tracker(bounds))

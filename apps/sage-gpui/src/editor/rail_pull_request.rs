@@ -75,7 +75,7 @@ pub(super) fn render_pull_request_view(
         .min_h_0()
         .overflow_hidden()
         .child(side_bar_title("Pull Request").child(buttons))
-        .children(shown.map(|record| render_details(record, state, palette)))
+        .children(shown.map(|record| render_details(record, project, state, palette)))
         .children(notice.map(|text| notice_text(text, palette.text_muted)))
         .when(shown.is_some(), |view| {
             view.child(div().flex_1().min_h_0().child(files.clone()))
@@ -93,7 +93,12 @@ fn no_pull_request(state: &WorkbenchState) -> String {
     }
 }
 
-fn render_details(record: &PullRequestRecord, state: &WorkbenchState, palette: SagePalette) -> Div {
+fn render_details(
+    record: &PullRequestRecord,
+    project_id: Option<&str>,
+    state: &WorkbenchState,
+    palette: SagePalette,
+) -> Div {
     let title = record.title.as_deref().unwrap_or("Pull request");
     let (state_label, icon, color) = pr_state_look(record.state, &palette);
     let branches = match (&record.base_ref, &record.head_ref) {
@@ -136,7 +141,7 @@ fn render_details(record: &PullRequestRecord, state: &WorkbenchState, palette: S
             palette,
         ))
         .children(
-            written_by(record, state)
+            written_by(record, project_id, state)
                 .map(|author| detail(AssetIcon::Bot, muted, "Written by", author, palette)),
         )
 }
@@ -189,19 +194,29 @@ fn describe_checks(
     (icon, color, text.into())
 }
 
-fn written_by(record: &PullRequestRecord, state: &WorkbenchState) -> Option<SharedString> {
-    let agent = thread_that_wrote(record, state).map(|reader| reader.agent);
+fn written_by(
+    record: &PullRequestRecord,
+    project_id: Option<&str>,
+    state: &WorkbenchState,
+) -> Option<SharedString> {
+    let agent = thread_that_wrote(record, project_id, state).map(|reader| reader.agent);
     agent.or_else(|| record.author.clone().map(Into::into))
 }
 
-/// The newest thread that names the pull request, and in it the chat that does.
-fn thread_that_wrote(record: &PullRequestRecord, state: &WorkbenchState) -> Option<NoteReader> {
+fn thread_that_wrote(
+    record: &PullRequestRecord,
+    project_id: Option<&str>,
+    state: &WorkbenchState,
+) -> Option<NoteReader> {
     let names_it = |chat_id: &String| {
         let linked = state.chat_pull_requests.get(chat_id);
         linked.is_some_and(|records| records.iter().any(|it| it.url == record.url))
     };
-    let mut rows = state.thread_list().rows().iter();
-    let row = rows.find(|row| row.chat_ids.iter().any(names_it))?;
+    let is_elsewhere = |project: &str| Some(project) != project_id;
+    let rows = state.thread_list().rows().iter();
+    let row = rows
+        .filter(|row| row.chat_ids.iter().any(names_it))
+        .min_by_key(|row| is_elsewhere(&row.thread.project_id))?;
     let thread = &row.thread;
     let side_chats = row.side_chats.iter().map(|side| &side.chat_id);
     let mut chats = std::iter::once(&thread.thread_id).chain(side_chats);
@@ -211,6 +226,10 @@ fn thread_that_wrote(record: &PullRequestRecord, state: &WorkbenchState) -> Opti
         project_id: thread.project_id.clone(),
         chat_id: chat_id.clone(),
         title: state.shown_chat_title(chat_id),
+        other_project: thread
+            .project_name
+            .clone()
+            .filter(|_| is_elsewhere(&thread.project_id)),
         agent,
         mark,
     })
@@ -233,5 +252,5 @@ pub(super) fn thread_of_pull_request(
         .chain(known);
     let record = records
         .find(|record| record.number == number && record.head_ref.as_deref() == Some(branch))?;
-    thread_that_wrote(record, state)
+    thread_that_wrote(record, Some(project_id), state)
 }
