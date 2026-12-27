@@ -304,14 +304,6 @@ pub enum HostResponse {
     HostStatus(HostStatusResponse),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WireRewoundPicture {
-    pub media_type: String,
-    #[serde(with = "crate::b64_bytes")]
-    pub bytes: Vec<u8>,
-}
-
 impl PartialEq for HostResponse {
     fn eq(&self, other: &Self) -> bool {
         serde_json::to_value(self).ok() == serde_json::to_value(other).ok()

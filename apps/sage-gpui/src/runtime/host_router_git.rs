@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 
 use super::BackendRuntime;
 use super::git::ProjectWorktree;
-use super::remote_answers::{remote_unsupported, unreadable};
+use super::remote_answers::unreadable;
 
 fn map_wire_scope(scope: Option<GitDiffScope>) -> AppResult<Option<WireGitDiffScope>> {
     match scope {
@@ -26,7 +26,11 @@ fn map_wire_scope(scope: Option<GitDiffScope>) -> AppResult<Option<WireGitDiffSc
         Some(GitDiffScope::SinceBase { base, head }) => {
             Ok(Some(WireGitDiffScope::SinceBase { base, head }))
         }
-        Some(GitDiffScope::File(_)) => Err(remote_unsupported("Comparing against a local file")),
+        Some(GitDiffScope::File(path)) => {
+            let path = RemotePath::new(path.to_string_lossy());
+            let path = path.map_err(|error| AppError::InvalidRequest(error.to_string()))?;
+            Ok(Some(WireGitDiffScope::File { path }))
+        }
     }
 }
 

@@ -255,7 +255,7 @@ pub async fn ensure_remote_binary<E, F>(
 ) -> Result<BootstrappedBinary, TransportError>
 where
     E: RemoteBootstrapExecutor,
-    F: FnOnce(RemoteOsKind, RemoteArch) -> Result<Option<LocalHelper>, String> + Send + 'static,
+    F: FnOnce(RemoteOsKind, RemoteArch) -> Result<LocalHelper, String> + Send + 'static,
 {
     on_stage(BootstrapStage::CheckingBinary);
     let probe_script = remote_probe_script(version)?;
@@ -292,7 +292,7 @@ where
         if let Some(in_the_way) = probe.in_the_way {
             return Err(in_the_way.into());
         }
-        let other_build = local.ok().flatten().filter(|helper| {
+        let other_build = local.ok().filter(|helper| {
             !probe.installed_sha256.is_empty() && helper.sha256_hex != probe.installed_sha256
         });
         if let Some(helper) = other_build {
@@ -309,13 +309,7 @@ where
         stage: BootstrapStage::UploadingBinary,
         detail,
     };
-    let helper = local.map_err(refused)?.ok_or_else(|| {
-        refused(format!(
-            "this Sage has no helper for that kind of computer. Build `sage-host` for it, save it as sage-host-{}-{} in the remote-bins folder of your Sage profile, then try again",
-            os_slug(os),
-            arch_slug(arch),
-        ))
-    })?;
+    let helper = local.map_err(refused)?;
     upload(executor, version, helper, on_stage).await?;
     Ok(binary(false))
 }

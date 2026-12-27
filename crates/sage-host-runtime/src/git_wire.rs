@@ -1,5 +1,6 @@
 //! Wire `GitOpRequest` dispatch handler.
 
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -96,7 +97,7 @@ pub(crate) fn handle_git_op(
             scope,
             whole_file,
         } => {
-            let scope = scope.map(map_diff_scope);
+            let scope = diff_scope(engine, &project_id, scope)?;
             let diff = if whole_file {
                 engine.git_whole_file_diff(&project_id, &resource, scope)
             } else {
@@ -137,8 +138,9 @@ pub(crate) fn handle_git_op(
             shown,
             scope,
         } => {
+            let scope = diff_scope(engine, &project_id, scope)?;
             engine
-                .git_discard_shown_file(&project_id, &shown, scope.map(map_diff_scope))
+                .git_discard_shown_file(&project_id, &shown, scope)
                 .map_err(map_app_error)?;
             Ok(GitOpResponse::Ack)
         }
@@ -376,11 +378,25 @@ fn mutate_wire_resources(
     Ok(GitOpResponse::Count { count })
 }
 
-fn map_diff_scope(scope: WireGitDiffScope) -> GitDiffScope {
-    match scope {
+fn diff_scope(
+    engine: &LocalHostEngine,
+    project_id: &str,
+    scope: Option<WireGitDiffScope>,
+) -> Result<Option<GitDiffScope>, HostRpcError> {
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    Ok(Some(match scope {
         WireGitDiffScope::Staged => GitDiffScope::Staged,
         WireGitDiffScope::Unstaged => GitDiffScope::Unstaged,
         WireGitDiffScope::Commit { oid } => GitDiffScope::Commit(oid),
         WireGitDiffScope::SinceBase { base, head } => GitDiffScope::SinceBase { base, head },
-    }
+        WireGitDiffScope::File { path } => {
+            let path = PathBuf::from(path.as_str());
+            engine
+                .file_in_project(project_id, &path)
+                .map_err(map_app_error)?;
+            GitDiffScope::File(path)
+        }
+    }))
 }

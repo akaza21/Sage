@@ -345,7 +345,7 @@ fn bootstrap_probes_before_download_and_refuses_single_bit_sha256_tamper() {
             path: helper_file.clone(),
             sha256_hex: hex.to_owned(),
         };
-        move |_, _| Ok(Some(helper))
+        move |_, _| Ok(helper)
     };
 
     let probe_script = remote_probe_script("0.1.0").unwrap();

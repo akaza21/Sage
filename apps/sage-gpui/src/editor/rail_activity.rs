@@ -1,12 +1,14 @@
 //! The narrow bar of the Editor: one button per side bar view, Settings at the bottom.
 
+use std::path::Path;
+
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
     Role, SharedString, Stateful, div, prelude::*, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_lsp::LspActivationMode;
+use sage_lsp::{LspActivationMode, servers_for_path};
 
 use crate::file_actions::{FileMenu, MenuTarget};
 use crate::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
@@ -18,6 +20,7 @@ use crate::ui::{ContextMenuItem, Labeled as _, icon_button, words};
 
 use super::active_code::resolve_doc_target;
 use super::rail::{EditorRail, EditorRailEvent};
+use super::symbols::lsp_bridge::NO_REMOTE_LANGUAGE_TOOLS;
 use super::symbols::lsp_bridge::status_menu::{
     LspStatusMenuGlobal, LspStatusMenuOverlay, format_rss,
 };
@@ -194,8 +197,19 @@ pub(super) fn render_lsp_status_pill(
 ) -> Option<AnyElement> {
     let st = state.read(cx);
     let (pid, resource) = st.active_editor_file()?;
-    let target = resolve_doc_target(st, pid, resource)?;
     let mode = LspRuntime::mode_from_editor_settings(&st.editor_settings);
+    if st.active_host_id().is_remote() {
+        let has_tools = !servers_for_path(Path::new(&resource.relative_path)).is_empty();
+        return (has_tools && mode != LspActivationMode::Off).then(|| {
+            div()
+                .id("editor-status-lsp")
+                .px(px(6.0))
+                .labeled(NO_REMOTE_LANGUAGE_TOOLS)
+                .child(words(11.5, palette.text_muted, "No language tools"))
+                .into_any_element()
+        });
+    }
+    let target = resolve_doc_target(st, pid, resource)?;
     let entry = st
         .runtime
         .lsp()

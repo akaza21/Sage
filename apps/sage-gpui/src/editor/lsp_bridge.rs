@@ -71,6 +71,9 @@ pub(crate) struct ProblemRow {
     pub(crate) source_label: &'static str,
 }
 
+pub(crate) const NO_REMOTE_LANGUAGE_TOOLS: &str =
+    "Language tools do not work on remote projects yet.";
+
 pub(crate) fn build_problem_rows(
     st: &WorkbenchState,
     pid: Option<&str>,

@@ -25,6 +25,7 @@ pub enum WireGitDiffScope {
     Unstaged,
     Commit { oid: String },
     SinceBase { base: String, head: String },
+    File { path: RemotePath },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

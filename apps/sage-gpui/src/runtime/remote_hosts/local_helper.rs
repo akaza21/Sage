@@ -31,7 +31,7 @@ pub(super) fn find_local_helper(
     current_exe: Option<&Path>,
     os: RemoteOsKind,
     arch: RemoteArch,
-) -> Result<Option<LocalHelper>, String> {
+) -> Result<LocalHelper, String> {
     let tag = format!("{}-{}", os_slug(os), arch_slug(arch));
     let mut candidates = Vec::new();
     if let Ok(explicit) = std::env::var(format!(
@@ -41,11 +41,10 @@ pub(super) fn find_local_helper(
     )) {
         candidates.push(PathBuf::from(explicit));
     }
-    candidates.push(
-        profile_dir
-            .join("remote-bins")
-            .join(format!("sage-host-{tag}")),
-    );
+    let in_profile = profile_dir
+        .join("remote-bins")
+        .join(format!("sage-host-{tag}"));
+    candidates.push(in_profile.clone());
     if let Some(dir) = current_exe.and_then(|p| p.parent()) {
         candidates.push(dir.join(format!("sage-host-{tag}")));
         let same_target =
@@ -78,11 +77,13 @@ pub(super) fn find_local_helper(
             continue;
         }
         if let Ok(sha256_hex) = known_sha256(&path, &meta) {
-            return Ok(Some(LocalHelper { path, sha256_hex }));
+            return Ok(LocalHelper { path, sha256_hex });
         }
     }
-    if let Some(err) = oversized_note {
-        return Err(err);
-    }
-    Ok(None)
+    Err(oversized_note.unwrap_or_else(|| {
+        format!(
+            "Sage has no helper for this kind of computer yet. Build `sage-host` on a computer of the same kind, save the file here as {}, then try again",
+            in_profile.display()
+        )
+    }))
 }

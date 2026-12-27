@@ -4,7 +4,15 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use serde::{Deserialize, Serialize};
 
-use crate::rpc::{ProjectOp, WireRewoundPicture};
+use crate::rpc_project::ProjectOp;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireRewoundPicture {
+    pub media_type: String,
+    #[serde(with = "crate::b64_bytes")]
+    pub bytes: Vec<u8>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]

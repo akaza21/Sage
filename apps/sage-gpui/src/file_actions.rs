@@ -209,48 +209,35 @@ pub(crate) fn full_path(
     Some(root.join(&resource.relative_path).components().collect())
 }
 
-fn copy_remote_full_path(
+pub(crate) fn with_remote_full_path(
     state: &Entity<WorkbenchState>,
-    host_id: HostId,
-    host_os: RemoteOsKind,
     project_id: &str,
     resource: &ResourceRef,
     cx: &mut App,
+    act: impl FnOnce(String, &mut App) + 'static,
 ) {
-    let cached = match host_id {
-        HostId::Remote(iid) => {
-            state
-                .read(cx)
-                .runtime
-                .cached_remote_root_path(iid, project_id, &resource.root_id)
-        }
-        HostId::Local => None,
-    };
-    if let Some(root) = cached {
-        let formatted =
-            format_remote_resource_path(Some(root.as_str()), &resource.relative_path, host_os);
-        copy_and_toast(state, formatted, "Copied remote path", cx);
-        return;
-    }
-    let runtime = state.read(cx).runtime.clone();
-    let pid = project_id.to_owned();
-    let root_id = resource.root_id.clone();
-    let rel = resource.relative_path.clone();
-    let st = state.clone();
+    let s = state.read(cx);
+    let (host_id, host_os) = (s.active_host_id(), s.active_host_os());
+    let runtime = s.runtime.clone();
+    let (project_id, resource) = (project_id.to_owned(), resource.clone());
     cx.spawn(async move |cx| {
-        let root = runtime
-            .fetch_project_root_paths_for_host(host_id, &pid)
-            .await
-            .ok()
-            .and_then(|roots| {
-                roots
-                    .into_iter()
-                    .find(|(id, _)| *id == root_id)
-                    .map(|(_, path)| path)
-            });
-        let formatted =
-            format_remote_resource_path(root.as_ref().map(RemotePath::as_str), &rel, host_os);
-        cx.update(|cx| copy_and_toast(&st, formatted, "Copied remote path", cx));
+        let known = match host_id {
+            HostId::Remote(iid) => {
+                runtime.cached_remote_root_path(iid, &project_id, &resource.root_id)
+            }
+            HostId::Local => None,
+        };
+        let root = if known.is_some() {
+            known
+        } else {
+            let roots = runtime.fetch_project_root_paths_for_host(host_id, &project_id);
+            let roots = roots.await.unwrap_or_default();
+            let root = roots.into_iter().find(|(id, _)| *id == resource.root_id);
+            root.map(|(_, path)| path)
+        };
+        let root = root.as_ref().map(RemotePath::as_str);
+        let path = format_remote_resource_path(root, &resource.relative_path, host_os);
+        cx.update(|cx| act(path, cx));
     })
     .detach();
 }
@@ -261,13 +248,11 @@ pub(crate) fn copy_full_path(
     resource: &ResourceRef,
     cx: &mut App,
 ) {
-    let (host_id, host_os) = {
-        let s = state.read(cx);
-        (s.active_host_id(), s.active_host_os())
-    };
-    if host_id.is_remote() {
-        copy_remote_full_path(state, host_id, host_os, project_id, resource, cx);
-        return;
+    if state.read(cx).active_host_id().is_remote() {
+        let shown = state.clone();
+        return with_remote_full_path(state, project_id, resource, cx, move |path, cx| {
+            copy_and_toast(&shown, path, "Copied remote path", cx);
+        });
     }
     if let Some(path) = full_path(state, project_id, resource, cx) {
         copy_and_toast(state, path.to_string_lossy(), "Copied the path", cx);
@@ -319,7 +304,6 @@ pub(crate) fn download_remote_file(
 pub fn system_file_rows(
     state: &Entity<WorkbenchState>,
     host_id: HostId,
-    host_os: RemoteOsKind,
     project_id: &str,
     resource: &ResourceRef,
     is_dir: bool,
@@ -332,7 +316,7 @@ pub fn system_file_rows(
             "file-ctx-copy-remote-path",
             "Copy remote path",
             move |_, cx| {
-                copy_remote_full_path(&copy_state, host_id, host_os, &copy_pid, &copy_res, cx);
+                copy_full_path(&copy_state, &copy_pid, &copy_res, cx);
             },
         );
         let download_row = (!is_dir).then(|| {

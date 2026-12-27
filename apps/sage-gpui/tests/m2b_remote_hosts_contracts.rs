@@ -231,10 +231,13 @@ fn remote_hosts_settings_ui_store_and_file_actions_contract(cx: &mut TestAppCont
             relative_path: "src/lib.rs".into(),
         };
         assert_eq!(
+            system_file_rows(&state, HostId::Local, "p1", &res, false).len(),
+            2
+        );
+        assert_eq!(
             system_file_rows(
                 &state,
-                HostId::Local,
-                RemoteOsKind::Linux,
+                HostId::Remote(HostInstanceId::new()),
                 "p1",
                 &res,
                 false
@@ -246,19 +249,6 @@ fn remote_hosts_settings_ui_store_and_file_actions_contract(cx: &mut TestAppCont
             system_file_rows(
                 &state,
                 HostId::Remote(HostInstanceId::new()),
-                RemoteOsKind::Linux,
-                "p1",
-                &res,
-                false
-            )
-            .len(),
-            2
-        );
-        assert_eq!(
-            system_file_rows(
-                &state,
-                HostId::Remote(HostInstanceId::new()),
-                RemoteOsKind::Linux,
                 "p1",
                 &res,
                 true

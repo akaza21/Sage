@@ -16,7 +16,9 @@ use sage_domain::resource::ResourceRef;
 use sage_lsp::{DiagnosticCounts, canonical_uri_key, path_to_uri_in_roots};
 
 use crate::editor::rail_search_model::SearchJumpTarget;
-use crate::editor::symbols::lsp_bridge::{ProblemRow, build_problem_rows, spawn_lsp_watcher};
+use crate::editor::symbols::lsp_bridge::{
+    NO_REMOTE_LANGUAGE_TOOLS, ProblemRow, build_problem_rows, spawn_lsp_watcher,
+};
 use crate::runtime::{LspRuntime, MAX_GIT_CHANGES, ProblemScopeFilter, ProblemSeverityFilter};
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
@@ -308,7 +310,11 @@ impl Render for ProblemsPanel {
                 .p_3()
                 .text_size(ui_px(12.0))
                 .text_color(pal.text_muted)
-                .child("No problems detected.")
+                .child(if self.state.read(cx).active_host_id().is_remote() {
+                    NO_REMOTE_LANGUAGE_TOOLS
+                } else {
+                    "No problems detected."
+                })
                 .into_any_element()
         } else {
             let rows = cx.processor(move |this, range: Range<usize>, _, cx| {
