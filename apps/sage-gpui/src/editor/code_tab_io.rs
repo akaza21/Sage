@@ -172,14 +172,33 @@ impl CodeDocument {
         version: DocumentVersion,
         cx: &mut Context<Self>,
     ) {
+        self.saving = true;
+        self.disk_sync_task = None;
+        let asked_for = self.resource.clone();
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |document, cx| {
+                if document.resource != asked_for {
+                    document.forget_stored_text(asked_for, cx);
+                }
+                document.write_text(reason, rebase_overwrite, version, cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    fn write_text(
+        &mut self,
+        reason: SaveReason,
+        rebase_overwrite: bool,
+        version: DocumentVersion,
+        cx: &mut Context<Self>,
+    ) {
         let content = self.text.to_string();
         let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
         let encoding = self.next_encoding.take().unwrap_or(self.encoding);
         let revision = self.copy.next_revision();
         let saved_to = self.resource.clone();
-        self.saving = true;
-        self.disk_sync_task = None;
         self.save_task = Some(self.file_work(
             move |runtime, project_id, resource| {
                 let req = if rebase_overwrite {
@@ -236,18 +255,6 @@ impl CodeDocument {
             cx,
         ));
         cx.notify();
-    }
-
-    pub(super) fn forget_stored_text(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
-        self.copy.next_revision();
-        let (pid, runtime) = self.project_and_runtime(cx);
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(err) = runtime.discard_unsaved_text(&pid, &resource) {
-                    tracing::warn!(%err, "failed to forget the unsaved text of a moved file");
-                }
-            })
-            .detach();
     }
 
     pub(super) fn apply_save_outcome(
@@ -385,29 +392,7 @@ impl CodeDocument {
         ));
     }
 
-    pub(super) fn discard_and_close(&mut self, cx: &mut Context<Self>) {
-        self.auto_save_task = None;
-        self.copy.next_revision();
-        self.load_task = Some(self.file_work(
-            |runtime, project_id, file| runtime.discard_unsaved_text(&project_id, &file),
-            |view, discarded, cx| {
-                view.load_task = None;
-                if let Err(err) = discarded {
-                    return view.tell_not_discarded(&err, cx);
-                }
-                view.dirty = false;
-                view.sync_tab_dirty(false, cx);
-                let tab_id = view.tab_id.clone();
-                view.state.update(cx, |st, cx| {
-                    st.remember_closed_tab(&tab_id);
-                    st.close_editor_tab(&tab_id, cx);
-                });
-            },
-            cx,
-        ));
-    }
-
-    fn tell_not_discarded(&self, err: &AppError, cx: &mut Context<Self>) {
+    pub(super) fn tell_not_discarded(&self, err: &AppError, cx: &mut Context<Self>) {
         let words = format!("Discard failed: {}", err.public_message());
         toast(&self.state, words, true, cx);
     }

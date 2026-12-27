@@ -187,6 +187,7 @@ impl ExplorerState {
         } else {
             let count = rows.len();
             let draw = cx.processor(move |rail, range: Range<usize>, _, cx| {
+                let trash_name = rail.state.read(cx).trash_name();
                 let rows = rows.get(range).unwrap_or_default().iter();
                 rows.map(|row| match row {
                     ExplorerRow::Folder(name) => line_of_text(name.clone(), palette)
@@ -197,7 +198,7 @@ impl ExplorerState {
                         let is_active = active_res.as_ref() == Some(&row.entry.resource);
                         let row = rail
                             .explorer
-                            .render_tree_row(row, is_active, has_focus, palette, cx);
+                            .render_tree_row(row, is_active, has_focus, palette, trash_name, cx);
                         div()
                             .w_full()
                             .px(px(4.0))

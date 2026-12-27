@@ -143,7 +143,9 @@ impl ThreadsPage {
                 let id = SharedString::from(format!("card-status-{id}"));
                 status_label(id, status, &palette)
             }),
-            (Grouping::Project, None) => details.status.then(|| div().child("Not started")),
+            (Grouping::Project, None) => {
+                (details.status).then(|| div().child(thread.row.words_without_status()))
+            }
         };
         let show_host = details.computer && self.board.grouping != Grouping::Host;
         let dot = first.is_some() && show_host;

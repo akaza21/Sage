@@ -6,7 +6,6 @@ use gpui::Context;
 use sage_core::error::AppError;
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
-use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::ui::toast;
 
@@ -156,7 +155,8 @@ impl EditorRail {
                         [path] => path.clone(),
                         paths => format!("{} files", paths.len()),
                     };
-                    state.push_toast(format!("Moved {what} to the {TRASH_NAME}"), false);
+                    let trash = state.trash_name();
+                    state.push_toast(format!("Moved {what} to the {trash}"), false);
                 });
             },
             cx,

@@ -7,7 +7,6 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
-use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::file_icons::render_file_icon;
 use crate::shell::{CloneRepository, ShowWelcome};
@@ -205,6 +204,7 @@ impl ExplorerState {
         is_active: bool,
         has_focus: bool,
         palette: SagePalette,
+        trash_name: &str,
         cx: &mut Context<EditorRail>,
     ) -> AnyElement {
         let is_dir = row.entry.kind == "directory";
@@ -371,7 +371,7 @@ impl ExplorerState {
                     panel_icon_button(
                         id("trash"),
                         AssetIcon::Trash,
-                        format!("Move to {TRASH_NAME}"),
+                        format!("Move to {trash_name}"),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.request_trash(trashed.clone(), is_dir, cx);

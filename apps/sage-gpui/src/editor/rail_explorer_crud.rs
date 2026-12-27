@@ -9,7 +9,6 @@ use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
-use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
@@ -136,6 +135,7 @@ impl ExplorerState {
 
     pub(super) fn render_trash_question(
         &self,
+        trash: &str,
         palette: SagePalette,
         window: &mut Window,
         cx: &mut Context<EditorRail>,
@@ -154,14 +154,14 @@ impl ExplorerState {
             id: "explorer-trash-question",
             icon: Icon::new(IconName::TriangleAlert).text_color(palette.warning),
             title: format!("Are you sure you want to delete \u{201c}{path}\u{201d}?").into(),
-            detail: format!("You can restore this {kind} from the {TRASH_NAME}.").into(),
+            detail: format!("You can restore this {kind} from the {trash}.").into(),
             buttons: Vec::new(),
             focus: self.question_focus.clone(),
             palette,
         }
         .button(
             "explorer-trash-confirm",
-            format!("Move to {TRASH_NAME}"),
+            format!("Move to {trash}"),
             ButtonTone::Danger,
             move |window, cx| {
                 let _ = deleting.update(cx, |rail, cx| {
@@ -351,7 +351,8 @@ impl EditorRail {
                 rail.state.update(cx, |state, cx| {
                     state.close_resource_tabs(project, &trashed, cx);
                 });
-                let words = format!("Moved {} to the {TRASH_NAME}", trashed.relative_path);
+                let trash = rail.state.read(cx).trash_name();
+                let words = format!("Moved {} to the {trash}", trashed.relative_path);
                 toast(&rail.state, words, false, cx);
             },
             cx,

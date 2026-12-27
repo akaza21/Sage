@@ -211,6 +211,22 @@ fn a_blank_or_unusable_profile_setting_stops_sage_before_it_touches_any_folder()
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn sage_says_that_it_needs_a_display_and_ends() {
+    let dir = TestTempDir::new("sage-no-display");
+    let profile = dir.join("profile");
+    let sage = std::process::Command::new(env!("CARGO_BIN_EXE_sage-gpui"))
+        .env("SAGE_PROFILE_DIR", &profile)
+        .env("WAYLAND_DISPLAY", "")
+        .env_remove("DISPLAY")
+        .output()
+        .unwrap();
+    assert_eq!(sage.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&sage.stderr).contains("no Wayland or X11 display"));
+    assert!(!profile.exists());
+}
+
 #[test]
 fn a_new_window_always_opens_where_you_can_see_it() {
     use LaunchWindowAction::{KeepVisible, RestoreFromMinimized, ShowNormal};
