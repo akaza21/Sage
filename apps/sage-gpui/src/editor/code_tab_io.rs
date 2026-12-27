@@ -257,18 +257,6 @@ impl CodeDocument {
         cx.notify();
     }
 
-    pub(super) fn forget_stored_text(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
-        self.copy.next_revision();
-        let (pid, runtime) = self.project_and_runtime(cx);
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(err) = runtime.discard_unsaved_text(&pid, &resource) {
-                    tracing::warn!(%err, "failed to forget the unsaved text of a moved file");
-                }
-            })
-            .detach();
-    }
-
     pub(super) fn apply_save_outcome(
         &mut self,
         outcome: Result<EditorSaveResult, String>,
@@ -404,29 +392,7 @@ impl CodeDocument {
         ));
     }
 
-    pub(super) fn discard_and_close(&mut self, cx: &mut Context<Self>) {
-        self.auto_save_task = None;
-        self.copy.next_revision();
-        self.load_task = Some(self.file_work(
-            |runtime, project_id, file| runtime.discard_unsaved_text(&project_id, &file),
-            |view, discarded, cx| {
-                view.load_task = None;
-                if let Err(err) = discarded {
-                    return view.tell_not_discarded(&err, cx);
-                }
-                view.dirty = false;
-                view.sync_tab_dirty(false, cx);
-                let tab_id = view.tab_id.clone();
-                view.state.update(cx, |st, cx| {
-                    st.remember_closed_tab(&tab_id);
-                    st.close_editor_tab(&tab_id, cx);
-                });
-            },
-            cx,
-        ));
-    }
-
-    fn tell_not_discarded(&self, err: &AppError, cx: &mut Context<Self>) {
+    pub(super) fn tell_not_discarded(&self, err: &AppError, cx: &mut Context<Self>) {
         let words = format!("Discard failed: {}", err.public_message());
         toast(&self.state, words, true, cx);
     }

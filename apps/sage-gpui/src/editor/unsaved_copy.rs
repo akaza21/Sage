@@ -3,6 +3,7 @@ use std::time::Duration;
 use gpui::{AppContext as _, Context};
 use sage_core::error::AppResult;
 use sage_domain::editor::BufferSnapshotRequest;
+use sage_domain::resource::ResourceRef;
 
 use super::code_document::CodeDocument;
 use super::code_tab_bar::file_basename;
@@ -12,6 +13,40 @@ const AUTO_SAVE_STAGGER_PAUSE: Duration = Duration::from_millis(2_500);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
 impl CodeDocument {
+    pub(super) fn forget_stored_text(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        self.copy.next_revision();
+        let (pid, runtime) = self.project_and_runtime(cx);
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(err) = runtime.discard_unsaved_text(&pid, &resource) {
+                    tracing::warn!(%err, "failed to forget the unsaved text of a moved file");
+                }
+            })
+            .detach();
+    }
+
+    pub(super) fn discard_and_close(&mut self, cx: &mut Context<Self>) {
+        self.auto_save_task = None;
+        self.copy.next_revision();
+        self.load_task = Some(self.file_work(
+            |runtime, project_id, file| runtime.discard_unsaved_text(&project_id, &file),
+            |view, discarded, cx| {
+                view.load_task = None;
+                if let Err(err) = discarded {
+                    return view.tell_not_discarded(&err, cx);
+                }
+                view.dirty = false;
+                view.sync_tab_dirty(false, cx);
+                let tab_id = view.tab_id.clone();
+                view.state.update(cx, |st, cx| {
+                    st.remember_closed_tab(&tab_id);
+                    st.close_editor_tab(&tab_id, cx);
+                });
+            },
+            cx,
+        ));
+    }
+
     pub(super) fn keep_copy_soon(&mut self, cx: &mut Context<Self>) {
         if !self.dirty {
             self.forget_copy(cx);
