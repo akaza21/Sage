@@ -79,7 +79,7 @@ impl WorkbenchState {
             .projects
             .iter()
             .filter(|project| Some(&project.id) != open_id)
-            .filter(|project| !self.missing_folders.contains(&project.id))
+            .filter(|project| !self.async_refresh.missing_folders.contains(&project.id))
             .collect();
         others.sort_by_key(|project| Reverse(project.last_opened_at));
         let mut listed: HashSet<_> = self
@@ -108,8 +108,8 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
-                if state.missing_folders != missing {
-                    state.missing_folders = missing;
+                if state.async_refresh.missing_folders != missing {
+                    state.async_refresh.missing_folders = missing;
                     cx.notify();
                 }
             });
@@ -132,7 +132,7 @@ impl WorkbenchState {
                 Some(folder) => {
                     let words = format!("The folder of “{name}” is gone: {}", folder.display());
                     state.push_toast(words, true);
-                    state.missing_folders.insert(id);
+                    state.async_refresh.missing_folders.insert(id);
                     cx.notify();
                 }
                 None => state.open_project_folder(&id, cx),

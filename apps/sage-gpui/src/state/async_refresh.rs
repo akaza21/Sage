@@ -50,6 +50,7 @@ pub(super) struct AsyncRefreshState {
     pub repo_project: Option<String>,
     pub repo_generation: u64,
     pub threads: super::threads::Threads,
+    pub missing_folders: std::collections::HashSet<String>,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
     pub earlier_edits: std::collections::HashMap<String, EarlierEdits>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
