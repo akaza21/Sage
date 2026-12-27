@@ -19,8 +19,7 @@ use crate::popover::PopoverDismissRegistry;
 use crate::shell::{OpenSettings, with_keys};
 use crate::state::SurfacePage;
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::host_icon_for;
-use crate::ui::{ComputerStatus, Labeled as _, words};
+use crate::ui::{ComputerStatus, Labeled as _, host_icon_for, status_mark, words};
 
 fn page_items() -> [(SurfacePage, &'static str, Icon, &'static str); 5] {
     [
@@ -110,7 +109,7 @@ fn inbox_count(count: usize, palette: &SagePalette) -> Div {
         .line_height(ui_px(18.0))
 }
 
-fn pin_row(id: String, icon: Icon, title: &str, palette: SagePalette) -> Button {
+fn pin_row(id: String, icon: impl IntoElement, title: &str, palette: SagePalette) -> Button {
     let (id, title) = (SharedString::from(id), SharedString::from(title.to_owned()));
     let selector = id.clone();
     Button::new(id)
@@ -123,7 +122,7 @@ fn pin_row(id: String, icon: Icon, title: &str, palette: SagePalette) -> Button 
         .px(px(8.0))
         .rounded(px(8.0))
         .labeled(title.clone())
-        .child(icon.size(px(14.0)))
+        .child(icon)
         .child(
             words(12.5, palette.text_primary, title)
                 .flex_1()
@@ -247,10 +246,15 @@ impl SurfaceView {
         let threads: Vec<_> = pins
             .map(|pin| {
                 let (project_id, chat_id) = (pin.project_id.clone(), pin.id.clone());
-                let icon = pin.status.map_or_else(
-                    || Icon::new(AssetIcon::MessageSquare),
-                    |status| status.icon(&palette),
-                );
+                let icon = match pin.status {
+                    Some(status) => {
+                        let id = SharedString::from(format!("surface-rail-pin-mark-{chat_id}"));
+                        status_mark(id, status, &palette)
+                    }
+                    None => Icon::new(AssetIcon::MessageSquare)
+                        .size(px(14.0))
+                        .into_any_element(),
+                };
                 pin_row(
                     format!("surface-rail-pin-{chat_id}"),
                     icon,
@@ -275,7 +279,7 @@ impl SurfaceView {
                     .id(SharedString::from(format!("{id}-hover")))
                     .on_hover(load_app_early(&self.state, &app))
                     .child(
-                        pin_row(id, icon, &app_name(&app), palette)
+                        pin_row(id, icon.size(px(14.0)), &app_name(&app), palette)
                             .on_click(move |_, _, cx| open_app_in_agent(&state, &app, cx)),
                     )
                     .into_any_element()

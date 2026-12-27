@@ -147,7 +147,7 @@ impl GitRailState {
         let root_id = &root.root_id;
         let why = self.worktrees_error(root_id).unwrap_or_default();
         row_shell(format!("scm-worktree-retry-{root_id}").into(), 40.0, p)
-            .labeled(format!("Try again. {why}"))
+            .labeled(format!("{why}. Retry"))
             .text_color(p.danger)
             .on_click(first_click(cx.listener(|rail, _, _, cx| {
                 rail.load_worktrees(cx);

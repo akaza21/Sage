@@ -5,6 +5,7 @@ use gpui::{
     AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 
@@ -118,7 +119,7 @@ pub(super) fn render_switch_mode_row(
                     .items_center()
                     .border_b_1()
                     .border_color(palette.hairline)
-                    .child(tinted_icon(IconName::FileText, 12.5, palette.text_muted))
+                    .child(tinted_icon(AssetIcon::ListChecks, 12.5, palette.text_muted))
                     .child(
                         words(12.0, palette.text_primary, "Plan")
                             .flex_1()

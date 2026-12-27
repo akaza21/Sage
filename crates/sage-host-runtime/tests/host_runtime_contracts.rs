@@ -409,6 +409,13 @@ fn resolve_permission_idempotency_conflict_and_multi_client_visibility_contract(
     // Seed open request for stale-revision check, then decline via PermissionDecisionJournal for idempotency/conflict.
     let (owner, _intent, turn_id, req_id, perm_intent) =
         seed_session_turn_and_request(&engine, &pid, &chat_a);
+    let chats = [&chat_a, &chat_b].map(|chat| SageChatId::parse(chat).unwrap());
+    let statuses = engine.load_rail_statuses([(pid.clone(), chats.to_vec())]);
+    assert!(statuses[&chat_a].is_some());
+    assert!(
+        statuses[&chat_b].is_none(),
+        "a chat that never started has no status"
+    );
     let rev_mismatch = engine.resolve_permission_wire(
         owner.project_id.clone(),
         owner.chat_id.clone(),

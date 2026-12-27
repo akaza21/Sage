@@ -29,7 +29,7 @@ use crate::ui::Status;
 pub(super) const MAX_ROWS: usize = 200;
 const MATCHES_PER_FILE: usize = 4;
 
-pub(super) type Rails = HashMap<String, ChatRailStatusViewModel>;
+pub(super) type Rails = HashMap<String, Option<ChatRailStatusViewModel>>;
 
 #[derive(Clone, Default)]
 pub(super) struct Entry {
