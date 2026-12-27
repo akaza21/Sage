@@ -114,7 +114,7 @@ fn create_project_with_intent(
             transaction.value("SELECT COUNT(*) FROM projects WHERE kind='user'", [])?;
         if count >= MAX_PROJECTS {
             return Err(AppError::ResourceLimit(format!(
-                "project registry reached its {MAX_PROJECTS}-project limit"
+                "Sage can hold {MAX_PROJECTS} projects. Remove one you no longer need, then try again."
             )));
         }
         sage_acp_store::insert_project_row(transaction, &project_id, name, now)?;

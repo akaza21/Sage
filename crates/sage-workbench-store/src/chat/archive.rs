@@ -66,11 +66,6 @@ impl ChatArchiveStore for Database {
                 if !chats.iter().all(|chat| attached.contains(&chat.chat_id)) {
                     return refuse("Chat is not attached to the active Project");
                 }
-                if attached.len() <= chats.len()
-                    && !crate::private_chat::is_internal(transaction, project)?
-                {
-                    return refuse("the last attached chat cannot be archived");
-                }
                 let mut next_layout = request.current_layout.clone();
                 for chat in &chats {
                     next_layout = delete::archived_layout(&next_layout, &chat.chat_id)?;
@@ -241,13 +236,6 @@ fn archive_foreign_chat(
     project_id: &str,
     chat_id: &str,
 ) -> AppResult<()> {
-    let attached: i64 = transaction.value(
-        "SELECT COUNT(*) FROM chat_tabs WHERE project_id=?1",
-        [project_id],
-    )?;
-    if attached <= 1 && !crate::private_chat::is_internal(transaction, project_id)? {
-        return refuse("the last attached chat cannot be archived");
-    }
     let tab_id: Option<String> = transaction.maybe(
         "SELECT tab_id FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
         params![project_id, chat_id],

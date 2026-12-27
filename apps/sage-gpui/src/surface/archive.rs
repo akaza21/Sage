@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString, Styled as _,
@@ -35,6 +37,7 @@ struct ArchivedChat {
     delete_label: SharedString,
     id: String,
     title: SharedString,
+    updated_at: Option<i64>,
 }
 
 impl ArchivePage {
@@ -98,10 +101,12 @@ impl ArchivePage {
                         delete_label: confirm_delete_label(chat.other_chats).into(),
                         id: chat.id.clone(),
                         title: title.into(),
+                        updated_at: chat.updated_at,
                     });
                 }
             }
         }
+        self.chats.sort_by_key(|chat| Reverse(chat.updated_at));
         let keys: Vec<_> = self.chats.iter().map(|chat| chat.id.clone()).collect();
         self.set_rows(keys.into_iter().map(|key| (Some(key), ROW_PX)), cx);
     }
