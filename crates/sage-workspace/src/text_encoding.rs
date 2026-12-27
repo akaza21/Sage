@@ -148,12 +148,12 @@ fn windows_1252_byte(character: char) -> Option<u8> {
 fn reject_binary(bytes: &[u8]) -> AppResult<()> {
     if bytes.iter().take(BINARY_SNIFF_BYTES).any(|byte| *byte == 0) {
         return Err(AppError::InvalidRequest(
-            "binary files cannot be opened in the editor".into(),
+            "Binary files cannot be opened in the editor.".into(),
         ));
     }
     Ok(())
 }
 
 fn unreadable() -> AppError {
-    AppError::InvalidRequest("file is not valid UTF-8 or other text Sage can read".into())
+    AppError::InvalidRequest("This file is not UTF-8 or other text that Sage can read.".into())
 }

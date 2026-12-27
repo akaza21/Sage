@@ -38,6 +38,7 @@ impl CodeDocument {
             && !self.confirm_revert
             && !self.asked_to_close
             && self.conflict.is_none()
+            && self.unreadable.is_none()
             && self
                 .doc_base
                 .as_ref()

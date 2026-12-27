@@ -736,6 +736,7 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
         read_active_editor_text(vcx) == "a cat, a cat\n"
     });
     click(&mut vcx, "code-replace-all");
+    assert!(vcx.debug_bounds("code-tab-cursor-2-1").is_some());
     assert_eq!(read_active_editor_text(&mut vcx), "a , a \n");
     vcx.simulate_keystrokes("secondary-z");
     assert_eq!(read_active_editor_text(&mut vcx), "a cat, a cat\n");
@@ -1872,6 +1873,40 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
         Some("message"),
         "the keyboard stays there"
     );
+}
+
+#[gpui::test]
+fn a_file_that_turns_binary_says_so_until_it_is_text_again(cx: &mut TestAppContext) {
+    let (_base, repo, _, _, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "unreadable", &[("notes.txt", "one\n")]);
+    let file = resource(&root_id, "notes.txt");
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    focus_code_editor(&mut vcx);
+    let write = |vcx: &mut VisualTestContext, bytes: &[u8]| {
+        fs::write(repo.join("notes.txt"), bytes).unwrap();
+        state.update(vcx, |s, cx| {
+            s.git_revision = s.git_revision.wrapping_add(1);
+            cx.notify();
+        });
+        let_disk_work_end(vcx);
+    };
+    let says_so = |vcx: &mut VisualTestContext| vcx.debug_bounds("code-save-as").is_some();
+    write(&mut vcx, b"a\0b");
+    assert!(says_so(&mut vcx), "with the text of the file");
+    write(&mut vcx, b"one\n");
+    assert!(!says_so(&mut vcx));
+
+    vcx.simulate_keystrokes("secondary-home x");
+    write(&mut vcx, b"a\0bc");
+    assert!(says_so(&mut vcx), "with unsaved text");
+    vcx.simulate_keystrokes("secondary-z");
+    let_disk_work_end(&mut vcx);
+    assert!(!tab_is_dirty(&state, &mut vcx, "notes.txt"));
+    assert!(says_so(&mut vcx), "after undo");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\n");
+    write(&mut vcx, b"two\n");
+    assert!(!says_so(&mut vcx));
+    assert_eq!(read_active_editor_text(&mut vcx), "two\n");
 }
 
 #[gpui::test]

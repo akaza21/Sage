@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{App, Context, Entity, Focusable as _, Task, Window};
+use gpui::{App, ClipboardItem, Context, Entity, Focusable as _, Task, Window};
 use gpui_component::Rope;
 use gpui_component::input::{
     EditorState, Position, RangeDecoration, RangeDecorationStyle, RopeExt as _,
@@ -174,6 +174,18 @@ impl CodeTabView {
         }
     }
 
+    pub(super) fn copy_unbroken(&self, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let range = editor.selected_range();
+        if let Some(locked) = &self.document.read(cx).display_override
+            && !range.is_empty()
+        {
+            let text = locked.original_text(editor.text(), range);
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.stop_propagation();
+        }
+    }
+
     pub(super) fn edit_long_lines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let line = self.last_cursor.0;
         self.in_document(cx, CodeDocument::edit_long_lines);
@@ -222,12 +234,12 @@ impl CodeTabView {
         }
         let pos = shown.cursor_position();
         self.place.caret = caret;
+        self.mark_around_cursor_soon(cx);
         let next = self.line_and_column(pos.line as usize, pos.character as usize, cx);
         if next == self.last_cursor {
             return;
         }
         self.last_cursor = next;
-        self.mark_around_cursor_soon(cx);
         self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
     }

@@ -37,6 +37,7 @@ mod file_menu;
 mod file_options;
 mod frame;
 pub mod git_rules;
+mod image_size;
 pub mod image_tab;
 pub(crate) mod line_comment;
 mod live_views;

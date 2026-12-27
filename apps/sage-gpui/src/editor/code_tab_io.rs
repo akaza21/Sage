@@ -107,6 +107,7 @@ impl CodeDocument {
         self.last_doc_rev = self.doc_revision;
         self.copy.loaded(self.doc_revision, document.dirty);
         self.dirty = document.dirty;
+        self.unreadable = None;
         self.replace_text(text, cx);
         self.sync_tab_dirty(self.dirty, cx);
     }
@@ -278,6 +279,7 @@ impl CodeDocument {
             }
             Ok(saved) => {
                 self.is_deleted = false;
+                self.unreadable = None;
                 self.last_disk_stat = None;
                 let saved_text = SharedString::from(saved.document.buffer.content);
                 if saved_edit_seq == self.edit_seq && !rope_eq_str(&self.text, &saved_text) {

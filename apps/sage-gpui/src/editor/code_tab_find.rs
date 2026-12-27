@@ -4,17 +4,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Focusable as _, Subscription, Task, Window, prelude::*};
-use gpui_component::RopeExt as _;
 use gpui_component::input::{
     EditorState, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle,
 };
+use gpui_component::{Rope, RopeExt as _};
 use sage_core::error::AppError;
 use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
 use crate::state::WorkbenchState;
 
 use super::code_tab::CodeTabView;
+use super::code_tab_follow::keep_place_rope;
 use super::rail_search_model::{find_in_rope, replace_all_in_rope};
 
 pub(super) const MAX_FIND_MATCHES: usize = 5_000;
@@ -252,9 +253,10 @@ impl FindWidget {
                                 && (this.content_revision, editor.text().len())
                                     == (before_rev, before_len)
                             {
-                                let scroll = editor.scroll_offset();
-                                editor.replace_all(replaced.content, window, cx);
-                                editor.set_scroll_offset(scroll, cx);
+                                let next = Rope::from(replaced.content.as_str());
+                                keep_place_rope(editor, &next, cx, |editor, _, cx| {
+                                    editor.replace_all(replaced.content, window, cx);
+                                });
                             }
                         });
                         this.search(Duration::ZERO, false, cx);

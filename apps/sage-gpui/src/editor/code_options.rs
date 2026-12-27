@@ -203,6 +203,19 @@ impl LockedText {
             .sum();
         (line, before + column + 1)
     }
+
+    pub(super) fn original_text(&self, rows: &Rope, range: Range<usize>) -> String {
+        let first = rows.offset_to_point(range.start).row;
+        let shown = rows.slice(range).to_string();
+        let mut original = String::with_capacity(shown.len());
+        for (row, text) in (first..).zip(shown.split('\n')) {
+            if row > first && self.line_starting_at(row).is_some() {
+                original.push('\n');
+            }
+            original.push_str(text);
+        }
+        original
+    }
 }
 
 pub(super) fn inspect_and_chunk_display(content: &str) -> (LargeFileProfile, Option<LockedText>) {
@@ -306,5 +319,6 @@ pub(super) struct DiskSyncOutcome {
     pub(super) large_file: Option<LargeFileProfile>,
     pub(super) display_override: Option<LockedText>,
     pub(super) is_deleted: bool,
+    pub(super) unreadable: Option<String>,
     pub(super) diff: Option<FileDiff>,
 }

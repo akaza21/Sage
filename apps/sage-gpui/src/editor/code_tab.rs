@@ -338,6 +338,7 @@ impl CodeTabActions for CodeTabView {
             C::Close => cx.propagate(),
             C::StepChange(fwd) => self.step_change(fwd, w, cx),
             C::MoveCursor => self.show_cursor_before(&(), w, cx),
+            C::Copy => self.copy_unbroken(cx),
             C::History(op) => self.handle_history_action(op, w, cx),
         }
     }
