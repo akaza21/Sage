@@ -1,6 +1,6 @@
 //! Workspace RPC dispatch and `StagePromptAttachment` bounded staging registry.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use sage_core::error::AppResult;
@@ -16,27 +16,8 @@ use sage_workspace::search::{SearchControl, WorkspaceSearchOptions};
 
 use crate::engine_dto_types::FileQuery;
 use crate::git_wire_repository::{read, sent};
+use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
-
-pub(crate) fn expand_remote_path(raw: &str) -> Result<PathBuf, HostRpcError> {
-    let trimmed = raw.trim();
-    if trimmed == "~" {
-        std::env::home_dir().ok_or_else(|| HostRpcError::NotFound {
-            message: "Could not determine the home folder on the remote computer.".into(),
-        })
-    } else if let Some(rest) = trimmed
-        .strip_prefix("~/")
-        .or_else(|| trimmed.strip_prefix("~\\"))
-    {
-        Ok(std::env::home_dir()
-            .ok_or_else(|| HostRpcError::NotFound {
-                message: "Could not determine the home folder on the remote computer.".into(),
-            })?
-            .join(rest))
-    } else {
-        Ok(PathBuf::from(trimmed))
-    }
-}
 
 fn answer<T: serde::Serialize>(result: AppResult<T>) -> Result<WorkspaceOpResponse, HostRpcError> {
     sent(result).map(|json| WorkspaceOpResponse::Value { json })
@@ -102,11 +83,7 @@ impl LocalHostEngine {
                 project_id,
                 resource,
                 is_directory,
-            } => {
-                self.trash_workspace_resource(&project_id, &resource, is_directory)
-                    .map_err(map_app_error)?;
-                Ok(WorkspaceOpResponse::Ack)
-            }
+            } => answer(self.trash_if_there(&project_id, &resource, is_directory)),
             WorkspaceOpRequest::ReadText {
                 project_id,
                 resource,
@@ -205,6 +182,7 @@ impl LocalHostEngine {
                 resource,
                 matches,
                 fingerprint,
+                undo_room,
             } => {
                 let spec: ReplaceSpec = read(spec)?;
                 let replaced = matches.into_iter();
@@ -213,7 +191,13 @@ impl LocalHostEngine {
                     replaced: replaced.map(|(line, at, yes)| ((line, at), yes)).collect(),
                 };
                 let files = vec![(shown, fingerprint)];
-                answer(self.replace_in_files(&project_id, &spec, files, &AtomicBool::new(false)))
+                answer(self.replace_in_files(
+                    &project_id,
+                    &spec,
+                    files,
+                    undo_room,
+                    &AtomicBool::new(false),
+                ))
             }
             WorkspaceOpRequest::UndoReplace { project_id, file } => {
                 let skipped = self.undo_replace(&project_id, vec![read(file)?]);

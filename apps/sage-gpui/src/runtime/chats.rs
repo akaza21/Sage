@@ -9,16 +9,16 @@ use sage_acp_protocol::contract::SageChatId;
 use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput, CreateArtifactInput,
 };
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::chat::{PinChatRequest, RenameChatRequest};
 use sage_domain::project::BootstrapSnapshot;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
-use sage_host_protocol::rpc::{ArtifactOpRequest, HostRequest};
+use sage_host_protocol::rpc::{ArtifactOpRequest, HostRequest, HostResponse};
 use sage_ui_model::ChatRailStatusViewModel;
 use sage_workbench_store::{
-    CustomAcpAgentDraft, EditorBufferStore as _, HarnessOverride, ProjectRegistryStore as _,
-    SavedEditorTabs,
+    CleanupOutcome, CustomAcpAgentDraft, EditorBufferStore as _, HarnessOverride,
+    ProjectRegistryStore as _, SavedEditorTabs,
 };
 
 use super::host_router_workspace::remote_unsupported;
@@ -104,6 +104,28 @@ impl BackendRuntime {
 
     pub fn ensure_chat_pinned(&self, project_id: &str, chat_id: &str) -> AppResult<bool> {
         self.ensure_chat_pinned_for_host(self.host_for_project(project_id), project_id, chat_id)
+    }
+
+    pub fn remove_project(&self, project_id: &str) -> AppResult<CleanupOutcome> {
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let op = HostRequest::RemoveProject {
+                project_id: project_id.to_owned(),
+            };
+            return match self.call_host_blocking(host, op)? {
+                HostResponse::ProjectRemoved {
+                    deleted_chat_ids,
+                    refusal,
+                } => Ok(CleanupOutcome {
+                    deleted: deleted_chat_ids,
+                    refusal: refusal.map(AppError::InvalidRequest),
+                }),
+                _ => Err(AppError::InvalidRequest(
+                    "unexpected RemoveProject response".into(),
+                )),
+            };
+        }
+        self.inner.engine.remove_project(project_id)
     }
 
     pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {

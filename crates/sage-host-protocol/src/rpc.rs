@@ -263,6 +263,10 @@ pub enum HostResponse {
     ChatIds {
         chat_ids: Vec<String>,
     },
+    ProjectRemoved {
+        deleted_chat_ids: Vec<String>,
+        refusal: Option<String>,
+    },
     TurnDispatched {
         client_intent_id: ClientIntentId,
         already_recorded: bool,

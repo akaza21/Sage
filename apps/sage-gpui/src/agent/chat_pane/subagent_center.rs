@@ -9,21 +9,24 @@ use sage_ui_model::SubagentOrigin;
 use super::subagent_row::open_as_chat_button;
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{outlined_button, picks, subagent_status_label, words};
+use crate::ui::{ComputerStatus, outlined_button, picks, subagent_status_label, words};
 
-fn subagent_facts(view: &SubagentTranscriptView, state: &WorkbenchState) -> Vec<String> {
+fn subagent_facts(
+    view: &SubagentTranscriptView,
+    state: &WorkbenchState,
+    palette: &SagePalette,
+) -> Vec<String> {
     let host_id = state.active_host_id();
-    let host_label = if state.is_host_connected(&host_id) {
-        state.host_display_name(&host_id)
-    } else {
-        format!("{} (offline)", state.host_display_name(&host_id))
-    };
     let detail = if view.stalled && view.ui_state.is_active() {
         Some("No output for 2m")
     } else {
         view.state_reason.as_deref()
     };
-    let mut out = vec![host_label, "Read only".to_owned()];
+    let mut out = vec![state.host_display_name(&host_id)];
+    if !state.is_host_connected(&host_id) {
+        out.push(ComputerStatus::of_host(state, &host_id, palette).words);
+    }
+    out.push("Read only".to_owned());
     if let Some(model) = view.identity.model_display_name.as_deref() {
         out.push(model.to_owned());
     }
@@ -39,7 +42,7 @@ pub(super) fn subagent_tab_header(
     palette: &SagePalette,
     cx: &App,
 ) -> AnyElement {
-    let facts = subagent_facts(view, state.read(cx));
+    let facts = subagent_facts(view, state.read(cx), palette);
     let status_id = SharedString::from(format!("subagent-tab-status-{}", view.child_thread_id));
     h_flex()
         .debug_selector(|| "subagent-tab-header".into())
@@ -72,7 +75,7 @@ pub(super) fn subagent_heading(
     if let Some(p) = project {
         facts.push(p.name.clone());
     }
-    facts.extend(subagent_facts(view, s));
+    facts.extend(subagent_facts(view, s, palette));
     let status_id = SharedString::from(format!("subagent-status-{}", view.child_thread_id));
     v_flex()
         .debug_selector(|| "subagent-heading".into())

@@ -383,6 +383,11 @@ impl BackendRuntime {
             .git_resolve_conflict(project_id, file, action, confirmed)
     }
 
+    pub(crate) fn is_resource_gone(&self, project_id: &str, resource: &ResourceRef) -> bool {
+        self.host_for_project(project_id).is_remote()
+            || self.inner.engine.is_resource_gone(project_id, resource)
+    }
+
     pub fn trash_workspace_resource(
         &self,
         project_id: &str,

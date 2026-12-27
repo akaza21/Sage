@@ -201,7 +201,7 @@ impl ChatPane {
         {
             return;
         }
-        if self.state.read(cx).overlay.is_some() || self.find_is_shown(cx) {
+        if self.state.read(cx).is_covered() || self.find_is_shown(cx) {
             return;
         }
         cx.stop_propagation();

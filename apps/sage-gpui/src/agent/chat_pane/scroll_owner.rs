@@ -354,7 +354,7 @@ impl ChatPane {
             || held.alt
             || held.platform
             || self.selection.composer.is_some()
-            || self.state.read(cx).overlay.is_some()
+            || self.state.read(cx).is_covered()
         {
             return false;
         }

@@ -300,6 +300,7 @@ fn quick_a_b_a_project_switch_and_resync_land_on_latest_choice(cx: &mut TestAppC
     rt.archive_chat(&pa.id, &archived_cid).unwrap();
     run_chk(&st, &rt, &mut vcx, &pb.id, true, |s, cx| {
         s.undo_archive = Some(sage_gpui::state::ArchivedUndo {
+            host_id: sage_host_protocol::id::HostId::Local,
             project_id: pa.id.clone(),
             chat_id: archived_cid.clone(),
             title: "Restored chat".into(),

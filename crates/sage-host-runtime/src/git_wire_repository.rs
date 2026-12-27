@@ -1,11 +1,10 @@
-use std::path::Path;
-
 use sage_core::error::AppResult;
 use sage_host_protocol::rpc::{GitOpResponse, HostRpcError, RepositoryOp};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 fn invalid(error: impl std::fmt::Display) -> HostRpcError {
@@ -68,7 +67,8 @@ pub(crate) fn handle_repository_op(
             answer(engine.git_undo_last_commit(project, root, &shown_sha))
         }
         RepositoryOp::AddWorktree { branch, folder } => {
-            answer(engine.git_add_worktree(project, root, &branch, &folder))
+            let folder = expand_remote_path(&folder)?;
+            answer(engine.git_add_worktree(project, root, &branch, &folder.to_string_lossy()))
         }
         RepositoryOp::CheckWorktreeIsFree { shown, users } => {
             answer(engine.refuse_worktree_in_use(&read(shown)?, &read(users)?))
@@ -80,7 +80,7 @@ pub(crate) fn handle_repository_op(
             answer(engine.git_remove_worktree(project, root, &read(shown)?, &read(users)?))
         }
         RepositoryOp::RemoveEmptyFolder { folder } => {
-            answer(Ok(engine.remove_empty_folder(Path::new(&folder))))
+            answer(Ok(engine.remove_empty_folder(&expand_remote_path(&folder)?)))
         }
     }
 }

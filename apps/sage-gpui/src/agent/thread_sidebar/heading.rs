@@ -4,7 +4,6 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ThreadSidebar;
 use crate::popover::{
@@ -12,7 +11,9 @@ use crate::popover::{
 };
 use crate::surface::{MENU_W, PageMenu, thread_menu};
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{KeyboardStop as _, menu_width, quiet_button, status_label, unread_dot, words};
+use crate::ui::{
+    KeyboardStop as _, host_icon_for, menu_width, quiet_button, status_label, unread_dot, words,
+};
 
 fn menu_id(chat_id: &str) -> String {
     format!("thread-sidebar-menu-{chat_id}")
@@ -177,23 +178,11 @@ impl ThreadSidebar {
                     .child("·")
                     .when(show_host, |row| {
                         row.child(
-                            Icon::new(if self.shown.host_id.is_local() {
-                                AssetIcon::Laptop
-                            } else {
-                                AssetIcon::Cpu
-                            })
-                            .size(px(12.0))
-                            .flex_shrink_0(),
+                            Icon::new(host_icon_for(&self.shown.host_id))
+                                .size(px(12.0))
+                                .flex_shrink_0(),
                         )
-                        .child(
-                            div().size(px(5.0)).rounded(px(2.5)).flex_shrink_0().bg(
-                                if self.shown.host_connected {
-                                    palette.success
-                                } else {
-                                    palette.text_dim
-                                },
-                            ),
-                        )
+                        .child(self.shown.connection.mark("open-thread-computer"))
                     })
                     .child(
                         div()

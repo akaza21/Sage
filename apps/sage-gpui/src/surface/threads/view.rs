@@ -21,9 +21,9 @@ use super::table::{HOST_HEADER_PX, Item, THREAD_ROW_PX};
 use crate::loading::render_delayed_loading_box;
 use crate::popover::bounds_tracker;
 use crate::shell::MarkAllDone;
-use crate::surface::host_popover::host_icon_for;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::ComputerStatus;
+use crate::ui::host_icon_for;
 use crate::ui::{action_button, words};
 
 impl ThreadsPage {

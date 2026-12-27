@@ -11,44 +11,42 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 use sage_host_protocol::id::HostId;
-
-pub(super) fn render_header_host_chip(
-    host_id: HostId,
-    host_connected: bool,
-    computer: SharedString,
-    palette: &SagePalette,
-) -> AnyElement {
-    let dot = if host_connected {
-        palette.success
-    } else {
-        palette.text_dim
-    };
-    let host_icon = if host_id.is_local() {
-        AssetIcon::Laptop
-    } else {
-        AssetIcon::Cpu
-    };
-    h_flex()
-        .flex_shrink_0()
-        .max_w(px(160.0))
-        .gap(px(5.0))
-        .items_center()
-        .text_size(ui_px(12.0))
-        .text_color(palette.text_muted)
-        .child(Icon::new(host_icon).size(px(12.0)).flex_shrink_0())
-        .child(div().size(px(5.0)).rounded(px(2.5)).flex_shrink_0().bg(dot))
-        .child(div().min_w_0().truncate().child(computer))
-        .into_any_element()
-}
 
 use crate::popover::{
     PopoverDismissRegistry, popover_menu_row_shell, popover_surface, render_anchored_popover,
 };
 use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{Labeled as _, Named as _, tinted_icon, words};
+use crate::ui::{ComputerStatus, Labeled as _, Named as _, host_icon_for, tinted_icon, words};
+
+pub(super) fn render_header_host_chip(
+    slot_tag: &str,
+    host_id: &HostId,
+    state: &WorkbenchState,
+    palette: &SagePalette,
+) -> AnyElement {
+    let status = ComputerStatus::of_host(state, host_id, palette);
+    let computer = SharedString::from(state.host_display_name(host_id));
+    let id = SharedString::from(format!("hdr-computer-{slot_tag}"));
+    h_flex()
+        .id(SharedString::from(format!("hdr-host-{slot_tag}")))
+        .labeled(format!("{computer} · {}", status.words))
+        .flex_shrink_0()
+        .max_w(px(160.0))
+        .gap(px(5.0))
+        .items_center()
+        .text_size(ui_px(12.0))
+        .text_color(palette.text_muted)
+        .child(
+            Icon::new(host_icon_for(host_id))
+                .size(px(12.0))
+                .flex_shrink_0(),
+        )
+        .child(status.mark(id))
+        .child(div().min_w_0().truncate().child(computer))
+        .into_any_element()
+}
 
 pub const MAX_INLINE_SUBAGENT_CRUMBS: usize = 3;
 

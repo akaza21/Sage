@@ -21,7 +21,9 @@ use crate::popover::{
 };
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{ComputerStatus, SavedComputer, saved_computers};
+use crate::ui::{
+    ComputerStatus, REMOTE_COMPUTER_ICON, SavedComputer, host_icon_for, saved_computers,
+};
 
 pub(in crate::surface) fn render_now_host_pill<V: 'static>(
     state: &Entity<WorkbenchState>,
@@ -145,13 +147,6 @@ fn render_host_popover_at<V: 'static>(
     render_anchored_popover(pop_id, anchor, card, close, cx)
 }
 
-pub(in crate::surface) const fn host_icon_for(host_id: &HostId) -> AssetIcon {
-    match host_id {
-        HostId::Local => AssetIcon::Laptop,
-        HostId::Remote(_) => AssetIcon::Cpu,
-    }
-}
-
 pub(in crate::surface) fn render_host_switcher_card(
     id_prefix: &'static str,
     state: &Entity<WorkbenchState>,
@@ -179,7 +174,7 @@ pub(in crate::surface) fn render_host_switcher_card(
     card = card.child(
         host_row(
             format!("{id_prefix}-local"),
-            AssetIcon::Laptop,
+            host_icon_for(&HostId::Local),
             &this_computer,
             local_name,
             this_computer.words.clone(),
@@ -215,7 +210,7 @@ pub(in crate::surface) fn render_host_switcher_card(
             card = card.child(
                 host_row(
                     format!("{id_prefix}-{saved_id}"),
-                    AssetIcon::Cpu,
+                    REMOTE_COMPUTER_ICON,
                     &status,
                     name,
                     detail,

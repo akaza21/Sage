@@ -60,7 +60,7 @@ impl WorkbenchView {
 
     pub(super) fn usual_place(&self, cx: &App) -> Option<FocusHandle> {
         let state = self.state.read(cx);
-        if state.overlay.is_some() || state.lightbox.is_some() || state.chat_find_open {
+        if state.is_covered() || state.chat_find_open {
             return None;
         }
         let in_surface = || self.surface_view.read(cx).composer_focus(cx);
@@ -129,7 +129,7 @@ impl WorkbenchView {
     pub(super) fn give_keyboard_to_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.defer_in(window, |this, window, cx| {
             let state = this.state.read(cx);
-            let is_covered = state.overlay.is_some() || state.lightbox.is_some();
+            let is_covered = state.is_covered();
             if state.window_mode == Editor && !is_covered && this.focus_handle.is_focused(window) {
                 this.state.update(cx, |state, cx| {
                     state.ask_editor_focus();

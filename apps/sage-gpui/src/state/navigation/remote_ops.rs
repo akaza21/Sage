@@ -230,11 +230,11 @@ impl WorkbenchState {
 
     pub(in crate::state) fn spawn_remote_restore_archived(
         &self,
-        host_id: HostId,
         undo: ArchivedUndo,
         cx: &mut Context<Self>,
     ) {
         let rt = self.runtime.clone();
+        let host_id = undo.host_id;
         cx.spawn(async move |this, cx| {
             let res = rt
                 .restore_chat_on_host(host_id, &undo.project_id, &undo.chat_id)
@@ -242,12 +242,12 @@ impl WorkbenchState {
             let _ = this.update(cx, |s, cx| {
                 match res {
                     Ok(()) => {
-                        if let HostId::Remote(iid) = host_id {
-                            s.spawn_remote_resync(iid, cx);
-                        }
+                        s.reread_threads(host_id, cx);
                         s.push_toast(format!("Restored {}", undo.title), false);
                     }
-                    Err(err) => s.push_toast(format!("Restore failed: {err}"), true),
+                    Err(err) => {
+                        s.push_toast(format!("Restore failed. {}", err.public_message()), true)
+                    }
                 }
                 cx.notify();
             });

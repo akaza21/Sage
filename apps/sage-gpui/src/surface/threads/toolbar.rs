@@ -16,8 +16,8 @@ use super::menus::{GROUPING, HOSTS, MARK_ALL_DONE, ORDER, PROJECTS};
 use super::order::order_label;
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
-use crate::surface::host_popover::host_icon_for;
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::host_icon_for;
 use crate::ui::{
     KeyboardStop as _, Labeled as _, Named as _, ReadAsDisabled as _, action_button, icon_button,
     segmented_bar, tinted_icon, words,

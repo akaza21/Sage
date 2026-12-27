@@ -12,8 +12,8 @@ use super::details::SubagentLine;
 use super::rows::{RowLook, age_cell, branch_line, row_shell, update_cell};
 use super::table::SUBAGENT_ROW_PX;
 use crate::state::SubagentTranscriptRequest;
-use crate::surface::host_popover::host_icon_for;
 use crate::theme::ui_px;
+use crate::ui::host_icon_for;
 use crate::ui::{status_label, tinted_icon, words};
 
 pub(super) fn open_thread_subagent(

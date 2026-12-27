@@ -347,14 +347,30 @@ impl WorkbenchState {
             self.sync_active_selection_fields();
         }
         if let Some(priv_pid) = old_private_pid {
-            let _ = self
-                .runtime
-                .archive_chat_for_host(self.active_host_id(), priv_pid, old_cid);
+            self.archive_left_draft(priv_pid, old_cid, cx);
             self.purge_chat_ephemeral_state(old_cid, cx);
             self.reload_bootstrap_selecting(Some(new_cid));
         }
         self.refresh_repo_state(target_project_id, RefreshReason::ProjectActivated);
         cx.notify();
+    }
+
+    fn archive_left_draft(&self, project_id: &str, chat_id: &str, cx: &mut Context<Self>) {
+        let (runtime, host_id) = (self.runtime.clone(), self.active_host_id());
+        if host_id.is_local() {
+            let _ = runtime.archive_chat(project_id, chat_id);
+            return;
+        }
+        let (project_id, chat_id) = (project_id.to_owned(), chat_id.to_owned());
+        cx.spawn(async move |this, cx| {
+            let archived = runtime
+                .archive_chat_on_host(host_id, &project_id, &chat_id)
+                .await;
+            if archived.is_ok() {
+                let _ = this.update(cx, |state, cx| state.reread_threads(host_id, cx));
+            }
+        })
+        .detach();
     }
 
     /// Detaches from a project into a fresh projectless draft ("Don't work in a project").

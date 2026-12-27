@@ -4,13 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 use sage_git::BranchDetail;
 use sage_git::stash::{StashApplied, StashList};
 use sage_git::worktrees::RemovedWorktree;
 use sage_host_protocol::id::HostId;
-use sage_host_protocol::rpc::{GitOpRequest, HostRequest, HostResponse, RepositoryOp};
-use sage_workbench_store::CleanupOutcome;
+use sage_host_protocol::rpc::{GitOpRequest, RepositoryOp};
 
 use super::git::ProjectWorktree;
 use super::host_router_git::on_wire;
@@ -392,25 +391,6 @@ impl BackendRuntime {
             );
         }
         Ok(self.inner.engine.remove_empty_folder(folder))
-    }
-
-    pub fn remove_project(&self, project_id: &str) -> AppResult<CleanupOutcome> {
-        let host = self.host_for_project(project_id);
-        if host.is_remote() {
-            let op = HostRequest::RemoveProject {
-                project_id: project_id.to_owned(),
-            };
-            return match self.call_host_blocking(host, op)? {
-                HostResponse::ChatIds { chat_ids } => Ok(CleanupOutcome {
-                    deleted: chat_ids,
-                    refusal: None,
-                }),
-                _ => Err(AppError::InvalidRequest(
-                    "unexpected RemoveProject response".into(),
-                )),
-            };
-        }
-        self.inner.engine.remove_project(project_id)
     }
 
     pub fn refuse_worktree_in_use(

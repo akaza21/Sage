@@ -14,9 +14,8 @@ use super::board::Grouping;
 use super::filter::{HostFilter, ProjectFilter};
 use super::order::{EACH_ORDER, order_label};
 use crate::popover::{anchor_from_button_bounds, popover_surface};
-use crate::surface::host_popover::host_icon_for;
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, menu_separator, menu_width};
+use crate::ui::{ComputerStatus, MenuRow, host_icon_for, menu_separator, menu_width};
 
 const MAX_PROJECTS_H: f32 = 300.0;
 pub(super) const MARK_ALL_DONE: &str = "Mark all as done";
@@ -182,7 +181,8 @@ impl ThreadsPage {
             let label = if *connected {
                 name.to_string()
             } else {
-                format!("{name} (offline · cached)")
+                let status = ComputerStatus::of_host(self.state.read(cx), host_id, palette);
+                format!("{name} ({} · cached)", status.words)
             };
             let row = MenuRow::new(format!("threads-host-{host_id}"), label)
                 .icon(host_icon_for(host_id))

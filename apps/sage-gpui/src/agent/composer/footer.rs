@@ -15,7 +15,7 @@ use super::popover_router::opens;
 use super::target::SlotProject;
 use super::{ComposerPopover, ComposerView};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, Labeled as _, Named as _, tinted_icon, words};
+use crate::ui::{KeyboardStop as _, Labeled as _, Named as _, host_icon_for, tinted_icon, words};
 
 /// Resolved footer geometry for wide single-pane vs compact/split composer docks.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -135,11 +135,7 @@ pub(super) fn render_composer_footer(
 
     let state = props.view.state.read(cx);
     let active_host = state.active_host_id();
-    let host_icon = if active_host.is_local() {
-        AssetIcon::Laptop
-    } else {
-        AssetIcon::Cpu
-    };
+    let host_icon = host_icon_for(&active_host);
     let host_name = state.host_display_name(&active_host);
     let device = place(
         "dev",

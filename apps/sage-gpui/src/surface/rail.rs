@@ -9,7 +9,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 
 use super::apps::{app_name, load_app_early, open_app_in_agent};
-use super::host_popover::{host_icon_for, render_rail_host_popover};
+use super::host_popover::render_rail_host_popover;
 use super::provider_usage::provider_usage;
 use super::quota_ring::{
     QUOTA_RING_BRANDS, quota_card_bottom, render_quota_ring, render_usage_card, toggle_usage_card,
@@ -19,6 +19,7 @@ use crate::popover::PopoverDismissRegistry;
 use crate::shell::{OpenSettings, with_keys};
 use crate::state::SurfacePage;
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::host_icon_for;
 use crate::ui::{ComputerStatus, Labeled as _, words};
 
 fn page_items() -> [(SurfacePage, &'static str, Icon, &'static str); 5] {

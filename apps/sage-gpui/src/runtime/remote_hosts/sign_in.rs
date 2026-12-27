@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use sage_host_protocol::route::SshTarget;
+use sage_host_protocol::route::{HostConnectError, HostConnectionState, SshTarget};
 use sage_remote_transport::sign_in::{Secret, SignInPrompts};
 use tokio::sync::{broadcast, oneshot};
 
@@ -94,6 +94,20 @@ impl Drop for ShownQuestion<'_> {
 }
 
 impl BackendRuntime {
+    pub(crate) fn is_sign_in_cancelled(&self, host_id: &str) -> bool {
+        matches!(
+            self.host_connection_state(host_id),
+            HostConnectionState::Failed {
+                error: HostConnectError::SignInCancelled
+            }
+        )
+    }
+
+    pub async fn ask_to_sign_in(&self, computer: String, words: String) -> Option<Secret> {
+        let desk = Arc::clone(&self.inner.remote_hosts.sign_in);
+        desk.ask(computer, words).await
+    }
+
     pub fn sign_in_question(&self) -> Option<SignInQuestion> {
         let open = lock(&self.inner.remote_hosts.sign_in.open);
         open.first().map(|open| open.question.clone())

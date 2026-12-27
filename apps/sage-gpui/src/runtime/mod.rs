@@ -13,6 +13,7 @@ mod host_router_acp;
 mod host_router_artifacts;
 mod host_router_chats;
 mod host_router_git;
+mod host_router_replace;
 mod host_router_repo;
 mod host_router_session;
 mod host_router_threads;
@@ -24,6 +25,7 @@ mod passwords;
 mod preferences;
 mod project_switch;
 mod remote_hosts;
+mod unsaved_copies;
 mod voice;
 mod workspace;
 

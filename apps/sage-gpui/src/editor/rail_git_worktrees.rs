@@ -49,7 +49,9 @@ impl WorktreesState {
             };
             match event {
                 InputEvent::Change if *changed == rail.git.worktrees.branch => {
-                    rail.git.suggest_worktree_folder(&root_id, window, cx);
+                    let is_remote = rail.state.read(cx).active_host_id().is_remote();
+                    rail.git
+                        .suggest_worktree_folder(&root_id, is_remote, window, cx);
                 }
                 InputEvent::PressEnter { .. } => {
                     rail.create_worktree(root_id, cx);
@@ -73,14 +75,18 @@ impl WorktreesState {
     }
 }
 
+fn last_part(path: &str) -> &str {
+    let mut parts = path.rsplit(['/', '\\']);
+    parts.find(|part| !part.is_empty()).unwrap_or(path)
+}
+
 impl ProjectWorktree {
     pub(super) fn name(&self) -> String {
         if self.worktree.is_main {
             return "Main folder".into();
         }
         let path = &self.worktree.path;
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        name.to_string_lossy().into_owned()
+        last_part(&path.to_string_lossy()).to_owned()
     }
 }
 
@@ -99,6 +105,7 @@ impl GitRailState {
         &mut self,
         root_id: String,
         branch: &str,
+        is_remote: bool,
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
@@ -109,7 +116,7 @@ impl GitRailState {
         form.branch.update(cx, |input, cx| {
             input.set_value(branch.to_owned(), window, cx)
         });
-        self.suggest_worktree_folder(&root_id, window, cx);
+        self.suggest_worktree_folder(&root_id, is_remote, window, cx);
         self.repositories_open = true;
         self.ask(root_id, Question::CreateWorktree, cx);
     }
@@ -117,11 +124,12 @@ impl GitRailState {
     fn suggest_worktree_folder(
         &mut self,
         root_id: &str,
+        is_remote: bool,
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
         let main = self.worktrees(root_id).first();
-        let repository = main.and_then(|main| main.worktree.path.file_name());
+        let repository = main.map(|main| main.worktree.path.to_string_lossy());
         let form = &self.worktrees;
         let branch = form
             .branch
@@ -130,16 +138,27 @@ impl GitRailState {
             .trim()
             .replace(['/', '\\'], "-");
         let typed = form.folder.read(cx).value() != form.suggested_folder;
-        let (Some(repository), Some(home), false) = (repository, std::env::home_dir(), typed)
-        else {
+        let home = if is_remote {
+            Some(PathBuf::from("~"))
+        } else {
+            std::env::home_dir()
+        };
+        let (Some(repository), Some(home), false) = (repository, home, typed) else {
             return;
         };
-        let name = format!("{}-{branch}", repository.to_string_lossy().to_lowercase());
-        let folder = home.join("worktrees").join(name);
+        let name = format!("{}-{branch}", last_part(&repository).to_lowercase());
+        let folder = if is_remote {
+            format!("~/worktrees/{name}")
+        } else {
+            home.join("worktrees")
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        };
         self.worktrees.suggested_folder = if branch.is_empty() {
             String::new()
         } else {
-            folder.to_string_lossy().into_owned()
+            folder
         };
         let suggested = self.worktrees.suggested_folder.clone();
         self.worktrees

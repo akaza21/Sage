@@ -59,7 +59,7 @@ impl Seen {
             on_first_page: state.shows_first_page(),
             is_editor: mode == WorkbenchWindowMode::Editor,
             notices: state.surface_prefs.request_notices,
-            covered: state.overlay.is_some() || state.lightbox.is_some(),
+            covered: state.is_covered(),
             searching: state.overlay.filter(|overlay| overlay.is_in_notch()),
             rail_revision: state.rail_revision,
             palette: Some((state.theme, state.dark_preset)),

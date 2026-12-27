@@ -30,7 +30,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let state = self.state.read(cx);
-        let covered = state.overlay.is_some() || state.lightbox.is_some();
+        let covered = state.is_covered();
         if state.window_mode == WorkbenchWindowMode::Editor && !covered {
             self.editor_menus
                 .update(cx, |menus, cx| menus.toggle(window, cx));

@@ -8,8 +8,8 @@ use sage_host_protocol::rpc::{
 };
 use sage_repo_state::RefreshReason;
 
-use crate::dispatch_workspace::expand_remote_path;
 use crate::git_wire::{CloneAbortGuard, handle_git_op};
+use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 impl LocalHostEngine {
@@ -165,12 +165,10 @@ impl LocalHostEngine {
                         message: format!("removing the project failed: {e}"),
                     })?
                     .map_err(map_app_error)?;
-                match outcome.refusal {
-                    Some(refusal) => Err(map_app_error(refusal)),
-                    None => Ok(HostResponse::ChatIds {
-                        chat_ids: outcome.deleted,
-                    }),
-                }
+                Ok(HostResponse::ProjectRemoved {
+                    deleted_chat_ids: outcome.deleted,
+                    refusal: outcome.refusal.map(|refusal| refusal.public_message()),
+                })
             }
             HostRequest::DeleteChat {
                 project_id,

@@ -1,11 +1,12 @@
 //! Bounded single and batched Explorer directory listing for `LocalHostEngine`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::project::DirectoryListing;
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::rpc::HostRpcError;
 use sage_workbench_store::{EditorValue, ProjectRegistryStore};
 use sage_workspace::ignore_rules::{IgnoreRules, global_excludes_path};
 use sage_workspace::path_glob::{PathGlobs, default_files_exclude};
@@ -13,6 +14,26 @@ use sage_workspace::{ListDirectoryOptions, Workspace};
 
 use crate::local_engine::LocalHostEngine;
 use crate::workspace_ops::MAX_EXPLORER_ENTRIES;
+
+pub(crate) fn expand_remote_path(raw: &str) -> Result<PathBuf, HostRpcError> {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        std::env::home_dir().ok_or_else(|| HostRpcError::NotFound {
+            message: "Could not determine the home folder on the remote computer.".into(),
+        })
+    } else if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        Ok(std::env::home_dir()
+            .ok_or_else(|| HostRpcError::NotFound {
+                message: "Could not determine the home folder on the remote computer.".into(),
+            })?
+            .join(rest))
+    } else {
+        Ok(PathBuf::from(trimmed))
+    }
+}
 
 pub type DirListOutcome = Result<DirectoryListing, (String, bool)>;
 

@@ -1,4 +1,4 @@
-//! Workspace file CRUD, search, quick-open, and replace operations.
+//! Workspace file CRUD, search, and quick-open.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -10,8 +10,9 @@ use sage_domain::editor::{BufferRebaseRequest, EditorSaveResult};
 use sage_domain::file_operations::{GitFileMutationAction, TrashResourceKind};
 use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
-use sage_editor::{DiskReplace, replace_on_disk, version_to_replace};
+use sage_editor::version_to_replace;
 use sage_workbench_store::{EditorBufferStore as _, EditorValue, ProjectRegistryStore};
+use sage_workspace::Workspace;
 use sage_workspace::ignore_rules::global_excludes_path;
 use sage_workspace::path_glob::default_files_exclude;
 use sage_workspace::path_index::{
@@ -19,37 +20,16 @@ use sage_workspace::path_index::{
     query::{Outcome, QuickOpenQuery},
 };
 use sage_workspace::resource_trash::ResourceTrashMarker;
-use sage_workspace::search::replace::{ReplaceSpec, Replacer, ShownMatches};
 use sage_workspace::search::{
     SearchControl, SearchRules, WorkspaceSearchOptions, WorkspaceSearchOutcome,
     search_workspaces_detailed,
 };
-use sage_workspace::{MAX_EDITABLE_BYTES, Workspace};
 
 use crate::local_engine::LocalHostEngine;
-use crate::workspace_ops::DbEditorStore;
 
 pub use crate::engine_dto_types::{FileQuery, SearchHit};
 
 const MAX_QUICK_OPEN_FILES: usize = 5_000;
-const MAX_UNDO_BYTES: usize = 64 * 1024 * 1024;
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct ReplacedFile {
-    pub resource: ResourceRef,
-    pub fingerprint: String,
-    pub count: u64,
-    pub kept: Vec<SearchHit>,
-    before: String,
-}
-
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-pub struct ReplaceReport {
-    pub replaced: Vec<ReplacedFile>,
-    pub skipped: Vec<(ResourceRef, String)>,
-    pub cancelled: bool,
-}
-
 pub fn next_file_search() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(1);
     LAST.fetch_add(1, Ordering::Relaxed)
@@ -296,95 +276,6 @@ impl LocalHostEngine {
             ));
         }
         Ok(out)
-    }
-
-    pub fn replace_in_files(
-        &self,
-        project_id: &str,
-        spec: &ReplaceSpec,
-        files: Vec<(ShownMatches, String)>,
-        cancel: &AtomicBool,
-    ) -> AppResult<ReplaceReport> {
-        let replacer = Replacer::new(spec)?;
-        let mut report = ReplaceReport::default();
-        let mut undo_bytes = 0;
-        for (shown, fingerprint) in files {
-            if cancel.load(Ordering::Relaxed) {
-                report.cancelled = true;
-                break;
-            }
-            let (mut before, mut kept) = (String::new(), Vec::new());
-            let written = self.replace_file(project_id, &shown.resource, &fingerprint, |text| {
-                if undo_bytes + text.len() > MAX_UNDO_BYTES {
-                    return Err(AppError::ResourceLimit(
-                        "Undo holds no more text, replace again for the rest".into(),
-                    ));
-                }
-                let replaced = replacer.replace(text, Some(&shown), MAX_EDITABLE_BYTES as usize)?;
-                text.clone_into(&mut before);
-                kept = replaced.kept;
-                Ok((replaced.content, replaced.count))
-            });
-            match written {
-                Ok((fingerprint, count)) => {
-                    undo_bytes += before.len();
-                    for hit in &mut kept {
-                        hit.fingerprint.clone_from(&fingerprint);
-                    }
-                    report.replaced.push(ReplacedFile {
-                        resource: shown.resource,
-                        fingerprint,
-                        count,
-                        kept,
-                        before,
-                    });
-                }
-                Err(reason) => report.skipped.push((shown.resource, reason)),
-            }
-        }
-        Ok(self.after_workspace_edit(project_id, report))
-    }
-
-    pub fn undo_replace(
-        &self,
-        project_id: &str,
-        files: Vec<ReplacedFile>,
-    ) -> Vec<(ReplacedFile, String)> {
-        let mut skipped = Vec::new();
-        for file in files {
-            let restored = self.replace_file(project_id, &file.resource, &file.fingerprint, |_| {
-                Ok((file.before.clone(), file.count))
-            });
-            if let Err(reason) = restored {
-                skipped.push((file, reason));
-            }
-        }
-        self.after_workspace_edit(project_id, skipped)
-    }
-
-    fn replace_file(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-        fingerprint: &str,
-        edit: impl FnOnce(&str) -> AppResult<(String, u64)>,
-    ) -> Result<(String, u64), String> {
-        let _turn = self.one_save_or_move();
-        let store = DbEditorStore(self.database());
-        let written = self
-            .workspace_for_root(project_id, &resource.root_id)
-            .and_then(|workspace| replace_on_disk(&store, &workspace, resource, fingerprint, edit));
-        match written {
-            Ok(DiskReplace::Written { fingerprint, count }) => Ok((fingerprint, count)),
-            Ok(DiskReplace::Stale | DiskReplace::NoMatches) => {
-                Err("it changed in the meantime".into())
-            }
-            Ok(DiskReplace::KeptUnsaved { .. }) => {
-                Err("the new text could not be checked on disk, open the file to look".into())
-            }
-            Err(AppError::InvalidRequest(reason) | AppError::ResourceLimit(reason)) => Err(reason),
-            Err(error) => Err(error.public_message().trim_end_matches('.').to_owned()),
-        }
     }
 
     pub fn file_in_project(&self, project_id: &str, path: &Path) -> AppResult<ResourceRef> {

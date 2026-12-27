@@ -286,9 +286,8 @@ impl WorkbenchState {
         let Some(undo) = self.undo_archive.take() else {
             return;
         };
-        let host_id = self.host_id_for_chat(&undo.chat_id);
-        if host_id.is_remote() {
-            self.spawn_remote_restore_archived(host_id, undo, cx);
+        if undo.host_id.is_remote() {
+            self.spawn_remote_restore_archived(undo, cx);
             return;
         }
         let restore_gen = self.next_archive_restore_gen();

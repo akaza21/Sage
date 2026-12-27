@@ -15,8 +15,8 @@ use sage_host_protocol::rpc::{
 };
 use sage_repo_state::RefreshReason;
 
-use crate::dispatch_workspace::expand_remote_path;
 use crate::git_wire_repository::{answer, handle_repository_op};
+use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 pub(crate) struct CloneAbortGuard {

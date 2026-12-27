@@ -49,11 +49,10 @@ pub(super) fn render_header(
     let status = chat_id
         .filter(|_| is_split)
         .and_then(|chat_id| s.chat_status(chat_id));
-    let host_id = s.active_host_id();
-    let host_connected = s.is_host_connected(&host_id);
+    let host_id = chat_id.map_or_else(|| s.active_host_id(), |id| s.host_id_for_chat(id));
     let show_host = !s.hosts.records.is_empty() || host_id.is_remote();
     let computer = (show_host && is_split && !props.narrow)
-        .then(|| SharedString::from(s.host_display_name(&host_id)));
+        .then(|| render_header_host_chip(slot_tag, &host_id, s, palette));
     let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
         .filter(|_| props.subagent_stack.is_empty() && (!is_split || is_focused));
     let editor = open_chat_in_editor_button(s, state, chat_id, slot, palette);
@@ -116,7 +115,7 @@ pub(super) fn render_header(
         } else {
             breadcrumb
         })
-        .children(computer.map(|c| render_header_host_chip(host_id, host_connected, c, palette)))
+        .children(computer)
         .children(pin)
         .when(!is_split || is_focused, |d| {
             let find_id = SharedString::from(format!("hdr-chat-find-{slot_tag}"));

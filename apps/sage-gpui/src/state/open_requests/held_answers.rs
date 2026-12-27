@@ -162,9 +162,12 @@ impl WorkbenchState {
                 }
             } else {
                 let rt = self.runtime.clone();
-                rt.tokio_handle().spawn(async move {
-                    let _ = rt.resolve_permission_on_host(host_id, answer).await;
+                let sent = self.runtime.finish_before_quit(async move {
+                    rt.resolve_permission_on_host(host_id, answer).await
                 });
+                let unsent = typed.filter(|_| held.follow_up.is_none());
+                let chat_id = target.owner.chat_id.as_str().to_owned();
+                self.wait_before_quit(sent, unsent.map(|text| (chat_id, text)));
                 held.follow_up
             };
             if let Some(text) = unsent {

@@ -45,14 +45,6 @@ impl BackendRuntime {
         self.settings().list_remote_hosts()
     }
 
-    pub(crate) fn kept_remote_threads(&self, iid: HostInstanceId) -> Vec<ListedThread> {
-        let kept = self.settings().remote_host_threads(&iid.to_string());
-        kept.unwrap_or_else(|error| {
-            tracing::warn!(%error, "the kept threads of a remote computer were not read");
-            Vec::new()
-        })
-    }
-
     pub(crate) fn keep_remote_threads(&self, iid: HostInstanceId, threads: Vec<ListedThread>) {
         let rt = self.clone();
         lock(&self.inner.remote_hosts.threads_to_keep).insert(iid, threads);
@@ -187,6 +179,7 @@ impl BackendRuntime {
         let _ = self.disconnect_remote_host(host_id);
         if let Ok(iid) = HostInstanceId::parse(host_id) {
             let _ = CredentialStore::in_dir(cred_store_dir(self.profile_dir())).delete(iid);
+            lock(&self.inner.remote_hosts.project_hosts).retain(|_, owner| *owner != iid);
         }
         let record = self.settings().get_remote_host(host_id).ok().flatten();
         for route in record.iter().flat_map(|record| &record.routes) {
@@ -347,7 +340,7 @@ impl BackendRuntime {
                 .retain(|(iid, _), _| *iid != entry.instance_id);
             lock(&self.inner.remote_hosts.repo_snapshots)
                 .retain(|(iid, _), _| *iid != entry.instance_id);
-            lock(&self.inner.remote_hosts.project_hosts).retain(|_, iid| *iid != entry.instance_id);
+            self.release_shared_projects(entry.instance_id);
             lock(&self.inner.remote_hosts.refreshing_repos)
                 .retain(|(iid, _)| *iid != entry.instance_id);
             if let Some(abort) = lock(&entry.event_bridge).take() {
