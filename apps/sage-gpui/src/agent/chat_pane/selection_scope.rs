@@ -13,7 +13,7 @@ use gpui::{
 use gpui_base::GlobalState;
 use gpui_component::text::TextViewState;
 
-use super::annotations::marks::occurrence_index_for_range;
+use super::annotations::marks::{block_span, occurrence_index_for_range};
 
 /// Identifies which split pane owns text selection in the Agent workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,7 +59,8 @@ pub struct SelectionCapture {
     pub source_range: Option<Range<usize>>,
     /// Zero-based occurrence index of `selected_text` in the rendered Markdown source.
     pub occurrence: Option<usize>,
-    /// Scoped transcript item/segment key (`item_id` or `item_id#sN`) when captured from one block.
+    /// Scoped transcript item/segment key (`item_id` or `item_id#sN`) when captured from one block,
+    /// or the first and the last one (`item_id..item_id#sN`) from several parts of an item.
     pub source_item_id: Option<String>,
 }
 
@@ -175,14 +176,18 @@ impl ActiveSelectionScope {
             occurrence: None,
             source_item_id: None,
         };
-        if let [(text, view, known)] = selected.as_slice() {
+        if let [(text, view, _)] = selected.as_slice() {
             let view = view.read(cx);
             let range = view.selected_source_range();
             capture.occurrence = range.as_ref().map(|range| {
                 occurrence_index_for_range(view.rendered_text().source(), text, range.start)
             });
             capture.source_range = range;
-            capture.source_item_id.clone_from(&known.item_key);
+        }
+        let mut keys = selected.iter().map(|(.., known)| known.item_key.as_deref());
+        if let Some(first) = keys.next().flatten() {
+            let last = keys.next_back().unwrap_or(Some(first));
+            capture.source_item_id = last.and_then(|last| block_span(first, last));
         }
         (!selected.is_empty()).then_some(capture)
     }
