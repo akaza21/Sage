@@ -1,6 +1,7 @@
 use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -11,6 +12,7 @@ use crate::error::{LspError, Result};
 const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
+const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const TEXT_OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const DOWNLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(1800);
 pub(crate) const MAX_CHECKSUM_BYTES: usize = 512 * 1024;
@@ -84,17 +86,9 @@ pub(crate) fn open_allowlisted_stream(
             return Err(LspError::DownloadCancelled);
         }
         let base = validate_download_url(&current)?;
-        let resp = agent
-            .get(&current)
-            .header("User-Agent", "Sage-LSP/1.0")
-            .call()
-            .map_err(|e| {
-                if cancel.load(Ordering::Acquire) {
-                    LspError::DownloadCancelled
-                } else {
-                    dl_err(format!("request failed: {e}"))
-                }
-            })?;
+        let request = agent.get(&current).header("User-Agent", "Sage-LSP/1.0");
+        let resp = answer_unless_cancelled(cancel, move || request.call())?
+            .map_err(|e| dl_err(format!("request failed: {e}")))?;
         if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             let loc = resp
                 .headers()
@@ -110,6 +104,27 @@ pub(crate) fn open_allowlisted_stream(
         return Ok((resp, current));
     }
     Err(dl_err("too many redirects during LSP download"))
+}
+
+fn answer_unless_cancelled<T: Send + 'static>(
+    cancel: &AtomicBool,
+    ask: impl FnOnce() -> T + Send + 'static,
+) -> Result<T> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("sage-lsp-request".to_owned())
+        .spawn(move || tx.send(ask()))?;
+    loop {
+        let answer = rx.recv_timeout(CANCEL_CHECK_INTERVAL);
+        if cancel.load(Ordering::Acquire) {
+            return Err(LspError::DownloadCancelled);
+        }
+        match answer {
+            Ok(answer) => return Ok(answer),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err(dl_err("request stopped early")),
+        }
+    }
 }
 
 pub(crate) fn read_allowlisted_text_bounded(

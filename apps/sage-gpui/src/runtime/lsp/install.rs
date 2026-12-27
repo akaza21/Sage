@@ -141,7 +141,7 @@ impl LspRuntime {
                 .downloads
                 .get(&id)
                 .and_then(|d| d.error.clone());
-            if let Some(reason) = failed.filter(|_| !cancel.load(Ordering::Acquire)) {
+            if let Some(reason) = failed {
                 let name = spec_for(id).display_name;
                 let _ = rt
                     .runtime_events
@@ -188,13 +188,15 @@ fn run_install_blocking(
         let _ = events_tx.send(LspRuntimeEvent::DownloadProgress(id, p));
     };
     let res = work(paths, cancel, &mut emit).map_err(|err| err.to_string());
+    let failure = res.as_ref().err().cloned();
+    let failure = failure.filter(|_| !cancel.load(Ordering::Acquire));
     let installed = resolve_installed_pair(id, paths, custom_path);
     update_snapshot(snapshot, |s| {
         if res.is_ok() {
             s.set_installed(id, installed);
         }
         if let Some(st) = s.downloads.get_mut(&id) {
-            (st.downloading, st.error) = (false, res.as_ref().err().cloned());
+            (st.downloading, st.error) = (false, failure);
         }
     });
     lock(downloads).remove(&id);
