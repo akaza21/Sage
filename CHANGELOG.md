@@ -115,6 +115,14 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On Linux, Sage opens under X11 when the Wayland display it was told about does not answer. When no display answers, or the window cannot open because of the graphics driver, it says so in plain words and ends.
+- On Linux and macOS, other users of the computer can no longer open Sage's profile folder and its databases. An existing profile is closed to them at the next start.
+- When Sage cannot start and could not write its log, the message no longer names a log file that is not there.
+- The MCP servers of an agent in Settings > Harnesses > Configure update by themselves when the agent reports a change.
+- Overview says that the Git status could not be checked when a project's folders cannot be read. Before, "Checking Git status…" could stay.
+- `Delete CSV file` in Settings > Passwords goes away when the imported file is no longer where it was.
+- The setup window shows that the voice model is ready as soon as its download ends, and no longer offers to download it again.
+- Trying to open more terminals than allowed shows one message, not a new one each time.
 - A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
 - Opening a chat at the moment its agent starts no longer fails now and then with "durable data is corrupt".
 - When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.
