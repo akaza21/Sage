@@ -47,6 +47,10 @@ pub fn without_bom(text: &str) -> &str {
     text.strip_prefix(BOM).unwrap_or(text)
 }
 
+pub(crate) fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(UTF16_LE_BOM)
+}
+
 pub fn decode_text(mut bytes: Vec<u8>) -> AppResult<(String, TextEncoding)> {
     if let Some(units) = bytes.strip_prefix(UTF16_LE_BOM) {
         let (pairs, rest) = units.as_chunks::<2>();
