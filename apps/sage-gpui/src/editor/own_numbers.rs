@@ -27,7 +27,7 @@ pub(super) fn own_numbers(
     let before_text = px(GAP_PX + if folding { FOLD_ARROW_PX } else { 0.0 });
     let draw = move |_, (), window: &mut gpui::Window, cx: &mut gpui::App| {
         let shown = editor.read(cx);
-        let cursor_line = shown.cursor_position().line as usize;
+        let cursor_line = shown.text().offset_to_point(shown.cursor()).row;
         let edge = shown.scroll_offset().x + before_text;
         let rows = shown.visible_row_range().unwrap_or_default();
         let rows = rows.filter(|line| !shown.display_map().is_buffer_line_hidden(*line));

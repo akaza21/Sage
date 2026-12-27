@@ -224,7 +224,7 @@ async fn read_capped(reader: Option<impl AsyncRead + Unpin>, cap: usize) -> (Vec
     };
     let mut kept = Vec::with_capacity(cap.min(16 * 1024));
     let mut truncated = false;
-    let mut chunk = [0u8; 8 * 1024];
+    let mut chunk = vec![0u8; 8 * 1024];
     loop {
         match reader.read(&mut chunk).await {
             Ok(0) | Err(_) => return (kept, truncated),
