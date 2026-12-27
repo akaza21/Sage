@@ -115,6 +115,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Lines of a list no longer jump to heading size while an answer is written.
+- Very long answers with links, TOML, JSON or HTML in them scroll and type as fast as other long answers.
+- A comment on a very large selection no longer slows down scrolling and typing while its card is open.
+- Live command output in UTF-16 no longer gets extra spaces, and a long answer that holds a zero character appears as steadily as any other.
+- The tooltip of a changed file that Sage cannot open no longer says that the file is outside the project when it is not.
 - A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
 - Opening a chat at the moment its agent starts no longer fails now and then with "durable data is corrupt".
 - When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.

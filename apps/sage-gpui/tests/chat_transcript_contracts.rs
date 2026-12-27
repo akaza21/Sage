@@ -26,7 +26,8 @@ use sage_acp_protocol::intent::{
     ToolCategory,
 };
 use sage_acp_protocol::lifecycle::{
-    Residency, ServerRequestState, SessionState, ToolState, TurnState, TurnTerminalReason,
+    ItemLifecycle, Residency, ServerRequestState, SessionState, ToolState, TurnState,
+    TurnTerminalReason,
 };
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -64,6 +65,32 @@ fn line_breaks_are_kept_and_code_and_tables_stay_as_written() {
     assert_eq!(preprocess_chat_markdown("1\n2\n3"), "1  \n2  \n3");
     let code_and_table = "```text\n+---+\n| a |\n```\n\n| Flag | Value |\n| --- | --- |\n| a | 1 |";
     assert_eq!(preprocess_chat_markdown(code_and_table), code_and_table);
+}
+
+#[gpui::test]
+fn the_line_above_a_list_keeps_its_size_while_the_next_entry_arrives(cx: &mut TestAppContext) {
+    let mut height = |text: &str, lifecycle| {
+        let (_folder, rt, mut page) = empty_chat();
+        let said = vec![(None, says(TextRole::Assistant, text))];
+        let mut running = turn(&page, 1, TurnState::Running, said);
+        let mut item = running.items.as_slice()[0].clone();
+        item.lifecycle = lifecycle;
+        running.items = BoundedVec::new("items", vec![item]).unwrap();
+        page.turns = BoundedVec::new("turns", vec![running]).unwrap();
+        let (_, vcx) = show_chat(cx, rt, page);
+        vcx.debug_bounds("md-primary-item-1-0").unwrap().size.height
+    };
+    let list = "- one\n- two";
+    let shown = height(list, ItemLifecycle::Started);
+    for underline in ["\n  -", "\n  --", "\n  ="] {
+        let text = format!("{list}{underline}");
+        assert_eq!(
+            height(&text, ItemLifecycle::Started),
+            shown,
+            "{underline:?}"
+        );
+    }
+    assert!(height("- one\n- two\n  ---", ItemLifecycle::Completed) > shown);
 }
 
 #[gpui::test]
@@ -1845,8 +1872,8 @@ fn a_long_answer_draws_only_what_is_near_and_still_reads_and_copies_as_one(
 ) {
     let (_folder, rt, mut page) = empty_chat();
     let section = |nth| {
-        let code = "```rust\nlet a = 1;\n\nlet b = 2;\n```";
-        let words = "Some words about it. ".repeat(12);
+        let code = "```rust\nlet a = 1;\n\n[b]: x\nlet b = 2;\n```";
+        let words = format!("[x] {}", "Some words about it. ".repeat(12));
         format!("## Section {nth}\n\n{words}\n\n- one\n- two\n\n### Code\n\n{code}\n\n{words}\n\n")
     };
     let sections: String = (1..=40).map(section).collect();
@@ -1855,7 +1882,7 @@ fn a_long_answer_draws_only_what_is_near_and_still_reads_and_copies_as_one(
         let said = vec![(None, says(TextRole::Assistant, &text))];
         turn(&page, ordinal, TurnState::Completed, said)
     };
-    let drawn_as_one = answer(1, "[x]");
+    let drawn_as_one = answer(1, "[x]: https://example.com\n\n(x)");
     let answers = vec![answer(2, "(x)"), drawn_as_one];
     page.turns = BoundedVec::new("turns", answers).unwrap();
     let (state, vcx) = show_chat(cx, rt, page);

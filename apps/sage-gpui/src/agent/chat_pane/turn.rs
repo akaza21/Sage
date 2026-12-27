@@ -115,7 +115,7 @@ pub(super) fn render_turn(
         let (id, text) = (item.id.as_str(), text.as_str());
         let hl = pane_ref.highlight_for(at, ctx.active_find, ctx.find_query);
         let (marks, color) = (ctx.annotation_marks, palette.text_body);
-        let answer = pane_ref.render_answer_text("md", (id, text), hl, marks, color, palette);
+        let answer = pane_ref.render_answer_text("md", (item, text), hl, marks, color, palette);
         let copy = copy_button(
             format!("copy-a-{slot_tag}-{id}"),
             "Copy response",

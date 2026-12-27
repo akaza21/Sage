@@ -13,6 +13,7 @@ use super::cards::render_tool_item;
 use super::error_format::format_turn_error_for_harness;
 use super::format::{opt_str, work_time};
 use super::items::render_info_pill;
+use super::md_preprocess::without_unfinished_underline;
 use super::md_view::FindHighlight;
 use super::subagent_row::{SubagentRowProps, render_subagent_row};
 use super::thought::render_thought;
@@ -59,7 +60,7 @@ pub(super) fn render_working_item(
         }
         ItemContent::Text { text, .. } => pane_ref.render_answer_text(
             "wmd",
-            (item.id.as_str(), text.as_str()),
+            (item, text.as_str()),
             hl,
             ctx.annotation_marks,
             palette.text_secondary,
@@ -147,12 +148,18 @@ impl ChatPane {
     pub(super) fn render_answer_text(
         &self,
         prefix: &str,
-        (item_id, text): (&str, &str),
+        (item, text): (&ItemProjection, &str),
         find: FindHighlight<'_>,
         annotation_marks: Option<&ScopedAnnotationMarks>,
         color: Hsla,
         palette: &SagePalette,
     ) -> AnyElement {
+        let item_id = item.id.as_str();
+        let text = if item.lifecycle.is_terminal() {
+            text
+        } else {
+            without_unfinished_underline(text)
+        };
         let jump = self.turn_window.jump_anchor.as_ref();
         let block = ChatMarkdown {
             id: format!("{prefix}-{}-{item_id}", self.slot.tag()),
