@@ -110,12 +110,14 @@ pub fn resolve_latest_github_release(
     if cancel.load(Ordering::Acquire) {
         return Err(LspError::DownloadCancelled);
     }
-    match resolve_via_github_api(server_id, repo, &asset_name, cancel) {
-        Ok(spec) => return Ok(spec),
-        Err(LspError::DownloadCancelled) => return Err(LspError::DownloadCancelled),
-        Err(_) => {}
-    }
-    resolve_via_github_web(server_id, repo, &asset_name, cancel)
+    let first_error = match resolve_via_github_api(server_id, repo, &asset_name, cancel) {
+        Err(err) if !matches!(err, LspError::DownloadCancelled) => err,
+        resolved => return resolved,
+    };
+    resolve_via_github_web(server_id, repo, &asset_name, cancel).map_err(|err| match err {
+        LspError::DownloadCancelled => err,
+        _ => first_error,
+    })
 }
 
 fn resolve_via_github_api(

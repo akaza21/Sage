@@ -307,6 +307,12 @@ impl EditorLanguagesView {
                 cx.notify();
             }),
         );
+        let note = if e.is_stand_in {
+            let words = "The program at this path does not work here. Install gets one that does.";
+            Some((words.to_owned(), pal.text_muted))
+        } else {
+            e.start_error.clone().map(|reason| (reason, pal.danger))
+        };
         let title_row = h_flex()
             .gap(px(8.0))
             .child(row_title(spec.display_name, pal))
@@ -323,11 +329,7 @@ impl EditorLanguagesView {
                     .font_family(mono.clone())
                     .truncate(),
             )
-            .children(
-                e.start_error
-                    .as_ref()
-                    .map(|reason| muted_text(px(11.5), reason.clone(), pal).text_color(pal.danger)),
-            )
+            .children(note.map(|(words, color)| muted_text(px(11.5), words, pal).text_color(color)))
             .children(project_code.map(|words| muted_text(px(11.5), words, pal)));
         let ctrls = h_flex()
             .gap(px(8.0))

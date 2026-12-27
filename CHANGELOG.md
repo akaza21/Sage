@@ -158,7 +158,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The suggestion list shows no empty box beside it when a suggestion has no description, and its selected row is clear in dark and light.
 - Removing a language server in Settings > Editor > Languages no longer freezes the window while the server stops.
 - After a language server failed to start, the Editor offers to start it again. It offers to install it only when the program is missing or unusable. A project whose Rust toolchain has no rust-analyzer is told so when a Rust file opens, not only at the start.
-- Installing a language server from the Editor's status bar shows how far it is, can be cancelled, and says why when it fails.
+- Installing a language server from the Editor's status bar shows how far it is, can be cancelled, and says why when it fails. `Cancel Install` no longer waits for GitHub's first answer.
 - After rust-analyzer was removed, Settings > Editor > Languages shows it as not installed and offers `Install`, also when rustup's own rust-analyzer is there but missing from the toolchain.
 - Opening a Rust file no longer makes rustup download a missing toolchain, unless you let the project run its own code.
 - Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.
