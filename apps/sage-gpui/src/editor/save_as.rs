@@ -28,7 +28,7 @@ impl CodeDocument {
                     Ok(None) => {}
                     Err(err) => toast(
                         &document.state,
-                        format!("Save As failed: {}", err.public_message()),
+                        format!("Could not save: {}", err.public_message()),
                         true,
                         cx,
                     ),
@@ -121,11 +121,11 @@ impl CodeDocument {
                         }
                     }
                     Ok(_) => {
-                        let words = "Save As failed: the file changed at the same time. Try again.";
+                        let words = "Could not save: the file changed at the same time. Try again.";
                         document.tell_failure(words.to_owned(), cx);
                     }
                     Err(err) => {
-                        let words = format!("Save As failed: {}", err.public_message());
+                        let words = format!("Could not save: {}", err.public_message());
                         document.tell_failure(words, cx);
                     }
                 }

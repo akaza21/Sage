@@ -16,7 +16,7 @@ use crate::loading::{SpinnerSize, render_spinner};
 use crate::shell::chat_search_text::highlighted_text;
 use crate::state::ActiveOverlay;
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{first_click, key_caps, tinted_icon, words};
+use crate::ui::{first_click, key_caps, status_mark, tinted_icon, words};
 
 impl QuickOpen {
     fn title(&self) -> Option<&'static str> {
@@ -88,7 +88,10 @@ impl QuickOpen {
             EntryIcon::Status(status) => div()
                 .flex_shrink_0()
                 .size(px(14.0))
-                .children(status.map(|status| status.icon(palette)))
+                .children(status.map(|status| {
+                    let chat = entry.thread().map_or("", |(_, chat)| chat);
+                    status_mark(SharedString::from(chat.to_owned()), status, palette)
+                }))
                 .into_any_element(),
             EntryIcon::Glyph(icon) => glyph(*icon),
             EntryIcon::Layout(part) => glyph(part.icon(part.is_on(self.state.read(cx)))),

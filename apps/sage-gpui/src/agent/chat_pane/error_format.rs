@@ -191,7 +191,7 @@ fn failure(
         .map(sentence_case)
         .or_else(|| message.and_then(concise_human_summary))
         .unwrap_or_else(|| "An unexpected error interrupted this turn.".to_owned());
-    ("Turn couldn't finish", body)
+    ("Could not finish the turn", body)
 }
 
 fn format_auth_expired_title(auth: &AuthExpired) -> String {

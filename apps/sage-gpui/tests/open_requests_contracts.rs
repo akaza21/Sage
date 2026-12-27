@@ -1630,12 +1630,19 @@ fn a_long_title_never_cuts_the_computer_in_the_notch(cx: &mut TestAppContext) {
     bench.press(label("cmd-i", "ctrl-i"));
     bench.play(SETTLED);
     assert!(bench.shows("notch-choice-0"));
-    let device = bench.vcx.debug_bounds("notch-device").unwrap();
-    let title = bench.vcx.debug_bounds("notch-title").unwrap();
-    let later = bench.vcx.debug_bounds("notch-later").unwrap();
-    let project = bench.vcx.debug_bounds("notch-project").unwrap();
-    assert!(title.size.width > px(0.0) && project.size.width > px(0.0));
-    assert!(project.right() <= device.left() && device.right() <= later.left());
+    for width in [1440.0, 720.0] {
+        bench.vcx.simulate_resize(size(px(width), px(900.0)));
+        bench.play(SETTLED);
+        let [title, project, device, later] = [
+            "notch-title",
+            "notch-project",
+            "notch-device",
+            "notch-later",
+        ]
+        .map(|part| bench.vcx.debug_bounds(part).unwrap());
+        assert!(title.size.width > px(0.0) && title.right() <= project.left());
+        assert!(project.right() <= device.left() && device.right() <= later.left());
+    }
 }
 
 #[gpui::test]

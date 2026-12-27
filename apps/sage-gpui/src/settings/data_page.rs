@@ -145,12 +145,18 @@ fn render_stale_cleanup_card(
             }
         };
         let delete = (count > 0).then(|| {
-            if busy { busy_button("stale-confirm-delete", "Deleting…", palette) } else { action_button("stale-confirm-delete", "Delete permanently",
+            let id = "stale-confirm-delete";
+            if busy {
+                return busy_button(id, "Deleting…", palette);
+            }
+            action_button(
+                id,
+                "Delete permanently",
                 AssetIcon::Trash,
-                busy,
+                false,
                 palette,
                 cx.listener(|this, _, _, cx| this.execute_stale_cleanup(cx)),
-            ) }
+            )
         });
         let dismiss = action_button(
             "stale-dismiss-preview",
