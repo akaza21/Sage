@@ -372,7 +372,10 @@ pub(super) fn build_catalog_entry(
         .flatten();
     LspCatalogEntry {
         spec: spec_for(id),
-        is_stand_in: unusable.is_some() && !managed_installed && custom_path.is_none(),
+        is_stand_in: unusable.is_some()
+            && info.is_none()
+            && !managed_installed
+            && custom_path.is_none(),
         installed_path,
         managed_installed,
         custom_path,
