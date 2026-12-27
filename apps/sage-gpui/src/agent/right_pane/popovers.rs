@@ -13,7 +13,8 @@ use super::AgentRightPane;
 use super::artifact_model::{ArtifactComment, CommentSide};
 use super::header_model::{ChangeScope, collect_changes};
 use crate::ui::{
-    MenuRow, ghost_icon_button, menu_caption, menu_separator, switch_track, tinted_icon, words,
+    MenuRow, ghost_icon_button, menu_caption, menu_separator, menu_width, switch_track,
+    tinted_icon, words,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +77,7 @@ fn render_scope_popover(
             .child(h_flex().w(px(14.0)).children(check))
     });
     popover_surface(p)
-        .w(px(200.0))
+        .w(px(menu_width(200.0)))
         .p(px(4.0))
         .children(rows)
         .into_any_element()
@@ -118,7 +119,7 @@ fn render_view_opts_popover(
             })
     };
     popover_surface(p)
-        .w(px(210.0))
+        .w(px(menu_width(210.0)))
         .p(px(4.0))
         .child(menu_caption("Diff style", p))
         .child(style("rp-vo-unified", "Unified", false))

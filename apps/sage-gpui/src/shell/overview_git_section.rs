@@ -72,7 +72,14 @@ pub(super) fn render_git_section(
     model: &OverviewGitModel,
     palette: SagePalette,
 ) -> impl IntoElement + use<> {
-    let note = |text: &String| words(11.5, palette.text_dim, text.clone());
+    let note = |text: &String| {
+        words(11.5, palette.text_dim, text.clone())
+            .debug_selector(|| "ov-git-note".into())
+            .flex_1()
+            .min_w_0()
+            .line_clamp(2)
+            .text_ellipsis()
+    };
     let stats = |repo| repo_stats(repo).map(|text| words(11.0, palette.text_muted, text));
     let heading = h_flex()
         .id("ov-git-header-icon")

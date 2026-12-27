@@ -1603,6 +1603,26 @@ fn a_new_request_opens_the_notch_without_taking_focus(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_long_title_never_cuts_the_computer_in_the_notch(cx: &mut TestAppContext) {
+    let mut bench = open_seeded(cx, SurfacePage::Threads, |rt, project, chats| {
+        rt.rename_chat(project, &chats[0], "Fix").unwrap();
+        rt.rename_chat(project, &chats[1], &"Fix the header ".repeat(8))
+            .unwrap();
+    });
+    let shown = [0, 1].map(|chat| {
+        bench.ask(chat, PERMISSION);
+        bench.play(SETTLED);
+        let device = bench.vcx.debug_bounds("notch-device").unwrap();
+        let later = bench.vcx.debug_bounds("notch-later").unwrap();
+        assert!(device.right() <= later.left());
+        bench.end_first_request();
+        bench.play(SETTLED);
+        device.size.width
+    });
+    assert_eq!(shown[0], shown[1]);
+}
+
+#[gpui::test]
 fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
     let mut bench = open_notch(cx, SurfacePage::Now);
     bench.ask(0, PERMISSION);

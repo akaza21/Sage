@@ -15,8 +15,8 @@ use crate::popover::popover_surface;
 use crate::state::{BrowserSettingsTarget, SettingsSection};
 use crate::theme::SagePalette;
 use crate::ui::{
-    CanDisable, KeyboardStop as _, MenuRow, menu_separator, picks, tinted_icon, with_menu_keys,
-    words,
+    CanDisable, KeyboardStop as _, MenuRow, menu_separator, menu_width, picks, tinted_icon,
+    with_menu_keys, words,
 };
 
 use super::BrowserPane;
@@ -154,7 +154,7 @@ pub(super) fn render_browser_menu(
     let clear_data = Some(BrowserSettingsTarget::ClearData);
     let general = Some(BrowserSettingsTarget::General);
     let card = popover_surface(&p)
-        .w(px(236.0))
+        .w(px(menu_width(236.0)))
         .p(px(4.0))
         .child(find)
         .child(menu_separator(&p))

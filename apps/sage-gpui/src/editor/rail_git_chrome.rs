@@ -1,6 +1,7 @@
 //! Heading of the Changes section with its buttons, the notice about cut lists, and Discard All.
 
 use gpui::{AnyElement, Context, Div, SharedString, Window, div, prelude::*, px};
+use gpui_component::button::Button;
 use gpui_component::{Disableable as _, IconName, Selectable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
@@ -17,6 +18,10 @@ use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
 use super::rail_rows::pane_header;
 use crate::ui::{first_click, panel_icon_button, tinted_icon, words};
 
+fn narrowing(button: Button) -> Button {
+    button.flex_shrink(1.0).min_w(px(16.0))
+}
+
 pub(super) fn render_changes_header(
     git: &GitRailState,
     roots: &[RootRepositoryStatus],
@@ -32,13 +37,14 @@ pub(super) fn render_changes_header(
     };
     let open = git.changes_open;
     let button = |id: &'static str, icon: AssetIcon, label| {
-        panel_icon_button(id, icon, label).debug_selector(move || id.to_owned())
+        narrowing(panel_icon_button(id, icon, label)).debug_selector(move || id.to_owned())
     };
     let only_root = match roots {
         [root] if root.state == "repository" => Some(root),
         _ => None,
     };
     let actions = h_flex()
+        .min_w_0()
         .gap_0p5()
         .child(
             button("scm-filter", AssetIcon::ListFilter, "Filter Changes")
@@ -56,11 +62,15 @@ pub(super) fn render_changes_header(
         )
         .children(only_root.map(|root| {
             let root_id = root.root_id.clone();
-            panel_icon_button("scm-commit-header", IconName::Check, "Commit")
-                .disabled(git.busy || !can_start_commit(root))
-                .on_click(first_click(cx.listener(move |rail, _, window, cx| {
-                    rail.start_commit(&root_id, None, window, cx);
-                })))
+            narrowing(panel_icon_button(
+                "scm-commit-header",
+                IconName::Check,
+                "Commit",
+            ))
+            .disabled(git.busy || !can_start_commit(root))
+            .on_click(first_click(cx.listener(move |rail, _, window, cx| {
+                rail.start_commit(&root_id, None, window, cx);
+            })))
         }))
         .child(
             button("scm-refresh", AssetIcon::RefreshCw, "Refresh")
@@ -72,8 +82,7 @@ pub(super) fn render_changes_header(
         .flex_shrink_0()
         .child(
             pane_header("rail-pane-changes", "Changes", open, palette)
-                .flex_1()
-                .min_w_0()
+                .flex_grow(1.0)
                 .on_click(cx.listener(|rail, _, _, cx| {
                     rail.git.changes_open = !rail.git.changes_open;
                     cx.notify();

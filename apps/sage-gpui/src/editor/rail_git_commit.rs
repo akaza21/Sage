@@ -12,7 +12,7 @@ use sage_domain::repository::RootRepositoryStatus;
 
 use crate::popover::{bounds_tracker, closing};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _, first_click};
+use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _, first_click, menu_width};
 
 use super::git_rules::{
     ExclusiveSequence, PrimaryTransport, Transport, can_change_last_commit, can_start_commit,
@@ -280,7 +280,11 @@ fn render_commit_menu(
     ];
     let menu = ContextMenu::new(
         COMMIT_MENU,
-        point(bounds.right() - px(COMMIT_MENU_WIDTH), bounds.bottom()).into(),
+        point(
+            bounds.right() - px(menu_width(COMMIT_MENU_WIDTH)),
+            bounds.bottom(),
+        )
+        .into(),
         groups,
     )
     .width(COMMIT_MENU_WIDTH);

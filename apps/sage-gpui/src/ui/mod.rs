@@ -34,7 +34,7 @@ pub use keyboard_stop::{KeyboardStop, Named, follow_keyboard, keyboard_ring, on_
 pub(crate) use menu::with_menu_keys;
 pub use menu::{
     MenuRow, asks_for_menu, context_menu_separator, context_menu_surface, menu_caption,
-    menu_separator, picks,
+    menu_separator, menu_width, picks,
 };
 pub use menu_scroll::MenuScroll;
 pub use motion::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH, apply_reduced_motion};

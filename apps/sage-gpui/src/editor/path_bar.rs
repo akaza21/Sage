@@ -13,7 +13,9 @@ use crate::popover::{
 use crate::shell::with_keys;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{Labeled as _, MenuRow, context_menu_surface, menu_caption, tinted_icon};
+use crate::ui::{
+    Labeled as _, MenuRow, context_menu_surface, menu_caption, menu_width, tinted_icon,
+};
 
 use super::GoToSymbol;
 use super::symbols::DocumentSymbol;
@@ -190,18 +192,20 @@ impl PathBar {
                 .map(|entry| self.render_entry(part, entry, open_path, palette, cx))
                 .collect(),
         };
-        let card = context_menu_surface(&palette).w(px(MENU_WIDTH)).child(
-            v_flex()
-                .max_h(px(MENU_HEIGHT))
-                .children(up)
-                .children(rows)
-                .overflow_y_scrollbar(),
-        );
+        let card = context_menu_surface(&palette)
+            .w(px(menu_width(MENU_WIDTH)))
+            .child(
+                v_flex()
+                    .max_h(px(MENU_HEIGHT))
+                    .children(up)
+                    .children(rows)
+                    .overflow_y_scrollbar(),
+            );
         let this = cx.weak_entity();
         Some(render_popover_at(
             Self::menu_id(cx),
             anchor_from_button_bounds(button, window.mouse_position()),
-            (MENU_WIDTH, 2.0),
+            (menu_width(MENU_WIDTH), 2.0),
             card.into_any_element(),
             move |cx| this.update(cx, Self::close_menu).unwrap_or(false),
             window,
