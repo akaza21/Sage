@@ -1,12 +1,11 @@
 //! Per-command CDP dispatch helpers for `SessionWorker` (`worker.rs`).
 
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gpui::SvgRenderer;
 
 use super::LiveFrame;
-use super::cdp_input::{ScrollPending, dispatch_key, insert_text};
+use super::cdp_input::{dispatch_key, insert_text};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::comment_cdp::CommentPickResult;
 use super::context_menu::NavHistoryMenu;
@@ -15,91 +14,9 @@ use super::preview_fallback::BrowserNavError;
 use super::started_navigation::{NavOutcome, StartedNavigation};
 use super::warm_start::{WorkerBatch, WorkerCommand, WorkerOutbox};
 
-const MAX_QUEUED_CMDS: usize = 64;
 const STARTED_NAV_POLL: Duration = Duration::from_millis(50);
 const PICKER_POLL: Duration = Duration::from_millis(10);
 const SCREENCAST_RETRY_BACKOFF: Duration = Duration::from_secs(2);
-
-pub(super) fn enqueue_worker_command(
-    pending_cmds: &mut VecDeque<(u64, WorkerCommand)>,
-    pending_scroll: &mut ScrollPending,
-    seq: u64,
-    cmd: WorkerCommand,
-) {
-    use WorkerCommand as C;
-    if matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload) {
-        (pending_scroll.dx, pending_scroll.dy) = (0.0, 0.0);
-        pending_cmds.retain(|(_, e)| {
-            matches!(
-                e,
-                C::Autofill { .. }
-                    | C::SetScreencast(_)
-                    | C::SetViewport(_)
-                    | C::SetColorScheme(_)
-                    | C::SetFrozen(_)
-                    | C::SetMuted(_)
-                    | C::SetConsoleSubscribed(_)
-            )
-        });
-    } else if matches!(
-        &cmd,
-        C::CommentPickElement { .. } | C::CommentPickArea { .. }
-    ) {
-        pending_cmds.retain(|(_, c)| !matches!(c, C::CommentHover(_, _)));
-    } else if is_pointer_move(&cmd) {
-        pending_cmds.retain(|(_, c)| !is_pointer_move(c));
-    } else if matches!(&cmd, C::SetViewport(_)) {
-        pending_cmds.retain(|(_, c)| !matches!(c, C::SetViewport(_) | C::CaptureFrame));
-    } else if matches!(&cmd, C::CaptureFrame) {
-        pending_cmds.retain(|(_, c)| !matches!(c, C::CaptureFrame));
-        if pending_viewport_covers_capture(pending_cmds, seq) {
-            return;
-        }
-    } else if matches!(
-        &cmd,
-        C::SetColorScheme(_)
-            | C::Find { step: 0, .. }
-            | C::ClearFind
-            | C::SetScreencast(_)
-            | C::SetFrozen(_)
-            | C::SetMuted(_)
-            | C::CommentHover(_, _)
-            | C::SetConsoleSubscribed(_)
-            | C::SyncSandboxMarks(_)
-    ) {
-        let tag = std::mem::discriminant(&cmd);
-        pending_cmds.retain(|(_, c)| std::mem::discriminant(c) != tag);
-    }
-    if pending_cmds.len() >= MAX_QUEUED_CMDS
-        && let Some(pos) = pending_cmds
-            .iter()
-            .position(|(_, c)| !matches!(c, C::Autofill { .. } | C::SetScreencast(_)))
-    {
-        pending_cmds.remove(pos);
-    }
-    pending_cmds.push_back((seq, cmd));
-}
-
-fn pending_viewport_covers_capture(cmds: &VecDeque<(u64, WorkerCommand)>, seq: u64) -> bool {
-    use WorkerCommand as C;
-    cmds.iter()
-        .rposition(|(s, c)| *s == seq && matches!(c, C::SetViewport(_)))
-        .is_some_and(|i| {
-            cmds.iter()
-                .skip(i + 1)
-                .all(|(_, c)| matches!(c, C::SetFrozen(_) | C::SetScreencast(_) | C::SetMuted(_)))
-        })
-}
-
-fn is_pointer_move(cmd: &WorkerCommand) -> bool {
-    matches!(
-        cmd,
-        WorkerCommand::Pointer {
-            kind: "mouseMoved",
-            ..
-        }
-    )
-}
 
 pub(super) struct WorkerCtx {
     pub svg: SvgRenderer,
@@ -173,8 +90,27 @@ impl WorkerCtx {
         match outcome {
             Ok(NavOutcome::Committed(snap)) => self.frame(nav.seq, Ok(snap), true),
             Ok(NavOutcome::KeptPage) => self.ok(|b| b.download_nav = Some(nav.seq)),
+            Ok(NavOutcome::Busy) => {
+                self.started_nav = Some(nav);
+                true
+            }
             Err(err) => self.navigation_failed(nav.seq, &nav.url, err),
         }
+    }
+
+    pub(super) fn arrived(
+        &mut self,
+        s: &ChromiumSession,
+        seq: u64,
+        page: Result<FrameSnapshot, CdpError>,
+    ) -> bool {
+        if matches!(page, Err(CdpError::Timeout(_)))
+            && let Ok(nav) = StartedNavigation::wait_until_free(s, seq)
+        {
+            self.started_nav = Some(nav);
+            return true;
+        }
+        self.frame(seq, page, true)
     }
 
     fn navigation_failed(&self, seq: u64, url: &str, err: CdpError) -> bool {
@@ -267,8 +203,6 @@ impl WorkerCtx {
                 }
             }
             C::CaptureFrame => self.frame(seq, s.capture_frame(), false),
-            C::GoBack => self.frame(seq, s.go_back(), true),
-            C::GoForward => self.frame(seq, s.go_forward(), true),
             C::ListNavHistory { forward } => {
                 self.answer(seq, s.list_nav_history(forward), |b, entries| {
                     if !entries.is_empty() {
@@ -276,13 +210,20 @@ impl WorkerCtx {
                     }
                 })
             }
-            C::GoToHistoryEntry(id) => self.frame(seq, s.go_to_history_entry(id), true),
             C::PageContextHitTest { x, y, local_pos } => {
                 self.answer(seq, s.page_context_hit_test(x, y), |b, hit| {
                     b.page_context_hit = Some((local_pos, hit));
                 })
             }
-            C::Reload => self.frame(seq, s.reload(), true),
+            C::GoBack | C::GoForward | C::GoToHistoryEntry(_) | C::Reload => {
+                let page = match cmd {
+                    C::GoBack => s.go_back(),
+                    C::GoForward => s.go_forward(),
+                    C::GoToHistoryEntry(id) => s.go_to_history_entry(id),
+                    _ => s.reload(),
+                };
+                self.arrived(s, seq, page)
+            }
             C::StopLoading => {
                 let res = s.stop_loading();
                 s.bus.end_leaving(&s.session_id);

@@ -59,6 +59,7 @@ pub mod viewport_hygiene;
 mod warm_start;
 mod worker;
 mod worker_dispatch;
+mod worker_queue;
 
 pub(crate) use self::profile::remove_legacy_profile;
 pub use cdp_wire::extract_top_level_cdp_id;

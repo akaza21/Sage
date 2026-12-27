@@ -208,7 +208,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A second click on an answer to an agent, such as `Deny`, does nothing. Before, it said `Your answer wasn't sent` although the first click had worked.
 - A picture an agent reads from the project shows once under its turn. Before, it counted as two.
 - Under a turn in which an agent looked at many pictures, the first 16 show and the line says how many there were. Before, about half of them showed, and nothing said that more were left out.
-- A site opened beside a new chat stays there when you send the first message or choose a project for the chat.
+- A site opened beside a new chat stays there when you send the first message or choose a project for the chat, also when it opens while the chat starts, and it comes along when New Chat returns to an empty chat.
+- A web page that keeps itself busy for more than 10 seconds while it loads is shown once it is free, and no longer as a site that can't be reached. The same goes for Back, Forward, and Reload.
+- A web page that stays after Back, Forward, or Reload, because nothing new came, shows its next question at once. For 20 seconds Sage answered them unseen.
 - `Save link as…` in the browser always asks where to save, also when Sage is set to save downloads without asking. With asking on, a program you decided to keep asks too.
 - The reason why a message was not sent shows once, above the message box. The pop-up shows only when that chat is not on screen.
 - An OpenCode chat remembers its earlier messages after a restart of Sage. If the conversation was deleted in OpenCode, the chat goes on with a new one and says so.
