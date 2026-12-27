@@ -191,7 +191,7 @@ fn non_turn_blocker(input: &ComposerAvailabilityInput) -> Option<String> {
         let kb = input.typed_bytes.div_ceil(1_000);
         let max_kb = MAX_EFFECTIVE_PROMPT_BYTES / 1_000;
         return Some(format!(
-            "This text is too long to send ({kb} of {max_kb} KB). Save it as a file and attach that."
+            "This text is too long to send ({kb} of {max_kb} KB). Save it as a file in the project and name it with @."
         ));
     }
     if input.effective_prompt_bytes > MAX_EFFECTIVE_PROMPT_BYTES {

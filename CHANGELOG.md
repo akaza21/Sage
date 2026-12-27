@@ -121,7 +121,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An answer that ends while its chat is open is marked as read. Before, the blue dot could stay beside the open chat.
 - Commands in the `/` menu always show their description. Before, a long hint could push it out.
 - Long pasted text shows its end, where the cursor is. Before, the message box stayed at the first lines.
-- A text that is too long to send says so and suggests to save it as a file and attach that. Before, it asked to remove an annotation.
+- A text that is too long to send says so and suggests to save it as a file in the project and name it with `@`. Before, it asked to remove an annotation.
 - Overview names the folder of each branch in a project with several folders, and counts two folders on `main` as two branches.
 - "Only the first 32 are listed" stands under the changed files only when there are more. Before, one large file was enough for such a note.
 - Sign in, Open Settings, Retry, Details, and Copy on a failed turn can be reached with `Tab` and are named for screen readers.

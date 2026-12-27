@@ -203,15 +203,17 @@ fn without_person(line: &str) -> String {
             .chars()
             .next_back()
             .filter(|c| matches!(c, '"' | '\'' | '`'));
-        let end = match quote {
-            Some(quote) => rest.match_indices(quote).map(|(at, _)| at).find(|at| {
-                let after = rest[at + quote.len_utf8()..].chars().next();
-                !after.is_some_and(char::is_alphanumeric)
-            }),
-            None => rest.find(['"', '\'', '`', ':', ',', ';', ')']),
+        let ends = |c: char| match quote {
+            Some(quote) => c == quote,
+            None => matches!(c, '"' | '\'' | '`' | ':' | ',' | ';' | ')'),
         };
+        let mut found = rest.match_indices(ends);
+        let end = found.find(|(at, sign)| {
+            let after = rest[at + sign.len()..].chars().next();
+            !after.is_some_and(char::is_alphanumeric)
+        });
         shown.push_str("[path]");
-        shown.push_str(&rest[end.unwrap_or(rest.len())..]);
+        shown.push_str(&rest[end.map_or(rest.len(), |(at, _)| at)..]);
     }
     let words = shown.split(' ');
     let words = words.map(|word| if has_email(word) { "[redacted]" } else { word });
