@@ -134,7 +134,7 @@ pub(super) fn render_place(shown: &Shown, palette: &SagePalette) -> Div {
         Some(status) => {
             (shown.details.shows(status)).then(|| status_label("peek-status", status, palette))
         }
-        None => shown.details.status.then(|| div().child("Not started")),
+        None => (shown.details.status).then(|| div().child(shown.words_without_status)),
     };
     let has_status = status.is_some();
     h_flex()

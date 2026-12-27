@@ -172,7 +172,7 @@ impl ThreadSidebar {
                         Some(status) => {
                             row.child(status_label("open-thread-status", status, palette))
                         }
-                        None => row.child("Not started"),
+                        None => row.child(self.shown.words_without_status),
                     })
                     .child("·")
                     .when(show_host, |row| {

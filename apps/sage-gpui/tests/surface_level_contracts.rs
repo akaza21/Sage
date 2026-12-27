@@ -680,6 +680,32 @@ fn another_menu_forgets_the_project_about_to_be_removed(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_changed_thread_of_this_computer_stays_in_its_lane(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 3);
+    bench.open_threads();
+    bench.click("threads-as-board");
+    assert!(bench.shows("lane-Not started"));
+    bench.vcx.executor().advance_clock(Duration::from_secs(5));
+    let conn = bench.rt.engine().database().write_connection().unwrap();
+    conn.execute("UPDATE chats SET updated_at=9 WHERE id='t-2'", ())
+        .unwrap();
+    drop(conn);
+    let changed = BackendEvent::ProjectionChanged {
+        project_id,
+        chat_id: "t-2".into(),
+    };
+    (bench.state).update(bench.vcx, |s, cx| s.handle_backend_event(changed, cx));
+    while bench.vcx.executor().tick() {
+        bench.vcx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(!bench.shows("lane-Not loaded"));
+    }
+    let first = bench.read(|s| s.thread_list().rows()[0].clone());
+    assert_eq!((first.thread.updated_at, first.loaded), (9, true));
+}
+
+#[gpui::test]
 fn saved_view_brings_its_filters_back(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();

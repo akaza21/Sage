@@ -35,15 +35,17 @@ text_enum! {
 enum LaneKey {
     Status(ThreadFilter),
     NotStarted,
+    NotLoaded,
     Project(ProjectFilter),
     Host(HostId),
 }
 
 impl LaneKey {
-    fn takes(&self, status: Option<Status>) -> bool {
+    fn takes(&self, status: Option<Status>, row: &ThreadRow) -> bool {
         match self {
             Self::Status(filter) => filter.shows(status),
-            Self::NotStarted => status.is_none(),
+            Self::NotStarted => status.is_none() && !row.is_out_of_reach(),
+            Self::NotLoaded => status.is_none() && row.is_out_of_reach(),
             Self::Project(_) | Self::Host(_) => false,
         }
     }
@@ -52,7 +54,7 @@ impl LaneKey {
         match self {
             Self::Project(project) => project.shows(&thread.row.thread),
             Self::Host(host_id) => thread.row.host_id == *host_id,
-            _ => self.takes(thread.status),
+            _ => self.takes(thread.status, &thread.row),
         }
     }
 }
@@ -168,7 +170,7 @@ impl Board {
     }
 
     fn destination(&self, thread: &TableThread) -> Option<usize> {
-        let takes = |lane: &Lane| lane.key.takes(thread.status_after_move);
+        let takes = |lane: &Lane| lane.key.takes(thread.status_after_move, &thread.row);
         let to = self.lanes.iter().position(takes)?;
         (!self.lanes[to].key.holds(thread)).then_some(to)
     }
@@ -209,7 +211,7 @@ impl Board {
             return vec![LaneKey::Status(filter)];
         }
         let mut lanes: Vec<_> = [Inbox, Running, Interrupted].map(LaneKey::Status).into();
-        lanes.push(LaneKey::NotStarted);
+        lanes.extend([LaneKey::NotStarted, LaneKey::NotLoaded]);
         if filter == All {
             lanes.push(LaneKey::Status(Done));
         }
@@ -245,6 +247,7 @@ impl ThreadsPage {
             let (title, offline_cached) = match &key {
                 LaneKey::Status(filter) => (filter.as_str().into(), false),
                 LaneKey::NotStarted => ("Not started".into(), false),
+                LaneKey::NotLoaded => ("Not loaded".into(), false),
                 LaneKey::Project(project) => (self.table.project_name(project), false),
                 LaneKey::Host(host_id) => {
                     let connected = self

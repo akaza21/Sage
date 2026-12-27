@@ -143,7 +143,9 @@ impl ThreadsPage {
                             let id = SharedString::from(format!("thread-status-{id}"));
                             cell.child(status_label(id, status, &palette))
                         }
-                        None if thread.row.loaded => cell.child("Not started"),
+                        None if thread.row.loaded || thread.row.offline_cached => {
+                            cell.child(thread.row.words_without_status())
+                        }
                         None => cell,
                     })
             }))

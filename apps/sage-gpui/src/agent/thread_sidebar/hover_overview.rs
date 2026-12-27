@@ -23,6 +23,7 @@ struct HoverOverview {
 struct Shown {
     title: SharedString,
     status: Option<Status>,
+    words_without_status: &'static str,
     agent: Option<SharedString>,
     result: Option<SharedString>,
     failed: bool,
@@ -38,6 +39,8 @@ impl Shown {
         Self {
             title: state.shown_chat_title(chat_id).into(),
             status: state.chat_status(chat_id),
+            words_without_status: (state.thread_of_chat(chat_id))
+                .map_or("Not started", |row| row.words_without_status()),
             agent: thread_agent(state, thread),
             result: result.map(|result| first_line(&result.text).into()),
             failed: result.is_some_and(|result| result.failed),
@@ -111,7 +114,7 @@ impl Render for HoverOverview {
                         Some(status) => {
                             row.child(status_label("hover-overview-status", status, &palette))
                         }
-                        None => row.child("Not started"),
+                        None => row.child(shown.words_without_status),
                     })
                     .children(shown.agent.clone().map(|agent| format!("· {agent}"))),
             )
