@@ -126,7 +126,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A file with unsaved text can be renamed and keeps the text. Before, Sage asked you to save first.
 - Files with very long names can be saved. Before, saving failed.
 - Rename and Delete on a folder in the Explorer no longer open or close it, and `Shift+F10` and the menu key open the Explorer's menu and the menu of a commit in the Graph.
-- Open Recent leaves out the folder that is already open.
+- Open Recent leaves out the folder that is already open and folders that are gone.
 - Sage refuses the same Windows device names in files and in Git. Before, names like `COM0` were treated differently from place to place.
 - An open file that can no longer be read as text says so and offers Save As. An image tab follows its file. Before, both showed the old content without a word.
 - Copy from a very long line gives the text as it is in the file. Before, line breaks were added.

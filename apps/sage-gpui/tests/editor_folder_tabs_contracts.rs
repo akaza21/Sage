@@ -418,6 +418,24 @@ fn remove_project(state: &Entity<WorkbenchState>, folder: &Folder, vcx: &mut Vis
     }
 }
 
+#[gpui::test]
+fn a_deleted_folder_leaves_open_recent_and_a_restored_one_returns(cx: &mut TestAppContext) {
+    let (base, _rt, _api, web, state, mut vcx) = two_folders(cx);
+    state.update(&mut vcx, |state, cx| state.open_welcome(cx));
+    let row: &'static str = format!("welcome-recent-{}", web.project_id).leak();
+    let is_listed = |vcx: &mut VisualTestContext| vcx.debug_bounds(row).is_some();
+    wait_until(&mut vcx, "the folder is listed", is_listed);
+
+    let elsewhere = base.join("elsewhere");
+    fs::rename(&web.path, &elsewhere).unwrap();
+    vcx.update(|_, cx| sage_gpui::shell::handle_window_focus(&state, cx));
+    wait_until(&mut vcx, "the folder left the list", |vcx| !is_listed(vcx));
+
+    fs::rename(&elsewhere, &web.path).unwrap();
+    vcx.update(|_, cx| sage_gpui::shell::handle_window_focus(&state, cx));
+    wait_until(&mut vcx, "the folder is listed again", is_listed);
+}
+
 fn rename_two_to_one(vcx: &mut VisualTestContext) {
     click(vcx, "explorer-entry-two.txt");
     vcx.simulate_keystrokes("up down f2");
