@@ -72,6 +72,8 @@ pub(super) fn load_page(
     reserve: usize,
     fork: Option<&super::chat_fork::ForkHistory>,
 ) -> Result<AcpChatPage, StoreError> {
+    let snapshot = connection.unchecked_transaction()?;
+    let connection: &rusqlite::Connection = &snapshot;
     let (title, projection): (String, i64) = connection
         .maybe(
             "SELECT title,projection_revision FROM chats WHERE project_id=?1 AND id=?2",
