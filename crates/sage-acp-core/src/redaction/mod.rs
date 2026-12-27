@@ -5,7 +5,6 @@ use serde::Serialize;
 use serde_json::Value;
 
 const LAST_WORDS_CHARS: usize = 300;
-const LAST_WORDS_LINES: usize = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,27 +150,24 @@ impl StderrRing {
 
     pub(crate) fn last_words(&self) -> Option<String> {
         if let Some(error) = self.safe_diagnostic().json_rpc_error_message() {
-            return Some(clip_chars(error, LAST_WORDS_CHARS, "…"));
+            return Some(clip_chars(&without_person(error), LAST_WORDS_CHARS, "…"));
         }
         let bytes = self.bytes.iter().copied().collect::<Vec<_>>();
-        let mut told = self
-            .whole_lines(&bytes)
-            .filter(|(_, line)| !line.trim_ascii_start().starts_with(b"{"))
-            .map(|(_, line)| String::from_utf8_lossy(line).replace(char::is_control, " "))
-            .take(LAST_WORDS_LINES)
-            .collect::<Vec<_>>();
+        let mut told: Vec<_> = self.whole_lines(&bytes).map(|(_, line)| line).collect();
+        let retained = told.len();
+        told.retain(|line| !line.contains(&0));
         told.reverse();
-        let told = sanitize_diagnostic_text(&told.join("\n"));
-        let mut lines = told
-            .lines()
-            .rev()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("at "));
-        let latest = lines.next()?;
-        let shown = std::iter::once(latest)
-            .chain(lines)
-            .find(|line| line.to_ascii_lowercase().contains("error"));
-        Some(clip_chars(shown.unwrap_or(latest), LAST_WORDS_CHARS, "…"))
+        let is_whole = !self.truncated && told.len() == retained;
+        let told = String::from_utf8_lossy(&told.join(&b'\n'))
+            .replace(|c: char| c.is_control() && c != '\n', " ");
+        let told = sanitize_diagnostic_text(&told);
+        let lines = told.lines().rev().map(str::trim).filter(|line| {
+            !line.is_empty() && !line.starts_with(['{', '}', ']', '"']) && !line.starts_with("at ")
+        });
+        let is_error = |line: &&str| line.to_ascii_lowercase().contains("error");
+        let latest = lines.clone().next().filter(|_| is_whole);
+        let shown = lines.clone().find(is_error).or(latest)?;
+        Some(clip_chars(&without_person(shown), LAST_WORDS_CHARS, "…"))
     }
 
     /// The latest complete JSON-RPC error record that began at or after
@@ -196,6 +192,37 @@ impl StderrRing {
                 .unwrap_or_default()
         })
     }
+}
+
+/// Hides e-mail addresses, and what a path with spaces leaves after `[path]`.
+fn without_person(line: &str) -> String {
+    let mut parts = line.split("[path]");
+    let mut shown = parts.next().unwrap_or_default().to_owned();
+    for rest in parts {
+        let quote = shown
+            .chars()
+            .next_back()
+            .filter(|c| matches!(c, '"' | '\'' | '`'));
+        let end = match quote {
+            Some(quote) => rest.find(quote),
+            None => rest.find(['"', '\'', '`', ':', ',', ';', ')']),
+        };
+        shown.push_str("[path]");
+        shown.push_str(&rest[end.unwrap_or(rest.len())..]);
+    }
+    let words = shown.split(' ');
+    let words = words.map(|word| if has_email(word) { "[redacted]" } else { word });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+fn has_email(word: &str) -> bool {
+    word.match_indices('@').any(|(at, _)| {
+        let domain = &word[at + 1..];
+        let end = domain.find(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '.'));
+        let domain = domain[..end.unwrap_or(domain.len())].trim_end_matches('.');
+        let ending = domain.rsplit_once('.').map(|(_, ending)| ending);
+        at > 0 && ending.is_some_and(|ending| ending.chars().any(char::is_alphabetic))
+    })
 }
 
 /// Admits only a JSON-RPC 2.0 error envelope: `"jsonrpc":"2.0"`, a response

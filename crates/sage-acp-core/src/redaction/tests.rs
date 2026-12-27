@@ -169,3 +169,43 @@ fn a_turn_only_sees_errors_written_since_it_began() {
         Some("turn two failed")
     );
 }
+
+#[test]
+fn the_last_words_of_an_agent_name_no_secret_and_no_person() {
+    let words = |byte_limit: usize, told: &str| {
+        let mut ring = StderrRing::new(byte_limit, 200);
+        ring.ingest(told.as_bytes());
+        ring.last_words()
+    };
+    let key = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n".repeat(50);
+    let spaced: String = "token = hunter2".chars().flat_map(|c| [c, '\0']).collect();
+    let evicted = format!("password:\n{}hunter2secret\n", " \n".repeat(20));
+    for (byte_limit, told) in [
+        (8192, format!("-----BEGIN PRIVATE KEY-----\n{key}")),
+        (8192, "{ \"password\":\n\"hunter2secret\"\n}".to_owned()),
+        (8192, "{ \"password\":\nhunter2secret\n".to_owned()),
+        (30, evicted),
+        (8192, format!("password:{}\nhunter2secret", " ".repeat(300))),
+        (8192, spaced),
+        (8192, "signed in as Alice.Smith@example.com".to_owned()),
+        (8192, "error (alice@example.com.) hunter".to_owned()),
+        (8192, "open '/Users/Alice Smith/private/x.json'".to_owned()),
+        (
+            8192,
+            "cannot open /Users/Alice Smith/private/x.json".to_owned(),
+        ),
+        (8192, "cannot open \"/home/Alice Smith\"".to_owned()),
+    ] {
+        let shown = words(byte_limit, &told).unwrap_or_default();
+        let lower = shown.to_lowercase();
+        for hidden in ["miie", "hunter2", "alice", "smith", "x.json", "h u n t"] {
+            assert!(!lower.contains(hidden), "{told:?} shows {shown:?}");
+        }
+    }
+    let reason = "Error: open '/Users/Alice Smith/x.json': no such file\n    at main (x.js:1)";
+    let shown = words(8192, reason);
+    assert_eq!(shown.unwrap(), "Error: open '[path]': no such file");
+    let cut = format!("{}\nerror: npm needs left-pad@1.3.0\nbye", "x".repeat(300));
+    let shown = words(8192, &cut);
+    assert_eq!(shown.unwrap(), "error: npm needs left-pad@1.3.0");
+}
