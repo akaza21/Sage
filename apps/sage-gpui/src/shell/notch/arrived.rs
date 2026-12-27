@@ -16,6 +16,7 @@ use crate::ui::{Status, quiet_button, text_button, words};
 
 const MAX_LINE_BYTES: usize = 400;
 const TITLE_GIVES_WAY: f32 = 4.0;
+const DEVICE_MAX_WIDTH: f32 = 180.0;
 
 impl Notch {
     pub(super) fn render_header(
@@ -56,6 +57,8 @@ impl Notch {
                         div()
                             .debug_selector(|| "notch-device".into())
                             .flex_shrink_0()
+                            .max_w(ui_px(DEVICE_MAX_WIDTH))
+                            .truncate()
                             .child(device),
                     ),
             )
