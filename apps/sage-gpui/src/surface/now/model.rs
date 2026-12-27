@@ -184,7 +184,7 @@ impl NowModel {
                     _ => s.chat_to_open(&chat.id, None),
                 },
                 project_id: Some(project.to_owned()),
-                project: project_name(s, project),
+                project: project_name(s, thread_host, project),
                 host_id: thread_host,
                 host_name: s.host_display_name(&thread_host),
                 title: match unsent {
@@ -202,7 +202,7 @@ impl NowModel {
                     _ if error.is_some() => "The latest result could not be read.".to_owned(),
                     _ => String::new(),
                 },
-                brand: resolve_chat_brand(&chat, &brands, &s.harnesses),
+                brand: resolve_chat_brand(&chat, &brands, s.harnesses_on(thread_host)),
                 status,
                 unread,
                 at: match status {

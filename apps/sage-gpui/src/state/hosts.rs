@@ -10,7 +10,6 @@ pub(super) use self::initial_prefs::InitialPrefs;
 
 use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_store::ThreadMember;
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::{BootstrapSnapshot, ProjectListItem, ProjectSummary};
@@ -22,9 +21,11 @@ use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummary
 
 use super::browser_tabs::ChatRightPaneTabs;
 use super::editor_folders::EditorFolders;
+use super::new_thread::HostNewThread;
 use super::repo_state_ops::empty_repo_status;
 use super::{
     BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadList, ThreadRow, WorkbenchState,
+    is_unsent_key,
 };
 use crate::runtime::{BackendRuntime, listed_threads_from_bootstrap};
 
@@ -37,6 +38,7 @@ pub struct HostWorkspaceSnapshot {
     pub active_chat_id: Option<String>,
     pub split_chats: Option<AgentChatSplit>,
     pub harnesses: Vec<HarnessDefinition>,
+    pub(in crate::state) new_thread: HostNewThread,
     pub selected_harness_id: Option<String>,
     pub selected_model_id: Option<String>,
     pub selected_effort: Option<String>,
@@ -67,6 +69,7 @@ impl Default for HostWorkspaceSnapshot {
             active_chat_id: None,
             split_chats: None,
             harnesses: Vec::new(),
+            new_thread: HostNewThread::default(),
             selected_harness_id: None,
             selected_model_id: None,
             selected_effort: None,
@@ -313,37 +316,6 @@ impl WorkbenchState {
         self.async_refresh.threads.all_changed();
     }
 
-    pub(crate) fn update_cached_remote_thread_members(
-        &mut self,
-        iid: HostInstanceId,
-        members: &[ThreadMember],
-    ) -> bool {
-        let Some(rows) = self.hosts.cached_threads.get_mut(&iid) else {
-            return false;
-        };
-        let thread_ids: HashSet<&str> = members.iter().map(|m| m.thread_id.as_str()).collect();
-        let unread = HashSet::new();
-        let mut changed = false;
-        for row in rows.iter_mut() {
-            if !thread_ids.contains(row.thread.thread_id.as_str()) {
-                continue;
-            }
-            let matching: Vec<&ThreadMember> = members
-                .iter()
-                .filter(|m| m.thread_id == row.thread.thread_id)
-                .collect();
-            if matching.is_empty() {
-                continue;
-            }
-            let updated = row.with_member_refs(&matching, &unread);
-            if updated != **row {
-                *row = Arc::new(updated);
-                changed = true;
-            }
-        }
-        changed
-    }
-
     pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
         self.runtime.register_remote_projects(iid, snap);
         self.hosts.cache_bootstrap_threads(iid, snap);
@@ -412,13 +384,36 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn projects_on(&self, host_id: HostId) -> &[ProjectListItem] {
+        if host_id == self.active_host_id() {
+            return &self.projects;
+        }
+        let workspace = self.hosts.workspaces.get(&host_id);
+        workspace.map_or(&[], |workspace| &workspace.projects)
+    }
+
+    pub(crate) fn harnesses_on(&self, host_id: HostId) -> &[HarnessDefinition] {
+        if host_id == self.active_host_id() {
+            return &self.harnesses;
+        }
+        let workspace = self.hosts.workspaces.get(&host_id);
+        workspace.map_or(&[], |workspace| &workspace.harnesses)
+    }
+
     pub fn host_id_for_thread(&self, thread_id: &str) -> HostId {
-        self.thread_of_chat(thread_id)
-            .map_or_else(|| self.active_host_id(), |row| row.host_id)
+        self.host_id_for_chat(thread_id)
     }
 
     pub fn host_id_for_chat(&self, chat_id: &str) -> HostId {
+        if is_unsent_key(chat_id) {
+            return self.active_host_id();
+        }
+        let listed_before = || {
+            let mut workspaces = self.hosts.workspaces.iter();
+            workspaces.find_map(|(_, workspace)| workspace.thread_list.row_of_chat(chat_id))
+        };
         self.thread_of_chat(chat_id)
+            .or_else(listed_before)
             .map_or_else(|| self.active_host_id(), |row| row.host_id)
     }
 }

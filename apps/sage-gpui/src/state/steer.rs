@@ -85,7 +85,8 @@ impl WorkbenchState {
         queued: &QueuedPrompt,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let binding_id = self.resolve_dispatch_binding(queued.harness_id.as_deref(), cx)?;
+        let binding_id =
+            self.resolve_dispatch_binding(&chat_id, queued.harness_id.as_deref(), cx)?;
         let Some(project_id) = project_id else {
             let msg = "Open a project folder before sending a prompt.".to_owned();
             self.push_toast(msg.clone(), true);

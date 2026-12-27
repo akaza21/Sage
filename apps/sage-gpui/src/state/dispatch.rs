@@ -298,15 +298,20 @@ impl WorkbenchState {
 
     pub(super) fn resolve_dispatch_binding(
         &mut self,
+        chat_key: &str,
         preferred_harness_id: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let harness = preferred_harness_id
-            .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
-            .or_else(|| self.selected_harness())
-            .cloned();
-        let Some(harness) = harness else {
-            let msg = "Choose an available harness before sending.".to_owned();
+        let host_id = self.host_id_for_chat(chat_key);
+        let is_chosen = preferred_harness_id.is_some() || host_id != self.active_host_id();
+        let harness = (self.harness_of_chat(chat_key, preferred_harness_id))
+            .filter(|it| !is_chosen || Some(it.id.as_str()) == preferred_harness_id);
+        let Some(harness) = harness.cloned() else {
+            let msg = if is_chosen {
+                self.agent_missing_message(host_id)
+            } else {
+                "Choose an available harness before sending.".to_owned()
+            };
             self.push_toast(msg.clone(), true);
             cx.notify();
             return Err(msg);
@@ -396,7 +401,7 @@ impl WorkbenchState {
         };
         self.seed_chat_selection_from_page(&chat_id);
         let sel = self.selection_for_chat(&chat_id);
-        let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
+        let binding_id = self.resolve_dispatch_binding(&chat_id, sel.harness_id.as_deref(), cx)?;
         let Some(project_id) = self.project_id_for_chat(&chat_id) else {
             let msg = "Open a project folder before sending a prompt.".to_owned();
             self.push_toast(msg.clone(), true);
