@@ -260,6 +260,12 @@ impl WorkbenchState {
                         .await?;
                     let snap = rt.bootstrap_on_host(host_id).await?;
                     let resolved_pid = WorkbenchState::resolve_draft_project(&snap, &chat_id)?;
+                    if auto_pin {
+                        let (rt, pid, cid) = (rt.clone(), resolved_pid.clone(), chat_id.clone());
+                        rt.tokio_handle().spawn_blocking(move || {
+                            let _ = rt.ensure_chat_pinned_for_host(host_id, &pid, &cid);
+                        });
+                    }
                     let page = rt
                         .load_chat_page_with_cursor_on_host(host_id, &resolved_pid, &chat_id, None)
                         .await

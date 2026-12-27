@@ -59,7 +59,7 @@ impl LocalHostEngine {
                 })
             }
             TerminalOpRequest::Close { handle } => {
-                self.close_remote_terminal(handle).await?;
+                self.close_remote_terminal(handle)?;
                 Ok(TerminalOpResponse::Ack)
             }
         }
@@ -306,7 +306,21 @@ impl LocalHostEngine {
             .map_err(map_terminal_error)
     }
 
-    async fn close_remote_terminal(&self, handle: u64) -> Result<(), HostRpcError> {
+    pub(crate) fn close_project_terminals(&self, project_id: &str) {
+        let sessions = &self.terminal_streams().sessions;
+        let of_project: Vec<u64> = sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, entry)| entry.scope.project.as_str() == project_id)
+            .map(|(handle, _)| *handle)
+            .collect();
+        for handle in of_project {
+            let _ = self.close_remote_terminal(handle);
+        }
+    }
+
+    fn close_remote_terminal(&self, handle: u64) -> Result<(), HostRpcError> {
         let entry = self
             .terminal_streams()
             .sessions

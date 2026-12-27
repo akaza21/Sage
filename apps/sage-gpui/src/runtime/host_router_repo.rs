@@ -1,14 +1,14 @@
 //! `HostId`-scoped repository state and GitHub pull-request queries on `BackendRuntime`.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_host_protocol::id::{HostId, HostInstanceId};
-use sage_host_protocol::rpc::{GitOpRequest, GitOpResponse, HostRequest, HostResponse};
-use sage_repo_state::{BranchHint, ForgeStatus, ProjectRepoSnapshot, RefreshReason};
-use sage_workbench_store::PullRequestRecord;
+use sage_host_protocol::rpc::{
+    GitOpRequest, GitOpResponse, HostRequest, HostResponse, RepositoryOp,
+};
+use sage_repo_state::{BranchHint, ProjectRepoSnapshot, RefreshReason};
 
 use super::BackendRuntime;
 
@@ -168,15 +168,6 @@ impl BackendRuntime {
         }
     }
 
-    pub fn subscribe_branch_pull_requests(&self, host_id: HostId, project_id: Option<&str>) {
-        if host_id.is_local() {
-            self.inner
-                .engine
-                .repo_state()
-                .subscribe_branch_pull_requests(project_id);
-        }
-    }
-
     pub fn set_repo_window_focused(
         &self,
         host_id: HostId,
@@ -193,91 +184,7 @@ impl BackendRuntime {
         } else if focused && let Some(pid) = project_id {
             self.refresh_repo_state_if_changed(host_id, pid);
         }
-    }
-
-    pub fn linked_pull_requests(&self, host_id: HostId) -> HashMap<String, Vec<PullRequestRecord>> {
-        match host_id {
-            HostId::Local => self.inner.engine.repo_state().linked_pull_requests(),
-            HostId::Remote(_) => HashMap::new(),
-        }
-    }
-
-    pub fn link_chat_pull_requests(&self, host_id: HostId, chat_id: &str, urls: &[String]) {
-        if host_id.is_local() {
-            self.inner
-                .engine
-                .repo_state()
-                .link_chat_pull_requests(chat_id, urls);
-        }
-    }
-
-    pub fn refresh_chat_pull_requests(&self, host_id: HostId, chat_id: &str) {
-        if host_id.is_local() {
-            self.inner
-                .engine
-                .repo_state()
-                .refresh_chat_pull_requests(chat_id);
-        }
-    }
-
-    pub fn branch_pull_requests(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-    ) -> Vec<PullRequestRecord> {
-        match host_id {
-            HostId::Local => self
-                .inner
-                .engine
-                .repo_state()
-                .branch_pull_requests(project_id),
-            HostId::Remote(_) => Vec::new(),
-        }
-    }
-
-    pub fn branch_forge(&self, host_id: HostId, project_id: &str) -> Option<(String, ForgeStatus)> {
-        match host_id {
-            HostId::Local => self.inner.engine.repo_state().branch_forge(project_id),
-            HostId::Remote(_) => None,
-        }
-    }
-
-    pub fn forge_status(&self, host_id: HostId, host: &str) -> ForgeStatus {
-        match host_id {
-            HostId::Local => self.inner.engine.repo_state().forge_status(host),
-            HostId::Remote(_) => ForgeStatus::Unknown,
-        }
-    }
-
-    pub fn is_finding_branch_pull_requests(&self, host_id: HostId, project_id: &str) -> bool {
-        match host_id {
-            HostId::Local => self
-                .inner
-                .engine
-                .repo_state()
-                .is_finding_branch_pull_requests(project_id),
-            HostId::Remote(_) => false,
-        }
-    }
-
-    pub fn branch_pull_requests_error(&self, host_id: HostId, project_id: &str) -> Option<String> {
-        match host_id {
-            HostId::Local => self
-                .inner
-                .engine
-                .repo_state()
-                .branch_pull_requests_error(project_id),
-            HostId::Remote(_) => None,
-        }
-    }
-
-    pub fn refresh_branch_pull_requests(&self, host_id: HostId) {
-        if host_id.is_local() {
-            self.inner
-                .engine
-                .repo_state()
-                .refresh_branch_pull_requests();
-        }
+        self.note_window_focus(host_id, focused);
     }
 
     pub fn project_branch_hint(&self, host_id: HostId, project_id: &str) -> Option<BranchHint> {
@@ -287,7 +194,9 @@ impl BackendRuntime {
                 .engine
                 .repo_state()
                 .project_branch_hint(project_id),
-            HostId::Remote(_) => None,
+            HostId::Remote(_) => self
+                .remote_repository(host_id, project_id, "", RepositoryOp::BranchHint)
+                .ok()?,
         }
     }
 

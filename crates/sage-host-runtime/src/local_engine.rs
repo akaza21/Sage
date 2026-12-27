@@ -392,6 +392,9 @@ impl LocalHostEngine {
         sage_acp_core::visibility::remove_client_shown_chats(client_id);
         let empty = self.inner.remote_browser.disconnect_client(client_id);
         sage_acp_core::visibility::set_has_active_clients(!empty);
+        if empty {
+            self.repo_state().set_window_focused(false);
+        }
     }
 
     pub fn subscribe_terminal(

@@ -22,8 +22,10 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::PENDING_CAPABILITIES_JSON;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport};
 use sage_domain::project::{AgentRailChat, BootstrapSnapshot, ProjectListItem, ProjectSummary};
+use sage_domain::resource::ResourceRef;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::event::{
     BrowserCommandOwner, BrowserTabLifecycleAction, HostBrowserCommand, HostBrowserRequest,
@@ -1615,5 +1617,95 @@ fn the_shown_access_is_the_access_the_other_computer_has(cx: &mut TestAppContext
     });
     state.read_with(cx, |s, _| {
         assert_eq!(s.effective_access_mode_for(chat, false), WorkspaceWrite);
+    });
+}
+
+#[gpui::test]
+fn a_remote_project_brings_what_its_computer_knows(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let (rt, far) = (&computers.rt, &computers.far);
+    let (project, chat) = (&computers.far_project, &computers.chat);
+    let host = HostId::Remote(computers.iid);
+    let root_id = far.bootstrap().unwrap().project.unwrap().roots[0]
+        .id
+        .clone();
+    let file = ResourceRef {
+        root_id,
+        relative_path: "a.txt".into(),
+    };
+    fs::write(computers.far_repo.join("a.txt"), "new\n").unwrap();
+    let prompt = r#"{"kind":"text","payload":{"text":"Find the marmalade"}}"#;
+    let conn = far.engine().database().write_connection().unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys=OFF;
+         INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+           origin,kind,lifecycle,external_item_id,payload_json,payload_bytes,payload_digest,
+           revision,created_at,updated_at,terminal_at)
+         VALUES('i','{project}','{chat}','s-{chat}','t-{chat}',1,1,'primary','text','completed',
+           'i','{prompt}',length('{prompt}'),printf('%064d',0),0,5,5,5);
+         INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,turn_id,
+           runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,old_blob,new_blob,
+           old_bytes,new_bytes,content_digest,created_at)
+         VALUES('i','{project}','{chat}','s-{chat}','t-{chat}',1,0,1,'{}','a.txt',
+           CAST('old' AS BLOB),CAST('new' AS BLOB),3,3,printf('%064d',0),5);
+         PRAGMA foreign_keys=ON;",
+        file.root_id
+    ))
+    .unwrap();
+    drop(conn);
+    rt.bootstrap_for_host(host).unwrap();
+
+    let edits = rt.file_edits(project, &file, 10).unwrap();
+    assert_eq!(edits.len(), 1, "the timeline lists the agent's edit");
+    let nothing = Err(sage_core::error::AppError::InvalidRequest("no Git".into()));
+    let (diff, is_saved) = rt.chat_diff(project, &(chat.clone(), None), &file, nothing);
+    assert!(is_saved && !diff.unwrap().hunks.is_empty());
+
+    let find = || rt.search_chat_texts(host, vec![project.clone()], "marmalade");
+    let started = std::time::Instant::now();
+    while find().unwrap()[0].1.0.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(30), "never found");
+    }
+
+    let is_pinned = || {
+        let projects = far.bootstrap().unwrap().projects;
+        let mut chats = projects.iter().flat_map(|project| &project.rail_chats);
+        chats.any(|listed| listed.id == *chat && listed.pinned)
+    };
+    assert!(!is_pinned());
+    rt.ensure_chat_pinned_for_host(host, project, chat).unwrap();
+    assert!(is_pinned());
+
+    let urls = ["https://github.invalid/acme/app/pull/7".to_owned()];
+    rt.link_chat_pull_requests(host, chat, &urls);
+    let started = std::time::Instant::now();
+    while !rt.linked_pull_requests(host).contains_key(chat) {
+        assert!(started.elapsed() < Duration::from_secs(30), "never linked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let opened = far.open_editor_document(project, &file).unwrap();
+    let kept = BufferSnapshotRequest {
+        resource: file.clone(),
+        base: opened.base,
+        line_ending: opened.line_ending,
+        encoding: opened.encoding,
+        content: "not saved\n".into(),
+        revision: 1,
+    };
+    let latest = std::sync::atomic::AtomicU64::new(1);
+    far.engine()
+        .keep_unsaved_text(project, kept, &latest)
+        .unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(computers.iid, &computers.snap.bootstrap);
+        s.switch_host(host, cx);
+    });
+    wait_for(cx, &state, "the file is marked unsaved", |s| {
+        s.has_dirty_editor_tab(project, &file)
     });
 }

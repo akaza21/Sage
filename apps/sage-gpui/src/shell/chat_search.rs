@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use sage_db::database::Database;
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_host_protocol::id::HostId;
-use sage_workbench_store::{ProjectChatSearchRequest, SearchedTexts, search_project_chats};
+use sage_workbench_store::{ProjectChatSearchResult, SearchedTexts};
 use sage_workspace::search::SearchControl;
 
 use super::chat_search_text::{ChatSearchHitRow, clean_search_snippet_markdown};
@@ -13,6 +12,7 @@ use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
 const MAX_CHAT_SEARCH_RESULTS: usize = 60;
+const MAX_PROJECTS_PER_REQUEST: usize = 12;
 const MAX_SNIPPET_CHARS: usize = 128;
 
 fn extract_snippet(raw: &str, needle_lower: &str) -> Option<String> {
@@ -81,24 +81,13 @@ fn best_first(mut rows: Vec<ChatSearchHitRow>) -> Vec<ChatSearchHitRow> {
 }
 
 fn text_matches(
-    database: &Database,
     project: &ProjectListItem,
-    query: &str,
+    found: Vec<ProjectChatSearchResult>,
     needle: &str,
-) -> (Vec<ChatSearchHitRow>, SearchedTexts) {
+) -> Vec<ChatSearchHitRow> {
     let listed: HashMap<&str, _> = (project.rail_chats.iter())
         .map(|chat| (chat.id.as_str(), chat))
         .collect();
-    let request = ProjectChatSearchRequest {
-        project_id: project.id.clone(),
-        project_generation: 0,
-        expected_transition_epoch: 0,
-        query: query.to_owned(),
-    };
-    let (found, searched) = search_project_chats(database, &request).map_or_else(
-        |_| (Vec::new(), SearchedTexts::Failed),
-        |it| (it.results, it.searched),
-    );
     let found = found.into_iter().map(|hit| {
         let listed = listed.get(hit.chat_id.as_str());
         let title = match hit.title.trim() {
@@ -112,7 +101,7 @@ fn text_matches(
             ..hit_row(project, &hit.chat_id, title)
         }
     });
-    (found.collect(), searched)
+    found.collect()
 }
 
 pub(super) fn search_chats_for_host(
@@ -122,32 +111,28 @@ pub(super) fn search_chats_for_host(
     query: &str,
     control: &SearchControl,
 ) -> (Vec<ChatSearchHitRow>, SearchedTexts) {
-    if host_id.is_remote() {
-        let hits = runtime.search_chats_full_text_for_host(
-            host_id,
-            projects,
-            query,
-            MAX_CHAT_SEARCH_RESULTS,
-        );
-        return (best_first(hits), SearchedTexts::All);
-    }
-    search_chats(runtime.engine().database(), projects, query, control)
-}
-
-pub(super) fn search_chats(
-    database: &Database,
-    projects: &[ProjectListItem],
-    query: &str,
-    control: &SearchControl,
-) -> (Vec<ChatSearchHitRow>, SearchedTexts) {
     let query = query.trim();
     let needle = query.to_lowercase();
     let (mut found, mut searched) = (Vec::new(), SearchedTexts::All);
-    for project in projects.iter().take_while(|_| !control.is_cancelled()) {
-        let (texts, searched_here) = text_matches(database, project, query, &needle);
-        searched = searched.max(searched_here);
-        found.extend(title_matches(project, &needle));
-        found.extend(texts);
+    let mut together = projects.chunks(if host_id.is_remote() {
+        MAX_PROJECTS_PER_REQUEST
+    } else {
+        1
+    });
+    while !control.is_cancelled()
+        && let Some(projects) = together.next()
+    {
+        let ids = projects.iter().map(|project| project.id.clone()).collect();
+        let texts = runtime.search_chat_texts(host_id, ids, query);
+        let mut texts: HashMap<_, _> = texts.unwrap_or_default().into_iter().collect();
+        for project in projects {
+            let (texts, searched_here) = texts
+                .remove(&project.id)
+                .unwrap_or((Vec::new(), SearchedTexts::Failed));
+            searched = searched.max(searched_here);
+            found.extend(title_matches(project, &needle));
+            found.extend(text_matches(project, texts, &needle));
+        }
     }
     (best_first(one_per_chat(found)), searched)
 }

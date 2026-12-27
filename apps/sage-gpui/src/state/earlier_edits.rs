@@ -1,12 +1,13 @@
 use gpui::{AppContext as _, Context, Task};
 use sage_acp_protocol::contract::SageTurnId;
-use sage_acp_store::{AcpChatPage, StoreError, load_oldest_turn_edits, visit_edits_before};
-use sage_db::database::Database;
+use sage_acp_store::AcpChatPage;
+use sage_core::error::AppResult;
 use sage_domain::repository::FileChange;
 
 use super::WorkbenchState;
 use super::async_refresh::EarlierEdits;
 use super::changes::{ChatTurnFilter, EditedFiles, chat_edited_files_for_filter};
+use crate::runtime::BackendRuntime;
 
 impl WorkbenchState {
     pub(super) fn keep_earlier_edits(
@@ -26,8 +27,16 @@ impl WorkbenchState {
         let has_new_turn = shown.and_then(newest) != newest(page);
         let has_failed = |known: &EarlierEdits| known.count.as_ref().is_some_and(Task::is_ready);
         let known = known.filter(|known| !(has_new_turn && has_failed(known)));
+        let is_remote = self.active_host_id().is_remote();
+        let mut in_oldest_turn = in_oldest_turn;
         let (before_page, count) = match known {
-            Some(known) if known.oldest_turn == oldest_turn => (known.before_page, known.count),
+            Some(known) if known.oldest_turn == oldest_turn => {
+                if is_remote {
+                    in_oldest_turn = known.in_oldest_turn;
+                }
+                (known.before_page, known.count)
+            }
+            _ if is_remote => (Vec::new(), Some(self.count_edits_before(page, cx))),
             known => {
                 match shown.and_then(|shown| edits_before(&oldest_turn, shown, known.as_ref())) {
                     Some(files) => (files, known.and_then(|known| known.count)),
@@ -49,23 +58,26 @@ impl WorkbenchState {
         let (host_id, runtime, page) = (self.active_host_id(), self.runtime.clone(), page.clone());
         cx.spawn(async move |this, cx| {
             let chat_id = page.chat_id.as_str().to_owned();
-            let read = if host_id.is_local() {
-                cx.background_spawn(async move {
-                    let mut edited = EditedFiles::default();
-                    visit_edits_before(runtime.engine().database(), &page, |items| {
-                        edited.add_turn(items)
-                    })?;
-                    Ok::<_, StoreError>(edited.into_changes())
-                })
-                .await
-            } else {
-                Ok(Vec::new())
-            };
+            let read = cx.background_spawn(async move {
+                let Some(oldest) = page.turns.as_slice().last() else {
+                    return Ok(Default::default());
+                };
+                let (project, chat, oldest) = (&page.project_id, &page.chat_id, &oldest.id);
+                if host_id.is_remote() {
+                    return runtime.remote_earlier_edits(host_id, project, chat, oldest);
+                }
+                let before = runtime.engine().edits_before(project, chat, oldest)?;
+                Ok::<_, sage_core::error::AppError>((Vec::new(), before))
+            });
+            let read = read.await;
             let _ = this.update(cx, |s, cx| match read {
-                Ok(files) => {
+                Ok((in_oldest_turn, files)) => {
                     let Some(earlier) = s.async_refresh.earlier_edits.get_mut(&chat_id) else {
                         return;
                     };
+                    if host_id.is_remote() {
+                        earlier.in_oldest_turn = in_oldest_turn;
+                    }
                     let mut edited = EditedFiles::default();
                     edited.add_files(earlier.before_page.iter().chain(&files), &[]);
                     earlier.before_page = edited.into_changes();
@@ -84,15 +96,16 @@ fn holds_whole_chat(page: &AcpChatPage) -> bool {
 }
 
 pub(super) fn edits_in_oldest_turn(
-    database: &Database,
+    runtime: &BackendRuntime,
     page: &AcpChatPage,
-) -> Result<Vec<FileChange>, StoreError> {
-    if holds_whole_chat(page) {
-        return Ok(Vec::new());
+) -> AppResult<Vec<FileChange>> {
+    match page.turns.as_slice().last() {
+        Some(oldest) if !holds_whole_chat(page) => {
+            let engine = runtime.engine();
+            engine.edits_in_turn(&page.project_id, &oldest.id)
+        }
+        _ => Ok(Vec::new()),
     }
-    let mut edited = EditedFiles::default();
-    edited.add_turn(&load_oldest_turn_edits(database, page)?);
-    Ok(edited.into_changes())
 }
 
 fn edits_before(

@@ -15,6 +15,7 @@ use sage_host_protocol::rpc::{
 };
 use sage_repo_state::RefreshReason;
 
+use crate::git_wire_pull_requests::watch_pull_requests;
 use crate::git_wire_repository::{answer, handle_repository_op};
 use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
@@ -347,6 +348,7 @@ pub(crate) fn handle_git_op(
             action,
             confirmed,
         } => answer(engine.git_resolve_conflict(&project_id, &resource, action, confirmed)),
+        GitOpRequest::PullRequests { actions } => answer(Ok(watch_pull_requests(engine, actions))),
         GitOpRequest::Repository {
             project_id,
             root_id,

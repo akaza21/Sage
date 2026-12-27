@@ -150,7 +150,9 @@ impl WorkbenchState {
                     self.selected_model_id =
                         ModelOption::launched(cached, None).map(|m| m.id.clone());
                 } else {
-                    let known = self.runtime.known_models_for_harness(&hid);
+                    let known = self
+                        .runtime
+                        .known_models_for_harness(self.active_host_id(), &hid);
                     if !known.is_empty() {
                         self.selected_model_id =
                             ModelOption::launched(&known, None).map(|m| m.id.clone());
@@ -267,31 +269,6 @@ impl WorkbenchState {
                 );
                 cx.notify();
                 None
-            }
-        }
-    }
-
-    /// Idempotently pins `chat_id` when `sidebar_auto_pin` is enabled and updates local rail state.
-    pub fn apply_auto_pin_if_enabled(&mut self, project_id: &str, chat_id: &str) {
-        if !self.sidebar_auto_pin {
-            return;
-        }
-        let host_id = self.host_id_for_chat(chat_id);
-        if let Ok(changed) = self
-            .runtime
-            .ensure_chat_pinned_for_host(host_id, project_id, chat_id)
-        {
-            if let Some(chat) = self
-                .projects
-                .iter_mut()
-                .chain(self.unscoped_chats.iter_mut())
-                .find(|p| p.id == project_id)
-                .and_then(|p| p.rail_chats.iter_mut().find(|c| c.id == chat_id))
-            {
-                chat.pinned = true;
-            }
-            if changed {
-                self.rail_revision = self.rail_revision.wrapping_add(1);
             }
         }
     }

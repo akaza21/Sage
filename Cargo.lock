@@ -7077,6 +7077,7 @@ dependencies = [
  "sage-workbench-store",
  "sage-workspace",
  "sage-workspace-notify",
+ "serde",
  "serde_json",
  "time",
  "tokio",

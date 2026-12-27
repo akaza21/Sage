@@ -4,6 +4,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RepositoryOp {
+    BranchHint,
     GraphRefs,
     CommitGraph {
         from: Option<Value>,
@@ -66,7 +67,8 @@ impl RepositoryOp {
     pub const fn changes_repository(&self) -> bool {
         !matches!(
             self,
-            Self::GraphRefs
+            Self::BranchHint
+                | Self::GraphRefs
                 | Self::CommitGraph { .. }
                 | Self::CommitGraphWithRefs { .. }
                 | Self::CommitFiles { .. }

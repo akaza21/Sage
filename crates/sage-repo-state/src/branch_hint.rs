@@ -12,7 +12,7 @@ const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const SHORT_OID: usize = 7;
 
 /// What `HEAD` names, read from disk without Git.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BranchHint {
     /// The branch, or `None` when `HEAD` is detached.
     pub branch: Option<String>,

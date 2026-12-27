@@ -32,6 +32,7 @@ pub(crate) fn handle_repository_op(
     op: RepositoryOp,
 ) -> Result<GitOpResponse, HostRpcError> {
     match op {
+        RepositoryOp::BranchHint => answer(Ok(engine.repo_state().project_branch_hint(project))),
         RepositoryOp::GraphRefs => {
             let bytes = engine.graph_refs(project, root).map_err(map_app_error)?;
             Ok(GitOpResponse::Bytes { bytes })

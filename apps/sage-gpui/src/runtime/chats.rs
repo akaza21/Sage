@@ -10,7 +10,6 @@ use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput, CreateArtifactInput,
 };
 use sage_core::error::{AppError, AppResult};
-use sage_domain::chat::{PinChatRequest, RenameChatRequest};
 use sage_domain::project::BootstrapSnapshot;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
@@ -85,21 +84,6 @@ impl BackendRuntime {
             chat_id,
             title,
         )
-    }
-
-    pub fn rename_chat_request(&self, req: &RenameChatRequest) -> AppResult<()> {
-        self.rename_chat(&req.project_id, &req.chat_id, &req.title)
-    }
-
-    pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Pinning threads"));
-        }
-        self.inner.engine.toggle_pin_chat(project_id, chat_id)
-    }
-
-    pub fn toggle_pin_chat_request(&self, req: &PinChatRequest) -> AppResult<()> {
-        self.toggle_pin_chat(&req.project_id, &req.chat_id)
     }
 
     pub fn ensure_chat_pinned(&self, project_id: &str, chat_id: &str) -> AppResult<bool> {

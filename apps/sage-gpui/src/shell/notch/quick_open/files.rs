@@ -51,7 +51,7 @@ impl QuickOpen {
         }
         self.is_listing = project.is_some();
         self.list_found(cx);
-        let chats = self.threads_without_status();
+        let chats = self.threads_without_status(cx);
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let statuses = cx.background_spawn({
                 let runtime = runtime.clone();

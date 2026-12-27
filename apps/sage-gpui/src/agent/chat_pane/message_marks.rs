@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, ParentElement as _, Render, ScrollHandle,
     StyleRefinement, Styled as _, Task, WeakEntity, Window, div, prelude::*,
 };
-use sage_acp_store::{SentMessage, TurnProjection, load_sent_messages};
+use sage_acp_store::{SentMessage, TurnProjection};
 use sage_ui_model::TurnViewModel;
 
 pub(crate) use self::jump::GoToMessage;
@@ -155,12 +155,10 @@ impl ChatPane {
         };
         self.message_marks.update(cx, |marks, cx| {
             marks.show((chat_id.as_str(), false), new, cx);
-            if !host_id.is_local() {
-                return;
-            }
-            let stored = cx.background_spawn(async move {
-                load_sent_messages(runtime.engine().database(), &project, &chat_id)
-            });
+            let stored =
+                cx.background_spawn(
+                    async move { runtime.sent_messages(host_id, &project, &chat_id) },
+                );
             marks.loading = Some(cx.spawn(async move |marks, cx| match stored.await {
                 Ok(stored) => {
                     let _ = marks.update(cx, |marks, cx| {

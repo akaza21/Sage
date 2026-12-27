@@ -408,7 +408,7 @@ impl WorkbenchState {
                     .is_some_and(|m| m.lists_effort(eff))
             } else {
                 self.runtime
-                    .known_models_for_harness(hid)
+                    .known_models_for_harness(self.active_host_id(), hid)
                     .iter()
                     .find(|m| m.id == model_id)
                     .is_some_and(|m| m.lists_effort(eff))

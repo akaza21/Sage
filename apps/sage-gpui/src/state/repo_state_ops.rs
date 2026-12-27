@@ -157,15 +157,13 @@ impl WorkbenchState {
         self.repositories = snapshot.status.clone();
         self.git_revision = self.git_revision.wrapping_add(1);
         self.explorer_revision += u64::from(dirty_explorer);
-        if host_id.is_local() {
-            let desired_project = self
-                .active_repo_project()
-                .filter(|_| self.shows_branch_pull_requests());
-            let subscription_differs =
-                self.runtime.repo_state().subscribed_branch_project() != desired_project;
-            if subscription_differs || (branches_changed && desired_project.is_some()) {
-                self.sync_branch_pull_requests();
-            }
+        let desired_project = self
+            .active_repo_project()
+            .filter(|_| self.shows_branch_pull_requests());
+        let subscription_differs = host_id.is_local()
+            && self.runtime.repo_state().subscribed_branch_project() != desired_project;
+        if subscription_differs || (branches_changed && desired_project.is_some()) {
+            self.sync_branch_pull_requests();
         }
         true
     }

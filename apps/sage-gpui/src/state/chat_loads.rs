@@ -230,7 +230,7 @@ impl WorkbenchState {
                     .spawn(async move {
                         let page = rt
                             .load_chat_page_with_cursor_for_host(host_id, &bg_pid, &bg_cid, None)?;
-                        let in_oldest_turn = edits_in_oldest_turn(rt.engine().database(), &page);
+                        let in_oldest_turn = edits_in_oldest_turn(&rt, &page);
                         Ok::<_, AppError>((page, in_oldest_turn))
                     })
                     .await

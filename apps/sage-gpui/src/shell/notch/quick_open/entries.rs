@@ -139,8 +139,14 @@ impl Entry {
         let requests = state.open_requests.list();
         let done = state.settled_chat_ids();
         let now = now_millis();
+        let rail_of = |chat_id: &str| {
+            rails
+                .get(chat_id)
+                .copied()
+                .or_else(|| state.listed_rail(chat_id))
+        };
         let entry = |hit: &ChatSearchHitRow| Self {
-            icon: Some(EntryIcon::Status(rails.get(&hit.chat_id).map(|rail| {
+            icon: Some(EntryIcon::Status(rail_of(&hit.chat_id).map(|rail| {
                 let rail = rail.with_open_request(open_request_attention(requests, &hit.chat_id));
                 Status::of_chat(Some(rail), done.contains(&hit.chat_id))
             }))),

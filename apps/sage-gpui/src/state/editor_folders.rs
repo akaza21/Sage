@@ -48,6 +48,7 @@ pub(super) struct EditorFolders {
     pub branch_repository: Option<String>,
     lost_at_quit: HashSet<String>,
     park_unsaved_gen: u64,
+    asked_for_unsaved: bool,
 }
 
 impl Default for EditorFolders {
@@ -68,6 +69,7 @@ impl Default for EditorFolders {
             save_task: None,
             lost_at_quit: HashSet::new(),
             park_unsaved_gen: 0,
+            asked_for_unsaved: false,
         }
     }
 }

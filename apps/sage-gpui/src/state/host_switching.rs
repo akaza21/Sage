@@ -203,6 +203,8 @@ impl WorkbenchState {
                 self.async_refresh.repo_project = Some(pid.clone());
                 self.refresh_repo_state(&pid, sage_repo_state::RefreshReason::ProjectActivated);
             }
+            self.sync_branch_pull_requests();
+            self.load_unsaved_remote_files(cx);
             for page_wire in snap.visible_pages {
                 let (project_id, chat_id) =
                     (page_wire.project_id.clone(), page_wire.chat_id.clone());

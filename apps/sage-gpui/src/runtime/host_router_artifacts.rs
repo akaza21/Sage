@@ -1,21 +1,14 @@
 //! Remote artifact and delegated-subthread RPC helpers for `BackendRuntime`.
 
-use std::collections::HashSet;
-
 use sage_acp_service::SubthreadView;
-use sage_acp_store::FileEdit;
 use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput, CreateArtifactInput,
 };
 use sage_core::error::{AppError, AppResult};
-use sage_domain::editor::FileDiff;
-use sage_domain::project::ProjectListItem;
-use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::{ArtifactOpRequest, ArtifactOpResponse, HostRequest, HostResponse};
 
-use super::{BackendRuntime, ChatTurn};
-use crate::shell::chat_search_text::ChatSearchHitRow;
+use super::BackendRuntime;
 
 impl BackendRuntime {
     pub(super) fn remote_list_chat_artifacts(
@@ -172,85 +165,6 @@ impl BackendRuntime {
             let _ = rt.call_host(host, req).await;
         });
     }
-
-    pub fn file_edits(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-        count: usize,
-    ) -> AppResult<Vec<FileEdit>> {
-        if self.host_for_project(project_id).is_remote() {
-            return Ok(Vec::new());
-        }
-        self.inner.engine.file_edits(project_id, resource, count)
-    }
-
-    pub fn chat_diff(
-        &self,
-        project_id: &str,
-        turn: &ChatTurn,
-        resource: &ResourceRef,
-        git: AppResult<FileDiff>,
-    ) -> (AppResult<FileDiff>, bool) {
-        if self.host_for_project(project_id).is_remote() {
-            return (git, false);
-        }
-        self.inner.engine.chat_diff(project_id, turn, resource, git)
-    }
-
-    pub fn uncommitted_agent_edits(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        changed: &HashSet<String>,
-    ) -> AppResult<Vec<(String, FileEdit)>> {
-        if self.host_for_project(project_id).is_remote() {
-            return Ok(Vec::new());
-        }
-        self.inner
-            .engine
-            .uncommitted_agent_edits(project_id, root_id, changed)
-    }
-}
-
-pub(super) fn search_chats_in_containers(
-    containers: &[ProjectListItem],
-    raw_query: &str,
-    limit: usize,
-) -> Vec<ChatSearchHitRow> {
-    let needle = raw_query.trim().to_lowercase();
-    let mut rows = Vec::new();
-    for project in containers {
-        let proj_label = if project.name.trim().is_empty() {
-            "No project".to_owned()
-        } else {
-            project.name.clone()
-        };
-        for chat in &project.rail_chats {
-            let title = crate::shell::display_chat_title(&chat.title);
-            if needle.is_empty()
-                || title.to_lowercase().contains(&needle)
-                || proj_label.to_lowercase().contains(&needle)
-            {
-                rows.push(ChatSearchHitRow {
-                    project_id: project.id.clone(),
-                    project_name: proj_label.clone(),
-                    chat_id: chat.id.clone(),
-                    title,
-                    snippet: None,
-                    updated_at: chat.updated_at.unwrap_or(0),
-                    matched_title: true,
-                });
-            }
-        }
-    }
-    rows.sort_by(|a, b| {
-        b.updated_at
-            .cmp(&a.updated_at)
-            .then_with(|| a.chat_id.cmp(&b.chat_id))
-    });
-    rows.truncate(limit.min(60));
-    rows
 }
 
 impl BackendRuntime {

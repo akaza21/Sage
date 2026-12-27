@@ -146,7 +146,10 @@ impl BackendRuntime {
         self.inner.engine.models_for_harness(harness_id)
     }
 
-    pub fn known_models_for_harness(&self, harness_id: &str) -> Vec<ModelOption> {
+    pub fn known_models_for_harness(&self, host_id: HostId, harness_id: &str) -> Vec<ModelOption> {
+        if host_id.is_remote() {
+            return Vec::new();
+        }
         self.inner.engine.known_models_for_harness(harness_id)
     }
 

@@ -93,7 +93,7 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         };
-        self.apply_auto_pin_if_enabled(&project_id, &chat_id);
+        self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let attachments = self.as_attachments(&queued.images);
         self.pending_sends.insert(
             chat_id.clone(),

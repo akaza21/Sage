@@ -304,9 +304,9 @@ fn repository_and_file_actions_of_a_remote_project(
     assert_eq!(read("hello.txt"), "put away, awayish\n");
     assert!(rt.git_stashes(pid, root).unwrap().stashes.is_empty());
 
-    let folder = repo.with_file_name("side");
+    let folder = repo.with_file_name("beside");
     let path = folder.to_string_lossy();
-    rt.git_add_worktree(pid, root, "side", &path).unwrap();
+    rt.git_add_worktree(pid, root, "beside", &path).unwrap();
     let listed = rt.git_worktrees(pid, root, &[]).unwrap();
     assert!(
         listed

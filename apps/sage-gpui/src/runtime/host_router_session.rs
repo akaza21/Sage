@@ -18,12 +18,12 @@ use super::{BackendRuntime, Picture};
 
 const MAX_KEPT_ACCESS_MODES: usize = 512;
 
-fn unexpected() -> AppError {
+pub(super) fn unexpected() -> AppError {
     AppError::InvalidRequest("The other computer gave an answer Sage does not know.".into())
 }
 
 impl BackendRuntime {
-    fn session_op(&self, host_id: HostId, op: Op) -> AppResult<Reply> {
+    pub(super) fn session_op(&self, host_id: HostId, op: Op) -> AppResult<Reply> {
         match self.call_host_blocking(host_id, HostRequest::SessionOp(op))? {
             HostResponse::SessionOp(reply) => Ok(reply),
             _ => Err(unexpected()),
@@ -55,7 +55,7 @@ impl BackendRuntime {
         chat_id: &str,
     ) -> AppResult<()> {
         if host_id.is_local() {
-            return self.toggle_pin_chat(project_id, chat_id);
+            return self.inner.engine.toggle_pin_chat(project_id, chat_id);
         }
         let op = Op::TogglePin {
             project_id: project_id.to_owned(),

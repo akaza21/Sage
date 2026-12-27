@@ -1,0 +1,159 @@
+//! Requests of a remote window about the chats and files of a project.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageTurnId};
+use sage_core::error::{AppError, AppResult};
+use sage_domain::repository::FileChange;
+use sage_host_protocol::rpc::{HostRpcError, ProjectOp, SessionOpResponse};
+use sage_workbench_store::{
+    EditorBufferStore as _, ProjectChatSearchRequest, SearchedTexts, search_project_chats,
+};
+
+use crate::acp_session::invalid_request;
+use crate::edited_files::EditedFiles;
+use crate::git_wire_repository::sent;
+use crate::local_engine::{LocalHostEngine, map_app_error};
+
+const MAX_CHAT_SEARCH: Duration = Duration::from_secs(2);
+const MAX_EDITS: usize = 200;
+const MAX_EARLIER_FILES: usize = 2000;
+
+fn chat_ids(project_id: &str, chat_id: &str) -> AppResult<(SageProjectId, SageChatId)> {
+    let project = SageProjectId::parse(project_id).map_err(invalid_request)?;
+    let chat = SageChatId::parse(chat_id).map_err(invalid_request)?;
+    Ok((project, chat))
+}
+
+fn answer<T: serde::Serialize>(result: AppResult<T>) -> Result<SessionOpResponse, HostRpcError> {
+    sent(result).map(|json| SessionOpResponse::Value { json })
+}
+
+impl LocalHostEngine {
+    pub(crate) fn handle_project_op(
+        &self,
+        op: ProjectOp,
+    ) -> Result<SessionOpResponse, HostRpcError> {
+        let database = self.database();
+        match op {
+            ProjectOp::EnsureChatPinned {
+                project_id,
+                chat_id,
+            } => answer(self.ensure_chat_pinned(&project_id, &chat_id)),
+            ProjectOp::SearchChats { project_ids, query } => {
+                let started = Instant::now();
+                let found = project_ids.into_iter().map(|project_id| {
+                    if started.elapsed() > MAX_CHAT_SEARCH {
+                        return (project_id, (Vec::new(), SearchedTexts::OutOfTime));
+                    }
+                    let request = ProjectChatSearchRequest {
+                        project_id,
+                        project_generation: 0,
+                        expected_transition_epoch: 0,
+                        query: query.clone(),
+                    };
+                    let found = search_project_chats(database, &request).map_or_else(
+                        |_| (Vec::new(), SearchedTexts::Failed),
+                        |found| (found.results, found.searched),
+                    );
+                    (request.project_id, found)
+                });
+                answer(Ok(found.collect::<Vec<_>>()))
+            }
+            ProjectOp::FileEdits {
+                project_id,
+                resource,
+                count,
+            } => answer(self.file_edits(&project_id, &resource, count.min(MAX_EDITS))),
+            ProjectOp::ChatEdits {
+                project_id,
+                chat_id,
+                turn_id,
+                resource,
+                has_git_diff,
+            } => {
+                let turn = (chat_id, turn_id);
+                answer(self.saved_chat_diff(&project_id, &turn, &resource, has_git_diff))
+            }
+            ProjectOp::UncommittedAgentEdits {
+                project_id,
+                root_id,
+                changed,
+            } => {
+                let changed: HashSet<String> = changed.into_iter().collect();
+                answer(self.uncommitted_agent_edits(&project_id, &root_id, &changed))
+            }
+            ProjectOp::EarlierEdits {
+                project_id,
+                chat_id,
+                oldest_turn,
+            } => {
+                let edits = || {
+                    let (project, chat) = chat_ids(&project_id, &chat_id)?;
+                    let oldest = SageTurnId::parse(&oldest_turn).map_err(invalid_request)?;
+                    let in_oldest = self.edits_in_turn(&project, &oldest)?;
+                    let before = self.edits_before(&project, &chat, &oldest)?;
+                    let bounded = |mut files: Vec<FileChange>| {
+                        files.truncate(MAX_EARLIER_FILES);
+                        files
+                    };
+                    Ok((bounded(in_oldest), bounded(before)))
+                };
+                answer(edits())
+            }
+            ProjectOp::SentMessages {
+                project_id,
+                chat_id,
+            } => {
+                let (project, chat) = chat_ids(&project_id, &chat_id).map_err(map_app_error)?;
+                let messages = sage_acp_store::load_sent_messages(database, &project, &chat);
+                answer(messages.map_err(invalid_request))
+            }
+            ProjectOp::FirstAndLatestPrompts {
+                project_id,
+                chat_id,
+            } => {
+                let (project, chat) = chat_ids(&project_id, &chat_id).map_err(map_app_error)?;
+                let prompts =
+                    sage_acp_store::load_first_and_latest_prompts(database, &project, &chat);
+                answer(prompts.map_err(invalid_request))
+            }
+            ProjectOp::UnsavedFiles { project_ids } => {
+                let files = project_ids.into_iter().map(|project_id| {
+                    let files = database.unsaved_editor_files(&project_id)?;
+                    Ok::<_, AppError>((project_id, files))
+                });
+                answer(files.collect::<AppResult<Vec<_>>>())
+            }
+            ProjectOp::CloseTerminals { project_id } => {
+                self.close_project_terminals(&project_id);
+                Ok(SessionOpResponse::Done)
+            }
+        }
+    }
+
+    pub fn edits_in_turn(
+        &self,
+        project: &SageProjectId,
+        turn: &SageTurnId,
+    ) -> AppResult<Vec<FileChange>> {
+        let items = sage_acp_store::load_oldest_turn_edits(self.database(), project, turn);
+        let mut edited = EditedFiles::default();
+        edited.add_turn(&items.map_err(invalid_request)?);
+        Ok(edited.into_changes())
+    }
+
+    pub fn edits_before(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+        turn: &SageTurnId,
+    ) -> AppResult<Vec<FileChange>> {
+        let mut edited = EditedFiles::default();
+        let add = |items: &[_]| edited.add_turn(items);
+        sage_acp_store::visit_edits_before(self.database(), (project, chat), turn, add)
+            .map_err(invalid_request)?;
+        Ok(edited.into_changes())
+    }
+}
